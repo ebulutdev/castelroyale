@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#1e2a14">
+  <title>Kule</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;900&family=Lilita+One&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <div id="game"></div>
+  <div id="timer"><div id="timerFill"></div></div>
+  <div id="hud">
+    <div class="res" id="rGold"><i></i><b>0</b></div>
+    <div class="res" id="rFood"><i></i><b>0</b></div>
+    <div class="res" id="rArmy"><i></i><b>0</b></div>
+  </div>
+  <div id="split"></div>
+  <div id="banner"></div>
+  <div class="cineBar t"></div><div class="cineBar b"></div>
+  <div id="zoomCtl">
+    <button data-z="in" aria-label="Yakınlaştır">+</button>
+    <button data-z="out" aria-label="Uzaklaştır">−</button>
+    <button data-z="fit" aria-label="Tüm harita">⤢</button>
+  </div>
+  <div id="palette"></div>
+</div>
+<script src="vendor/phaser.min.js"></script>
+<script src="vendor/socket.io.min.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

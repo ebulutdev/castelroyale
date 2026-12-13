@@ -1,0 +1,18 @@
+# bağımlılıklar (npm install ile geri gelir)
+node_modules/
+
+# Blender ara kareleri (art/build_assets.py her render'da yeniden üretir, ~1.4 GB)
+art/_tmp/
+
+# Python / sistem
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# yerel ortam ve araç ayarları
+.env
+.env.*
+.claude/
+*.log

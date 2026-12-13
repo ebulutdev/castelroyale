@@ -1,0 +1,522 @@
+# Render ve paketleme: kareleri render eder, gölgeyi ayırır, kırpar, atlasa paketler
+# (art/units_anim.py bu dosyaları sırayla aynı ad alanına yükler; MB, empty, TEAM, render_view ... build_assets.py içinden gelir)
+
+# ================================================================ 5) RENDER
+# Birlik ışığı. Gölge yakalayıcının gölgesi = gölgeli ışık / toplam ışık; gölgesiz dolgu ışığı birimi aydınlatırken
+# gölgeyi de açar. Böylece birimler aynı parlaklıkta kalır, yerdeki gölge siyah leke değil yumuşak, yarı saydam olur.
+UNIT_LIGHT = {
+    'key': 2.9, 'key_angle': 14,      # gölge düşüren güneş (açı büyüdükçe gölge kenarı yumuşar)
+    'fill': 1.6, 'fill_cam': 0.8,     # gölgesiz dolgu: güneş yönü ile kamera yönü arası
+    'rim': 2.4,                       # gölgesiz serin kontur (arkadan): zeminden ayrışır
+    'samples': 80,
+}
+
+def no_shadow(light):
+    if hasattr(light, 'use_shadow'):
+        light.use_shadow = False
+    if hasattr(light, 'cycles') and hasattr(light.cycles, 'cast_shadow'):
+        light.cycles.cast_shadow = False
+
+def add_sun(name, toward, energy, angle=8, color=(1, 1, 1), shadow=True):
+    L = bpy.data.lights.new(name, 'SUN')
+    L.energy = energy
+    L.angle = math.radians(angle)
+    L.color = color
+    if not shadow:
+        no_shadow(L)
+    o = bpy.data.objects.new(name, L)
+    o.rotation_euler = Vector(toward).normalized().to_track_quat('Z', 'Y').to_euler()
+    sc.collection.objects.link(o)
+    return o
+
+def add_rim():
+    """Birliklere arkadan serin bir kontur ışığı (gölgesiz: önde ikinci bir gölge bırakmaz)."""
+    toward = Vector((-D.x, -D.y, 0.75)).normalized()
+    return add_sun('Rim', (toward.y, toward.x, toward.z), UNIT_LIGHT['rim'], 8, (0.82, 0.9, 1.0), shadow=False)
+
+def unit_lights():
+    """Birlik render ışığını kurar; eski sahne ışığına dönmek için geri alma fonksiyonu döndürür."""
+    sun = bpy.data.objects['Sun'].data
+    saved = (sun.energy, sun.angle)
+    sun.energy = UNIT_LIGHT['key']
+    sun.angle = math.radians(UNIT_LIGHT['key_angle'])
+    fill = add_sun('Fill', SUNB.normalized() + D.normalized() * UNIT_LIGHT['fill_cam'], UNIT_LIGHT['fill'], 30, (1.0, 0.97, 0.92), shadow=False)
+    rim = add_rim()
+
+    def restore():
+        release_materials()
+        sun.energy, sun.angle = saved
+        for o in (fill, rim):
+            bpy.data.objects.remove(o, do_unlink=True)
+    return restore
+
+# Gölge düzeltme: her karenin yanında gölgesiz bir maske render edilir (birimin kendi alfası). Fark gölgedir;
+# gölge yoğunluğu yumuşakça sınırlanır (temas noktası bile siyah leke olmaz) ve gökyüzü ışığı rengine boyanır.
+SHADOW = {'floor': 0.07, 'gain': 1.25, 'cap': 0.42, 'tint': (0.05, 0.07, 0.13), 'mask_samples': 4}
+
+def read_px(p):
+    img = bpy.data.images.load(p)
+    w, h = img.size
+    px = np.empty(w * h * 4, np.float32)
+    img.pixels.foreach_get(px)
+    bpy.data.images.remove(img)
+    return px.reshape(h, w, 4), w, h
+
+def shadow_fix(a, mask):
+    A = a[..., 3]
+    Au = mask[..., 3]
+    As = np.clip((A - Au) / np.maximum(1.0 - Au, 1e-3), 0.0, 1.0)
+    As = np.where(Au > 0.995, 0.0, As)
+    As = np.clip((As - SHADOW['floor']) / (1.0 - SHADOW['floor']), 0.0, 1.0)   # gökyüzü örtmesinden gelen çok soluk geniş halo: kare kenarında kesik görünmesin
+    As2 = SHADOW['cap'] * (1.0 - np.exp(-As * SHADOW['gain'] / SHADOW['cap']))
+    A2 = Au + (1.0 - Au) * As2
+    unit = a[..., :3] * A[..., None]   # gölge siyahtır: önçarpımlı renk yalnızca birimden gelir
+    pre = unit + ((1.0 - Au) * As2)[..., None] * np.array(SHADOW['tint'], np.float32)
+    out = a.copy()
+    out[..., 3] = A2
+    out[..., :3] = np.where(A2[..., None] > 1e-4, pre / np.maximum(A2[..., None], 1e-4), 0.0)
+    return np.clip(out, 0.0, 1.0)
+
+def shadow_from_catcher(a, s_px):
+    """Tek geçiş: gölge yakalayıcı geçişi açıkken Combined (PNG) yalnızca birimi içerir (alfa = birim), gölge
+    yakalayıcı geçişi (EXR, 1 = gölgesiz) gölge miktarını S verir. İkisi shadow_fix'in beklediği biçime getirilir:
+    birleşik alfa Au + (1-Au)·S, maske alfası Au."""
+    L = 0.2126 * s_px[..., 0] + 0.7152 * s_px[..., 1] + 0.0722 * s_px[..., 2]
+    S = np.clip(1.0 - L, 0.0, 1.0)
+    Au = a[..., 3].copy()
+    A = Au + (1.0 - Au) * S
+    comb = a.copy()
+    comb[..., 3] = A
+    comb[..., :3] = np.where(A[..., None] > 1e-4, a[..., :3] * (Au / np.maximum(A, 1e-4))[..., None], 0.0)
+    m = np.zeros_like(a)
+    m[..., 3] = Au
+    return comb, m
+
+def load_trim(p, scale=1.0, thr=0.03):
+    """PNG'yi yükler; gölgeyi ayrıştırıp yumuşatır, gerekirse önçarpımlı alfayla küçültür (süper örnekleme),
+    soluk kenar gürültüsünü siler, saydam kenarları kırpar: (piksel dizisi üstten-alta, x0, y0, w, h)."""
+    a, w, h = read_px(p)
+    sp = p[:-4] + '_s.exr'
+    mp = p[:-4] + '_m.png'
+    if os.path.exists(sp):
+        s_px, sw, shh = read_px(sp)
+        if (sw, shh) == (w, h):
+            a = shadow_fix(*shadow_from_catcher(a, s_px))
+    elif os.path.exists(mp):
+        m, mw, mh = read_px(mp)
+        if (mw, mh) == (w, h):
+            a = shadow_fix(a, m)
+    if abs(scale - 1.0) > 1e-3:
+        a[..., :3] *= a[..., 3:4]
+        nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
+        t = bpy.data.images.new('rs', w, h, alpha=True, float_buffer=True)
+        t.pixels.foreach_set(a.ravel())
+        t.scale(nw, nh)
+        b = np.empty(nw * nh * 4, np.float32)
+        t.pixels.foreach_get(b)
+        bpy.data.images.remove(t)
+        a = b.reshape(nh, nw, 4)
+        al = a[..., 3:4]
+        a[..., :3] = np.where(al > 1e-4, a[..., :3] / np.maximum(al, 1e-4), 0.0)
+        a = np.clip(a, 0.0, 1.0)
+        w, h = nw, nh
+    a = np.ascontiguousarray(a[::-1])
+    a[a[..., 3] < thr] = 0.0
+    on = a[..., 3] > 0
+    ys = np.where(on.any(1))[0]
+    xs = np.where(on.any(0))[0]
+    if not len(ys):
+        return a[:2, :2], 0, 0, w, h
+    y0, y1, x0, x1 = int(ys[0]), int(ys[-1]) + 1, int(xs[0]), int(xs[-1]) + 1
+    return a[y0:y1, x0:x1], x0, y0, w, h
+
+WEBP_QUALITY = 92   # atlaslar WebP olarak da yazılır (PNG'nin ~%30'u); istemci WebP'yi yükler, PNG kayıpsız kaynak olarak kalır
+
+def to_webp(png):
+    """PNG'yi renk dönüşümü uygulamadan (Standard) WebP'ye çevirir; WebP yolunu döndürür."""
+    vs, s = sc.view_settings, sc.render.image_settings
+    saved = (vs.view_transform, vs.look, vs.exposure, s.file_format, s.color_mode, s.quality)
+    vs.view_transform, vs.look, vs.exposure = 'Standard', 'None', 0.0
+    s.file_format, s.color_mode, s.quality = 'WEBP', 'RGBA', WEBP_QUALITY
+    im = bpy.data.images.load(png)
+    out = png[:-4] + '.webp'
+    im.save_render(out, scene=sc)
+    bpy.data.images.remove(im)
+    vs.view_transform, vs.look, vs.exposure, s.file_format, s.color_mode, s.quality = saved
+    return out
+
+def pack_atlas(items, out_png, out_json, fw, fh):
+    """Raf yöntemiyle paketler (2px boşluk). items: [(isim, piksel, x0, y0)]. Phaser/TexturePacker hash JSON yazar."""
+    PAD = 2
+    order = sorted(range(len(items)), key=lambda i: -items[i][1].shape[0])
+    best = None
+    for W in (1024, 1536, 2048, 3072, 4096):
+        x = y = rowh = 0
+        place = {}
+        for i in order:
+            h, w = items[i][1].shape[:2]
+            if x + w + PAD > W:
+                x = 0
+                y += rowh + PAD
+                rowh = 0
+            place[i] = (x, y)
+            x += w + PAD
+            rowh = max(rowh, h)
+        H = (y + rowh + 3) // 4 * 4
+        if H <= 4096 and (best is None or W * H < best[0] * best[1]):
+            best = (W, H, place)
+    W, H, place = best
+    sheet = np.zeros((H, W, 4), np.float32)
+    frames = {}
+    for i, (nm, a, x0, y0) in enumerate(items):
+        px, py = place[i]
+        h, w = a.shape[:2]
+        sheet[py:py + h, px:px + w] = a
+        frames[nm] = {'frame': {'x': px, 'y': py, 'w': w, 'h': h}, 'rotated': False, 'trimmed': True,
+                      'spriteSourceSize': {'x': x0, 'y': y0, 'w': w, 'h': h}, 'sourceSize': {'w': fw, 'h': fh}}
+    out = bpy.data.images.new('atlas', W, H, alpha=True)
+    out.pixels.foreach_set(sheet[::-1].ravel())
+    out.filepath_raw = out_png
+    out.file_format = 'PNG'
+    out.save()
+    bpy.data.images.remove(out)
+    with open(out_json, 'w') as fh_:
+        json.dump({'frames': frames, 'meta': {'image': os.path.basename(to_webp(out_png)), 'size': {'w': W, 'h': H}, 'scale': '1'}}, fh_)
+    return W, H
+
+# Yönler (model +y'ye bakar, rz kök dönüşü). İstemci yansıtmayla (flipX) sol/sağ eşini üretir:
+#   front ↙/↘ çapraz-ön, back ↖/↗ çapraz-arka, side ←/→ yan, down ↓ kameraya, up ↑ kameradan uzağa  → 8 yön
+FACINGS = (('front', 0.0), ('back', math.pi / 2))
+COMBAT_FACINGS = FACINGS + (('side', math.pi / 4), ('down', -math.pi / 4), ('up', 3 * math.pi / 4))
+# Ek yönlerde yalnız sürekli oynayan çekirdek animasyonlar (atlas/VRAM tasarrufu); diğerleri istemcide çapraz yöne düşer
+EXTRA_FACING_ANIMS = ('idle', 'walk', 'run', 'attack')
+
+def unit_seq(anims):
+    return [(anim, f) for anim, (fn, n, loop, fps, hit) in anims.items() for f in range(n)]
+
+def pack_unit(man, name, anims, src, ko):
+    """_tmp'deki kareleri k_out ölçeğine indirip atlasa paketler, manifest kaydını yazar."""
+    s = ko / src['k']
+    items = []
+    fw = fh = None
+    plan = unit_plan(name, anims)
+    for facing, _, frames in plan:
+        for anim, f, i in frames:
+            a, x0, y0, fw, fh = load_trim(os.path.join(TMP, f'u2_{name}_{facing}_{anim}_{f}.png'), s)
+            items.append((facing[0] + '_' + str(i), a, x0, y0))
+    png = os.path.join(OUT, 'sprites', f'unit_{name}.png')
+    js = os.path.join(OUT, 'sprites', f'unit_{name}.json')
+    W, Hh = pack_atlas(items, png, js, fw, fh)
+    meta = {}
+    i = 0
+    for anim, (fn, n, loop, fps, hit) in anims.items():
+        meta[anim] = {'start': i, 'n': n, 'loop': loop, 'fps': fps}
+        if hit is not None:
+            meta[anim]['hit'] = hit
+        i += n
+    man.setdefault('units', {})[name] = {
+        'atlas': rel(png[:-4] + '.webp'), 'json': rel(js), 'fw': fw, 'fh': fh,
+        'ax': round(src['ax'] * fw / src['fw'], 2), 'ay': round(src['ay'] * fh / src['fh'], 2), 'k': ko,
+        'anims': meta, 'speed': anim_speeds(name), 'v': 3, 'src': src,
+        'facings': {fc: sorted({a for a, _, _ in frames}) for fc, _, frames in plan},
+    }
+    print('pack', name, fw, fh, 'atlas', W, Hh)
+
+def repack_units(man):
+    """Yeniden render etmeden paketle (ör. k_out değişince)."""
+    only = [a for a in ARGS if a.startswith('--only=')]
+    pick = only[0][7:].split(',') if only else None
+    for name, (builder, anims, kr, ko) in unit_table().items():
+        m = man.get('units', {}).get(name)
+        if not m or m.get('v') != 3 or (pick and not any(name.startswith(p) for p in pick)):
+            continue
+        src = m.get('src') or {'fw': m['fw'], 'fh': m['fh'], 'ax': m['ax'], 'ay': m['ay'], 'k': m['k']}
+        pack_unit(man, name, anims, src, ko)
+
+def unit_facings(name):
+    """İşçiler 2 yön, savaşçılar 5 yön (yansıtmayla 8)."""
+    return FACINGS if name.startswith(('miner', 'cook')) else COMBAT_FACINGS
+
+def unit_plan(name, anims):
+    """[(yön, rz, [(anim, kare, atlas_indeksi)])] — atlas indeksi tüm yönlerde aynıdır (istemci start+i ile bulur)."""
+    seq = unit_seq(anims)
+    plan = []
+    for facing, rz in unit_facings(name):
+        keep = None if facing in ('front', 'back') else EXTRA_FACING_ANIMS
+        plan.append((facing, rz, [(a, f, i) for i, (a, f) in enumerate(seq) if keep is None or a in keep]))
+    return plan
+
+def snapshot(objs):
+    """Bir pozdaki tüm nesne dönüşümleri, görünürlükleri ve eğri noktaları (kancaların ürettikleri dahil)."""
+    snap = []
+    for o in objs:
+        pts = None
+        if o.type == 'CURVE':
+            pts = [tuple(p.co) for sp in o.data.splines for p in sp.points]
+        snap.append((o, o.matrix_basis.copy(), o.hide_render, pts))
+    return snap
+
+def bake_keys(snaps):
+    """Pozları zaman çizelgesine sabit (CONSTANT) anahtar kare olarak yazar; Cycles tüm kareleri tek oturumda çizer."""
+    prefs = bpy.context.preferences.edit
+    old = prefs.keyframe_new_interpolation_type
+    prefs.keyframe_new_interpolation_type = 'CONSTANT'
+    for fr, snap in enumerate(snaps, start=1):
+        for o, M, hide, pts in snap:
+            o.matrix_basis = M
+            o.hide_render = hide
+            o.keyframe_insert('location', frame=fr)
+            o.keyframe_insert('rotation_euler', frame=fr)
+            o.keyframe_insert('scale', frame=fr)
+            o.keyframe_insert('hide_render', frame=fr)
+            if pts is not None:
+                i = 0
+                for sp in o.data.splines:
+                    for p in sp.points:
+                        p.co = pts[i]
+                        p.keyframe_insert('co', frame=fr)
+                        i += 1
+    prefs.keyframe_new_interpolation_type = old
+
+def shadow_compositor(prefix):
+    """Tek render geçişinde gölge yakalayıcı geçişini ayrıca 16-bit EXR olarak yazar (Blender 5 compositor API)."""
+    vl = bpy.context.view_layer
+    vl.cycles.use_pass_shadow_catcher = True
+    tree = bpy.data.node_groups.new('ShadowComp', 'CompositorNodeTree')
+    sc.compositing_node_group = tree
+    sc.render.use_compositing = True
+    rl = tree.nodes.new('CompositorNodeRLayers')
+    out = tree.nodes.new('NodeGroupOutput')
+    tree.interface.new_socket(name='Image', in_out='OUTPUT', socket_type='NodeSocketColor')
+    tree.links.new(rl.outputs['Image'], out.inputs[0])
+    fo = tree.nodes.new('CompositorNodeOutputFile')
+    fo.directory = os.path.dirname(prefix) + os.sep
+    fo.file_name = os.path.basename(prefix)
+    fo.format.media_type = 'IMAGE'
+    fo.format.file_format = 'OPEN_EXR'
+    fo.format.color_depth = '16'
+    fo.file_output_items.clear()
+    fo.file_output_items.new('RGBA', 's')
+    tree.links.new(rl.outputs['Shadow Catcher'], fo.inputs['s'])
+
+    def restore():
+        vl.cycles.use_pass_shadow_catcher = False
+        sc.compositing_node_group = None
+        bpy.data.node_groups.remove(tree)
+    return restore
+
+def render_unit2(man, name, builder, anims, k, ko, facings=None):
+    """Birliğin tüm yön ve animasyon karelerini tek Cycles oturumunda render eder (persistent data: sahne GPU'da kalır),
+    gölge yakalayıcı geçişi aynı geçişte EXR'a yazılır; ardından kareler eski adlarına taşınıp paketlenir."""
+    plan = unit_plan(name, anims)
+    coll = new_coll('u2_' + name)
+    root, J = builder(coll)
+    P = Pose(J)
+    objs = [o for o in coll.all_objects]
+    order, snaps, bbox = [], [], None
+    for facing, rz, frames in plan:
+        for anim, f, _ in frames:
+            P.reset()
+            root.rotation_euler.z = rz
+            fn, n = anims[anim][0], anims[anim][1]
+            fn(P, f, n)
+            bpy.context.view_layer.update()
+            P.finish()
+            b = proj_bbox(objs, (0, 0, 0), True)
+            bbox = b if bbox is None else union(bbox, b)
+            snaps.append(snapshot(objs))
+            order.append((facing, anim, f))
+    bake_keys(snaps)
+    prof = render_profile('units')
+    samples = sc.cycles.samples
+    info = render_view(os.path.join(TMP, f'b_{name}_'), [coll], (0, 0, 0), k=k, bbox=bbox, pad=6, render=False)
+    sc.frame_start, sc.frame_end = 1, len(order)
+    for f in os.listdir(TMP):
+        if f.startswith(f'b_{name}_'):
+            os.remove(os.path.join(TMP, f))
+    restore = shadow_compositor(os.path.join(TMP, f'b_{name}_'))
+    bpy.ops.render.render(animation=True)
+    restore()
+    sc.frame_start, sc.frame_end = 1, 1
+    sc.frame_set(1)
+    for fr, (facing, anim, f) in enumerate(order, start=1):
+        dst = os.path.join(TMP, f'u2_{name}_{facing}_{anim}_{f}')
+        os.replace(os.path.join(TMP, f'b_{name}_{fr:04d}.png'), dst + '.png')
+        os.replace(os.path.join(TMP, f'b_{name}_s{fr:04d}.exr'), dst + '_s.exr')
+        if os.path.exists(dst + '_m.png'):
+            os.remove(dst + '_m.png')
+    sc.cycles.samples = samples
+    drop_coll(coll)
+    pack_unit(man, name, anims, {'fw': info['w'], 'fh': info['h'], 'ax': info['ax'], 'ay': info['ay'], 'k': k}, ko)
+    print('unit', name, info['w'], info['h'], len(order), 'frames', len(plan), 'facings')
+
+def render_units(man):
+    restore = unit_lights()
+    only = [a for a in ARGS if a.startswith('--only=')]
+    pick = only[0][7:].split(',') if only else None
+    for name, (builder, anims, k, ko) in unit_table().items():
+        if pick and not any(name.startswith(p) for p in pick):
+            continue
+        render_unit2(man, name, builder, anims, k, ko)
+    man.get('units', {}).pop('goblin', None)
+    restore()
+
+def render_troops(man):
+    render_units(man)
+
+def gait_report(name, builder, anims):
+    """Ayak kayması ölçümü: basış evresinde yerdeki temas noktası (topuk ya da parmak) gövdenin ilerleyişiyle birlikte
+    sabit kalmalı. Model çerçevesinde gövde durur, ayak S/duty hızla geri kayar; bunu ekleyip sapmayı mm cinsinden yazar."""
+    coll = new_coll('gr_' + name)
+    root, J = builder(coll)
+    P = Pose(J)
+    inv = None
+    for anim, G in (('walk', WALK), ('run', RUN)):
+        if anim not in anims or 'anL' not in J:
+            continue
+        fn = anims[anim][0]
+        steps = 96
+        dev, zs = [], []
+        seg = []
+        for i in range(steps):
+            t = i / steps
+            P.reset()
+            fn(P, t * G['n'], G['n'])
+            bpy.context.view_layer.update()
+            P.finish()
+            inv = root.matrix_world.inverted()
+            an = J['anL']
+            heel = inv @ (an.matrix_world @ Vector((0, -HEEL, -ANK_H)))
+            toe = inv @ (an.matrix_world @ Vector((0, TOE, -ANK_H)))
+            c = heel if heel.z < toe.z else toe
+            if (t % 1.0) < G['duty'] - 1e-6:
+                seg.append((t, c.y + G['S'] / G['duty'] * t, c.z, 'h' if c is heel else 't'))
+        # temas noktası değiştiğinde (topuk → parmak) ayrı ölç
+        for kind in ('h', 't'):
+            pts = [x for x in seg if x[3] == kind]
+            if len(pts) > 2:
+                ys = [x[1] for x in pts]
+                dev.append((kind, round((max(ys) - min(ys)) * 1000, 1), round(max(x[2] for x in pts) * 1000, 1)))
+        print('GAIT', name, anim, 'speed', round(gait_speed(G), 3), 'm/s', 'slide/lift mm', dev)
+    if 'hk_fl' in J:
+        for anim, G in (('walk', H_WALK), ('run', H_RUN)):
+            fn = anims[anim][0]
+            steps = 80
+            for leg in ('fl', 'bl'):
+                pts = []
+                for i in range(steps):
+                    t = i / steps
+                    P.reset()
+                    fn(P, t * G['n'], G['n'])
+                    bpy.context.view_layer.update()
+                    inv = root.matrix_world.inverted()
+                    sole = inv @ (J['hk_' + leg].matrix_world @ H_V2)
+                    if ((t + G['offs'][leg]) % 1.0) < G['duty'] - 1e-6:
+                        pts.append((sole.y + G['S'] / G['duty'] * ((t + G['offs'][leg]) % 1.0), sole.z))
+                ys = [p[0] for p in pts]
+                print('GAIT', name, anim, leg, 'speed', KNIGHT_SPEED[anim], 'slide mm', round((max(ys) - min(ys)) * 1000, 1),
+                      'lift mm', round(max(p[1] for p in pts) * 1000, 1))
+    drop_coll(coll)
+
+def render_poses(man):
+    """Hızlı kontrol: her animasyondan birkaç kare tek bir kontrol sayfasında (yalnızca _tmp)."""
+    restore = unit_lights()
+    only = [a for a in ARGS if a.startswith('--only=')]
+    pick = only[0][7:].split(',') if only else ['soldier_red', 'knight_red', 'archer_red']
+    U = unit_table()
+    samples = sc.cycles.samples
+    sc.cycles.samples = 12
+    for name in pick:
+        builder, anims, k, ko = U[name]
+        gait_report(name, builder, anims)
+        coll = new_coll('pp_' + name)
+        root, J = builder(coll)
+        P = Pose(J)
+        objs = [o for o in coll.all_objects]
+        rows = []
+        for anim, (fn, n, loop, fps, hit) in anims.items():
+            row = []
+            for f in range(0, n, max(1, n // 6)):
+                P.reset()
+                root.rotation_euler.z = 0.0
+                fn(P, f, n)
+                bpy.context.view_layer.update()
+                P.finish()
+                p = os.path.join(TMP, f'pp_{name}_{anim}_{f}.png')
+                row.append(p)
+            rows.append(row)
+        # ortak çerçeve
+        bbox = None
+        for anim, (fn, n, loop, fps, hit) in anims.items():
+            for f in range(0, n, max(1, n // 6)):
+                P.reset()
+                fn(P, f, n)
+                bpy.context.view_layer.update()
+                P.finish()
+                b = proj_bbox(objs, (0, 0, 0), True)
+                bbox = b if bbox is None else union(bbox, b)
+        info = None
+        for anim, (fn, n, loop, fps, hit) in anims.items():
+            for f in range(0, n, max(1, n // 6)):
+                P.reset()
+                fn(P, f, n)
+                bpy.context.view_layer.update()
+                P.finish()
+                info = render_view(os.path.join(TMP, f'pp_{name}_{anim}_{f}.png'), [coll], (0, 0, 0), k=1.4, bbox=bbox, pad=4, transparent=False)
+        cols = max(len(r) for r in rows)
+        rows = [r + [r[-1]] * (cols - len(r)) for r in rows]
+        assemble(rows, os.path.join(TMP, f'poses_{name}.png'), info['w'], info['h'], cols)
+        drop_coll(coll)
+    sc.cycles.samples = samples
+    restore()
+
+
+def render_closeup(man):
+    """Yakın plan kontrol sayfası: --only=birim --anims=walk,run · satırlar: her animasyon için yan ve ön görünüş."""
+    restore = unit_lights()
+    only = [a for a in ARGS if a.startswith('--only=')]
+    name = only[0][7:].split(',')[0] if only else 'soldier_red'
+    an = [a for a in ARGS if a.startswith('--anims=')]
+    pick = an[0][8:].split(',') if an else ['walk', 'run']
+    builder, anims, k, ko = unit_table()[name]
+    coll = new_coll('cu_' + name)
+    root, J = builder(coll)
+    P = Pose(J)
+    objs = [o for o in coll.all_objects]
+    views = (('side', math.pi / 4), ('front', 0.0))
+    frames = []
+    for anim in pick:
+        fn, n = anims[anim][0], anims[anim][1]
+        for view, rz in views:
+            frames.append([(anim, view, rz, fn, n, f) for f in range(0, n, max(1, n // 8))][:8])
+    bbox = None
+    for row in frames:
+        for anim, view, rz, fn, n, f in row:
+            P.reset()
+            root.rotation_euler.z = rz
+            fn(P, f, n)
+            bpy.context.view_layer.update()
+            P.finish()
+            b = proj_bbox(objs, (0, 0, 0), True)
+            bbox = b if bbox is None else union(bbox, b)
+    samples = sc.cycles.samples
+    sc.cycles.samples = 32
+    grid, info = [], None
+    for row in frames:
+        paths = []
+        for anim, view, rz, fn, n, f in row:
+            P.reset()
+            root.rotation_euler.z = rz
+            fn(P, f, n)
+            bpy.context.view_layer.update()
+            P.finish()
+            p = os.path.join(TMP, f'cu_{name}_{anim}_{view}_{f}.png')
+            info = render_view(p, [coll], (0, 0, 0), k=4.0, bbox=bbox, pad=4, transparent=False)
+            paths.append(p)
+        grid.append(paths)
+    cols = max(len(r) for r in grid)
+    grid = [r + [r[-1]] * (cols - len(r)) for r in grid]
+    assemble(grid, os.path.join(TMP, f'closeup_{name}.png'), info['w'], info['h'], cols)
+    sc.cycles.samples = samples
+    drop_coll(coll)
+    restore()

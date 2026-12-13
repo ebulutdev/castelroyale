@@ -1,0 +1,2877 @@
+{
+ "ppu": 67.88225099390857,
+ "icons": {
+  "coin": "assets/icons/coin.png",
+  "hammer": "assets/icons/hammer.png",
+  "helmet": "assets/icons/helmet.png",
+  "chest": "assets/icons/chest.png",
+  "spyglass": "assets/icons/spyglass.png",
+  "up": "assets/icons/up.png",
+  "swords": "assets/icons/swords.png",
+  "shield_red": "assets/icons/shield_red.png",
+  "shield_blue": "assets/icons/shield_blue.png",
+  "food": "assets/icons/food.png"
+ },
+ "units": {
+  "soldier_red": {
+   "atlas": "assets/sprites/unit_soldier_red.webp",
+   "json": "assets/sprites/unit_soldier_red.json",
+   "fw": 256,
+   "fh": 182,
+   "ax": 106.95,
+   "ay": 116.46,
+   "k": 1.5,
+   "anims": {
+    "idle": {
+     "start": 0,
+     "n": 8,
+     "loop": true,
+     "fps": 6
+    },
+    "idle2": {
+     "start": 8,
+     "n": 16,
+     "loop": true,
+     "fps": 8
+    },
+    "walk": {
+     "start": 24,
+     "n": 16,
+     "loop": true,
+     "fps": 34
+    },
+    "run": {
+     "start": 40,
+     "n": 12,
+     "loop": true,
+     "fps": 30
+    },
+    "attack": {
+     "start": 52,
+     "n": 10,
+     "loop": true,
+     "fps": 14,
+     "hit": 5
+    },
+    "hurt": {
+     "start": 62,
+     "n": 4,
+     "loop": false,
+     "fps": 16
+    },
+    "death": {
+     "start": 66,
+     "n": 12,
+     "loop": false,
+     "fps": 12
+    },
+    "stun": {
+     "start": 78,
+     "n": 8,
+     "loop": true,
+     "fps": 8
+    },
+    "skill": {
+     "start": 86,
+     "n": 10,
+     "loop": false,
+     "fps": 16,
+     "hit": 5
+    }
+   },
+   "speed": {
+    "walk": 1.558,
+    "run": 2.361
+   },
+   "v": 3,
+   "src": {
+    "fw": 341,
+    "fh": 243,
+    "ax": 142.46,
+    "ay": 155.49,
+    "k": 2.0
+   },
+   "facings": {
+    "front": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "idle2",
+     "run",
+     "skill",
+     "stun",
+     "walk"
+    ],
+    "back": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "idle2",
+     "run",
+     "skill",
+     "stun",
+     "walk"
+    ],
+    "side": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "down": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "up": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ]
+   }
+  },
+  "soldier_blue": {
+   "atlas": "assets/sprites/unit_soldier_blue.webp",
+   "json": "assets/sprites/unit_soldier_blue.json",
+   "fw": 256,
+   "fh": 182,
+   "ax": 106.95,
+   "ay": 116.46,
+   "k": 1.5,
+   "anims": {
+    "idle": {
+     "start": 0,
+     "n": 8,
+     "loop": true,
+     "fps": 6
+    },
+    "idle2": {
+     "start": 8,
+     "n": 16,
+     "loop": true,
+     "fps": 8
+    },
+    "walk": {
+     "start": 24,
+     "n": 16,
+     "loop": true,
+     "fps": 34
+    },
+    "run": {
+     "start": 40,
+     "n": 12,
+     "loop": true,
+     "fps": 30
+    },
+    "attack": {
+     "start": 52,
+     "n": 10,
+     "loop": true,
+     "fps": 14,
+     "hit": 5
+    },
+    "hurt": {
+     "start": 62,
+     "n": 4,
+     "loop": false,
+     "fps": 16
+    },
+    "death": {
+     "start": 66,
+     "n": 12,
+     "loop": false,
+     "fps": 12
+    },
+    "stun": {
+     "start": 78,
+     "n": 8,
+     "loop": true,
+     "fps": 8
+    },
+    "skill": {
+     "start": 86,
+     "n": 10,
+     "loop": false,
+     "fps": 16,
+     "hit": 5
+    }
+   },
+   "speed": {
+    "walk": 1.558,
+    "run": 2.361
+   },
+   "v": 3,
+   "src": {
+    "fw": 341,
+    "fh": 243,
+    "ax": 142.46,
+    "ay": 155.49,
+    "k": 2.0
+   },
+   "facings": {
+    "front": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "idle2",
+     "run",
+     "skill",
+     "stun",
+     "walk"
+    ],
+    "back": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "idle2",
+     "run",
+     "skill",
+     "stun",
+     "walk"
+    ],
+    "side": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "down": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "up": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ]
+   }
+  },
+  "knight_red": {
+   "atlas": "assets/sprites/unit_knight_red.webp",
+   "json": "assets/sprites/unit_knight_red.json",
+   "fw": 260,
+   "fh": 202,
+   "ax": 89.31,
+   "ay": 141.21,
+   "k": 1.4,
+   "anims": {
+    "idle": {
+     "start": 0,
+     "n": 8,
+     "loop": true,
+     "fps": 6
+    },
+    "graze": {
+     "start": 8,
+     "n": 12,
+     "loop": true,
+     "fps": 7
+    },
+    "walk": {
+     "start": 20,
+     "n": 12,
+     "loop": true,
+     "fps": 12
+    },
+    "run": {
+     "start": 32,
+     "n": 8,
+     "loop": true,
+     "fps": 16
+    },
+    "attack": {
+     "start": 40,
+     "n": 10,
+     "loop": true,
+     "fps": 12,
+     "hit": 5
+    },
+    "hurt": {
+     "start": 50,
+     "n": 4,
+     "loop": false,
+     "fps": 16
+    },
+    "death": {
+     "start": 54,
+     "n": 14,
+     "loop": false,
+     "fps": 12
+    },
+    "stun": {
+     "start": 68,
+     "n": 8,
+     "loop": true,
+     "fps": 8
+    },
+    "skill": {
+     "start": 76,
+     "n": 10,
+     "loop": false,
+     "fps": 13,
+     "hit": 7
+    }
+   },
+   "speed": {
+    "walk": 0.477,
+    "run": 2.353
+   },
+   "v": 3,
+   "src": {
+    "fw": 334,
+    "fh": 260,
+    "ax": 114.73,
+    "ay": 181.75,
+    "k": 1.8
+   },
+   "facings": {
+    "front": [
+     "attack",
+     "death",
+     "graze",
+     "hurt",
+     "idle",
+     "run",
+     "skill",
+     "stun",
+     "walk"
+    ],
+    "back": [
+     "attack",
+     "death",
+     "graze",
+     "hurt",
+     "idle",
+     "run",
+     "skill",
+     "stun",
+     "walk"
+    ],
+    "side": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "down": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "up": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ]
+   }
+  },
+  "knight_blue": {
+   "atlas": "assets/sprites/unit_knight_blue.webp",
+   "json": "assets/sprites/unit_knight_blue.json",
+   "fw": 260,
+   "fh": 202,
+   "ax": 89.31,
+   "ay": 141.21,
+   "k": 1.4,
+   "anims": {
+    "idle": {
+     "start": 0,
+     "n": 8,
+     "loop": true,
+     "fps": 6
+    },
+    "graze": {
+     "start": 8,
+     "n": 12,
+     "loop": true,
+     "fps": 7
+    },
+    "walk": {
+     "start": 20,
+     "n": 12,
+     "loop": true,
+     "fps": 12
+    },
+    "run": {
+     "start": 32,
+     "n": 8,
+     "loop": true,
+     "fps": 16
+    },
+    "attack": {
+     "start": 40,
+     "n": 10,
+     "loop": true,
+     "fps": 12,
+     "hit": 5
+    },
+    "hurt": {
+     "start": 50,
+     "n": 4,
+     "loop": false,
+     "fps": 16
+    },
+    "death": {
+     "start": 54,
+     "n": 14,
+     "loop": false,
+     "fps": 12
+    },
+    "stun": {
+     "start": 68,
+     "n": 8,
+     "loop": true,
+     "fps": 8
+    },
+    "skill": {
+     "start": 76,
+     "n": 10,
+     "loop": false,
+     "fps": 13,
+     "hit": 7
+    }
+   },
+   "speed": {
+    "walk": 0.477,
+    "run": 2.353
+   },
+   "v": 3,
+   "src": {
+    "fw": 334,
+    "fh": 260,
+    "ax": 114.73,
+    "ay": 181.75,
+    "k": 1.8
+   },
+   "facings": {
+    "front": [
+     "attack",
+     "death",
+     "graze",
+     "hurt",
+     "idle",
+     "run",
+     "skill",
+     "stun",
+     "walk"
+    ],
+    "back": [
+     "attack",
+     "death",
+     "graze",
+     "hurt",
+     "idle",
+     "run",
+     "skill",
+     "stun",
+     "walk"
+    ],
+    "side": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "down": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "up": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ]
+   }
+  },
+  "archer_red": {
+   "atlas": "assets/sprites/unit_archer_red.webp",
+   "json": "assets/sprites/unit_archer_red.json",
+   "fw": 200,
+   "fh": 164,
+   "ax": 71.17,
+   "ay": 118.81,
+   "k": 1.5,
+   "anims": {
+    "idle": {
+     "start": 0,
+     "n": 8,
+     "loop": true,
+     "fps": 6
+    },
+    "idle2": {
+     "start": 8,
+     "n": 16,
+     "loop": true,
+     "fps": 8
+    },
+    "walk": {
+     "start": 24,
+     "n": 16,
+     "loop": true,
+     "fps": 34
+    },
+    "run": {
+     "start": 40,
+     "n": 12,
+     "loop": true,
+     "fps": 30
+    },
+    "attack": {
+     "start": 52,
+     "n": 10,
+     "loop": true,
+     "fps": 10,
+     "hit": 7
+    },
+    "hurt": {
+     "start": 62,
+     "n": 4,
+     "loop": false,
+     "fps": 16
+    },
+    "death": {
+     "start": 66,
+     "n": 12,
+     "loop": false,
+     "fps": 12
+    },
+    "stun": {
+     "start": 78,
+     "n": 8,
+     "loop": true,
+     "fps": 8
+    },
+    "skill": {
+     "start": 86,
+     "n": 10,
+     "loop": false,
+     "fps": 13,
+     "hit": 6
+    }
+   },
+   "speed": {
+    "walk": 1.558,
+    "run": 2.361
+   },
+   "v": 3,
+   "src": {
+    "fw": 266,
+    "fh": 218,
+    "ax": 94.65,
+    "ay": 157.93,
+    "k": 2.0
+   },
+   "facings": {
+    "front": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "idle2",
+     "run",
+     "skill",
+     "stun",
+     "walk"
+    ],
+    "back": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "idle2",
+     "run",
+     "skill",
+     "stun",
+     "walk"
+    ],
+    "side": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "down": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "up": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ]
+   }
+  },
+  "archer_blue": {
+   "atlas": "assets/sprites/unit_archer_blue.webp",
+   "json": "assets/sprites/unit_archer_blue.json",
+   "fw": 200,
+   "fh": 164,
+   "ax": 71.17,
+   "ay": 118.81,
+   "k": 1.5,
+   "anims": {
+    "idle": {
+     "start": 0,
+     "n": 8,
+     "loop": true,
+     "fps": 6
+    },
+    "idle2": {
+     "start": 8,
+     "n": 16,
+     "loop": true,
+     "fps": 8
+    },
+    "walk": {
+     "start": 24,
+     "n": 16,
+     "loop": true,
+     "fps": 34
+    },
+    "run": {
+     "start": 40,
+     "n": 12,
+     "loop": true,
+     "fps": 30
+    },
+    "attack": {
+     "start": 52,
+     "n": 10,
+     "loop": true,
+     "fps": 10,
+     "hit": 7
+    },
+    "hurt": {
+     "start": 62,
+     "n": 4,
+     "loop": false,
+     "fps": 16
+    },
+    "death": {
+     "start": 66,
+     "n": 12,
+     "loop": false,
+     "fps": 12
+    },
+    "stun": {
+     "start": 78,
+     "n": 8,
+     "loop": true,
+     "fps": 8
+    },
+    "skill": {
+     "start": 86,
+     "n": 10,
+     "loop": false,
+     "fps": 13,
+     "hit": 6
+    }
+   },
+   "speed": {
+    "walk": 1.558,
+    "run": 2.361
+   },
+   "v": 3,
+   "src": {
+    "fw": 266,
+    "fh": 218,
+    "ax": 94.65,
+    "ay": 157.93,
+    "k": 2.0
+   },
+   "facings": {
+    "front": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "idle2",
+     "run",
+     "skill",
+     "stun",
+     "walk"
+    ],
+    "back": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "idle2",
+     "run",
+     "skill",
+     "stun",
+     "walk"
+    ],
+    "side": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "down": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "up": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ]
+   }
+  },
+  "miner_red": {
+   "atlas": "assets/sprites/unit_miner_red.webp",
+   "json": "assets/sprites/unit_miner_red.json",
+   "fw": 164,
+   "fh": 115,
+   "ax": 55.22,
+   "ay": 85.91,
+   "k": 1.4,
+   "anims": {
+    "idle": {
+     "start": 0,
+     "n": 8,
+     "loop": true,
+     "fps": 6
+    },
+    "walk": {
+     "start": 8,
+     "n": 16,
+     "loop": true,
+     "fps": 34
+    },
+    "work": {
+     "start": 24,
+     "n": 8,
+     "loop": true,
+     "fps": 9,
+     "hit": 4
+    }
+   },
+   "speed": {
+    "walk": 1.558,
+    "run": 2.361
+   },
+   "v": 3,
+   "src": {
+    "fw": 235,
+    "fh": 164,
+    "ax": 79.12,
+    "ay": 122.51,
+    "k": 2.0
+   },
+   "facings": {
+    "front": [
+     "idle",
+     "walk",
+     "work"
+    ],
+    "back": [
+     "idle",
+     "walk",
+     "work"
+    ]
+   }
+  },
+  "miner_blue": {
+   "atlas": "assets/sprites/unit_miner_blue.webp",
+   "json": "assets/sprites/unit_miner_blue.json",
+   "fw": 164,
+   "fh": 115,
+   "ax": 55.22,
+   "ay": 85.91,
+   "k": 1.4,
+   "anims": {
+    "idle": {
+     "start": 0,
+     "n": 8,
+     "loop": true,
+     "fps": 6
+    },
+    "walk": {
+     "start": 8,
+     "n": 16,
+     "loop": true,
+     "fps": 34
+    },
+    "work": {
+     "start": 24,
+     "n": 8,
+     "loop": true,
+     "fps": 9,
+     "hit": 4
+    }
+   },
+   "speed": {
+    "walk": 1.558,
+    "run": 2.361
+   },
+   "v": 3,
+   "src": {
+    "fw": 235,
+    "fh": 164,
+    "ax": 79.12,
+    "ay": 122.51,
+    "k": 2.0
+   },
+   "facings": {
+    "front": [
+     "idle",
+     "walk",
+     "work"
+    ],
+    "back": [
+     "idle",
+     "walk",
+     "work"
+    ]
+   }
+  },
+  "cook_red": {
+   "atlas": "assets/sprites/unit_cook_red.webp",
+   "json": "assets/sprites/unit_cook_red.json",
+   "fw": 153,
+   "fh": 121,
+   "ax": 55.26,
+   "ay": 90.99,
+   "k": 1.4,
+   "anims": {
+    "idle": {
+     "start": 0,
+     "n": 8,
+     "loop": true,
+     "fps": 6
+    },
+    "walk": {
+     "start": 8,
+     "n": 16,
+     "loop": true,
+     "fps": 34
+    },
+    "work": {
+     "start": 24,
+     "n": 8,
+     "loop": true,
+     "fps": 9,
+     "hit": 4
+    }
+   },
+   "speed": {
+    "walk": 1.558,
+    "run": 2.361
+   },
+   "v": 3,
+   "src": {
+    "fw": 219,
+    "fh": 173,
+    "ax": 79.1,
+    "ay": 130.1,
+    "k": 2.0
+   },
+   "facings": {
+    "front": [
+     "idle",
+     "walk",
+     "work"
+    ],
+    "back": [
+     "idle",
+     "walk",
+     "work"
+    ]
+   }
+  },
+  "cook_blue": {
+   "atlas": "assets/sprites/unit_cook_blue.webp",
+   "json": "assets/sprites/unit_cook_blue.json",
+   "fw": 153,
+   "fh": 121,
+   "ax": 55.26,
+   "ay": 90.99,
+   "k": 1.4,
+   "anims": {
+    "idle": {
+     "start": 0,
+     "n": 8,
+     "loop": true,
+     "fps": 6
+    },
+    "walk": {
+     "start": 8,
+     "n": 16,
+     "loop": true,
+     "fps": 34
+    },
+    "work": {
+     "start": 24,
+     "n": 8,
+     "loop": true,
+     "fps": 9,
+     "hit": 4
+    }
+   },
+   "speed": {
+    "walk": 1.558,
+    "run": 2.361
+   },
+   "v": 3,
+   "src": {
+    "fw": 219,
+    "fh": 173,
+    "ax": 79.1,
+    "ay": 130.1,
+    "k": 2.0
+   },
+   "facings": {
+    "front": [
+     "idle",
+     "walk",
+     "work"
+    ],
+    "back": [
+     "idle",
+     "walk",
+     "work"
+    ]
+   }
+  }
+ },
+ "sprites": {
+  "tower_red_1": {
+   "w": 861,
+   "h": 622,
+   "ax": 261.45,
+   "ay": 450.67,
+   "k": 2.0,
+   "file": "assets/sprites/tower_red_1.png"
+  },
+  "tower_red_2": {
+   "w": 887,
+   "h": 645,
+   "ax": 261.44,
+   "ay": 473.68,
+   "k": 2.0,
+   "file": "assets/sprites/tower_red_2.png"
+  },
+  "tower_red_3": {
+   "w": 913,
+   "h": 668,
+   "ax": 261.42,
+   "ay": 496.69,
+   "k": 2.0,
+   "file": "assets/sprites/tower_red_3.png"
+  },
+  "tower_red_4": {
+   "w": 1056,
+   "h": 795,
+   "ax": 261.32,
+   "ay": 623.54,
+   "k": 2.0,
+   "file": "assets/sprites/tower_red_4.png"
+  },
+  "tower_red_5": {
+   "w": 1125,
+   "h": 872,
+   "ax": 261.56,
+   "ay": 700.74,
+   "k": 2.0,
+   "file": "assets/sprites/tower_red_5.png"
+  },
+  "tower_blue_1": {
+   "w": 861,
+   "h": 622,
+   "ax": 261.45,
+   "ay": 450.67,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_1.png"
+  },
+  "tower_blue_2": {
+   "w": 887,
+   "h": 645,
+   "ax": 261.44,
+   "ay": 473.68,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_2.png"
+  },
+  "tower_blue_3": {
+   "w": 913,
+   "h": 668,
+   "ax": 261.42,
+   "ay": 496.69,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_3.png"
+  },
+  "tower_blue_4": {
+   "w": 1056,
+   "h": 795,
+   "ax": 261.32,
+   "ay": 623.54,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_4.png"
+  },
+  "tower_blue_5": {
+   "w": 1125,
+   "h": 872,
+   "ax": 261.56,
+   "ay": 700.74,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_5.png"
+  },
+  "palisade_0": {
+   "w": 310,
+   "h": 245,
+   "ax": 98.01,
+   "ay": 169.05,
+   "k": 2.0,
+   "file": "assets/sprites/palisade_0.png"
+  },
+  "palisade_1": {
+   "w": 301,
+   "h": 258,
+   "ax": 98.06,
+   "ay": 183.39,
+   "k": 2.0,
+   "file": "assets/sprites/palisade_1.png"
+  },
+  "wall_2": {
+   "w": 483,
+   "h": 359,
+   "ax": 189.85,
+   "ay": 228.12,
+   "k": 2.0,
+   "file": "assets/sprites/wall_2.png"
+  },
+  "palisade_3": {
+   "w": 371,
+   "h": 295,
+   "ax": 126.61,
+   "ay": 199.13,
+   "k": 2.0,
+   "file": "assets/sprites/palisade_3.png"
+  },
+  "wall_4": {
+   "w": 483,
+   "h": 359,
+   "ax": 189.85,
+   "ay": 228.12,
+   "k": 2.0,
+   "file": "assets/sprites/wall_4.png"
+  },
+  "palisade_5": {
+   "w": 355,
+   "h": 288,
+   "ax": 126.97,
+   "ay": 192.65,
+   "k": 2.0,
+   "file": "assets/sprites/palisade_5.png"
+  },
+  "wall_6": {
+   "w": 368,
+   "h": 278,
+   "ax": 132.35,
+   "ay": 187.62,
+   "k": 2.0,
+   "file": "assets/sprites/wall_6.png"
+  },
+  "wall2_7": {
+   "w": 314,
+   "h": 240,
+   "ax": 90.47,
+   "ay": 179.09,
+   "k": 2.0,
+   "file": "assets/sprites/wall2_7.png"
+  },
+  "palisade_8": {
+   "w": 443,
+   "h": 338,
+   "ax": 165.28,
+   "ay": 215.97,
+   "k": 2.0,
+   "file": "assets/sprites/palisade_8.png"
+  },
+  "palisade_9": {
+   "w": 427,
+   "h": 341,
+   "ax": 164.96,
+   "ay": 218.54,
+   "k": 2.0,
+   "file": "assets/sprites/palisade_9.png"
+  },
+  "crate_10": {
+   "w": 143,
+   "h": 114,
+   "ax": 50.02,
+   "ay": 76.11,
+   "k": 2.0,
+   "file": "assets/sprites/crate_10.png"
+  },
+  "crate2_11": {
+   "w": 137,
+   "h": 109,
+   "ax": 40.38,
+   "ay": 78.3,
+   "k": 2.0,
+   "file": "assets/sprites/crate2_11.png"
+  },
+  "crate_12": {
+   "w": 101,
+   "h": 81,
+   "ax": 36.61,
+   "ay": 52.89,
+   "k": 2.0,
+   "file": "assets/sprites/crate_12.png"
+  },
+  "barrel_13": {
+   "w": 110,
+   "h": 88,
+   "ax": 34.08,
+   "ay": 64.71,
+   "k": 2.0,
+   "file": "assets/sprites/barrel_13.png"
+  },
+  "barrel_14": {
+   "w": 110,
+   "h": 88,
+   "ax": 34.08,
+   "ay": 64.71,
+   "k": 2.0,
+   "file": "assets/sprites/barrel_14.png"
+  },
+  "well_15": {
+   "w": 346,
+   "h": 258,
+   "ax": 104.4,
+   "ay": 203.15,
+   "k": 2.0,
+   "file": "assets/sprites/well_15.png"
+  },
+  "scarecrow_16": {
+   "w": 239,
+   "h": 168,
+   "ax": 62.69,
+   "ay": 150.83,
+   "k": 2.0,
+   "file": "assets/sprites/scarecrow_16.png"
+  },
+  "b_wood_post": {
+   "w": 154,
+   "h": 137,
+   "ax": 20.98,
+   "ay": 115.65,
+   "k": 2.0,
+   "file": "assets/sprites/b_wood_post.png"
+  },
+  "b_wood_px": {
+   "w": 177,
+   "h": 155,
+   "ax": 2.0,
+   "ay": 99.6,
+   "k": 2.0,
+   "file": "assets/sprites/b_wood_px.png"
+  },
+  "b_wood_nx": {
+   "w": 147,
+   "h": 125,
+   "ax": 50.14,
+   "ay": 121.88,
+   "k": 2.0,
+   "file": "assets/sprites/b_wood_nx.png"
+  },
+  "b_wood_py": {
+   "w": 164,
+   "h": 147,
+   "ax": 69.69,
+   "ay": 91.5,
+   "k": 2.0,
+   "file": "assets/sprites/b_wood_py.png"
+  },
+  "b_wood_ny": {
+   "w": 183,
+   "h": 139,
+   "ax": 21.44,
+   "ay": 135.08,
+   "k": 2.0,
+   "file": "assets/sprites/b_wood_ny.png"
+  },
+  "b_stone_post": {
+   "w": 201,
+   "h": 158,
+   "ax": 53.67,
+   "ay": 123.33,
+   "k": 2.0,
+   "file": "assets/sprites/b_stone_post.png"
+  },
+  "b_stone_px": {
+   "w": 166,
+   "h": 132,
+   "ax": 25.73,
+   "ay": 79.92,
+   "k": 2.0,
+   "file": "assets/sprites/b_stone_px.png"
+  },
+  "b_stone_nx": {
+   "w": 166,
+   "h": 133,
+   "ax": 73.73,
+   "ay": 113.8,
+   "k": 2.0,
+   "file": "assets/sprites/b_stone_nx.png"
+  },
+  "b_stone_py": {
+   "w": 166,
+   "h": 133,
+   "ax": 73.73,
+   "ay": 79.87,
+   "k": 2.0,
+   "file": "assets/sprites/b_stone_py.png"
+  },
+  "b_stone_ny": {
+   "w": 166,
+   "h": 132,
+   "ax": 25.73,
+   "ay": 113.56,
+   "k": 2.0,
+   "file": "assets/sprites/b_stone_ny.png"
+  },
+  "b_archer_red": {
+   "w": 382,
+   "h": 346,
+   "ax": 92.93,
+   "ay": 285.33,
+   "k": 2.0,
+   "file": "assets/sprites/b_archer_red.png"
+  },
+  "b_archer_blue": {
+   "w": 382,
+   "h": 346,
+   "ax": 92.93,
+   "ay": 285.33,
+   "k": 2.0,
+   "file": "assets/sprites/b_archer_blue.png"
+  },
+  "b_fire_red": {
+   "w": 372,
+   "h": 274,
+   "ax": 119.74,
+   "ay": 209.44,
+   "k": 2.0,
+   "file": "assets/sprites/b_fire_red.png"
+  },
+  "b_fire_blue": {
+   "w": 372,
+   "h": 274,
+   "ax": 119.74,
+   "ay": 209.44,
+   "k": 2.0,
+   "file": "assets/sprites/b_fire_blue.png"
+  },
+  "b_double_red": {
+   "w": 462,
+   "h": 438,
+   "ax": 98.59,
+   "ay": 356.09,
+   "k": 2.0,
+   "file": "assets/sprites/b_double_red.png"
+  },
+  "b_double_blue": {
+   "w": 462,
+   "h": 438,
+   "ax": 98.59,
+   "ay": 356.09,
+   "k": 2.0,
+   "file": "assets/sprites/b_double_blue.png"
+  },
+  "b_catapult_red": {
+   "w": 433,
+   "h": 359,
+   "ax": 103.81,
+   "ay": 283.04,
+   "k": 2.0,
+   "file": "assets/sprites/b_catapult_red.png"
+  },
+  "b_catapult_blue": {
+   "w": 433,
+   "h": 359,
+   "ax": 103.81,
+   "ay": 283.04,
+   "k": 2.0,
+   "file": "assets/sprites/b_catapult_blue.png"
+  },
+  "crate_0": {
+   "w": 143,
+   "h": 114,
+   "ax": 50.02,
+   "ay": 76.11,
+   "k": 2.0,
+   "file": "assets/sprites/crate_0.png"
+  },
+  "crate2_1": {
+   "w": 137,
+   "h": 109,
+   "ax": 40.38,
+   "ay": 78.3,
+   "k": 2.0,
+   "file": "assets/sprites/crate2_1.png"
+  },
+  "crate_2": {
+   "w": 101,
+   "h": 81,
+   "ax": 36.61,
+   "ay": 52.89,
+   "k": 2.0,
+   "file": "assets/sprites/crate_2.png"
+  },
+  "barrel_3": {
+   "w": 110,
+   "h": 88,
+   "ax": 34.08,
+   "ay": 64.71,
+   "k": 2.0,
+   "file": "assets/sprites/barrel_3.png"
+  },
+  "barrel_4": {
+   "w": 110,
+   "h": 88,
+   "ax": 34.08,
+   "ay": 64.71,
+   "k": 2.0,
+   "file": "assets/sprites/barrel_4.png"
+  },
+  "well_5": {
+   "w": 346,
+   "h": 258,
+   "ax": 104.4,
+   "ay": 203.15,
+   "k": 2.0,
+   "file": "assets/sprites/well_5.png"
+  },
+  "scarecrow_6": {
+   "w": 237,
+   "h": 167,
+   "ax": 61.18,
+   "ay": 150.66,
+   "k": 2.0,
+   "file": "assets/sprites/scarecrow_6.png"
+  },
+  "c_knight_red": {
+   "w": 391,
+   "h": 417,
+   "ax": 165.78,
+   "ay": 286.92,
+   "k": 2.0,
+   "file": "assets/sprites/c_knight_red.png"
+  },
+  "c_knight_blue": {
+   "w": 391,
+   "h": 417,
+   "ax": 165.78,
+   "ay": 286.92,
+   "k": 2.0,
+   "file": "assets/sprites/c_knight_blue.png"
+  },
+  "c_archer_red": {
+   "w": 380,
+   "h": 300,
+   "ax": 147.61,
+   "ay": 200.88,
+   "k": 2.0,
+   "file": "assets/sprites/c_archer_red.png"
+  },
+  "c_archer_blue": {
+   "w": 380,
+   "h": 300,
+   "ax": 147.61,
+   "ay": 200.88,
+   "k": 2.0,
+   "file": "assets/sprites/c_archer_blue.png"
+  },
+  "c_mine_red": {
+   "w": 301,
+   "h": 320,
+   "ax": 136.59,
+   "ay": 220.62,
+   "k": 2.0,
+   "file": "assets/sprites/c_mine_red.png"
+  },
+  "c_mine_blue": {
+   "w": 301,
+   "h": 320,
+   "ax": 136.59,
+   "ay": 220.62,
+   "k": 2.0,
+   "file": "assets/sprites/c_mine_blue.png"
+  },
+  "c_cook_red": {
+   "w": 360,
+   "h": 329,
+   "ax": 145.66,
+   "ay": 229.57,
+   "k": 2.0,
+   "file": "assets/sprites/c_cook_red.png"
+  },
+  "c_cook_blue": {
+   "w": 360,
+   "h": 329,
+   "ax": 145.66,
+   "ay": 229.57,
+   "k": 2.0,
+   "file": "assets/sprites/c_cook_blue.png"
+  },
+  "tower_red_1_damaged": {
+   "w": 861,
+   "h": 622,
+   "ax": 261.45,
+   "ay": 450.67,
+   "k": 2.0,
+   "file": "assets/sprites/tower_red_1_damaged.png"
+  },
+  "tower_red_1_ruined": {
+   "w": 861,
+   "h": 622,
+   "ax": 261.45,
+   "ay": 450.67,
+   "k": 2.0,
+   "file": "assets/sprites/tower_red_1_ruined.png"
+  },
+  "tower_red_2_damaged": {
+   "w": 887,
+   "h": 645,
+   "ax": 261.44,
+   "ay": 473.68,
+   "k": 2.0,
+   "file": "assets/sprites/tower_red_2_damaged.png"
+  },
+  "tower_red_2_ruined": {
+   "w": 887,
+   "h": 645,
+   "ax": 261.44,
+   "ay": 473.68,
+   "k": 2.0,
+   "file": "assets/sprites/tower_red_2_ruined.png"
+  },
+  "tower_red_3_damaged": {
+   "w": 913,
+   "h": 668,
+   "ax": 261.42,
+   "ay": 496.69,
+   "k": 2.0,
+   "file": "assets/sprites/tower_red_3_damaged.png"
+  },
+  "tower_red_3_ruined": {
+   "w": 913,
+   "h": 668,
+   "ax": 261.42,
+   "ay": 496.69,
+   "k": 2.0,
+   "file": "assets/sprites/tower_red_3_ruined.png"
+  },
+  "tower_red_4_damaged": {
+   "w": 1056,
+   "h": 795,
+   "ax": 261.32,
+   "ay": 623.54,
+   "k": 2.0,
+   "file": "assets/sprites/tower_red_4_damaged.png"
+  },
+  "tower_red_4_ruined": {
+   "w": 1056,
+   "h": 795,
+   "ax": 261.32,
+   "ay": 623.54,
+   "k": 2.0,
+   "file": "assets/sprites/tower_red_4_ruined.png"
+  },
+  "tower_red_5_damaged": {
+   "w": 1125,
+   "h": 872,
+   "ax": 261.56,
+   "ay": 700.74,
+   "k": 2.0,
+   "file": "assets/sprites/tower_red_5_damaged.png"
+  },
+  "tower_red_5_ruined": {
+   "w": 1125,
+   "h": 872,
+   "ax": 261.56,
+   "ay": 700.74,
+   "k": 2.0,
+   "file": "assets/sprites/tower_red_5_ruined.png"
+  },
+  "tower_blue_1_damaged": {
+   "w": 861,
+   "h": 622,
+   "ax": 261.45,
+   "ay": 450.67,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_1_damaged.png"
+  },
+  "tower_blue_1_ruined": {
+   "w": 861,
+   "h": 622,
+   "ax": 261.45,
+   "ay": 450.67,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_1_ruined.png"
+  },
+  "tower_blue_2_damaged": {
+   "w": 887,
+   "h": 645,
+   "ax": 261.44,
+   "ay": 473.68,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_2_damaged.png"
+  },
+  "tower_blue_2_ruined": {
+   "w": 887,
+   "h": 645,
+   "ax": 261.44,
+   "ay": 473.68,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_2_ruined.png"
+  },
+  "tower_blue_3_damaged": {
+   "w": 913,
+   "h": 668,
+   "ax": 261.42,
+   "ay": 496.69,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_3_damaged.png"
+  },
+  "tower_blue_3_ruined": {
+   "w": 913,
+   "h": 668,
+   "ax": 261.42,
+   "ay": 496.69,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_3_ruined.png"
+  },
+  "tower_blue_4_damaged": {
+   "w": 1056,
+   "h": 795,
+   "ax": 261.32,
+   "ay": 623.54,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_4_damaged.png"
+  },
+  "tower_blue_4_ruined": {
+   "w": 1056,
+   "h": 795,
+   "ax": 261.32,
+   "ay": 623.54,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_4_ruined.png"
+  },
+  "tower_blue_5_damaged": {
+   "w": 1125,
+   "h": 872,
+   "ax": 261.56,
+   "ay": 700.74,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_5_damaged.png"
+  },
+  "tower_blue_5_ruined": {
+   "w": 1125,
+   "h": 872,
+   "ax": 261.56,
+   "ay": 700.74,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_5_ruined.png"
+  },
+  "t_grass_0": {
+   "w": 52,
+   "h": 43,
+   "ax": 22.27,
+   "ay": 29.7,
+   "k": 2.0,
+   "file": "assets/sprites/t_grass_0.png"
+  },
+  "t_grass_1": {
+   "w": 49,
+   "h": 41,
+   "ax": 20.31,
+   "ay": 28.78,
+   "k": 2.0,
+   "file": "assets/sprites/t_grass_1.png"
+  },
+  "t_tall_0": {
+   "w": 58,
+   "h": 40,
+   "ax": 19.48,
+   "ay": 31.26,
+   "k": 2.0,
+   "file": "assets/sprites/t_tall_0.png"
+  },
+  "t_tall_1": {
+   "w": 61,
+   "h": 51,
+   "ax": 17.39,
+   "ay": 42.24,
+   "k": 2.0,
+   "file": "assets/sprites/t_tall_1.png"
+  },
+  "t_flower_0": {
+   "w": 49,
+   "h": 33,
+   "ax": 19.52,
+   "ay": 23.51,
+   "k": 2.0,
+   "file": "assets/sprites/t_flower_0.png"
+  },
+  "t_flower_1": {
+   "w": 49,
+   "h": 39,
+   "ax": 19.25,
+   "ay": 24.92,
+   "k": 2.0,
+   "file": "assets/sprites/t_flower_1.png"
+  },
+  "t_yellow_0": {
+   "w": 52,
+   "h": 37,
+   "ax": 19.04,
+   "ay": 26.21,
+   "k": 2.0,
+   "file": "assets/sprites/t_yellow_0.png"
+  },
+  "t_yellow_1": {
+   "w": 52,
+   "h": 38,
+   "ax": 20.38,
+   "ay": 24.46,
+   "k": 2.0,
+   "file": "assets/sprites/t_yellow_1.png"
+  },
+  "t_reed_0": {
+   "w": 59,
+   "h": 45,
+   "ax": 14.5,
+   "ay": 35.82,
+   "k": 2.0,
+   "file": "assets/sprites/t_reed_0.png"
+  },
+  "t_reed_1": {
+   "w": 68,
+   "h": 52,
+   "ax": 16.89,
+   "ay": 42.63,
+   "k": 2.0,
+   "file": "assets/sprites/t_reed_1.png"
+  },
+  "c_scout_red": {
+   "w": 549,
+   "h": 506,
+   "ax": 136.36,
+   "ay": 406.59,
+   "k": 2.0,
+   "file": "assets/sprites/c_scout_red.png"
+  },
+  "c_scout_blue": {
+   "w": 549,
+   "h": 506,
+   "ax": 136.36,
+   "ay": 406.59,
+   "k": 2.0,
+   "file": "assets/sprites/c_scout_blue.png"
+  }
+ },
+ "towers": {
+  "red_1": {
+   "sprite": "tower_red_1",
+   "chimney": [
+    47.04,
+    -202.24
+   ],
+   "shoot": [
+    40.8,
+    -11.95
+   ],
+   "lanterns": [
+    [
+     -73.44,
+     -32.45
+    ],
+    [
+     -20.64,
+     4.89
+    ]
+   ],
+   "top": [
+    0.0,
+    -172.79
+   ],
+   "states": {
+    "intact": {
+     "sprite": "tower_red_1",
+     "below": 1.0,
+     "fires": []
+    },
+    "damaged": {
+     "sprite": "tower_red_1_damaged",
+     "below": 0.66,
+     "fires": []
+    },
+    "ruined": {
+     "sprite": "tower_red_1_ruined",
+     "below": 0.33,
+     "fires": [
+      [
+       60.58,
+       -20.27
+      ],
+      [
+       52.03,
+       -22.86
+      ],
+      [
+       -65.47,
+       -28.84
+      ],
+      [
+       -24.4,
+       22.56
+      ],
+      [
+       -57.88,
+       -15.07
+      ],
+      [
+       -45.82,
+       -17.0
+      ],
+      [
+       32.79,
+       35.78
+      ]
+     ]
+    }
+   }
+  },
+  "red_2": {
+   "sprite": "tower_red_2",
+   "chimney": [
+    47.04,
+    -213.76
+   ],
+   "shoot": [
+    40.8,
+    -23.47
+   ],
+   "lanterns": [
+    [
+     -73.44,
+     -32.45
+    ],
+    [
+     -20.64,
+     4.89
+    ]
+   ],
+   "top": [
+    0.0,
+    -184.31
+   ],
+   "states": {
+    "intact": {
+     "sprite": "tower_red_2",
+     "below": 1.0,
+     "fires": []
+    },
+    "damaged": {
+     "sprite": "tower_red_2_damaged",
+     "below": 0.66,
+     "fires": []
+    },
+    "ruined": {
+     "sprite": "tower_red_2_ruined",
+     "below": 0.33,
+     "fires": [
+      [
+       60.58,
+       -27.54
+      ],
+      [
+       52.03,
+       -31.72
+      ],
+      [
+       -65.47,
+       -37.04
+      ],
+      [
+       -24.4,
+       18.48
+      ],
+      [
+       -57.88,
+       -21.73
+      ],
+      [
+       -45.82,
+       -25.59
+      ],
+      [
+       32.79,
+       35.78
+      ]
+     ]
+    }
+   }
+  },
+  "red_3": {
+   "sprite": "tower_red_3",
+   "chimney": [
+    47.04,
+    -225.28
+   ],
+   "shoot": [
+    40.8,
+    -34.99
+   ],
+   "lanterns": [
+    [
+     -73.44,
+     -32.45
+    ],
+    [
+     -20.64,
+     4.89
+    ]
+   ],
+   "top": [
+    0.0,
+    -195.83
+   ],
+   "states": {
+    "intact": {
+     "sprite": "tower_red_3",
+     "below": 1.0,
+     "fires": []
+    },
+    "damaged": {
+     "sprite": "tower_red_3_damaged",
+     "below": 0.66,
+     "fires": []
+    },
+    "ruined": {
+     "sprite": "tower_red_3_ruined",
+     "below": 0.33,
+     "fires": [
+      [
+       60.58,
+       -34.8
+      ],
+      [
+       52.03,
+       -40.58
+      ],
+      [
+       -65.47,
+       -45.25
+      ],
+      [
+       -24.4,
+       14.41
+      ],
+      [
+       -57.88,
+       -28.38
+      ],
+      [
+       -45.82,
+       -34.17
+      ],
+      [
+       32.79,
+       35.78
+      ]
+     ]
+    }
+   }
+  },
+  "red_4": {
+   "sprite": "tower_red_4",
+   "chimney": [
+    47.04,
+    -288.64
+   ],
+   "shoot": [
+    40.8,
+    -46.51
+   ],
+   "lanterns": [
+    [
+     -73.44,
+     -32.45
+    ],
+    [
+     -20.64,
+     4.89
+    ]
+   ],
+   "top": [
+    0.0,
+    -259.19
+   ],
+   "states": {
+    "intact": {
+     "sprite": "tower_red_4",
+     "below": 1.0,
+     "fires": []
+    },
+    "damaged": {
+     "sprite": "tower_red_4_damaged",
+     "below": 0.66,
+     "fires": []
+    },
+    "ruined": {
+     "sprite": "tower_red_4_ruined",
+     "below": 0.33,
+     "fires": [
+      [
+       60.58,
+       -42.06
+      ],
+      [
+       52.03,
+       -49.44
+      ],
+      [
+       -65.47,
+       -53.46
+      ],
+      [
+       -24.4,
+       10.33
+      ],
+      [
+       -57.88,
+       -35.04
+      ],
+      [
+       -45.82,
+       -42.76
+      ],
+      [
+       32.79,
+       35.78
+      ]
+     ]
+    }
+   }
+  },
+  "red_5": {
+   "sprite": "tower_red_5",
+   "chimney": [
+    47.04,
+    -300.16
+   ],
+   "shoot": [
+    40.8,
+    -58.03
+   ],
+   "lanterns": [
+    [
+     -73.44,
+     -32.45
+    ],
+    [
+     -20.64,
+     4.89
+    ]
+   ],
+   "top": [
+    0.0,
+    -270.71
+   ],
+   "states": {
+    "intact": {
+     "sprite": "tower_red_5",
+     "below": 1.0,
+     "fires": []
+    },
+    "damaged": {
+     "sprite": "tower_red_5_damaged",
+     "below": 0.66,
+     "fires": []
+    },
+    "ruined": {
+     "sprite": "tower_red_5_ruined",
+     "below": 0.33,
+     "fires": [
+      [
+       60.58,
+       -49.33
+      ],
+      [
+       52.03,
+       -58.3
+      ],
+      [
+       -65.47,
+       -61.66
+      ],
+      [
+       -24.4,
+       6.25
+      ],
+      [
+       -57.88,
+       -41.69
+      ],
+      [
+       -45.82,
+       -51.35
+      ],
+      [
+       32.79,
+       35.78
+      ]
+     ]
+    }
+   }
+  },
+  "blue_1": {
+   "sprite": "tower_blue_1",
+   "chimney": [
+    47.04,
+    -202.24
+   ],
+   "shoot": [
+    40.8,
+    -11.95
+   ],
+   "lanterns": [
+    [
+     -73.44,
+     -32.45
+    ],
+    [
+     -20.64,
+     4.89
+    ]
+   ],
+   "top": [
+    0.0,
+    -172.79
+   ],
+   "states": {
+    "intact": {
+     "sprite": "tower_blue_1",
+     "below": 1.0,
+     "fires": []
+    },
+    "damaged": {
+     "sprite": "tower_blue_1_damaged",
+     "below": 0.66,
+     "fires": []
+    },
+    "ruined": {
+     "sprite": "tower_blue_1_ruined",
+     "below": 0.33,
+     "fires": [
+      [
+       60.58,
+       -20.27
+      ],
+      [
+       52.03,
+       -22.86
+      ],
+      [
+       -65.47,
+       -28.84
+      ],
+      [
+       -24.4,
+       22.56
+      ],
+      [
+       -57.88,
+       -15.07
+      ],
+      [
+       -45.82,
+       -17.0
+      ],
+      [
+       32.79,
+       35.78
+      ]
+     ]
+    }
+   }
+  },
+  "blue_2": {
+   "sprite": "tower_blue_2",
+   "chimney": [
+    47.04,
+    -213.76
+   ],
+   "shoot": [
+    40.8,
+    -23.47
+   ],
+   "lanterns": [
+    [
+     -73.44,
+     -32.45
+    ],
+    [
+     -20.64,
+     4.89
+    ]
+   ],
+   "top": [
+    0.0,
+    -184.31
+   ],
+   "states": {
+    "intact": {
+     "sprite": "tower_blue_2",
+     "below": 1.0,
+     "fires": []
+    },
+    "damaged": {
+     "sprite": "tower_blue_2_damaged",
+     "below": 0.66,
+     "fires": []
+    },
+    "ruined": {
+     "sprite": "tower_blue_2_ruined",
+     "below": 0.33,
+     "fires": [
+      [
+       60.58,
+       -27.54
+      ],
+      [
+       52.03,
+       -31.72
+      ],
+      [
+       -65.47,
+       -37.04
+      ],
+      [
+       -24.4,
+       18.48
+      ],
+      [
+       -57.88,
+       -21.73
+      ],
+      [
+       -45.82,
+       -25.59
+      ],
+      [
+       32.79,
+       35.78
+      ]
+     ]
+    }
+   }
+  },
+  "blue_3": {
+   "sprite": "tower_blue_3",
+   "chimney": [
+    47.04,
+    -225.28
+   ],
+   "shoot": [
+    40.8,
+    -34.99
+   ],
+   "lanterns": [
+    [
+     -73.44,
+     -32.45
+    ],
+    [
+     -20.64,
+     4.89
+    ]
+   ],
+   "top": [
+    0.0,
+    -195.83
+   ],
+   "states": {
+    "intact": {
+     "sprite": "tower_blue_3",
+     "below": 1.0,
+     "fires": []
+    },
+    "damaged": {
+     "sprite": "tower_blue_3_damaged",
+     "below": 0.66,
+     "fires": []
+    },
+    "ruined": {
+     "sprite": "tower_blue_3_ruined",
+     "below": 0.33,
+     "fires": [
+      [
+       60.58,
+       -34.8
+      ],
+      [
+       52.03,
+       -40.58
+      ],
+      [
+       -65.47,
+       -45.25
+      ],
+      [
+       -24.4,
+       14.41
+      ],
+      [
+       -57.88,
+       -28.38
+      ],
+      [
+       -45.82,
+       -34.17
+      ],
+      [
+       32.79,
+       35.78
+      ]
+     ]
+    }
+   }
+  },
+  "blue_4": {
+   "sprite": "tower_blue_4",
+   "chimney": [
+    47.04,
+    -288.64
+   ],
+   "shoot": [
+    40.8,
+    -46.51
+   ],
+   "lanterns": [
+    [
+     -73.44,
+     -32.45
+    ],
+    [
+     -20.64,
+     4.89
+    ]
+   ],
+   "top": [
+    0.0,
+    -259.19
+   ],
+   "states": {
+    "intact": {
+     "sprite": "tower_blue_4",
+     "below": 1.0,
+     "fires": []
+    },
+    "damaged": {
+     "sprite": "tower_blue_4_damaged",
+     "below": 0.66,
+     "fires": []
+    },
+    "ruined": {
+     "sprite": "tower_blue_4_ruined",
+     "below": 0.33,
+     "fires": [
+      [
+       60.58,
+       -42.06
+      ],
+      [
+       52.03,
+       -49.44
+      ],
+      [
+       -65.47,
+       -53.46
+      ],
+      [
+       -24.4,
+       10.33
+      ],
+      [
+       -57.88,
+       -35.04
+      ],
+      [
+       -45.82,
+       -42.76
+      ],
+      [
+       32.79,
+       35.78
+      ]
+     ]
+    }
+   }
+  },
+  "blue_5": {
+   "sprite": "tower_blue_5",
+   "chimney": [
+    47.04,
+    -300.16
+   ],
+   "shoot": [
+    40.8,
+    -58.03
+   ],
+   "lanterns": [
+    [
+     -73.44,
+     -32.45
+    ],
+    [
+     -20.64,
+     4.89
+    ]
+   ],
+   "top": [
+    0.0,
+    -270.71
+   ],
+   "states": {
+    "intact": {
+     "sprite": "tower_blue_5",
+     "below": 1.0,
+     "fires": []
+    },
+    "damaged": {
+     "sprite": "tower_blue_5_damaged",
+     "below": 0.66,
+     "fires": []
+    },
+    "ruined": {
+     "sprite": "tower_blue_5_ruined",
+     "below": 0.33,
+     "fires": [
+      [
+       60.58,
+       -49.33
+      ],
+      [
+       52.03,
+       -58.3
+      ],
+      [
+       -65.47,
+       -61.66
+      ],
+      [
+       -24.4,
+       6.25
+      ],
+      [
+       -57.88,
+       -41.69
+      ],
+      [
+       -45.82,
+       -51.35
+      ],
+      [
+       32.79,
+       35.78
+      ]
+     ]
+    }
+   }
+  }
+ },
+ "decor": [
+  {
+   "sprite": "crate_0",
+   "gx": 5.75,
+   "gy": 7.95,
+   "depth": 13.7
+  },
+  {
+   "sprite": "crate2_1",
+   "gx": 6.12,
+   "gy": 8.42,
+   "depth": 14.54
+  },
+  {
+   "sprite": "crate_2",
+   "gx": 8.95,
+   "gy": 7.95,
+   "depth": 16.9
+  },
+  {
+   "sprite": "barrel_3",
+   "gx": 8.35,
+   "gy": 8.75,
+   "depth": 17.1
+  },
+  {
+   "sprite": "barrel_4",
+   "gx": 8.8,
+   "gy": 8.45,
+   "depth": 17.25
+  },
+  {
+   "sprite": "well_5",
+   "gx": 11.0,
+   "gy": 4.4,
+   "depth": 15.4
+  },
+  {
+   "sprite": "scarecrow_6",
+   "gx": 3.4,
+   "gy": 10.4,
+   "depth": 13.8
+  }
+ ],
+ "ground": {
+  "file": "assets/ground.jpg",
+  "k": 1.0,
+  "x": -1150,
+  "y": -1074.8242430426399,
+  "w": 2300,
+  "h": 3100
+ },
+ "river": {
+  "file": "assets/river.png",
+  "k": 1.15,
+  "x": -1150,
+  "y": 1101.88,
+  "w": 2300,
+  "h": 240,
+  "top": [
+   7.0,
+   7.0
+  ],
+  "bot": [
+   29.0,
+   29.0
+  ],
+  "bridges": [
+   [
+    23.0,
+    13.0
+   ],
+   [
+    13.0,
+    23.0
+   ]
+  ],
+  "shift": 22.0
+ },
+ "proj": {
+  "tw2": 48,
+  "th2": 33.9411,
+  "elev": 45
+ },
+ "barriers": {
+  "tiers": [
+   "wood",
+   "stone",
+   "archer",
+   "fire",
+   "double",
+   "catapult"
+  ],
+  "walls": {
+   "wood": {
+    "post": "b_wood_post",
+    "arms": {
+     "px": "b_wood_px",
+     "nx": "b_wood_nx",
+     "py": "b_wood_py",
+     "ny": "b_wood_ny"
+    }
+   },
+   "stone": {
+    "post": "b_stone_post",
+    "arms": {
+     "px": "b_stone_px",
+     "nx": "b_stone_nx",
+     "py": "b_stone_py",
+     "ny": "b_stone_ny"
+    }
+   }
+  },
+  "towers": {
+   "archer": {
+    "red": "b_archer_red",
+    "shoot": [
+     0.0,
+     -79.03
+    ],
+    "top": [
+     0.0,
+     -110.4
+    ],
+    "blue": "b_archer_blue"
+   },
+   "fire": {
+    "red": "b_fire_red",
+    "shoot": [
+     0.0,
+     -61.24
+    ],
+    "top": [
+     0.0,
+     -96.0
+    ],
+    "fire": [
+     0.0,
+     -90.38
+    ],
+    "blue": "b_fire_blue"
+   },
+   "double": {
+    "red": "b_double_red",
+    "shoot": [
+     0.0,
+     -132.41
+    ],
+    "shoot2": [
+     0.0,
+     -41.91
+    ],
+    "top": [
+     0.0,
+     -148.8
+    ],
+    "blue": "b_double_blue"
+   },
+   "catapult": {
+    "red": "b_catapult_red",
+    "shoot": [
+     -24.0,
+     -132.17
+    ],
+    "top": [
+     0.0,
+     -120.0
+    ],
+    "blue": "b_catapult_blue"
+   }
+  }
+ },
+ "camps": {
+  "knight": {
+   "red": "c_knight_red",
+   "door": [
+    -21.6,
+    -8.49
+   ],
+   "door_g": [
+    -0.35,
+    0.1
+   ],
+   "top": [
+    0.0,
+    -76.8
+   ],
+   "top_g": [
+    0,
+    0
+   ],
+   "blue": "c_knight_blue"
+  },
+  "archer": {
+   "red": "c_archer_red",
+   "door": [
+    0.0,
+    -0.0
+   ],
+   "door_g": [
+    0.0,
+    0.0
+   ],
+   "top": [
+    0.0,
+    -72.0
+   ],
+   "top_g": [
+    0,
+    0
+   ],
+   "blue": "c_archer_blue"
+  },
+  "mine": {
+   "red": "c_mine_red",
+   "door": [
+    0.0,
+    -6.29
+   ],
+   "door_g": [
+    -0.093,
+    -0.093
+   ],
+   "work": [
+    36.0,
+    11.88
+   ],
+   "work_g": [
+    0.55,
+    -0.2
+   ],
+   "top": [
+    0.0,
+    -67.2
+   ],
+   "top_g": [
+    0,
+    0
+   ],
+   "blue": "c_mine_blue"
+  },
+  "cook": {
+   "red": "c_cook_red",
+   "door": [
+    -2.4,
+    8.49
+   ],
+   "door_g": [
+    0.1,
+    0.15
+   ],
+   "work": [
+    0.0,
+    8.15
+   ],
+   "work_g": [
+    0.12,
+    0.12
+   ],
+   "smoke": [
+    0.0,
+    -9.84
+   ],
+   "smoke_g": [
+    0.35,
+    0.35
+   ],
+   "chimney": [
+    -7.2,
+    -105.95
+   ],
+   "chimney_g": [
+    -0.66,
+    -0.51
+   ],
+   "top": [
+    0.0,
+    -72.0
+   ],
+   "top_g": [
+    0,
+    0
+   ],
+   "blue": "c_cook_blue"
+  },
+  "scout": {
+   "red": "c_scout_red",
+   "door": [
+    0.0,
+    33.94
+   ],
+   "door_g": [
+    0.5,
+    0.5
+   ],
+   "eye": [
+    0.0,
+    -137.66
+   ],
+   "eye_g": [
+    -0.14,
+    -0.14
+   ],
+   "smoke": [
+    -50.4,
+    -30.5
+   ],
+   "smoke_g": [
+    -0.55,
+    0.5
+   ],
+   "top": [
+    0.0,
+    -163.2
+   ],
+   "top_g": [
+    0,
+    0
+   ],
+   "blue": "c_scout_blue"
+  }
+ },
+ "tufts": [
+  "t_grass_0",
+  "t_grass_1",
+  "t_tall_0",
+  "t_tall_1",
+  "t_flower_0",
+  "t_flower_1",
+  "t_yellow_0",
+  "t_yellow_1",
+  "t_reed_0",
+  "t_reed_1"
+ ],
+ "cards": {
+  "camp_knight_red": {
+   "file": "assets/cards/camp_knight_red.webp",
+   "w": 298,
+   "h": 360
+  },
+  "camp_knight_blue": {
+   "file": "assets/cards/camp_knight_blue.webp",
+   "w": 298,
+   "h": 360
+  },
+  "camp_archer_red": {
+   "file": "assets/cards/camp_archer_red.webp",
+   "w": 360,
+   "h": 351
+  },
+  "camp_archer_blue": {
+   "file": "assets/cards/camp_archer_blue.webp",
+   "w": 360,
+   "h": 351
+  },
+  "camp_mine_red": {
+   "file": "assets/cards/camp_mine_red.webp",
+   "w": 280,
+   "h": 360
+  },
+  "camp_mine_blue": {
+   "file": "assets/cards/camp_mine_blue.webp",
+   "w": 280,
+   "h": 360
+  },
+  "camp_cook_red": {
+   "file": "assets/cards/camp_cook_red.webp",
+   "w": 360,
+   "h": 357
+  },
+  "camp_cook_blue": {
+   "file": "assets/cards/camp_cook_blue.webp",
+   "w": 360,
+   "h": 357
+  },
+  "camp_scout_red": {
+   "file": "assets/cards/camp_scout_red.webp",
+   "w": 195,
+   "h": 361
+  },
+  "camp_scout_blue": {
+   "file": "assets/cards/camp_scout_blue.webp",
+   "w": 195,
+   "h": 361
+  },
+  "wall_wood": {
+   "file": "assets/cards/wall_wood.webp",
+   "w": 309,
+   "h": 360
+  },
+  "wall_stone": {
+   "file": "assets/cards/wall_stone.webp",
+   "w": 360,
+   "h": 353
+  },
+  "tower_archer_red": {
+   "file": "assets/cards/tower_archer_red.webp",
+   "w": 189,
+   "h": 360
+  },
+  "tower_archer_blue": {
+   "file": "assets/cards/tower_archer_blue.webp",
+   "w": 189,
+   "h": 360
+  },
+  "tower_fire_red": {
+   "file": "assets/cards/tower_fire_red.webp",
+   "w": 282,
+   "h": 360
+  },
+  "tower_fire_blue": {
+   "file": "assets/cards/tower_fire_blue.webp",
+   "w": 282,
+   "h": 360
+  },
+  "tower_double_red": {
+   "file": "assets/cards/tower_double_red.webp",
+   "w": 166,
+   "h": 360
+  },
+  "tower_double_blue": {
+   "file": "assets/cards/tower_double_blue.webp",
+   "w": 166,
+   "h": 360
+  },
+  "tower_catapult_red": {
+   "file": "assets/cards/tower_catapult_red.webp",
+   "w": 206,
+   "h": 360
+  },
+  "tower_catapult_blue": {
+   "file": "assets/cards/tower_catapult_blue.webp",
+   "w": 206,
+   "h": 360
+  }
+ },
+ "clouds": [
+  {
+   "file": "assets/clouds/cloud_0.webp",
+   "w": 512,
+   "h": 441,
+   "kind": "puff"
+  },
+  {
+   "file": "assets/clouds/cloud_1.webp",
+   "w": 512,
+   "h": 411,
+   "kind": "puff"
+  },
+  {
+   "file": "assets/clouds/cloud_2.webp",
+   "w": 512,
+   "h": 418,
+   "kind": "puff"
+  },
+  {
+   "file": "assets/clouds/cloud_3.webp",
+   "w": 512,
+   "h": 406,
+   "kind": "puff"
+  },
+  {
+   "file": "assets/clouds/cloud_4.webp",
+   "w": 512,
+   "h": 428,
+   "kind": "puff"
+  }
+ ]
+}

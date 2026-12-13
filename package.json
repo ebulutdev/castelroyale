@@ -1,0 +1,16 @@
+{
+  "name": "kule-ittifaki",
+  "version": "0.1.0",
+  "private": true,
+  "description": "2 kişilik co-op izometrik kule savunma oyunu (iOS/Android hedefli)",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "postinstall": "node scripts/copy-vendor.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "phaser": "3.90.0",
+    "socket.io": "^4.8.1"
+  }
+}

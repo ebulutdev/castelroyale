@@ -1,0 +1,818 @@
+# Kule İttifakı — Blender varlık üretici
+# Tüm modeller prosedürel olarak kurulur ve Cycles (GPU) ile oyunun izometrik
+# açısından (45° yükseklik) render edilir. Çıktılar: client/assets/
+#
+# Kullanım:
+#   blender -b -P art/build_assets.py -- [all|ground|props|towers|units|icons|cards|clouds|poses|closeup|repack] [--fast] [--only=soldier,knight_red]
+
+import bpy, bmesh, math, json, os, sys, random
+import numpy as np
+from mathutils import Vector, Matrix
+
+ARGS = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+FAST = '--fast' in ARGS
+# Kalite: --quality=draft|final (--fast = draft). Tüm render ayarları RENDER_PROFILES'tan gelir.
+QUALITY = next((a.split('=', 1)[1] for a in ARGS if a.startswith('--quality=')), 'draft' if FAST else 'final')
+FAST = FAST or QUALITY == 'draft'
+RENDER_PROFILES = {
+    #            tür:     örnek, adaptif eşik
+    'draft': {'units': {'samples': 16, 'thresh': 0.05}, 'world': {'samples': 24, 'thresh': 0.04},
+              'ground': {'samples': 24, 'thresh': 0.04}, 'icons': {'samples': 32, 'thresh': 0.03}},
+    'final': {'units': {'samples': 80, 'thresh': 0.015}, 'world': {'samples': 128, 'thresh': 0.012},
+              'ground': {'samples': 128, 'thresh': 0.015}, 'icons': {'samples': 160, 'thresh': 0.008}},
+}
+TARGETS = [a for a in ARGS if not a.startswith('--')] or ['all']
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+OUT = os.path.join(ROOT, 'client', 'assets')
+TMP = os.path.join(ROOT, 'art', '_tmp')
+os.makedirs(os.path.join(OUT, 'sprites'), exist_ok=True)
+os.makedirs(os.path.join(OUT, 'icons'), exist_ok=True)
+os.makedirs(TMP, exist_ok=True)
+
+def want(t):
+    return 'all' in TARGETS or t in TARGETS
+
+# ---------------------------------------------------------------- projeksiyon
+SQ2 = math.sqrt(2)
+PPU1 = 48 * SQ2                      # k=1'de metre başına piksel (oyundaki TW=96)
+ELEV = math.radians(45)              # kuş bakışına yakın
+TH2 = PPU1 / SQ2 * math.sin(ELEV)    # ızgara birimi başına dikey piksel (k=1)
+D = Vector((math.cos(ELEV) / SQ2, math.cos(ELEV) / SQ2, math.sin(ELEV)))  # kameraya doğru
+F = -D
+R = Vector((1, -1, 0)).normalized()  # ekran sağı
+U = F.cross(R)                       # ekran yukarısı
+SUN = Vector((-0.35, 0.78, 1.0)).normalized()  # güneşe doğru (sol-ön üst), oyun koordinatı
+# Oyunun ızgarası Blender'a göre aynalı: Blender (X,Y) = oyun (gy,gx).
+# Tüm nesneler MIRROR boşluğuna bağlanır; kamera Blender'da sağ el kuralıyla çalışır.
+RB = Vector((-1, 1, 0)).normalized()
+SUNB = Vector((SUN.y, SUN.x, SUN.z))
+LDIR = -SUNB
+MIRROR = None
+
+def B(p):
+    return (p[1], p[0], p[2])
+
+def screen_off(p, a, k=1.0):
+    d = Vector(p) - Vector(a)
+    return [round(d.dot(R) * PPU1 * k, 2), round(-d.dot(U) * PPU1 * k, 2)]
+
+TEAM = {
+    'red':  {'roof': (0.42, 0.10, 0.055), 'cloth': (0.50, 0.035, 0.03), 'paint': (0.42, 0.06, 0.04)},
+    'blue': {'roof': (0.075, 0.14, 0.36), 'cloth': (0.035, 0.11, 0.48), 'paint': (0.05, 0.13, 0.40)},
+}
+
+# ---------------------------------------------------------------- sahne
+sc = bpy.context.scene
+MAT = {}
+MAT_REMAP = {}   # birlik render'ında genel malzeme adlarını birliğe özel (u_*) malzemelere yönlendirir
+
+def clear_all():
+    for o in list(bpy.data.objects):
+        bpy.data.objects.remove(o, do_unlink=True)
+    for coll in list(bpy.data.collections):
+        bpy.data.collections.remove(coll)
+    for block in (bpy.data.meshes, bpy.data.lights, bpy.data.cameras, bpy.data.images):
+        for b in list(block):
+            if b.users == 0:
+                block.remove(b)
+
+def setup_gpu():
+    try:
+        prefs = bpy.context.preferences.addons['cycles'].preferences
+        for dev_type in ('OPTIX', 'CUDA'):
+            try:
+                prefs.compute_device_type = dev_type
+                prefs.get_devices()
+                devs = [d for d in prefs.devices if d.type == dev_type]
+                if devs:
+                    # RTX 5070 (OptiX) + işlemci birlikte: Cycles ikisine birden iş dağıtır
+                    for d in prefs.devices:
+                        d.use = d.type in (dev_type, 'CPU')
+                    sc.cycles.device = 'GPU'
+                    print('GPU:', dev_type, [d.name for d in prefs.devices if d.use])
+                    return dev_type
+            except Exception as e:
+                print('gpu try failed', dev_type, e)
+    except Exception as e:
+        print('GPU setup error', e)
+    sc.cycles.device = 'CPU'
+    return 'CPU'
+
+def configure_gpu_render():
+    """RTX için Cycles ayarları: adaptif örnekleme, ışık ağacı, ateş/fener kaynaklı beyaz nokta (firefly) kırpma,
+    ışık seken sınırları; persistent data sahneyi kareler arasında GPU'da tutar (toplu animasyon render'ı hızlanır)."""
+    c = sc.cycles
+    c.use_adaptive_sampling = True
+    c.adaptive_min_samples = 12
+    for k, v in (('use_light_tree', True), ('sample_clamp_direct', 0.0), ('sample_clamp_indirect', 6.0),
+                 ('max_bounces', 8), ('diffuse_bounces', 3), ('glossy_bounces', 3), ('transmission_bounces', 4),
+                 ('transparent_max_bounces', 6), ('caustics_reflective', False), ('caustics_refractive', False),
+                 ('denoising_input_passes', 'RGB_ALBEDO_NORMAL')):
+        if hasattr(c, k):
+            setattr(c, k, v)
+    sc.render.use_persistent_data = True
+    sc.render.use_motion_blur = False
+
+def render_profile(kind):
+    """RENDER_PROFILES[kalite][tür] ayarlarını sahneye uygular (build_assets.py → RENDER_PROFILES)."""
+    p = RENDER_PROFILES[QUALITY][kind]
+    sc.cycles.samples = p['samples']
+    sc.cycles.use_adaptive_sampling = True
+    sc.cycles.adaptive_threshold = p['thresh']
+    return p
+
+def setup_scene():
+    clear_all()
+    sc.render.engine = 'CYCLES'
+    dev = setup_gpu()
+    render_profile('world')
+    sc.cycles.use_denoising = True
+    try:
+        sc.cycles.denoiser = 'OPTIX' if dev == 'OPTIX' else 'OPENIMAGEDENOISE'
+    except Exception:
+        pass
+    configure_gpu_render()
+    sc.render.resolution_percentage = 100
+    sc.render.film_transparent = True
+    for vt in ('Khronos PBR Neutral', 'AgX', 'Filmic'):
+        try:
+            sc.view_settings.view_transform = vt
+            break
+        except Exception:
+            pass
+    sc.view_settings.exposure = 0.0
+
+    world = bpy.data.worlds.new('W') if not bpy.data.worlds else bpy.data.worlds[0]
+    sc.world = world
+    world.use_nodes = True
+    bg = world.node_tree.nodes.get('Background')
+    bg.inputs[0].default_value = (0.55, 0.70, 0.95, 1)
+    bg.inputs[1].default_value = 0.85
+
+    sun = bpy.data.lights.new('Sun', 'SUN')
+    sun.energy = 4.2
+    sun.angle = math.radians(5)
+    sun.color = (1.0, 0.95, 0.86)
+    so = bpy.data.objects.new('Sun', sun)
+    so.rotation_euler = SUNB.to_track_quat('Z', 'Y').to_euler()
+    sc.collection.objects.link(so)
+
+    cd = bpy.data.cameras.new('Cam')
+    cd.type = 'ORTHO'
+    cd.clip_start = 0.1
+    cd.clip_end = 300
+    cam = bpy.data.objects.new('Cam', cd)
+    sc.collection.objects.link(cam)
+    sc.camera = cam
+
+    make_materials()
+    global MIRROR
+    MIRROR = bpy.data.objects.new('MIRROR', None)
+    sc.collection.objects.link(MIRROR)
+    MIRROR.matrix_world = Matrix(((0, 1, 0, 0), (1, 0, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)))
+
+    # Gölge yakalayıcı zemin
+    cc = new_coll('catcher')
+    me = bpy.data.meshes.new('catcher')
+    me.from_pydata([(-100, -100, 0), (100, -100, 0), (100, 100, 0), (-100, 100, 0)], [], [(0, 1, 2, 3)])
+    ob = bpy.data.objects.new('catcher', me)
+    cc.objects.link(ob)
+    ob.is_shadow_catcher = True
+    me.materials.append(MAT['plain'])
+
+def new_coll(name):
+    c = bpy.data.collections.new(name)
+    sc.collection.children.link(c)
+    return c
+
+def drop_coll(c):
+    for o in list(c.all_objects):
+        bpy.data.objects.remove(o, do_unlink=True)
+    bpy.data.collections.remove(c)
+    for m in list(bpy.data.meshes):
+        if m.users == 0:
+            bpy.data.meshes.remove(m)
+    for l in list(bpy.data.lights):
+        if l.users == 0:
+            bpy.data.lights.remove(l)
+
+# ---------------------------------------------------------------- malzemeler
+def sock(node, name, kind='inputs', typ=None):
+    for s in getattr(node, kind):
+        if s.name == name and (typ is None or s.type == typ):
+            return s
+    raise KeyError(f'{node.bl_idname}.{name}')
+
+def set_in(node, name, val):
+    try:
+        sock(node, name).default_value = val
+    except KeyError:
+        pass
+
+def mul_color(nt, a, b):
+    m = nt.nodes.new('ShaderNodeMix')
+    m.data_type = 'RGBA'
+    m.blend_type = 'MULTIPLY'
+    sock(m, 'Factor', typ='VALUE').default_value = 1.0
+    nt.links.new(a, sock(m, 'A', typ='RGBA'))
+    nt.links.new(b, sock(m, 'B', typ='RGBA'))
+    return sock(m, 'Result', 'outputs', 'RGBA')
+
+def mix_color(nt, fac, a, b):
+    m = nt.nodes.new('ShaderNodeMix')
+    m.data_type = 'RGBA'
+    nt.links.new(fac, sock(m, 'Factor', typ='VALUE'))
+    if isinstance(a, tuple):
+        sock(m, 'A', typ='RGBA').default_value = (*a, 1)
+    else:
+        nt.links.new(a, sock(m, 'A', typ='RGBA'))
+    if isinstance(b, tuple):
+        sock(m, 'B', typ='RGBA').default_value = (*b, 1)
+    else:
+        nt.links.new(b, sock(m, 'B', typ='RGBA'))
+    return sock(m, 'Result', 'outputs', 'RGBA')
+
+def noise(nt, vec, scale, detail=6, rough=0.55):
+    n = nt.nodes.new('ShaderNodeTexNoise')
+    n.inputs['Scale'].default_value = scale
+    n.inputs['Detail'].default_value = detail
+    set_in(n, 'Roughness', rough)
+    if vec is not None:
+        nt.links.new(vec, n.inputs['Vector'])
+    return n.outputs['Fac']
+
+def maprange(nt, val, lo, hi):
+    m = nt.nodes.new('ShaderNodeMapRange')
+    nt.links.new(val, m.inputs['Value'])
+    m.inputs['To Min'].default_value = lo
+    m.inputs['To Max'].default_value = hi
+    return m.outputs['Result']
+
+def mat_base(name, rough=0.7, metal=0.0, nscale=8.0, namt=0.15, bump=0.15, stretch=None,
+             brick=None, emission=0.0, translucent=0.0, sheen=0.0, attr='Col', tint=1.0):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    N, Lk = nt.nodes, nt.links
+    N.clear()
+    out = N.new('ShaderNodeOutputMaterial')
+    bs = N.new('ShaderNodeBsdfPrincipled')
+    vc = N.new('ShaderNodeVertexColor')
+    vc.layer_name = attr
+    tc = N.new('ShaderNodeTexCoord')
+    vec = tc.outputs['Object']
+    if stretch:
+        mp = N.new('ShaderNodeMapping')
+        mp.inputs['Scale'].default_value = stretch
+        Lk.new(vec, mp.inputs['Vector'])
+        vec = mp.outputs['Vector']
+    col = vc.outputs['Color']
+    height = None
+    if namt > 0:
+        nf = noise(nt, vec, nscale)
+        col = mul_color(nt, col, maprange(nt, nf, (1 - namt) * tint, (1 + namt) * tint))
+        height = nf
+    if brick:
+        sep = N.new('ShaderNodeSeparateXYZ')
+        Lk.new(tc.outputs['Object'], sep.inputs[0])
+        add = N.new('ShaderNodeMath')
+        add.operation = 'ADD'
+        Lk.new(sep.outputs[0], add.inputs[0])
+        Lk.new(sep.outputs[1], add.inputs[1])
+        cmb = N.new('ShaderNodeCombineXYZ')
+        Lk.new(add.outputs[0], cmb.inputs[0])
+        Lk.new(sep.outputs[2], cmb.inputs[1])
+        br = N.new('ShaderNodeTexBrick')
+        br.offset = 0.5
+        Lk.new(cmb.outputs[0], br.inputs['Vector'])
+        br.inputs['Scale'].default_value = 1.0
+        br.inputs['Mortar Size'].default_value = brick.get('mortar', 0.012)
+        set_in(br, 'Mortar Smooth', 0.3)
+        br.inputs['Brick Width'].default_value = brick['w']
+        br.inputs['Row Height'].default_value = brick['h']
+        br.inputs['Color1'].default_value = (1.0, 1.0, 1.0, 1)
+        br.inputs['Color2'].default_value = (0.78, 0.76, 0.72, 1)
+        br.inputs['Mortar'].default_value = (0.45, 0.43, 0.40, 1)
+        set_in(br, 'Bias', 0.0)
+        col = mul_color(nt, col, br.outputs['Color'])
+        inv = N.new('ShaderNodeMath')
+        inv.operation = 'SUBTRACT'
+        inv.inputs[0].default_value = 1.0
+        Lk.new(br.outputs['Fac'], inv.inputs[1])
+        if height is not None:
+            addh = N.new('ShaderNodeMath')
+            addh.operation = 'MULTIPLY_ADD'
+            Lk.new(height, addh.inputs[0])
+            addh.inputs[1].default_value = 0.25
+            Lk.new(inv.outputs[0], addh.inputs[2])
+            height = addh.outputs[0]
+        else:
+            height = inv.outputs[0]
+    Lk.new(col, bs.inputs['Base Color'])
+    bs.inputs['Roughness'].default_value = rough
+    bs.inputs['Metallic'].default_value = metal
+    if sheen:
+        set_in(bs, 'Sheen Weight', sheen)
+    if emission:
+        try:
+            Lk.new(vc.outputs['Color'], sock(bs, 'Emission Color'))
+        except KeyError:
+            Lk.new(vc.outputs['Color'], sock(bs, 'Emission'))
+        set_in(bs, 'Emission Strength', emission)
+    if height is not None and bump > 0:
+        bp = N.new('ShaderNodeBump')
+        bp.inputs['Strength'].default_value = bump
+        set_in(bp, 'Distance', 0.02)
+        Lk.new(height, bp.inputs['Height'])
+        Lk.new(bp.outputs['Normal'], bs.inputs['Normal'])
+    shader = bs.outputs[0]
+    if translucent:
+        tr = N.new('ShaderNodeBsdfTranslucent')
+        Lk.new(col, tr.inputs['Color'])
+        mx = N.new('ShaderNodeMixShader')
+        mx.inputs[0].default_value = translucent
+        Lk.new(shader, mx.inputs[1])
+        Lk.new(tr.outputs[0], mx.inputs[2])
+        shader = mx.outputs[0]
+    Lk.new(shader, out.inputs['Surface'])
+    return m
+
+def mat_ground():
+    m = bpy.data.materials.new('ground')
+    m.use_nodes = True
+    nt = m.node_tree
+    N, Lk = nt.nodes, nt.links
+    N.clear()
+    out = N.new('ShaderNodeOutputMaterial')
+    bs = N.new('ShaderNodeBsdfPrincipled')
+    vc = N.new('ShaderNodeVertexColor')
+    vc.layer_name = 'Mask'
+    tc = N.new('ShaderNodeTexCoord')
+    vec = tc.outputs['Object']
+    bw = N.new('ShaderNodeRGBToBW')
+    Lk.new(vc.outputs['Color'], bw.inputs[0])
+    # Kenarı hafif düzensizleştir
+    edge = N.new('ShaderNodeMath')
+    edge.operation = 'MULTIPLY_ADD'
+    Lk.new(noise(nt, vec, 9.0), edge.inputs[0])
+    edge.inputs[1].default_value = 0.35
+    Lk.new(bw.outputs[0], edge.inputs[2])
+    ramp = N.new('ShaderNodeValToRGB')
+    ramp.color_ramp.elements[0].position = 0.5
+    ramp.color_ramp.elements[1].position = 0.68
+    Lk.new(edge.outputs[0], ramp.inputs[0])
+    fac = ramp.outputs['Color']
+    soil = mix_color(nt, noise(nt, vec, 3.0), (0.07, 0.11, 0.025), (0.16, 0.20, 0.05))
+    dirt = mix_color(nt, noise(nt, vec, 2.2, 8), (0.17, 0.11, 0.055), (0.30, 0.21, 0.11))
+    dirt = mix_color(nt, maprange(nt, noise(nt, vec, 14.0), -0.6, 0.6), dirt, (0.22, 0.17, 0.11))
+    facv = N.new('ShaderNodeRGBToBW')
+    Lk.new(fac, facv.inputs[0])
+    col = mix_color(nt, facv.outputs[0], soil, dirt)
+    Lk.new(col, bs.inputs['Base Color'])
+    bs.inputs['Roughness'].default_value = 0.95
+    vor = N.new('ShaderNodeTexVoronoi')
+    vor.inputs['Scale'].default_value = 26.0
+    Lk.new(vec, vor.inputs['Vector'])
+    h = N.new('ShaderNodeMath')
+    h.operation = 'MULTIPLY_ADD'
+    Lk.new(noise(nt, vec, 45.0), h.inputs[0])
+    h.inputs[1].default_value = 0.6
+    Lk.new(vor.outputs['Distance'], h.inputs[2])
+    bp = N.new('ShaderNodeBump')
+    bp.inputs['Strength'].default_value = 0.45
+    Lk.new(h.outputs[0], bp.inputs['Height'])
+    Lk.new(bp.outputs['Normal'], bs.inputs['Normal'])
+    Lk.new(bs.outputs[0], out.inputs['Surface'])
+    return m
+
+def layer_wear(m, cavity, edge, moss=0.0, ao_dist=0.06, edge_dist=0.006, coat=0.0):
+    """Principled'in Base Color girişine fiziksel yıpranma katmanları ekler:
+      cavity: AO tabanlı girinti/derz kirlenmesi (ao_dist: arama mesafesi, metre)
+      edge:   dış bükey kenarlarda aşınma parlaması (içten AO; edge_dist kenar genişliği)
+      moss:   dünya Z'sine göre (0..0.4 m) bina diplerinde nem/yosun koyulaşması, gürültüyle düzensiz
+      coat:   ince vernik/ıslaklık parlaması (Coat Weight)"""
+    nt = m.node_tree
+    bs = next(n for n in nt.nodes if n.bl_idname == 'ShaderNodeBsdfPrincipled')
+    inp = bs.inputs['Base Color']
+    if not inp.is_linked:
+        return
+    col = inp.links[0].from_socket
+    if cavity > 0:
+        ao = nt.nodes.new('ShaderNodeAmbientOcclusion')
+        ao.samples = 8
+        ao.only_local = True
+        ao.inputs['Distance'].default_value = ao_dist
+        col = mul_color(nt, col, maprange(nt, ao.outputs['AO'], 1.0 - cavity, 1.0))
+    if edge > 0:
+        ed = nt.nodes.new('ShaderNodeAmbientOcclusion')
+        ed.samples = 8
+        ed.inside = True
+        ed.only_local = True
+        ed.inputs['Distance'].default_value = edge_dist
+        # içten AO dış bükey kenarlarda düşer: 1-AO = kenar maskesi
+        mask = maprange(nt, ed.outputs['AO'], edge * 2.2, 0.0)
+        mr = mask.node
+        mr.clamp = True
+        mr.inputs['From Max'].default_value = 0.55   # yalnız gerçekten keskin kenarlar (ince parçaların tüm yüzü değil)
+        light = nt.nodes.new('ShaderNodeMix')
+        light.data_type = 'RGBA'
+        light.blend_type = 'SCREEN'
+        sock(light, 'Factor', typ='VALUE').default_value = 0.45
+        nt.links.new(col, sock(light, 'A', typ='RGBA'))
+        sock(light, 'B', typ='RGBA').default_value = (0.9, 0.86, 0.8, 1)
+        col = mix_color(nt, mask, col, sock(light, 'Result', 'outputs', 'RGBA'))
+    if moss > 0:
+        geo = nt.nodes.new('ShaderNodeNewGeometry')
+        sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+        nt.links.new(geo.outputs['Position'], sep.inputs[0])
+        z = nt.nodes.new('ShaderNodeMath')
+        z.operation = 'MULTIPLY_ADD'
+        nt.links.new(noise(nt, geo.outputs['Position'], 6.5), z.inputs[0])
+        z.inputs[1].default_value = 0.18
+        nt.links.new(sep.outputs['Z'], z.inputs[2])
+        fac = nt.nodes.new('ShaderNodeMapRange')
+        fac.clamp = True
+        nt.links.new(z.outputs[0], fac.inputs['Value'])
+        fac.inputs['From Min'].default_value = 0.1
+        fac.inputs['From Max'].default_value = 0.42
+        fac.inputs['To Min'].default_value = moss
+        fac.inputs['To Max'].default_value = 0.0
+        damp = mul_color(nt, col, mix_color(nt, noise(nt, geo.outputs['Position'], 2.5), (0.42, 0.5, 0.3), (0.55, 0.55, 0.45)))
+        col = mix_color(nt, fac.outputs['Result'], col, damp)
+    if coat > 0:
+        set_in(bs, 'Coat Weight', coat)
+        set_in(bs, 'Coat Roughness', 0.25)
+    nt.links.new(col, inp)
+
+# Dünya (bina/kule/dekor) malzemeleri: ad → (mat_base argümanları, yıpranma katmanı argümanları)
+# Yıpranma ölçeği binalara göre: AO 0.2 m, kenar 0.018 m.
+WEAR_W = {'ao_dist': 0.2, 'edge_dist': 0.018}
+WORLD_MATS = {
+    'plain':   ({'rough': 0.6, 'namt': 0.05, 'bump': 0}, {}),
+    'stone':   ({'rough': 0.88, 'nscale': 6, 'namt': 0.18, 'bump': 0.5, 'brick': {'w': 0.30, 'h': 0.15}, 'tint': 0.62},
+                {'cavity': 0.45, 'edge': 0.3, 'moss': 0.55}),
+    'rock':    ({'rough': 0.85, 'nscale': 7, 'namt': 0.25, 'bump': 0.6, 'tint': 0.5}, {'cavity': 0.45, 'edge': 0.3, 'moss': 0.4}),
+    'wood':    ({'rough': 0.78, 'nscale': 1.2, 'namt': 0.32, 'bump': 0.35, 'stretch': (14, 14, 1.2)},
+                {'cavity': 0.4, 'edge': 0.2, 'moss': 0.3}),
+    'woodh':   ({'rough': 0.78, 'nscale': 1.2, 'namt': 0.32, 'bump': 0.35, 'stretch': (1.2, 14, 14)}, {'cavity': 0.4, 'edge': 0.2}),
+    'plaster': ({'rough': 0.92, 'nscale': 5, 'namt': 0.08, 'bump': 0.25, 'tint': 0.82}, {'cavity': 0.45, 'edge': 0.1, 'moss': 0.35}),
+    'metal':   ({'rough': 0.32, 'metal': 1.0, 'nscale': 20, 'namt': 0.06, 'bump': 0.05}, {'cavity': 0.35, 'edge': 0.35, 'coat': 0.2}),
+    'gold':    ({'rough': 0.22, 'metal': 1.0, 'namt': 0.0, 'bump': 0}, {'cavity': 0.3, 'edge': 0.25}),
+    'cloth':   ({'rough': 0.9, 'nscale': 60, 'namt': 0.06, 'bump': 0.1, 'sheen': 0.6}, {'cavity': 0.35}),
+    'skin':    ({'rough': 0.5, 'nscale': 20, 'namt': 0.05, 'bump': 0.05}, {}),
+    'tile':    ({'rough': 0.62, 'nscale': 12, 'namt': 0.16, 'bump': 0.3}, {'cavity': 0.45, 'edge': 0.28, 'coat': 0.1}),
+    'glass':   ({'rough': 0.25, 'namt': 0.0, 'bump': 0, 'emission': 2.2}, {}),
+    'lamp':    ({'rough': 0.3, 'namt': 0.0, 'bump': 0, 'emission': 14.0}, {}),
+    'leaf':    ({'rough': 0.7, 'nscale': 30, 'namt': 0.2, 'bump': 0.4, 'translucent': 0.25}, {'cavity': 0.4}),
+    'grass':   ({'rough': 0.55, 'namt': 0.0, 'bump': 0, 'translucent': 0.3}, {'cavity': 0.3}),
+    'water':   ({'rough': 0.04, 'nscale': 4, 'namt': 0.12, 'bump': 0.12}, {}),
+    'eye':     ({'rough': 0.3, 'namt': 0.0, 'bump': 0, 'emission': 1.2}, {}),
+}
+
+def make_materials():
+    MAT.clear()
+    for name, (kw, wear) in WORLD_MATS.items():
+        m = mat_base(name, **kw)
+        if wear:
+            layer_wear(m, wear.get('cavity', 0), wear.get('edge', 0), wear.get('moss', 0), coat=wear.get('coat', 0), **WEAR_W)
+        MAT[name] = m
+    MAT['ground'] = mat_ground()
+
+# ---------------------------------------------------------------- mesh kurucu
+ICO = {}
+def ico(sub):
+    if sub not in ICO:
+        bm = bmesh.new()
+        try:
+            bmesh.ops.create_icosphere(bm, subdivisions=sub, radius=1.0)
+        except TypeError:
+            bmesh.ops.create_icosphere(bm, subdivisions=sub, diameter=1.0)
+        ICO[sub] = ([v.co.copy() for v in bm.verts], [[v.index for v in f.verts] for f in bm.faces])
+        bm.free()
+    return ICO[sub]
+
+def c4(c):
+    return tuple(c) if len(c) == 4 else (c[0], c[1], c[2], 1.0)
+
+def jit(c, rng, a=0.1):
+    f = rng.uniform(1 - a, 1 + a)
+    return (min(1, c[0] * f), min(1, c[1] * f), min(1, c[2] * f))
+
+class MB:
+    def __init__(self):
+        self.v, self.f, self.fc, self.fm, self.fs = [], [], [], [], []
+
+    def add(self, verts, faces, color, mat, smooth=False, xf=None):
+        b = len(self.v)
+        for p in verts:
+            p = Vector(p)
+            self.v.append(xf @ p if xf is not None else p)
+        c = c4(color)
+        for fc in faces:
+            self.f.append([i + b for i in fc])
+            self.fc.append(c)
+            self.fm.append(mat)
+            self.fs.append(smooth)
+
+    BOXF = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+
+    def box(self, x0, y0, z0, x1, y1, z1, color, mat, xf=None):
+        v = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0), (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
+        self.add(v, self.BOXF, color, mat, False, xf)
+
+    def obox(self, c, ax, ay, az, color, mat):
+        c, ax, ay, az = Vector(c), Vector(ax), Vector(ay), Vector(az)
+        v = [c + sx * ax + sy * ay + sz * az for sx, sy, sz in
+             [(-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1), (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1)]]
+        self.add(v, self.BOXF, color, mat)
+
+    def beam(self, p0, p1, w, t, n, color, mat):
+        p0, p1, n = Vector(p0), Vector(p1), Vector(n).normalized()
+        d = p1 - p0
+        L = d.length
+        dz = d / L
+        side = dz.cross(n).normalized() * (w / 2)
+        self.obox((p0 + p1) / 2 + n * (t / 2), dz * (L / 2), side, n * (t / 2), color, mat)
+
+    def cyl(self, p0, p1, r0, r1=None, n=12, color=(1, 1, 1), mat='plain', caps=True, smooth=True):
+        r1 = r0 if r1 is None else r1
+        p0, p1 = Vector(p0), Vector(p1)
+        d = (p1 - p0).normalized()
+        a = d.orthogonal().normalized()
+        b = d.cross(a)
+        dirs = [a * math.cos(2 * math.pi * i / n) + b * math.sin(2 * math.pi * i / n) for i in range(n)]
+        verts = [p0 + v * r0 for v in dirs] + [p1 + v * r1 for v in dirs]
+        faces = [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
+        self.add(verts, faces, color, mat, smooth)
+        if caps:
+            self.add([p0 + v * r0 for v in dirs], [list(range(n))[::-1]], color, mat)
+            if r1 > 0.0005:
+                self.add([p1 + v * r1 for v in dirs], [list(range(n))], color, mat)
+
+    def lathe(self, prof, center=(0, 0, 0), n=16, color=(1, 1, 1), mat='plain', closed=False,
+              cap_top=False, cap_bottom=False, smooth=True, xf=None):
+        c = Vector(center)
+        m = len(prof)
+        verts = []
+        for i in range(n):
+            a = 2 * math.pi * i / n
+            ca, sa = math.cos(a), math.sin(a)
+            for r, z in prof:
+                verts.append((c.x + r * ca, c.y + r * sa, c.z + z))
+        faces = []
+        for i in range(n):
+            i2 = (i + 1) % n
+            for j in range(m if closed else m - 1):
+                j2 = (j + 1) % m
+                faces.append((i * m + j, i2 * m + j, i2 * m + j2, i * m + j2))
+        self.add(verts, faces, color, mat, smooth, xf)
+        if cap_top:
+            r, z = prof[-1]
+            self.add([(c.x + r * math.cos(2 * math.pi * i / n), c.y + r * math.sin(2 * math.pi * i / n), c.z + z) for i in range(n)],
+                     [list(range(n))], color, mat, False, xf)
+        if cap_bottom:
+            r, z = prof[0]
+            self.add([(c.x + r * math.cos(2 * math.pi * i / n), c.y + r * math.sin(2 * math.pi * i / n), c.z + z) for i in range(n)],
+                     [list(range(n))[::-1]], color, mat, False, xf)
+
+    def sphere(self, c, r, scale=(1, 1, 1), color=(1, 1, 1), mat='plain', seg=14, rings=9, xf=None):
+        prof = [(r * math.sin(math.pi * t / rings), -r * math.cos(math.pi * t / rings)) for t in range(rings + 1)]
+        S = Matrix.Diagonal((*scale, 1.0))
+        T = Matrix.Translation(Vector(c))
+        M = T @ S
+        if xf is not None:
+            M = xf @ M
+        self.lathe(prof, (0, 0, 0), seg, color, mat, xf=M)
+
+    def rock(self, c, size, color, mat='rock', sub=2, rng=None, rough=0.25, xf=None):
+        rng = rng or random
+        V, Fc = ico(sub)
+        seed = rng.random() * 100
+        rot = Matrix.Rotation(rng.uniform(0, 6.28), 4, 'Z') @ Matrix.Rotation(rng.uniform(-0.3, 0.3), 4, 'X')
+        verts = []
+        for v in V:
+            n = 1 + rough * (math.sin(v.x * 3.1 + seed) * math.sin(v.y * 2.7 + seed * 1.3) * math.sin(v.z * 3.3 + seed * 0.7))
+            p = Vector((v.x * size[0] * n, v.y * size[1] * n, v.z * size[2] * n))
+            verts.append(Vector(c) + (rot @ p))
+        self.add(verts, Fc, color, mat, True, xf)
+
+    def prism(self, pts, origin, ea, eb, en, t0, t1, color, mat):
+        O, ea, eb, en = Vector(origin), Vector(ea), Vector(eb), Vector(en)
+        n = len(pts)
+        front = [O + ea * a + eb * b + en * t1 for a, b in pts]
+        back = [O + ea * a + eb * b + en * t0 for a, b in pts]
+        faces = [list(range(n)), list(range(2 * n - 1, n - 1, -1))] + [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
+        self.add(front + back, faces, color, mat)
+
+    def build(self, name, coll, bevel=0.0, parent=None):
+        me = bpy.data.meshes.new(name)
+        me.from_pydata([tuple(p) for p in self.v], [], self.f)
+        mats = list(dict.fromkeys(self.fm))
+        for mn in mats:
+            me.materials.append(MAT[MAT_REMAP.get(mn, mn)])
+        me.polygons.foreach_set('material_index', [mats.index(x) for x in self.fm])
+        me.polygons.foreach_set('use_smooth', self.fs)
+        attr = me.color_attributes.new('Col', 'FLOAT_COLOR', 'CORNER')
+        starts = np.empty(len(me.polygons), np.int32)
+        totals = np.empty(len(me.polygons), np.int32)
+        me.polygons.foreach_get('loop_start', starts)
+        me.polygons.foreach_get('loop_total', totals)
+        fc = np.array(self.fc, np.float32)
+        loop_cols = np.repeat(fc, totals, axis=0)
+        attr.data.foreach_set('color', loop_cols.ravel())
+        me.update()
+        ob = bpy.data.objects.new(name, me)
+        coll.objects.link(ob)
+        if bevel > 0:
+            md = ob.modifiers.new('bv', 'BEVEL')
+            md.width = bevel
+            md.segments = 2
+            md.limit_method = 'ANGLE'
+        ob.parent = parent if parent is not None else MIRROR
+        return ob
+
+def empty(name, coll, loc=(0, 0, 0), parent=None):
+    e = bpy.data.objects.new(name, None)
+    coll.objects.link(e)
+    e.location = loc
+    e.parent = parent if parent is not None else MIRROR
+    return e
+
+def raw_mesh(name, coll, verts, nface, fsize, mat, colors=None, domain='POINT', attr='Col'):
+    """numpy ile hızlı mesh (çim gibi milyonlarca üçgen için)."""
+    me = bpy.data.meshes.new(name)
+    nv = len(verts)
+    me.vertices.add(nv)
+    me.vertices.foreach_set('co', verts.astype(np.float32).ravel())
+    me.loops.add(nface * fsize)
+    me.loops.foreach_set('vertex_index', np.arange(nface * fsize, dtype=np.int32) if fsize * nface == nv else fsize_idx(nface, fsize))
+    me.polygons.add(nface)
+    me.polygons.foreach_set('loop_start', (np.arange(nface, dtype=np.int32) * fsize))
+    try:
+        me.polygons.foreach_set('loop_total', np.full(nface, fsize, np.int32))
+    except Exception:
+        pass
+    me.update(calc_edges=True)
+    if colors is not None:
+        a = me.color_attributes.new(attr, 'FLOAT_COLOR', domain)
+        a.data.foreach_set('color', colors.astype(np.float32).ravel())
+    me.materials.append(MAT[mat])
+    ob = bpy.data.objects.new(name, me)
+    coll.objects.link(ob)
+    ob.parent = MIRROR
+    return ob
+
+# ---------------------------------------------------------------- render
+def mesh_points(objs):
+    dg = bpy.context.evaluated_depsgraph_get()
+    pts = []
+    for o in objs:
+        if o.type != 'MESH':
+            continue
+        oe = o.evaluated_get(dg)
+        me = oe.to_mesh()
+        n = len(me.vertices)
+        if n:
+            co = np.empty(n * 3, np.float32)
+            me.vertices.foreach_get('co', co)
+            co = co.reshape(-1, 3)
+            M = np.array(oe.matrix_world)
+            pts.append(co @ M[:3, :3].T + M[:3, 3])
+        oe.to_mesh_clear()
+    return np.concatenate(pts) if pts else np.zeros((1, 3))
+
+def proj_bbox(objs, anchor, shadow=True):
+    anchor = B(anchor)
+    P = mesh_points(objs) - np.array(anchor)
+    A = np.array(anchor)
+    if shadow:
+        Pw = P + A
+        t = np.clip(Pw[:, 2], 0, None) / (-LDIR.z)
+        Ps = Pw + t[:, None] * np.array(LDIR) - A
+        P = np.vstack([P, Ps])
+    sx = P @ np.array(RB)
+    sy = -(P @ np.array(U))
+    return [float(sx.min()), float(sx.max()), float(sy.min()), float(sy.max())]
+
+def union(a, b):
+    return [min(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), max(a[3], b[3])]
+
+def show_only(colls, shadow):
+    keep = set(c.name for c in colls)
+    for c in sc.collection.children:
+        if c.name == 'catcher':
+            c.hide_render = not shadow
+        else:
+            c.hide_render = c.name not in keep
+
+def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=None, transparent=True, fmt='PNG', render=True):
+    show_only(colls, shadow)
+    bpy.context.view_layer.update()
+    if bbox is None:
+        objs = [o for c in colls for o in c.all_objects]
+        bbox = proj_bbox(objs, anchor, shadow)
+    if fit:
+        k = (fit - 2 * pad) / max(bbox[1] - bbox[0], bbox[3] - bbox[2]) / PPU1
+    ppu = PPU1 * k
+    resx = int(math.ceil((bbox[1] - bbox[0]) * ppu + 2 * pad))
+    resy = int(math.ceil((bbox[3] - bbox[2]) * ppu + 2 * pad))
+    cx = (bbox[0] + bbox[1]) / 2 * ppu
+    cy = (bbox[2] + bbox[3]) / 2 * ppu
+    cam = sc.camera
+    cam.data.ortho_scale = max(resx, resy) / ppu
+    cam.rotation_euler = Matrix((RB, U, D)).transposed().to_euler()
+    cam.location = Vector(B(anchor)) + RB * (cx / ppu) - U * (cy / ppu) + D * 80
+    sc.render.resolution_x = resx
+    sc.render.resolution_y = resy
+    sc.render.film_transparent = transparent
+    st = sc.render.image_settings
+    st.file_format = fmt
+    if fmt == 'PNG':
+        st.color_mode = 'RGBA'
+        st.color_depth = '8'
+        st.compression = 90
+    else:
+        st.color_mode = 'RGB'
+        st.quality = 90
+    sc.render.filepath = path
+    if render:
+        bpy.ops.render.render(write_still=True)
+    return {'w': resx, 'h': resy, 'ax': round(resx / 2 - cx, 2), 'ay': round(resy / 2 - cy, 2), 'k': round(k, 4)}
+
+def rel(p):
+    return os.path.relpath(p, os.path.join(ROOT, 'client')).replace('\\', '/')
+
+def assemble(grid, out_path, fw, fh, cols):
+    rows = len(grid)
+    sheet = np.zeros((rows * fh, cols * fw, 4), np.float32)
+    for r, row in enumerate(grid):
+        for c, p in enumerate(row):
+            img = bpy.data.images.load(p)
+            px = np.empty(fw * fh * 4, np.float32)
+            img.pixels.foreach_get(px)
+            sheet[r * fh:(r + 1) * fh, c * fw:(c + 1) * fw] = px.reshape(fh, fw, 4)[::-1]
+            bpy.data.images.remove(img)
+    out = bpy.data.images.new('sheet', cols * fw, rows * fh, alpha=True)
+    out.pixels.foreach_set(sheet[::-1].ravel())
+    out.filepath_raw = out_path
+    out.file_format = 'PNG'
+    out.save()
+    bpy.data.images.remove(out)
+
+# ================================================================ modüller
+# Dünya bölümleri art/world/*.py, birlikler art/units/*.py içinde; hepsi bu ad alanında yüklenir (ortak sc/MAT/MB).
+WORLD_PARTS = ['ground', 'decor', 'barriers', 'towers', 'camps', 'icons', 'cards', 'clouds']
+_ART = os.path.dirname(os.path.abspath(__file__))
+for _part in WORLD_PARTS:
+    _p = os.path.join(_ART, 'world', _part + '.py')
+    exec(compile(open(_p, encoding='utf-8').read(), _p, 'exec'))
+
+# ================================================================ main
+def main():
+    setup_scene()
+    mpath = os.path.join(OUT, 'manifest.json')
+    man = json.load(open(mpath)) if os.path.exists(mpath) else {}
+    man['ppu'] = PPU1
+    if want('icons'):
+        render_profile('icons')
+        render_icons(man)
+        render_profile('world')
+    if want('clouds'):
+        render_profile('world')
+        render_clouds(man)
+    if want('cards'):
+        render_profile('icons')
+        render_cards(man)
+        render_profile('world')
+    if want('units'):
+        render_units(man)
+    if want('props'):
+        render_props(man)
+    if want('props') or 'tufts' in TARGETS:
+        render_tufts(man)
+    if want('towers'):
+        render_towers(man)
+    if want('barriers'):
+        render_barriers(man)
+    if want('camps'):
+        render_camps(man)
+    if want('troops') and not want('units'):
+        render_troops(man)
+    if 'poses' in TARGETS:
+        render_poses(man)
+    if 'closeup' in TARGETS:
+        render_closeup(man)
+    if 'repack' in TARGETS:
+        repack_units(man)
+    if want('ground'):
+        render_ground(man)
+    if want('arena'):
+        render_arena(man)
+    with open(mpath, 'w') as fh:
+        json.dump(man, fh, indent=1)
+    print('DONE', mpath)
+
+# Birlik iskeletleri ve animasyonları (render_units / render_troops / render_poses / closeup / repack)
+exec(compile(open(os.path.join(_ART, 'units_anim.py'), encoding='utf-8').read(), 'units_anim.py', 'exec'))
+
+main()
