@@ -12,10 +12,10 @@ import { FogLayer, FOG_DEPTH, TOWER_PATCH, patchAt } from './fog.js';
 const UNIT_SPRITE = ['soldier_', 'knight_', 'archer_']; // sunucudaki birlik türü sırası
 
 const OFF = { own: { x: 0, y: 0 }, enemy: { x: 0, y: 6000 }, arena: { x: 6000, y: 0 } };
-const W = 720;
-const H = 1280;
+let W = 720;
+let H = 1280;
 let ZS = 0.6; // bölünmüş ekran ve arena yakınlaştırması: kuleler yarı sahaların ortasında
-const BZ = 0.5; // üs görünümü (geniş)
+let BZ = 0.58; // üs görünümü: uzun telefonlarda iki köprü birden ekrana oturacak şekilde hesaplanır
 let LIFT = 60; // kule gövdesinin yerden yüksekliği (kamera odağı)
 const SHIFT = 22; // arenada kendi üssünün kaydırması
 const OWN_A = [29, 29]; // arenada kendi kulen (ekranda altta)
@@ -40,6 +40,8 @@ export class GameScene extends Phaser.Scene {
     this.load.image('ground', M.ground.file);
     this.load.image('river', M.river.file);
     for (const [key, s] of Object.entries(M.sprites)) this.load.image(key, s.file);
+    if (M.ui?.banner_red?.file) this.load.image('ui_banner_red', M.ui.banner_red.file);
+    if (M.ui?.banner_blue?.file) this.load.image('ui_banner_blue', M.ui.banner_blue.file);
     UnitArt.preload(this);
     FogLayer.preload(this, M);
   }
@@ -47,6 +49,8 @@ export class GameScene extends Phaser.Scene {
   create() {
     const M = store.manifest;
     setProj(M.proj);
+    W = this.scale.width;
+    H = this.scale.height;
     ZS = H / 4 / (SHIFT * TH2);
     LIFT = 2 * TH2;
     this.makeTextures();
@@ -85,9 +89,11 @@ export class GameScene extends Phaser.Scene {
     this.placeDecor(OFF.arena, SHIFT, SHIFT);
     const rv = store.manifest.river;
     attachRiver(this, this.add.image(OFF.arena.x + rv.x, OFF.arena.y + rv.y, 'river').setOrigin(0, 0).setScale(1 / rv.k).setDepth(-9000));
+    this.makeBridgeFx();
     this.scatterFoliage();
     this.barriers = new BarrierLayer(this, OFF, SHIFT);
     this.fog = new FogLayer(this, store.manifest); // rakip yarıyı örten bulutlar
+    this.fogTopY = this.targetFogTopY(); // izci kuzeyi açtıkça yukarı genişleyen dinamik sınır
     this.scouts = new Map(); // kendi gözcülerin (izci seferleri)
     this.towers = {}; // own, enemy, arenaOwn, arenaEnemy
     this.towerKey = '';
@@ -95,16 +101,70 @@ export class GameScene extends Phaser.Scene {
     this.sel = new Set();
     this.selui = new SelectionUI(this);
     this.lastPos = new Map();
+    this.lastGold = null;
+    this.lastFood = null;
     this.seq = -1;
     this.phase = null;
     this.mode = null; // base | split | arena
 
     const cam = this.cameras.main;
     this.topCam = this.cameras.add(0, 0, W, H / 2).setVisible(false);
-    this.topCam.setBackgroundColor('#2d3d1a');
+    this.topCam.setBackgroundColor('#070d14');
+    const g0 = store.manifest.ground;
+    const baseVisH = (OFF.own.y + g0.y + g0.h) - this.fogTopY;
+    // Uzun telefonlarda (19.5:9 / 20:9) iki köprü de kenardan kesilmesin diye başlangıç zoom'u uyarlanır
+    BZ = Math.max(0.58, (H / Math.max(600, baseVisH)) * 1.015);
     cam.setZoom(BZ);
     this.focusBase(cam, OFF.own);
+    this.makeAmbience();
     this.setupInput();
+  }
+
+  /** Vadi üstünde hafifçe süzülen kuzey güneş tozları (statik yeşil zemin hissini kırar, sıfır CPU yükü). */
+  makeAmbience() {
+    const c = wpt(OFF.own, 7, 7);
+    this.add.particles(c.x, c.y, 'glow', {
+      x: { min: -580, max: 580 },
+      y: { min: -760, max: 520 },
+      lifespan: { min: 4200, max: 7200 },
+      speedX: { min: 8, max: 22 },
+      speedY: { min: -12, max: -3 },
+      scale: { start: 0.06, end: 0.14 },
+      alpha: { start: 0, end: 0.32, ease: 'Sine.easeInOut' },
+      tint: [0xfff2c2, 0xd8ecff, 0xffe094],
+      blendMode: Phaser.BlendModes.ADD,
+      frequency: 420,
+      maxParticles: 18,
+    }).setDepth(3900);
+  }
+
+  /** Kamp veya ana kuleden yükselen şık oyun-içi kaynak / hızlanma yazısı. */
+  floatGain(wx, wy, text, color = '#ffe58f') {
+    const tx = this.add.text(wx, wy, text, {
+      fontFamily: 'Cinzel, Georgia, serif',
+      fontSize: '18px',
+      fontStyle: 'bold',
+      color,
+      stroke: '#070d14',
+      strokeThickness: 4,
+    }).setOrigin(0.5).setDepth(4700).setScale(0.75);
+    this.tweens.add({
+      targets: tx,
+      y: wy - 44,
+      scaleX: 1.08,
+      scaleY: 1.08,
+      duration: 240,
+      ease: 'Back.easeOut',
+    });
+    this.tweens.add({
+      targets: tx,
+      y: wy - 68,
+      alpha: 0,
+      delay: 420,
+      duration: 460,
+      ease: 'Cubic.easeOut',
+      onComplete: () => tx.destroy(),
+    });
   }
 
   placeGround(key, off) {
@@ -121,7 +181,7 @@ export class GameScene extends Phaser.Scene {
       const p = iso(gx, gy);
       const px = Math.round((p.x - g.x) * g.k);
       const py = Math.round((p.y - g.y) * g.k);
-      if (px < 0 || py < 0 || px >= g.w || py >= g.h) return false;
+      if (px < 0 || py < 0 || px >= g.w * g.k || py >= g.h * g.k) return false;
       const c = this.textures.getPixel(px, py, 'ground');
       return !!c && c.green > c.red * 1.12 && c.green > c.blue * 1.3 && c.alpha > 200;
     };
@@ -141,6 +201,72 @@ export class GameScene extends Phaser.Scene {
       const s = M.sprites[d.sprite];
       const p = wpt(off, d.gx + dx, d.gy + dy);
       this.add.image(p.x, p.y, d.sprite).setOrigin(s.ax / s.w, s.ay / s.h).setScale(1 / s.k).setDepth(d.depth + dx + dy);
+    }
+  }
+
+  /** Köprü başı mangallarına canlı sıcak ışık halesi ve birlik seçildiğinde kuzeye geçiş okları ekler. */
+  makeBridgeFx() {
+    const bridges = store.manifest.river?.bridges || [[23, 13], [13, 23]];
+    const L2 = 0.96 + 0.14;
+    const W2 = 0.56;
+    // Her iki dünyada (üs ve arena) dört köşe mangal ışığı
+    for (const off of [OFF.enemy, OFF.arena]) {
+      for (const [bx, by] of bridges) {
+        for (const es of [-1, 1]) {
+          for (const sp of [-1, 1]) {
+            const gx = bx + es * L2 + sp * W2;
+            const gy = by + es * L2 - sp * W2;
+            const p = wpt(off, gx, gy, 32);
+            const gl = this.add.image(p.x, p.y, 'glow')
+              .setBlendMode(Phaser.BlendModes.ADD)
+              .setScale(0.75)
+              .setAlpha(0.62)
+              .setDepth(gx + gy + 2);
+            this.tweens.add({
+              targets: gl,
+              alpha: { from: 0.44, to: 0.78 },
+              scale: { from: 0.68, to: 0.88 },
+              duration: 520 + Math.random() * 380,
+              yoyo: true,
+              repeat: -1,
+            });
+          }
+        }
+      }
+    }
+    // Hazırlıkta birlik seçildiğinde köprülerden rakip yarıya geçiş yönünü gösteren zarif Northgard okları
+    this.bridgeGuides = bridges.map(([bx, by]) => {
+      const p = wpt(OFF.enemy, bx, by, 14);
+      const g = this.add.graphics({ x: p.x, y: p.y }).setDepth(FOG_DEPTH + 12).setVisible(false);
+      return { g, x: p.x, y: p.y };
+    });
+  }
+
+  updateBridgeGuides(time, s) {
+    if (!this.bridgeGuides) return;
+    const show = this.mode === 'base' && s.phase === 'prep' && this.sel.size > 0;
+    for (const bg of this.bridgeGuides) {
+      bg.g.setVisible(show);
+      if (!show) continue;
+      bg.g.clear();
+      const t = (time * 0.0014) % 1;
+      for (let k = 0; k < 2; k++) {
+        const f = (t + k * 0.5) % 1;
+        const y = 44 - f * 108;
+        const a = Math.sin(f * Math.PI) * 0.92;
+        bg.g.lineStyle(8, 0x09131e, a * 0.72);
+        bg.g.beginPath();
+        bg.g.moveTo(-26, y + 18);
+        bg.g.lineTo(0, y);
+        bg.g.lineTo(26, y + 18);
+        bg.g.strokePath();
+        bg.g.lineStyle(4.5, 0xffd269, a);
+        bg.g.beginPath();
+        bg.g.moveTo(-25, y + 17);
+        bg.g.lineTo(0, y - 1);
+        bg.g.lineTo(25, y + 17);
+        bg.g.strokePath();
+      }
     }
   }
 
@@ -183,45 +309,82 @@ export class GameScene extends Phaser.Scene {
     g.destroy();
   }
 
-  // ---------------------------------------------------------------- giriş
-  // Sürükle: kamera · iki parmak/tekerlek: yakınlaştır · dokun: kuleye (üretim) ya da bariyere (yükselt)
-  // Basılı tut + sürükle (hazırlıkta, kendi üssünde): çit çiz; çapraz sürükleme dikdörtgen alan çevirir
-  // Bir bariyere basılı tutup bırak: kaldır (puan geri gelir)
+  // ---------------------------------------------------------------- giriş (mobil parmak dostu)
+  // Sürükle: kamera · iki parmak/tekerlek: yakınlaştır · dokun: birlik seç / kuleye dokun / yükselt
+  // Yapı seçiliyken dokun+sürükle: parmak üstü ofsetli önizleme (parmak binayı kapatmaz!)
+  // Basılı tut (270ms): altın dolan halka + titreşim → kare seçimi veya yapı kaldırma
   setupInput() {
     this.input.addPointer(1);
     const cam = this.cameras.main;
     let pinch = 0;
     this.edit = null;
     this.pressId = 0;
+    this.pinchLockUntil = 0;
+    this.holdRing = this.add.graphics().setDepth(5100).setVisible(false);
+    this.tetherG = this.add.graphics().setDepth(4950).setVisible(false);
+    this.holdState = null;
+
+    const isTouch = (p) => p?.pointerType === 'touch' || window.__IS_MOBILE_APP__ || ('ontouchstart' in window && p?.pointerType !== 'mouse');
+    this.isTouchPtr = isTouch;
+
+    const clearHold = () => {
+      this.holdState = null;
+      this.holdRing.clear().setVisible(false);
+    };
+    this.clearHold = clearHold;
+
     this.input.on('pointerdown', (p) => {
       p.moved = 0;
-      this.panVel = null; // parmak değince kayma durur
+      p.startX = p.x;
+      p.startY = p.y;
+      this.panVel = null; // parmak değince kayma anında durur
       store.closeTray?.(); // haritaya dokununca kart tepsisi kapanır
-      if (this.mode === 'cine') return this.cineSkip?.(); // açılış sahnesi: dokununca atla
-      // Kutudan bir bariyer seçiliyse: basılan yerden hemen çizmeye başla
+      if (this.mode === 'cine') return this.cineSkip?.();
+      if (this.input.pointer1.isDown && this.input.pointer2.isDown) {
+        clearHold();
+        this.cancelEdit();
+        return;
+      }
+      // Yapı aracı seçiliyse: basılan noktadan (mobilde parmak ucunun üstünde!) hemen önizlemeye başla
       if (store.tool) this.clearSel();
       if (store.tool && this.canEdit() && !this.input.pointer2.isDown) {
-        if (this.startEdit(p, store.tool)) return;
+        if (this.startEdit(p, store.tool)) {
+          store.haptic?.('light');
+          return;
+        }
       }
       const id = ++this.pressId;
-      this.time.delayedCall(300, () => {
-        if (this.pressId !== id || !p.isDown || p.moved >= 10 || this.input.pointer2.isDown) return;
-        if (this.canEdit()) this.startEdit(p);
-        else if (this.mode === 'arena') this.startBox(p);
+      const touch = isTouch(p);
+      const jitterTol = touch ? 18 : 10;
+      const holdMs = touch ? 270 : 300;
+      this.holdState = { id, ptr: p, t0: this.time.now, dur: holdMs, x: p.x, y: p.y };
+      this.time.delayedCall(holdMs, () => {
+        if (this.pressId !== id || !p.isDown || p.moved >= jitterTol || this.input.pointer2.isDown) {
+          clearHold();
+          return;
+        }
+        clearHold();
+        if (this.canEdit()) {
+          if (this.startEdit(p)) store.haptic?.('medium');
+        } else if (this.mode === 'arena') {
+          if (this.startBox(p)) store.haptic?.('medium');
+        }
       });
     });
+
     this.input.on('pointermove', (p) => {
       if (this.mode === 'split' || this.mode === 'cine') return;
       const a = this.input.pointer1;
       const b = this.input.pointer2;
       if (a.isDown && b.isDown) {
+        clearHold();
         this.cancelEdit();
+        this.pinchLockUntil = this.time.now + 140;
         const d = Phaser.Math.Distance.Between(a.x, a.y, b.x, b.y);
         const mx = (a.x + b.x) / 2;
         const my = (a.y + b.y) / 2;
-        if (pinch) {
+        if (pinch && d > 10) {
           this.zoomAt(d / pinch, mx, my);
-          // iki parmak birlikte kayarsa harita da kayar
           if (this.pinchMid) {
             cam.scrollX -= (mx - this.pinchMid.x) / cam.zoom;
             cam.scrollY -= (my - this.pinchMid.y) / cam.zoom;
@@ -236,44 +399,80 @@ export class GameScene extends Phaser.Scene {
       pinch = 0;
       this.pinchMid = null;
       if (!p.isDown) return;
-      p.moved = (p.moved || 0) + Math.abs(p.x - p.prevPosition.x) + Math.abs(p.y - p.prevPosition.y);
+      // İki parmak bırakılırken tek parmağın ani sıçramasını ve yanlış dokunuşunu engelle
+      if (this.time.now < this.pinchLockUntil) {
+        p.moved = 99;
+        return;
+      }
+      p.moved = Math.hypot(p.x - (p.startX ?? p.x), p.y - (p.startY ?? p.y));
+      if (this.holdState && p.moved >= (isTouch(p) ? 16 : 9)) clearHold();
       if (this.edit) return this.moveEdit(p);
+      // Parmak hafif titrerken kamerayı hemen oynatma (ölü bölge: dokunuşlar çok daha isabetli!)
+      const deadzone = isTouch(p) ? 6 : 3;
+      if (p.moved < deadzone) return;
       const dx = (p.x - p.prevPosition.x) / cam.zoom;
       const dy = (p.y - p.prevPosition.y) / cam.zoom;
       cam.scrollX -= dx;
       cam.scrollY -= dy;
       this.clampCam();
-      // kaydırma hızı (dünya px / ms), bırakınca harita bu hızla süzülüp yavaşlar
       const now = performance.now();
-      const dt = Math.max(1, now - (this.panT || now - 16));
+      const dt = Math.max(4, now - (this.panT || now - 16));
       this.panT = now;
+      const vx = Phaser.Math.Clamp(dx / dt, -2.4, 2.4);
+      const vy = Phaser.Math.Clamp(dy / dt, -2.4, 2.4);
       const v = this.panTrack || { x: 0, y: 0 };
-      this.panTrack = { x: v.x * 0.6 + (dx / dt) * 0.4, y: v.y * 0.6 + (dy / dt) * 0.4 };
+      this.panTrack = { x: v.x * 0.55 + vx * 0.45, y: v.y * 0.55 + vy * 0.45 };
     });
+
     this.input.on('pointerup', (p) => {
       pinch = 0;
       this.pressId++;
+      clearHold();
       if (this.edit) return this.endEdit(p);
-      if ((p.moved || 0) >= 12 && this.panTrack && performance.now() - this.panT < 80) this.panVel = this.panTrack;
+      const tapTol = isTouch(p) ? 18 : 12;
+      if (this.time.now < this.pinchLockUntil) {
+        this.panTrack = null;
+        p.moved = 0;
+        return;
+      }
+      if ((p.moved || 0) >= tapTol && this.panTrack && performance.now() - this.panT < 90) this.panVel = this.panTrack;
       this.panTrack = null;
-      if ((p.moved || 0) < 12) this.onTap(p);
+      if ((p.moved || 0) < tapTol) this.onTap(p);
       p.moved = 0;
     });
-    // tekerlek: imlecin altındaki noktaya doğru
+
+    this.input.on('gameout', () => { clearHold(); });
     this.input.on('wheel', (p, _o, _dx, dy) => {
       if (this.mode === 'base' || this.mode === 'arena') this.zoomAt(Math.exp(-dy * 0.0015), p.x, p.y);
     });
-    // yakınlaştırma düğmeleri
-    for (const b of document.querySelectorAll('#zoomCtl button')) {
-      b.addEventListener('pointerdown', (e) => e.stopPropagation());
-      b.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (this.mode !== 'base' && this.mode !== 'arena') return;
-        const z = b.dataset.z;
-        if (z === 'fit') this.zoomFit();
-        else this.zoomTo(cam.zoom * (z === 'in' ? 1.6 : 1 / 1.6), W / 2, H / 2);
-      });
+  }
+
+  /** Dokunmatik ekranda parmağın binayı kapatmaması için nişan noktasını parmağın hafifçe üstüne taşır. */
+  editWorldPt(p) {
+    const cam = this.cameras.main;
+    const touch = this.isTouchPtr?.(p);
+    const liftY = touch ? 64 : 0;
+    const w = cam.getWorldPoint(p.x, Math.max(24, p.y - liftY));
+    if (touch) {
+      const f = cam.getWorldPoint(p.x, p.y);
+      this.tetherG.clear().setVisible(true);
+      this.tetherG.lineStyle(2 / cam.zoom, 0xf2cf78, 0.42).lineBetween(f.x, f.y, w.x, w.y);
+      this.tetherG.fillStyle(0xf2cf78, 0.55).fillCircle(f.x, f.y, 6 / cam.zoom);
+      this.tetherG.lineStyle(1.8 / cam.zoom, 0xfff4d0, 0.7).strokeCircle(f.x, f.y, 12 / cam.zoom);
+    } else {
+      this.tetherG.clear().setVisible(false);
     }
+    return w;
+  }
+
+  /** Dokunulan noktada kısa, zarif altın dokunma dalgası (mobil dokunma geri bildirimi). */
+  tapRipple(wx, wy, col = 0xf2cf78) {
+    const g = this.add.graphics({ x: wx, y: wy }).setDepth(4550);
+    g.lineStyle(2.6, col, 0.85).strokeEllipse(0, 0, 26, 13);
+    this.tweens.add({
+      targets: g, scaleX: 2.3, scaleY: 2.3, alpha: 0, duration: 320, ease: 'Cubic.easeOut',
+      onComplete: () => g.destroy(),
+    });
   }
 
   canEdit() {
@@ -287,10 +486,10 @@ export class GameScene extends Phaser.Scene {
 
   startEdit(p, tool = 0) {
     if (!this.canEdit()) return false;
-    const w = this.cameras.main.getWorldPoint(p.x, p.y);
+    const w = tool ? this.editWorldPt(p) : this.cameras.main.getWorldPoint(p.x, p.y);
     const c = this.barriers.toGrid(w.x, w.y);
     if (isCamp(tool)) {
-      // Kamp: parmağın altında 2x2 önizleme, bırakınca kurulur
+      // Kamp: mobilde parmak ucunun üstünde net 2x2 önizleme, bırakınca kurulur
       const a = this.barriers.campAnchor(w.x, w.y);
       this.edit = { mode: 'camp', code: tool, at: a, ok: false };
       this.barriers.showGrid(true);
@@ -306,8 +505,14 @@ export class GameScene extends Phaser.Scene {
       }
       // boş zeminde uzun basış: kare çizerek birlik seç
       return this.startBox(p);
-    } else if (this.barriers.ownAt(c.x, c.y)) return false; // seçiliyken bariyere dokunmak yine yükseltir
-    if (!canBuildAt(c.x, c.y)) return false;
+    } else if (this.barriers.ownAt(c.x, c.y)) {
+      this.tetherG?.clear().setVisible(false);
+      return false; // seçiliyken bariyere dokunmak yine yükseltir
+    }
+    if (!canBuildAt(c.x, c.y)) {
+      this.tetherG?.clear().setVisible(false);
+      return false;
+    }
     const tier = tool || 1;
     this.edit = { mode: 'draw', tier, start: c, end: c, cells: [] };
     this.barriers.showGrid(true);
@@ -316,21 +521,24 @@ export class GameScene extends Phaser.Scene {
   }
 
   // ---------------------------------------------------------------- birlik seçimi ve hareket emri
-  // Dokun: kendi birliğini seç/bırak · uzun bas + sürükle: kare içindekileri seç · seçiliyken zemine dokun: oraya git
   selectable(key, u) {
     if (this.mode === 'base') return key[0] === 'o';
     if (this.mode === 'arena') return key[0] === 'a' && u.kind.endsWith(store.myTeam);
     return false;
   }
 
+  /** Yakınlaştırmaya duyarlı başparmak dostu birlik seçme alanı (~28 ekran px garanti!). */
   unitAt(wx, wy) {
+    const z = Math.max(0.45, this.cameras.main.zoom || 1);
+    const rx = Math.max(24, 28 / z);
     let best = null;
     let bd = 1e9;
     for (const [key, u] of this.units) {
       if (!this.selectable(key, u)) continue;
       const dx = wx - u.c.x;
       const dy = wy - (u.c.y - u.h * 0.45);
-      if (Math.abs(dx) > 22 || Math.abs(dy) > u.h * 0.6 + 6) continue;
+      const ry = Math.max(u.h * 0.62 + 8, 28 / z);
+      if (Math.abs(dx) > rx || Math.abs(dy) > ry) continue;
       const d = dx * dx + dy * dy;
       if (d < bd) {
         bd = d;
@@ -379,18 +587,17 @@ export class GameScene extends Phaser.Scene {
     const b = cam.getWorldPoint(Math.max(e.sx, e.ex), Math.max(e.sy, e.ey));
     e.rect = { x0: a.x, y0: a.y, x1: b.x, y1: b.y };
     e.g.clear();
-    e.g.fillStyle(0xffffff, 0.12).fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
-    e.g.lineStyle(3 / cam.zoom, 0xffffff, 0.9).strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    e.g.fillStyle(0xf2cf78, 0.12).fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    e.g.lineStyle(2.5 / cam.zoom, 0xf2cf78, 0.85).strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
     // köşe çentikleri: kutunun sınırı küçükken de okunur
     const k = 14 / cam.zoom;
-    e.g.lineStyle(5 / cam.zoom, TEAM_HEX[store.myTeam] || 0xffffff, 1);
+    e.g.lineStyle(4.5 / cam.zoom, 0xffe49c, 1);
     for (const [x, y, sx, sy] of [[a.x, a.y, 1, 1], [b.x, a.y, -1, 1], [a.x, b.y, 1, -1], [b.x, b.y, -1, -1]]) {
       e.g.lineBetween(x, y, x + sx * k, y);
       e.g.lineBetween(x, y, x, y + sy * k);
     }
     this.selui.previewBox(e.rect);
-    // canlı sayaç: bırakınca kaç birlik seçileceği
-    if (!e.t) e.t = this.add.text(0, 0, '', { fontFamily: 'Georgia, serif', fontStyle: 'bold', fontSize: '16px', color: '#fff3d6', stroke: '#2a1d10', strokeThickness: 4 }).setOrigin(0, 1).setDepth(5001);
+    if (!e.t) e.t = this.add.text(0, 0, '', { fontFamily: 'Cinzel, Georgia, serif', fontStyle: 'bold', fontSize: '15px', color: '#f6ead0', stroke: '#091018', strokeThickness: 4 }).setOrigin(0, 1).setDepth(5001);
     e.t.setText(e.count ? `${e.count} birlik` : '').setScale(1 / cam.zoom).setPosition(a.x + 4 / cam.zoom, a.y - 4 / cam.zoom);
   }
 
@@ -443,6 +650,7 @@ export class GameScene extends Phaser.Scene {
     const units = [...this.sel].map((k) => this.units.get(k)).filter((u) => u && !u.dying);
     const shown = flip ? { x: 36 - x, y: 36 - y } : { x, y };
     this.selui.showOrder(units, shown, (gx, gy) => wpt(off, gx, gy), flip ? -1 : 1, attack);
+    store.sfx?.order();
     store.tap?.();
   }
 
@@ -453,7 +661,7 @@ export class GameScene extends Phaser.Scene {
       e.ey = p.y;
       return this.drawBox();
     }
-    const w = this.cameras.main.getWorldPoint(p.x, p.y);
+    const w = e.mode === 'remove' ? this.cameras.main.getWorldPoint(p.x, p.y) : this.editWorldPt(p);
     const c = this.barriers.toGrid(w.x, w.y);
     if (e.mode === 'remove') {
       const back = this.barriers.pickOwn(w.x, w.y);
@@ -467,32 +675,39 @@ export class GameScene extends Phaser.Scene {
       if (a.x === e.at.x && a.y === e.at.y) return;
       e.at = a;
       e.ok = this.barriers.drawCampGhost(a.x, a.y, e.code, this.myPoints());
+      store.haptic?.('light');
       return;
     }
     if (c.x === e.end.x && c.y === e.end.y) return;
     e.end = c;
     e.cells = this.barriers.drawGhost(lineOrRect(e.start, c), this.myPoints(), e.tier);
+    store.haptic?.('light');
   }
 
   endEdit() {
     const e = this.edit;
     if (e.mode === 'box') {
       this.endBox();
+      if (this.sel.size) store.haptic?.('medium');
       return this.cancelEdit();
     }
     if (e.mode === 'draw' && e.cells.length) {
       store.send({ type: 'build', cells: e.cells, tier: e.tier });
+      this.cameras.main.shake(75, 0.0018);
       for (const [x, y] of e.cells) {
         const q = wpt(OFF.own, x, y);
         this.burst(q.x, q.y - 10, 0xc8a070, 4);
       }
     } else if (e.mode === 'camp' && e.ok) {
       store.send({ type: 'camp', x: e.at.x, y: e.at.y, code: e.code });
+      this.cameras.main.shake(105, 0.0026);
       const q = wpt(OFF.own, e.at.x + 0.5, e.at.y + 0.5);
+      this.tapRipple(q.x, q.y, 0xffd878);
       this.burst(q.x, q.y - 20, 0xc8a070, 24);
       this.confetti(q.x, q.y - 80, 0xffd34a);
     } else if (e.mode === 'remove') {
       store.send({ type: 'remove', x: e.cell.x, y: e.cell.y });
+      store.haptic?.('medium');
       const q = wpt(OFF.own, e.cell.x, e.cell.y);
       this.burst(q.x, q.y - 30, 0x9a8a70, 16);
     }
@@ -500,6 +715,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   cancelEdit() {
+    this.tetherG?.clear().setVisible(false);
     if (!this.edit) return;
     if (this.edit.g) this.edit.g.destroy();
     if (this.edit.t) this.edit.t.destroy();
@@ -511,10 +727,72 @@ export class GameScene extends Phaser.Scene {
 
   // ---------------------------------------------------------------- yakınlaştırma
   // Sınırlar: en uzakta ekran haritayla tam dolar (kenar dışı görünmez), en yakında birlikler ayrıntılı görünür.
-  mapRect() {
+  fullMapRect() {
     const b = store.manifest.ground;
     const top = this.mode === 'arena' ? OFF.arena : OFF.enemy; // her iki modda da üst yarı = rakip tarafı
     return { x: top.x + b.x, y: top.y + b.y, w: b.w, h: b.h + iso(SHIFT, SHIFT).y };
+  }
+
+  /**
+   * İzcinin açtığı en kuzey satıra göre üs modunda izin verilen kuzey kamera sınırı:
+   *   - Hiç parça açılmadıysa (0/12): kendi üssün + nehir/köprüler + hemen üstünde 1 kapalı bulut kuşağı
+   *   - Satır 3 açıldıysa (9,10,11): Satır 3 + üstündeki kapalı Satır 2 bulut duvarına kadar genişler
+   *   - Satır 2 açıldıysa (6,7,8): Satır 2 + üstündeki kapalı Satır 1 bulut duvarına kadar genişler
+   *   - Satır 1 veya 0 açıldıysa: tüm kuzey sahası açılır.
+   */
+  targetFogTopY() {
+    const fullTop = OFF.enemy.y + store.manifest.ground.y;
+    const baseVTop = H > 1360 ? 17.5 : 21.5; // uzun telefonlarda iki köprü birden ekrana ferahça sığar!
+    if (!this.fog) return Math.max(fullTop, OFF.enemy.y + baseVTop * TH2);
+    let minRow = 4;
+    for (const i of this.fog.open) {
+      const row = Math.floor(i / 3);
+      if (row < minRow) minRow = row;
+    }
+    if (minRow <= 1) return fullTop;
+    const vTop = minRow === 4 ? baseVTop : minRow === 3 ? 6.5 : -6.0;
+    return Math.max(fullTop, OFF.enemy.y + vTop * TH2);
+  }
+
+  updateFogBounds(animate) {
+    const want = this.targetFogTopY();
+    if (this.fogTopY == null) {
+      this.fogTopY = want;
+      return;
+    }
+    if (Math.abs(want - this.fogTopY) < 2) return;
+    if (this.fogBoundProxy) this.tweens.killTweensOf(this.fogBoundProxy);
+    if (animate && this.mode === 'base' && want < this.fogTopY) {
+      const proxy = { y: this.fogTopY };
+      this.fogBoundProxy = proxy;
+      this.tweens.add({
+        targets: proxy,
+        y: want,
+        duration: 950,
+        ease: 'Cubic.easeOut',
+        onUpdate: () => {
+          this.fogTopY = proxy.y;
+          this.clampCam();
+        },
+        onComplete: () => {
+          this.fogTopY = want;
+          this.clampCam();
+        },
+      });
+    } else {
+      this.fogTopY = want;
+      if (this.mode === 'base') this.clampCam();
+    }
+  }
+
+  mapRect() {
+    const r = this.fullMapRect();
+    if (this.mode === 'base' && this.fogTopY != null) {
+      const y0 = Math.max(r.y, this.fogTopY);
+      const bottom = r.y + r.h;
+      return { x: r.x, y: y0, w: r.w, h: Math.max(600, bottom - y0) };
+    }
+    return r;
   }
 
   minZoom() {
@@ -566,7 +844,7 @@ export class GameScene extends Phaser.Scene {
     const r = this.mapRect();
     const z0 = cam.zoom;
     const z1 = this.minZoom();
-    const c0 = { x: cam.midPoint.x, y: cam.midPoint.y };
+    const c0 = { x: cam.scrollX + cam.width / 2, y: cam.scrollY + cam.height / 2 };
     const c1 = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
     this.tweens.addCounter({
       from: 0, to: 1, duration: 420, ease: 'Cubic.easeInOut',
@@ -582,6 +860,8 @@ export class GameScene extends Phaser.Scene {
   clampCam() {
     const cam = this.cameras.main;
     if (this.mode === 'split' || this.mode === 'cine') return;
+    const mz = this.minZoom();
+    if (cam.zoom < mz) cam.setZoom(mz);
     const r = this.mapRect();
     const vw = cam.width / cam.zoom;
     const vh = cam.height / cam.zoom;
@@ -597,9 +877,14 @@ export class GameScene extends Phaser.Scene {
     const w = this.cameras.main.getWorldPoint(p.x, p.y);
     if (!store.tool) {
       const uk = this.unitAt(w.x, w.y);
-      if (uk) return this.selui.tapUnit(uk);
+      if (uk) {
+        store.haptic?.('light');
+        return this.selui.tapUnit(uk);
+      }
       if (this.mode === 'base' && s.phase === 'prep' && this.enemySide(w)) {
         if (this.sel.size) return this.orderAttack(w);
+        this.tapRipple(w.x, w.y, 0xffd269);
+        store.haptic?.('light');
         store.banner?.('Askerlerini seç, sonra buraya dokun', '#f3d48a', true);
         return;
       }
@@ -607,11 +892,12 @@ export class GameScene extends Phaser.Scene {
       // boş zemine çift dokunuş: oraya yakınlaş; zaten yakınsa tüm haritayı göster
       const now = this.time.now;
       const lt = this.lastGroundTap;
-      if (lt && now - lt.t < 320 && Math.hypot(p.x - lt.x, p.y - lt.y) < 40) {
+      if (lt && now - lt.t < 340 && Math.hypot(p.x - lt.x, p.y - lt.y) < 48) {
         this.lastGroundTap = null;
+        store.haptic?.('light');
         const cam = this.cameras.main;
-        if (cam.zoom >= 1.3) this.zoomFit();
-        else this.zoomTo(cam.zoom * 2, p.x, p.y, 320);
+        if (cam.zoom >= 1.25) this.zoomFit();
+        else this.zoomTo(cam.zoom * 1.85, p.x, p.y, 320);
         return;
       }
       this.lastGroundTap = { t: now, x: p.x, y: p.y };
@@ -624,13 +910,18 @@ export class GameScene extends Phaser.Scene {
         const c = this.barriers.ownAt(hit.x, hit.y);
         const q = wpt(OFF.own, hit.x, hit.y);
         if (isCamp(c.tier)) {
+          store.haptic?.('light');
+          this.tapRipple(q.x, q.y, 0xf2cf78);
           this.burst(q.x, q.y - 40, 0xfff1c0, 8);
           return;
         }
         if (c.tier < MAX_TIER && this.myPoints() >= TIER_COST[c.tier + 1]) {
           store.send({ type: 'upgrade', x: hit.x, y: hit.y });
+          this.tapRipple(q.x, q.y, 0xffd34a);
           this.confetti(q.x, q.y - 60, 0xffd34a);
         } else {
+          store.haptic?.('light');
+          this.tapRipple(q.x, q.y, 0xff5a42);
           this.burst(q.x, q.y - 30, 0xff5040, 8);
         }
         return;
@@ -638,13 +929,19 @@ export class GameScene extends Phaser.Scene {
     }
     const t = this.towers.own;
     if (s.phase !== 'prep' || !t) return;
-    if (!t.img.getBounds().contains(w.x, w.y)) return;
+    if (!t.img.getBounds().contains(w.x, w.y)) {
+      this.tapRipple(w.x, w.y, 0xf2cf78);
+      return;
+    }
     store.tap();
+    store.sfx?.towerTap();
     const s0 = t.scale;
     this.tweens.killTweensOf(t.img);
     t.img.setScale(s0);
-    this.tweens.add({ targets: t.img, scaleX: s0 * 1.04, scaleY: s0 * 0.96, duration: 70, yoyo: true });
-    this.burst(t.door.x, t.door.y, 0xfff1c0, 6);
+    this.tweens.add({ targets: t.img, scaleX: s0 * 1.055, scaleY: s0 * 0.945, duration: 75, yoyo: true, ease: 'Sine.easeOut' });
+    this.tapRipple(t.door.x, t.door.y + 8, 0xffd878);
+    this.burst(t.door.x, t.door.y, 0xfff1c0, 7);
+    this.floatGain(t.door.x, t.top.y + 18, '+HIZ', '#ffe89c');
   }
 
   // ---------------------------------------------------------------- kuleler
@@ -1133,8 +1430,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   focusBase(cam, off) {
+    // Alt yapı menüsü (~110px) payını dengeleyerek ana kuleyi görünür alanın tam ortasına oturtur
     const p = this.focusPt(off, 7, 7);
-    cam.centerOn(p.x, p.y);
+    cam.centerOn(p.x, p.y + 42);
+    this.clampCam();
   }
 
   // Bölünmüş ekranın yarı merkezleri. Arena, iki üs haritasının birebir kopyası olduğundan
@@ -1314,6 +1613,7 @@ export class GameScene extends Phaser.Scene {
     const me = store.myTeam;
     const fresh = this.fog.sync(s.fog?.[me]);
     const live = fresh.length && this.fog.shown && this.mode !== 'cine';
+    this.updateFogBounds(!!live);
     // bulut altındaki rakip yapıları/askerleri gizli; yeni açılanlar parlayarak belirir
     const threats = this.barriers.fogMask(this.fog.open, me, patchAt, !!live);
     for (const [key, u] of this.units) {
@@ -1324,6 +1624,8 @@ export class GameScene extends Phaser.Scene {
     // açılan parçada rakip savunması varsa pusula 2 sn kırmızı-kehribar kılıçla uyarır
     if (live && threats > 0) this.pipDangerUntil = this.time.now + 2000;
     if (live) {
+      store.sfx?.reveal();
+      store.haptic?.('medium');
       for (const idx of fresh) this.pulseRevealWave(idx);
       // Tekrarlayan "bölge açtı" yazısı yok; yalnız Rakip Kulesi açıldığında vurgu yapılır
       if (fresh.includes(TOWER_PATCH)) store.banner?.('RAKİP KULESİ GÖRÜNDÜ!', '#ffd34a');
@@ -1361,8 +1663,8 @@ export class GameScene extends Phaser.Scene {
     const spr = this.add.sprite(0, 0, 'u_' + kind, UnitArt.firstFrame(kind))
       .setOrigin(u.ax / u.fw, u.ay / u.fh)
       .setScale((1 / u.k) * 0.94);
-    // Normal okçudan ayıran sıcak altın meşale/pusula halesi
-    const badge = this.add.circle(0, -54, 4.5, 0xffd34a, 0.95).setStrokeStyle(1.5, 0x1a1005);
+    // Normal okçudan ayıran Northgard tarzı baş üstü keşif madalyonu (grafik katmanında dinamik çizilir)
+    const badge = this.add.graphics().setPosition(0, -60);
     const c = this.add.container(0, 0, [hud, spr, badge]).setAlpha(0);
     this.tweens.add({ targets: c, alpha: 1, duration: 300 });
     const sc = {
@@ -1410,41 +1712,60 @@ export class GameScene extends Phaser.Scene {
       const p = wpt(OFF.own, sc.x, sc.y);
       const lookPt = wpt(OFF.own, sc.lx, sc.ly);
 
-      // Görüş konisi + izometrik 360° keşif kadranı
+      // Görüş konisi + izometrik keşif kadranı + Northgard baş üstü keşif ilerleme rozeti
       sc.hud.clear();
+      sc.badge.clear();
       if (sc.look) {
-        // 1) Baktığı bulut sınırına doğru yayılan iki ince altın pusula yayı (izometrik basık)
+        // 1) Baktığı karanlık sınıra doğru yayılan serin-altın pusula tarama yayları (izometrik)
         const ang = Math.atan2(lookPt.y - p.y, lookPt.x - p.x);
-        const sa = Math.atan2(Math.sin(ang) / 0.55, Math.cos(ang)); // basık uzayda yön
+        const sa = Math.atan2(Math.sin(ang) / 0.55, Math.cos(ang));
         sc.hud.save();
         sc.hud.scaleCanvas(1, 0.55);
         for (let k = 0; k < 2; k++) {
           const f = (this.time.now / 1100 + k * 0.5) % 1;
-          const rr = 34 + f * 62;
-          sc.hud.lineStyle(2.5, 0xffd34a, 0.85 * (1 - f));
+          const rr = 34 + f * 66;
+          sc.hud.lineStyle(2.5, 0xffc65c, 0.85 * (1 - f));
           sc.hud.beginPath();
-          sc.hud.arc(0, 0, rr, sa - 0.5, sa + 0.5, false);
+          sc.hud.arc(0, 0, rr, sa - 0.55, sa + 0.55, false);
           sc.hud.strokePath();
         }
         sc.hud.restore();
 
-        // 2) Ayak altında izometrik (2:1 basık) 360° dolan altın keşif kadranı
+        // 2) Ayak altında ince 360° keşif halkası
         sc.hud.save();
         sc.hud.scaleCanvas(1, 0.5);
-        sc.hud.lineStyle(4, 0x000000, 0.45).strokeCircle(0, 0, 26);
-        sc.hud.lineStyle(3.5, 0xffd34a, 0.98);
+        sc.hud.lineStyle(3.5, 0x05090f, 0.55).strokeCircle(0, 0, 26);
+        sc.hud.lineStyle(3, 0xffb830, 0.92);
         sc.hud.beginPath();
         sc.hud.arc(0, 0, 26, -Math.PI / 2, -Math.PI / 2 + sc.prog * Math.PI * 2, false);
         sc.hud.strokePath();
         sc.hud.restore();
 
-        sc.badge.setVisible(true).setScale(1 + Math.sin(this.time.now * 0.01) * 0.18);
+        // 3) Northgard baş üstü dairesel keşif madalyonu: koyu arduvaz disk + dolan kehribar yay + göz/pusula
+        const b = sc.badge;
+        b.fillStyle(0x0c1622, 0.92).fillCircle(0, 0, 12.5);
+        b.lineStyle(2.2, 0x2a3e52, 0.9).strokeCircle(0, 0, 12.5);
+        b.lineStyle(3.2, 0xff9f2e, 1);
+        b.beginPath();
+        b.arc(0, 0, 12.5, -Math.PI / 2, -Math.PI / 2 + Math.max(0.04, sc.prog) * Math.PI * 2, false);
+        b.strokePath();
+        // Ortada küçük parlayan keşif elması
+        b.fillStyle(0xfff1cc, 0.95);
+        b.fillTriangle(0, -5, 4.5, 0, 0, 5);
+        b.fillTriangle(0, -5, -4.5, 0, 0, 5);
+        b.fillStyle(0x132232, 0.95).fillCircle(0, 0, 1.8);
+        b.setVisible(true).setScale(1 + Math.sin(this.time.now * 0.008) * 0.06);
+
         this.fog.setScoutPeek(sc.id, sc.patch, sc.prog, p.x, p.y);
         sc.wp = p;
       } else {
-        // Yürürken ince takım halkası
+        // Yürürken ince takım halkası + sade keşif simgesi
         sc.hud.lineStyle(2.5, TEAM_HEX[sc.team], 0.85).strokeEllipse(0, 0, 42, 21);
-        sc.badge.setVisible(true).setScale(0.85);
+        const b = sc.badge;
+        b.fillStyle(0x0c1622, 0.82).fillCircle(0, 0, 7.5);
+        b.lineStyle(1.8, 0xffc65c, 0.95).strokeCircle(0, 0, 7.5);
+        b.fillStyle(0xfff1cc, 0.95).fillCircle(0, 0, 2.4);
+        b.setVisible(true).setScale(1);
         this.fog.setScoutPeek(sc.id, -1, 0, 0, 0);
         sc.wp = p;
       }
@@ -1523,6 +1844,7 @@ export class GameScene extends Phaser.Scene {
     const en = this.focusPt(OFF.arena, ...EN_A);
     const ow = this.focusPt(OFF.arena, ...OWN_A);
     const end = this.focusPt(OFF.arena, OWN_A[0], OWN_A[1]); // = üsteki focusBase(7,7)
+    end.y += 42;
     const ROOF = 300; // kule çatısının odağın üstündeki payı (bayrak dahil)
     const top = en.y - ROOF;
     const bottom = ow.y + 170;
@@ -1593,6 +1915,7 @@ export class GameScene extends Phaser.Scene {
     store.setDivider(false);
     cam.setViewport(0, 0, W, H);
     this.setMode(toArena ? 'arena' : 'base');
+    if (!toArena) this.updateFogBounds(false);
     cam.centerOn(c.x + d.x * k, c.y + d.y * k);
     this.clampCam();
   }
@@ -1601,9 +1924,10 @@ export class GameScene extends Phaser.Scene {
     const main = this.cameras.main;
     this.topCam.setVisible(false);
     store.setDivider(false);
+    this.setMode('base');
+    this.updateFogBounds(false);
     main.setViewport(0, 0, W, H).setZoom(BZ);
     this.focusBase(main, OFF.own);
-    this.setMode('base');
   }
 
   onPhase(prev, cur, s) {
@@ -1669,6 +1993,30 @@ export class GameScene extends Phaser.Scene {
       this.syncUnits(s);
       this.barriers.update(s);
       this.syncFog(s);
+      // Maden ve Aşçı kamplarından yükselen canlı "+1" kaynak göstergesi (oyun canlılığı!)
+      if (this.mode === 'base' && s.phase === 'prep') {
+        const me = store.myTeam;
+        const gVal = s.points?.[me] ?? 0;
+        const fVal = s.food?.[me] ?? 0;
+        const myB = s.build?.[me] || [];
+        if (this.lastGold !== null && gVal > this.lastGold) {
+          const m = myB.find((e) => e[2] === 13);
+          if (m) {
+            const p = wpt(OFF.own, m[0] + 0.5, m[1] + 0.5);
+            this.floatGain(p.x, p.y - 46, `+${gVal - this.lastGold}`, '#ffe078');
+            store.sfx?.coin();
+          }
+        }
+        if (this.lastFood !== null && fVal > this.lastFood) {
+          const ck = myB.find((e) => e[2] === 14);
+          if (ck) {
+            const p = wpt(OFF.own, ck[0] + 0.5, ck[1] + 0.5);
+            this.floatGain(p.x, p.y - 46, `+${fVal - this.lastFood}`, '#92f2aa');
+          }
+        }
+        this.lastGold = gVal;
+        this.lastFood = fVal;
+      }
       if (this.edit && (this.edit.mode === 'box' ? this.mode === 'split' : !this.canEdit())) this.cancelEdit();
       const show = s.phase === 'battle' || s.phase === 'result' || s.phase === 'over';
       for (const team of ['red', 'blue']) {
@@ -1685,16 +2033,35 @@ export class GameScene extends Phaser.Scene {
     }
     while (store.shots.length) this.handleShot(store.shots.shift());
     this.selui.update(Math.min(0.1, delta / 1000));
-    // süzülme (atalet): üstel yavaşlama
+    // Uzun basış altın dolum halkası (80ms sonra belirir, kutu seçimi/kaldırma hissini netleştirir)
+    if (this.holdState && this.holdRing) {
+      const hs = this.holdState;
+      const elapsed = this.time.now - hs.t0;
+      if (!hs.ptr.isDown || elapsed > hs.dur + 40) {
+        this.clearHold();
+      } else if (elapsed > 85) {
+        const cam = this.cameras.main;
+        const frac = Phaser.Math.Clamp((elapsed - 85) / (hs.dur - 85), 0, 1);
+        const wp = cam.getWorldPoint(hs.x, hs.y);
+        const r = 26 / cam.zoom;
+        this.holdRing.clear().setVisible(true);
+        this.holdRing.lineStyle(3.5 / cam.zoom, 0x070d14, 0.55).strokeCircle(wp.x, wp.y, r);
+        this.holdRing.lineStyle(3 / cam.zoom, 0xf2cf78, 0.95);
+        this.holdRing.beginPath();
+        this.holdRing.arc(wp.x, wp.y, r, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2, false);
+        this.holdRing.strokePath();
+      }
+    }
+    // süzülme (atalet): mobilde ipeksi üstel yavaşlama
     if (this.panVel && (this.mode === 'base' || this.mode === 'arena')) {
       const cam = this.cameras.main;
       const ms = Math.min(delta, 50);
       cam.scrollX -= this.panVel.x * ms;
       cam.scrollY -= this.panVel.y * ms;
       this.clampCam();
-      const k = Math.pow(0.9945, ms);
+      const k = Math.pow(0.9928, ms);
       this.panVel = { x: this.panVel.x * k, y: this.panVel.y * k };
-      if (Math.hypot(this.panVel.x, this.panVel.y) < 0.01) this.panVel = null;
+      if (Math.hypot(this.panVel.x, this.panVel.y) < 0.012) this.panVel = null;
     }
     if (this.foliage) {
       this.foliage.syncBuildings(this.barriers.worlds);
@@ -1705,6 +2072,7 @@ export class GameScene extends Phaser.Scene {
     if (this.mode === 'cine') this.fog.hide();
     else if (!this.fog.shown) this.fog.showNow();
     this.fog.update(time);
+    this.updateBridgeGuides(time, s);
     this.tickScouts(Math.min(0.1, delta / 1000));
 
     const dt = Math.min(0.1, delta / 1000);

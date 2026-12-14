@@ -92,12 +92,24 @@ const other = (t) => (t === 'red' ? 'blue' : 'red');
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const key = (x, y) => `${x},${y}`;
 
-// Üs haritası (yerel koordinat): kule (7,7). Askerler kulenin önünde toplanır.
+// Üs haritası (yerel koordinat): kule (7,7). Askerler kapı önünde üst üste yığılmak yerine
+// kule avlusunda ve ön gözetleme kulesinin iki kanadında nizami, ferah garnizon safları halinde dizilir.
 const BASE_DOOR = { x: 7, y: 8.1 };
+const GARRISON_UV = [
+  // Ön avlu onur kıtası (v = 17.4 — 6 asker, aralarında ferah boşluk)
+  [-0.6, 17.4], [0.6, 17.4], [-1.8, 17.4], [1.8, 17.4], [-3.0, 17.4], [3.0, 17.4],
+  // Sol ve sağ kanat 1. saf (v = 18.8 — ön ahşap kuleyi iki yandan simetrik sarar)
+  [-2.2, 18.8], [2.2, 18.8], [-3.4, 18.8], [3.4, 18.8], [-4.6, 18.8], [4.6, 18.8],
+  // Sol ve sağ kanat 2. saf (v = 20.2)
+  [-2.2, 20.2], [2.2, 20.2], [-3.4, 20.2], [3.4, 20.2], [-4.6, 20.2], [4.6, 20.2],
+  // Ön muhafız yedek safı (v = 21.7)
+  [-0.6, 21.7], [0.6, 21.7], [-1.8, 21.7], [1.8, 21.7], [-3.0, 21.7], [3.0, 21.7],
+];
 const slotPos = (i) => {
-  const a = Math.PI / 4 + ((i % 8) - 3.5) * 0.3;
-  const r = 1.75 + Math.floor(i / 8) * 0.42;
-  return { x: 7 + Math.cos(a) * r, y: 7 + Math.sin(a) * r };
+  const [u, v] = GARRISON_UV[i % GARRISON_UV.length];
+  const extra = Math.floor(i / GARRISON_UV.length) * 1.4;
+  const vv = v + extra;
+  return clampField((vv + u) / 2, (vv - u) / 2);
 };
 const DECOR_CELLS = new Set([key(11, 4), key(3, 10)]); // kuyu, korkuluk
 const DEFAULT_BUILD = {
@@ -125,11 +137,10 @@ const clampField = (x, y) => {
   }
   return { x, y };
 };
-// Birlik dizilişi: ekranda düzgün saflar. Sütunlar ekranın yatayında (ızgarada (1,-1) yönü), saflar derinlikte ((1,1) yönü);
-// cephe derinliğinden geniştir. Aralık birlik türüne göre (atlı daha geniş yer kaplar).
-const SPACING = { 0: 0.5, 1: 0.8, 2: 0.5 };
-const unitSpacing = (units) => Math.max(0.5, ...units.map((u) => SPACING[u.kind] || 0.5));
-function formation(n, i, sp = 0.5) {
+// Birlik dizilişi: ekranda düzgün, birbirini örtmeyen ferah saflar.
+const SPACING = { 0: 0.78, 1: 1.08, 2: 0.78 };
+const unitSpacing = (units) => Math.max(0.78, ...units.map((u) => SPACING[u.kind] || 0.78));
+function formation(n, i, sp = 0.78) {
   const cols = Math.min(n, Math.max(1, Math.ceil(Math.sqrt(n * 2))));
   const rows = Math.ceil(n / cols);
   const r = Math.floor(i / cols);
@@ -619,12 +630,12 @@ class Room {
       // kampın önünde ekranla hizalı saflar: piyade 4'lü, atlı 3'lü; ilk saf kampa en yakın, yenileri arkaya değil öne dizilir
       const [cx, cy] = src.split(',').map(Number);
       const per = kind === 'knight' ? 3 : 4;
-      const sp = kind === 'knight' ? 0.8 : 0.5;
+      const sp = kind === 'knight' ? 1.05 : 0.76;
       const row = Math.floor(n / per);
       const col = (n % per) - (per - 1) / 2;
       const h = sp / Math.SQRT2;
-      const v = sp * 0.8 / Math.SQRT2;
-      slot = clampField(cx + 1.6 + col * h + row * v, cy + 1.6 - col * h + row * v);
+      const v = sp * 0.88 / Math.SQRT2;
+      slot = clampField(cx + 1.85 + col * h + row * v, cy + 1.85 - col * h + row * v);
     }
     T.base.push({ id: this.nextId++, x: from.x, y: from.y, tx: slot.x, ty: slot.y, src, ...makeUnit(kind) });
   }

@@ -1,8 +1,10 @@
 # bağımlılıklar (npm install ile geri gelir)
 node_modules/
 
-# Blender ara kareleri (art/build_assets.py her render'da yeniden üretir, ~1.4 GB)
+# Blender ara kareleri ve yedekleri (art/build_assets.py her render'da yeniden üretir)
 art/_tmp/
+*.blend1
+*.blend2
 
 # Python / sistem
 __pycache__/
@@ -15,4 +17,7 @@ desktop.ini
 .env
 .env.*
 .claude/
+.expo/
+mobile/.expo/
+mobile/dist/
 *.log

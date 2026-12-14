@@ -271,6 +271,16 @@ def build_tower(coll, team, level, state='intact'):
         bot = [p - n_ * th for p in top]
         mb.add(top + bot, [(0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)], tuple(c * (1 - 0.75 * min(1, drop * 2)) for c in (0.28, 0.17, 0.09)), 'woodh')
         Ls = (B0 - A0).length
+        if drop > 0:
+            # Kiremitlerin döküldüğü yerde açığa çıkan kömürleşmiş ahşap mertekler ve latalar
+            char_w = (0.14, 0.09, 0.055)
+            for r_i in range(6):
+                yy = ry0 + 0.15 + r_i * (ry1 - ry0 - 0.30) / 5.0
+                mb.beam(Vector((X, yy, zE + rh)) + n_ * 0.008, Vector((X + sgn * rx, yy, zE)) + n_ * 0.008, 0.055, 0.035, n_, char_w, 'wood')
+            for d_f in (0.28, 0.56, 0.82):
+                p0 = Vector((X, ry0 + 0.06, zE + rh)) + s_ * (Ls * d_f) + n_ * 0.016
+                p1 = Vector((X, ry1 - 0.06, zE + rh)) + s_ * (Ls * d_f) + n_ * 0.016
+                mb.beam(p0, p1, 0.035, 0.022, n_, (0.18, 0.11, 0.065), 'woodh')
         rows = int(Ls / 0.16)
         st = (s_ + n_ * 0.14).normalized()
         nt_ = (n_ - st * n_.dot(st)).normalized()

@@ -1,22 +1,23 @@
-// Birlik seçimi ve komuta arayüzü (mobil, tek parmak):
-//   • Dokun            – birliği seç / bırak (seçime ekler)
-//   • Çift dokun       – ekrandaki aynı türden tüm birlikler
-//   • Uzun bas + sürükle – kutu seçimi; sürüklerken kutunun içine girenler önizlenir
-//   • Seçiliyken zemine dokun – oraya git: her birliğin varacağı yer (dizilişin yuvaları) ve yolu kısa süre çizilir
-//   • Alt panel        – seçili sayı ve türlere göre dağılım; türe dokun = yalnız o tür, "Tümü", "✕" bırak
-// Diziliş sunucudaki formation() ile aynıdır (server/game.js), önizleme birebir tutar.
+// Birlik seçimi, sağ kenar Northgard tabur rozetleri ve kutusuz 3D savaş komuta armaları:
+//   • Sağ kenar tabur armasına dokun – o türdeki tüm birlikleri tek hamlede seç / bırak (haritada çakışan sayı bayrakları YOK!)
+//   • Birliğe dokun                  – tekil seç / bırak (çift dokunuş = ekrandaki aynı türün hepsi)
+//   • Uzun bas + sürükle             – altın köşebentli kutu seçimi
+//   • Asker seçiliyken               – alttaki inşa madalyonları iner; yerini kutusuz 3D savaş kalkanı/borusu alır.
+//   • Tüm sayılar DOM'u yeniden kurmadan yerinde güncellenir → sıfır kayma, sıfır yanıp sönme, sıfır animasyon takılması!
 import { store } from './store.js';
 
 const TEAM_HEX = { red: 0xe04a3a, blue: 0x3d82e6 };
-const KIND_ORDER = { archer: 2, knight: 1, soldier: 0 }; // sunucudaki sıralama: büyük kod önce
+const GOLD_HEX = 0xf2cf78;
+const KIND_ORDER = { archer: 2, knight: 1, soldier: 0 };
+const KIND_LIST = ['soldier', 'archer', 'knight'];
 const KIND_LABEL = { soldier: 'Kılıçlı', archer: 'Okçu', knight: 'Atlı' };
-const SPACING = { soldier: 0.5, archer: 0.5, knight: 0.8 };
+const SPACING = { soldier: 0.78, archer: 0.78, knight: 1.08 };
 
 export const unitType = (u) => u.kind.split('_')[0];
 const idOf = (u) => Number(u.key.slice(1));
 
-// server/game.js → formation() ile aynı
-export function formation(n, i, sp = 0.5) {
+// server/game.js → formation() ile birebir aynı
+export function formation(n, i, sp = 0.78) {
   const cols = Math.min(n, Math.max(1, Math.ceil(Math.sqrt(n * 2))));
   const rows = Math.ceil(n / cols);
   const r = Math.floor(i / cols);
@@ -31,28 +32,84 @@ export function formation(n, i, sp = 0.5) {
 export class SelectionUI {
   constructor(scene) {
     this.scene = scene;
-    this.sig = '';
     this.lastTap = { key: null, t: 0 };
     this.pulse = 0;
     this.icons = {};
+    this.builtTeam = null;
+
+    // 1) Alt komuta armaları — DOM BİR KEZ kurulur, asker çıktıkça yeniden yazılıp titremez!
     this.el = document.createElement('div');
     this.el.id = 'selbar';
+    this.el.innerHTML =
+      '<div class="cmds">' +
+        '<button class="cmd attack" data-act="attack" type="button" aria-label="Saldır"><span class="disc"></span><span class="lbl">SALDIR</span></button>' +
+        '<button class="cmd horn" data-act="all" type="button" aria-label="Tüm ordu"><span class="disc"></span><span class="badge">0</span><span class="lbl">TÜMÜ</span></button>' +
+        '<button class="cmd close" data-act="clear" type="button" aria-label="Seçimi bırak"><span class="disc"></span></button>' +
+      '</div>';
     document.getElementById('app').appendChild(this.el);
+    this.btnAttack = this.el.querySelector('.cmd.attack');
+    this.btnHorn = this.el.querySelector('.cmd.horn');
+    this.hornBadge = this.btnHorn.querySelector('.badge');
+
     this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.el.addEventListener('click', (e) => {
       const b = e.target.closest('[data-act]');
       if (!b) return;
       e.stopPropagation();
+      b.blur?.();
       const act = b.dataset.act;
-      if (act === 'clear') scene.clearSel();
-      else if (act === 'all') this.selectWhere(() => true, false);
-      else this.selectWhere((u) => unitType(u) === act, false);
+      if (act === 'clear') {
+        store.sfx?.click();
+        scene.clearSel();
+      } else if (act === 'all') {
+        store.sfx?.select();
+        this.selectWhere(() => true, false);
+      } else if (act === 'attack') {
+        if (scene.sel.size && store.state?.phase === 'prep') {
+          const w = scene.cameras.main.getWorldPoint(360, 260);
+          scene.orderAttack(w);
+          return;
+        }
+      }
       store.tap?.();
     });
+
+    // 2) Sağ kenar sabit Northgard Tabur Rozetleri (#warband) — haritada üst üste binen bayrakların yerine!
+    this.wbEl = document.getElementById('warband');
+    this.wbSlots = {};
+    if (this.wbEl) {
+      this.wbEl.innerHTML = '';
+      for (const k of KIND_LIST) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'wb-item';
+        btn.dataset.kind = k;
+        btn.innerHTML = `<div class="frame"><div class="art"></div><span class="cnt">0</span></div><span class="lbl">${KIND_LABEL[k]}</span>`;
+        btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          btn.blur?.();
+          this.toggleKind(k);
+          store.tap?.();
+        });
+        this.wbEl.appendChild(btn);
+        this.wbSlots[k] = {
+          btn,
+          art: btn.querySelector('.art'),
+          cnt: btn.querySelector('.cnt'),
+          lastCount: -1,
+          lastSel: false,
+          lastPart: false,
+        };
+      }
+    }
+
+    this.lastSelN = -1;
+    this.lastTotal = -1;
+    this.lastCross = null;
   }
 
   // ---------------------------------------------------------------- seçim yardımcıları
-  /** Koşula uyan seçilebilir birlikleri seçer; onScreen ise yalnız ekranda görünenler. */
   selectWhere(fn, onScreen) {
     const S = this.scene;
     const view = S.cameras.main.worldView;
@@ -61,6 +118,24 @@ export class SelectionUI {
       if (!S.selectable(key, u) || u.dying || !fn(u)) continue;
       if (onScreen && !view.contains(u.c.x, u.c.y)) continue;
       S.setSel(key, true);
+    }
+  }
+
+  /** Sağ kenardaki birlik armasına dokunuş: o türün hepsini seçer; zaten tam o tür seçiliyse bırakır. */
+  toggleKind(kind) {
+    const S = this.scene;
+    const match = [];
+    for (const [key, u] of S.units) {
+      if (S.selectable(key, u) && !u.dying && unitType(u) === kind) match.push(key);
+    }
+    if (!match.length) return;
+    const alreadyOnly = S.sel.size === match.length && match.every((k) => S.sel.has(k));
+    S.clearSel();
+    if (!alreadyOnly) {
+      for (const k of match) S.setSel(k, true);
+      store.sfx?.select();
+    } else {
+      store.sfx?.click();
     }
   }
 
@@ -77,42 +152,44 @@ export class SelectionUI {
       return;
     }
     this.lastTap = { key, t: now };
-    S.setSel(key, !S.sel.has(key));
+    const willSel = !S.sel.has(key);
+    S.setSel(key, willSel);
+    if (willSel) store.sfx?.select();
+    else store.sfx?.click();
   }
 
-  /** Seçim halkası: takım renginde dolgu + beyaz kontur (hepsi tek nabızla parlar). */
+  /** Northgard eskitilmiş altın + takım rengi komuta halkası. */
   makeRing(u) {
     const g = this.scene.add.graphics();
     const big = unitType(u) === 'knight';
-    const w = big ? 48 : 34;
-    const h = w / 2;
+    const w = big ? 52 : 38;
+    const h = w * 0.52;
     const col = TEAM_HEX[store.myTeam] || 0xffffff;
-    g.fillStyle(col, 0.28).fillEllipse(0, 0, w, h);
-    g.lineStyle(5, 0x000000, 0.3).strokeEllipse(0, 2, w + 2, h + 1);
-    g.lineStyle(2.5, 0xffffff, 1).strokeEllipse(0, 0, w, h);
-    g.lineStyle(2, col, 1).strokeEllipse(0, 0, w - 7, h - 4);
+    g.fillStyle(GOLD_HEX, 0.22).fillEllipse(0, 0, w + 4, h + 2);
+    g.fillStyle(col, 0.28).fillEllipse(0, 0, w - 4, h - 2);
+    g.lineStyle(4.5, 0x091018, 0.45).strokeEllipse(0, 1.5, w + 2, h + 1);
+    g.lineStyle(2.4, GOLD_HEX, 0.98).strokeEllipse(0, 0, w, h);
+    g.lineStyle(1.6, 0xfff6d8, 0.85).strokeEllipse(0, 0, w - 7, h - 3.5);
     return g;
   }
 
-  /** Başın üstünde küçük işaret: kalabalıkta hangi birliğin seçili olduğu okunur (nabızla hafifçe zıplar). */
+  /** Yalnız 1-3 birim seçiliyken baş üstünde zarif altın ok (kalabalık taburda gizli). */
   makeMark(u) {
     const g = this.scene.add.graphics();
-    const col = TEAM_HEX[store.myTeam] || 0xffffff;
-    const y = -u.h - 12;
-    g.fillStyle(0x000000, 0.35).fillTriangle(-7, y - 1, 7, y - 1, 0, y + 9);
-    g.fillStyle(0xffffff, 1).fillTriangle(-6, y - 2, 6, y - 2, 0, y + 7);
-    g.fillStyle(col, 1).fillTriangle(-3.5, y - 0.5, 3.5, y - 0.5, 0, y + 4);
+    const y = -u.h - 14;
+    g.fillStyle(0x091018, 0.5).fillTriangle(-6, y - 1, 6, y - 1, 0, y + 8);
+    g.fillStyle(GOLD_HEX, 1).fillTriangle(-5, y - 2, 5, y - 2, 0, y + 6);
+    g.fillStyle(0xfff8de, 1).fillTriangle(-2.5, y - 1, 2.5, y - 1, 0, y + 3);
     return g;
   }
 
   makeHover(u) {
     const g = this.scene.add.graphics();
-    const w = unitType(u) === 'knight' ? 46 : 32;
-    g.lineStyle(2, 0xffffff, 0.75).strokeEllipse(0, 0, w, w / 2);
+    const w = unitType(u) === 'knight' ? 48 : 36;
+    g.lineStyle(2.2, GOLD_HEX, 0.82).strokeEllipse(0, 0, w, w * 0.52);
     return g;
   }
 
-  /** Kutu sürüklenirken içine girenleri önizler. */
   previewBox(rect) {
     const S = this.scene;
     for (const [key, u] of S.units) {
@@ -135,61 +212,61 @@ export class SelectionUI {
     return u.c.x >= r.x0 && u.c.x <= r.x1 && y >= r.y0 && y <= r.y1;
   }
 
-  // ---------------------------------------------------------------- hareket emri önizlemesi
-  /**
-   * Seçili birliklerin varacağı yuvaları ve yollarını çizer.
-   * toWorld(gx, gy): ekrandaki dünyanın ızgara noktası → dünya pikseli. dir: mavide arena ters çevrili (-1).
-   */
+  // ---------------------------------------------------------------- hareket / saldırı emri (hedefe geçici sancak)
   showOrder(units, target, toWorld, dir = 1, attack = false) {
     const S = this.scene;
-    const col = attack ? 0xff5040 : TEAM_HEX[store.myTeam] || 0xffffff;
+    const col = attack ? 0xff5a42 : GOLD_HEX;
     const list = [...units].sort((p, q) => (KIND_ORDER[unitType(q)] ?? 0) - (KIND_ORDER[unitType(p)] ?? 0) || idOf(p) - idOf(q));
-    const sp = Math.max(0.5, ...list.map((u) => SPACING[unitType(u)] || 0.5));
+    const sp = Math.max(0.78, ...list.map((u) => SPACING[unitType(u)] || 0.78));
     const g = S.add.graphics().setDepth(4400);
     const t = toWorld(target.x, target.y);
     list.forEach((u, i) => {
       const o = attack ? { x: 0, y: 0 } : formation(list.length, i, sp);
       const p = toWorld(target.x + o.x * dir, target.y + o.y * dir);
-      // yol: birlikten yuvaya kesik çizgi
       const ax = u.c.x;
       const ay = u.c.y;
       const len = Math.hypot(p.x - ax, p.y - ay);
-      const n = Math.max(1, Math.floor(len / 14));
-      g.lineStyle(2, 0xffffff, 0.55);
+      const n = Math.max(1, Math.floor(len / 15));
+      g.lineStyle(2, col, 0.58);
       for (let k = 0; k < n; k += 2) {
         const a = k / n;
         const b = Math.min(1, (k + 1) / n);
         g.lineBetween(ax + (p.x - ax) * a, ay + (p.y - ay) * a, ax + (p.x - ax) * b, ay + (p.y - ay) * b);
       }
       if (!attack) {
-        const w = unitType(u) === 'knight' ? 30 : 20;
-        g.fillStyle(col, 0.35).fillEllipse(p.x, p.y, w, w / 2);
-        g.lineStyle(2, 0xffffff, 0.9).strokeEllipse(p.x, p.y, w, w / 2);
+        const w = unitType(u) === 'knight' ? 34 : 24;
+        g.fillStyle(col, 0.24).fillEllipse(p.x, p.y, w, w * 0.5);
+        g.lineStyle(2, col, 0.92).strokeEllipse(p.x, p.y, w, w * 0.5);
       }
     });
     S.tweens.add({ targets: g, alpha: 0, delay: 650, duration: 450, onComplete: () => g.destroy() });
-    // hedef işareti: içe doğru daralan halkalar + saldırıda kılıç işareti
+
     const m = S.add.graphics().setDepth(4500).setPosition(t.x, t.y);
-    m.lineStyle(4, 0xffffff, 1).strokeEllipse(0, 0, 56, 28);
-    m.lineStyle(3, col, 1).strokeEllipse(0, 0, 34, 17);
-    if (attack) {
-      m.lineStyle(4, 0xffffff, 1).lineBetween(-10, -16, 10, 0).lineBetween(10, -16, -10, 0);
+    m.lineStyle(3.5, 0x091018, 0.55).strokeEllipse(0, 1, 60, 30);
+    m.lineStyle(3, col, 0.98).strokeEllipse(0, 0, 56, 28);
+    m.lineStyle(2, 0xfff5d6, 0.9).strokeEllipse(0, 0, 32, 16);
+    m.setScale(1.45);
+    S.tweens.add({ targets: m, scale: 0.92, duration: 220, ease: 'Back.easeOut' });
+    S.tweens.add({ targets: m, alpha: 0, delay: 620, duration: 420, onComplete: () => m.destroy() });
+
+    const bKey = 'ui_banner_' + (store.myTeam || 'red');
+    if (S.textures.exists(bKey)) {
+      const fl = S.add.image(t.x, t.y - 26, bKey).setOrigin(0.5, 0.92).setScale(0.32).setDepth(4520);
+      S.tweens.add({ targets: fl, y: t.y + 2, duration: 200, ease: 'Back.easeOut' });
+      S.tweens.add({ targets: fl, alpha: 0, y: t.y - 8, delay: 680, duration: 380, onComplete: () => fl.destroy() });
     }
-    m.setScale(1.5);
-    S.tweens.add({ targets: m, scale: 0.9, duration: 220, ease: 'Back.easeOut' });
-    S.tweens.add({ targets: m, alpha: 0, delay: 600, duration: 400, onComplete: () => m.destroy() });
   }
 
   flashText(u, text) {
     const S = this.scene;
     const tx = S.add
-      .text(u.c.x, u.c.y - u.h - 26, text, { fontFamily: 'Georgia, serif', fontSize: '15px', fontStyle: 'bold', color: '#fff3d6', stroke: '#2a1d10', strokeThickness: 4 })
+      .text(u.c.x, u.c.y - u.h - 26, text, { fontFamily: 'Cinzel, Georgia, serif', fontSize: '14px', fontStyle: 'bold', color: '#f6ead0', stroke: '#091018', strokeThickness: 4 })
       .setOrigin(0.5)
       .setDepth(4600);
     S.tweens.add({ targets: tx, y: tx.y - 18, alpha: 0, delay: 500, duration: 500, onComplete: () => tx.destroy() });
   }
 
-  // ---------------------------------------------------------------- panel
+  // ---------------------------------------------------------------- yerinde, sıfır titremeli HUD güncellemesi
   icon(kind) {
     if (this.icons[kind] === undefined) {
       const S = this.scene;
@@ -202,38 +279,91 @@ export class SelectionUI {
     return this.icons[kind];
   }
 
-  /** Her karede çağrılır: halka nabzı; seçim değiştiyse paneli yeniden yazar. */
+  syncWarbandIcons(team) {
+    if (!team || this.builtTeam === team) return;
+    this.builtTeam = team;
+    for (const k of KIND_LIST) {
+      const sl = this.wbSlots[k];
+      if (!sl) continue;
+      const url = this.icon(`${k}_${team}`);
+      sl.art.style.backgroundImage = url ? `url(${url})` : '';
+    }
+  }
+
   update(dt) {
     const S = this.scene;
     this.pulse += dt;
     const a = 0.78 + 0.22 * Math.sin(this.pulse * 5);
-    const counts = {};
+
+    const ownByKind = { soldier: 0, archer: 0, knight: 0 };
+    const selByKind = { soldier: 0, archer: 0, knight: 0 };
+    let totalOwn = 0;
     let n = 0;
+
+    for (const [key, u] of S.units) {
+      if (!S.selectable(key, u) || u.dying) continue;
+      const t = unitType(u);
+      ownByKind[t] = (ownByKind[t] || 0) + 1;
+      totalOwn++;
+    }
+
+    const showSingleMarks = S.sel.size <= 3;
     for (const key of S.sel) {
       const u = S.units.get(key);
       if (!u || u.dying) continue;
       if (u.ring) u.ring.setAlpha(a);
-      if (u.mark) u.mark.y = -2.5 * Math.abs(Math.sin(this.pulse * 4));
+      if (u.mark) {
+        u.mark.setVisible(showSingleMarks);
+        if (showSingleMarks) u.mark.y = -2.5 * Math.abs(Math.sin(this.pulse * 4));
+      }
       const t = unitType(u);
-      counts[t] = (counts[t] || 0) + 1;
+      selByKind[t] = (selByKind[t] || 0) + 1;
       n++;
     }
-    const pal = document.getElementById('palette');
-    const palOn = pal && pal.classList.contains('on');
-    const sig = `${n}|${palOn}|${Object.entries(counts).map(([k, v]) => k + v).join(',')}`;
-    if (sig === this.sig) return;
-    this.sig = sig;
-    this.el.classList.toggle('on', n > 0);
-    this.el.style.bottom = palOn ? `${pal.offsetHeight + 22}px` : '';
-    if (!n) return;
-    const team = store.myTeam;
-    const chips = Object.entries(counts)
-      .sort((p, q) => (KIND_ORDER[q[0]] ?? 0) - (KIND_ORDER[p[0]] ?? 0))
-      .map(([k, v]) => {
-        const img = this.icon(`${k}_${team}`);
-        return `<button class="chip" data-act="${k}" title="Yalnız ${KIND_LABEL[k] || k}">${img ? `<i style="background-image:url(${img})"></i>` : ''}<b>${v}</b><span>${KIND_LABEL[k] || k}</span></button>`;
-      })
-      .join('');
-    this.el.innerHTML = `<div class="count"><b>${n}</b><span>seçili</span></div>${chips}<div class="hint">Hedefe dokun</div><button class="act" data-act="all">Tümü</button><button class="act x" data-act="clear" aria-label="Seçimi bırak">✕</button>`;
+
+    // Sağ kenar sabit Northgard tabur armalarını YERİNDE güncelle (sıfır DOM silme, sıfır kayma!)
+    if (this.wbEl) {
+      this.syncWarbandIcons(store.myTeam);
+      const showWb = (S.mode === 'base' || S.mode === 'arena') && totalOwn > 0;
+      this.wbEl.classList.toggle('on', showWb);
+      for (const k of KIND_LIST) {
+        const sl = this.wbSlots[k];
+        if (!sl) continue;
+        const c = ownByKind[k] || 0;
+        const sc = selByKind[k] || 0;
+        const fullSel = c > 0 && sc === c;
+        const partSel = sc > 0 && sc < c;
+        if (sl.lastCount !== c) {
+          sl.lastCount = c;
+          sl.btn.classList.toggle('on', c > 0);
+          sl.cnt.textContent = String(c);
+        }
+        if (sl.lastSel !== fullSel) {
+          sl.lastSel = fullSel;
+          sl.btn.classList.toggle('sel', fullSel);
+        }
+        if (sl.lastPart !== partSel) {
+          sl.lastPart = partSel;
+          sl.btn.classList.toggle('part', partSel);
+        }
+      }
+    }
+
+    // Alt 3D komuta mühürlerini YERİNDE güncelle (asker doğunca animasyon asla baştan başlamaz!)
+    const canCross = S.mode === 'base' && store.state?.phase === 'prep';
+    if (n !== this.lastSelN || totalOwn !== this.lastTotal || canCross !== this.lastCross) {
+      this.lastSelN = n;
+      this.lastTotal = totalOwn;
+      this.lastCross = canCross;
+
+      const app = document.getElementById('app');
+      app.classList.toggle('selecting', n > 0);
+      this.el.classList.toggle('on', n > 0);
+
+      this.btnAttack.classList.toggle('hidden', !canCross);
+      const needHorn = totalOwn > n && n > 0;
+      this.btnHorn.classList.toggle('hidden', !needHorn);
+      if (needHorn) this.hornBadge.textContent = String(totalOwn);
+    }
   }
 }

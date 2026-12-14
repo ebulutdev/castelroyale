@@ -1,22 +1,66 @@
-# İnsan hareketleri: bekleme, yürüyüş, koşu, saldırı, acı, sersemleme, ölüm, özel güçler
+# İnsan hareketleri: bekleme, yürüyüş, koşu, okçuluk (gerçek yan duruş + kol IK), kılıç saldırısı,
+# acı, sersemleme, ölüm, özel güçler ve pelerin ikincil salınımı.
 # (art/units_anim.py bu dosyaları sırayla aynı ad alanına yükler; MB, empty, TEAM, render_view ... build_assets.py içinden gelir)
+
+from mathutils import Euler
 
 # ================================================================ 3) HAREKET: insan
 # Silah tarzı: 'sword' (kılıç+kalkan), 'bow', 'pick', 'ladle'
+L_UARM, L_FARM = 0.15, 0.14   # omuz→dirsek, dirsek→bilek (rig.py ile aynı)
+
+def cape_sway(P, back=0.0, side=0.0, pre=''):
+    """Pelerin varsa (korucu okçu / şövalye) hareket ivmesine göre gecikmeli savurur."""
+    if pre + 'cape' in P.J:
+        P.rot(pre + 'cape', x=-back, z=side)
+
+def arm_ik(P, side, target_torso, pole_torso, pre=''):
+    """İki kemikli tam analitik kol ters kinematiği (gövde/torso yerel çerçevesinde):
+    bileği target_torso noktasına, dirseği pole_torso yönüne tam olarak yerleştirir.
+    Okçulukta çekiş elini yanağa, yay elini doğrudan hedef eksenine milimetrik hizalar."""
+    sh_obj = P.J.get(pre + 'sh' + side)
+    if sh_obj is None:
+        return
+    sh_pos = Vector(P.rest[pre + 'sh' + side])
+    v = Vector(target_torso) - sh_pos
+    D = min(max(v.length, 0.055), L_UARM + L_FARM - 1e-4)
+    u = v.normalized()
+    pole = Vector(pole_torso)
+    # u'ya dik kutup vektörü (dirseğin dışarı kırılacağı yön)
+    p_perp = pole - u * pole.dot(u)
+    if p_perp.length < 1e-4:
+        p_perp = u.orthogonal()
+    p_perp.normalize()
+    c_flex = max(-1.0, min(1.0, (L_UARM ** 2 + L_FARM ** 2 - D * D) / (2 * L_UARM * L_FARM)))
+    c_alp = max(-1.0, min(1.0, (L_UARM ** 2 + D * D - L_FARM ** 2) / (2 * L_UARM * D)))
+    flex = math.pi - math.acos(c_flex)
+    alpha = math.acos(c_alp)
+    # -z_axis = üst kol doğrultusu; +y_axis = ön kolun dirsek bükülünce gittiği yön
+    u_upper = u * math.cos(alpha) + p_perp * math.sin(alpha)
+    z_ax = -u_upper
+    y_ax = (u * math.sin(alpha) - p_perp * math.cos(alpha)).normalized()
+    x_ax = y_ax.cross(z_ax).normalized()
+    y_ax = z_ax.cross(x_ax).normalized()
+    R = Matrix((x_ax, y_ax, z_ax)).transposed()
+    eu = R.to_euler('XYZ')
+    P.rot(pre + 'sh' + side, x=eu.x, y=eu.y, z=eu.z)
+    P.rot(pre + 'el' + side, x=flex, y=0.0, z=0.0)
+    return R
+
 def arms_carry(P, st, swing, pre=''):
     """Yürürken kolların taşıma duruşu; swing: −1..1 kol salınımı."""
     if st == 'sword':
-        P.rot(pre + 'shR', x=0.28 + 0.2 * swing, y=-0.22)
-        P.rot(pre + 'elR', x=0.55 + 0.12 * max(0, swing))
+        P.rot(pre + 'shR', x=0.28 + 0.22 * swing, y=-0.22)
+        P.rot(pre + 'elR', x=0.55 + 0.14 * max(0, swing))
         P.rot(pre + 'wrR', x=-1.25 - 0.1 * swing)
-        P.rot(pre + 'shL', x=0.45 - 0.07 * swing, y=0.1)
+        P.rot(pre + 'shL', x=0.45 - 0.08 * swing, y=0.1)
         P.rot(pre + 'elL', x=1.1)
     elif st == 'bow':
-        P.rot(pre + 'shL', x=0.25 - 0.2 * swing)
-        P.rot(pre + 'elL', x=0.35 + 0.1 * max(0, -swing))
-        P.rot(pre + 'wrL', x=0.95)
-        P.rot(pre + 'shR', x=0.38 * swing)
-        P.rot(pre + 'elR', x=0.3 + 0.25 * max(0, swing))
+        # Korucu yayı yanında rahat ama hazır taşır (yay yere sürtmez, uçlar dikey-çapraz)
+        P.rot(pre + 'shL', x=0.42 - 0.16 * swing, y=0.14)
+        P.rot(pre + 'elL', x=0.62 + 0.10 * max(0, -swing))
+        P.rot(pre + 'wrL', x=0.52, y=-0.12)
+        P.rot(pre + 'shR', x=0.42 * swing, y=-0.08)
+        P.rot(pre + 'elR', x=0.32 + 0.28 * max(0, swing))
     elif st == 'pick':
         P.rot(pre + 'shR', x=0.5 + 0.06 * swing)
         P.rot(pre + 'elR', x=1.2)
@@ -30,9 +74,9 @@ def arms_carry(P, st, swing, pre=''):
         P.rot(pre + 'elL', x=0.35 + 0.2 * max(0, -swing))
 
 def h_idle(P, f, n, st):
-    """Bekleme: ayaklar yere basılı, ağırlık yavaşça bir bacaktan diğerine geçer, nefesle göğüs ve omuzlar kalkar."""
+    """Bekleme: ayaklar yere basılı, ağırlık yavaşça bir bacaktan diğerine geçer, nefes ve hafif pelerin esintisi."""
     ph = 2 * math.pi * f / n
-    w = math.sin(ph)                       # ağırlık: >0 sağ bacak
+    w = math.sin(ph)
     px = 0.016 * w
     zp = HZ - 0.016 + 0.004 * math.sin(2 * ph) - 0.006 * abs(w)
     rot = (0.0, -0.045 * w, 0.04 * math.sin(ph + 0.6))
@@ -44,46 +88,41 @@ def h_idle(P, f, n, st):
     arms_carry(P, st, 0.05 * math.sin(ph))
     P.add('shR', x=0.03 * math.sin(2 * ph))
     P.add('shL', x=0.03 * math.sin(2 * ph + 1), y=0.03 * w)
+    cape_sway(P, back=0.06 + 0.04 * math.sin(ph - 0.6), side=0.05 * math.sin(ph - 0.9))
 
 def h_idle2(P, f, n, st):
-    # Etrafı kollar: başını bir yana sonra öbür yana çevirir, ağırlığını ayak değiştirir, silahını yeniden kavrar
+    """Etrafı kollar: başını iki yana çevirir, ağırlığını ayak değiştirir, silah/yayını kontrol eder."""
     t = f / n
     ph = 2 * math.pi * t
     look = ease_seq([(0, 0), (0.18, 0.9), (0.42, 0.9), (0.58, -0.75), (0.84, -0.75), (1, 0)], t)
     shift = math.sin(ph)
-    h_idle(P, 0, 8, st)
-    P.rot('head', z=0.6 * look, x=0.06 * abs(look))
+    px = 0.022 * shift
+    zp = HZ - 0.018
+    rot = (0.0, -0.04 * shift, 0.06 * look)
+    P.loc('pelvis', x=px, z=zp)
+    P.rot('pelvis', x=rot[0], y=rot[1], z=rot[2])
+    plant_legs(P, {'L': (0.05, ANK_H, 0.0), 'R': (-0.05, ANK_H, 0.0)}, (px, 0.0, zp), rot)
+    P.rot('head', z=0.58 * look, x=0.05 * abs(look))
     P.rot('spine', z=0.18 * look, x=-0.02)
-    P.loc('pelvis', x=0.025 * shift, z=HZ - 0.01)
-    P.rot('hipL', y=0.07 + 0.05 * shift)
-    P.rot('hipR', y=-0.07 + 0.05 * shift, x=0.04)
-    P.rot('knL', x=-0.04 - 0.14 * max(0.0, -shift))
-    P.rot('knR', x=-0.08 - 0.14 * max(0.0, shift))
+    arms_carry(P, st, 0.05 * shift)
     grip = math.sin(ph * 2)
     if st == 'sword':
-        P.add('wrR', x=0.3 * grip)
-        P.add('shL', x=0.1 * max(0.0, grip))
+        P.add('wrR', x=0.28 * grip)
+        P.add('shL', x=0.10 * max(0.0, grip))
     elif st == 'bow':
-        P.add('wrL', x=0.15 * grip)
-        P.add('shR', x=0.2 * max(0.0, grip))
+        P.add('shL', x=0.14 * max(0.0, grip))
+        P.add('shR', x=0.22 * max(0.0, grip))
+    cape_sway(P, back=0.08 + 0.05 * abs(look), side=-0.10 * look)
 
 # ---------------------------------------------------------------- yürüyüş mekaniği (ters kinematik)
-# Her ayak döngüde iki evreden geçer:
-#   basış (p < duty): ayak yerde sabit; gövde ilerlerken ayak gövdeye göre sabit hızla geriye kayar → kaymaz.
-#     topuk vuruşu (topuk üzerinde döner) → düz taban → parmak itişi (topuk kalkar, parmak üzerinde döner)
-#   salınım: parmak itişinden topuk vuruşuna Hermite eğrisiyle; ayak yerden kalkar, sonunda hafif geri çekilir.
-# Kalça yüksekliği basan bacağın erişiminden hesaplanır (ters sarkaç): çift basışta alçalır, orta basışta yükselir.
-from mathutils import Euler
 HEEL, TOE = 0.055, 0.11
 WALK = {'S': 0.44, 'duty': 0.6, 'lift': 0.06, 'strike': 0.25, 'push': -0.65, 'load': 0.1, 'roll': 0.15, 'n': 16, 'fps': 34}
 RUN = {'S': 0.34, 'duty': 0.36, 'lift': 0.16, 'strike': 0.08, 'push': -0.9, 'load': 0.06, 'roll': 0.12, 'n': 12, 'fps': 30}
 
 def gait_speed(G):
-    """Animasyon normal hızda oynarken gövdenin ilerleme hızı (m/sn) — istemci adım hızını buna göre ayarlar."""
     return G['S'] / G['duty'] * G['fps'] / G['n']
 
 def foot_ankle(yg, pitch, pivot):
-    """Ayağın zemin noktası (bilek altı) yg, eğimi ve dönme noktasından ayak bileği konumu (ileri, yukarı)."""
     if pivot == 'toe':
         oy, py = -TOE, yg + TOE
     elif pivot == 'heel':
@@ -98,7 +137,6 @@ def hermite(y0, y1, m0, m1, u):
     return (2 * u3 - 3 * u2 + 1) * y0 + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * y1 + (u3 - u2) * m1
 
 def gait_foot(p, G):
-    """Döngüdeki p (0 = topuk vuruşu) için ayak bileği hedefi (y, z), ayak eğimi ve basıyor mu."""
     S, duty = G['S'], G['duty']
     p %= 1.0
     if p < duty:
@@ -120,11 +158,9 @@ def gait_foot(p, G):
     h = ease_seq([(0, G['push']), (0.45, 0.15), (1, G['strike'])], u)
     return y, z, h, False
 
-HIP_X = 0.075   # kalça ekleminin yana uzaklığı (rig.py ile aynı)
+HIP_X = 0.075
 
 def leg_ik(P, side, dy, dz, pitch, pre='', dx=0.0):
-    """İki kemikli ters kinematik, kalça ekleminin kendi çerçevesinde: ayak bileği (dx yana, dy ileri, dz yukarı) hedefine.
-    Yanal sapma bacak düzlemini kalçada yana yatırarak karşılanır; ayak tabanı 'pitch' eğiminde ve yere paralel kalır."""
     L1, L2 = L_THIGH, L_SHIN
     roll = -math.atan2(dx, -dz) if abs(dx) > 1e-5 else 0.0
     dz = -math.hypot(dx, dz) if abs(dx) > 1e-5 else dz
@@ -138,17 +174,19 @@ def leg_ik(P, side, dy, dz, pitch, pre='', dx=0.0):
     P.rot(pre + 'an' + side, x=pitch - hip + flex, y=-roll)
 
 def plant_legs(P, feet, pelvis_pos, pelvis_rot, pre=''):
-    """Ayak hedefleri model çerçevesinde verilir; leğenin dönüşü/eğimi/kayması hesaba katılarak kalça çerçevesine çevrilir.
-    Böylece leğen sallansa da ayak yerde aynı noktada kalır. feet: {'L': (y, z, eğim), 'R': ...}"""
+    """Ayak hedefleri model çerçevesinde verilir: {'L': (y, z, pitch)} veya {'L': (x, y, z, pitch)}."""
     Rinv = Euler(pelvis_rot, 'XYZ').to_matrix().inverted()
     O = Vector(pelvis_pos)
     for side, sx in (('L', -1), ('R', 1)):
-        y, z, pitch = feet[side]
-        loc = Rinv @ (Vector((sx * HIP_X, y, z)) - O) - Vector((sx * HIP_X, 0, 0))
+        ft = feet[side]
+        if len(ft) == 4:
+            fx, y, z, pitch = ft
+        else:
+            fx, (y, z, pitch) = sx * HIP_X, ft
+        loc = Rinv @ (Vector((fx, y, z)) - O) - Vector((sx * HIP_X, 0, 0))
         leg_ik(P, side, loc.y, loc.z, pitch, pre, dx=loc.x)
 
 def gait(P, t, G, st, lean, arm_amp=1.0, run=False):
-    """Sol bacak t, sağ bacak t+0.5 fazında; kalça yüksekliği, leğen dönüşü/eğimi, gövde karşı dönüşü, kol salınımı."""
     L = gait_foot(t, G)
     R = gait_foot(t + 0.5, G)
     reach = L_THIGH + L_SHIN
@@ -159,8 +197,8 @@ def gait(P, t, G, st, lean, arm_amp=1.0, run=False):
             zp = min(zp, z + math.sqrt(max(0.0, Lr * Lr - y * y)))
     if zp > 5:
         zp = HZ - 0.02
-    fwd = (L[0] - R[0]) / G['S']          # >0: sol ayak önde
-    lift = R[1] - L[1]                     # >0: sağ ayak havada (sol basıyor)
+    fwd = (L[0] - R[0]) / G['S']
+    lift = R[1] - L[1]
     px = -max(-0.014, min(0.014, 0.22 * lift))
     rot = (0.0, max(-0.05, min(0.05, 0.55 * lift)), -0.085 * fwd)
     P.loc('pelvis', x=px, z=zp)
@@ -169,6 +207,11 @@ def gait(P, t, G, st, lean, arm_amp=1.0, run=False):
     P.rot('head', z=-0.06 * fwd, x=-lean * 0.6)
     plant_legs(P, {'L': (L[0], L[1], L[2]), 'R': (R[0], R[1], R[2])}, (px, 0.0, zp), rot)
     arms_carry(P, st, fwd * arm_amp)
+    ph = 2 * math.pi * t
+    if run:
+        cape_sway(P, back=0.36 + 0.14 * math.sin(2 * ph - 1.1), side=0.10 * math.sin(ph - 0.8))
+    else:
+        cape_sway(P, back=0.14 + 0.07 * math.sin(2 * ph - 1.0), side=0.07 * math.sin(ph - 0.8))
 
 def h_walk(P, f, n, st):
     gait(P, f / n, WALK, st, lean=-0.07)
@@ -176,24 +219,23 @@ def h_walk(P, f, n, st):
 def h_run(P, f, n, st):
     gait(P, f / n, RUN, st, lean=-0.26, arm_amp=1.5, run=True)
     P.add('elR', x=0.55)
-    P.add('elL', x=0.45 if st != 'sword' else 0.0)
+    P.add('elL', x=0.35 if st != 'sword' else 0.0)
 
 def h_attack(P, f, n, st):
     if st == 'bow':
         return h_shoot(P, f, n)
     if st in ('pick', 'ladle'):
         return h_work(P, f, n, st)
-    # 10 kare: hazır → gerilme (gövde geri burulur, ağırlık arkada) → tepe → hızlı iniş → VURUŞ(5) → takip (aşma)
-    #          → geri sekme → toparlanma. Kalça vuruşu önden başlatır, ön ayak adım atar.
-    shR = [0.5, 1.2, 2.3, 2.8, 2.2, 0.75, 0.25, 0.42, 0.5, 0.5]
-    elR = [0.5, 0.8, 1.2, 1.35, 0.7, 0.05, 0.1, 0.3, 0.45, 0.5]
-    wrR = [-0.9, -0.6, -0.2, 0.05, -0.5, -1.4, -1.65, -1.3, -1.0, -0.9]
-    spx = [0.0, 0.04, 0.12, 0.16, -0.05, -0.28, -0.34, -0.22, -0.08, 0.0]
-    spz = [0.0, -0.2, -0.42, -0.48, -0.1, 0.32, 0.4, 0.26, 0.08, 0.0]
+    # 10 kare: hazır → gerilme → tepe → hızlı iniş → VURUŞ(5) → takip (aşma) → geri sekme → toparlanma
+    shR = [0.5, 1.2, 2.35, 2.85, 2.2, 0.72, 0.22, 0.42, 0.5, 0.5]
+    elR = [0.5, 0.8, 1.2, 1.38, 0.7, 0.04, 0.08, 0.3, 0.45, 0.5]
+    wrR = [-0.9, -0.6, -0.2, 0.08, -0.5, -1.45, -1.7, -1.3, -1.0, -0.9]
+    spx = [0.0, 0.04, 0.13, 0.18, -0.06, -0.30, -0.36, -0.22, -0.08, 0.0]
+    spz = [0.0, -0.22, -0.44, -0.50, -0.1, 0.34, 0.42, 0.26, 0.08, 0.0]
     pez = [0.0, -0.08, -0.16, -0.18, 0.0, 0.16, 0.2, 0.12, 0.04, 0.0]
-    py = [0.0, -0.01, -0.03, -0.035, 0.0, 0.05, 0.06, 0.045, 0.02, 0.0]
-    dip = [0.015, 0.02, 0.03, 0.035, 0.03, 0.055, 0.06, 0.045, 0.025, 0.015]
-    fly = [0.06, 0.06, 0.04, 0.04, 0.12, 0.2, 0.2, 0.2, 0.14, 0.06]
+    py = [0.0, -0.01, -0.03, -0.035, 0.0, 0.055, 0.065, 0.045, 0.02, 0.0]
+    dip = [0.015, 0.02, 0.03, 0.035, 0.03, 0.058, 0.062, 0.045, 0.025, 0.015]
+    fly = [0.06, 0.06, 0.04, 0.04, 0.12, 0.21, 0.21, 0.21, 0.14, 0.06]
     flz = [0.0, 0.0, 0.0, 0.02, 0.05, 0.0, 0.0, 0.0, 0.02, 0.0]
     shL = [0.55, 0.65, 0.75, 0.75, 0.6, 0.42, 0.4, 0.45, 0.52, 0.55]
     k = lambda q: keys(q, f)
@@ -210,36 +252,117 @@ def h_attack(P, f, n, st):
     P.rot('elL', x=1.05)
     P.rot('head', x=-0.12 * (f in (5, 6)), z=-0.45 * k(spz))
 
+# ---------------------------------------------------------------- GERÇEK OKÇULUK MEKANİĞİ (yan duruş + 2 kol IK)
+def _archery_pose(P, draw, elev, recoil, pel_turn, sp_turn, sp_pitch, dip):
+    """Gerçek orta çağ yan duruşlu okçuluk pozu:
+    - Leğen ve gövde sağa döner (-Z): sol omuz hedefe (+Y) kilitlenir, ayaklar plant_legs IK ile yere basar.
+    - Sol kol (yay) hedef eksenine elev açısıyla uzanır, yay dikey nişan düzleminde tam dik durur.
+    - Sağ kol (çekiş) arm_ik ile doğrudan ok hattı boyunca yanağa/çeneye çekilir, dirsek yüksek ve sağlamdır.
+    - Bırakışta (recoil > 0) sağ el kulak arkasına fırlar, yay hafif geri teper, pelerin dalgalanır."""
+    zp = HZ - dip
+    pel_rot = (0.0, 0.0, pel_turn)
+    P.loc('pelvis', y=0.0, z=zp)
+    P.rot('pelvis', x=0.0, y=0.0, z=pel_turn)
+    # Geniş, sağlam yan duruşlu okçu ayak yerleşimi (0 mm kayma/havada kalma)
+    plant_legs(P, {
+        'L': (-0.085,  0.145, ANK_H, 0.0),
+        'R': ( 0.115, -0.145, ANK_H, 0.0),
+    }, (0.0, 0.0, zp), pel_rot)
+
+    P.rot('spine', x=sp_pitch, y=0.0, z=sp_turn)
+    # Baş hedefe (+Y) ve elevasyon açısına kilitlenir
+    P.rot('head', x=elev * 0.48 - sp_pitch * 0.65, y=0.0, z=-(pel_turn + sp_turn) * 0.94)
+
+    # Gövde dönüş matrisi (model uzayı → torso yerel uzayı)
+    R_pel = Euler(pel_rot, 'XYZ').to_matrix()
+    R_sp = Euler((sp_pitch, 0.0, sp_turn), 'XYZ').to_matrix()
+    R_torso = R_pel @ R_sp
+    R_tinv = R_torso.inverted()
+
+    # Nişan doğrultusu (model çerçevesinde +Y ileri, elev kadar yukarı)
+    aim_dir = Vector((0.0, math.cos(elev), math.sin(elev))).normalized()
+    aim_up = Vector((0.0, -math.sin(elev), math.cos(elev))).normalized()
+
+    # Sol omuz (model uzayında)
+    shL_loc = Vector(P.rest['shL'])
+    shL_w = R_torso @ shL_loc
+
+    # Yay eli (wrL) hedefi: omuzdan hedef doğrultusunda uzanmış + bırakışta hafif geri tepme
+    bow_reach = 0.278 - 0.012 * recoil
+    grip_w = shL_w + aim_dir * bow_reach + aim_up * (0.025 + 0.045 * recoil)
+    grip_t = R_tinv @ grip_w
+    poleL_t = R_tinv @ Vector((-0.8, 0.0, -0.35))
+    R_shL = arm_ik(P, 'L', grip_t, poleL_t)
+
+    # Yayı tam nişan düzleminde dik tut (wrL: yerel +Y → aim_up, yerel -Z → aim_dir, yerel +X → sağ)
+    # Bilek dünya matrisi = R_torso @ R_shL @ Rx(elL.x) @ R_wrL
+    elL_x = P.J['elL'].rotation_euler.x
+    R_farmL = R_torso @ R_shL @ Euler((elL_x, 0.0, 0.0), 'XYZ').to_matrix()
+    # İstediğimiz yay eksenleri (model uzayında): x = +X (hafif okçu eğimi 6°), y = aim_up, z = -aim_dir
+    cant = 0.10
+    bx = (Vector((math.cos(cant), 0.0, -math.sin(cant)))).normalized()
+    bz = -aim_dir
+    by = bz.cross(bx).normalized()
+    bx = by.cross(bz).normalized()
+    R_bow_want = Matrix((bx, by, bz)).transposed()
+    R_wrL = R_farmL.inverted() @ R_bow_want
+    ew = R_wrL.to_euler('XYZ')
+    P.rot('wrL', x=ew.x, y=ew.y, z=ew.z)
+
+    # Sağ el (çekiş eli) hedefi: doğrudan yaydan geriye doğru (-aim_dir) çene/yanak çıpasına!
+    if recoil > 0.01:
+        # Bırakış takibi: sağ el kulak/omuz hizasının gerisine açılır
+        handR_w = grip_w - aim_dir * (0.36 + 0.08 * recoil) + Vector((0.12 * recoil, 0.0, -0.02 * recoil))
+    else:
+        # Çekiş boyunca el kirişin dinlenme yerinden (0.14 m geride) tam çekiş çıpasına (0.43 m geride) düz kayar
+        pull_dist = 0.14 + 0.29 * draw
+        handR_w = grip_w - aim_dir * pull_dist + Vector((0.020 * (1.0 - draw), 0.0, 0.012 * draw))
+    handR_t = R_tinv @ handR_w
+    # Yüksek, güçlü okçu dirseği (sağa-arkaya-hafif yukarı bakar)
+    poleR_t = R_tinv @ Vector((0.85, -0.55, 0.30 + 0.25 * draw))
+    arm_ik(P, 'R', handR_t, poleR_t)
+
+    P.vars['draw'] = draw
+    cape_sway(P, back=0.14 + 0.16 * draw + 0.18 * recoil, side=0.14 * draw - 0.12 * recoil)
+
 def h_shoot(P, f, n):
-    # 10 kare: ok tak → ger → nişan → BIRAK(7) → takip
-    elR = [0.3, 0.7, 1.2, 1.8, 2.3, 2.6, 2.65, 0.5, 0.35, 0.3]
-    shRy = [0.0, 0.1, 0.25, 0.42, 0.55, 0.6, 0.6, 0.35, 0.1, 0.0]
-    P.vars['draw'] = keys([0.0, 0.08, 0.25, 0.5, 0.75, 0.93, 1.0, 0.0, 0.0, 0.0], f)
-    P.rot('shL', x=1.45, y=-0.12)
-    P.rot('elL', x=0.05)
-    P.rot('shR', x=1.42, y=keys(shRy, f))
-    P.rot('elR', x=keys(elR, f))
-    tw = [0.0, 0.08, 0.16, 0.22, 0.26, 0.28, 0.28, 0.12, 0.05, 0.0]
-    P.rot('spine', z=keys(tw, f), x=0.04)
-    P.rot('head', z=-keys(tw, f))
-    P.rot('hipL', x=0.25, y=0.05)
-    P.rot('knL', x=-0.15)
-    P.rot('hipR', x=-0.2, y=-0.08)
-    P.loc('pelvis', z=HZ - 0.02)
+    """10 kare gerçek ok atışı: yan duruşa geç → oku tak → ger → tam nişan → BIRAK(7) → geri tepme → toparlan."""
+    draw   = [0.00, 0.14, 0.36, 0.62, 0.85, 0.98, 1.00, 0.00, 0.00, 0.00]
+    recoil = [0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.95, 0.50, 0.12]
+    pturn  = [-0.30, -0.45, -0.50, -0.52, -0.52, -0.52, -0.52, -0.48, -0.40, -0.30]
+    sturn  = [-0.25, -0.42, -0.50, -0.54, -0.56, -0.56, -0.56, -0.46, -0.36, -0.25]
+    spitch = [ 0.00,  0.02,  0.04,  0.06,  0.07,  0.08,  0.08,  0.02,  0.00,  0.00]
+    dip    = [0.022, 0.028, 0.032, 0.036, 0.038, 0.040, 0.040, 0.032, 0.026, 0.022]
+    k = lambda q: keys(q, f)
+    _archery_pose(P, k(draw), 0.06, k(recoil), k(pturn), k(sturn), k(spitch), k(dip))
+
+def h_volley(P, f, n, st):
+    """Ok Yağmuru (10 kare): yan duruşta gökyüzüne 42° nişan → güçlü çekiş → BIRAK(6) → yüksek takip."""
+    draw   = [0.05, 0.25, 0.52, 0.78, 0.96, 1.00, 0.00, 0.00, 0.00, 0.00]
+    recoil = [0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 1.00, 0.65, 0.25, 0.05]
+    elev   = [0.35, 0.58, 0.70, 0.75, 0.78, 0.78, 0.84, 0.72, 0.50, 0.35]
+    pturn  = [-0.40, -0.50, -0.52, -0.54, -0.54, -0.54, -0.48, -0.42, -0.36, -0.30]
+    sturn  = [-0.36, -0.48, -0.52, -0.54, -0.54, -0.54, -0.46, -0.40, -0.32, -0.26]
+    spitch = [ 0.08,  0.14,  0.20,  0.24,  0.26,  0.26,  0.18,  0.12,  0.06,  0.02]
+    dip    = [0.026, 0.032, 0.038, 0.042, 0.044, 0.044, 0.034, 0.028, 0.024, 0.022]
+    k = lambda q: keys(q, f)
+    _archery_pose(P, k(draw), k(elev), k(recoil), k(pturn), k(sturn), k(spitch), k(dip))
 
 def h_work(P, f, n, st):
     if st == 'pick':
+        zp = HZ - 0.02 - 0.04 * (f in (4, 5))
+        P.loc('pelvis', z=zp)
+        plant_legs(P, {'L': (0.10, ANK_H, 0.0), 'R': (-0.11, ANK_H, 0.0)}, (0.0, 0.0, zp), (0.0, 0.0, 0.0))
         P.rot('shR', x=keys([0.3, 1.9, 2.9, 2.9, 0.8, 0.2, 0.25, 0.3], f))
         P.rot('elR', x=keys([0.4, 0.6, 0.8, 0.5, 0.05, 0.1, 0.3, 0.4], f))
         P.rot('shL', x=keys([0.3, 1.6, 2.6, 2.6, 0.9, 0.3, 0.3, 0.3], f))
         P.rot('elL', x=0.4)
         P.rot('spine', x=keys([0.0, 0.08, 0.15, 0.0, -0.4, -0.3, -0.1, 0.0], f))
-        P.rot('hipL', x=0.3)
-        P.rot('knL', x=-0.35)
-        P.rot('hipR', x=-0.3)
-        P.loc('pelvis', z=HZ - 0.02 - 0.04 * (f in (4, 5)))
     else:
         ph = 2 * math.pi * f / n
+        zp = HZ - 0.015
+        P.loc('pelvis', z=zp)
+        plant_legs(P, {'L': (0.05, ANK_H, 0.0), 'R': (-0.05, ANK_H, 0.0)}, (0.0, 0.0, zp), (0.0, 0.0, 0.0))
         P.rot('shR', x=0.95 + 0.25 * math.sin(ph), z=0.35 * math.cos(ph))
         P.rot('elR', x=0.8)
         P.rot('shL', x=0.5)
@@ -258,14 +381,15 @@ def h_hurt(P, f, n, st):
     P.rot('knR', x=-0.2 * k)
     P.rot('hipL', x=-0.15 * k)
     P.loc('pelvis', z=HZ - 0.02 * k)
+    cape_sway(P, back=0.35 * k, side=0.18 * k)
 
 def h_death(P, f, n, st):
-    # 12 kare: darbe (geri savrulur) → dizleri çöker → sırt üstü düşer → yere oturur
+    # 12 kare: darbe → dizler çöker → sırt üstü düşer → yere oturur (silah/kalkan/yay elden fırlar)
     t = f / (n - 1)
     hit = ease_seq([(0, 0), (0.12, 1), (0.3, 0.3), (1, 0)], t)
     kneel = ease_seq([(0.1, 0), (0.4, 1), (0.62, 0.6), (1, 0.15)], t)
     fall = ease_seq([(0.35, 0), (0.85, 1.0), (0.93, 1.05), (1, 1.0)], t)
-    P.vars['drop'] = ease_seq([(0.18, 0.0), (0.6, 1.0)], t)
+    P.vars['drop'] = ease_seq([(0.16, 0.0), (0.58, 1.0)], t)
     P.loc('pelvis', z=lerp(lerp(HZ, 0.27, kneel), 0.13, fall), y=-0.12 * fall)
     P.rot('pelvis', x=1.5 * fall)
     P.rot('spine', x=0.35 * hit - 0.25 * kneel * (1 - fall), z=0.2 * hit)
@@ -278,9 +402,9 @@ def h_death(P, f, n, st):
     P.rot('elR', x=0.3 + 0.2 * fall)
     P.rot('shL', x=0.8 * hit + 0.4 * fall, y=0.5 * hit + 1.1 * fall)
     P.rot('elL', x=0.4 + 0.3 * fall)
+    cape_sway(P, back=0.28 * hit + 0.05 * fall)
 
 def h_stun(P, f, n, st):
-    # Bayılma: dizler bükülür, baş düşer, gövde sendeleyerek döner
     ph = 2 * math.pi * f / n
     P.loc('pelvis', z=0.36 + 0.01 * math.sin(ph * 2))
     P.rot('pelvis', y=0.1 * math.sin(ph), z=0.12 * math.cos(ph))
@@ -294,9 +418,9 @@ def h_stun(P, f, n, st):
     P.rot('elR', x=0.25)
     P.rot('shL', x=0.15 + 0.08 * math.cos(ph), y=0.12)
     P.rot('elL', x=0.3)
+    cape_sway(P, back=0.08, side=0.12 * math.sin(ph))
 
 def h_whirl(P, f, n, st):
-    # Kılıç Fırtınası: geniş duruşta tam tur dönüş, kılıç yana açık
     t = f / n
     P.rot('pelvis', z=2 * math.pi * t)
     P.loc('pelvis', z=HZ - 0.06)
@@ -311,18 +435,3 @@ def h_whirl(P, f, n, st):
     P.rot('shL', x=0.6, y=0.9)
     P.rot('elL', x=1.0)
     P.rot('head', z=-0.3)
-
-def h_volley(P, f, n, st):
-    # Ok Yağmuru: gövde geriye yaslanır, yay gökyüzüne, BIRAK(6)
-    P.rot('shL', x=2.25, y=-0.1)
-    P.rot('elL', x=0.05)
-    P.rot('shR', x=2.2, y=keys([0.0, 0.15, 0.35, 0.5, 0.6, 0.6, 0.25, 0.1, 0.05, 0.0], f))
-    P.rot('elR', x=keys([0.4, 0.9, 1.6, 2.3, 2.6, 2.65, 0.4, 0.3, 0.3, 0.3], f))
-    P.vars['draw'] = keys([0.0, 0.15, 0.4, 0.7, 0.92, 1.0, 0.0, 0.0, 0.0, 0.0], f)
-    P.rot('spine', x=keys([0.0, 0.08, 0.16, 0.22, 0.25, 0.25, 0.15, 0.08, 0.03, 0.0], f), z=0.2)
-    P.rot('head', x=0.35, z=-0.2)
-    P.rot('hipL', x=0.3)
-    P.rot('knL', x=-0.3)
-    P.rot('hipR', x=-0.25)
-    P.loc('pelvis', z=HZ - 0.03)
-

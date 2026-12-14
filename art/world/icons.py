@@ -18,11 +18,20 @@ def icon_hammer(mb):
     mb.obox(c + ax * 0.21, ax * 0.03, ay * 0.085, az * 0.085, (0.42, 0.42, 0.46), 'metal')
 
 def icon_helmet(mb):
-    mb.lathe([(0.26, 0.0), (0.25, 0.12), (0.21, 0.22), (0.12, 0.29), (0.0, 0.31)], (0, 0, 0), 24, (0.62, 0.62, 0.66), 'metal')
-    mb.lathe([(0.25, -0.02), (0.3, -0.02), (0.3, 0.02), (0.26, 0.03)], (0, 0, 0), 24, (0.5, 0.5, 0.54), 'metal', closed=True)
-    mb.box(-0.025, 0.24, -0.15, 0.025, 0.28, 0.12, (0.55, 0.55, 0.58), 'metal')
-    mb.lathe([(0.0, 0.0), (0.035, 0.04), (0.02, 0.2), (0.0, 0.22)], (0, -0.02, 0.29), 10, (0.75, 0.1, 0.08), 'cloth')
-    mb.lathe([(0.27, 0.06), (0.275, 0.07), (0.27, 0.08)], (0, 0, 0), 24, (0.85, 0.65, 0.22), 'gold', closed=True)
+    """Orta çağ savaşçı miğferi ikonu: perçinli alın bandı, burun siperi, altın süsleme ve kıvrımlı sorguç."""
+    mb.lathe([(0.26, 0.0), (0.25, 0.12), (0.21, 0.22), (0.12, 0.29), (0.0, 0.31)], (0, 0, 0), 28, (0.64, 0.66, 0.71), 'metal')
+    mb.lathe([(0.25, -0.02), (0.30, -0.02), (0.30, 0.025), (0.26, 0.035)], (0, 0, 0), 28, (0.48, 0.50, 0.55), 'metal', closed=True)
+    mb.box(-0.028, 0.24, -0.15, 0.028, 0.285, 0.13, (0.55, 0.57, 0.62), 'metal')
+    mb.lathe([(0.27, 0.055), (0.278, 0.068), (0.27, 0.082)], (0, 0, 0), 28, (0.88, 0.68, 0.22), 'gold', closed=True)
+    for i in range(10):
+        a = i * math.pi / 5
+        mb.sphere((0.276 * math.cos(a), 0.276 * math.sin(a), 0.068), 0.012, (1, 1, 1), (0.90, 0.70, 0.24), 'gold', 6, 4)
+    # Kıvrımlı at kılı sorguç (eski turuncu plastik tıpa yerine gerçek yay biçimli sorguç)
+    mb.cyl((0, 0.0, 0.295), (0, 0.0, 0.345), 0.035, 0.024, 12, (0.88, 0.68, 0.22), 'gold')
+    pts = [(0, 0.14 - t * 0.44, 0.335 + 0.075 * math.sin(t * math.pi) - 0.16 * (t ** 1.6)) for t in [i / 9 for i in range(10)]]
+    hs = [0.035 + 0.115 * math.sin((i / 9) ** 0.75 * math.pi) for i in range(10)]
+    ws = [0.018 + 0.032 * math.sin((i / 9) ** 0.8 * math.pi) for i in range(10)]
+    plume_crest(mb, pts, hs, ws, (0.72, 0.09, 0.06), 'cloth')
 
 def icon_chest(mb):
     mb.box(-0.3, -0.2, 0, 0.3, 0.2, 0.26, (0.5, 0.3, 0.14), 'woodh')
@@ -102,21 +111,40 @@ def icon_shield(team):
     return f
 
 def icon_food(mb):
-    # Somun ekmek + kızarmış but
-    mb.sphere((-0.08, 0.06, 0.1), 0.2, (1.25, 0.8, 0.62), (0.78, 0.48, 0.18), 'cloth', 20, 12)
-    for i in range(3):
-        x = -0.2 + i * 0.12
-        mb.obox((x, 0.06, 0.215), Vector((0.012, 0.0, 0.0)), Vector((0.0, 0.12, 0.0)), Vector((0.0, 0.0, 0.012)), (0.95, 0.8, 0.5), 'cloth')
-    d = Vector((0.75, -0.45, 0.35)).normalized()
-    c = Vector((0.12, -0.08, 0.16))
-    mb.sphere(c, 0.15, (1.0, 1.0, 0.85), (0.55, 0.24, 0.1), 'skin', 18, 10)
-    mb.sphere(c + d * 0.08, 0.12, (1, 1, 0.9), (0.62, 0.3, 0.12), 'skin', 16, 9)
-    b0 = c + d * 0.16
-    b1 = c + d * 0.34
-    mb.cyl(b0, b1, 0.03, 0.026, 12, (0.95, 0.92, 0.84), 'plain')
-    side = d.cross(Vector((0, 0, 1))).normalized()
-    for sx in (-1, 1):
-        mb.sphere(b1 + side * sx * 0.03 + d * 0.01, 0.038, (1, 1, 1), (0.97, 0.95, 0.88), 'plain', 12, 8)
+    """Northgard tarzı zengin 3D erzak/yiyecek ikonu: altın başak demeti + parlak kırmızı kuzey elması + kızarmış but."""
+    M3 = CAMF.to_3x3()
+    ex, ey, ez = M3 @ Vector((1, 0, 0)), M3 @ Vector((0, 1, 0)), M3 @ Vector((0, 0, 1))
+
+    # Arkada altın buğday başakları (3 kıvrımlı başak sapı + taneler)
+    for ang, ox, oy in [(-0.42, -0.18, -0.08), (-0.12, -0.06, -0.06), (0.20, 0.08, -0.08)]:
+        dv = (ex * math.sin(ang) + ey * math.cos(ang)).normalized()
+        sv = ez.cross(dv).normalized()
+        base = ex * ox + ey * oy - ez * 0.04
+        mb.cyl(base - dv * 0.16, base + dv * 0.28, 0.015, 0.012, 8, (0.76, 0.54, 0.16), 'gold')
+        for k in range(5):
+            t = 0.05 + k * 0.068
+            p = base + dv * t
+            for sgn in (-1, 1):
+                mb.sphere(p + sv * (sgn * 0.036) + ez * 0.015, 0.032, (0.75, 1.35, 0.72), (0.94, 0.72, 0.22), 'gold', 10, 6)
+        mb.sphere(base + dv * 0.36 + ez * 0.015, 0.030, (0.8, 1.3, 0.75), (0.96, 0.76, 0.26), 'gold', 10, 6)
+
+    # Sağ-önde kızarmış zengin et budu (koyu karamelize kabuk + fildişi kemik)
+    d = (ex * 0.68 + ey * 0.56 + ez * 0.22).normalized()
+    side = ez.cross(d).normalized()
+    c = ex * 0.08 + ey * (-0.06) + ez * 0.08
+    mb.sphere(c - d * 0.05, 0.165, (1.18, 0.92, 0.86), (0.34, 0.10, 0.028), 'cloth', 20, 12)
+    mb.sphere(c + d * 0.06, 0.125, (1.05, 0.90, 0.85), (0.42, 0.14, 0.036), 'cloth', 16, 10)
+    b0 = c + d * 0.14
+    b1 = c + d * 0.30
+    mb.cyl(b0, b1, 0.032, 0.028, 12, (0.94, 0.90, 0.80), 'plain')
+    for sgn in (-1, 1):
+        mb.sphere(b1 + side * (sgn * 0.032), 0.042, (1, 1, 1), (0.96, 0.93, 0.84), 'plain', 12, 8)
+
+    # Sol-önde parlak yakut kırmızı Northgard elması + zümrüt yaprak (yiyecek sembolü anında okunur!)
+    ac = ex * (-0.17) + ey * (-0.11) + ez * 0.13
+    mb.sphere(ac, 0.145, (1.06, 0.98, 0.92), (0.52, 0.025, 0.020), 'cloth', 20, 12)
+    mb.cyl(ac + ey * 0.11, ac + ey * 0.20 + ex * 0.03, 0.014, 0.010, 8, (0.30, 0.18, 0.08), 'wood')
+    mb.sphere(ac + ey * 0.17 + ex * 0.08 + ez * 0.02, 0.055, (1.35, 0.62, 0.45), (0.16, 0.52, 0.14), 'cloth', 12, 8)
 
 ICONS = {
     'coin': icon_coin, 'hammer': icon_hammer, 'helmet': icon_helmet, 'chest': icon_chest,

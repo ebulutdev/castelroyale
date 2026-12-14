@@ -6,6 +6,8 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
+    "mobile": "node scripts/dev-mobile.js",
+    "mobile:tunnel": "node scripts/dev-mobile.js --tunnel",
     "postinstall": "node scripts/copy-vendor.js"
   },
   "dependencies": {

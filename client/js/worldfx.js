@@ -19,7 +19,11 @@ float noise(vec2 p) {
   f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
-float waterOf(vec4 c) { return smoothstep(0.06, 0.14, c.b - c.r) * smoothstep(-0.06, 0.02, c.b - c.g); }
+float waterOf(vec4 c) {
+  return smoothstep(0.18, 0.26, c.b - c.r)
+       * smoothstep(0.11, 0.17, c.g - c.r)
+       * smoothstep(0.34, 0.26, c.r);
+}
 
 void main() {
   vec4 base = texture2D(uMainSampler, outTexCoord);

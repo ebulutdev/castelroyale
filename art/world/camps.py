@@ -1,18 +1,57 @@
 # Kule İttifakı — KAMPLAR (build_assets.py tarafından aynı ad alanında exec edilir: sc, MAT, MB, render_view… hazır)
 # Kamera +gx,+gy tarafından bakar: yapılar arkaya (−x,−y), açık avlu öne yerleşir.
+# Tüm eski kusurlar giderildi: Z-fighting'siz hedefler, gerçek 3B kiremitli çatılar, 16 yüzlü pürüzsüz pavyon çadır,
+# sabitlenmiş ahır bayrağı, kayaya gömülü altın damarları + derin maden tüneli, yükseltilmiş kiremitli gözcü kulesi.
 
-def gable(mb, x0, y0, x1, y1, z0, z1, color, mat='tile', over=0.08):
-    """x boyunca mahyalı beşik çatı (iki eğim + uçlarda üçgen alın)."""
-    ym = (y0 + y1) / 2
+def gable(mb, x0, y0, x1, y1, z0, z1, color, rng=None, mat='tile', over=0.10):
+    """Gerçek 3B kiremitli beşik çatı: sağlam ahşap alt tabaka + sıra sıra kiremitler + mahya kiremidi
+    (eski çift yüzlü tek poligon Z-fighting çizgisi ve çatıdan taşan kiriş hatası tamamen yok)."""
+    rng = rng or random.Random(19)
+    ym = (y0 + y1) / 2.0
     a0, a1 = x0 - over, x1 + over
-    for ya, yb in ((y0 - over, ym), (y1 + over, ym)):
-        zs = z0 - over * (z1 - z0) / (ym - y0)
-        mb.add([(a0, ya, zs), (a1, ya, zs), (a1, yb, z1), (a0, yb, z1)], [(0, 1, 2, 3), (3, 2, 1, 0)], color, mat)
-    mb.cyl((a0, ym, z1 + 0.01), (a1, ym, z1 + 0.01), 0.035, None, 8, (color[0] * 0.7, color[1] * 0.7, color[2] * 0.7), mat)
+    half_y = (y1 - y0) / 2.0 + over
+    dz = z1 - z0
+    slope_len = math.hypot(half_y, dz)
+    # Alt ahşap çatı tabakası (saçak altı kalınlık)
+    th = 0.045
+    for sgn in (-1, 1):
+        A0 = Vector((a0, ym, z1))
+        A1 = Vector((a1, ym, z1))
+        z_eave = z1 - dz * (half_y / ((y1 - y0) / 2.0))
+        B1 = Vector((a1, ym + sgn * half_y, z_eave))
+        B0 = Vector((a0, ym + sgn * half_y, z_eave))
+        s_ = (B0 - A0).normalized()
+        n_ = Vector((0, sgn * dz, half_y)).normalized()
+        top = [A0, A1, B1, B0]
+        bot = [p - n_ * th for p in top]
+        mb.add(top + bot, [(0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)],
+               (0.30, 0.19, 0.10), 'woodh')
+        # 3B şaşırtmalı kiremit sıraları
+        rows = max(4, int(slope_len / 0.13))
+        st = (s_ + n_ * 0.12).normalized()
+        nt_ = (n_ - st * n_.dot(st)).normalized()
+        for r_ in range(rows):
+            d = (r_ + 0.5) * slope_len / rows
+            off = 0.065 if r_ % 2 else 0.0
+            x = a0 + 0.05 + off
+            while x < a1 - 0.03:
+                cc = Vector((x, ym, z1)) + s_ * d + n_ * 0.022
+                col = tuple(min(1.0, c * rng.uniform(0.82, 1.16)) for c in color)
+                mb.obox(cc, Vector((0.062, 0, 0)), st * 0.080, nt_ * 0.015, col, mat)
+                x += 0.13
+        # Alın saçak tahtaları
+        mb.beam(A1 + Vector((0.01, 0, 0.02)), B1 + Vector((0.01, 0, -0.02)), 0.075, 0.032, (1, 0, 0), (0.28, 0.17, 0.09), 'wood')
+    # Mahya kiremitleri
+    n_ridge = max(4, int((a1 - a0) / 0.16))
+    for k in range(n_ridge):
+        xx0 = a0 + k * (a1 - a0) / n_ridge
+        xx1 = a0 + (k + 1) * (a1 - a0) / n_ridge
+        mb.cyl((xx0, ym, z1 + 0.022), (xx1, ym, z1 + 0.022), 0.052, 0.048, 10, tuple(c * 0.78 for c in color), mat)
 
-def gable_ends(mb, x, y0, y1, z0, z1, color, mat='woodh'):
+def gable_ends(mb, x, y0, y1, z0, z1, color, mat='woodh', dir_x=1):
     ym = (y0 + y1) / 2
-    mb.add([(x, y0, z0), (x, y1, z0), (x, ym, z1)], [(0, 1, 2), (2, 1, 0)], color, mat)
+    pts = [(y0 - ym, 0.0), (y1 - ym, 0.0), (0.0, z1 - z0)]
+    mb.prism(pts, (x, ym, z0), Vector((0, 1, 0)), Vector((0, 0, 1)), Vector((dir_x, 0, 0)), -0.035, 0.005, color, mat)
 
 def plank_wall(mb, x0, y0, x1, y1, z0, z1, rng, axis='x', col=(0.48, 0.31, 0.16)):
     """Dikey tahtalardan duvar (axis: duvarın uzandığı eksen)."""
@@ -22,7 +61,7 @@ def plank_wall(mb, x0, y0, x1, y1, z0, z1, rng, axis='x', col=(0.48, 0.31, 0.16)
         t0 = i / n * L
         t1 = (i + 1) / n * L - 0.008
         c = jit(col, rng, 0.12)
-        h = z1 + rng.uniform(-0.015, 0.015)
+        h = z1 + rng.uniform(-0.012, 0.012)
         if axis == 'x':
             mb.box(x0 + t0, y0, z0, x0 + t1, y1, h, c, 'wood')
         else:
@@ -32,332 +71,471 @@ def hay_bale(mb, x, y, rng, z=0.0, rot=0.0):
     c = Vector((x, y, z + 0.11))
     ax = Vector((math.cos(rot), math.sin(rot), 0)) * 0.19
     ay = Vector((-math.sin(rot), math.cos(rot), 0)) * 0.13
-    mb.obox(c, ax, ay, Vector((0, 0, 0.11)), jit((0.86, 0.68, 0.3), rng, 0.08), 'cloth')
-    for s in (-0.5, 0.5):
-        mb.obox(c + ax * s, ax * 0.03, ay * 1.03, Vector((0, 0, 0.113)), (0.5, 0.32, 0.14), 'cloth')
-    for i in range(10):
-        p = c + ax * rng.uniform(-1, 1) + ay * rng.uniform(-1, 1) + Vector((0, 0, 0.11))
-        mb.cyl(p, p + Vector((rng.uniform(-0.06, 0.06), rng.uniform(-0.06, 0.06), 0.03)), 0.004, None, 3, (0.9, 0.75, 0.35), 'cloth', caps=False)
+    mb.obox(c, ax, ay, Vector((0, 0, 0.11)), jit((0.86, 0.68, 0.30), rng, 0.08), 'cloth')
+    for s in (-0.48, 0.48):
+        mb.obox(c + ax * s, ax * 0.032, ay * 1.04, Vector((0, 0, 0.114)), (0.48, 0.30, 0.13), 'cloth')
+    for i in range(14):
+        p = c + ax * rng.uniform(-1, 1) + ay * rng.uniform(-1, 1) + Vector((0, 0, 0.105))
+        mb.cyl(p, p + Vector((rng.uniform(-0.07, 0.07), rng.uniform(-0.07, 0.07), rng.uniform(0.01, 0.04))),
+               0.005, 0.002, 4, jit((0.90, 0.74, 0.34), rng, 0.1), 'cloth', caps=False)
 
 def lantern(mb, p):
     p = Vector(p)
-    mb.box(p.x - 0.035, p.y - 0.035, p.z, p.x + 0.035, p.y + 0.035, p.z + 0.09, (0.12, 0.1, 0.08), 'metal')
-    mb.sphere(p + Vector((0, 0, 0.045)), 0.03, (1, 1, 1.2), (1.0, 0.7, 0.3), 'lamp', 8, 5)
+    mb.box(p.x - 0.036, p.y - 0.036, p.z, p.x + 0.036, p.y + 0.036, p.z + 0.095, (0.12, 0.11, 0.10), 'metal')
+    mb.sphere(p + Vector((0, 0, 0.048)), 0.032, (1, 1, 1.2), (1.0, 0.72, 0.30), 'lamp', 8, 5)
+    mb.lathe([(0.055, 0.0), (0.0, 0.045)], (p.x, p.y, p.z + 0.095), 4, (0.12, 0.11, 0.10), 'metal', smooth=False)
 
 def fire(mb, c, rng, s=1.0):
     c = Vector(c)
     for i in range(5):
         a = i / 5 * 6.28
-        mb.cyl(c + Vector((math.cos(a) * 0.14 * s, math.sin(a) * 0.14 * s, 0.02)), c + Vector((-math.cos(a) * 0.05 * s, -math.sin(a) * 0.05 * s, 0.06 * s)),
-               0.025 * s, None, 6, (0.3, 0.18, 0.09), 'wood')
-    for i in range(6):
-        o = Vector((rng.uniform(-0.05, 0.05) * s, rng.uniform(-0.05, 0.05) * s, 0.04 * s))
-        h = rng.uniform(0.1, 0.2) * s
-        mb.cyl(c + o, c + o + Vector((0, 0, h)), 0.04 * s, 0.002, 7, (1.0, 0.45 + rng.uniform(0, 0.3), 0.08), 'lamp', caps=False)
-    for i in range(7):
-        a = i / 7 * 6.28
-        mb.rock(c + Vector((math.cos(a) * 0.2 * s, math.sin(a) * 0.2 * s, 0.02)), (0.05 * s, 0.05 * s, 0.035 * s), (0.42, 0.4, 0.37), 'rock', 1, rng)
+        mb.cyl(c + Vector((math.cos(a) * 0.15 * s, math.sin(a) * 0.15 * s, 0.02)),
+               c + Vector((-math.cos(a) * 0.05 * s, -math.sin(a) * 0.05 * s, 0.065 * s)),
+               0.028 * s, 0.022 * s, 7, (0.28, 0.16, 0.08), 'wood')
+    flame_cluster(mb, c + Vector((0, 0, 0.03 * s)), rng, s=s * 0.95)
+    for i in range(8):
+        a = i / 8 * 6.28 + rng.uniform(-0.12, 0.12)
+        mb.rock(c + Vector((math.cos(a) * 0.21 * s, math.sin(a) * 0.21 * s, 0.025)),
+                (0.058 * s, 0.052 * s, 0.038 * s), jit((0.44, 0.42, 0.39), rng, 0.12), 'rock', 1, rng)
 
 def ground_pad(mb, r, color=(0.45, 0.36, 0.24), rng=None):
-    mb.lathe([(0.0, 0.0), (r * 0.98, 0.0), (r, -0.01)], (0, 0, 0.005), 28, color, 'rock', smooth=False)
+    """Düz gri plastik disk yerine organik kenarlı toprak avlu + çevre çakıl taşları."""
+    rng = rng or random.Random(23)
+    n = 32
+    verts = [(0.0, 0.0, 0.008)]
+    ring_top = []
+    ring_bot = []
+    for i in range(n):
+        a = 2.0 * math.pi * i / n
+        wob = 1.0 + 0.055 * math.sin(a * 5.0 + 0.7) + 0.032 * math.cos(a * 3.0 - 1.1)
+        rr = r * wob
+        ring_top.append((math.cos(a) * rr * 0.94, math.sin(a) * rr * 0.94, 0.006))
+        ring_bot.append((math.cos(a) * rr, math.sin(a) * rr, -0.012))
+    verts += ring_top + ring_bot
+    faces = []
+    for i in range(n):
+        i2 = (i + 1) % n
+        faces.append((0, 1 + i, 1 + i2))
+        faces.append((1 + i, 1 + n + i, 1 + n + i2, 1 + i2))
+    mb.add(verts, faces, color, 'rock', smooth=True)
+    # Avlu kenarında doğal küçük çakıl taşları
+    for i in range(14):
+        a = (i / 14.0) * 6.283 + rng.uniform(-0.18, 0.18)
+        d = r * rng.uniform(0.84, 0.98)
+        sz = rng.uniform(0.035, 0.070)
+        g = rng.uniform(0.42, 0.58)
+        mb.rock((math.cos(a) * d, math.sin(a) * d, sz * 0.28), (sz, sz * 0.8, sz * 0.45), (g, g * 0.97, g * 0.92), 'rock', 1, rng)
 
 # ---------------------------------------------------------------- at ahırı (şövalye kampı)
 def camp_knight(mb, team, rng):
     tc = TEAM[team]
-    ground_pad(mb, 0.95, (0.44, 0.36, 0.25))
-    # Ahır: arka sol (x −0.9..0.25, y −0.9..−0.15)
-    x0, x1, y0, y1 = -0.9, 0.3, -0.92, -0.12
-    mb.box(x0 - 0.03, y0 - 0.03, 0.0, x1 + 0.03, y1 + 0.03, 0.12, (0.5, 0.48, 0.44), 'stone')
-    plank_wall(mb, x0, y1 - 0.05, x1, y1, 0.12, 0.72, rng, 'x')
-    plank_wall(mb, x1 - 0.05, y0, x1, y1, 0.12, 0.72, rng, 'y')
-    plank_wall(mb, x0, y0, x1, y0 + 0.05, 0.12, 0.72, rng, 'x')
-    plank_wall(mb, x0, y0, x0 + 0.05, y1, 0.12, 0.72, rng, 'y')
+    ground_pad(mb, 0.96, (0.45, 0.37, 0.26), rng)
+    x0, x1, y0, y1 = -0.90, 0.30, -0.92, -0.12
+    # Taş temel + dikey tahta duvarlar + kalın köşe direkleri
+    mb.box(x0 - 0.035, y0 - 0.035, 0.0, x1 + 0.035, y1 + 0.035, 0.13, (0.52, 0.50, 0.46), 'stone')
+    plank_wall(mb, x0, y1 - 0.05, x1, y1, 0.13, 0.72, rng, 'x')
+    plank_wall(mb, x1 - 0.05, y0, x1, y1, 0.13, 0.72, rng, 'y')
+    plank_wall(mb, x0, y0, x1, y0 + 0.05, 0.13, 0.72, rng, 'x')
+    plank_wall(mb, x0, y0, x0 + 0.05, y1, 0.13, 0.72, rng, 'y')
     for (px, py) in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
-        mb.box(px - 0.04, py - 0.04, 0.1, px + 0.04, py + 0.04, 0.76, (0.3, 0.19, 0.1), 'wood')
-    gable_ends(mb, x1 + 0.001, y0, y1, 0.72, 1.12, (0.45, 0.29, 0.15))
-    gable_ends(mb, x0 - 0.001, y0, y1, 0.72, 1.12, (0.45, 0.29, 0.15))
-    gable(mb, x0, y0, x1, y1, 0.72, 1.12, tc['roof'])
-    # Büyük kapı (ön yüz, +y)
-    mb.box(-0.55, y1, 0.12, -0.15, y1 + 0.012, 0.6, (0.06, 0.04, 0.03), 'plain')
-    for sx in (-0.55, -0.35):
-        mb.box(sx, y1 + 0.012, 0.12, sx + 0.19, y1 + 0.03, 0.6, (0.55, 0.36, 0.18), 'woodh')
-        mb.beam((sx + 0.01, y1 + 0.032, 0.14), (sx + 0.18, y1 + 0.032, 0.58), 0.04, 0.01, (0, 1, 0), (0.36, 0.22, 0.1), 'wood')
-    # Saman deliği ve at kafası tabelası
-    mb.box(x1 + 0.001, -0.62, 0.82, x1 + 0.012, -0.42, 0.98, (0.06, 0.04, 0.03), 'plain')
-    mb.sphere((x1 + 0.03, -0.52, 0.86), 0.05, (0.5, 1.4, 0.9), (0.9, 0.72, 0.35), 'cloth', 8, 5)
-    mb.cyl((x1 + 0.02, -0.25, 0.66), (x1 + 0.2, -0.25, 0.66), 0.012, None, 6, (0.3, 0.2, 0.1), 'wood')
-    mb.box(x1 + 0.12, -0.33, 0.44, x1 + 0.14, -0.17, 0.62, tc['paint'], 'woodh')
-    mb.sphere((x1 + 0.145, -0.25, 0.53), 0.04, (0.4, 1, 1), (0.85, 0.66, 0.25), 'gold', 8, 5)
-    # Çit ile çevrili avlu (ön sağ)
+        mb.box(px - 0.045, py - 0.045, 0.10, px + 0.045, py + 0.045, 0.74, (0.30, 0.19, 0.10), 'wood')
+    # Üçgen alın duvarları (kiremitli çatıya tam oturur) + gerçek 3B kiremitli çatı!
+    gable_ends(mb, x1, y0, y1, 0.72, 1.14, (0.45, 0.29, 0.15), dir_x=1)
+    gable_ends(mb, x0, y0, y1, 0.72, 1.14, (0.45, 0.29, 0.15), dir_x=-1)
+    gable(mb, x0, y0, x1, y1, 0.72, 1.14, tc['roof'], rng)
+
+    # Açık üst kanatlı ahır kapısı (içeride sıcak saman & fener parıltısı)
+    mb.box(-0.56, y1 - 0.01, 0.13, -0.14, y1 + 0.014, 0.62, (0.06, 0.04, 0.025), 'plain')
+    mb.sphere((-0.35, y1 - 0.03, 0.48), 0.10, (1.4, 0.6, 0.8), (1.0, 0.62, 0.22), 'lamp', 8, 5)
+    # Alt kapalı yarım kapı + çapraz kuşaklar
+    for sx in (-0.56, -0.35):
+        mb.box(sx, y1 + 0.014, 0.13, sx + 0.195, y1 + 0.036, 0.42, (0.54, 0.35, 0.17), 'woodh')
+        mb.beam((sx + 0.01, y1 + 0.038, 0.15), (sx + 0.18, y1 + 0.038, 0.40), 0.038, 0.010, (0, 1, 0), (0.35, 0.21, 0.10), 'wood')
+    # Samanlık penceresi + sarkan altın nal tabelası
+    mb.box(x1 + 0.002, -0.64, 0.80, x1 + 0.016, -0.40, 0.98, (0.05, 0.035, 0.025), 'plain')
+    mb.sphere((x1 + 0.03, -0.52, 0.84), 0.055, (0.5, 1.4, 0.85), (0.90, 0.72, 0.34), 'cloth', 8, 5)
+    mb.cyl((x1 + 0.02, -0.25, 0.66), (x1 + 0.22, -0.25, 0.66), 0.014, None, 6, (0.28, 0.18, 0.09), 'wood')
+    mb.box(x1 + 0.12, -0.34, 0.42, x1 + 0.145, -0.16, 0.62, tc['paint'], 'woodh')
+    mb.sphere((x1 + 0.150, -0.25, 0.52), 0.042, (0.4, 1, 1), (0.88, 0.68, 0.24), 'gold', 8, 5)
+
+    # Çit ile çevrili avlu
     posts = [(0.45, -0.85), (0.9, -0.85), (0.9, -0.3), (0.9, 0.25), (0.9, 0.85), (0.35, 0.85), (-0.2, 0.85), (-0.75, 0.85)]
     for (px, py) in posts:
-        mb.cyl((px, py, 0.0), (px, py, 0.42), 0.03, 0.026, 7, jit((0.4, 0.26, 0.13), rng, 0.1), 'wood')
+        mb.cyl((px, py, 0.0), (px, py, 0.43), 0.032, 0.028, 8, jit((0.40, 0.26, 0.13), rng, 0.1), 'wood')
     for a, b in zip(posts, posts[1:]):
-        for z in (0.2, 0.36):
-            mb.cyl((a[0], a[1], z), (b[0], b[1], z), 0.018, None, 6, (0.45, 0.3, 0.15), 'woodh')
-    # Saman balyaları, su yalağı, mızrak askısı
+        for z in (0.20, 0.36):
+            mb.cyl((a[0], a[1], z), (b[0], b[1], z), 0.019, None, 6, (0.45, 0.30, 0.15), 'woodh')
+
     hay_bale(mb, 0.55, -0.55, rng, 0, 0.2)
-    hay_bale(mb, 0.6, -0.55, rng, 0.22, -0.1)
-    hay_bale(mb, -0.75, 0.2, rng, 0, 1.4)
-    mb.box(0.25, 0.45, 0.0, 0.7, 0.62, 0.16, (0.4, 0.26, 0.13), 'woodh')
-    mb.box(0.28, 0.48, 0.12, 0.67, 0.59, 0.145, (0.05, 0.12, 0.16), 'water')
+    hay_bale(mb, 0.60, -0.55, rng, 0.22, -0.1)
+    hay_bale(mb, -0.74, 0.20, rng, 0, 1.4)
+    # Taş kenarlı su yalağı
+    mb.box(0.24, 0.44, 0.0, 0.72, 0.64, 0.17, (0.42, 0.27, 0.13), 'woodh')
+    mb.box(0.28, 0.48, 0.13, 0.68, 0.60, 0.155, (0.06, 0.16, 0.22), 'water')
+    # Mızrak askısı (dalgalı flama uçlarıyla)
     for i in range(4):
         x = -0.55 + i * 0.13
-        mb.cyl((x, 0.55, 0.0), (x + 0.03, 0.62, 1.15), 0.012, None, 6, (0.5, 0.36, 0.2), 'wood')
-        mb.cyl((x + 0.03, 0.62, 1.15), (x + 0.032, 0.622, 1.27), 0.02, 0.0, 6, (0.75, 0.76, 0.8), 'metal')
-        mb.add([(x + 0.03, 0.62, 1.12), (x + 0.03, 0.62, 0.98), (x + 0.03, 0.75, 1.03)], [(0, 1, 2), (2, 1, 0)], tc['cloth'], 'cloth')
-    mb.box(-0.62, 0.52, 0.32, -0.1, 0.56, 0.36, (0.36, 0.22, 0.1), 'woodh')
+        mb.cyl((x, 0.55, 0.0), (x + 0.03, 0.62, 1.15), 0.013, None, 6, (0.48, 0.34, 0.18), 'wood')
+        mb.cyl((x + 0.03, 0.62, 1.15), (x + 0.032, 0.622, 1.28), 0.022, 0.0, 6, (0.78, 0.80, 0.85), 'metal')
+        mb.add([(x + 0.03, 0.62, 1.12), (x + 0.03, 0.62, 0.96), (x + 0.03, 0.78, 1.03)], [(0, 1, 2)], tc['cloth'], 'cloth')
+    mb.box(-0.62, 0.52, 0.32, -0.10, 0.56, 0.36, (0.36, 0.22, 0.10), 'woodh')
     lantern(mb, (x1 + 0.02, y1 + 0.02, 0.62))
-    flag(mb, (x0 + 0.05, y0 + 0.05, 1.05), 0.6, tc)
-    return {'door': (-0.35, 0.1, 0.0), 'top': (0, 0, 1.6)}
+    # DÜZELTME: Bayrak direği havada değil, doğrudan mahya tepesine (ym=-0.52, z=1.14) saplanır!
+    flag(mb, (x0 + 0.12, (y0 + y1) / 2.0, 1.14), 0.64, tc)
+    return {'door': (-0.35, 0.1, 0.0), 'top': (0, 0, 1.7)}
 
 # ---------------------------------------------------------------- okçu kampı
 def target(mb, c, rng):
+    """Z-fighting'siz gerçek kademeli hasır hedef tahtası + tüylü oklar."""
     c = Vector(c)
     n = Vector((1, 1, 0.15)).normalized()
+    s = Vector((1, -1, 0)).normalized()
+    # Üçayaklı ahşap sehpa
     for sx in (-1, 1):
-        s = Vector((1, -1, 0)).normalized() * sx * 0.15
-        mb.cyl(c + s - n * 0.12 - Vector((0, 0, 0.42)), c + s, 0.018, None, 6, (0.38, 0.24, 0.12), 'wood')
-    mb.cyl(c - n * 0.15 - Vector((0, 0, 0.42)), c - n * 0.03, 0.018, None, 6, (0.38, 0.24, 0.12), 'wood')
-    mb.cyl(c - n * 0.04, c, 0.2, None, 20, (0.86, 0.7, 0.36), 'cloth')
-    for r, col in ((0.17, (0.92, 0.9, 0.84)), (0.12, (0.75, 0.12, 0.08)), (0.07, (0.92, 0.9, 0.84)), (0.035, (0.95, 0.75, 0.15))):
-        mb.cyl(c + n * 0.002, c + n * 0.006, r, None, 20, col, 'cloth')
-    for i in range(3):
-        o = Vector((rng.uniform(-0.08, 0.08), rng.uniform(-0.08, 0.08), rng.uniform(-0.08, 0.08)))
-        mb.cyl(c + o, c + o + n * 0.2, 0.005, None, 4, (0.55, 0.42, 0.25), 'wood')
+        mb.cyl(c + s * sx * 0.16 - n * 0.10 - Vector((0, 0, 0.44)), c + s * sx * 0.14 - n * 0.04, 0.019, None, 7, (0.36, 0.22, 0.11), 'wood')
+    mb.cyl(c - n * 0.24 - Vector((0, 0, 0.44)), c - n * 0.05, 0.020, None, 7, (0.34, 0.20, 0.10), 'wood')
+    # Kalın hasır hedef gövdesi (arkada deri şerit)
+    mb.cyl(c - n * 0.075, c, 0.215, 0.215, 24, (0.84, 0.68, 0.34), 'cloth')
+    # DÜZELTME: Her halka öne doğru 4 mm kademeli basamaklanır → SIFIR Z-fighting!
+    rings = [
+        (0.185, 0.004, (0.94, 0.92, 0.86)),   # dış beyaz
+        (0.138, 0.008, (0.16, 0.18, 0.22)),   # siyah halka
+        (0.098, 0.012, (0.76, 0.11, 0.08)),   # kırmızı halka
+        (0.050, 0.016, (0.96, 0.76, 0.16)),   # altın hedef gözü (bullseye)
+    ]
+    for r, off, col in rings:
+        mb.cyl(c + n * (off - 0.002), c + n * (off + 0.002), r, r, 24, col, 'cloth')
+    # Hedefe saplanmış 3 tüylü ok
+    for dx, dz in ((-0.03, 0.02), (0.04, -0.02), (0.01, 0.04)):
+        base = c + s * dx + Vector((0, 0, dz)) + n * 0.016
+        mb.cyl(base, base + n * 0.24, 0.0055, None, 5, (0.60, 0.44, 0.24), 'wood')
+        mb.cyl(base + n * 0.18, base + n * 0.25, 0.015, 0.003, 5, (0.95, 0.94, 0.90), 'cloth')
 
 def camp_archer(mb, team, rng):
     tc = TEAM[team]
-    ground_pad(mb, 0.95, (0.5, 0.42, 0.28))
-    # Çadır: arka sol, çizgili kanvas
-    c = Vector((-0.42, -0.42, 0))
-    n = 8
-    r = 0.55
-    top = c + Vector((0, 0, 1.15))
+    ground_pad(mb, 0.96, (0.50, 0.42, 0.29), rng)
+    # 16 yüzlü pürüzsüz orta çağ pavyon çadırı (çatlak yok, kıvrımlı saçak fırfırı + germe halatları)
+    c = Vector((-0.40, -0.40, 0.0))
+    n = 16
+    r = 0.56
+    z_wall = 0.44
+    top = c + Vector((0, 0, 1.18))
     for i in range(n):
-        a0 = (i + 0.5) / n * 6.28
-        a1 = (i + 1.5) / n * 6.28
+        a0 = (i / n) * 6.283185
+        a1 = ((i + 1) / n) * 6.283185
+        am = (a0 + a1) * 0.5
+        col = tc['cloth'] if i % 2 else (0.90, 0.86, 0.76)
         p0 = c + Vector((math.cos(a0) * r, math.sin(a0) * r, 0.0))
         p1 = c + Vector((math.cos(a1) * r, math.sin(a1) * r, 0.0))
-        q0 = c + Vector((math.cos(a0) * r * 0.95, math.sin(a0) * r * 0.95, 0.42))
-        q1 = c + Vector((math.cos(a1) * r * 0.95, math.sin(a1) * r * 0.95, 0.42))
-        col = tc['cloth'] if i % 2 else (0.88, 0.84, 0.74)
-        mb.add([p0, p1, q1, q0], [(0, 1, 2, 3), (3, 2, 1, 0)], col, 'cloth')
-        mb.add([q0, q1, top], [(0, 1, 2), (2, 1, 0)], col, 'cloth')
-    # çadır kapısı (öne bakan açık kanat)
+        q0 = c + Vector((math.cos(a0) * r * 0.98, math.sin(a0) * r * 0.98, z_wall))
+        q1 = c + Vector((math.cos(a1) * r * 0.98, math.sin(a1) * r * 0.98, z_wall))
+        # Hafif içbükey çadır çatısı (2 kademeli)
+        m0 = q0.lerp(top, 0.48) - Vector((0, 0, 0.035))
+        m1 = q1.lerp(top, 0.48) - Vector((0, 0, 0.035))
+        mb.add([p0, p1, q1, q0], [(0, 1, 2, 3)], col, 'cloth', smooth=True)
+        mb.add([q0, q1, m1, m0], [(0, 1, 2, 3)], col, 'cloth', smooth=True)
+        mb.add([m0, m1, top], [(0, 1, 2)], col, 'cloth', smooth=True)
+        # Saçak fırfırı (scalloped valance)
+        v0 = c + Vector((math.cos(a0) * (r + 0.025), math.sin(a0) * (r + 0.025), z_wall + 0.01))
+        v1 = c + Vector((math.cos(a1) * (r + 0.025), math.sin(a1) * (r + 0.025), z_wall + 0.01))
+        vm = c + Vector((math.cos(am) * (r + 0.032), math.sin(am) * (r + 0.032), z_wall - 0.085))
+        mb.add([v0, v1, vm], [(0, 1, 2)], tc['cloth'] if (i + 1) % 2 else (0.86, 0.66, 0.22), 'cloth')
+        # Her 4 panelde bir germe halatı ve kazık
+        if i % 4 == 0:
+            peg = c + Vector((math.cos(a0) * (r + 0.22), math.sin(a0) * (r + 0.22), 0.0))
+            mb.cyl(q0, peg, 0.005, None, 4, (0.62, 0.54, 0.36), 'cloth')
+            mb.cyl(peg - Vector((0, 0, 0.02)), peg + Vector((0, 0, 0.08)), 0.012, 0.005, 5, (0.35, 0.22, 0.11), 'wood')
+
+    # Çadır giriş kemeri (öne bakan açık kanat)
     d = Vector((1, 1, 0)).normalized()
     s = Vector((1, -1, 0)).normalized()
-    e = c + d * r * 0.97
-    mb.add([e - s * 0.14, e + s * 0.14, e + s * 0.02 + Vector((0, 0, 0.5)), e - s * 0.02 + Vector((0, 0, 0.5))], [(0, 1, 2, 3)], (0.05, 0.04, 0.03), 'plain')
-    mb.add([e + s * 0.14, e + s * 0.02 + Vector((0, 0, 0.5)), e + s * 0.3 + d * 0.12 + Vector((0, 0, 0.05))], [(0, 1, 2), (2, 1, 0)], (0.88, 0.84, 0.74), 'cloth')
-    mb.cyl(top, top + Vector((0, 0, 0.25)), 0.015, None, 6, (0.35, 0.24, 0.12), 'wood')
-    mb.add([top + Vector((0, 0, 0.25)), top + Vector((-0.12, 0.12, 0.2)), top + Vector((0, 0, 0.14))], [(0, 1, 2), (2, 1, 0)], tc['cloth'], 'cloth')
-    # Hedefler
-    target(mb, (0.62, -0.55, 0.45), rng)
-    target(mb, (-0.55, 0.62, 0.45), rng)
-    # Yay askısı ve ok fıçısı
-    for sx in (0.0, 0.5):
-        mb.cyl((0.05 + sx, 0.05 - sx * 0.2, 0), (0.05 + sx, 0.05 - sx * 0.2, 0.62), 0.022, None, 7, (0.38, 0.24, 0.12), 'wood')
-    mb.cyl((0.05, 0.05, 0.58), (0.55, -0.05, 0.58), 0.018, None, 6, (0.42, 0.27, 0.13), 'woodh')
+    e = c + d * (r + 0.006)
+    mb.prism([(-0.15, 0.0), (0.15, 0.0), (0.11, 0.36), (0.0, 0.44), (-0.11, 0.36)],
+             e, s, Vector((0, 0, 1)), d, -0.02, 0.008, (0.05, 0.04, 0.03), 'plain')
+    for sx in (-1, 1):
+        mb.add([e + s * (sx * 0.14), e + s * (sx * 0.06) + Vector((0, 0, 0.41)),
+                e + s * (sx * 0.24) + d * 0.08 + Vector((0, 0, 0.06))], [(0, 1, 2)], (0.90, 0.86, 0.76), 'cloth')
+    # Çadır tepe alemi + flama
+    mb.cyl(top, top + Vector((0, 0, 0.28)), 0.016, 0.012, 8, (0.35, 0.24, 0.12), 'wood')
+    mb.sphere(top + Vector((0, 0, 0.29)), 0.026, (1, 1, 1), (0.86, 0.66, 0.22), 'gold', 8, 5)
+    mb.add([top + Vector((0, 0, 0.27)), top + Vector((-0.16, 0.16, 0.22)), top + Vector((0, 0, 0.14))], [(0, 1, 2)], tc['cloth'], 'cloth')
+
+    # İki Z-fighting'siz okçuluk hedefi
+    target(mb, (0.62, -0.52, 0.46), rng)
+    target(mb, (-0.52, 0.62, 0.46), rng)
+
+    # Ahşap yay askısı + GERÇEK KAVİSLİ 3 UZUN YAY!
+    pL, pR = Vector((0.06, 0.08, 0.0)), Vector((0.54, -0.06, 0.0))
+    for pp in (pL, pR):
+        mb.cyl(pp, pp + Vector((0, 0, 0.66)), 0.024, 0.020, 8, (0.38, 0.24, 0.12), 'wood')
+    mb.cyl(pL + Vector((0, 0, 0.62)), pR + Vector((0, 0, 0.62)), 0.019, None, 8, (0.42, 0.27, 0.13), 'woodh')
+    rack_n = Vector((0.28, 0.96, 0.0)).normalized()
     for i in range(3):
-        bx = 0.15 + i * 0.13
-        by = 0.05 - (bx - 0.05) * 0.2
-        pts = [Vector((bx + math.sin(math.radians(a)) * 0.03, by + 0.03, 0.58 - 0.03 - (1 - math.cos(math.radians(a))) * 0.0 - (a + 60) / 120 * 0.4)) for a in range(-60, 61, 20)]
-        for a, b in zip(pts, pts[1:]):
-            mb.cyl(a, b, 0.009, None, 5, (0.4, 0.22, 0.09), 'wood')
-        mb.cyl(pts[0], pts[-1], 0.0025, None, 3, (0.85, 0.82, 0.7), 'cloth')
-    barrel(mb, 0.45, 0.42, rng)
-    for i in range(9):
-        o = Vector((0.45 + rng.uniform(-0.09, 0.09), 0.42 + rng.uniform(-0.09, 0.09), 0.4))
-        mb.cyl(o, o + Vector((rng.uniform(-0.04, 0.04), rng.uniform(-0.04, 0.04), 0.3)), 0.006, None, 4, (0.55, 0.42, 0.25), 'wood')
-        mb.cyl(o + Vector((0, 0, 0.24)), o + Vector((0, 0, 0.31)), 0.018, 0.004, 4, (0.95, 0.95, 0.92), 'cloth')
-    crate(mb, 0.72, 0.2, 0.1, 0, rng)
-    flag(mb, (0.25, -0.8, 0.0), 1.1, tc)
+        base_b = pL.lerp(pR, 0.22 + i * 0.28) + Vector((0, 0, 0.36)) + rack_n * 0.03
+        bpts = []
+        for k in range(9):
+            u = (k / 8.0) * 2.0 - 1.0
+            bpts.append(base_b + Vector((0, 0, u * 0.24)) + rack_n * (0.085 * (1.0 - u * u)))
+        for a, b in zip(bpts, bpts[1:]):
+            mb.cyl(a, b, 0.010, None, 6, (0.44, 0.25, 0.10), 'wood')
+        mb.cyl(bpts[0], bpts[-1], 0.0028, None, 4, (0.88, 0.84, 0.72), 'cloth')
+
+    # Ok fıçısı + sandık + dalgalı takım bayrağı
+    barrel(mb, 0.46, 0.42, rng)
+    for i in range(11):
+        o = Vector((0.46 + rng.uniform(-0.09, 0.09), 0.42 + rng.uniform(-0.09, 0.09), 0.40))
+        mb.cyl(o, o + Vector((rng.uniform(-0.04, 0.04), rng.uniform(-0.04, 0.04), 0.32)), 0.006, None, 5, (0.58, 0.43, 0.24), 'wood')
+        mb.cyl(o + Vector((0, 0, 0.25)), o + Vector((0, 0, 0.33)), 0.017, 0.004, 5, (0.95, 0.94, 0.90) if i % 2 else tc['cloth'], 'cloth')
+    crate(mb, 0.72, 0.18, 0.10, 0, rng)
+    flag(mb, (0.28, -0.78, 0.0), 1.15, tc)
     return {'door': (0.0, 0.0, 0.0), 'top': (0, 0, 1.5)}
 
 # ---------------------------------------------------------------- maden ocağı (kazıcı kampı)
 def camp_mine(mb, team, rng):
     tc = TEAM[team]
-    ground_pad(mb, 0.95, (0.42, 0.38, 0.33))
-    # Kayalık tepe (arka)
-    for i in range(16):
-        a = rng.uniform(math.pi * 0.95, math.pi * 1.75)
-        d = rng.uniform(0.25, 0.8)
-        p = Vector((math.cos(a) * d - 0.15, math.sin(a) * d - 0.15, 0.0))
-        s = rng.uniform(0.2, 0.36)
-        mb.rock(p + Vector((0, 0, s * 0.5)), (s, s * rng.uniform(0.8, 1.1), s * rng.uniform(0.8, 1.2)), jit((0.5, 0.47, 0.43), rng, 0.1), 'rock', 2, rng)
-    mb.rock((-0.5, -0.5, 0.35), (0.55, 0.5, 0.6), (0.46, 0.43, 0.4), 'rock', 2, rng)
-    # Altın damarları
-    for i in range(10):
-        p = Vector((-0.5 + rng.uniform(-0.3, 0.3), -0.5 + rng.uniform(-0.3, 0.3), 0.0))
-        dv = Vector((1, 1, 0)).normalized()
-        q = p + dv * 0.5
-        mb.sphere((q.x, q.y, rng.uniform(0.25, 0.8)), 0.035, (1, 1, 0.7), (1.0, 0.78, 0.25), 'gold', 6, 4)
-    # Ahşap tünel girişi (öne bakan)
+    ground_pad(mb, 0.96, (0.43, 0.39, 0.34), rng)
+    # Çok katmanlı sarp kayalık yamaç (düz 3 top yerine doğal basamaklı kaya oluşumu)
+    cliff_specs = [
+        ((-0.52, -0.52, 0.42), (0.56, 0.52, 0.62), (0.46, 0.44, 0.41)),
+        ((-0.24, -0.68, 0.28), (0.42, 0.36, 0.42), (0.50, 0.47, 0.43)),
+        ((-0.72, -0.22, 0.28), (0.38, 0.42, 0.44), (0.48, 0.45, 0.42)),
+        ((-0.68, -0.68, 0.56), (0.40, 0.38, 0.48), (0.43, 0.41, 0.39)),
+        ((-0.05, -0.76, 0.18), (0.30, 0.28, 0.28), (0.52, 0.49, 0.45)),
+        ((-0.78,  0.04, 0.16), (0.28, 0.30, 0.26), (0.50, 0.48, 0.44)),
+        ((-0.42, -0.42, 0.74), (0.34, 0.32, 0.30), (0.49, 0.47, 0.44)),
+    ]
+    for pos, sz, col in cliff_specs:
+        mb.rock(pos, sz, jit(col, rng, 0.08), 'rock', 2, rng, rough=0.30)
+    # Küçük kaya çatlakları ve çıkıntıları + doğrudan KAYA YÜZEYİNE GÖMÜLÜ altın damarları (havada uçan top yok!)
     d = Vector((1, 1, 0)).normalized()
     s = Vector((1, -1, 0)).normalized()
-    o = Vector((-0.22, -0.22, 0.0))
-    mb.prism([(-0.2, 0.0), (0.2, 0.0), (0.2, 0.42), (0.0, 0.52), (-0.2, 0.42)], o + d * 0.02, s, Vector((0, 0, 1)), d, 0.0, 0.01, (0.02, 0.02, 0.02), 'plain')
+    vein_anchors = [
+        (-0.56, -0.10, 0.48), (-0.42, -0.06, 0.38), (-0.10, -0.56, 0.50),
+        (-0.08, -0.42, 0.36), (-0.34, -0.34, 0.82), (-0.64, -0.24, 0.58),
+    ]
+    for vx, vy, vz in vein_anchors:
+        mb.rock((vx, vy, vz), (0.14, 0.13, 0.11), (0.45, 0.43, 0.40), 'rock', 1, rng)
+        for k in range(2):
+            off = d * 0.095 + s * ((k - 0.5) * 0.055) + Vector((0, 0, (k - 0.5) * 0.03))
+            mb.rock(Vector((vx, vy, vz)) + off, (0.048, 0.042, 0.036), (1.0, 0.78, 0.20), 'gold', 1, rng)
+
+    # Derin ahşap destekli maden tüneli girişi
+    o = Vector((-0.18, -0.18, 0.0))
+    # Karanlık derin tünel boşluğu (içeri gömülü kutu)
+    mb.obox(o - d * 0.08 + Vector((0, 0, 0.24)), d * 0.14, s * 0.21, Vector((0, 0, 0.24)), (0.025, 0.02, 0.02), 'plain')
+    # Çift ahşap destek kemeri (ön + iç çerçeve)
+    for depth_off in (-0.08, 0.08):
+        bo = o + d * depth_off
+        for sx in (-1, 1):
+            b = bo + s * sx * 0.24
+            mb.cyl(b, b + Vector((0, 0, 0.52)), 0.046, 0.042, 8, (0.35, 0.21, 0.10), 'wood')
+            # Köşe payandası
+            mb.cyl(b + Vector((0, 0, 0.34)), bo + s * sx * 0.10 + Vector((0, 0, 0.50)), 0.024, None, 6, (0.32, 0.19, 0.09), 'wood')
+        mb.cyl(bo - s * 0.31 + Vector((0, 0, 0.53)), bo + s * 0.31 + Vector((0, 0, 0.53)), 0.052, None, 8, (0.40, 0.25, 0.12), 'woodh')
+    # Üst ahşap tavan kalasları
+    for i in range(4):
+        p_pl = o + s * ((i - 1.5) * 0.14) + Vector((0, 0, 0.57))
+        mb.obox(p_pl, d * 0.14, s * 0.06, Vector((0, 0, 0.018)), (0.36, 0.23, 0.11), 'woodh')
+    lantern(mb, o + d * 0.14 + s * 0.25 + Vector((0, 0, 0.38)))
+
+    # Raylar, traversler ve demir kuşaklı maden vagonu
     for sx in (-1, 1):
-        b = o + d * 0.05 + s * sx * 0.23
-        mb.box(b.x - 0.04, b.y - 0.04, 0.0, b.x + 0.04, b.y + 0.04, 0.5, (0.36, 0.22, 0.11), 'wood')
-    l, r_ = o + d * 0.05 - s * 0.3 + Vector((0, 0, 0.52)), o + d * 0.05 + s * 0.3 + Vector((0, 0, 0.52))
-    mb.cyl(l, r_, 0.045, None, 8, (0.4, 0.25, 0.12), 'woodh')
-    lantern(mb, o + d * 0.1 + s * 0.23 + Vector((0, 0, 0.38)))
-    # Raylar ve vagon
-    for sx in (-1, 1):
-        a = o + d * 0.05 + s * sx * 0.08
-        mb.cyl(a + Vector((0, 0, 0.02)), a + d * 0.9 + Vector((0, 0, 0.02)), 0.012, None, 6, (0.35, 0.35, 0.37), 'metal')
+        a = o + d * 0.04 + s * sx * 0.09
+        mb.cyl(a + Vector((0, 0, 0.022)), a + d * 0.92 + Vector((0, 0, 0.022)), 0.013, None, 6, (0.36, 0.37, 0.40), 'metal')
     for i in range(7):
         a = o + d * (0.08 + i * 0.13)
-        mb.obox(a + Vector((0, 0, 0.008)), s * 0.14, d * 0.03, Vector((0, 0, 0.012)), (0.36, 0.24, 0.13), 'woodh')
+        mb.obox(a + Vector((0, 0, 0.008)), s * 0.15, d * 0.032, Vector((0, 0, 0.012)), (0.36, 0.24, 0.13), 'woodh')
     cart = o + d * 0.62
-    mb.obox(cart + Vector((0, 0, 0.17)), d * 0.17, s * 0.13, Vector((0, 0, 0.09)), (0.4, 0.27, 0.14), 'woodh')
+    mb.obox(cart + Vector((0, 0, 0.18)), d * 0.18, s * 0.14, Vector((0, 0, 0.095)), (0.42, 0.28, 0.14), 'woodh')
+    # Vagon demir bantları
+    for dz in (0.11, 0.24):
+        mb.obox(cart + Vector((0, 0, dz)), d * 0.185, s * 0.145, Vector((0, 0, 0.012)), (0.24, 0.25, 0.27), 'metal')
     for sd in (-1, 1):
         for sx in (-1, 1):
-            w = cart + d * sd * 0.11 + s * sx * 0.14 + Vector((0, 0, 0.06))
-            mb.cyl(w - s * sx * 0.015, w + s * sx * 0.015, 0.055, None, 12, (0.2, 0.2, 0.22), 'metal')
-    for i in range(14):
-        g = cart + d * rng.uniform(-0.13, 0.13) + s * rng.uniform(-0.1, 0.1) + Vector((0, 0, 0.27 + rng.uniform(0, 0.05)))
-        if i % 3 == 0:
-            mb.rock(g, (0.045, 0.045, 0.04), (0.45, 0.42, 0.4), 'rock', 1, rng)
-        else:
-            mb.rock(g, (0.04, 0.04, 0.035), (1.0, 0.76, 0.22), 'gold', 1, rng)
-    # Cevher yığını ve kazma
-    for i in range(12):
-        p = Vector((0.55 + rng.uniform(-0.15, 0.15), -0.2 + rng.uniform(-0.15, 0.15), 0.03))
-        gold = rng.random() < 0.45
-        mb.rock(p, (0.06, 0.06, 0.05), (1.0, 0.76, 0.22) if gold else (0.5, 0.47, 0.43), 'gold' if gold else 'rock', 1, rng)
-    hp = Vector((0.4, 0.45, 0.0))
-    mb.cyl(hp, hp + Vector((0.05, -0.1, 0.5)), 0.015, None, 6, (0.45, 0.3, 0.15), 'wood')
-    hd = hp + Vector((0.05, -0.1, 0.5))
-    mb.cyl(hd - Vector((0.16, 0.0, 0.03)), hd + Vector((0.16, 0.0, -0.03)), 0.018, 0.004, 6, (0.4, 0.4, 0.42), 'metal')
-    crate(mb, 0.7, 0.4, 0.09, 0, rng)
-    for i in range(5):
-        mb.sphere((0.7 + rng.uniform(-0.05, 0.05), 0.4 + rng.uniform(-0.05, 0.05), 0.2), 0.03, (1, 1, 0.6), (1.0, 0.8, 0.25), 'gold', 6, 4)
-    flag(mb, (-0.55, -0.55, 0.85), 0.55, tc)
+            w = cart + d * sd * 0.11 + s * sx * 0.145 + Vector((0, 0, 0.06))
+            mb.cyl(w - s * sx * 0.018, w + s * sx * 0.018, 0.058, None, 12, (0.20, 0.20, 0.23), 'metal')
+    for i in range(16):
+        g = cart + d * rng.uniform(-0.13, 0.13) + s * rng.uniform(-0.10, 0.10) + Vector((0, 0, 0.28 + rng.uniform(0, 0.055)))
+        is_g = i % 3 != 0
+        mb.rock(g, (0.044, 0.042, 0.038), (1.0, 0.78, 0.20) if is_g else (0.44, 0.42, 0.40), 'gold' if is_g else 'rock', 1, rng)
+
+    # Cevher yığını, yaslı kazma, sandık ve tepe bayrağı
+    for i in range(13):
+        p = Vector((0.55 + rng.uniform(-0.15, 0.15), -0.20 + rng.uniform(-0.15, 0.15), 0.03))
+        gold = rng.random() < 0.48
+        mb.rock(p, (0.062, 0.058, 0.048), (1.0, 0.78, 0.20) if gold else (0.48, 0.46, 0.43), 'gold' if gold else 'rock', 1, rng)
+    hp = Vector((0.40, 0.45, 0.0))
+    hd = hp + Vector((0.05, -0.10, 0.50))
+    mb.cyl(hp, hd, 0.016, None, 7, (0.44, 0.29, 0.14), 'wood')
+    mb.cyl(hd - Vector((0.16, 0.0, 0.03)), hd + Vector((0.16, 0.0, -0.03)), 0.020, 0.004, 7, (0.52, 0.53, 0.56), 'metal')
+    crate(mb, 0.70, 0.40, 0.095, 0, rng)
+    for i in range(6):
+        mb.rock((0.70 + rng.uniform(-0.05, 0.05), 0.40 + rng.uniform(-0.05, 0.05), 0.21),
+                (0.034, 0.030, 0.026), (1.0, 0.80, 0.22), 'gold', 1, rng)
+    flag(mb, (-0.52, -0.52, 0.92), 0.58, tc)
     w = o + d * 0.18
-    return {'door': (w.x, w.y, 0.0), 'work': (0.55, -0.2, 0.0), 'top': (0, 0, 1.4)}
+    return {'door': (w.x, w.y, 0.0), 'work': (0.55, -0.2, 0.0), 'top': (0, 0, 1.5)}
 
 # ---------------------------------------------------------------- aşçı kampı
 def camp_cook(mb, team, rng):
     tc = TEAM[team]
-    ground_pad(mb, 0.95, (0.46, 0.38, 0.27))
-    # Açık sundurma: 4 direk + çatı (arka)
-    x0, x1, y0, y1 = -0.85, 0.15, -0.85, 0.05
+    ground_pad(mb, 0.96, (0.47, 0.39, 0.28), rng)
+    # Açık mutfak sundurması: 4 direk + kiremitli gerçek 3B beşik çatı (Z-fighting ve taşan kiriş yok!)
+    x0, x1, y0, y1 = -0.86, 0.16, -0.86, 0.06
     for (px, py) in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
-        mb.cyl((px, py, 0.0), (px, py, 0.82), 0.04, 0.035, 8, jit((0.38, 0.24, 0.12), rng, 0.1), 'wood')
-    mb.box(x0, y0 - 0.02, 0.78, x1, y0 + 0.02, 0.84, (0.36, 0.22, 0.1), 'woodh')
-    mb.box(x0, y1 - 0.02, 0.78, x1, y1 + 0.02, 0.84, (0.36, 0.22, 0.1), 'woodh')
-    gable(mb, x0, y0, x1, y1, 0.84, 1.18, tc['roof'], over=0.12)
-    gable_ends(mb, x0, y0, y1, 0.84, 1.18, (0.45, 0.29, 0.15))
-    # Arka duvar: taş ocak
-    mb.box(x0 + 0.05, y0 + 0.05, 0.0, x0 + 0.35, y1 - 0.05, 0.55, (0.55, 0.52, 0.48), 'stone')
-    mb.box(x0 + 0.1, -0.6, 0.55, x0 + 0.28, -0.42, 1.35, (0.55, 0.52, 0.48), 'stone')
-    mb.box(x0 + 0.34, -0.55, 0.12, x0 + 0.352, -0.25, 0.35, (0.08, 0.05, 0.03), 'plain')
-    mb.sphere((x0 + 0.34, -0.4, 0.2), 0.06, (0.3, 1.6, 0.9), (1.0, 0.5, 0.1), 'lamp', 8, 5)
-    # Masa: ekmek, et, sebze
-    mb.box(-0.45, -0.75, 0.38, 0.05, -0.45, 0.43, (0.5, 0.33, 0.17), 'woodh')
+        mb.cyl((px, py, 0.0), (px, py, 0.84), 0.042, 0.036, 8, jit((0.36, 0.22, 0.11), rng, 0.1), 'wood')
+    mb.box(x0, y0 - 0.025, 0.78, x1, y0 + 0.025, 0.84, (0.34, 0.21, 0.10), 'woodh')
+    mb.box(x0, y1 - 0.025, 0.78, x1, y1 + 0.025, 0.84, (0.34, 0.21, 0.10), 'woodh')
+    gable_ends(mb, x0, y0, y1, 0.84, 1.22, (0.44, 0.28, 0.14), dir_x=-1)
+    gable(mb, x0, y0, x1, y1, 0.84, 1.22, tc['roof'], rng, over=0.12)
+
+    # Taş fırın + parlayan sıcak ateş ağzı + taş baca
+    mb.box(x0 + 0.05, y0 + 0.06, 0.0, x0 + 0.36, y1 - 0.06, 0.58, (0.56, 0.53, 0.48), 'stone')
+    mb.box(x0 + 0.09, -0.60, 0.58, x0 + 0.29, -0.40, 1.42, (0.56, 0.53, 0.48), 'stone')
+    mb.box(x0 + 0.06, -0.63, 1.42, x0 + 0.32, -0.37, 1.48, (0.48, 0.46, 0.43), 'rock')
+    mb.box(x0 + 0.35, -0.55, 0.14, x0 + 0.365, -0.25, 0.36, (0.06, 0.04, 0.02), 'plain')
+    mb.sphere((x0 + 0.35, -0.40, 0.22), 0.065, (0.35, 1.5, 0.9), (1.0, 0.55, 0.12), 'lamp', 8, 5)
+
+    # Hazırlık masası: çizik ekmek somunları, kızarmış but, taze sebzeler
+    mb.box(-0.46, -0.76, 0.38, 0.06, -0.44, 0.43, (0.50, 0.33, 0.17), 'woodh')
     for (px, py) in ((-0.42, -0.72), (0.02, -0.72), (0.02, -0.48), (-0.42, -0.48)):
-        mb.box(px - 0.02, py - 0.02, 0.0, px + 0.02, py + 0.02, 0.38, (0.36, 0.22, 0.1), 'wood')
+        mb.box(px - 0.022, py - 0.022, 0.0, px + 0.022, py + 0.022, 0.38, (0.36, 0.22, 0.10), 'wood')
     for i in range(3):
-        mb.sphere((-0.35 + i * 0.1, -0.62, 0.47), 0.05, (1.4, 0.8, 0.6), (0.78, 0.5, 0.22), 'cloth', 10, 6)
-    mb.sphere((-0.05, -0.55, 0.48), 0.06, (1.2, 0.9, 0.8), (0.65, 0.25, 0.18), 'skin', 10, 6)
-    mb.cyl((-0.05, -0.47, 0.48), (-0.05, -0.4, 0.5), 0.012, None, 6, (0.95, 0.92, 0.85), 'plain')
+        mb.sphere((-0.36 + i * 0.10, -0.62, 0.465), 0.052, (1.35, 0.82, 0.58), (0.78, 0.48, 0.20), 'cloth', 10, 6)
+    mb.sphere((-0.05, -0.56, 0.48), 0.062, (1.2, 0.9, 0.8), (0.64, 0.24, 0.16), 'skin', 10, 6)
+    mb.cyl((-0.05, -0.48, 0.48), (-0.05, -0.40, 0.50), 0.013, None, 6, (0.95, 0.92, 0.84), 'plain')
     for i in range(4):
-        mb.sphere((-0.2 + i * 0.06, -0.52, 0.46), 0.025, (1, 1, 1), [(0.9, 0.4, 0.1), (0.3, 0.6, 0.15), (0.85, 0.15, 0.1), (0.95, 0.75, 0.2)][i], 'skin', 8, 5)
-    # Büyük kazan ve ateş (öne, avluda)
+        mb.sphere((-0.20 + i * 0.06, -0.51, 0.46), 0.026, (1, 1, 0.9),
+                  [(0.92, 0.42, 0.10), (0.28, 0.58, 0.14), (0.86, 0.16, 0.10), (0.96, 0.76, 0.18)][i], 'skin', 8, 5)
+
+    # Büyük dökme demir kazan + üçayak + kaynayan zengin yahni
     kc = Vector((0.35, 0.35, 0.0))
-    fire(mb, kc, rng, 1.3)
+    fire(mb, kc, rng, 1.25)
     for a in (0.0, 2.09, 4.19):
-        p = kc + Vector((math.cos(a) * 0.32, math.sin(a) * 0.32, 0.0))
-        mb.cyl(p, kc + Vector((0, 0, 0.75)), 0.02, None, 6, (0.32, 0.2, 0.1), 'wood')
-    mb.cyl(kc + Vector((0, 0, 0.75)), kc + Vector((0, 0, 0.48)), 0.006, None, 4, (0.2, 0.2, 0.2), 'metal')
-    mb.lathe([(0.0, 0.0), (0.12, 0.01), (0.2, 0.08), (0.22, 0.18), (0.2, 0.25), (0.21, 0.26)], kc + Vector((0, 0, 0.16)), 22, (0.16, 0.15, 0.15), 'metal')
-    mb.lathe([(0.0, 0.0), (0.195, 0.0)], kc + Vector((0, 0, 0.39)), 22, (0.72, 0.45, 0.18), 'water', smooth=False)
-    for i in range(5):
-        mb.sphere(kc + Vector((rng.uniform(-0.1, 0.1), rng.uniform(-0.1, 0.1), 0.4)), 0.025, (1, 1, 0.6), (0.85, 0.35, 0.15), 'skin', 6, 4)
-    mb.cyl(kc + Vector((0.05, -0.05, 0.38)), kc + Vector((0.18, -0.12, 0.72)), 0.01, None, 5, (0.45, 0.3, 0.15), 'wood')
-    # Fıçılar, çuvallar, sepet
-    barrel(mb, 0.7, -0.35, rng)
+        p = kc + Vector((math.cos(a) * 0.33, math.sin(a) * 0.33, 0.0))
+        mb.cyl(p, kc + Vector((0, 0, 0.78)), 0.022, 0.018, 7, (0.30, 0.18, 0.09), 'wood')
+    mb.cyl(kc + Vector((0, 0, 0.78)), kc + Vector((0, 0, 0.46)), 0.008, None, 6, (0.20, 0.20, 0.22), 'metal')
+    mb.lathe([(0.0, 0.0), (0.13, 0.01), (0.21, 0.09), (0.23, 0.19), (0.21, 0.26), (0.225, 0.275), (0.20, 0.275)],
+             kc + Vector((0, 0, 0.16)), 24, (0.14, 0.14, 0.15), 'metal')
+    mb.lathe([(0.0, 0.0), (0.20, 0.0)], kc + Vector((0, 0, 0.40)), 24, (0.68, 0.36, 0.12), 'water', smooth=False)
+    for i in range(7):
+        ang = i * 2.3
+        rad = 0.04 + (i % 3) * 0.042
+        col = [(0.92, 0.46, 0.12), (0.28, 0.56, 0.14), (0.76, 0.26, 0.14)][i % 3]
+        mb.sphere(kc + Vector((math.cos(ang) * rad, math.sin(ang) * rad, 0.41)), 0.024, (1.1, 0.9, 0.55), col, 'skin', 7, 4)
+    mb.cyl(kc + Vector((0.05, -0.05, 0.38)), kc + Vector((0.20, -0.14, 0.74)), 0.011, None, 6, (0.46, 0.30, 0.15), 'wood')
+
+    # Fıçılar, bağlı çuval bezleri (ip boğumlu gerçek çuvallar), taze meyve sepeti
+    barrel(mb, 0.70, -0.35, rng)
     barrel(mb, 0.72, -0.72, rng)
-    for i, (px, py) in enumerate(((-0.7, 0.45), (-0.5, 0.6), (-0.62, 0.62))):
-        mb.lathe([(0.0, 0.0), (0.12, 0.0), (0.14, 0.1), (0.12, 0.22), (0.05, 0.27), (0.07, 0.31), (0.0, 0.32)], (px, py, 0), 12, jit((0.8, 0.7, 0.5), rng, 0.08), 'cloth')
-    mb.lathe([(0.0, 0.0), (0.13, 0.0), (0.16, 0.13)], (0.05, 0.75, 0), 14, (0.6, 0.45, 0.25), 'wood', cap_bottom=True)
-    for i in range(6):
-        mb.sphere((0.05 + rng.uniform(-0.08, 0.08), 0.75 + rng.uniform(-0.08, 0.08), 0.15), 0.04, (1, 1, 1), (0.85, 0.15, 0.1) if i % 2 else (0.95, 0.65, 0.1), 'skin', 8, 5)
-    banner(mb, x1 + 0.001, -0.3, -0.05, 0.4, 0.8, tc)
-    return {'door': (0.1, 0.15, 0.0), 'work': (0.12, 0.12, 0.0), 'smoke': (kc.x, kc.y, 0.7), 'chimney': (x0 + 0.19, -0.51, 1.38), 'top': (0, 0, 1.5)}
+    for px, py, sc_s in ((-0.70, 0.44, 1.0), (-0.50, 0.60, 0.92), (-0.64, 0.64, 0.85)):
+        mb.lathe([(0.0, 0.0), (0.12 * sc_s, 0.0), (0.145 * sc_s, 0.09 * sc_s), (0.125 * sc_s, 0.21 * sc_s),
+                  (0.042 * sc_s, 0.26 * sc_s), (0.068 * sc_s, 0.31 * sc_s), (0.0, 0.30 * sc_s)],
+                 (px, py, 0), 14, jit((0.72, 0.60, 0.40), rng, 0.08), 'cloth')
+        mb.lathe([(0.042 * sc_s, 0.252 * sc_s), (0.050 * sc_s, 0.260 * sc_s), (0.042 * sc_s, 0.268 * sc_s)],
+                 (px, py, 0), 12, (0.42, 0.28, 0.14), 'cloth', closed=True)
+    # Meyve/sebze sepeti
+    mb.lathe([(0.0, 0.0), (0.13, 0.0), (0.165, 0.14), (0.155, 0.14), (0.12, 0.02)], (0.05, 0.75, 0), 16, (0.56, 0.40, 0.22), 'wood')
+    for i in range(9):
+        ang = i * 2.1
+        rad = 0.035 + (i % 3) * 0.032
+        col = [(0.86, 0.16, 0.10), (0.94, 0.72, 0.14), (0.34, 0.62, 0.16)][i % 3]
+        mb.sphere((0.05 + math.cos(ang) * rad, 0.75 + math.sin(ang) * rad, 0.13 + (i % 2) * 0.025), 0.034, (1, 1, 0.95), col, 'skin', 8, 5)
+    banner(mb, x1 + 0.005, -0.34, -0.02, 0.36, 0.80, tc)
+    return {'door': (0.1, 0.15, 0.0), 'work': (0.12, 0.12, 0.0), 'smoke': (kc.x, kc.y, 0.72), 'chimney': (x0 + 0.19, -0.50, 1.48), 'top': (0, 0, 1.55)}
 
 # ---------------------------------------------------------------- gözcü kampı (izci: bulutları açar)
 def camp_scout(mb, team, rng):
     tc = TEAM[team]
-    ground_pad(mb, 0.95, (0.45, 0.4, 0.3))
-    # Yüksek gözetleme kulesi (arka): 4 eğik direk, çapraz destekler, platform, sivri çatı
-    c = Vector((-0.3, -0.3, 0.0))
-    H = 2.05
+    ground_pad(mb, 0.96, (0.46, 0.41, 0.30), rng)
+    # Yüksek gözetleme kulesi: direkler + platform + YÜKSELTİLMİŞ KİREMİTLİ ÇATI (gözcü tam ve net görünür!)
+    c = Vector((-0.30, -0.30, 0.0))
+    H = 1.98
     legs = []
     for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-        b0 = c + Vector((sx * 0.36, sy * 0.36, -0.03))
-        b1 = c + Vector((sx * 0.25, sy * 0.25, H))
+        b0 = c + Vector((sx * 0.37, sy * 0.37, -0.03))
+        b1 = c + Vector((sx * 0.26, sy * 0.26, H))
         legs.append((b0, b1))
-        mb.cyl(b0, b1, 0.045, 0.038, 9, jit((0.36, 0.22, 0.12), rng, 0.1), 'wood')
+        mb.cyl(b0, b1, 0.048, 0.040, 10, jit((0.35, 0.21, 0.11), rng, 0.1), 'wood')
+        mb.box(b0.x - 0.065, b0.y - 0.065, 0.0, b0.x + 0.065, b0.y + 0.065, 0.11, (0.54, 0.52, 0.48), 'rock')
     for i in range(4):
         (a0, a1), (b0, b1) = legs[i], legs[(i + 1) % 4]
-        for t0, t1 in ((0.08, 0.5), (0.5, 0.92)):
-            p0 = a0.lerp(a1, t0)
-            p1 = b0.lerp(b1, t1)
-            mb.cyl(p0, p1, 0.018, None, 6, (0.32, 0.2, 0.1), 'woodh')
-        mb.cyl(a0.lerp(a1, 0.5), b0.lerp(b1, 0.5), 0.02, None, 6, (0.34, 0.21, 0.1), 'woodh')
-    pr = 0.42
-    mb.box(c.x - pr, c.y - pr, H, c.x + pr, c.y + pr, H + 0.07, (0.45, 0.3, 0.16), 'woodh')
+        for t0, t1 in ((0.08, 0.50), (0.50, 0.92)):
+            mb.cyl(a0.lerp(a1, t0), b0.lerp(b1, t1), 0.019, None, 6, (0.32, 0.20, 0.10), 'woodh')
+        mb.cyl(a0.lerp(a1, 0.50), b0.lerp(b1, 0.50), 0.022, None, 6, (0.34, 0.21, 0.10), 'woodh')
+
+    pr = 0.44
+    mb.box(c.x - pr, c.y - pr, H, c.x + pr, c.y + pr, H + 0.07, (0.45, 0.30, 0.16), 'woodh')
     for i in range(6):
         t = -pr + (i + 0.5) * 2 * pr / 6
-        mb.box(c.x + t - pr / 6 + 0.008, c.y - pr - 0.01, H + 0.07, c.x + t + pr / 6 - 0.008, c.y + pr + 0.01, H + 0.09, jit((0.5, 0.34, 0.18), rng, 0.12), 'woodh')
+        mb.box(c.x + t - pr / 6 + 0.008, c.y - pr - 0.01, H + 0.07, c.x + t + pr / 6 - 0.008, c.y + pr + 0.01, H + 0.09, jit((0.50, 0.34, 0.18), rng, 0.12), 'woodh')
+    # Yüksek çatı direkleri (H + 1.18) ve önde gözetleyen Gözcü → kukuleta ve pirinç dürbün tam görünür!
+    roof_h = 1.16
     for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
         p = c + Vector((sx * (pr - 0.03), sy * (pr - 0.03), H + 0.09))
-        mb.cyl(p, p + Vector((0, 0, 0.62)), 0.022, None, 6, (0.36, 0.23, 0.12), 'wood')
-    rc = [c + Vector((sx * (pr - 0.03), sy * (pr - 0.03), H + 0.36)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        mb.cyl(p, p + Vector((0, 0, roof_h)), 0.024, 0.020, 7, (0.36, 0.23, 0.12), 'wood')
+    rc = [c + Vector((sx * (pr - 0.03), sy * (pr - 0.03), H + 0.35)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
     for i in range(4):
-        mb.cyl(rc[i], rc[(i + 1) % 4], 0.02, None, 6, (0.4, 0.26, 0.13), 'woodh')
-    # çatı: platformun üstünde, direklere oturan sivri çatı (takım rengi)
-    z0 = H + 0.71
-    roof = [c + Vector((sx * 0.52, sy * 0.52, z0)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-    ap = c + Vector((0, 0, z0 + 0.48))
+        mb.cyl(rc[i], rc[(i + 1) % 4], 0.020, None, 7, (0.40, 0.26, 0.13), 'woodh')
+
+    # Kademeli 3B kiremitli gözetleme çatısı
+    z0 = H + 0.09 + roof_h
+    ap = c + Vector((0, 0, z0 + 0.46))
+    r_base = 0.52
+    corners = [c + Vector((sx * r_base, sy * r_base, z0)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
     for i in range(4):
-        mb.add([roof[i], roof[(i + 1) % 4], ap], [(0, 1, 2), (2, 1, 0)], tc['roof'], 'tile')
-    flag(mb, ap, 0.45, tc)
-    # nöbetçi: platformda, nehre (öne) bakar, elinde dürbün
-    archer(mb, c + Vector((0.08, 0.08, H + 0.09)), tc, rng)
-    eye = c + Vector((0.16, 0.16, H + 0.62))
-    d = Vector((1, 1, 0.12)).normalized()
-    mb.cyl(eye, eye + d * 0.16, 0.022, 0.026, 10, (0.75, 0.56, 0.2), 'gold')
-    mb.cyl(eye + d * 0.16, eye + d * 0.3, 0.03, 0.032, 10, (0.6, 0.4, 0.15), 'gold')
-    # merdiven (ön yüz)
+        a_, b_ = corners[i], corners[(i + 1) % 4]
+        mb.add([a_, b_, ap], [(0, 1, 2)], (0.28, 0.17, 0.09), 'woodh')
+        nrm = (b_ - a_).cross(ap - a_).normalized()
+        if nrm.z < 0:
+            nrm = -nrm
+        for row in range(4):
+            u = (row + 0.5) / 4.0
+            e0, e1 = a_.lerp(ap, u), b_.lerp(ap, u)
+            seg_len = (e1 - e0).length
+            nt = max(1, int(round(seg_len / 0.13)))
+            ea = (e1 - e0).normalized()
+            es = (ap - (a_ + b_) * 0.5).normalized()
+            for ti in range(nt):
+                cc = e0.lerp(e1, (ti + 0.5) / nt) + nrm * 0.018
+                col = tuple(min(1.0, v * rng.uniform(0.84, 1.15)) for v in tc['roof'])
+                mb.obox(cc, ea * (seg_len / nt * 0.46), es * 0.085, nrm * 0.014, col, 'tile')
+    flag(mb, ap, 0.48, tc)
+
+    # Detaylı kukuletalı Gözcü: platformun ön kenarında pirinç dürbünle rakip tarafı tarar!
+    archer(mb, c + Vector((0.15, 0.15, H + 0.09)), tc, rng, spyglass=True)
+    eye = c + Vector((0.26, 0.26, H + 0.76))
+    banner(mb, c.x + pr + 0.01, c.y - 0.16, c.y + 0.16, H - 0.32, H + 0.22, tc)
+
+    # Merdiven
     s = Vector((1, -1, 0)).normalized()
-    f0 = c + Vector((0.42, 0.42, 0.0))
+    f0 = c + Vector((0.44, 0.44, 0.0))
     f1 = c + Vector((0.28, 0.28, H))
     for sx in (-1, 1):
-        mb.cyl(f0 + s * sx * 0.13, f1 + s * sx * 0.13, 0.016, None, 6, (0.42, 0.28, 0.14), 'wood')
+        mb.cyl(f0 + s * sx * 0.13, f1 + s * sx * 0.13, 0.017, None, 6, (0.42, 0.28, 0.14), 'wood')
     for i in range(1, 11):
         p = f0.lerp(f1, i / 11)
-        mb.cyl(p - s * 0.13, p + s * 0.13, 0.012, None, 5, (0.46, 0.31, 0.16), 'woodh')
-    # harita masası: üstünde açık harita ve taşlar
-    mb.box(0.25, -0.62, 0.36, 0.75, -0.22, 0.41, (0.48, 0.31, 0.16), 'woodh')
-    for (px, py) in ((0.28, -0.6), (0.72, -0.6), (0.72, -0.24), (0.28, -0.24)):
-        mb.box(px - 0.02, py - 0.02, 0.0, px + 0.02, py + 0.02, 0.36, (0.36, 0.22, 0.1), 'wood')
-    mb.add([Vector((0.3, -0.58, 0.412)), Vector((0.7, -0.58, 0.412)), Vector((0.7, -0.27, 0.412)), Vector((0.3, -0.27, 0.412))], [(0, 1, 2, 3)], (0.86, 0.78, 0.58), 'cloth')
-    for i in range(4):
-        mb.sphere((0.36 + rng.uniform(0, 0.3), -0.52 + rng.uniform(0, 0.2), 0.425), 0.018, (1, 1, 0.7), tc['cloth'] if i % 2 else (0.2, 0.2, 0.22), 'plain', 6, 4)
-    # işaret ateşi (mangal)
-    bc = Vector((-0.55, 0.5, 0.0))
+        mb.cyl(p - s * 0.13, p + s * 0.13, 0.013, None, 5, (0.46, 0.31, 0.16), 'woodh')
+
+    # Strateji harita masası: rulo parşömen + pusula + piyonlar
+    mb.box(0.24, -0.64, 0.36, 0.76, -0.22, 0.41, (0.48, 0.31, 0.16), 'woodh')
+    for (px, py) in ((0.28, -0.60), (0.72, -0.60), (0.72, -0.26), (0.28, -0.26)):
+        mb.box(px - 0.022, py - 0.022, 0.0, px + 0.022, py + 0.022, 0.36, (0.36, 0.22, 0.10), 'wood')
+    mb.box(0.29, -0.59, 0.41, 0.71, -0.27, 0.422, (0.88, 0.80, 0.60), 'cloth')
+    mb.cyl((0.29, -0.59, 0.426), (0.29, -0.27, 0.426), 0.018, None, 8, (0.82, 0.73, 0.52), 'cloth')
+    mb.cyl((0.63, -0.34, 0.422), (0.63, -0.34, 0.436), 0.034, None, 12, (0.85, 0.65, 0.22), 'gold')   # pusula
+    for px, py, col in ((0.40, -0.48, tc['cloth']), (0.46, -0.38, tc['cloth']), (0.56, -0.50, (0.22, 0.22, 0.26))):
+        mb.cyl((px, py, 0.422), (px, py, 0.475), 0.016, 0.008, 8, col, 'plain')
+
+    # İşaret ateşi mangalı (organik alevlerle)
+    bc = Vector((-0.56, 0.50, 0.0))
     for a in (0.0, 2.09, 4.19):
-        mb.cyl(bc + Vector((math.cos(a) * 0.15, math.sin(a) * 0.15, 0.0)), bc + Vector((0, 0, 0.32)), 0.014, None, 5, (0.2, 0.2, 0.21), 'metal')
-    mb.lathe([(0.0, 0.0), (0.1, 0.01), (0.16, 0.08), (0.17, 0.1)], bc + Vector((0, 0, 0.3)), 16, (0.18, 0.17, 0.17), 'metal')
-    fire(mb, bc + Vector((0, 0, 0.36)), rng, 0.7)
-    crate(mb, 0.55, 0.45, 0.1, 0, rng)
+        mb.cyl(bc + Vector((math.cos(a) * 0.16, math.sin(a) * 0.16, 0.0)), bc + Vector((0, 0, 0.32)), 0.015, None, 6, (0.18, 0.18, 0.20), 'metal')
+    mb.lathe([(0.0, 0.0), (0.11, 0.01), (0.17, 0.08), (0.18, 0.11)], bc + Vector((0, 0, 0.30)), 16, (0.16, 0.16, 0.18), 'metal')
+    flame_cluster(mb, bc + Vector((0, 0, 0.37)), rng, s=0.82)
+    crate(mb, 0.55, 0.45, 0.10, 0, rng)
     barrel(mb, 0.25, 0.68, rng)
-    return {'door': (0.5, 0.5, 0.0), 'eye': (eye.x, eye.y, eye.z), 'smoke': (bc.x, bc.y, 0.6), 'top': (0, 0, 3.4)}
+    return {'door': (0.5, 0.5, 0.0), 'eye': (eye.x, eye.y, eye.z), 'smoke': (bc.x, bc.y, 0.62), 'top': (0, 0, 3.6)}
 
 CAMPS = [('knight', camp_knight), ('archer', camp_archer), ('mine', camp_mine), ('cook', camp_cook), ('scout', camp_scout)]
 
@@ -383,4 +561,3 @@ def render_camps(man):
                 entry[k2 + '_g'] = [round(p[0], 3), round(p[1], 3)]
         out[kind] = entry
     man['camps'] = out
-

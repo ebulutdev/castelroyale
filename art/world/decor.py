@@ -136,7 +136,36 @@ DECOR = [
     ('barrel', (8.8, 8.45)),
     ('well', (11.0, 4.4)),
     ('scarecrow', (3.4, 10.4)),
+    # Northgard vadi kenarı 3D derinlik sıralı çam/sonbahar ağaç ve kayalık kümeleri (inField ve köprü dışı)
+    ('pine_grove', (-5.4, 9.4)),
+    ('autumn_grove', (9.4, -5.4)),
+    ('autumn_grove', (5.0, 19.6)),
+    ('pine_grove', (19.6, 5.0)),
+    ('cliff_pine', (-5.8, 14.4)),
+    ('cliff_pine', (14.4, -5.8)),
 ]
+
+
+def pine_grove(mb, x, y, rng):
+    """Derinlik sıralı Northgard çam kümesi + yontulmuş arduvaz kaya."""
+    nordic_cliff(mb, x - 0.35, y - 0.25, 0.0, 0.42, 0.36, 0.42, rng)
+    nordic_pine(mb, x, y, 0.0, 1.38, rng)
+    nordic_pine(mb, x + 0.55, y - 0.32, 0.0, 1.05, rng)
+    nordic_snag(mb, x - 0.52, y + 0.38, 0.0, 0.78, rng)
+
+
+def autumn_grove(mb, x, y, rng):
+    """Derinlik sıralı Northgard sonbahar yapraklı ağaç + ladin + arduvaz kaya."""
+    nordic_cliff(mb, x + 0.38, y - 0.28, 0.0, 0.40, 0.34, 0.38, rng)
+    nordic_autumn_tree(mb, x, y, 0.0, 1.28, rng)
+    nordic_pine(mb, x - 0.52, y - 0.30, 0.0, 1.12, rng)
+
+
+def cliff_pine(mb, x, y, rng):
+    """Alçak, sakin arduvaz kaya öbeği + çam ve sonbahar ağacı."""
+    nordic_cliff(mb, x, y, 0.0, 0.56, 0.46, 0.52, rng)
+    nordic_pine(mb, x + 0.48, y + 0.34, 0.0, 1.18, rng)
+    nordic_autumn_tree(mb, x - 0.48, y + 0.28, 0.0, 0.90, rng)
 
 def render_props(man):
     man['decor'] = []
@@ -170,7 +199,13 @@ def render_props(man):
                 well(mb, x, y, rng)
             elif kind == 'scarecrow':
                 scarecrow(mb, x, y, rng)
-            mb.build(f'p{i}', coll, bevel=0.008)
+            elif kind == 'pine_grove':
+                pine_grove(mb, x, y, rng)
+            elif kind == 'autumn_grove':
+                autumn_grove(mb, x, y, rng)
+            elif kind == 'cliff_pine':
+                cliff_pine(mb, x, y, rng)
+            mb.build(f'p{i}', coll, bevel=0.0 if kind in ('pine_grove', 'autumn_grove', 'cliff_pine') else 0.008)
         name = f'{kind}_{i}'
         path = os.path.join(OUT, 'sprites', name + '.png')
         info = render_view(path, [coll], anchor, k=2.0)
@@ -183,11 +218,12 @@ def render_props(man):
 # ---------------------------------------------------------------- çimen öbekleri (istemcide rüzgârla sallanır, birim geçince açılır)
 TUFTS = {
     #  ad:      (yaprak sayısı, boy aralığı, yayılma, renk alt/üst, çiçek rengi, başak)
-    'grass':  (34, (0.07, 0.14), 0.07, ((0.05, 0.11, 0.015), (0.3, 0.44, 0.07)), None, False),
-    'tall':   (26, (0.13, 0.24), 0.06, ((0.06, 0.12, 0.02), (0.42, 0.45, 0.14)), None, True),
-    'flower': (22, (0.06, 0.12), 0.07, ((0.05, 0.11, 0.015), (0.28, 0.42, 0.07)), (0.95, 0.9, 0.75), False),
-    'yellow': (22, (0.06, 0.12), 0.07, ((0.05, 0.11, 0.015), (0.3, 0.44, 0.07)), (0.95, 0.72, 0.1), False),
-    'reed':   (16, (0.2, 0.32), 0.05, ((0.08, 0.13, 0.03), (0.36, 0.4, 0.12)), None, True),
+    'grass':   (34, (0.07, 0.14), 0.07, ((0.04, 0.10, 0.018), (0.26, 0.40, 0.07)), None, False),
+    'tall':    (26, (0.13, 0.24), 0.06, ((0.05, 0.11, 0.02), (0.38, 0.42, 0.12)), None, True),
+    'flower':  (22, (0.06, 0.12), 0.07, ((0.04, 0.10, 0.018), (0.24, 0.38, 0.07)), (0.94, 0.92, 0.84), False),
+    'yellow':  (22, (0.06, 0.12), 0.07, ((0.04, 0.10, 0.018), (0.28, 0.40, 0.07)), (0.92, 0.64, 0.12), False),
+    'heather': (26, (0.08, 0.17), 0.07, ((0.22, 0.10, 0.025), (0.62, 0.28, 0.06)), (0.86, 0.40, 0.10), False),
+    'reed':    (16, (0.2, 0.32), 0.05, ((0.07, 0.12, 0.03), (0.32, 0.37, 0.11)), None, True),
 }
 
 def grass_tuft(mb, spec, rng):

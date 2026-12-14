@@ -16,10 +16,10 @@
   "soldier_red": {
    "atlas": "assets/sprites/unit_soldier_red.webp",
    "json": "assets/sprites/unit_soldier_red.json",
-   "fw": 256,
-   "fh": 182,
-   "ax": 106.95,
-   "ay": 116.46,
+   "fw": 262,
+   "fh": 189,
+   "ax": 110.21,
+   "ay": 120.85,
    "k": 1.5,
    "anims": {
     "idle": {
@@ -85,10 +85,10 @@
    },
    "v": 3,
    "src": {
-    "fw": 341,
-    "fh": 243,
-    "ax": 142.46,
-    "ay": 155.49,
+    "fw": 350,
+    "fh": 252,
+    "ax": 147.23,
+    "ay": 161.14,
     "k": 2.0
    },
    "facings": {
@@ -137,10 +137,10 @@
   "soldier_blue": {
    "atlas": "assets/sprites/unit_soldier_blue.webp",
    "json": "assets/sprites/unit_soldier_blue.json",
-   "fw": 256,
-   "fh": 182,
-   "ax": 106.95,
-   "ay": 116.46,
+   "fw": 262,
+   "fh": 189,
+   "ax": 110.21,
+   "ay": 120.85,
    "k": 1.5,
    "anims": {
     "idle": {
@@ -206,10 +206,10 @@
    },
    "v": 3,
    "src": {
-    "fw": 341,
-    "fh": 243,
-    "ax": 142.46,
-    "ay": 155.49,
+    "fw": 350,
+    "fh": 252,
+    "ax": 147.23,
+    "ay": 161.14,
     "k": 2.0
    },
    "facings": {
@@ -258,10 +258,10 @@
   "knight_red": {
    "atlas": "assets/sprites/unit_knight_red.webp",
    "json": "assets/sprites/unit_knight_red.json",
-   "fw": 260,
-   "fh": 202,
-   "ax": 89.31,
-   "ay": 141.21,
+   "fw": 264,
+   "fh": 209,
+   "ax": 91.72,
+   "ay": 145.06,
    "k": 1.4,
    "anims": {
     "idle": {
@@ -327,10 +327,10 @@
    },
    "v": 3,
    "src": {
-    "fw": 334,
-    "fh": 260,
-    "ax": 114.73,
-    "ay": 181.75,
+    "fw": 340,
+    "fh": 269,
+    "ax": 118.13,
+    "ay": 186.71,
     "k": 1.8
    },
    "facings": {
@@ -379,10 +379,10 @@
   "knight_blue": {
    "atlas": "assets/sprites/unit_knight_blue.webp",
    "json": "assets/sprites/unit_knight_blue.json",
-   "fw": 260,
-   "fh": 202,
-   "ax": 89.31,
-   "ay": 141.21,
+   "fw": 264,
+   "fh": 209,
+   "ax": 91.72,
+   "ay": 145.06,
    "k": 1.4,
    "anims": {
     "idle": {
@@ -448,10 +448,10 @@
    },
    "v": 3,
    "src": {
-    "fw": 334,
-    "fh": 260,
-    "ax": 114.73,
-    "ay": 181.75,
+    "fw": 340,
+    "fh": 269,
+    "ax": 118.13,
+    "ay": 186.71,
     "k": 1.8
    },
    "facings": {
@@ -500,10 +500,10 @@
   "archer_red": {
    "atlas": "assets/sprites/unit_archer_red.webp",
    "json": "assets/sprites/unit_archer_red.json",
-   "fw": 200,
-   "fh": 164,
-   "ax": 71.17,
-   "ay": 118.81,
+   "fw": 209,
+   "fh": 174,
+   "ax": 88.48,
+   "ay": 125.35,
    "k": 1.5,
    "anims": {
     "idle": {
@@ -569,10 +569,10 @@
    },
    "v": 3,
    "src": {
-    "fw": 266,
-    "fh": 218,
-    "ax": 94.65,
-    "ay": 157.93,
+    "fw": 279,
+    "fh": 232,
+    "ax": 118.12,
+    "ay": 167.14,
     "k": 2.0
    },
    "facings": {
@@ -621,10 +621,10 @@
   "archer_blue": {
    "atlas": "assets/sprites/unit_archer_blue.webp",
    "json": "assets/sprites/unit_archer_blue.json",
-   "fw": 200,
-   "fh": 164,
-   "ax": 71.17,
-   "ay": 118.81,
+   "fw": 209,
+   "fh": 174,
+   "ax": 88.48,
+   "ay": 125.35,
    "k": 1.5,
    "anims": {
     "idle": {
@@ -690,10 +690,10 @@
    },
    "v": 3,
    "src": {
-    "fw": 266,
-    "fh": 218,
-    "ax": 94.65,
-    "ay": 157.93,
+    "fw": 279,
+    "fh": 232,
+    "ax": 118.12,
+    "ay": 167.14,
     "k": 2.0
    },
    "facings": {
@@ -742,10 +742,10 @@
   "miner_red": {
    "atlas": "assets/sprites/unit_miner_red.webp",
    "json": "assets/sprites/unit_miner_red.json",
-   "fw": 164,
-   "fh": 115,
-   "ax": 55.22,
-   "ay": 85.91,
+   "fw": 167,
+   "fh": 116,
+   "ax": 56.01,
+   "ay": 85.87,
    "k": 1.4,
    "anims": {
     "idle": {
@@ -774,10 +774,10 @@
    },
    "v": 3,
    "src": {
-    "fw": 235,
-    "fh": 164,
-    "ax": 79.12,
-    "ay": 122.51,
+    "fw": 239,
+    "fh": 166,
+    "ax": 80.16,
+    "ay": 122.89,
     "k": 2.0
    },
    "facings": {
@@ -796,10 +796,10 @@
   "miner_blue": {
    "atlas": "assets/sprites/unit_miner_blue.webp",
    "json": "assets/sprites/unit_miner_blue.json",
-   "fw": 164,
-   "fh": 115,
-   "ax": 55.22,
-   "ay": 85.91,
+   "fw": 167,
+   "fh": 116,
+   "ax": 56.01,
+   "ay": 85.87,
    "k": 1.4,
    "anims": {
     "idle": {
@@ -828,10 +828,10 @@
    },
    "v": 3,
    "src": {
-    "fw": 235,
-    "fh": 164,
-    "ax": 79.12,
-    "ay": 122.51,
+    "fw": 239,
+    "fh": 166,
+    "ax": 80.16,
+    "ay": 122.89,
     "k": 2.0
    },
    "facings": {
@@ -850,10 +850,10 @@
   "cook_red": {
    "atlas": "assets/sprites/unit_cook_red.webp",
    "json": "assets/sprites/unit_cook_red.json",
-   "fw": 153,
+   "fw": 155,
    "fh": 121,
-   "ax": 55.26,
-   "ay": 90.99,
+   "ax": 56.73,
+   "ay": 89.98,
    "k": 1.4,
    "anims": {
     "idle": {
@@ -882,10 +882,10 @@
    },
    "v": 3,
    "src": {
-    "fw": 219,
+    "fw": 221,
     "fh": 173,
-    "ax": 79.1,
-    "ay": 130.1,
+    "ax": 80.88,
+    "ay": 128.65,
     "k": 2.0
    },
    "facings": {
@@ -904,10 +904,10 @@
   "cook_blue": {
    "atlas": "assets/sprites/unit_cook_blue.webp",
    "json": "assets/sprites/unit_cook_blue.json",
-   "fw": 153,
+   "fw": 155,
    "fh": 121,
-   "ax": 55.26,
-   "ay": 90.99,
+   "ax": 56.73,
+   "ay": 89.98,
    "k": 1.4,
    "anims": {
     "idle": {
@@ -936,10 +936,10 @@
    },
    "v": 3,
    "src": {
-    "fw": 219,
+    "fw": 221,
     "fh": 173,
-    "ax": 79.1,
-    "ay": 130.1,
+    "ax": 80.88,
+    "ay": 128.65,
     "k": 2.0
    },
    "facings": {
@@ -1174,50 +1174,50 @@
    "file": "assets/sprites/scarecrow_16.png"
   },
   "b_wood_post": {
-   "w": 154,
-   "h": 137,
-   "ax": 20.98,
-   "ay": 115.65,
+   "w": 157,
+   "h": 138,
+   "ax": 22.45,
+   "ay": 116.8,
    "k": 2.0,
    "file": "assets/sprites/b_wood_post.png"
   },
   "b_wood_px": {
-   "w": 177,
-   "h": 155,
-   "ax": 2.0,
-   "ay": 99.6,
+   "w": 179,
+   "h": 156,
+   "ax": 2.34,
+   "ay": 100.52,
    "k": 2.0,
    "file": "assets/sprites/b_wood_px.png"
   },
   "b_wood_nx": {
    "w": 147,
-   "h": 125,
-   "ax": 50.14,
-   "ay": 121.88,
+   "h": 126,
+   "ax": 50.12,
+   "ay": 122.87,
    "k": 2.0,
    "file": "assets/sprites/b_wood_nx.png"
   },
   "b_wood_py": {
-   "w": 164,
-   "h": 147,
-   "ax": 69.69,
-   "ay": 91.5,
+   "w": 165,
+   "h": 148,
+   "ax": 69.25,
+   "ay": 92.52,
    "k": 2.0,
    "file": "assets/sprites/b_wood_py.png"
   },
   "b_wood_ny": {
    "w": 183,
-   "h": 139,
-   "ax": 21.44,
-   "ay": 135.08,
+   "h": 140,
+   "ax": 21.1,
+   "ay": 136.08,
    "k": 2.0,
    "file": "assets/sprites/b_wood_ny.png"
   },
   "b_stone_post": {
-   "w": 201,
-   "h": 158,
-   "ax": 53.67,
-   "ay": 123.33,
+   "w": 204,
+   "h": 160,
+   "ax": 54.89,
+   "ay": 124.57,
    "k": 2.0,
    "file": "assets/sprites/b_stone_post.png"
   },
@@ -1254,66 +1254,66 @@
    "file": "assets/sprites/b_stone_ny.png"
   },
   "b_archer_red": {
-   "w": 382,
-   "h": 346,
-   "ax": 92.93,
-   "ay": 285.33,
+   "w": 386,
+   "h": 354,
+   "ax": 94.86,
+   "ay": 290.01,
    "k": 2.0,
    "file": "assets/sprites/b_archer_red.png"
   },
   "b_archer_blue": {
-   "w": 382,
-   "h": 346,
-   "ax": 92.93,
-   "ay": 285.33,
+   "w": 386,
+   "h": 354,
+   "ax": 94.86,
+   "ay": 290.01,
    "k": 2.0,
    "file": "assets/sprites/b_archer_blue.png"
   },
   "b_fire_red": {
-   "w": 372,
+   "w": 377,
    "h": 274,
-   "ax": 119.74,
-   "ay": 209.44,
+   "ax": 124.83,
+   "ay": 209.47,
    "k": 2.0,
    "file": "assets/sprites/b_fire_red.png"
   },
   "b_fire_blue": {
-   "w": 372,
+   "w": 377,
    "h": 274,
-   "ax": 119.74,
-   "ay": 209.44,
+   "ax": 124.83,
+   "ay": 209.47,
    "k": 2.0,
    "file": "assets/sprites/b_fire_blue.png"
   },
   "b_double_red": {
-   "w": 462,
-   "h": 438,
-   "ax": 98.59,
-   "ay": 356.09,
+   "w": 470,
+   "h": 448,
+   "ax": 98.6,
+   "ay": 363.03,
    "k": 2.0,
    "file": "assets/sprites/b_double_red.png"
   },
   "b_double_blue": {
-   "w": 462,
-   "h": 438,
-   "ax": 98.59,
-   "ay": 356.09,
+   "w": 470,
+   "h": 448,
+   "ax": 98.6,
+   "ay": 363.03,
    "k": 2.0,
    "file": "assets/sprites/b_double_blue.png"
   },
   "b_catapult_red": {
-   "w": 433,
+   "w": 441,
    "h": 359,
-   "ax": 103.81,
-   "ay": 283.04,
+   "ax": 104.05,
+   "ay": 282.87,
    "k": 2.0,
    "file": "assets/sprites/b_catapult_red.png"
   },
   "b_catapult_blue": {
-   "w": 433,
+   "w": 441,
    "h": 359,
-   "ax": 103.81,
-   "ay": 283.04,
+   "ax": 104.05,
+   "ay": 282.87,
    "k": 2.0,
    "file": "assets/sprites/b_catapult_blue.png"
   },
@@ -1374,66 +1374,66 @@
    "file": "assets/sprites/scarecrow_6.png"
   },
   "c_knight_red": {
-   "w": 391,
-   "h": 417,
-   "ax": 165.78,
-   "ay": 286.92,
+   "w": 398,
+   "h": 403,
+   "ax": 166.18,
+   "ay": 272.74,
    "k": 2.0,
    "file": "assets/sprites/c_knight_red.png"
   },
   "c_knight_blue": {
-   "w": 391,
-   "h": 417,
-   "ax": 165.78,
-   "ay": 286.92,
+   "w": 398,
+   "h": 403,
+   "ax": 166.18,
+   "ay": 272.74,
    "k": 2.0,
    "file": "assets/sprites/c_knight_blue.png"
   },
   "c_archer_red": {
-   "w": 380,
-   "h": 300,
-   "ax": 147.61,
-   "ay": 200.88,
+   "w": 388,
+   "h": 307,
+   "ax": 146.91,
+   "ay": 207.22,
    "k": 2.0,
    "file": "assets/sprites/c_archer_red.png"
   },
   "c_archer_blue": {
-   "w": 380,
-   "h": 300,
-   "ax": 147.61,
-   "ay": 200.88,
+   "w": 388,
+   "h": 307,
+   "ax": 146.91,
+   "ay": 207.22,
    "k": 2.0,
    "file": "assets/sprites/c_archer_blue.png"
   },
   "c_mine_red": {
-   "w": 301,
-   "h": 320,
-   "ax": 136.59,
-   "ay": 220.62,
+   "w": 323,
+   "h": 328,
+   "ax": 145.61,
+   "ay": 228.2,
    "k": 2.0,
    "file": "assets/sprites/c_mine_red.png"
   },
   "c_mine_blue": {
-   "w": 301,
-   "h": 320,
-   "ax": 136.59,
-   "ay": 220.62,
+   "w": 323,
+   "h": 328,
+   "ax": 145.61,
+   "ay": 228.2,
    "k": 2.0,
    "file": "assets/sprites/c_mine_blue.png"
   },
   "c_cook_red": {
-   "w": 360,
-   "h": 329,
-   "ax": 145.66,
-   "ay": 229.57,
+   "w": 366,
+   "h": 347,
+   "ax": 147.81,
+   "ay": 247.37,
    "k": 2.0,
    "file": "assets/sprites/c_cook_red.png"
   },
   "c_cook_blue": {
-   "w": 360,
-   "h": 329,
-   "ax": 145.66,
-   "ay": 229.57,
+   "w": 366,
+   "h": 347,
+   "ax": 147.81,
+   "ay": 247.37,
    "k": 2.0,
    "file": "assets/sprites/c_cook_blue.png"
   },
@@ -1678,20 +1678,84 @@
    "file": "assets/sprites/t_reed_1.png"
   },
   "c_scout_red": {
-   "w": 549,
-   "h": 506,
-   "ax": 136.36,
-   "ay": 406.59,
+   "w": 612,
+   "h": 554,
+   "ax": 145.31,
+   "ay": 454.41,
    "k": 2.0,
    "file": "assets/sprites/c_scout_red.png"
   },
   "c_scout_blue": {
-   "w": 549,
-   "h": 506,
-   "ax": 136.36,
-   "ay": 406.59,
+   "w": 612,
+   "h": 554,
+   "ax": 145.31,
+   "ay": 454.41,
    "k": 2.0,
    "file": "assets/sprites/c_scout_blue.png"
+  },
+  "pine_grove_7": {
+   "w": 399,
+   "h": 286,
+   "ax": 123.3,
+   "ay": 224.86,
+   "k": 2.0,
+   "file": "assets/sprites/pine_grove_7.png"
+  },
+  "autumn_grove_8": {
+   "w": 334,
+   "h": 327,
+   "ax": 94.68,
+   "ay": 238.83,
+   "k": 2.0,
+   "file": "assets/sprites/autumn_grove_8.png"
+  },
+  "autumn_grove_9": {
+   "w": 330,
+   "h": 322,
+   "ax": 94.42,
+   "ay": 228.3,
+   "k": 2.0,
+   "file": "assets/sprites/autumn_grove_9.png"
+  },
+  "pine_grove_10": {
+   "w": 403,
+   "h": 285,
+   "ax": 126.75,
+   "ay": 219.48,
+   "k": 2.0,
+   "file": "assets/sprites/pine_grove_10.png"
+  },
+  "cliff_pine_11": {
+   "w": 350,
+   "h": 258,
+   "ax": 138.37,
+   "ay": 144.58,
+   "k": 2.0,
+   "file": "assets/sprites/cliff_pine_11.png"
+  },
+  "cliff_pine_12": {
+   "w": 366,
+   "h": 267,
+   "ax": 138.61,
+   "ay": 161.16,
+   "k": 2.0,
+   "file": "assets/sprites/cliff_pine_12.png"
+  },
+  "t_heather_0": {
+   "w": 62,
+   "h": 38,
+   "ax": 20.41,
+   "ay": 26.39,
+   "k": 2.0,
+   "file": "assets/sprites/t_heather_0.png"
+  },
+  "t_heather_1": {
+   "w": 57,
+   "h": 41,
+   "ax": 19.26,
+   "ay": 27.84,
+   "k": 2.0,
+   "file": "assets/sprites/t_heather_1.png"
   }
  },
  "towers": {
@@ -2448,23 +2512,59 @@
    "gx": 3.4,
    "gy": 10.4,
    "depth": 13.8
+  },
+  {
+   "sprite": "pine_grove_7",
+   "gx": -5.4,
+   "gy": 9.4,
+   "depth": 4.0
+  },
+  {
+   "sprite": "autumn_grove_8",
+   "gx": 9.4,
+   "gy": -5.4,
+   "depth": 4.0
+  },
+  {
+   "sprite": "autumn_grove_9",
+   "gx": 5.0,
+   "gy": 19.6,
+   "depth": 24.6
+  },
+  {
+   "sprite": "pine_grove_10",
+   "gx": 19.6,
+   "gy": 5.0,
+   "depth": 24.6
+  },
+  {
+   "sprite": "cliff_pine_11",
+   "gx": -5.8,
+   "gy": 14.4,
+   "depth": 8.6
+  },
+  {
+   "sprite": "cliff_pine_12",
+   "gx": 14.4,
+   "gy": -5.8,
+   "depth": 8.6
   }
  ],
  "ground": {
   "file": "assets/ground.jpg",
-  "k": 1.0,
+  "k": 1.35,
   "x": -1150,
-  "y": -1074.8242430426399,
+  "y": -604.82424304264,
   "w": 2300,
-  "h": 3100
+  "h": 2160
  },
  "river": {
   "file": "assets/river.png",
-  "k": 1.15,
+  "k": 1.5,
   "x": -1150,
-  "y": 1101.88,
+  "y": 1046.88,
   "w": 2300,
-  "h": 240,
+  "h": 350,
   "top": [
    7.0,
    7.0
@@ -2524,11 +2624,11 @@
     "red": "b_archer_red",
     "shoot": [
      0.0,
-     -79.03
+     -80.83
     ],
     "top": [
      0.0,
-     -110.4
+     -112.8
     ],
     "blue": "b_archer_blue"
    },
@@ -2536,15 +2636,15 @@
     "red": "b_fire_red",
     "shoot": [
      0.0,
-     -61.24
+     -65.08
     ],
     "top": [
      0.0,
-     -96.0
+     -98.4
     ],
     "fire": [
      0.0,
-     -90.38
+     -92.02
     ],
     "blue": "b_fire_blue"
    },
@@ -2552,27 +2652,27 @@
     "red": "b_double_red",
     "shoot": [
      0.0,
-     -132.41
+     -132.1
     ],
     "shoot2": [
      0.0,
-     -41.91
+     -42.0
     ],
     "top": [
      0.0,
-     -148.8
+     -151.2
     ],
     "blue": "b_double_blue"
    },
    "catapult": {
     "red": "b_catapult_red",
     "shoot": [
-     -24.0,
-     -132.17
+     -23.04,
+     -132.45
     ],
     "top": [
      0.0,
-     -120.0
+     -122.4
     ],
     "blue": "b_catapult_blue"
    }
@@ -2591,7 +2691,7 @@
    ],
    "top": [
     0.0,
-    -76.8
+    -81.6
    ],
    "top_g": [
     0,
@@ -2623,11 +2723,11 @@
    "red": "c_mine_red",
    "door": [
     0.0,
-    -6.29
+    -3.58
    ],
    "door_g": [
-    -0.093,
-    -0.093
+    -0.053,
+    -0.053
    ],
    "work": [
     36.0,
@@ -2639,7 +2739,7 @@
    ],
    "top": [
     0.0,
-    -67.2
+    -72.0
    ],
    "top_g": [
     0,
@@ -2667,23 +2767,23 @@
    ],
    "smoke": [
     0.0,
-    -9.84
+    -10.8
    ],
    "smoke_g": [
     0.35,
     0.35
    ],
    "chimney": [
-    -7.2,
-    -105.95
+    -8.16,
+    -110.75
    ],
    "chimney_g": [
-    -0.66,
-    -0.51
+    -0.67,
+    -0.5
    ],
    "top": [
     0.0,
-    -72.0
+    -74.4
    ],
    "top_g": [
     0,
@@ -2703,23 +2803,23 @@
    ],
    "eye": [
     0.0,
-    -137.66
+    -134.24
    ],
    "eye_g": [
-    -0.14,
-    -0.14
+    -0.04,
+    -0.04
    ],
    "smoke": [
-    -50.4,
-    -30.5
+    -50.88,
+    -31.8
    ],
    "smoke_g": [
-    -0.55,
+    -0.56,
     0.5
    ],
    "top": [
     0.0,
-    -163.2
+    -172.8
    ],
    "top_g": [
     0,
@@ -2737,141 +2837,194 @@
   "t_flower_1",
   "t_yellow_0",
   "t_yellow_1",
+  "t_heather_0",
+  "t_heather_1",
   "t_reed_0",
   "t_reed_1"
  ],
  "cards": {
   "camp_knight_red": {
    "file": "assets/cards/camp_knight_red.webp",
-   "w": 298,
-   "h": 360
+   "w": 396,
+   "h": 460
   },
   "camp_knight_blue": {
    "file": "assets/cards/camp_knight_blue.webp",
-   "w": 298,
-   "h": 360
+   "w": 396,
+   "h": 460
   },
   "camp_archer_red": {
    "file": "assets/cards/camp_archer_red.webp",
-   "w": 360,
-   "h": 351
+   "w": 460,
+   "h": 459
   },
   "camp_archer_blue": {
    "file": "assets/cards/camp_archer_blue.webp",
-   "w": 360,
-   "h": 351
+   "w": 460,
+   "h": 459
   },
   "camp_mine_red": {
    "file": "assets/cards/camp_mine_red.webp",
-   "w": 280,
-   "h": 360
+   "w": 355,
+   "h": 460
   },
   "camp_mine_blue": {
    "file": "assets/cards/camp_mine_blue.webp",
-   "w": 280,
-   "h": 360
+   "w": 355,
+   "h": 460
   },
   "camp_cook_red": {
    "file": "assets/cards/camp_cook_red.webp",
-   "w": 360,
-   "h": 357
+   "w": 441,
+   "h": 460
   },
   "camp_cook_blue": {
    "file": "assets/cards/camp_cook_blue.webp",
-   "w": 360,
-   "h": 357
+   "w": 441,
+   "h": 460
   },
   "camp_scout_red": {
    "file": "assets/cards/camp_scout_red.webp",
-   "w": 195,
-   "h": 361
+   "w": 233,
+   "h": 461
   },
   "camp_scout_blue": {
    "file": "assets/cards/camp_scout_blue.webp",
-   "w": 195,
-   "h": 361
+   "w": 233,
+   "h": 461
   },
   "wall_wood": {
    "file": "assets/cards/wall_wood.webp",
-   "w": 309,
-   "h": 360
+   "w": 397,
+   "h": 460
   },
   "wall_stone": {
    "file": "assets/cards/wall_stone.webp",
-   "w": 360,
-   "h": 353
+   "w": 460,
+   "h": 451
   },
   "tower_archer_red": {
    "file": "assets/cards/tower_archer_red.webp",
-   "w": 189,
-   "h": 360
+   "w": 242,
+   "h": 460
   },
   "tower_archer_blue": {
    "file": "assets/cards/tower_archer_blue.webp",
-   "w": 189,
-   "h": 360
+   "w": 242,
+   "h": 460
   },
   "tower_fire_red": {
    "file": "assets/cards/tower_fire_red.webp",
-   "w": 282,
-   "h": 360
+   "w": 369,
+   "h": 460
   },
   "tower_fire_blue": {
    "file": "assets/cards/tower_fire_blue.webp",
-   "w": 282,
-   "h": 360
+   "w": 369,
+   "h": 460
   },
   "tower_double_red": {
    "file": "assets/cards/tower_double_red.webp",
-   "w": 166,
-   "h": 360
+   "w": 209,
+   "h": 460
   },
   "tower_double_blue": {
    "file": "assets/cards/tower_double_blue.webp",
-   "w": 166,
-   "h": 360
+   "w": 209,
+   "h": 460
   },
   "tower_catapult_red": {
    "file": "assets/cards/tower_catapult_red.webp",
-   "w": 206,
-   "h": 360
+   "w": 264,
+   "h": 461
   },
   "tower_catapult_blue": {
    "file": "assets/cards/tower_catapult_blue.webp",
-   "w": 206,
-   "h": 360
+   "w": 264,
+   "h": 461
   }
  },
  "clouds": [
   {
    "file": "assets/clouds/cloud_0.webp",
-   "w": 512,
-   "h": 441,
-   "kind": "puff"
+   "w": 377,
+   "h": 202,
+   "kind": "wisp"
   },
   {
    "file": "assets/clouds/cloud_1.webp",
-   "w": 512,
-   "h": 411,
-   "kind": "puff"
+   "w": 368,
+   "h": 182,
+   "kind": "wisp"
   },
   {
    "file": "assets/clouds/cloud_2.webp",
-   "w": 512,
-   "h": 418,
-   "kind": "puff"
+   "w": 371,
+   "h": 184,
+   "kind": "wisp"
   },
   {
    "file": "assets/clouds/cloud_3.webp",
-   "w": 512,
-   "h": 406,
-   "kind": "puff"
-  },
-  {
-   "file": "assets/clouds/cloud_4.webp",
-   "w": 512,
-   "h": 428,
-   "kind": "puff"
+   "w": 379,
+   "h": 199,
+   "kind": "wisp"
   }
- ]
+ ],
+ "fogNoise": {
+  "file": "assets/clouds/fog_noise.webp",
+  "w": 1024,
+  "h": 1024
+ },
+ "ui": {
+  "frame_medal": {
+   "file": "assets/ui/frame_medal.webp",
+   "w": 240,
+   "h": 240
+  },
+  "frame_medal_active": {
+   "file": "assets/ui/frame_medal_active.webp",
+   "w": 240,
+   "h": 240
+  },
+  "btn_attack": {
+   "file": "assets/ui/btn_attack.webp",
+   "w": 230,
+   "h": 256
+  },
+  "btn_horn": {
+   "file": "assets/ui/btn_horn.webp",
+   "w": 200,
+   "h": 200
+  },
+  "btn_close": {
+   "file": "assets/ui/btn_close.webp",
+   "w": 192,
+   "h": 192
+  },
+  "hud_bar": {
+   "file": "assets/ui/hud_bar.webp",
+   "w": 720,
+   "h": 114
+  },
+  "frame_card": {
+   "file": "assets/ui/frame_card.webp",
+   "w": 241,
+   "h": 320
+  },
+  "cost_seal": {
+   "file": "assets/ui/cost_seal.webp",
+   "w": 128,
+   "h": 128
+  },
+  "banner_red": {
+   "file": "assets/ui/banner_red.webp",
+   "w": 130,
+   "h": 180
+  },
+  "banner_blue": {
+   "file": "assets/ui/banner_blue.webp",
+   "w": 130,
+   "h": 180
+  }
+ }
 }

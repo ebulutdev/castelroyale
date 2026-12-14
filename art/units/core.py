@@ -51,7 +51,7 @@ class Pose:
         if self.hooks:
             for h in self.hooks:
                 h(self)
-            bpy.context.view_layer.update()
+                bpy.context.view_layer.update()
 
     def reset(self):
         self.vars = {}

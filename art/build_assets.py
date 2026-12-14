@@ -19,7 +19,7 @@ RENDER_PROFILES = {
     'draft': {'units': {'samples': 16, 'thresh': 0.05}, 'world': {'samples': 24, 'thresh': 0.04},
               'ground': {'samples': 24, 'thresh': 0.04}, 'icons': {'samples': 32, 'thresh': 0.03}},
     'final': {'units': {'samples': 80, 'thresh': 0.015}, 'world': {'samples': 128, 'thresh': 0.012},
-              'ground': {'samples': 128, 'thresh': 0.015}, 'icons': {'samples': 160, 'thresh': 0.008}},
+              'ground': {'samples': 160, 'thresh': 0.012}, 'icons': {'samples': 160, 'thresh': 0.008}},
 }
 TARGETS = [a for a in ARGS if not a.startswith('--')] or ['all']
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -85,9 +85,9 @@ def setup_gpu():
                 prefs.get_devices()
                 devs = [d for d in prefs.devices if d.type == dev_type]
                 if devs:
-                    # RTX 5070 (OptiX) + işlemci birlikte: Cycles ikisine birden iş dağıtır
+                    # RTX 5070 Ti (OptiX) tek başına: CPU senkronizasyon beklemesi olmadan en yüksek hız
                     for d in prefs.devices:
-                        d.use = d.type in (dev_type, 'CPU')
+                        d.use = (d.type == dev_type)
                     sc.cycles.device = 'GPU'
                     print('GPU:', dev_type, [d.name for d in prefs.devices if d.use])
                     return dev_type
@@ -351,23 +351,49 @@ def mat_ground():
     vec = tc.outputs['Object']
     bw = N.new('ShaderNodeRGBToBW')
     Lk.new(vc.outputs['Color'], bw.inputs[0])
-    # Kenarı hafif düzensizleştir
+    # Kenarı geniş ve çok ölçekli gürültüyle doğalca kır (keskin yol şeridi yerine organik aşınmış kuzey toprağı)
+    n_lo = noise(nt, vec, 1.8, detail=5, rough=0.6)
+    n_hi = noise(nt, vec, 8.5, detail=6, rough=0.58)
+    edge1 = N.new('ShaderNodeMath')
+    edge1.operation = 'MULTIPLY_ADD'
+    Lk.new(n_lo, edge1.inputs[0])
+    edge1.inputs[1].default_value = 0.42
+    Lk.new(bw.outputs[0], edge1.inputs[2])
     edge = N.new('ShaderNodeMath')
     edge.operation = 'MULTIPLY_ADD'
-    Lk.new(noise(nt, vec, 9.0), edge.inputs[0])
-    edge.inputs[1].default_value = 0.35
-    Lk.new(bw.outputs[0], edge.inputs[2])
+    Lk.new(n_hi, edge.inputs[0])
+    edge.inputs[1].default_value = 0.28
+    Lk.new(edge1.outputs[0], edge.inputs[2])
     ramp = N.new('ShaderNodeValToRGB')
-    ramp.color_ramp.elements[0].position = 0.5
-    ramp.color_ramp.elements[1].position = 0.68
+    ramp.color_ramp.interpolation = 'EASE'
+    ramp.color_ramp.elements[0].position = 0.58
+    ramp.color_ramp.elements[1].position = 0.98
     Lk.new(edge.outputs[0], ramp.inputs[0])
     fac = ramp.outputs['Color']
-    soil = mix_color(nt, noise(nt, vec, 3.0), (0.07, 0.11, 0.025), (0.16, 0.20, 0.05))
-    dirt = mix_color(nt, noise(nt, vec, 2.2, 8), (0.17, 0.11, 0.055), (0.30, 0.21, 0.11))
-    dirt = mix_color(nt, maprange(nt, noise(nt, vec, 14.0), -0.6, 0.6), dirt, (0.22, 0.17, 0.11))
+    soil = mix_color(nt, noise(nt, vec, 2.4), (0.065, 0.132, 0.025), (0.168, 0.238, 0.048))
+    # Çok yumuşak, göze batmayan aşınmış yosun-toprak izi (çimenle doğal kaynaşır)
+    dirt = mix_color(nt, noise(nt, vec, 2.2, 8), (0.115, 0.142, 0.062), (0.195, 0.205, 0.118))
+    dirt = mix_color(nt, maprange(nt, noise(nt, vec, 14.0), -0.45, 0.65), dirt, (0.095, 0.125, 0.055))
     facv = N.new('ShaderNodeRGBToBW')
     Lk.new(fac, facv.inputs[0])
     col = mix_color(nt, facv.outputs[0], soil, dirt)
+    # 3D tepe yükseltilerinde gri çakıl yerine sakin, zengin kuzey yosun-orman yeşili ton geçişi
+    geo = N.new('ShaderNodeNewGeometry')
+    sepz = N.new('ShaderNodeSeparateXYZ')
+    Lk.new(geo.outputs['Position'], sepz.inputs[0])
+    hz = N.new('ShaderNodeMath')
+    hz.operation = 'MULTIPLY_ADD'
+    Lk.new(noise(nt, vec, 1.4, detail=4), hz.inputs[0])
+    hz.inputs[1].default_value = 0.24
+    Lk.new(sepz.outputs['Z'], hz.inputs[2])
+    hmap = N.new('ShaderNodeMapRange')
+    hmap.clamp = True
+    hmap.interpolation_type = 'SMOOTHSTEP'
+    hmap.inputs['From Min'].default_value = 0.45
+    hmap.inputs['From Max'].default_value = 1.45
+    Lk.new(hz.outputs[0], hmap.inputs['Value'])
+    hill_moss = mix_color(nt, noise(nt, vec, 2.8, 6), (0.055, 0.115, 0.032), (0.125, 0.195, 0.055))
+    col = mix_color(nt, hmap.outputs['Result'], col, hill_moss)
     Lk.new(col, bs.inputs['Base Color'])
     bs.inputs['Roughness'].default_value = 0.95
     vor = N.new('ShaderNodeTexVoronoi')
@@ -452,6 +478,10 @@ WORLD_MATS = {
     'stone':   ({'rough': 0.88, 'nscale': 6, 'namt': 0.18, 'bump': 0.5, 'brick': {'w': 0.30, 'h': 0.15}, 'tint': 0.62},
                 {'cavity': 0.45, 'edge': 0.3, 'moss': 0.55}),
     'rock':    ({'rough': 0.85, 'nscale': 7, 'namt': 0.25, 'bump': 0.6, 'tint': 0.5}, {'cavity': 0.45, 'edge': 0.3, 'moss': 0.4}),
+    'cliff':   ({'rough': 0.78, 'nscale': 4.5, 'namt': 0.14, 'bump': 0.28, 'tint': 0.92},
+                {'cavity': 0.52, 'edge': 0.48, 'moss': 0.20}),
+    'foliage': ({'rough': 0.74, 'nscale': 9, 'namt': 0.12, 'bump': 0.14, 'translucent': 0.18},
+                {'cavity': 0.42, 'edge': 0.14}),
     'wood':    ({'rough': 0.78, 'nscale': 1.2, 'namt': 0.32, 'bump': 0.35, 'stretch': (14, 14, 1.2)},
                 {'cavity': 0.4, 'edge': 0.2, 'moss': 0.3}),
     'woodh':   ({'rough': 0.78, 'nscale': 1.2, 'namt': 0.32, 'bump': 0.35, 'stretch': (1.2, 14, 14)}, {'cavity': 0.4, 'edge': 0.2}),
@@ -667,7 +697,7 @@ def mesh_points(objs):
     dg = bpy.context.evaluated_depsgraph_get()
     pts = []
     for o in objs:
-        if o.type != 'MESH':
+        if o.type not in ('MESH', 'CURVE') or o.hide_render:
             continue
         oe = o.evaluated_get(dg)
         me = oe.to_mesh()
@@ -733,7 +763,7 @@ def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=N
         st.compression = 90
     else:
         st.color_mode = 'RGB'
-        st.quality = 90
+        st.quality = 95
     sc.render.filepath = path
     if render:
         bpy.ops.render.render(write_still=True)
@@ -761,7 +791,7 @@ def assemble(grid, out_path, fw, fh, cols):
 
 # ================================================================ modüller
 # Dünya bölümleri art/world/*.py, birlikler art/units/*.py içinde; hepsi bu ad alanında yüklenir (ortak sc/MAT/MB).
-WORLD_PARTS = ['ground', 'decor', 'barriers', 'towers', 'camps', 'icons', 'cards', 'clouds']
+WORLD_PARTS = ['ground', 'decor', 'barriers', 'towers', 'camps', 'icons', 'cards', 'clouds', 'ui']
 _ART = os.path.dirname(os.path.abspath(__file__))
 for _part in WORLD_PARTS:
     _p = os.path.join(_ART, 'world', _part + '.py')
@@ -776,6 +806,10 @@ def main():
     if want('icons'):
         render_profile('icons')
         render_icons(man)
+        render_profile('world')
+    if want('ui'):
+        render_profile('icons')
+        render_ui(man)
         render_profile('world')
     if want('clouds'):
         render_profile('world')

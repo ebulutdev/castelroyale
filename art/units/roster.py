@@ -1,4 +1,4 @@
-# Birlik tablosu: hangi iskelet + teçhizat + animasyon seti + ölçek
+# Birlik tablosu: sınıf silüetleri (body), geliştirilmiş teçhizat, animasyon seti ve ölçek
 # (art/units_anim.py bu dosyaları sırayla aynı ad alanına yükler; MB, empty, TEAM, render_view ... build_assets.py içinden gelir)
 
 # ================================================================ 4) BİRLİK TANIMLARI
@@ -12,10 +12,11 @@ def mk_human(cfg):
 
 def knight_cfg(team):
     tc = TEAM[team]
-    return {'pre': 'r_', 'cloth': (0.3, 0.3, 0.33), 'armor': 'plate', 'tabard': tc['cloth'], 'emb': emblem_color(team), 'trim': GOLD,
-            'helm': 'great', 'paint': tc['paint'], 'pauldrons': True, 'glove': (0.45, 0.46, 0.5), 'greaves': True,
-            'itemR': 'sword', 'itemL': 'shield_kite', 'blade': 0.5, 'pants': (0.5, 0.51, 0.55), 'boot': (0.4, 0.41, 0.45),
-            'cape': tc['cloth'], 'cape_trim': GOLD, 'pouch': False}
+    return {'pre': 'r_', 'body': {'sx': 1.10, 'wx': 0.98, 'hx': 1.02, 'limb': 1.06},
+            'cloth': (0.30, 0.30, 0.34), 'armor': 'plate', 'tabard': tc['cloth'], 'emb': emblem_color(team), 'trim': GOLD,
+            'helm': 'great', 'paint': tc['paint'], 'pauldrons': True, 'glove': (0.46, 0.48, 0.52), 'greaves': True,
+            'itemR': 'sword', 'itemL': 'shield_kite', 'blade': 0.52, 'pants': (0.50, 0.51, 0.55), 'boot': (0.40, 0.41, 0.45),
+            'cape': tc['cloth'], 'cape_trim': GOLD, 'cape_long': True, 'pouch': False}
 
 def mk_knight(team):
     def build(coll):
@@ -28,28 +29,36 @@ def mk_knight(team):
 
 def soldier_cfg(team):
     tc = TEAM[team]
-    return {'cloth': (0.36, 0.3, 0.22), 'armor': 'mail', 'tabard': tc['cloth'], 'emb': emblem_color(team), 'trim': emblem_color(team),
-            'helm': 'nasal', 'paint': tc['paint'], 'shoulder': (0.36, 0.37, 0.4), 'forearm': (0.3, 0.18, 0.09), 'glove': (0.26, 0.15, 0.07),
-            'itemR': 'sword', 'itemL': 'shield_round', 'pants': (0.25, 0.2, 0.15), 'boot': (0.24, 0.14, 0.07), 'scabbard': True}
+    return {'body': {'sx': 1.08, 'wx': 0.95, 'hx': 1.00, 'limb': 1.04},
+            'cloth': (0.36, 0.30, 0.22), 'armor': 'mail', 'tabard': tc['cloth'], 'emb': emblem_color(team), 'trim': emblem_color(team),
+            'helm': 'nasal', 'paint': tc['paint'], 'shoulder': (0.38, 0.39, 0.43), 'forearm': (0.30, 0.18, 0.09), 'glove': (0.26, 0.15, 0.07),
+            'knee_pad': True, 'itemR': 'sword', 'itemL': 'shield_round', 'pants': (0.25, 0.20, 0.15), 'boot': (0.24, 0.14, 0.07), 'scabbard': True}
 
 def archer_cfg(team):
     tc = TEAM[team]
-    dark = tuple(c * 0.42 + d for c, d in zip(tc['cloth'], (0.05, 0.035, 0.03)))   # koyu, mat takım rengi
-    olive = (0.2, 0.22, 0.13)
-    return {'cloth': olive, 'armor': 'gambeson', 'jerkin': (0.16, 0.09, 0.045), 'hood': dark, 'mantle': dark,
-            'trim': (0.12, 0.07, 0.04), 'sleeve': olive, 'paint': tc['paint'], 'helm': 'hood', 'quiver': True, 'bracer': True,
-            'knife': True, 'pouch': False, 'itemL': 'bow', 'glove': (0.16, 0.09, 0.045), 'pants': (0.18, 0.16, 0.12), 'shoulder': olive,
-            'spaulders': (0.2, 0.11, 0.05), 'boot': (0.17, 0.1, 0.05), 'beard': (0.11, 0.07, 0.045), 'stern': True,
-            'skin': (0.7, 0.48, 0.36)}
+    hood_col = tuple(c * 0.56 + d for c, d in zip(tc['cloth'], (0.04, 0.03, 0.025)))   # zengin orta çağ takım tonu
+    cloak_col = tuple(c * 0.48 + d for c, d in zip(tc['cloth'], (0.03, 0.025, 0.02)))
+    olive = (0.21, 0.24, 0.14)
+    return {'body': {'sx': 0.94, 'wx': 0.86, 'hx': 0.92, 'limb': 0.90},
+            'cloth': olive, 'armor': 'gambeson', 'jerkin': (0.18, 0.10, 0.048), 'hood': hood_col, 'mantle': hood_col,
+            'cape': cloak_col, 'cape_trim': (0.20, 0.12, 0.055), 'cape_split': True,
+            'trim': (0.16, 0.09, 0.045), 'sleeve': olive, 'paint': tc['paint'], 'helm': 'hood', 'quiver': True, 'bracer': True,
+            'knife': True, 'pouch': False, 'itemL': 'bow', 'glove': (0.17, 0.095, 0.048), 'pants': (0.18, 0.16, 0.12), 'shoulder': olive,
+            'spaulders': (0.22, 0.12, 0.055), 'boot': (0.18, 0.10, 0.05), 'beard': (0.12, 0.075, 0.045), 'stern': True,
+            'skin': (0.74, 0.52, 0.39)}
 
 def miner_cfg(team):
     tc = TEAM[team]
-    return {'cloth': tc['cloth'], 'sleeve': (0.55, 0.45, 0.32), 'paint': tc['paint'], 'helm': 'miner', 'beard': (0.4, 0.24, 0.12),
-            'itemR': 'pick', 'pants': (0.32, 0.24, 0.16), 'bag': True, 'belt': (0.3, 0.2, 0.1), 'glove': (0.32, 0.2, 0.1)}
+    return {'body': {'sx': 1.08, 'wx': 1.06, 'hx': 1.04, 'limb': 1.05},
+            'cloth': tc['cloth'], 'sleeve': (0.55, 0.45, 0.32), 'paint': tc['paint'], 'helm': 'miner', 'beard': (0.36, 0.21, 0.10),
+            'apron': True, 'apron_col': (0.28, 0.17, 0.09), 'apron_mat': 'leather', 'ore_pack': True,
+            'itemR': 'pick', 'pants': (0.28, 0.22, 0.15), 'belt': (0.24, 0.14, 0.07), 'glove': (0.28, 0.17, 0.09)}
 
 def cook_cfg(team):
     tc = TEAM[team]
-    return {'cloth': (0.9, 0.88, 0.84), 'sleeve': (0.92, 0.9, 0.86), 'paint': tc['paint'], 'helm': 'chef', 'apron': True,
+    return {'body': {'sx': 1.04, 'wx': 1.18, 'hx': 1.10, 'limb': 1.00},
+            'cloth': (0.91, 0.89, 0.84), 'sleeve': (0.93, 0.91, 0.86), 'paint': tc['paint'], 'helm': 'chef', 'apron': True,
+            'apron_col': (0.97, 0.96, 0.92), 'mustache': (0.26, 0.15, 0.08),
             'itemR': 'ladle', 'pants': tc['cloth'], 'belt': tc['cloth'], 'pouch': False}
 
 def H(fn, st):
@@ -100,8 +109,6 @@ def unit_table():
         U['cook_' + team] = (mk_human(cook_cfg(team)), worker_anims('ladle'), 2.0, 1.4)
     return U
 
-
-# animasyon normal hızda oynarken birimin yerdeki hızı (m/sn): istemci adım hızını buna göre ölçekler, ayak kaymaz
 def anim_speeds(name):
     if name.startswith('knight'):
         return {'walk': KNIGHT_SPEED['walk'], 'run': KNIGHT_SPEED['run']}

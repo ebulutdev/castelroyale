@@ -4,8 +4,8 @@
 #  - zemin gölgesi yok (kart zemini CSS ile gelir), kenara sıfır boşlukla sıkı kırpılmış,
 #  - en uzun kenar CARD_FIT px (kart ~110 css px; 3x ekranlarda keskin), WebP (küçük dosya, alfa korunur).
 # Oyundaki sprite'lardan ayrıdır: oyun görünümü değişmez, kartlar kendi görsellerini kullanır.
-CARD_FIT = 360
-CARD_PAD = 4
+CARD_FIT = 460
+CARD_PAD = 6
 CARD_DIR = os.path.join(OUT, 'cards')
 
 def card_wall(builder_post, builder_arm, bevel):
@@ -45,20 +45,39 @@ def card_list():
     return out
 
 def card_lights():
-    """Kart ışığı: oyundaki güneş ve ton eşlemesi (Khronos PBR Neutral: renkler oyunla birebir) + arkadan sıcak
-    kontur ışığı (siluet kartın koyu zemininden ayrılır) + hafif pozlama artışı (küçük boyutta canlı okunur)."""
+    """
+    Üst düzey 3D stüdyo kahraman kart ışığı (AgX Medium High Contrast):
+      - Zengin, doygun çatı/ahşap/metal renkleri (soluk/pastel değil!)
+      - Sol-üstten sıcak altın-güneş ana ışığı (3D gölge derinliği)
+      - Sağ-alttan serin kuzey fiyort dolgu ışığı
+      - Arkadan keskin sıcak altın-krem kontur ışığı (koyu fiyort kart zemininden jilet gibi ayrılır!).
+    """
+    sun = bpy.data.objects['Sun']
+    hidden = sun.hide_render
+    sun.hide_render = True
     vs = sc.view_settings
     bg = sc.world.node_tree.nodes['Background'].inputs[1]
-    saved = (vs.exposure, bg.default_value)
-    vs.exposure = 0.25
-    bg.default_value = saved[1] * 0.5   # ortam kısılır: biçimi güneş belirler, gölgeli yüzler koyulaşır
-    rim = add_sun('Card_rim', U * 0.9 + D * -0.8, 2.4, 8, (1.0, 0.86, 0.66), False)
+    saved = (vs.exposure, vs.view_transform, vs.look, bg.default_value)
+    vs.exposure = 0.08
+    bg.default_value = 0.26
+    try:
+        vs.view_transform = 'AgX'
+        vs.look = 'AgX - Medium High Contrast'
+    except Exception:
+        pass
+    lights = [
+        add_sun('Card_key',  RB * -0.58 + U * 0.82 + D * 0.95, 4.4, 9,  (1.00, 0.93, 0.82), True),
+        add_sun('Card_fill', RB *  0.90 + U * -0.25 + D * 0.75, 1.05, 32, (0.72, 0.86, 1.00), False),
+        add_sun('Card_rim',  RB *  0.22 + U * 0.92 + D * -0.82, 3.0, 8,  (1.00, 0.88, 0.64), False),
+    ]
 
     def restore():
-        vs.exposure, bg.default_value = saved
-        L = rim.data
-        bpy.data.objects.remove(rim, do_unlink=True)
-        bpy.data.lights.remove(L)
+        sun.hide_render = hidden
+        vs.exposure, vs.view_transform, vs.look, bg.default_value = saved
+        for o in lights:
+            L = o.data
+            bpy.data.objects.remove(o, do_unlink=True)
+            bpy.data.lights.remove(L)
     return restore
 
 def render_cards(man):

@@ -140,8 +140,20 @@ def to_webp(png):
     s.file_format, s.color_mode, s.quality = 'WEBP', 'RGBA', WEBP_QUALITY
     im = bpy.data.images.load(png)
     out = png[:-4] + '.webp'
-    im.save_render(out, scene=sc)
+    tmp_out = os.path.join(TMP, f'_webp_{os.path.basename(out)}')
+    im.save_render(tmp_out, scene=sc)
     bpy.data.images.remove(im)
+    for attempt in range(6):
+        try:
+            os.replace(tmp_out, out)
+            break
+        except PermissionError:
+            import time as _time
+            _time.sleep(0.15 * (attempt + 1))
+    else:
+        import shutil as _shutil
+        _shutil.copyfile(tmp_out, out)
+        os.remove(tmp_out)
     vs.view_transform, vs.look, vs.exposure, s.file_format, s.color_mode, s.quality = saved
     return out
 

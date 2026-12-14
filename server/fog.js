@@ -7,7 +7,7 @@
 // Yürüyüş rotası yalnız açık parçalar ve köprülerden geçer (Dijkstra). İki komşu açık parça her zaman
 // dışbükey bir dikdörtgen oluşturur; bu yüzden düz çizgiler kapalı bulutun üstüne basmaz.
 const COLS = [[-24, -8], [-8, 8], [8, 24]];
-const ROWS = [[-32, -8.5], [-8.5, 6], [6, 20.5], [20.5, 34.75]];
+const ROWS = [[-19.5, -6.5], [-6.5, 6], [6, 20.5], [20.5, 34.75]];
 
 const PATCHES = [];
 for (let r = 0; r < ROWS.length; r++) {

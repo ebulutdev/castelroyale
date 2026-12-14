@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "Kule İttifakı",
+    "slug": "kule-ittifaki",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#070d14",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "backgroundColor": "#070d14",
+      "resizeMode": "contain"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true,
+          "NSAllowsLocalNetworking": true
+        }
+      }
+    },
+    "android": {
+      "backgroundColor": "#070d14",
+      "usesCleartextTraffic": true,
+      "adaptiveIcon": {
+        "backgroundColor": "#070d14",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "gamePort": 3000,
+      "fallbackHost": "192.168.1.47"
+    },
+    "plugins": [
+      "expo-status-bar"
+    ]
+  }
+}

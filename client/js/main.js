@@ -2,19 +2,28 @@
 import { SERVER_URL } from './config.js';
 import { GameScene } from './scene.js';
 import { store } from './store.js';
+import { sfx, unlockAudio } from './sfx.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
 const TEAM_CSS = { red: '#e04a3a', blue: '#3d82e6' };
 
+window.addEventListener('pointerdown', unlockAudio, { passive: true, once: true });
+
 store.manifest = await fetch('assets/manifest.json').then((r) => r.json());
+store.sfx = sfx;
+
+// Uzun telefonlarda (19.5:9 / 20:9) sağ-sol köprüleri kırpmadan tam ekran dolduran dinamik tuval boyutu
+const appRect = app.getBoundingClientRect();
+const viewAspect = appRect.width > 0 ? appRect.height / appRect.width : 16 / 9;
+const GAME_W = 720;
+const GAME_H = Math.round(GAME_W * Math.max(1.5, Math.min(2.35, viewAspect)));
 
 window.game = new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'game',
-  backgroundColor: '#2d3d1a',
-  // ENVELOP: tuval ekranı her zaman tam kaplar (uzun telefonlarda üst/alt siyah bant olmaz, taşan kenar kırpılır)
-  scale: { mode: Phaser.Scale.ENVELOP, autoCenter: Phaser.Scale.CENTER_BOTH, width: 720, height: 1280 },
+  backgroundColor: '#070d14',
+  scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH, width: GAME_W, height: GAME_H },
   render: { antialias: true, mipmapFilter: 'LINEAR_MIPMAP_LINEAR' },
   input: { activePointers: 3 },
   scene: [GameScene],
@@ -33,17 +42,26 @@ function costTag(n) {
   return t;
 }
 
-// Kaynak tabelası: altın, yemek, ordu. Değer değişince sayı zıplar, artış altın kıvılcımıyla belli olur.
+// Yekpare Northgard üst kaynak çubuğu: altın, yiyecek (+üretim +doluluk göstergesi), ordu (+kapasite çubuğu).
+// Sayılar yerinde sabit genişlikte güncellenir; kayma veya zıplama hatası olmaz.
 const hud = {};
 function setupHud() {
   const I = store.manifest.icons;
   for (const [id, icon] of [['rGold', I.coin], ['rFood', I.food], ['rArmy', I.helmet]]) {
     const el = $(id);
     el.querySelector('i').style.backgroundImage = `url(${icon})`;
-    hud[id] = { el, b: el.querySelector('b'), v: null };
+    hud[id] = {
+      el,
+      b: el.querySelector('b'),
+      rate: el.querySelector('.rate'),
+      fill: el.querySelector('.fill'),
+      v: null,
+      text: '',
+      rateText: '',
+    };
   }
 }
-function setRes(id, v, text, low = false) {
+function setRes(id, v, text, opts = {}) {
   const h = hud[id];
   if (!h) return;
   if (h.v !== null && v !== h.v) {
@@ -52,8 +70,22 @@ function setRes(id, v, text, low = false) {
     h.el.classList.add(v > h.v ? 'up' : 'down');
   }
   h.v = v;
-  h.b.textContent = text;
-  h.el.classList.toggle('low', low);
+  if (h.text !== text) {
+    h.text = text;
+    h.b.textContent = text;
+  }
+  if (h.rate) {
+    const rt = opts.rate > 0 ? `+${opts.rate}` : '';
+    if (h.rateText !== rt) {
+      h.rateText = rt;
+      h.rate.textContent = rt;
+      h.rate.classList.toggle('on', opts.rate > 0);
+    }
+  }
+  if (h.fill && opts.frac !== undefined) {
+    h.fill.style.transform = `scaleX(${Math.max(0, Math.min(1, opts.frac)).toFixed(3)})`;
+  }
+  h.el.classList.toggle('low', !!opts.low);
 }
 // Yapı kartları: altta üç kategori madalyonu (Kışla / Hizmet / Savunma). Dokununca kartlar haritanın üzerinde
 // kutusuz bir yelpaze olarak açılır. Karta dokun = seç (deste kapanır, madalyon kalkıp parlar; haritada basılı tutup
@@ -152,13 +184,19 @@ function buildPalette(team) {
         <div class="lim"></div>`;
       el.querySelector('.art').style.backgroundImage = art.bg;
 
+      el.addEventListener('pointerdown', () => haptic('light'));
       el.addEventListener('click', () => {
+        el.blur?.();
         if (el.classList.contains('poor')) {
+          haptic('heavy');
+          sfx.deny();
           el.classList.remove('deny');
           void el.offsetWidth;
           el.classList.add('deny');
           return;
         }
+        haptic('medium');
+        sfx.click();
         setTool(store.tool === tier ? 0 : tier);
         if (store.tool) openTray(openCat);
       });
@@ -173,13 +211,17 @@ function buildPalette(team) {
     const art = cardArt(cat.tiers[cat.id === 'def' ? 2 : 0], team);
     b.innerHTML = `<div class="medal"><div class="art"></div><div class="pick"></div><div class="ring"></div></div><div class="label">${cat.name}</div>`;
     b.querySelector('.art').style.backgroundImage = art.bg;
+    b.addEventListener('pointerdown', () => haptic('light'));
     b.addEventListener('click', () => {
-      // bu kategoriden bir yapı seçiliyken (tepsi kapalı) madalyona dokunmak seçimi bırakır: ✕ gerekmez
+      b.blur?.();
       const hasSelected = cat.tiers.includes(store.tool);
       if (hasSelected && !openCat) {
+        sfx.click();
         setTool(0);
         return;
       }
+      if (openCat !== cat.id) sfx.cardOpen();
+      else sfx.click();
       openTray(cat.id);
     });
     stop(b);
@@ -191,8 +233,51 @@ function buildPalette(team) {
 const socket = io(SERVER_URL);
 const urlRoom = new URLSearchParams(location.search).get('room');
 
-store.tap = () => socket.emit('action', { type: 'tap' });
-store.send = (a) => socket.emit('action', a);
+// Expo / React Native WebView yerel dokunsal titreşim köprüsü (tarayıcıda sessizce atlanır)
+function haptic(style = 'light') {
+  try {
+    window.ReactNativeWebView?.postMessage(JSON.stringify({ type: 'haptic', style }));
+  } catch {}
+}
+// Android geri tuşu (Expo WebView): önce açık tepsiyi, sonra seçili aracı/birlikleri kapatır
+window.__handleMobileBack = () => {
+  if (openCat) {
+    store.closeTray?.();
+    haptic('light');
+    return true;
+  }
+  if (store.tool) {
+    setTool(0);
+    haptic('light');
+    return true;
+  }
+  const sc = window.game?.scene?.getScene?.('game');
+  if (sc && sc.sel && sc.sel.size > 0) {
+    sc.clearSel();
+    haptic('light');
+    return true;
+  }
+  return false;
+};
+
+store.haptic = haptic;
+store.tap = () => {
+  haptic('light');
+  socket.emit('action', { type: 'tap' });
+};
+store.send = (a) => {
+  if (a?.type === 'attack') {
+    haptic('heavy');
+    sfx.attack();
+  } else if (a?.type === 'camp' || a?.type === 'build') {
+    haptic('medium');
+    sfx.build();
+  } else if (a?.type === 'upgrade') {
+    haptic('medium');
+    sfx.upgrade();
+  }
+  socket.emit('action', a);
+};
 
 // Ekran ortasında kısa duyuru
 function banner(text, color, small) {
@@ -238,19 +323,21 @@ socket.on('state', (s) => {
 
   const building = s.phase === 'prep' || s.phase === 'waiting';
   $('palette').classList.toggle('on', building);
-  // Kaynak tabelası
+  // Yekpare Northgard üst kaynak çubuğu (+maden/aşçı gelir göstergesi + kapasite şeritleri)
   const me = store.myTeam;
+  const mine = s.build?.[me] || [];
   const gold = s.points?.[me] ?? 0;
   const food = s.food?.[me] ?? 0;
   const army = building || s.phase === 'split' ? s.base[me].length : s.units.filter((u) => u[1] === (me === 'red' ? 0 : 1)).length;
-  setRes('rGold', gold, String(gold));
-  setRes('rFood', food, String(food), building && food === 0);
-  setRes('rArmy', army, `${army}/20`);
+  const mines = mine.filter((e) => e[2] === 13).length;
+  const cooks = mine.filter((e) => e[2] === 14).length;
+  setRes('rGold', gold, String(gold), { rate: mines });
+  setRes('rFood', food, String(food), { low: building && food <= 4, rate: cooks, frac: food / 40 });
+  setRes('rArmy', army, `${army}/20`, { frac: army / 20 });
   $('hud').classList.toggle('battle', !building);
   if (!building && store.tool) setTool(0);
   if (!building) store.closeTray();
-  const pts = s.points?.[store.myTeam] ?? 0;
-  const mine = s.build?.[store.myTeam] || [];
+  const pts = gold;
   for (const b of boxes) {
     const t = +b.dataset.tier;
     const have = t >= 11 ? mine.filter((e) => e[2] === t).length : 0;
