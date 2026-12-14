@@ -10,22 +10,22 @@ DLEATHER = (0.19, 0.10, 0.045)
 
 # ---------------------------------------------------------------- birlik malzemeleri
 UNIT_MATS = {
-    #  ad:      mat_base argümanları                                                     cavity edge  ekstra
-    'plain':   (dict(rough=0.58, namt=0.05, bump=0),                                     0.35, 0.10, {}),
-    'cloth':   (dict(rough=0.86, nscale=95, namt=0.09, bump=0.20),                       0.48, 0.08, {'Sheen Weight': 0.72, 'Sheen Roughness': 0.38}),
-    'skin':    (dict(rough=0.46, nscale=24, namt=0.05, bump=0.04),                       0.28, 0.0, {'Subsurface Weight': 0.22, 'Subsurface Scale': 0.022}),
-    'gold':    (dict(rough=0.22, metal=1.0, nscale=140, namt=0.04, bump=0.12),           0.50, 0.38, {'Coat Weight': 0.22, 'Coat Roughness': 0.07}),
-    'metal':   (dict(rough=0.28, metal=1.0, nscale=140, namt=0.06, bump=0.15),           0.50, 0.38, {'Coat Weight': 0.18}),
-    'steel':   (dict(rough=0.20, metal=1.0, nscale=165, namt=0.05, bump=0.18),           0.52, 0.48, {'Coat Weight': 0.28, 'Coat Roughness': 0.05}),
-    'mail':    (dict(rough=0.46, metal=1.0, nscale=340, namt=0.48, bump=1.25),           0.68, 0.24, {}),
-    'leather': (dict(rough=0.50, nscale=30, namt=0.20, bump=0.38),                       0.52, 0.34, {'Coat Weight': 0.10, 'Coat Roughness': 0.32}),
-    'wood':    (dict(rough=0.72, nscale=1.2, namt=0.34, bump=0.38, stretch=(14, 14, 1.2)), 0.46, 0.26, {}),
-    'woodh':   (dict(rough=0.72, nscale=1.2, namt=0.34, bump=0.38, stretch=(1.2, 14, 14)), 0.46, 0.26, {}),
-    'tile':    (dict(rough=0.58, nscale=12, namt=0.16, bump=0.3),                        0.40, 0.20, {}),
-    'coat':    (dict(rough=0.44, nscale=65, namt=0.08, bump=0.07, sheen=0.36),           0.38, 0.0, {'Sheen Roughness': 0.32}),
-    'hair':    (dict(rough=0.46, nscale=2.4, namt=0.36, bump=0.55, stretch=(16, 16, 1.0), sheen=0.45), 0.52, 0.0, {}),
-    'hoof':    (dict(rough=0.32, nscale=40, namt=0.10, bump=0.16),                       0.32, 0.22, {}),
-    'lamp':    (dict(rough=0.3, namt=0.0, bump=0, emission=14.0),                        0.0, 0.0, {}),
+    #  ad:      mat_base argümanları                                                                cavity edge  ekstra
+    'plain':   (dict(rough=0.58, namt=0.05, bump=0),                                                0.35, 0.10, {}),
+    'cloth':   (dict(rough=0.86, rough_var=0.06, nscale=95, namt=0.10, bump=0.22),                  0.48, 0.08, {'Sheen Weight': 0.78, 'Sheen Roughness': 0.36}),
+    'skin':    (dict(rough=0.46, rough_var=0.05, nscale=24, namt=0.05, bump=0.04),                  0.28, 0.0, {'Subsurface Weight': 0.22, 'Subsurface Scale': 0.022}),
+    'gold':    (dict(rough=0.21, rough_var=0.06, metal=1.0, nscale=140, namt=0.05, bump=0.14),      0.52, 0.40, {'Coat Weight': 0.26, 'Coat Roughness': 0.06}),
+    'metal':   (dict(rough=0.27, rough_var=0.09, metal=1.0, nscale=140, namt=0.07, bump=0.18),      0.52, 0.40, {'Coat Weight': 0.20}),
+    'steel':   (dict(rough=0.19, rough_var=0.07, metal=1.0, nscale=165, namt=0.06, bump=0.20),      0.54, 0.50, {'Coat Weight': 0.30, 'Coat Roughness': 0.05}),
+    'mail':    (dict(rough=0.44, rough_var=0.12, metal=1.0, nscale=340, namt=0.48, bump=1.28),      0.68, 0.28, {}),
+    'leather': (dict(rough=0.48, rough_var=0.12, nscale=30, namt=0.22, bump=0.40),                  0.54, 0.36, {'Coat Weight': 0.12, 'Coat Roughness': 0.30}),
+    'wood':    (dict(rough=0.70, rough_var=0.12, nscale=1.2, namt=0.34, bump=0.40, stretch=(14, 14, 1.2)), 0.48, 0.28, {}),
+    'woodh':   (dict(rough=0.70, rough_var=0.12, nscale=1.2, namt=0.34, bump=0.40, stretch=(1.2, 14, 14)), 0.48, 0.28, {}),
+    'tile':    (dict(rough=0.58, rough_var=0.12, nscale=12, namt=0.16, bump=0.32),                  0.42, 0.22, {}),
+    'coat':    (dict(rough=0.44, rough_var=0.06, nscale=65, namt=0.08, bump=0.08, sheen=0.40),      0.38, 0.0, {'Sheen Roughness': 0.30}),
+    'hair':    (dict(rough=0.46, rough_var=0.08, nscale=2.4, namt=0.36, bump=0.55, stretch=(16, 16, 1.0), sheen=0.45), 0.52, 0.0, {}),
+    'hoof':    (dict(rough=0.32, rough_var=0.08, nscale=40, namt=0.10, bump=0.16),                  0.32, 0.22, {}),
+    'lamp':    (dict(rough=0.3, namt=0.0, bump=0, emission=16.0),                                   0.0, 0.0, {}),
 }
 
 def ensure_materials():

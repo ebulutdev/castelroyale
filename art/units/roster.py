@@ -29,9 +29,9 @@ def mk_knight(team):
 
 def soldier_cfg(team):
     tc = TEAM[team]
-    return {'body': {'sx': 1.08, 'wx': 0.95, 'hx': 1.00, 'limb': 1.04},
+    return {'body': {'sx': 1.10, 'wx': 0.95, 'hx': 1.00, 'limb': 1.05},
             'cloth': (0.36, 0.30, 0.22), 'armor': 'mail', 'tabard': tc['cloth'], 'emb': emblem_color(team), 'trim': emblem_color(team),
-            'helm': 'nasal', 'paint': tc['paint'], 'shoulder': (0.38, 0.39, 0.43), 'forearm': (0.30, 0.18, 0.09), 'glove': (0.26, 0.15, 0.07),
+            'helm': 'nasal', 'paint': tc['paint'], 'pauldrons': True, 'shoulder': (0.42, 0.44, 0.48), 'forearm': (0.30, 0.18, 0.09), 'glove': (0.26, 0.15, 0.07),
             'knee_pad': True, 'itemR': 'sword', 'itemL': 'shield_round', 'pants': (0.25, 0.20, 0.15), 'boot': (0.24, 0.14, 0.07), 'scabbard': True}
 
 def archer_cfg(team):
@@ -102,11 +102,11 @@ KNIGHT_ANIMS = {
 def unit_table():
     U = {}
     for team in ('red', 'blue'):
-        U['soldier_' + team] = (mk_human(soldier_cfg(team)), human_anims('sword', (H(h_whirl, 'sword'), 10, False, 16, 5)), 2.0, 1.5)
-        U['archer_' + team] = (mk_human(archer_cfg(team)), human_anims('bow', (H(h_volley, 'bow'), 10, False, 13, 6)), 2.0, 1.5)
-        U['knight_' + team] = (mk_knight(team), KNIGHT_ANIMS, 1.8, 1.4)
-        U['miner_' + team] = (mk_human(miner_cfg(team)), worker_anims('pick'), 2.0, 1.4)
-        U['cook_' + team] = (mk_human(cook_cfg(team)), worker_anims('ladle'), 2.0, 1.4)
+        U['soldier_' + team] = (mk_human(soldier_cfg(team)), human_anims('sword', (H(h_whirl, 'sword'), 10, False, 16, 5)), 2.2, 1.80)
+        U['archer_' + team] = (mk_human(archer_cfg(team)), human_anims('bow', (H(h_volley, 'bow'), 10, False, 13, 6)), 2.2, 1.80)
+        U['knight_' + team] = (mk_knight(team), KNIGHT_ANIMS, 2.0, 1.60)
+        U['miner_' + team] = (mk_human(miner_cfg(team)), worker_anims('pick'), 2.0, 1.65)
+        U['cook_' + team] = (mk_human(cook_cfg(team)), worker_anims('ladle'), 2.0, 1.65)
     return U
 
 def anim_speeds(name):

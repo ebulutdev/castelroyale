@@ -53,8 +53,12 @@ def card_lights():
       - Arkadan keskin sıcak altın-krem kontur ışığı (koyu fiyort kart zemininden jilet gibi ayrılır!).
     """
     sun = bpy.data.objects['Sun']
+    srim = bpy.data.objects.get('SceneRim')
     hidden = sun.hide_render
+    hidden_rim = srim.hide_render if srim else None
     sun.hide_render = True
+    if srim:
+        srim.hide_render = True
     vs = sc.view_settings
     bg = sc.world.node_tree.nodes['Background'].inputs[1]
     saved = (vs.exposure, vs.view_transform, vs.look, bg.default_value)
@@ -73,6 +77,8 @@ def card_lights():
 
     def restore():
         sun.hide_render = hidden
+        if srim:
+            srim.hide_render = hidden_rim
         vs.exposure, vs.view_transform, vs.look, bg.default_value = saved
         for o in lights:
             L = o.data

@@ -48,6 +48,74 @@ def timber_window(mb, c, ea, en, w, h, paint):
         for k in (-1, 0, 1):
             mb.beam(sc_ + ea * (k * w * 0.16) - up * (h / 2), sc_ + ea * (k * w * 0.16) + up * (h / 2), 0.006, 0.034, en, tuple(v * 0.6 for v in paint), 'wood')
 
+def nordic_shield(mb, center, ea, en, r, tc):
+    """Dövme demir çemberli, çelik göbekli ve perçinli kuzey klan kalkanı."""
+    c, ea, en = Vector(center), Vector(ea).normalized(), Vector(en).normalized()
+    up = Vector((0, 0, 1))
+    # Dış demir çember + boyalı ahşap gövde
+    mb.cyl(c, c + en * 0.022, r, r, 16, (0.20, 0.21, 0.24), 'metal')
+    mb.cyl(c + en * 0.014, c + en * 0.028, r * 0.88, r * 0.88, 16, tc['paint'], 'woodh')
+    # Çapraz klan altın kuşağı
+    mb.obox(c + en * 0.029, ea * (r * 0.84), up * (r * 0.14), en * 0.005, (0.82, 0.64, 0.22), 'gold')
+    mb.obox(c + en * 0.029, ea * (r * 0.14), up * (r * 0.84), en * 0.005, (0.82, 0.64, 0.22), 'gold')
+    # Orta çelik göbek (umbo)
+    mb.sphere(c + en * 0.028, r * 0.28, (1.0, 1.0, 0.72), (0.64, 0.66, 0.70), 'metal', 10, 6)
+    for k in range(6):
+        a = k * math.pi / 3.0
+        rp = c + ea * (math.cos(a) * r * 0.92) + up * (math.sin(a) * r * 0.92) + en * 0.026
+        mb.sphere(rp, r * 0.06, (1, 1, 1), (0.76, 0.60, 0.22), 'gold', 5, 3)
+
+
+def nordic_rune_sigil(mb, center, ea, en, s=0.14):
+    """Kuzey klan rün kabartması (ᛟ / ᛏ geometrik oyma altın-bronz arma)."""
+    c, ea, en = Vector(center), Vector(ea).normalized(), Vector(en).normalized()
+    up = Vector((0, 0, 1))
+    gold = (0.86, 0.66, 0.22)
+    iron = (0.16, 0.17, 0.20)
+    mb.obox(c + en * 0.012, ea * (s * 1.15), up * (s * 1.15), en * 0.012, iron, 'metal')
+    # Elmas rün kolları
+    pts = [
+        (c - up * s, c + ea * (s * 0.65)),
+        (c + ea * (s * 0.65), c + up * s),
+        (c + up * s, c - ea * (s * 0.65)),
+        (c - ea * (s * 0.65), c - up * s),
+        (c - up * (s * 0.95), c + up * (s * 0.95)),
+    ]
+    for a, b in pts:
+        mb.beam(a + en * 0.022, b + en * 0.022, s * 0.19, 0.014, en, gold, 'gold')
+
+
+def iron_brazier(mb, pos, scale=1.0):
+    """Dövme demir ayaklı kuzey ateş çanağı (canlı meşale alevi oturacağı sıcak korlu çanak)."""
+    p = Vector(pos)
+    iron = (0.16, 0.17, 0.20)
+    for k in range(4):
+        a = k * math.pi / 2.0 + math.pi / 4.0
+        b0 = p + Vector((math.cos(a) * 0.13 * scale, math.sin(a) * 0.13 * scale, 0.0))
+        b1 = p + Vector((math.cos(a) * 0.06 * scale, math.sin(a) * 0.06 * scale, 0.26 * scale))
+        mb.cyl(b0, b1, 0.016 * scale, 0.013 * scale, 6, iron, 'metal')
+    mb.lathe([(0.0, 0.0), (0.09 * scale, 0.01 * scale), (0.15 * scale, 0.08 * scale),
+              (0.165 * scale, 0.12 * scale), (0.145 * scale, 0.13 * scale), (0.0, 0.09 * scale)],
+             p + Vector((0, 0, 0.23 * scale)), 16, iron, 'metal')
+    # Sıcak parlayan kor yatağı
+    mb.sphere(p + Vector((0, 0, 0.34 * scale)), 0.11 * scale, (1.0, 1.0, 0.45), (1.0, 0.46, 0.08), 'lamp', 10, 6)
+    return p + Vector((0, 0, 0.37 * scale))
+
+
+def wall_torch_sconce(mb, wall_pt, out_dir):
+    """Duvara perçinli dövme demir meşale kolu + sıcak kor başlığı."""
+    p = Vector(wall_pt)
+    n = Vector(out_dir).normalized()
+    iron = (0.14, 0.15, 0.18)
+    mb.obox(p + n * 0.015, Vector((0.03, 0.03, 0.0)) * 0.0 + n.cross(Vector((0, 0, 1))).normalized() * 0.035,
+            Vector((0, 0, 0.08)), n * 0.015, iron, 'metal')
+    tip = p + n * 0.16 + Vector((0, 0, 0.12))
+    mb.cyl(p + n * 0.02 - Vector((0, 0, 0.04)), tip, 0.018, 0.026, 8, iron, 'metal')
+    mb.lathe([(0.022, 0.0), (0.058, 0.05), (0.064, 0.075), (0.048, 0.075)], tip, 12, iron, 'metal')
+    mb.sphere(tip + Vector((0, 0, 0.06)), 0.042, (1.0, 1.0, 0.85), (1.0, 0.56, 0.12), 'lamp', 8, 5)
+    return tip + Vector((0, 0, 0.08))
+
+
 # Hasar durumları: ad → (canın üst eşiği, kiremit düşme oranı, şiddet)
 DAMAGE_STATES = {'intact': (1.0, 0.0, 0.0), 'damaged': (0.66, 0.14, 0.45), 'ruined': (0.33, 0.5, 1.0)}
 
@@ -178,8 +246,9 @@ def build_tower(coll, team, level, state='intact'):
             mb.box(x0, fy - 0.01, z0 + 0.005, x1, fy + 0.035, z1 - 0.005, jit((0.70, 0.67, 0.61), rng, 0.08), 'rock')
     mb.box(X - 0.42, fy, -0.01, X + 0.42, fy + 0.28, 0.1, (0.56, 0.54, 0.5), 'rock')
 
-    # Fenerler (kapı yanları) + nokta ışıklar
+    # Fenerler (kapı yanları) + dövme demir avlu ateş çanakları + duvar meşaleleri + nokta ışıklar
     lantern_pts = []
+    torch_pts = []
     for sx in (-1, 1):
         lp = Vector((X + sx * 0.55, fy + 0.13, 0.98))
         mb.beam(Vector((X + sx * 0.55, fy, 1.08)), lp + Vector((0, 0, 0.1)), 0.02, 0.02, (1, 0, 0), (0.1, 0.1, 0.1), 'metal')
@@ -188,14 +257,43 @@ def build_tower(coll, team, level, state='intact'):
             mb.box(lp.x + cx * 0.05 - 0.008, lp.y + cy * 0.05 - 0.008, lp.z - 0.08, lp.x + cx * 0.05 + 0.008, lp.y + cy * 0.05 + 0.008, lp.z + 0.07, (0.08, 0.08, 0.08), 'metal')
         mb.lathe([(0.075, 0.0), (0.0, 0.07)], (lp.x, lp.y, lp.z + 0.06), 4, (0.08, 0.08, 0.08), 'metal', smooth=False)
         L = bpy.data.lights.new(f'lamp{sx}', 'POINT')
-        L.energy = 6.0
-        L.color = (1.0, 0.62, 0.3)
-        L.shadow_soft_size = 0.05
+        L.energy = 8.5
+        L.color = (1.0, 0.54, 0.18)
+        L.shadow_soft_size = 0.07
         lo = bpy.data.objects.new(f'lamp{sx}', L)
-        lo.location = lp + Vector((0, 0.07, 0))
+        lo.location = lp + Vector((0, 0.09, 0))
         coll.objects.link(lo)
         lo.parent = MIRROR
         lantern_pts.append(lp)
+        torch_pts.append(lp + Vector((0, 0.01, 0.02)))
+
+    # Avlu girişi yanında dövme demir ateş çanağı (Northgard sıcaklık kontrastı)
+    if state != 'ruined':
+        bp_l = iron_brazier(mb, (X - 0.68, fy + 0.30, 0.0), scale=0.92)
+        torch_pts.append(bp_l)
+        # Yan duvar (+X) meşale kolu
+        tp_x = wall_torch_sconce(mb, (X + hw, Y + 0.42, Hs - 0.34), (1, 0, 0))
+        torch_pts.append(tp_x)
+        Lb = bpy.data.lights.new('brazier_l', 'POINT')
+        Lb.energy = 10.0
+        Lb.color = (1.0, 0.48, 0.14)
+        Lb.shadow_soft_size = 0.09
+        lbo = bpy.data.objects.new('brazier_l', Lb)
+        lbo.location = bp_l + Vector((0, 0.04, 0.08))
+        coll.objects.link(lbo)
+        lbo.parent = MIRROR
+
+    # Taş duvar üzerinde rölyef yontma kaya blokları + demir perçinli köşe köşebentleri
+    for z_band in (0.48, Hs - 0.14):
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                cx, cy = X + sx * (hw + 0.022), Y + sy * (hw + 0.022)
+                mb.box(cx - 0.04, cy - 0.04, z_band, cx + 0.04, cy + 0.04, z_band + 0.06, (0.16, 0.17, 0.20), 'metal')
+    # Kapı yanlarına asılı klan kalkanları (seviye 1+)
+    nordic_shield(mb, (X - 0.62, fy + 0.012, 0.56), (1, 0, 0), (0, 1, 0), 0.14, tc)
+    nordic_shield(mb, (X + 0.62, fy + 0.012, 0.56), (1, 0, 0), (0, 1, 0), 0.14, tc)
+    if level >= 2:
+        nordic_shield(mb, (X + hw + 0.012, Y - 0.44, 0.68), (0, -1, 0), (1, 0, 0), 0.15, tc)
 
     # Taş pencereler
     window_arch(mb, (X + hw, Y, Hs - 0.62), (0, -1, 0), (1, 0, 0), 0.24, 0.26)
@@ -303,8 +401,15 @@ def build_tower(coll, team, level, state='intact'):
                     col = tuple(c * 0.55 + 0.08 for c in tc['roof'])
                 mb.obox(cc, st * 0.105, Vector((0, 0.07, 0)), nt_ * 0.016, col, 'tile')
                 y += 0.15
-        # saçak tahtaları
+        # saçak tahtaları + Northgard çapraz ejderha/kuzgun alın uçları (finials)
         mb.beam(Vector((X, ry1 + 0.01, zE + rh + 0.03)), Vector((X + sgn * (rx + 0.03), ry1 + 0.01, zE - 0.04)), 0.13, 0.05, (0, 1, 0), (0.26, 0.15, 0.08), 'wood')
+        # Mahya tepesinde çapraz ahşap kuzey alın boynuzları
+        mb.beam(Vector((X - sgn * 0.02, ry1 + 0.015, zE + rh - 0.02)),
+                Vector((X + sgn * 0.24, ry1 + 0.05, zE + rh + 0.30)), 0.075, 0.04, (0, 1, 0), (0.24, 0.14, 0.07), 'wood')
+        mb.sphere((X + sgn * 0.25, ry1 + 0.05, zE + rh + 0.31), 0.038, (1, 1, 1), (0.82, 0.64, 0.22), 'gold', 8, 5)
+    # Ön alın duvarında klan rün kabartması (ᛟ)
+    nordic_rune_sigil(mb, (X, Y + W + 0.015, zTop + 0.68), (1, 0, 0), (0, 1, 0), s=0.14)
+    nordic_rune_sigil(mb, (X + W + 0.015, Y, Hs + 0.14 + SH * 0.50), (0, -1, 0), (1, 0, 0), s=0.13)
     for k in range(int((ry1 - ry0) / 0.2) + 1):
         yy = ry0 + k * 0.2
         mb.cyl((X, yy, zE + rh + 0.02), (X, min(ry1, yy + 0.21), zE + rh + 0.02), 0.075, 0.07, 10, tuple(c * 0.75 for c in tc['roof']), 'tile')
@@ -384,6 +489,7 @@ def build_tower(coll, team, level, state='intact'):
         'chimney': screen_off(chimney, anchor),
         'shoot': screen_off((X + hw, Y, Hs - 0.45), anchor),
         'lanterns': [screen_off(p, anchor) for p in lantern_pts],
+        'torches': [screen_off(p, anchor) for p in torch_pts],
         'top': screen_off((X, Y, zE + rh), anchor),
     }
 
@@ -396,7 +502,7 @@ def render_towers(man):
             meta = build_tower(coll, team, level)
             name = f'tower_{team}_{level}'
             path = os.path.join(OUT, 'sprites', name + '.png')
-            info = render_view(path, [coll], (7.0, 7.0, 0), k=2.0)
+            info = render_view(path, [coll], (7.0, 7.0, 0), k=2.0, emit_normal=True)
             info['file'] = rel(path)
             man['sprites'][name] = info
             entry = dict(sprite=name, **meta, states={'intact': {'sprite': name, 'below': 1.0, 'fires': []}})
@@ -408,7 +514,7 @@ def render_towers(man):
                 coll = new_coll(sname)
                 dmeta = build_tower(coll, team, level, state)
                 path = os.path.join(OUT, 'sprites', sname + '.png')
-                info = render_view(path, [coll], (7.0, 7.0, 0), k=2.0)
+                info = render_view(path, [coll], (7.0, 7.0, 0), k=2.0, emit_normal=True)
                 info['file'] = rel(path)
                 man['sprites'][sname] = info
                 entry['states'][state] = {'sprite': sname, 'below': below, 'fires': dmeta['fires']}

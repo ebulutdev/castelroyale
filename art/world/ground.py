@@ -238,7 +238,7 @@ def nordic_mountain(mb, x, y, z0, rad, h, rng, snow=True):
     merkezde sarp yontulmuş doruk, etrafında basamaklı kayalık omuzlar ve yüksek zirvelerde hafif kar/kırağı.
     """
     slate = _slate_color(rng, 0.18, 0.26)
-    has_snow = snow and h >= 1.85
+    has_snow = snow and h >= 1.25
     # Ana sarp doruk (tabanı geniş, tepesi sivri-yontulmuş)
     _faceted_prism(mb, x, y, z0 - 0.15, h, rad * 0.95, rad * 0.26, rng.randint(6, 8),
                    rng, slate, 'cliff', tilt=(rng.uniform(-0.08, 0.08), rng.uniform(-0.08, 0.08)), snow_top=has_snow)
@@ -283,15 +283,22 @@ def nordic_boulder(mb, x, y, z0, s, rng):
         _faceted_prism(mb, ox, oy, z0, ss * 1.1, ss * 1.25, ss * 0.72, 5, rng, jit(col, rng, 0.12), 'cliff')
 
 
-def nordic_pine(mb, x, y, z0, s, rng):
-    """Northgard stili katmanlı, keskin yüzeyli kuzey çam / ladin ağacı."""
+def nordic_pine(mb, x, y, z0, s, rng, season='spring'):
+    """Northgard stili katmanlı, keskin yüzeyli kuzey çam / ladin ağacı (4 mevsim uyumlu)."""
     tilt_x, tilt_y = rng.uniform(-0.04, 0.04) * s, rng.uniform(-0.04, 0.04) * s
     h_trunk = 0.52 * s
     mb.cyl((x, y, z0 - 0.18), (x + tilt_x, y + tilt_y, z0 + h_trunk), 0.10 * s, 0.055 * s, 6,
            jit((0.24, 0.15, 0.09), rng, 0.14), 'wood', smooth=False)
     tiers = rng.randint(4, 5)
     blue_tint = rng.uniform(0.0, 0.04)
-    base_g = (0.06 + rng.uniform(0, 0.03), 0.18 + rng.uniform(0, 0.05), 0.07 + blue_tint)
+    if season == 'summer':
+        base_g = (0.07 + rng.uniform(0, 0.03), 0.21 + rng.uniform(0, 0.05), 0.05 + blue_tint * 0.6)
+    elif season == 'autumn':
+        base_g = (0.08 + rng.uniform(0, 0.03), 0.16 + rng.uniform(0, 0.04), 0.06 + blue_tint * 0.7)
+    elif season == 'winter':
+        base_g = (0.06 + rng.uniform(0, 0.02), 0.15 + rng.uniform(0, 0.03), 0.13 + blue_tint)
+    else:
+        base_g = (0.06 + rng.uniform(0, 0.03), 0.19 + rng.uniform(0, 0.05), 0.07 + blue_tint)
     for ti in range(tiers):
         f = ti / max(1, tiers - 1)
         zb = z0 + (0.28 + f * 0.88) * s
@@ -314,15 +321,19 @@ def nordic_pine(mb, x, y, z0, s, rng):
         verts = ring + [apex, bot_c]
         ai, bi = n_pts, n_pts + 1
         col = (base_g[0] + f * 0.09, base_g[1] + f * 0.16, base_g[2] + f * 0.04)
-        under = (col[0] * 0.58, col[1] * 0.62, col[2] * 0.65)
+        if season == 'winter':
+            # Kışın çam dallarının üst yüzeyleri karla ağırlaşmış (üst katmanlarda yoğun kar!)
+            sw = 0.42 + 0.46 * f
+            col = (col[0] * (1 - sw) + 0.78 * sw, col[1] * (1 - sw) + 0.84 * sw, col[2] * (1 - sw) + 0.92 * sw)
+        under = (col[0] * 0.52, col[1] * 0.56, col[2] * 0.62)
         for k in range(n_pts):
             k2 = (k + 1) % n_pts
-            mb.add(verts, [(k, k2, ai)], jit(col, rng, 0.09), 'foliage', smooth=False)
+            mb.add(verts, [(k, k2, ai)], jit(col, rng, 0.08), 'foliage', smooth=False)
             mb.add(verts, [(k2, k, bi)], under, 'foliage', smooth=False)
 
 
-def nordic_autumn_tree(mb, x, y, z0, s, rng):
-    """Northgard stili canlı kızıl / alev turuncusu / kehribar sonbahar ağacı."""
+def nordic_autumn_tree(mb, x, y, z0, s, rng, season='spring'):
+    """Northgard stili mevsimsel yapraklı ağaç (İlkbahar canlı yeşil → Yaz olgun → Sonbahar kızıl/altın → Kış kırağılı)."""
     tilt_x, tilt_y = rng.uniform(-0.06, 0.06) * s, rng.uniform(-0.06, 0.06) * s
     th = 0.66 * s
     birch = rng.random() < 0.45
@@ -334,11 +345,33 @@ def nordic_autumn_tree(mb, x, y, z0, s, rng):
         p0 = (x + tilt_x * 0.7, y + tilt_y * 0.7, z0 + th * 0.68)
         p1 = (p0[0] + math.cos(a) * 0.24 * s, p0[1] + math.sin(a) * 0.24 * s, z0 + th * 1.08)
         mb.cyl(p0, p1, 0.045 * s, 0.022 * s, 5, jit(bark, rng, 0.10), 'wood', smooth=False)
-    palette = rng.choice([
-        ((0.48, 0.11, 0.03), (0.68, 0.22, 0.04)),
-        ((0.58, 0.22, 0.04), (0.78, 0.38, 0.06)),
-        ((0.50, 0.24, 0.04), (0.72, 0.44, 0.07)),
-    ])
+    if season == 'winter':
+        # Kışın yapraklı ağaç dalları çıplak + üstlerinde buz/kar kümeleri
+        for k in range(4):
+            a = k * 1.57 + rng.uniform(-0.3, 0.3)
+            p0 = (x + tilt_x * 0.9, y + tilt_y * 0.9, z0 + th * 0.85)
+            p1 = (p0[0] + math.cos(a) * 0.36 * s, p0[1] + math.sin(a) * 0.36 * s, z0 + th * 1.32)
+            mb.cyl(p0, p1, 0.032 * s, 0.010 * s, 5, jit(bark, rng, 0.10), 'wood', smooth=False)
+            mb.rock((p1[0], p1[1], p1[2] + 0.02 * s), (0.12 * s, 0.11 * s, 0.06 * s), (0.80, 0.86, 0.94), 'plaster', 1, rng, rough=0.2)
+        return
+    if season == 'spring':
+        palette = rng.choice([
+            ((0.12, 0.34, 0.06), (0.26, 0.52, 0.10)),
+            ((0.16, 0.38, 0.07), (0.34, 0.56, 0.12)),
+            ((0.46, 0.20, 0.04), (0.68, 0.36, 0.07)),
+        ])
+    elif season == 'summer':
+        palette = rng.choice([
+            ((0.16, 0.34, 0.05), (0.36, 0.48, 0.08)),
+            ((0.20, 0.38, 0.06), (0.44, 0.54, 0.10)),
+            ((0.52, 0.32, 0.05), (0.76, 0.50, 0.09)),
+        ])
+    else:  # autumn: alev kızılı, kehribar ve bakır yapraklar
+        palette = rng.choice([
+            ((0.52, 0.09, 0.025), (0.76, 0.20, 0.04)),
+            ((0.62, 0.20, 0.035), (0.86, 0.40, 0.055)),
+            ((0.56, 0.28, 0.04), (0.82, 0.52, 0.07)),
+        ])
     c_lo, c_hi = palette
     lobes = [
         (0.0, 0.0, 1.02, 0.40, 0.36, 0.36),
@@ -378,8 +411,145 @@ def nordic_runestone(mb, x, y, z0, s, rng):
     mb.rock((x + 0.18 * s, y - 0.10 * s, z0 + 0.06 * s), (0.14 * s, 0.11 * s, 0.08 * s), jit(col, rng, 0.10), 'cliff', 1, rng)
 
 
+# ================================================================ 4 MEVSİM PBR ZEMİN MATERYALLERİ & IŞIKLARI
+SEASON_SPECS = {
+    'spring': {
+        'soil_a': (0.048, 0.135, 0.022), 'soil_b': (0.148, 0.250, 0.044),
+        'dirt_a': (0.102, 0.082, 0.046), 'dirt_b': (0.175, 0.148, 0.086), 'dirt_c': (0.078, 0.064, 0.036),
+        'hill_a': (0.042, 0.112, 0.028), 'hill_b': (0.110, 0.195, 0.048),
+        'grass_lo': (0.09, 0.24, 0.030), 'grass_hi': (0.31, 0.48, 0.082), 'grass_base': (0.024, 0.068, 0.012),
+        'rough': 0.90, 'dirt_rough': 0.72, 'bump': 0.48, 'crack': 0.0, 'snow_coat': 0.0,
+        'sun_col': (1.0, 0.95, 0.85), 'sun_energy': 4.6, 'bg_strength': 0.72, 'sun_pitch_off': 0.0,
+    },
+    'summer': {
+        'soil_a': (0.125, 0.168, 0.026), 'soil_b': (0.268, 0.285, 0.056),
+        'dirt_a': (0.220, 0.160, 0.082), 'dirt_b': (0.320, 0.238, 0.122), 'dirt_c': (0.172, 0.125, 0.064),
+        'hill_a': (0.096, 0.148, 0.028), 'hill_b': (0.218, 0.245, 0.055),
+        'grass_lo': (0.18, 0.27, 0.036), 'grass_hi': (0.48, 0.46, 0.102), 'grass_base': (0.068, 0.084, 0.014),
+        'rough': 0.94, 'dirt_rough': 0.92, 'bump': 0.56, 'crack': 0.46, 'snow_coat': 0.0,
+        'sun_col': (1.0, 0.89, 0.70), 'sun_energy': 5.1, 'bg_strength': 0.66, 'sun_pitch_off': 0.06,
+    },
+    'autumn': {
+        'soil_a': (0.205, 0.102, 0.022), 'soil_b': (0.355, 0.195, 0.040),
+        'dirt_a': (0.092, 0.062, 0.034), 'dirt_b': (0.148, 0.104, 0.058), 'dirt_c': (0.062, 0.044, 0.026),
+        'hill_a': (0.155, 0.078, 0.022), 'hill_b': (0.295, 0.148, 0.038),
+        'grass_lo': (0.25, 0.12, 0.026), 'grass_hi': (0.56, 0.28, 0.055), 'grass_base': (0.082, 0.044, 0.012),
+        'rough': 0.82, 'dirt_rough': 0.34, 'bump': 0.52, 'crack': 0.0, 'snow_coat': 0.0,
+        'sun_col': (1.0, 0.76, 0.48), 'sun_energy': 4.4, 'bg_strength': 0.60, 'sun_pitch_off': -0.16,
+    },
+    'winter': {
+        'soil_a': (0.54, 0.64, 0.78), 'soil_b': (0.86, 0.91, 0.98),
+        'dirt_a': (0.24, 0.28, 0.34), 'dirt_b': (0.48, 0.56, 0.68), 'dirt_c': (0.18, 0.21, 0.27),
+        'hill_a': (0.50, 0.60, 0.74), 'hill_b': (0.88, 0.93, 0.99),
+        'grass_lo': (0.44, 0.54, 0.66), 'grass_hi': (0.82, 0.88, 0.96), 'grass_base': (0.26, 0.32, 0.42),
+        'rough': 0.58, 'dirt_rough': 0.44, 'bump': 0.42, 'crack': 0.0, 'snow_coat': 0.36,
+        'sun_col': (0.84, 0.92, 1.0), 'sun_energy': 4.0, 'bg_strength': 0.86, 'sun_pitch_off': -0.12,
+    },
+}
+
+
+def make_season_ground_mat(season='spring'):
+    """Seçilen mevsim için tam PBR zemin shader'ı (İlkbahar/Yaz/Sonbahar/Kış: ıslak patika, çatlak yaz toprağı,
+    dökülmüş yaprak lekeleri veya çukurları dolduran gerçekçi buz-parıltılı kar katmanı)."""
+    sp = SEASON_SPECS[season]
+    m = bpy.data.materials.new(f'ground_{season}')
+    m.use_nodes = True
+    nt = m.node_tree
+    N, Lk = nt.nodes, nt.links
+    N.clear()
+    out = N.new('ShaderNodeOutputMaterial')
+    bs = N.new('ShaderNodeBsdfPrincipled')
+    vc = N.new('ShaderNodeVertexColor')
+    vc.layer_name = 'Mask'
+    tc = N.new('ShaderNodeTexCoord')
+    vec = tc.outputs['Object']
+    bw = N.new('ShaderNodeRGBToBW')
+    Lk.new(vc.outputs['Color'], bw.inputs[0])
+
+    n_lo = noise(nt, vec, 1.8, detail=6, rough=0.6)
+    n_hi = noise(nt, vec, 8.5, detail=7, rough=0.58)
+    edge1 = N.new('ShaderNodeMath')
+    edge1.operation = 'MULTIPLY_ADD'
+    Lk.new(n_lo, edge1.inputs[0])
+    edge1.inputs[1].default_value = 0.42
+    Lk.new(bw.outputs[0], edge1.inputs[2])
+    edge = N.new('ShaderNodeMath')
+    edge.operation = 'MULTIPLY_ADD'
+    Lk.new(n_hi, edge.inputs[0])
+    edge.inputs[1].default_value = 0.28
+    Lk.new(edge1.outputs[0], edge.inputs[2])
+
+    ramp = N.new('ShaderNodeValToRGB')
+    ramp.color_ramp.interpolation = 'EASE'
+    ramp.color_ramp.elements[0].position = 0.56
+    ramp.color_ramp.elements[1].position = 0.96
+    Lk.new(edge.outputs[0], ramp.inputs[0])
+    facv = N.new('ShaderNodeRGBToBW')
+    Lk.new(ramp.outputs['Color'], facv.inputs[0])
+
+    soil = mix_color(nt, noise(nt, vec, 2.3, detail=6), sp['soil_a'], sp['soil_b'])
+    if season == 'autumn':
+        # Sonbaharda zemin üstünde kızıl/kehribar dökülmüş yaprak öbekleri
+        lf_n = maprange(nt, noise(nt, vec, 6.2, detail=7), -0.35, 0.85)
+        lf_n.node.clamp = True
+        leaf_col = mix_color(nt, noise(nt, vec, 14.0), (0.48, 0.12, 0.025), (0.72, 0.36, 0.05))
+        soil = mix_color(nt, lf_n, soil, leaf_col)
+    dirt = mix_color(nt, noise(nt, vec, 2.4, detail=8), sp['dirt_a'], sp['dirt_b'])
+    dirt = mix_color(nt, maprange(nt, noise(nt, vec, 15.0), -0.4, 0.65), dirt, sp['dirt_c'])
+    col = mix_color(nt, facv.outputs[0], soil, dirt)
+
+    # Tepe yükselti ton geçişi
+    geo = N.new('ShaderNodeNewGeometry')
+    sepz = N.new('ShaderNodeSeparateXYZ')
+    Lk.new(geo.outputs['Position'], sepz.inputs[0])
+    hz = N.new('ShaderNodeMath')
+    hz.operation = 'MULTIPLY_ADD'
+    Lk.new(noise(nt, vec, 1.4, detail=4), hz.inputs[0])
+    hz.inputs[1].default_value = 0.24
+    Lk.new(sepz.outputs['Z'], hz.inputs[2])
+    hmap = N.new('ShaderNodeMapRange')
+    hmap.clamp = True
+    hmap.interpolation_type = 'SMOOTHSTEP'
+    hmap.inputs['From Min'].default_value = 0.42
+    hmap.inputs['From Max'].default_value = 1.42
+    Lk.new(hz.outputs[0], hmap.inputs['Value'])
+    hill_c = mix_color(nt, noise(nt, vec, 2.8, 6), sp['hill_a'], sp['hill_b'])
+    col = mix_color(nt, hmap.outputs['Result'], col, hill_c)
+
+    Lk.new(col, bs.inputs['Base Color'])
+
+    # Pürüzlülük: patikalar mevsimine göre ıslak (Sonbahar) veya kuru (Yaz), kışın buz parıltılı
+    r_mix = N.new('ShaderNodeMix')
+    r_mix.data_type = 'FLOAT'
+    Lk.new(facv.outputs[0], sock(r_mix, 'Factor', typ='VALUE'))
+    sock(r_mix, 'A', typ='VALUE').default_value = sp['rough']
+    sock(r_mix, 'B', typ='VALUE').default_value = sp['dirt_rough']
+    Lk.new(sock(r_mix, 'Result', 'outputs', 'VALUE'), bs.inputs['Roughness'])
+    if sp['snow_coat'] > 0:
+        set_in(bs, 'Coat Weight', sp['snow_coat'])
+        set_in(bs, 'Coat Roughness', 0.22)
+
+    vor = N.new('ShaderNodeTexVoronoi')
+    vor.inputs['Scale'].default_value = 28.0
+    if sp['crack'] > 0:
+        vor.feature = 'DISTANCE_TO_EDGE'
+    Lk.new(vec, vor.inputs['Vector'])
+    h = N.new('ShaderNodeMath')
+    h.operation = 'MULTIPLY_ADD'
+    Lk.new(noise(nt, vec, 42.0), h.inputs[0])
+    h.inputs[1].default_value = 0.62
+    Lk.new(vor.outputs['Distance'], h.inputs[2])
+    bp = N.new('ShaderNodeBump')
+    bp.inputs['Strength'].default_value = sp['bump']
+    Lk.new(h.outputs[0], bp.inputs['Height'])
+    Lk.new(bp.outputs['Normal'], bs.inputs['Normal'])
+    Lk.new(bs.outputs[0], out.inputs['Surface'])
+    return m
+
+
 # ================================================================ ZEMİN İNŞASI
-def build_ground(coll, F, extras):
+def build_ground(coll, F, extras, season='spring'):
+    sp = SEASON_SPECS[season]
     rng = np.random.default_rng(F.seed)
     prng = random.Random(F.seed)
     step = 0.1 if FAST else 0.07
@@ -409,19 +579,20 @@ def build_ground(coll, F, extras):
     col = np.stack([mm, mm, mm, np.ones_like(mm)], 1)
     at = me.color_attributes.new('Mask', 'FLOAT_COLOR', 'POINT')
     at.data.foreach_set('color', col.astype(np.float32).ravel())
-    me.materials.append(MAT['ground'])
+    gmat = make_season_ground_mat(season)
+    me.materials.append(gmat)
     me.polygons.foreach_set('use_smooth', np.ones(nf, bool))
     ob = bpy.data.objects.new('ground', me)
     coll.objects.link(ob)
     ob.parent = MIRROR
 
-    # Kuzey çayırı çimleri + sonbahar funda yamaları (patika üstünde de ince çimler kalır)
-    n_target = int((150 if FAST else 2250) * F.area())
+    # Mevsimsel kuzey çayırı çimleri (Kışın kar altında seyrek kırağılı ot uçları kalır)
+    grass_dens = 550 if season == 'winter' else 2250
+    n_target = int((150 if FAST else grass_dens) * F.area())
     n0 = int(n_target * 1.8)
     x, y = F.uw(rng.uniform(-F.hu, F.hu, n0), rng.uniform(-F.hw, F.hw, n0))
     m, wt = F.mask(x, y)
     zb_all = ground_h(x, y, m, wt, F.mode)
-    # Çok yüksek kayalık dağ yamaçlarında (z > 1.25m) çim doğal olarak seyrekleşir
     alt_keep = np.clip(1.0 - (zb_all - 0.85) / 1.1, 0.12, 1.0)
     m_eff = np.maximum(m * 0.65, wt)
     patch = np.clip(0.5 + 0.55 * np.sin(0.52 * x + 1.1) * np.sin(0.45 * y + 0.3)
@@ -430,7 +601,8 @@ def build_ground(coll, F, extras):
     x, y, m, patch, zb = x[keep][:n_target], y[keep][:n_target], m[keep][:n_target], patch[keep][:n_target], zb_all[keep][:n_target] - 0.004
     k = len(x)
     th = rng.uniform(0, 2 * np.pi, k)
-    h = rng.uniform(0.045, 0.115, k) * (0.7 + 0.6 * patch) * (1 - 0.45 * m)
+    h_mul = 1.22 if season == 'summer' else (0.55 if season == 'winter' else 1.0)
+    h = rng.uniform(0.045, 0.115, k) * h_mul * (0.7 + 0.6 * patch) * (1 - 0.45 * m)
     tall = rng.random(k) < 0.05
     h[tall] *= 1.85
     wd = rng.uniform(0.008, 0.015, k)
@@ -441,16 +613,18 @@ def build_ground(coll, F, extras):
     tp = np.stack([x + np.cos(lt) * lean, y + np.sin(lt) * lean, zb + h], 1)
     V = np.stack([bl, br, tp], 1).reshape(-1, 3)
 
-    c1 = np.array([0.11, 0.24, 0.035])
-    c2 = np.array([0.34, 0.47, 0.092])
+    c1 = np.array(sp['grass_lo'])
+    c2 = np.array(sp['grass_hi'])
     tipc = c1[None] + (c2 - c1)[None] * patch[:, None]
     tipc *= rng.uniform(0.76, 1.22, k)[:, None]
-    heather_wave = np.sin(0.95 * x - 0.7 * y + 0.5) * np.cos(0.85 * y + 0.6 * x)
-    heather = (heather_wave > 0.52) & (rng.random(k) < 0.40)
-    tipc[heather] = np.array([0.55, 0.25, 0.05]) * rng.uniform(0.82, 1.18, heather.sum())[:, None]
-    dry = (~heather) & (rng.random(k) < 0.08)
-    tipc[dry] = np.array([0.46, 0.39, 0.14]) * rng.uniform(0.82, 1.12, dry.sum())[:, None]
-    base = np.tile(np.array([0.032, 0.068, 0.015]), (k, 1))
+    if season in ('spring', 'autumn'):
+        heather_wave = np.sin(0.95 * x - 0.7 * y + 0.5) * np.cos(0.85 * y + 0.6 * x)
+        heather = (heather_wave > 0.52) & (rng.random(k) < (0.58 if season == 'autumn' else 0.32))
+        tipc[heather] = np.array([0.62, 0.24, 0.045]) * rng.uniform(0.82, 1.18, heather.sum())[:, None]
+    dry = rng.random(k) < (0.24 if season == 'summer' else 0.08)
+    if season != 'winter':
+        tipc[dry] = np.array([0.52, 0.42, 0.14]) * rng.uniform(0.82, 1.12, dry.sum())[:, None]
+    base = np.tile(np.array(sp['grass_base']), (k, 1))
     C = np.stack([base, base, tipc], 1).reshape(-1, 3)
     C = np.concatenate([C, np.ones((len(C), 1))], 1)
     raw_mesh('grass', coll, V, k, 3, 'grass', C)
@@ -459,26 +633,49 @@ def build_ground(coll, F, extras):
         d, w = F.m1(px, py)
         return float(ground_h(np.array([px]), np.array([py]), np.array([d]), np.array([w]), F.mode)[0])
 
-    # Kır çiçekleri
+    # Mevsimsel yüzey detayları: İlkbahar kır çiçekleri / Sonbahar dökülmüş yaprakları / Yaz altın başakları
     mb = MB()
-    fcols = [(0.92, 0.92, 0.88), (0.94, 0.78, 0.22), (0.86, 0.42, 0.14), (0.76, 0.82, 0.90)]
     scale = F.area() / 1090
-    for _ in range(int((50 if FAST else 200) * scale)):
-        cx, cy = F.rand_xy(prng)
-        if max(F.m1(cx, cy)) > 0.15 or gz(cx, cy) > 0.55:
-            continue
-        col = prng.choice(fcols)
-        for _ in range(prng.randint(3, 8)):
-            fx, fy = cx + prng.gauss(0, 0.18), cy + prng.gauss(0, 0.18)
-            fz = gz(fx, fy) + prng.uniform(0.055, 0.095)
-            mb.cyl((fx, fy, fz - 0.065), (fx, fy, fz), 0.003, n=4, color=(0.10, 0.22, 0.04), mat='leaf', caps=False)
-            for pi in range(5):
-                a_ = pi * 1.2566 + prng.random()
-                mb.sphere((fx + math.cos(a_) * 0.012, fy + math.sin(a_) * 0.012, fz), 0.009, (1, 1, 0.5), jit(col, prng, 0.08), 'plain', seg=5, rings=3)
-            mb.sphere((fx, fy, fz + 0.003), 0.007, (1, 1, 0.6), (0.92, 0.68, 0.12), 'plain', seg=5, rings=3)
-    mb.build('flowers', coll)
+    if season == 'spring':
+        fcols = [(0.96, 0.96, 0.92), (0.96, 0.80, 0.22), (0.90, 0.48, 0.20), (0.76, 0.86, 0.98)]
+        for _ in range(int((55 if FAST else 240) * scale)):
+            cx, cy = F.rand_xy(prng)
+            if max(F.m1(cx, cy)) > 0.15 or gz(cx, cy) > 0.55:
+                continue
+            col = prng.choice(fcols)
+            for _ in range(prng.randint(3, 8)):
+                fx, fy = cx + prng.gauss(0, 0.18), cy + prng.gauss(0, 0.18)
+                fz = gz(fx, fy) + prng.uniform(0.055, 0.095)
+                mb.cyl((fx, fy, fz - 0.065), (fx, fy, fz), 0.003, n=4, color=(0.10, 0.26, 0.04), mat='leaf', caps=False)
+                for pi in range(5):
+                    a_ = pi * 1.2566 + prng.random()
+                    mb.sphere((fx + math.cos(a_) * 0.012, fy + math.sin(a_) * 0.012, fz), 0.009, (1, 1, 0.5), jit(col, prng, 0.08), 'plain', seg=5, rings=3)
+                mb.sphere((fx, fy, fz + 0.003), 0.007, (1, 1, 0.6), (0.94, 0.70, 0.12), 'plain', seg=5, rings=3)
+    elif season == 'autumn':
+        # Sonbaharda zemine savrulmuş kızıl/altın yaprak kümeleri
+        lcols = [(0.62, 0.14, 0.03), (0.78, 0.34, 0.05), (0.72, 0.48, 0.07), (0.48, 0.16, 0.04)]
+        for _ in range(int((70 if FAST else 340) * scale)):
+            cx, cy = F.rand_xy(prng)
+            if gz(cx, cy) > 0.65:
+                continue
+            for _ in range(prng.randint(5, 11)):
+                fx, fy = cx + prng.gauss(0, 0.28), cy + prng.gauss(0, 0.28)
+                fz = gz(fx, fy) + 0.014
+                mb.sphere((fx, fy, fz), prng.uniform(0.022, 0.042), (1.3, 0.85, 0.18), jit(prng.choice(lcols), prng, 0.12), 'leaf', seg=5, rings=3)
+    elif season == 'summer':
+        # Yazın altın sarısı kır başakları ve sıcak papatyalar
+        for _ in range(int((40 if FAST else 160) * scale)):
+            cx, cy = F.rand_xy(prng)
+            if max(F.m1(cx, cy)) > 0.15 or gz(cx, cy) > 0.55:
+                continue
+            for _ in range(prng.randint(3, 6)):
+                fx, fy = cx + prng.gauss(0, 0.18), cy + prng.gauss(0, 0.18)
+                fz = gz(fx, fy) + prng.uniform(0.06, 0.11)
+                mb.sphere((fx, fy, fz), 0.014, (1.0, 1.0, 0.6), jit((0.96, 0.78, 0.18), prng, 0.10), 'plain', seg=5, rings=3)
+    if mb.v:
+        mb.build('flowers', coll)
 
-    # Çakıl taşları (dağ yamaçlarında ve avlu çevresinde doğal taş kırıntıları)
+    # Çakıl taşları (kışın kırağılı arduvaz)
     rb = MB()
     for _ in range(int((480 if FAST else 2400) * scale)):
         px, py = F.rand_xy(prng)
@@ -489,19 +686,19 @@ def build_ground(coll, F, extras):
         if d < 0.22 and z_pt < 0.35 and prng.random() > 0.07:
             continue
         s = prng.uniform(0.014, 0.050) * (1.45 if z_pt > 0.35 else 1.0)
-        g = prng.uniform(0.28, 0.46)
+        g = prng.uniform(0.55, 0.78) if season == 'winter' else prng.uniform(0.28, 0.46)
         rb.rock((px, py, z_pt + s * 0.14), (s, s * prng.uniform(0.7, 1.0), s * 0.5),
-                (g * 0.88, g * 0.95, g * 1.06), 'cliff', 1, prng)
+                (g * 0.88, g * 0.95, min(1.0, g * 1.08)), 'cliff', 1, prng)
     rb.build('pebbles', coll)
 
-    extras(coll, F, prng, gz)
+    extras(coll, F, prng, gz, season=season)
 
 
-def add_bushes(mb, spots, prng, gz):
-    """Katmanlı kuzey çalıları (yeşil + sonbahar kızılı)."""
+def add_bushes(mb, spots, prng, gz, season='spring'):
+    """Katmanlı kuzey çalıları (4 mevsim yaprak ve kar uyumu)."""
     for bx, by, s in spots:
         z0 = gz(bx, by)
-        autumn = prng.random() < 0.34
+        autumn = (season == 'autumn') or (season != 'winter' and prng.random() < 0.28)
         for _ in range(3):
             ox, oy = prng.uniform(-0.14, 0.14) * s, prng.uniform(-0.14, 0.14) * s
             mb.cyl((bx + ox, by + oy, z0 - 0.04), (bx + ox * 1.6, by + oy * 1.6, z0 + 0.18 * s),
@@ -513,12 +710,16 @@ def add_bushes(mb, spots, prng, gz):
             h_f = max(0.0, 1.0 - rad / (0.34 * s))
             oz = (0.06 + h_f * 0.20 + prng.uniform(0, 0.07)) * s
             sz = prng.uniform(0.08, 0.14) * s * (0.75 + 0.35 * h_f)
-            if autumn:
-                base_col = (0.48 + 0.22 * h_f, 0.18 + 0.16 * h_f, 0.04 + 0.03 * h_f)
+            if season == 'winter':
+                base_col = (0.64 + 0.26 * h_f, 0.72 + 0.22 * h_f, 0.82 + 0.16 * h_f)
+            elif autumn:
+                base_col = (0.50 + 0.24 * h_f, 0.18 + 0.18 * h_f, 0.04 + 0.03 * h_f)
+            elif season == 'summer':
+                base_col = (0.14 + 0.16 * h_f, 0.27 + 0.18 * h_f, 0.05 + 0.05 * h_f)
             else:
-                base_col = (0.08 + 0.12 * h_f, 0.22 + 0.18 * h_f, 0.05 + 0.06 * h_f)
+                base_col = (0.08 + 0.12 * h_f, 0.24 + 0.20 * h_f, 0.05 + 0.06 * h_f)
             mb.rock((bx + ox, by + oy, z0 + oz), (sz * 1.15, sz * 0.95, sz * 0.65),
-                    jit(base_col, prng, 0.14), 'foliage', 1, prng, rough=0.30)
+                    jit(base_col, prng, 0.12), 'foliage', 1, prng, rough=0.30)
 
 
 def _is_scenic_safe(x, y):
@@ -557,7 +758,7 @@ def random_spots(F, prng, n, avoid, min_d, smin, smax, scenic_only=False):
     return out
 
 
-def base_extras(coll, F, prng, gz):
+def base_extras(coll, F, prng, gz, season='spring'):
     rb = MB()
     # 1) Vadi içi yalnızca birkaç alçak yosunlu taş (saha ferah ve göz yormaz)
     in_rocks = [
@@ -569,20 +770,20 @@ def base_extras(coll, F, prng, gz):
     for gx, gy in [(7.12, 8.35), (6.92, 8.85), (7.16, 9.35), (6.94, 9.85)]:
         rb.rock((gx, gy, -0.005), (0.16, 0.12, 0.026), (0.38, 0.42, 0.46), 'cliff', 2, prng, rough=0.08)
 
-    # 2) Az sayıda, ölçülü ve sakin Northgard kayalık tepecikleri (abartılı sarp dağ duvarı yok!)
+    # 2) Az sayıda, ölçülü ve sakin Northgard kayalık tepecikleri (kışın tepelerde kar şapkası!)
     placed_peaks = []
-    # (x, y, yarıçap, yükseklik, karlı_mı) — yalnızca dış köşelerde ve ufukta dengeli 10 yumuşak kaya kütlesi
+    is_win = (season == 'winter')
     calm_hills = [
-        (-8.2, 13.8, 1.45, 1.38, False),
-        (13.8, -8.2, 1.45, 1.38, False),
-        (2.4, 22.4, 1.50, 1.42, False),
-        (22.4, 2.4, 1.50, 1.42, False),
-        (21.2, 20.6, 1.60, 1.55, False),
-        (17.4, 24.4, 1.45, 1.38, False),
-        (24.4, 17.4, 1.45, 1.38, False),
-        (-7.4, -7.2, 1.60, 1.55, False),
-        (-10.8, -3.6, 1.45, 1.38, False),
-        (-3.6, -10.8, 1.45, 1.38, False),
+        (-8.2, 13.8, 1.45, 1.38, is_win),
+        (13.8, -8.2, 1.45, 1.38, is_win),
+        (2.4, 22.4, 1.50, 1.42, is_win),
+        (22.4, 2.4, 1.50, 1.42, is_win),
+        (21.2, 20.6, 1.60, 1.55, is_win),
+        (17.4, 24.4, 1.45, 1.38, is_win),
+        (24.4, 17.4, 1.45, 1.38, is_win),
+        (-7.4, -7.2, 1.60, 1.55, is_win),
+        (-10.8, -3.6, 1.45, 1.38, is_win),
+        (-3.6, -10.8, 1.45, 1.38, is_win),
     ]
     for mx, my, rad, h, snow in calm_hills:
         if _is_scenic_safe(mx, my):
@@ -633,9 +834,9 @@ def base_extras(coll, F, prng, gz):
             s = prng.uniform(0.92, 1.40)
             r = prng.random()
             if r < 0.66:
-                nordic_pine(tb, tx, ty, gz(tx, ty), s, prng)
+                nordic_pine(tb, tx, ty, gz(tx, ty), s, prng, season=season)
             elif r < 0.94:
-                nordic_autumn_tree(tb, tx, ty, gz(tx, ty), s * 0.88, prng)
+                nordic_autumn_tree(tb, tx, ty, gz(tx, ty), s * 0.88, prng, season=season)
             else:
                 nordic_snag(tb, tx, ty, gz(tx, ty), s * 0.78, prng)
             placed_trees.append((tx, ty))
@@ -654,9 +855,9 @@ def base_extras(coll, F, prng, gz):
             s = s_base * prng.uniform(0.80, 1.10)
             r = prng.random()
             if r < 0.68:
-                nordic_pine(tb, tx, ty, gz(tx, ty), s, prng)
+                nordic_pine(tb, tx, ty, gz(tx, ty), s, prng, season=season)
             elif r < 0.95:
-                nordic_autumn_tree(tb, tx, ty, gz(tx, ty), s * 0.86, prng)
+                nordic_autumn_tree(tb, tx, ty, gz(tx, ty), s * 0.86, prng, season=season)
             else:
                 nordic_snag(tb, tx, ty, gz(tx, ty), s * 0.75, prng)
             placed_trees.append((tx, ty))
@@ -666,7 +867,7 @@ def base_extras(coll, F, prng, gz):
     bb = MB()
     bsp = [(1.2, 2.8, 0.88), (13.4, 12.2, 1.0), (13.0, 0.9, 0.80), (-0.4, 13.2, 0.92)]
     bsp += random_spots(F, prng, 10, [(7, 7)], 9.0, 0.68, 1.05)
-    add_bushes(bb, bsp, prng, gz)
+    add_bushes(bb, bsp, prng, gz, season=season)
     bb.build('bushes', coll)
 
 
@@ -809,7 +1010,7 @@ def bridge(mb, bx, by, prng):
             _bridge_brazier(mb, ap + Vector((0, 0, 0.59)), prng)
 
 
-def arena_extras(coll, F, prng, gz):
+def arena_extras(coll, F, prng, gz, season='spring'):
     # Sakin derin kuzey fiyort suyu
     wb = MB()
     T = 30
@@ -896,40 +1097,135 @@ def arena_extras(coll, F, prng, gz):
     reeds.build('reeds', coll)
 
 
-def render_field(man, key, F, extras, rect, kg):
-    coll = new_coll(key)
-    build_ground(coll, F, extras)
+def _apply_season_lighting(season):
+    """Mevsim güneş rengi, enerjisi ve gökyüzü dolgusunu ayarlar; geri yükleme fonksiyonu döndürür."""
+    sp = SEASON_SPECS[season]
+    sun_ob = bpy.data.objects['Sun']
+    sun = sun_ob.data
+    bg = sc.world.node_tree.nodes['Background'].inputs[1]
+    saved = (tuple(sun.color), sun.energy, tuple(sun_ob.rotation_euler), bg.default_value)
+    sun.color = sp['sun_col']
+    sun.energy = sp['sun_energy']
+    bg.default_value = sp['bg_strength']
+    sb = Vector((SUNB.x, SUNB.y, max(0.35, SUNB.z + sp['sun_pitch_off']))).normalized()
+    sun_ob.rotation_euler = sb.to_track_quat('Z', 'Y').to_euler()
+
+    def restore():
+        sun.color, sun.energy, sun_ob.rotation_euler, bg.default_value = saved
+    return restore
+
+
+def render_ground_mask(F, rect, out_webp):
+    """WebGL mevsim geçişi + çukur-öncelikli kar birikimi + ıslak patika shader'ı için 100% hizalı RGB maske:
+      R = normalize arazi yükseltisi + doğal çukur gürültüsü (0 = önce kar dolan çukurlar, 1 = tepeler)
+      G = patika/toprak maskesi (yağmurda ıslak parlama, yazın kuru çatlak)
+      B = açık çayır maskesi."""
+    hw_px, hh_px = rect
+    w, h = hw_px, hh_px   # 1150x1080 keskin maske (düşük VRAM)
+    xs = np.linspace(-hw_px, hw_px, w, dtype=np.float32)
+    ys = np.linspace(-hh_px, hh_px, h, dtype=np.float32)
+    SX, SY = np.meshgrid(xs, ys)
+    # Ekran pikselinden oyun (gx, gy)'ye ters izometrik dönüşüm: sx = (gx-gy)*TW2, sy = (gx+gy - 14)*TH2
+    du = SX / 48.0
+    dv = SY / TH2
+    gx = F.gc[0] + 0.5 * (dv + du)
+    gy = F.gc[1] + 0.5 * (dv - du)
+    m, wt = F.mask(gx, gy)
+    z = ground_h(gx, gy, m, wt, F.mode)
+    # Çok ölçekli doğal çukur & yüzey pürüzü (karın organik olarak çukurlardan taşarak yayılmasını sağlar)
+    cav = (0.5 + 0.24 * np.sin(0.85 * gx + 0.62 * gy) * np.cos(0.74 * gy - 0.52 * gx)
+           + 0.14 * np.sin(2.4 * gx - 1.9 * gy + 1.1)
+           + 0.09 * np.cos(5.3 * gx + 4.7 * gy))
+    h_norm = np.clip((z + 0.08) / 1.15 * 0.55 + cav * 0.45, 0.0, 1.0)
+    path_m = np.clip(m * 1.45, 0.0, 1.0)
+    grass_m = np.clip(1.0 - path_m, 0.0, 1.0)
+    # Blender image dizisi alt→üst (SY üstte negatif, altta pozitif → ters çevir)
+    rgb = np.stack([h_norm, path_m, grass_m], axis=-1)[::-1]
+    save_rgba_webp(rgb, out_webp, quality=92, mode='RGB')
+    return out_webp
+
+
+def render_field_season(man, season, F, extras, rect, kg):
+    coll = new_coll(f'ground_{season}')
+    restore_light = _apply_season_lighting(season)
+    build_ground(coll, F, extras, season=season)
     hw_px, hh_px = rect
     bbox = [-hw_px / PPU1, hw_px / PPU1, -hh_px / PPU1, hh_px / PPU1]
-    path = os.path.join(OUT, key + '.jpg')
+    tmp_png = os.path.join(TMP, f'ground_{season}.png')
     samples = sc.cycles.samples
     render_profile('ground')
-    render_view(path, [coll], (F.gc[0], F.gc[1], 0), k=kg, shadow=False, pad=0, bbox=bbox, transparent=False, fmt='JPEG')
-    sc.cycles.samples = samples
-    cy = (F.gc[0] + F.gc[1]) * TH2
-    man[key] = {'file': rel(path), 'k': kg, 'x': -hw_px, 'y': cy - hh_px, 'w': 2 * hw_px, 'h': 2 * hh_px}
+    try:
+        render_view(tmp_png, [coll], (F.gc[0], F.gc[1], 0), k=kg, shadow=False, pad=0, bbox=bbox, transparent=False, fmt='PNG')
+    finally:
+        sc.cycles.samples = samples
+        restore_light()
+    webp = os.path.join(OUT, f'ground_{season}.webp')
+    arr = _read_img_arr(tmp_png)
+    save_rgba_webp(arr[..., :3], webp, quality=90, mode='RGB')
+    if season == 'spring':
+        # Geriye dönük uyumluluk + anında fallback için ground.jpg de güncel kalsın
+        jpg = os.path.join(OUT, 'ground.jpg')
+        tmp_jpg = os.path.join(TMP, '_ground_tmp.jpg')
+        vs, st = sc.view_settings, sc.render.image_settings
+        saved = (vs.view_transform, vs.look, vs.exposure, st.file_format, st.color_mode, st.quality)
+        vs.view_transform, vs.look, vs.exposure = 'Standard', 'None', 0.0
+        st.file_format, st.color_mode, st.quality = 'JPEG', 'RGB', 92
+        im = bpy.data.images.load(tmp_png)
+        im.save_render(tmp_jpg, scene=sc)
+        bpy.data.images.remove(im)
+        safe_replace(tmp_jpg, jpg)
+        vs.view_transform, vs.look, vs.exposure, st.file_format, st.color_mode, st.quality = saved
+    if os.path.exists(tmp_png):
+        os.remove(tmp_png)
     drop_coll(coll)
+    # Mevsim zemin materyalini bellekten temizle
+    gm = bpy.data.materials.get(f'ground_{season}')
+    if gm and gm.users == 0:
+        bpy.data.materials.remove(gm)
+    print('SEASON GROUND:', season, '->', webp)
+    return webp
 
 
 def render_ground(man):
-    # Yüksek çözünürlüklü (k=1.35, 3105x2916) keskin kuzey arazisi; ana kule tam merkezde
+    """4 mevsim PBR kuzey zeminini (İlkbahar/Yaz/Sonbahar/Kış, 2300x2160 keskin WebP) + yükseklik/ıslaklık maskesini renderlar."""
     F = Field((7.0, 7.0), 1150, 1080, base_mask, 7, mode='base')
     man['proj'] = {'tw2': 48, 'th2': round(TH2, 4), 'elev': 45}
-    render_field(man, 'ground', F, base_extras, (1150, 1080), 1.35)
+    kg = 1.0  # 2300x2160: mobil WebGL'de 4 mevsim dokusunu hafif VRAM ile kristal netliğinde tutar!
+    only = [a.split('=', 1)[1].split(',') for a in ARGS if a.startswith('--only=')]
+    pick = only[0] if only else ['spring', 'summer', 'autumn', 'winter']
+    seasons_map = dict(man.get('ground', {}).get('seasons', {}))
+    for s_name in ('spring', 'summer', 'autumn', 'winter'):
+        if s_name in pick:
+            wp = render_field_season(man, s_name, F, base_extras, (1150, 1080), kg)
+            seasons_map[s_name] = rel(wp)
+        else:
+            wp = os.path.join(OUT, f'ground_{s_name}.webp')
+            if os.path.exists(wp):
+                seasons_map[s_name] = rel(wp)
+    mask_path = os.path.join(OUT, 'ground_mask.webp')
+    render_ground_mask(F, (1150, 1080), mask_path)
+    cy = (F.gc[0] + F.gc[1]) * TH2
+    man['ground'] = {
+        'file': rel(os.path.join(OUT, 'ground_spring.webp')),
+        'fallback': rel(os.path.join(OUT, 'ground.jpg')),
+        'seasons': seasons_map,
+        'mask': rel(mask_path),
+        'k': kg, 'x': -1150, 'y': cy - 1080, 'w': 2300, 'h': 2160,
+    }
 
 
 def render_arena(man):
-    """Nehir şeridi: yüksek çözünürlüklü (k=1.50, 3450x525) keskin Northgard geçiş köprüleri ve fiyort kıyısı."""
+    """Nehir şeridi: yüksek çözünürlüklü (k=1.50, 3450x525) Northgard geçiş köprüleri + kar/meşale için Normal haritası."""
     hw_px, hh_px, ramp = 1150, 175, 54
     F = Field((18.0, 18.0), hw_px, hh_px, river_mask, 21, mode='river')
     coll = new_coll('river')
-    build_ground(coll, F, arena_extras)
+    build_ground(coll, F, arena_extras, season='spring')
     bbox = [-hw_px / PPU1, hw_px / PPU1, -hh_px / PPU1, hh_px / PPU1]
     kg = 1.50
     path = os.path.join(OUT, 'river.png')
     samples = sc.cycles.samples
     render_profile('ground')
-    render_view(path, [coll], (18.0, 18.0, 0), k=kg, shadow=False, pad=0, bbox=bbox, transparent=False, fmt='PNG')
+    info = render_view(path, [coll], (18.0, 18.0, 0), k=kg, shadow=False, pad=0, bbox=bbox, transparent=False, fmt='PNG', emit_normal=True)
     sc.cycles.samples = samples
     img = bpy.data.images.load(path)
     w, h = img.size
@@ -938,11 +1234,13 @@ def render_arena(man):
     t = np.clip(np.minimum(r, h - 1 - r) / (ramp * kg), 0, 1)
     px[:, :, 3] = (t * t * (3 - 2 * t))[:, None]
     img.pixels = px.ravel()
-    img.filepath_raw = path
+    tmp_rv = os.path.join(TMP, '_river_feathered.png')
+    img.filepath_raw = tmp_rv
     img.file_format = 'PNG'
     img.save()
     bpy.data.images.remove(img)
+    safe_replace(tmp_rv, path)
     drop_coll(coll)
     man.pop('arena', None)
-    man['river'] = {'file': rel(path), 'k': kg, 'x': -hw_px, 'y': round(RIVER_S * TH2 - hh_px, 2), 'w': 2 * hw_px, 'h': 2 * hh_px,
+    man['river'] = {'file': rel(path), 'normal': info.get('normal', ''), 'k': kg, 'x': -hw_px, 'y': round(RIVER_S * TH2 - hh_px, 2), 'w': 2 * hw_px, 'h': 2 * hh_px,
                     'top': list(A_TOP), 'bot': list(A_BOT), 'bridges': [list(b) for b in BRIDGES], 'shift': SHIFT}

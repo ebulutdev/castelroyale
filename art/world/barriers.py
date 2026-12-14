@@ -318,6 +318,8 @@ def tower_archer(mb, team, rng):
     archer(mb, (0.04, 0.04, 1.52), tc, rng)
     flag(mb, (-0.41, -0.41, 1.52), 0.78, tc)
     banner(mb, 0.46, -0.17, 0.17, 1.18, 1.72, tc)
+    # Korkuluk üstünde klan kalkanı + demir köşebentler
+    nordic_shield(mb, (0.0, 0.46, 1.66), (1, 0, 0), (0, 1, 0), 0.125, tc)
     return {'shoot': (0.28, 0.28, 2.08), 'top': (0, 0, 2.35)}
 
 def tower_fire(mb, team, rng):
@@ -334,10 +336,11 @@ def tower_fire(mb, team, rng):
     flame_cluster(mb, bc + Vector((0, 0, 0.31)), rng, s=1.05)
     flag(mb, (-0.41, 0.41, 1.22), 0.72, tc)
     banner(mb, 0.425, -0.18, 0.18, 0.48, 1.02, tc)
+    nordic_shield(mb, (0.0, 0.43, 0.78), (1, 0, 0), (0, 1, 0), 0.13, tc)
     for t in (-0.18, 0.18):
         slit(mb, 'x', t, 0.45)
         slit(mb, 'y', t, 0.45)
-    return {'shoot': (0.30, 0.30, 1.78), 'top': (0, 0, 2.05), 'fire': (-0.21, -0.21, 1.62)}
+    return {'shoot': (0.30, 0.30, 1.78), 'top': (0, 0, 2.05), 'fire': (-0.21, -0.21, 1.62), 'torches': [(-0.21, -0.21, 1.56)]}
 
 def tower_double(mb, team, rng):
     tc = TEAM[team]
@@ -360,8 +363,10 @@ def tower_double(mb, team, rng):
     archer(mb, (0.56, 0.56, 1.20), tc, rng)
     archer(mb, (0.02, 0.02, 2.38), tc, rng)
     banner(mb, 0.43, -0.20, 0.20, 1.48, 2.24, tc)
+    nordic_shield(mb, (0.0, 0.435, 1.92), (1, 0, 0), (0, 1, 0), 0.14, tc)
+    tp = wall_torch_sconce(mb, (0.42, 0.24, 0.88), (1, 0, 0))
     flag(mb, (-0.36, -0.36, 2.38), 0.75, tc)
-    return {'shoot': (0.14, 0.14, 2.95), 'shoot2': (0.64, 0.64, 1.78), 'top': (0, 0, 3.15)}
+    return {'shoot': (0.14, 0.14, 2.95), 'shoot2': (0.64, 0.64, 1.78), 'top': (0, 0, 3.15), 'torches': [tp]}
 
 def tower_catapult(mb, team, rng):
     """Detaylı burulmalı orta çağ mancınık kulesi: demir kuşaklı meşe şasi, halat bobini,
@@ -423,7 +428,9 @@ def tower_catapult(mb, team, rng):
 
     flag(mb, (0.42, -0.42, 1.58), 0.65, tc)
     banner(mb, 0.505, -0.20, 0.20, 0.72, 1.46, tc, face='y')
-    return {'shoot': (-0.48, 0.0, 2.42), 'top': (0, 0, 2.55)}
+    nordic_shield(mb, (0.47, 0.0, 1.12), (0, -1, 0), (1, 0, 0), 0.15, tc)
+    tp = wall_torch_sconce(mb, (0.46, 0.30, 1.05), (1, 0, 0))
+    return {'shoot': (-0.48, 0.0, 2.42), 'top': (0, 0, 2.55), 'torches': [tp]}
 
 BARRIER_TOWERS = [('archer', tower_archer), ('fire', tower_fire), ('double', tower_double), ('catapult', tower_catapult)]
 
@@ -437,7 +444,7 @@ def render_barriers(man):
         meta = builder(mb)
         mb.build(name, coll, bevel=bevel)
         path = os.path.join(OUT, 'sprites', name + '.png')
-        info = render_view(path, [coll], (0, 0, 0), k=2.0)
+        info = render_view(path, [coll], (0, 0, 0), k=2.0, emit_normal=True)
         info['file'] = rel(path)
         man['sprites'][name] = info
         drop_coll(coll)
@@ -458,6 +465,9 @@ def render_barriers(man):
             meta = shot(name, lambda mb, builder=builder, team=team: builder(mb, team, random.Random(9)), bevel=0.006)
             entry[team] = name
             for k2, p in meta.items():
-                entry[k2] = screen_off(p, (0, 0, 0))
+                if k2 == 'torches':
+                    entry['torches'] = [screen_off(tp, (0, 0, 0)) for tp in p]
+                else:
+                    entry[k2] = screen_off(p, (0, 0, 0))
         out['towers'][kind] = entry
     man['barriers'] = out

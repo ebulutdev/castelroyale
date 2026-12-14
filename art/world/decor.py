@@ -128,6 +128,56 @@ def scarecrow(mb, x, y, rng):
     mb.sphere((x + 0.04, y + 0.11, 1.17), 0.012, (1, 1, 1), (0.08, 0.06, 0.05), 'plain', 6, 4)
     mb.lathe([(0.25, 1.22), (0.25, 1.235), (0.11, 1.24), (0.0, 1.45)], (x, y, 0), 16, (0.75, 0.6, 0.3), 'cloth')
 
+def rune_stone(mb, x, y, rng):
+    """Oyma kuzey rünlü sınır taşı: yosunlu kaide + yontulmuş arduvaz dikilitaş + sıcak oyma rün çizgileri."""
+    slate = _slate_color(rng, 0.22, 0.30)
+    # Kaide çakılları
+    for k in range(5):
+        a = k * 1.25 + rng.uniform(-0.2, 0.2)
+        sr = rng.uniform(0.08, 0.15)
+        mb.rock((x + math.cos(a) * 0.24, y + math.sin(a) * 0.24, sr * 0.3), (sr * 1.1, sr * 0.9, sr * 0.6), jit(slate, rng, 0.1), 'cliff', 1, rng)
+    # Ana yontulmuş dikilitaş
+    _faceted_prism(mb, x, y, 0.0, 1.05, 0.26, 0.14, 6, rng, slate, 'cliff', tilt=(0.04, -0.03))
+    # Ön yüzde oyma altın-kehribar rün çizgileri
+    n = Vector((0.707, 0.707, 0.0))
+    ea = Vector((0.707, -0.707, 0.0))
+    up = Vector((0, 0, 1))
+    c = Vector((x, y, 0.56)) + n * 0.175
+    col_r = (0.78, 0.58, 0.24)
+    mb.beam(c - up * 0.24, c + up * 0.24, 0.022, 0.014, n, col_r, 'gold')
+    mb.beam(c + up * 0.06, c + ea * 0.10 + up * 0.18, 0.020, 0.014, n, col_r, 'gold')
+    mb.beam(c + up * 0.06, c - ea * 0.10 + up * 0.18, 0.020, 0.014, n, col_r, 'gold')
+    mb.beam(c - up * 0.08, c + ea * 0.09 + up * 0.04, 0.018, 0.014, n, col_r, 'gold')
+
+
+def weapon_rack(mb, x, y, rng):
+    """Kuzey ahşap silah rafı: dövme demir baltalar, mızraklar ve yaslı kalkan."""
+    d = Vector((0.707, -0.707, 0.0))
+    n = Vector((0.707, 0.707, 0.0))
+    c = Vector((x, y, 0.0))
+    wood = (0.36, 0.22, 0.11)
+    for sx in (-0.34, 0.34):
+        p = c + d * sx
+        mb.box(p.x - 0.03, p.y - 0.03, 0.0, p.x + 0.03, p.y + 0.03, 0.86, wood, 'wood')
+        mb.obox(p + Vector((0, 0, 0.03)), d * 0.04, n * 0.18, Vector((0, 0, 0.03)), wood, 'woodh')
+    for zr in (0.28, 0.72):
+        mb.cyl(c - d * 0.36 + Vector((0, 0, zr)), c + d * 0.36 + Vector((0, 0, zr)), 0.022, None, 8, (0.44, 0.28, 0.14), 'woodh')
+    # 3 mızrak + 2 savaş baltası
+    for i, u in enumerate((-0.24, -0.11, 0.02, 0.15, 0.26)):
+        bp = c + d * u - n * 0.06
+        tp = c + d * u + n * 0.04 + Vector((0, 0, 1.12 if i < 3 else 0.96))
+        mb.cyl(bp, tp, 0.012, 0.011, 6, (0.46, 0.31, 0.16), 'wood')
+        if i < 3:
+            mb.cyl(tp, tp + Vector((0, 0, 0.16)), 0.022, 0.002, 6, (0.72, 0.74, 0.78), 'metal')
+        else:
+            mb.obox(tp + d * 0.055 - Vector((0, 0, 0.06)), d * 0.06, n * 0.012, Vector((0, 0, 0.075)), (0.64, 0.66, 0.70), 'metal')
+    # Rafa yaslı yuvarlak ahşap-demir kalkan
+    sc_p = c + d * 0.22 + n * 0.14 + Vector((0, 0, 0.20))
+    mb.cyl(sc_p, sc_p + n * 0.028, 0.18, 0.18, 16, (0.22, 0.23, 0.26), 'metal')
+    mb.cyl(sc_p + n * 0.018, sc_p + n * 0.032, 0.155, 0.155, 16, (0.44, 0.28, 0.14), 'woodh')
+    mb.sphere(sc_p + n * 0.032, 0.048, (1, 1, 0.7), (0.68, 0.70, 0.74), 'metal', 8, 5)
+
+
 DECOR = [
     ('crate', (5.75, 7.95, 0.2)),
     ('crate2', (6.12, 8.42, 0.15)),
@@ -136,6 +186,9 @@ DECOR = [
     ('barrel', (8.8, 8.45)),
     ('well', (11.0, 4.4)),
     ('scarecrow', (3.4, 10.4)),
+    ('weapon_rack', (6.45, 9.15)),
+    ('rune_stone', (-2.4, 13.8)),
+    ('rune_stone', (13.8, -2.4)),
     # Northgard vadi kenarı 3D derinlik sıralı çam/sonbahar ağaç ve kayalık kümeleri (inField ve köprü dışı)
     ('pine_grove', (-5.4, 9.4)),
     ('autumn_grove', (9.4, -5.4)),
@@ -199,19 +252,25 @@ def render_props(man):
                 well(mb, x, y, rng)
             elif kind == 'scarecrow':
                 scarecrow(mb, x, y, rng)
+            elif kind == 'rune_stone':
+                rune_stone(mb, x, y, rng)
+            elif kind == 'weapon_rack':
+                weapon_rack(mb, x, y, rng)
             elif kind == 'pine_grove':
                 pine_grove(mb, x, y, rng)
             elif kind == 'autumn_grove':
                 autumn_grove(mb, x, y, rng)
             elif kind == 'cliff_pine':
                 cliff_pine(mb, x, y, rng)
-            mb.build(f'p{i}', coll, bevel=0.0 if kind in ('pine_grove', 'autumn_grove', 'cliff_pine') else 0.008)
+            mb.build(f'p{i}', coll, bevel=0.0 if kind in ('pine_grove', 'autumn_grove', 'cliff_pine', 'rune_stone') else 0.008)
         name = f'{kind}_{i}'
         path = os.path.join(OUT, 'sprites', name + '.png')
-        info = render_view(path, [coll], anchor, k=2.0)
+        info = render_view(path, [coll], anchor, k=2.0, emit_normal=True)
         info['file'] = rel(path)
+        if kind in ('pine_grove', 'autumn_grove', 'cliff_pine'):
+            info['foliage'] = True
         man['sprites'][name] = info
-        man['decor'].append({'sprite': name, 'gx': anchor[0], 'gy': anchor[1], 'depth': round(depth, 2)})
+        man['decor'].append({'sprite': name, 'gx': anchor[0], 'gy': anchor[1], 'depth': round(depth, 2), 'foliage': kind in ('pine_grove', 'autumn_grove', 'cliff_pine')})
         drop_coll(coll)
 
 
@@ -261,8 +320,9 @@ def render_tufts(man):
             grass_tuft(mb, spec, random.Random(sum(map(ord, sname)) * 7919))
             mb.build(sname, coll)
             path = os.path.join(OUT, 'sprites', sname + '.png')
-            info = render_view(path, [coll], (0, 0, 0), k=2.0, pad=4)
+            info = render_view(path, [coll], (0, 0, 0), k=2.0, pad=4, emit_normal=True)
             info['file'] = rel(path)
+            info['foliage'] = True
             man['sprites'][sname] = info
             man['tufts'].append(sname)
             drop_coll(coll)

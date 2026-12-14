@@ -15,11 +15,13 @@ FAST = '--fast' in ARGS
 QUALITY = next((a.split('=', 1)[1] for a in ARGS if a.startswith('--quality=')), 'draft' if FAST else 'final')
 FAST = FAST or QUALITY == 'draft'
 RENDER_PROFILES = {
-    #            tür:     örnek, adaptif eşik
-    'draft': {'units': {'samples': 16, 'thresh': 0.05}, 'world': {'samples': 24, 'thresh': 0.04},
-              'ground': {'samples': 24, 'thresh': 0.04}, 'icons': {'samples': 32, 'thresh': 0.03}},
-    'final': {'units': {'samples': 80, 'thresh': 0.015}, 'world': {'samples': 128, 'thresh': 0.012},
-              'ground': {'samples': 160, 'thresh': 0.012}, 'icons': {'samples': 160, 'thresh': 0.008}},
+    #            tür:     örnek, adaptif eşik (RTX 5070 Ti OptiX yüksek kalite, acıma yok)
+    'draft': {'units': {'samples': 24, 'thresh': 0.04}, 'world': {'samples': 32, 'thresh': 0.03},
+              'ground': {'samples': 32, 'thresh': 0.03}, 'icons': {'samples': 32, 'thresh': 0.025},
+              'flames': {'samples': 32, 'thresh': 0.03}},
+    'final': {'units': {'samples': 288, 'thresh': 0.008}, 'world': {'samples': 640, 'thresh': 0.005},
+              'ground': {'samples': 640, 'thresh': 0.005}, 'icons': {'samples': 512, 'thresh': 0.005},
+              'flames': {'samples': 256, 'thresh': 0.008}},
 }
 TARGETS = [a for a in ARGS if not a.startswith('--')] or ['all']
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -85,7 +87,7 @@ def setup_gpu():
                 prefs.get_devices()
                 devs = [d for d in prefs.devices if d.type == dev_type]
                 if devs:
-                    # RTX 5070 Ti (OptiX) tek başına: CPU senkronizasyon beklemesi olmadan en yüksek hız
+                    # RTX 5070 Ti (OptiX) tek başına: CPU fallback kapalı, tam GPU gücü
                     for d in prefs.devices:
                         d.use = (d.type == dev_type)
                     sc.cycles.device = 'GPU'
@@ -95,18 +97,23 @@ def setup_gpu():
                 print('gpu try failed', dev_type, e)
     except Exception as e:
         print('GPU setup error', e)
-    sc.cycles.device = 'CPU'
-    return 'CPU'
+    if '--allow-cpu' in ARGS:
+        sc.cycles.device = 'CPU'
+        return 'CPU'
+    raise RuntimeError('RTX OptiX/CUDA GPU cihazı bulunamadı (CPU fallback kapalı)!')
 
 def configure_gpu_render():
-    """RTX için Cycles ayarları: adaptif örnekleme, ışık ağacı, ateş/fener kaynaklı beyaz nokta (firefly) kırpma,
-    ışık seken sınırları; persistent data sahneyi kareler arasında GPU'da tutar (toplu animasyon render'ı hızlanır)."""
+    """RTX 5070 Ti OptiX için üst düzey Cycles ayarları:
+    Blackman-Harris 1.25 keskin piksel filtresi, Filter Glossy 0.5, RGB_ALBEDO_NORMAL denoiser,
+    adaptif örnekleme ve persistent data (sahne GPU VRAM'inde sabit kalır)."""
     c = sc.cycles
     c.use_adaptive_sampling = True
-    c.adaptive_min_samples = 12
-    for k, v in (('use_light_tree', True), ('sample_clamp_direct', 0.0), ('sample_clamp_indirect', 6.0),
-                 ('max_bounces', 8), ('diffuse_bounces', 3), ('glossy_bounces', 3), ('transmission_bounces', 4),
-                 ('transparent_max_bounces', 6), ('caustics_reflective', False), ('caustics_refractive', False),
+    c.adaptive_min_samples = 32 if not FAST else 8
+    for k, v in (('use_light_tree', True), ('sample_clamp_direct', 0.0), ('sample_clamp_indirect', 8.0),
+                 ('pixel_filter_type', 'BLACKMAN_HARRIS'), ('filter_width', 1.25), ('blur_glossy', 0.5),
+                 ('max_bounces', 8), ('diffuse_bounces', 4), ('glossy_bounces', 4), ('transmission_bounces', 4),
+                 ('transparent_max_bounces', 8), ('volume_bounces', 2),
+                 ('caustics_reflective', False), ('caustics_refractive', False),
                  ('denoising_input_passes', 'RGB_ALBEDO_NORMAL')):
         if hasattr(c, k):
             setattr(c, k, v)
@@ -134,28 +141,70 @@ def setup_scene():
     configure_gpu_render()
     sc.render.resolution_percentage = 100
     sc.render.film_transparent = True
-    for vt in ('Khronos PBR Neutral', 'AgX', 'Filmic'):
-        try:
-            sc.view_settings.view_transform = vt
-            break
-        except Exception:
-            pass
+    try:
+        sc.view_settings.view_transform = 'AgX'
+        sc.view_settings.look = 'AgX - Medium High Contrast'
+    except Exception:
+        sc.view_settings.view_transform = 'Filmic'
     sc.view_settings.exposure = 0.0
 
+    # Fiziksel kuzey gökyüzü (Multiple Scattering Nishita modeli fiziksel W/sr/m² ölçeğindedir → 0.045 ile
+    # sahne parlaklığına normalize edilerek derin Northgard gölgeleri ve doygun renkler korunur!)
     world = bpy.data.worlds.new('W') if not bpy.data.worlds else bpy.data.worlds[0]
     sc.world = world
     world.use_nodes = True
-    bg = world.node_tree.nodes.get('Background')
-    bg.inputs[0].default_value = (0.55, 0.70, 0.95, 1)
-    bg.inputs[1].default_value = 0.85
+    wnt = world.node_tree
+    wnt.nodes.clear()
+    wout = wnt.nodes.new('ShaderNodeOutputWorld')
+    bg = wnt.nodes.new('ShaderNodeBackground')
+    bg.name = 'Background'
+    sky = wnt.nodes.new('ShaderNodeTexSky')
+    sky.sky_type = 'MULTIPLE_SCATTERING'
+    sky.sun_disc = False
+    sky.sun_elevation = math.radians(38.0)
+    sky.sun_rotation = math.radians(145.0)
+    sky.air_density = 1.15
+    sky.ozone_density = 1.8
+    sky.altitude = 450.0
+    # Fiziksel gökyüzünü sahne ışık aralığına ölçekle (aşırı patlama/pastel solma önlenir)
+    wscale = wnt.nodes.new('ShaderNodeMix')
+    wscale.data_type = 'RGBA'
+    wscale.blend_type = 'MULTIPLY'
+    sock(wscale, 'Factor', typ='VALUE').default_value = 1.0
+    wnt.links.new(sky.outputs['Color'], sock(wscale, 'A', typ='RGBA'))
+    sock(wscale, 'B', typ='RGBA').default_value = (0.042, 0.046, 0.056, 1.0)
+    # Serin kuzey fiyort gökyüzü dolgusu ile dengele
+    wmix = wnt.nodes.new('ShaderNodeMix')
+    wmix.data_type = 'RGBA'
+    sock(wmix, 'Factor', typ='VALUE').default_value = 0.52
+    wnt.links.new(sock(wscale, 'Result', 'outputs', 'RGBA'), sock(wmix, 'A', typ='RGBA'))
+    sock(wmix, 'B', typ='RGBA').default_value = (0.34, 0.52, 0.84, 1.0)
+    wnt.links.new(sock(wmix, 'Result', 'outputs', 'RGBA'), bg.inputs[0])
+    bg.inputs[1].default_value = 0.72
+    wnt.links.new(bg.outputs[0], wout.inputs['Surface'])
 
+    # Kuzey-Batı 38° ana sıcak güneş ışığı
     sun = bpy.data.lights.new('Sun', 'SUN')
-    sun.energy = 4.2
-    sun.angle = math.radians(5)
-    sun.color = (1.0, 0.95, 0.86)
+    sun.energy = 4.6
+    sun.angle = math.radians(4.2)
+    sun.color = (1.0, 0.94, 0.83)
     so = bpy.data.objects.new('Sun', sun)
     so.rotation_euler = SUNB.to_track_quat('Z', 'Y').to_euler()
     sc.collection.objects.link(so)
+
+    # Hafif serin kuzey arka kontur ışığı (gölgesiz: taş blok, kiremit ve miğfer kenarlarını keskinleştirir)
+    rim = bpy.data.lights.new('SceneRim', 'SUN')
+    rim.energy = 0.52
+    rim.angle = math.radians(12.0)
+    rim.color = (0.72, 0.86, 1.0)
+    if hasattr(rim, 'use_shadow'):
+        rim.use_shadow = False
+    if hasattr(rim, 'cycles') and hasattr(rim.cycles, 'cast_shadow'):
+        rim.cycles.cast_shadow = False
+    ro = bpy.data.objects.new('SceneRim', rim)
+    rt = Vector((-D.x, -D.y, 0.72)).normalized()
+    ro.rotation_euler = Vector((rt.y, rt.x, rt.z)).to_track_quat('Z', 'Y').to_euler()
+    sc.collection.objects.link(ro)
 
     cd = bpy.data.cameras.new('Cam')
     cd.type = 'ORTHO'
@@ -248,7 +297,7 @@ def maprange(nt, val, lo, hi):
     m.inputs['To Max'].default_value = hi
     return m.outputs['Result']
 
-def mat_base(name, rough=0.7, metal=0.0, nscale=8.0, namt=0.15, bump=0.15, stretch=None,
+def mat_base(name, rough=0.7, rough_var=0.0, metal=0.0, nscale=8.0, namt=0.15, bump=0.15, stretch=None,
              brick=None, emission=0.0, translucent=0.0, sheen=0.0, attr='Col', tint=1.0):
     m = bpy.data.materials.new(name)
     m.use_nodes = True
@@ -268,9 +317,10 @@ def mat_base(name, rough=0.7, metal=0.0, nscale=8.0, namt=0.15, bump=0.15, stret
         vec = mp.outputs['Vector']
     col = vc.outputs['Color']
     height = None
-    if namt > 0:
-        nf = noise(nt, vec, nscale)
-        col = mul_color(nt, col, maprange(nt, nf, (1 - namt) * tint, (1 + namt) * tint))
+    if namt > 0 or rough_var > 0:
+        nf = noise(nt, vec, nscale, detail=8, rough=0.62)
+        if namt > 0:
+            col = mul_color(nt, col, maprange(nt, nf, (1 - namt) * tint, (1 + namt) * tint))
         height = nf
     if brick:
         sep = N.new('ShaderNodeSeparateXYZ')
@@ -291,8 +341,8 @@ def mat_base(name, rough=0.7, metal=0.0, nscale=8.0, namt=0.15, bump=0.15, stret
         br.inputs['Brick Width'].default_value = brick['w']
         br.inputs['Row Height'].default_value = brick['h']
         br.inputs['Color1'].default_value = (1.0, 1.0, 1.0, 1)
-        br.inputs['Color2'].default_value = (0.78, 0.76, 0.72, 1)
-        br.inputs['Mortar'].default_value = (0.45, 0.43, 0.40, 1)
+        br.inputs['Color2'].default_value = (0.76, 0.74, 0.70, 1)
+        br.inputs['Mortar'].default_value = (0.40, 0.38, 0.35, 1)
         set_in(br, 'Bias', 0.0)
         col = mul_color(nt, col, br.outputs['Color'])
         inv = N.new('ShaderNodeMath')
@@ -303,14 +353,27 @@ def mat_base(name, rough=0.7, metal=0.0, nscale=8.0, namt=0.15, bump=0.15, stret
             addh = N.new('ShaderNodeMath')
             addh.operation = 'MULTIPLY_ADD'
             Lk.new(height, addh.inputs[0])
-            addh.inputs[1].default_value = 0.25
+            addh.inputs[1].default_value = 0.28
             Lk.new(inv.outputs[0], addh.inputs[2])
             height = addh.outputs[0]
         else:
             height = inv.outputs[0]
     Lk.new(col, bs.inputs['Base Color'])
-    bs.inputs['Roughness'].default_value = rough
+    if rough_var > 0 and height is not None:
+        rm = N.new('ShaderNodeMapRange')
+        rm.clamp = True
+        rm.inputs['From Min'].default_value = 0.25
+        rm.inputs['From Max'].default_value = 0.78
+        rm.inputs['To Min'].default_value = max(0.04, rough - rough_var)
+        rm.inputs['To Max'].default_value = min(0.99, rough + rough_var)
+        Lk.new(height, rm.inputs['Value'])
+        Lk.new(rm.outputs['Result'], bs.inputs['Roughness'])
+    else:
+        bs.inputs['Roughness'].default_value = rough
     bs.inputs['Metallic'].default_value = metal
+    if name == 'water':
+        set_in(bs, 'Specular IOR Level', 0.16)
+        set_in(bs, 'IOR', 1.24)
     if sheen:
         set_in(bs, 'Sheen Weight', sheen)
     if emission:
@@ -475,27 +538,35 @@ def layer_wear(m, cavity, edge, moss=0.0, ao_dist=0.06, edge_dist=0.006, coat=0.
 WEAR_W = {'ao_dist': 0.2, 'edge_dist': 0.018}
 WORLD_MATS = {
     'plain':   ({'rough': 0.6, 'namt': 0.05, 'bump': 0}, {}),
-    'stone':   ({'rough': 0.88, 'nscale': 6, 'namt': 0.18, 'bump': 0.5, 'brick': {'w': 0.30, 'h': 0.15}, 'tint': 0.62},
-                {'cavity': 0.45, 'edge': 0.3, 'moss': 0.55}),
-    'rock':    ({'rough': 0.85, 'nscale': 7, 'namt': 0.25, 'bump': 0.6, 'tint': 0.5}, {'cavity': 0.45, 'edge': 0.3, 'moss': 0.4}),
-    'cliff':   ({'rough': 0.78, 'nscale': 4.5, 'namt': 0.14, 'bump': 0.28, 'tint': 0.92},
-                {'cavity': 0.52, 'edge': 0.48, 'moss': 0.20}),
-    'foliage': ({'rough': 0.74, 'nscale': 9, 'namt': 0.12, 'bump': 0.14, 'translucent': 0.18},
-                {'cavity': 0.42, 'edge': 0.14}),
-    'wood':    ({'rough': 0.78, 'nscale': 1.2, 'namt': 0.32, 'bump': 0.35, 'stretch': (14, 14, 1.2)},
-                {'cavity': 0.4, 'edge': 0.2, 'moss': 0.3}),
-    'woodh':   ({'rough': 0.78, 'nscale': 1.2, 'namt': 0.32, 'bump': 0.35, 'stretch': (1.2, 14, 14)}, {'cavity': 0.4, 'edge': 0.2}),
-    'plaster': ({'rough': 0.92, 'nscale': 5, 'namt': 0.08, 'bump': 0.25, 'tint': 0.82}, {'cavity': 0.45, 'edge': 0.1, 'moss': 0.35}),
-    'metal':   ({'rough': 0.32, 'metal': 1.0, 'nscale': 20, 'namt': 0.06, 'bump': 0.05}, {'cavity': 0.35, 'edge': 0.35, 'coat': 0.2}),
-    'gold':    ({'rough': 0.22, 'metal': 1.0, 'namt': 0.0, 'bump': 0}, {'cavity': 0.3, 'edge': 0.25}),
-    'cloth':   ({'rough': 0.9, 'nscale': 60, 'namt': 0.06, 'bump': 0.1, 'sheen': 0.6}, {'cavity': 0.35}),
+    'stone':   ({'rough': 0.84, 'rough_var': 0.14, 'nscale': 6.5, 'namt': 0.20, 'bump': 0.58, 'brick': {'w': 0.30, 'h': 0.15}, 'tint': 0.64},
+                {'cavity': 0.52, 'edge': 0.34, 'moss': 0.62}),
+    'rock':    ({'rough': 0.82, 'rough_var': 0.15, 'nscale': 7.5, 'namt': 0.26, 'bump': 0.65, 'tint': 0.54},
+                {'cavity': 0.52, 'edge': 0.36, 'moss': 0.46}),
+    'cliff':   ({'rough': 0.76, 'rough_var': 0.14, 'nscale': 4.8, 'namt': 0.16, 'bump': 0.36, 'tint': 0.92},
+                {'cavity': 0.56, 'edge': 0.50, 'moss': 0.28}),
+    'foliage': ({'rough': 0.72, 'rough_var': 0.10, 'nscale': 9.5, 'namt': 0.14, 'bump': 0.18, 'translucent': 0.20},
+                {'cavity': 0.44, 'edge': 0.16}),
+    'wood':    ({'rough': 0.74, 'rough_var': 0.15, 'nscale': 1.3, 'namt': 0.34, 'bump': 0.42, 'stretch': (14, 14, 1.2)},
+                {'cavity': 0.46, 'edge': 0.24, 'moss': 0.36}),
+    'woodh':   ({'rough': 0.74, 'rough_var': 0.15, 'nscale': 1.3, 'namt': 0.34, 'bump': 0.42, 'stretch': (1.2, 14, 14)},
+                {'cavity': 0.46, 'edge': 0.24}),
+    'plaster': ({'rough': 0.88, 'rough_var': 0.10, 'nscale': 5.5, 'namt': 0.10, 'bump': 0.30, 'tint': 0.84},
+                {'cavity': 0.48, 'edge': 0.12, 'moss': 0.38}),
+    'metal':   ({'rough': 0.30, 'rough_var': 0.12, 'metal': 1.0, 'nscale': 22, 'namt': 0.08, 'bump': 0.14},
+                {'cavity': 0.42, 'edge': 0.42, 'coat': 0.22}),
+    'gold':    ({'rough': 0.22, 'rough_var': 0.08, 'metal': 1.0, 'nscale': 26, 'namt': 0.04, 'bump': 0.06},
+                {'cavity': 0.34, 'edge': 0.30, 'coat': 0.18}),
+    'cloth':   ({'rough': 0.88, 'rough_var': 0.06, 'nscale': 60, 'namt': 0.08, 'bump': 0.14, 'sheen': 0.72},
+                {'cavity': 0.38}),
     'skin':    ({'rough': 0.5, 'nscale': 20, 'namt': 0.05, 'bump': 0.05}, {}),
-    'tile':    ({'rough': 0.62, 'nscale': 12, 'namt': 0.16, 'bump': 0.3}, {'cavity': 0.45, 'edge': 0.28, 'coat': 0.1}),
-    'glass':   ({'rough': 0.25, 'namt': 0.0, 'bump': 0, 'emission': 2.2}, {}),
-    'lamp':    ({'rough': 0.3, 'namt': 0.0, 'bump': 0, 'emission': 14.0}, {}),
-    'leaf':    ({'rough': 0.7, 'nscale': 30, 'namt': 0.2, 'bump': 0.4, 'translucent': 0.25}, {'cavity': 0.4}),
+    'tile':    ({'rough': 0.58, 'rough_var': 0.16, 'nscale': 13, 'namt': 0.18, 'bump': 0.36},
+                {'cavity': 0.48, 'edge': 0.32, 'coat': 0.14}),
+    'glass':   ({'rough': 0.22, 'namt': 0.0, 'bump': 0, 'emission': 2.6}, {}),
+    'lamp':    ({'rough': 0.28, 'namt': 0.0, 'bump': 0, 'emission': 16.0}, {}),
+    'leaf':    ({'rough': 0.68, 'rough_var': 0.10, 'nscale': 30, 'namt': 0.22, 'bump': 0.42, 'translucent': 0.26},
+                {'cavity': 0.42}),
     'grass':   ({'rough': 0.55, 'namt': 0.0, 'bump': 0, 'translucent': 0.3}, {'cavity': 0.3}),
-    'water':   ({'rough': 0.04, 'nscale': 4, 'namt': 0.12, 'bump': 0.12}, {}),
+    'water':   ({'rough': 0.14, 'nscale': 4, 'namt': 0.14, 'bump': 0.18}, {}),
     'eye':     ({'rough': 0.3, 'namt': 0.0, 'bump': 0, 'emission': 1.2}, {}),
 }
 
@@ -735,7 +806,103 @@ def show_only(colls, shadow):
         else:
             c.hide_render = c.name not in keep
 
-def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=None, transparent=True, fmt='PNG', render=True):
+def safe_replace(src, dst):
+    """OneDrive dosya kilidine karşı güvenli, yeniden denemeli atomik dosya değiştirme."""
+    import time as _time, shutil as _shutil
+    for attempt in range(8):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            _time.sleep(0.18 * (attempt + 1))
+    _shutil.copyfile(src, dst)
+    try:
+        os.remove(src)
+    except OSError:
+        pass
+
+
+def save_rgba_webp(arr_bottom_up, out_webp, quality=92, mode='RGBA'):
+    """Float [0..1] (alt→üst Blender düzeni) dizisini renk bozmadan (raw byte) güvenli biçimde WebP kaydeder."""
+    h, w = arr_bottom_up.shape[:2]
+    if arr_bottom_up.shape[2] == 3:
+        rgba = np.ones((h, w, 4), np.float32)
+        rgba[..., :3] = arr_bottom_up
+        arr_bottom_up = rgba
+    vs, st = sc.view_settings, sc.render.image_settings
+    saved = (vs.view_transform, vs.look, vs.exposure, st.file_format, st.color_mode, st.quality)
+    vs.view_transform, vs.look, vs.exposure = 'Standard', 'None', 0.0
+    st.file_format, st.color_mode, st.quality = 'WEBP', mode, quality
+    im = bpy.data.images.new('_w_tmp', w, h, alpha=(mode == 'RGBA'))
+    im.colorspace_settings.name = 'sRGB'
+    im.pixels.foreach_set(np.clip(arr_bottom_up, 0.0, 1.0).astype(np.float32).ravel())
+    tmp_out = os.path.join(TMP, f'_webp_{os.path.basename(out_webp)}')
+    im.save_render(tmp_out, scene=sc)
+    bpy.data.images.remove(im)
+    safe_replace(tmp_out, out_webp)
+    vs.view_transform, vs.look, vs.exposure, st.file_format, st.color_mode, st.quality = saved
+    return out_webp
+
+def encode_world_normal(n_px, obj_alpha):
+    """Cycles Dünya Normal geçişini WebGL kar/meşale shader'ı için RGBA [0..1] dokusuna kodlar:
+    R/G = yatay normal (0.5 + 0.5*nx/ny), B = yukarı eğim (0.5 + 0.5*nz), A = saf nesne alfası (gölgede 0!)."""
+    vec = n_px[..., :3].astype(np.float32)
+    lens = np.linalg.norm(vec, axis=-1, keepdims=True)
+    valid = (lens > 1e-4) & (obj_alpha[..., None] > 0.02)
+    unit = np.where(valid, vec / np.maximum(lens, 1e-4), np.array([0.0, 0.0, 1.0], np.float32))
+    out = np.empty_like(n_px, dtype=np.float32)
+    out[..., :3] = np.clip(unit * 0.5 + 0.5, 0.0, 1.0)
+    out[..., 3] = np.clip(obj_alpha, 0.0, 1.0)
+    out[obj_alpha <= 0.02] = (0.5, 0.5, 0.5, 0.0)
+    return out
+
+def _single_pass_compositor(prefix, want_shadow=True, want_normal=True):
+    """Tek Cycles geçişinde Normal + (isteğe bağlı) Shadow Catcher EXR çıktıları yazar."""
+    vl = bpy.context.view_layer
+    old_n = vl.use_pass_normal
+    old_s = vl.cycles.use_pass_shadow_catcher
+    vl.use_pass_normal = want_normal
+    vl.cycles.use_pass_shadow_catcher = want_shadow
+    tree = bpy.data.node_groups.new('SinglePassComp', 'CompositorNodeTree')
+    old_tree = sc.compositing_node_group
+    old_use = sc.render.use_compositing
+    sc.compositing_node_group = tree
+    sc.render.use_compositing = True
+    rl = tree.nodes.new('CompositorNodeRLayers')
+    go = tree.nodes.new('NodeGroupOutput')
+    tree.interface.new_socket(name='Image', in_out='OUTPUT', socket_type='NodeSocketColor')
+    tree.links.new(rl.outputs['Image'], go.inputs[0])
+    fo = tree.nodes.new('CompositorNodeOutputFile')
+    fo.directory = os.path.dirname(prefix) + os.sep
+    fo.file_name = os.path.basename(prefix)
+    fo.format.media_type = 'IMAGE'
+    fo.format.file_format = 'OPEN_EXR'
+    fo.format.color_depth = '16'
+    fo.file_output_items.clear()
+    if want_normal:
+        fo.file_output_items.new('RGBA', 'n')
+        tree.links.new(rl.outputs['Normal'], fo.inputs['n'])
+    if want_shadow:
+        fo.file_output_items.new('RGBA', 's')
+        tree.links.new(rl.outputs['Shadow Catcher'], fo.inputs['s'])
+
+    def restore():
+        vl.use_pass_normal = old_n
+        vl.cycles.use_pass_shadow_catcher = old_s
+        sc.compositing_node_group = old_tree
+        sc.render.use_compositing = old_use
+        bpy.data.node_groups.remove(tree)
+    return restore
+
+def _read_img_arr(p):
+    im = bpy.data.images.load(p)
+    w, h = im.size
+    arr = np.empty(w * h * 4, np.float32)
+    im.pixels.foreach_get(arr)
+    bpy.data.images.remove(im)
+    return arr.reshape(h, w, 4)
+
+def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=None, transparent=True, fmt='PNG', render=True, emit_normal=False):
     show_only(colls, shadow)
     bpy.context.view_layer.update()
     if bbox is None:
@@ -765,9 +932,67 @@ def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=N
         st.color_mode = 'RGB'
         st.quality = 95
     sc.render.filepath = path
+    out_info = {'w': resx, 'h': resy, 'ax': round(resx / 2 - cx, 2), 'ay': round(resy / 2 - cy, 2), 'k': round(k, 4)}
     if render:
-        bpy.ops.render.render(write_still=True)
-    return {'w': resx, 'h': resy, 'ax': round(resx / 2 - cx, 2), 'ay': round(resy / 2 - cy, 2), 'k': round(k, 4)}
+        if emit_normal:
+            stem = os.path.splitext(os.path.basename(path))[0]
+            pref = os.path.join(TMP, f'_sp_{stem}_')
+            n_exr = pref + 'n.exr'
+            s_exr = pref + 's.exr'
+            tmp_raw = os.path.join(TMP, f'_raw_{os.path.basename(path)}')
+            tmp_comp = os.path.join(TMP, f'_comp_{os.path.basename(path)}')
+            for ep in (n_exr, s_exr, tmp_raw, tmp_comp):
+                if os.path.exists(ep):
+                    os.remove(ep)
+            sc.render.filepath = tmp_raw
+            restore = _single_pass_compositor(pref, want_shadow=shadow, want_normal=True)
+            try:
+                bpy.ops.render.render(write_still=True)
+            finally:
+                restore()
+            # 1) Saf nesne alfası (gölge yok) + Shadow Catcher'dan temiz soğuk temas gölgesini beauty PNG'ye işle
+            b_arr = _read_img_arr(tmp_raw)
+            obj_alpha = b_arr[..., 3].copy()
+            if shadow and os.path.exists(s_exr):
+                s_arr = _read_img_arr(s_exr)
+                lum = 0.2126 * s_arr[..., 0] + 0.7152 * s_arr[..., 1] + 0.0722 * s_arr[..., 2]
+                sh = np.clip((1.0 - lum - 0.04) / 0.96, 0.0, 1.0)
+                sh_a = 0.54 * (1.0 - np.exp(-sh * 1.35 / 0.54))
+                A2 = obj_alpha + (1.0 - obj_alpha) * sh_a
+                tint = np.array([0.04, 0.06, 0.11], np.float32)
+                pre = b_arr[..., :3] * obj_alpha[..., None] + ((1.0 - obj_alpha) * sh_a)[..., None] * tint
+                comp = b_arr.copy()
+                comp[..., 3] = A2
+                comp[..., :3] = np.where(A2[..., None] > 1e-4, pre / np.maximum(A2[..., None], 1e-4), 0.0)
+                im_b = bpy.data.images.new('_b_comp', resx, resy, alpha=True)
+                im_b.colorspace_settings.name = 'sRGB'
+                im_b.pixels.foreach_set(np.clip(comp, 0.0, 1.0).astype(np.float32).ravel())
+                vs_s = (sc.view_settings.view_transform, sc.view_settings.look, sc.view_settings.exposure)
+                sc.view_settings.view_transform, sc.view_settings.look, sc.view_settings.exposure = 'Standard', 'None', 0.0
+                im_b.save_render(tmp_comp, scene=sc)
+                sc.view_settings.view_transform, sc.view_settings.look, sc.view_settings.exposure = vs_s
+                bpy.data.images.remove(im_b)
+                safe_replace(tmp_comp, path)
+                if os.path.exists(tmp_raw):
+                    os.remove(tmp_raw)
+            else:
+                safe_replace(tmp_raw, path)
+            # 2) Dünya Normal haritasını WebP olarak kaydet (kar birikimi & meşale aydınlatması için)
+            if os.path.exists(n_exr):
+                n_arr = _read_img_arr(n_exr)
+                n_enc = encode_world_normal(n_arr, obj_alpha if transparent else np.ones_like(obj_alpha))
+                n_webp = os.path.splitext(path)[0] + '_n.webp'
+                save_rgba_webp(n_enc, n_webp, quality=90)
+                out_info['normal'] = rel(n_webp)
+            for ep in (n_exr, s_exr):
+                if os.path.exists(ep):
+                    os.remove(ep)
+        else:
+            tmp_out = os.path.join(TMP, f'_rv_{os.path.basename(path)}')
+            sc.render.filepath = tmp_out
+            bpy.ops.render.render(write_still=True)
+            safe_replace(tmp_out, path)
+    return out_info
 
 def rel(p):
     return os.path.relpath(p, os.path.join(ROOT, 'client')).replace('\\', '/')
@@ -791,11 +1016,12 @@ def assemble(grid, out_path, fw, fh, cols):
 
 # ================================================================ modüller
 # Dünya bölümleri art/world/*.py, birlikler art/units/*.py içinde; hepsi bu ad alanında yüklenir (ortak sc/MAT/MB).
-WORLD_PARTS = ['ground', 'decor', 'barriers', 'towers', 'camps', 'icons', 'cards', 'clouds', 'ui']
+WORLD_PARTS = ['ground', 'decor', 'barriers', 'towers', 'camps', 'icons', 'cards', 'clouds', 'ui', 'flames']
 _ART = os.path.dirname(os.path.abspath(__file__))
 for _part in WORLD_PARTS:
     _p = os.path.join(_ART, 'world', _part + '.py')
-    exec(compile(open(_p, encoding='utf-8').read(), _p, 'exec'))
+    if os.path.exists(_p):
+        exec(compile(open(_p, encoding='utf-8').read(), _p, 'exec'))
 
 # ================================================================ main
 def main():
@@ -814,6 +1040,10 @@ def main():
     if want('clouds'):
         render_profile('world')
         render_clouds(man)
+    if want('flames'):
+        render_profile('flames')
+        render_flames(man)
+        render_profile('world')
     if want('cards'):
         render_profile('icons')
         render_cards(man)
@@ -838,7 +1068,7 @@ def main():
         render_closeup(man)
     if 'repack' in TARGETS:
         repack_units(man)
-    if want('ground'):
+    if want('ground') or want('seasons'):
         render_ground(man)
     if want('arena'):
         render_arena(man)

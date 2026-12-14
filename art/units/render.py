@@ -5,10 +5,10 @@
 # Birlik ışığı. Gölge yakalayıcının gölgesi = gölgeli ışık / toplam ışık; gölgesiz dolgu ışığı birimi aydınlatırken
 # gölgeyi de açar. Böylece birimler aynı parlaklıkta kalır, yerdeki gölge siyah leke değil yumuşak, yarı saydam olur.
 UNIT_LIGHT = {
-    'key': 2.9, 'key_angle': 14,      # gölge düşüren güneş (açı büyüdükçe gölge kenarı yumuşar)
-    'fill': 1.6, 'fill_cam': 0.8,     # gölgesiz dolgu: güneş yönü ile kamera yönü arası
-    'rim': 2.4,                       # gölgesiz serin kontur (arkadan): zeminden ayrışır
-    'samples': 80,
+    'key': 3.2, 'key_angle': 13,      # gölge düşüren sıcak güneş (açı büyüdükçe gölge kenarı yumuşar)
+    'fill': 1.7, 'fill_cam': 0.8,     # gölgesiz dolgu: güneş yönü ile kamera yönü arası
+    'rim': 2.6,                       # gölgesiz serin kontur (arkadan): üstten bakışta zırh & omuz parlaması
+    'samples': 288,
 }
 
 def no_shadow(light):
@@ -37,6 +37,10 @@ def add_rim():
 def unit_lights():
     """Birlik render ışığını kurar; eski sahne ışığına dönmek için geri alma fonksiyonu döndürür."""
     sun = bpy.data.objects['Sun'].data
+    srim = bpy.data.objects.get('SceneRim')
+    saved_rim = srim.hide_render if srim else None
+    if srim:
+        srim.hide_render = True
     saved = (sun.energy, sun.angle)
     sun.energy = UNIT_LIGHT['key']
     sun.angle = math.radians(UNIT_LIGHT['key_angle'])
@@ -46,6 +50,8 @@ def unit_lights():
     def restore():
         release_materials()
         sun.energy, sun.angle = saved
+        if srim:
+            srim.hide_render = saved_rim
         for o in (fill, rim):
             bpy.data.objects.remove(o, do_unlink=True)
     return restore
@@ -92,11 +98,31 @@ def shadow_from_catcher(a, s_px):
     m[..., 3] = Au
     return comb, m
 
+def _scale_rgba(arr, nw, nh, premul=True):
+    h, w = arr.shape[:2]
+    b = arr.copy()
+    if premul:
+        b[..., :3] *= b[..., 3:4]
+    t = bpy.data.images.new('_rs_u', w, h, alpha=True, float_buffer=True)
+    t.pixels.foreach_set(b.ravel())
+    t.scale(nw, nh)
+    out = np.empty(nw * nh * 4, np.float32)
+    t.pixels.foreach_get(out)
+    bpy.data.images.remove(t)
+    out = out.reshape(nh, nw, 4)
+    if premul:
+        al = out[..., 3:4]
+        out[..., :3] = np.where(al > 1e-4, out[..., :3] / np.maximum(al, 1e-4), 0.0)
+    return np.clip(out, 0.0, 1.0)
+
+
 def load_trim(p, scale=1.0, thr=0.03):
-    """PNG'yi yükler; gölgeyi ayrıştırıp yumuşatır, gerekirse önçarpımlı alfayla küçültür (süper örnekleme),
-    soluk kenar gürültüsünü siler, saydam kenarları kırpar: (piksel dizisi üstten-alta, x0, y0, w, h)."""
+    """PNG + Shadow Catcher EXR + Normal EXR yükler; gölgeyi yumuşatır, saf nesne normalini (gölge hariç!) kodlar,
+    ikisinden ortak kırpma dikdörtgeniyle (diffuse_crop, normal_crop, x0, y0, w, h) döndürür."""
     a, w, h = read_px(p)
+    obj_alpha = a[..., 3].copy()
     sp = p[:-4] + '_s.exr'
+    np_p = p[:-4] + '_n.exr'
     mp = p[:-4] + '_m.png'
     if os.path.exists(sp):
         s_px, sw, shh = read_px(sp)
@@ -105,30 +131,32 @@ def load_trim(p, scale=1.0, thr=0.03):
     elif os.path.exists(mp):
         m, mw, mh = read_px(mp)
         if (mw, mh) == (w, h):
+            obj_alpha = m[..., 3].copy()
             a = shadow_fix(a, m)
+    n_enc = None
+    if os.path.exists(np_p):
+        n_px, nw0, nh0 = read_px(np_p)
+        if (nw0, nh0) == (w, h):
+            n_enc = encode_world_normal(n_px, obj_alpha)
     if abs(scale - 1.0) > 1e-3:
-        a[..., :3] *= a[..., 3:4]
         nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
-        t = bpy.data.images.new('rs', w, h, alpha=True, float_buffer=True)
-        t.pixels.foreach_set(a.ravel())
-        t.scale(nw, nh)
-        b = np.empty(nw * nh * 4, np.float32)
-        t.pixels.foreach_get(b)
-        bpy.data.images.remove(t)
-        a = b.reshape(nh, nw, 4)
-        al = a[..., 3:4]
-        a[..., :3] = np.where(al > 1e-4, a[..., :3] / np.maximum(al, 1e-4), 0.0)
-        a = np.clip(a, 0.0, 1.0)
+        a = _scale_rgba(a, nw, nh, premul=True)
+        if n_enc is not None:
+            n_enc = _scale_rgba(n_enc, nw, nh, premul=True)
         w, h = nw, nh
     a = np.ascontiguousarray(a[::-1])
+    if n_enc is not None:
+        n_enc = np.ascontiguousarray(n_enc[::-1])
     a[a[..., 3] < thr] = 0.0
     on = a[..., 3] > 0
     ys = np.where(on.any(1))[0]
     xs = np.where(on.any(0))[0]
     if not len(ys):
-        return a[:2, :2], 0, 0, w, h
+        empty_n = np.zeros((2, 2, 4), np.float32) if n_enc is not None else None
+        return a[:2, :2], empty_n, 0, 0, w, h
     y0, y1, x0, x1 = int(ys[0]), int(ys[-1]) + 1, int(xs[0]), int(xs[-1]) + 1
-    return a[y0:y1, x0:x1], x0, y0, w, h
+    nc = n_enc[y0:y1, x0:x1] if n_enc is not None else None
+    return a[y0:y1, x0:x1], nc, x0, y0, w, h
 
 WEBP_QUALITY = 92   # atlaslar WebP olarak da yazılır (PNG'nin ~%30'u); istemci WebP'yi yükler, PNG kayıpsız kaynak olarak kalır
 
@@ -157,44 +185,71 @@ def to_webp(png):
     vs.view_transform, vs.look, vs.exposure, s.file_format, s.color_mode, s.quality = saved
     return out
 
-def pack_atlas(items, out_png, out_json, fw, fh):
-    """Raf yöntemiyle paketler (2px boşluk). items: [(isim, piksel, x0, y0)]. Phaser/TexturePacker hash JSON yazar."""
-    PAD = 2
+def _blit_extrude(sheet, a, px, py):
+    """Kareyi atlasa yerleştirir ve 4 yönde 1px kenar uzatma (extrude) uygular → mobil GPU'da SIFIR kenar sızması."""
+    h, w = a.shape[:2]
+    sheet[py:py + h, px:px + w] = a
+    if py > 0:
+        sheet[py - 1, px:px + w] = a[0]
+    if py + h < sheet.shape[0]:
+        sheet[py + h, px:px + w] = a[-1]
+    if px > 0:
+        sheet[py:py + h, px - 1] = a[:, 0]
+    if px + w < sheet.shape[1]:
+        sheet[py:py + h, px + w] = a[:, -1]
+
+
+def pack_atlas(items, out_png, out_json, fw, fh, out_normal_webp=None):
+    """Raf yöntemiyle paketler (PAD=4 + 1px edge extrude → sıfır bleeding).
+    items: [(isim, diffuse_arr, normal_arr_or_None, x0, y0)]. Eşleşen Normal atlasını da birebir UV düzeniyle yazar."""
+    PAD = 4
+    EXT = 1
     order = sorted(range(len(items)), key=lambda i: -items[i][1].shape[0])
     best = None
     for W in (1024, 1536, 2048, 3072, 4096):
-        x = y = rowh = 0
+        x = EXT
+        y = EXT
+        rowh = 0
         place = {}
         for i in order:
             h, w = items[i][1].shape[:2]
-            if x + w + PAD > W:
-                x = 0
+            if x + w + PAD + EXT > W:
+                x = EXT
                 y += rowh + PAD
                 rowh = 0
             place[i] = (x, y)
             x += w + PAD
             rowh = max(rowh, h)
-        H = (y + rowh + 3) // 4 * 4
+        H = (y + rowh + PAD + 3) // 4 * 4
         if H <= 4096 and (best is None or W * H < best[0] * best[1]):
             best = (W, H, place)
     W, H, place = best
     sheet = np.zeros((H, W, 4), np.float32)
+    has_norm = out_normal_webp is not None and any(it[2] is not None for it in items)
+    nsheet = np.zeros((H, W, 4), np.float32) if has_norm else None
     frames = {}
-    for i, (nm, a, x0, y0) in enumerate(items):
+    for i, (nm, a, na, x0, y0) in enumerate(items):
         px, py = place[i]
         h, w = a.shape[:2]
-        sheet[py:py + h, px:px + w] = a
+        _blit_extrude(sheet, a, px, py)
+        if has_norm and na is not None:
+            _blit_extrude(nsheet, na, px, py)
         frames[nm] = {'frame': {'x': px, 'y': py, 'w': w, 'h': h}, 'rotated': False, 'trimmed': True,
                       'spriteSourceSize': {'x': x0, 'y': y0, 'w': w, 'h': h}, 'sourceSize': {'w': fw, 'h': fh}}
     out = bpy.data.images.new('atlas', W, H, alpha=True)
     out.pixels.foreach_set(sheet[::-1].ravel())
-    out.filepath_raw = out_png
+    tmp_png = os.path.join(TMP, '_atlas_' + os.path.basename(out_png))
+    out.filepath_raw = tmp_png
     out.file_format = 'PNG'
     out.save()
     bpy.data.images.remove(out)
+    safe_replace(tmp_png, out_png)
+    webp = to_webp(out_png)
+    if has_norm:
+        save_rgba_webp(nsheet[::-1], out_normal_webp, quality=90, mode='RGBA')
     with open(out_json, 'w') as fh_:
-        json.dump({'frames': frames, 'meta': {'image': os.path.basename(to_webp(out_png)), 'size': {'w': W, 'h': H}, 'scale': '1'}}, fh_)
-    return W, H
+        json.dump({'frames': frames, 'meta': {'image': os.path.basename(webp), 'size': {'w': W, 'h': H}, 'scale': '1'}}, fh_)
+    return W, H, (out_normal_webp if has_norm else None)
 
 # Yönler (model +y'ye bakar, rz kök dönüşü). İstemci yansıtmayla (flipX) sol/sağ eşini üretir:
 #   front ↙/↘ çapraz-ön, back ↖/↗ çapraz-arka, side ←/→ yan, down ↓ kameraya, up ↑ kameradan uzağa  → 8 yön
@@ -207,18 +262,19 @@ def unit_seq(anims):
     return [(anim, f) for anim, (fn, n, loop, fps, hit) in anims.items() for f in range(n)]
 
 def pack_unit(man, name, anims, src, ko):
-    """_tmp'deki kareleri k_out ölçeğine indirip atlasa paketler, manifest kaydını yazar."""
+    """_tmp'deki kareleri k_out ölçeğine indirip diffuse + eşleşen Normal atlaslarına paketler, manifesti yazar."""
     s = ko / src['k']
     items = []
     fw = fh = None
     plan = unit_plan(name, anims)
     for facing, _, frames in plan:
         for anim, f, i in frames:
-            a, x0, y0, fw, fh = load_trim(os.path.join(TMP, f'u2_{name}_{facing}_{anim}_{f}.png'), s)
-            items.append((facing[0] + '_' + str(i), a, x0, y0))
+            a, na, x0, y0, fw, fh = load_trim(os.path.join(TMP, f'u2_{name}_{facing}_{anim}_{f}.png'), s)
+            items.append((facing[0] + '_' + str(i), a, na, x0, y0))
     png = os.path.join(OUT, 'sprites', f'unit_{name}.png')
+    nwebp = os.path.join(OUT, 'sprites', f'unit_{name}_n.webp')
     js = os.path.join(OUT, 'sprites', f'unit_{name}.json')
-    W, Hh = pack_atlas(items, png, js, fw, fh)
+    W, Hh, saved_n = pack_atlas(items, png, js, fw, fh, out_normal_webp=nwebp)
     meta = {}
     i = 0
     for anim, (fn, n, loop, fps, hit) in anims.items():
@@ -226,13 +282,16 @@ def pack_unit(man, name, anims, src, ko):
         if hit is not None:
             meta[anim]['hit'] = hit
         i += n
-    man.setdefault('units', {})[name] = {
+    entry = {
         'atlas': rel(png[:-4] + '.webp'), 'json': rel(js), 'fw': fw, 'fh': fh,
         'ax': round(src['ax'] * fw / src['fw'], 2), 'ay': round(src['ay'] * fh / src['fh'], 2), 'k': ko,
         'anims': meta, 'speed': anim_speeds(name), 'v': 3, 'src': src,
         'facings': {fc: sorted({a for a, _, _ in frames}) for fc, _, frames in plan},
     }
-    print('pack', name, fw, fh, 'atlas', W, Hh)
+    if saved_n:
+        entry['normal'] = rel(saved_n)
+    man.setdefault('units', {})[name] = entry
+    print('pack', name, fw, fh, 'atlas', W, Hh, 'normal:', bool(saved_n))
 
 def repack_units(man):
     """Yeniden render etmeden paketle (ör. k_out değişince)."""
@@ -291,9 +350,10 @@ def bake_keys(snaps):
     prefs.keyframe_new_interpolation_type = old
 
 def shadow_compositor(prefix):
-    """Tek render geçişinde gölge yakalayıcı geçişini ayrıca 16-bit EXR olarak yazar (Blender 5 compositor API)."""
+    """Tek render geçişinde Shadow Catcher + Dünya Normal geçişlerini 16-bit EXR olarak yazar (Blender 5 compositor API)."""
     vl = bpy.context.view_layer
     vl.cycles.use_pass_shadow_catcher = True
+    vl.use_pass_normal = True
     tree = bpy.data.node_groups.new('ShadowComp', 'CompositorNodeTree')
     sc.compositing_node_group = tree
     sc.render.use_compositing = True
@@ -309,10 +369,13 @@ def shadow_compositor(prefix):
     fo.format.color_depth = '16'
     fo.file_output_items.clear()
     fo.file_output_items.new('RGBA', 's')
+    fo.file_output_items.new('RGBA', 'n')
     tree.links.new(rl.outputs['Shadow Catcher'], fo.inputs['s'])
+    tree.links.new(rl.outputs['Normal'], fo.inputs['n'])
 
     def restore():
         vl.cycles.use_pass_shadow_catcher = False
+        vl.use_pass_normal = False
         sc.compositing_node_group = None
         bpy.data.node_groups.remove(tree)
     return restore
@@ -355,6 +418,9 @@ def render_unit2(man, name, builder, anims, k, ko, facings=None):
         dst = os.path.join(TMP, f'u2_{name}_{facing}_{anim}_{f}')
         os.replace(os.path.join(TMP, f'b_{name}_{fr:04d}.png'), dst + '.png')
         os.replace(os.path.join(TMP, f'b_{name}_s{fr:04d}.exr'), dst + '_s.exr')
+        n_src = os.path.join(TMP, f'b_{name}_n{fr:04d}.exr')
+        if os.path.exists(n_src):
+            os.replace(n_src, dst + '_n.exr')
         if os.path.exists(dst + '_m.png'):
             os.remove(dst + '_m.png')
     sc.cycles.samples = samples

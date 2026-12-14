@@ -182,7 +182,8 @@ def camp_knight(mb, team, rng):
     lantern(mb, (x1 + 0.02, y1 + 0.02, 0.62))
     # DÜZELTME: Bayrak direği havada değil, doğrudan mahya tepesine (ym=-0.52, z=1.14) saplanır!
     flag(mb, (x0 + 0.12, (y0 + y1) / 2.0, 1.14), 0.64, tc)
-    return {'door': (-0.35, 0.1, 0.0), 'top': (0, 0, 1.7)}
+    nordic_shield(mb, (-0.10, y1 + 0.015, 0.54), (1, 0, 0), (0, 1, 0), 0.13, tc)
+    return {'door': (-0.35, 0.1, 0.0), 'top': (0, 0, 1.7), 'torches': [(x1 + 0.02, y1 + 0.02, 0.68)]}
 
 # ---------------------------------------------------------------- okçu kampı
 def target(mb, c, rng):
@@ -374,7 +375,8 @@ def camp_mine(mb, team, rng):
                 (0.034, 0.030, 0.026), (1.0, 0.80, 0.22), 'gold', 1, rng)
     flag(mb, (-0.52, -0.52, 0.92), 0.58, tc)
     w = o + d * 0.18
-    return {'door': (w.x, w.y, 0.0), 'work': (0.55, -0.2, 0.0), 'top': (0, 0, 1.5)}
+    lp_m = o + d * 0.14 + s * 0.25 + Vector((0, 0, 0.43))
+    return {'door': (w.x, w.y, 0.0), 'work': (0.55, -0.2, 0.0), 'top': (0, 0, 1.5), 'torches': [(lp_m.x, lp_m.y, lp_m.z)]}
 
 # ---------------------------------------------------------------- aşçı kampı
 def camp_cook(mb, team, rng):
@@ -442,7 +444,8 @@ def camp_cook(mb, team, rng):
         col = [(0.86, 0.16, 0.10), (0.94, 0.72, 0.14), (0.34, 0.62, 0.16)][i % 3]
         mb.sphere((0.05 + math.cos(ang) * rad, 0.75 + math.sin(ang) * rad, 0.13 + (i % 2) * 0.025), 0.034, (1, 1, 0.95), col, 'skin', 8, 5)
     banner(mb, x1 + 0.005, -0.34, -0.02, 0.36, 0.80, tc)
-    return {'door': (0.1, 0.15, 0.0), 'work': (0.12, 0.12, 0.0), 'smoke': (kc.x, kc.y, 0.72), 'chimney': (x0 + 0.19, -0.50, 1.48), 'top': (0, 0, 1.55)}
+    return {'door': (0.1, 0.15, 0.0), 'work': (0.12, 0.12, 0.0), 'smoke': (kc.x, kc.y, 0.72), 'chimney': (x0 + 0.19, -0.50, 1.48), 'top': (0, 0, 1.55),
+            'torches': [(kc.x, kc.y, 0.14), (x0 + 0.36, -0.40, 0.24)]}
 
 # ---------------------------------------------------------------- gözcü kampı (izci: bulutları açar)
 def camp_scout(mb, team, rng):
@@ -535,7 +538,8 @@ def camp_scout(mb, team, rng):
     flame_cluster(mb, bc + Vector((0, 0, 0.37)), rng, s=0.82)
     crate(mb, 0.55, 0.45, 0.10, 0, rng)
     barrel(mb, 0.25, 0.68, rng)
-    return {'door': (0.5, 0.5, 0.0), 'eye': (eye.x, eye.y, eye.z), 'smoke': (bc.x, bc.y, 0.62), 'top': (0, 0, 3.6)}
+    return {'door': (0.5, 0.5, 0.0), 'eye': (eye.x, eye.y, eye.z), 'smoke': (bc.x, bc.y, 0.62), 'top': (0, 0, 3.6),
+            'torches': [(bc.x, bc.y, 0.42)]}
 
 CAMPS = [('knight', camp_knight), ('archer', camp_archer), ('mine', camp_mine), ('cook', camp_cook), ('scout', camp_scout)]
 
@@ -551,13 +555,16 @@ def render_camps(man):
             meta = builder(mb, team, random.Random(17))
             mb.build(name, coll, bevel=0.006)
             path = os.path.join(OUT, 'sprites', name + '.png')
-            info = render_view(path, [coll], (0, 0, 0), k=2.0)
+            info = render_view(path, [coll], (0, 0, 0), k=2.0, emit_normal=True)
             info['file'] = rel(path)
             man['sprites'][name] = info
             drop_coll(coll)
             entry[team] = name
             for k2, p in meta.items():
-                entry[k2] = screen_off(p, (0, 0, 0))
-                entry[k2 + '_g'] = [round(p[0], 3), round(p[1], 3)]
+                if k2 == 'torches':
+                    entry['torches'] = [screen_off(tp, (0, 0, 0)) for tp in p]
+                else:
+                    entry[k2] = screen_off(p, (0, 0, 0))
+                    entry[k2 + '_g'] = [round(p[0], 3), round(p[1], 3)]
         out[kind] = entry
     man['camps'] = out

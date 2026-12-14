@@ -3,10 +3,64 @@ import { SERVER_URL } from './config.js';
 import { GameScene } from './scene.js';
 import { store } from './store.js';
 import { sfx, unlockAudio } from './sfx.js';
+import { WeatherOverlay } from './weather.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
 const TEAM_CSS = { red: '#e04a3a', blue: '#3d82e6' };
+const weatherOverlay = new WeatherOverlay($('weatherCanvas'), $('frostVignette'));
+
+// Mevsim ve hava durumu etiketleri + keskin vektörel kuzey ikonları
+const SEASON_META = {
+  spring: {
+    name: 'İlkbahar', color: '#74e08a', announce: 'İLKBAHAR · KARLAR ERİYOR',
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M17 8C8 10 5.9 16.17 3.82 21.34l1.89.66.95-2.3c.48.17.98.3 1.34.3C19 20 22 3 22 3c-1 2-8 2.25-13 3.25S2 11.5 2 13.5s1.75 3.75 1.75 3.75C7 8 17 8 17 8z"/></svg>',
+  },
+  summer: {
+    name: 'Yaz', color: '#f6c453', announce: 'YAZ GELDİ · GÜNEŞLİ ÇAYIRLAR',
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="5"/><path d="M12 1v3M12 20v3M4.22 4.22l2.12 2.12M17.66 17.66l2.12 2.12M1 12h3M20 12h3M4.22 19.78l2.12-2.12M17.66 6.34l2.12-2.12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
+  },
+  autumn: {
+    name: 'Sonbahar', color: '#e87a3d', announce: 'SONBAHAR · YAPRAK DÖKÜMÜ',
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 5.2 4.8-1.4-2.1 4.4 4.1 2-4.4 2.1.8 3.2-4.4-1.3V22h-2v-5.8l-4.4 1.3.8-3.2L3 12.2l4.1-2L5 5.8l4.8 1.4z"/></svg>',
+  },
+  winter: {
+    name: 'Kış', color: '#94d2ff', announce: 'KIŞ GELDİ · TİPİ YAKLAŞIYOR',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/></svg>',
+  },
+};
+const WEATHER_LABEL = {
+  clear: 'Güneşli',
+  rain: 'Yağmur',
+  storm: 'Fırtına',
+  leaves: 'Rüzgâr',
+  pollen: 'Esinti',
+  snow: 'Kar Yağışı',
+  blizzard: 'Tipi!',
+};
+let lastSeasonKey = null;
+function updateSeasonHud(cl) {
+  if (!cl) return;
+  weatherOverlay.setClimate(cl);
+  const el = $('seasonHud');
+  if (!el) return;
+  const meta = SEASON_META[cl.season] || SEASON_META.spring;
+  el.className = 's-' + cl.season;
+  if (lastSeasonKey !== cl.season) {
+    $('seasonIco').innerHTML = meta.svg;
+    $('seasonName').textContent = meta.name;
+    if (lastSeasonKey !== null) {
+      sfx.seasonChange(cl.season);
+      banner(meta.announce, meta.color, true);
+    }
+    lastSeasonKey = cl.season;
+  }
+  $('seasonYear').textContent = `Yıl ${cl.year}`;
+  $('seasonWeather').textContent = WEATHER_LABEL[cl.weather] || 'Açık';
+  $('seasonSec').textContent = `${cl.timeLeft}s`;
+  const prog = el.querySelector('.s-ring .prog');
+  if (prog) prog.style.strokeDashoffset = (100 * Math.max(0, Math.min(1, cl.prog))).toFixed(1);
+}
 
 window.addEventListener('pointerdown', unlockAudio, { passive: true, once: true });
 
@@ -320,6 +374,7 @@ socket.on('state', (s) => {
   const timed = (s.phase === 'prep' || s.phase === 'battle') && s.phaseDur > 0;
   $('timer').className = timed ? s.phase : '';
   $('timerFill').style.transform = `scaleX(${timed ? s.timeLeft / s.phaseDur : 0})`;
+  if (s.climate) updateSeasonHud(s.climate);
 
   const building = s.phase === 'prep' || s.phase === 'waiting';
   $('palette').classList.toggle('on', building);

@@ -12,8 +12,85 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 @media (max-aspect-ratio: 10/16) {
   #app { max-width: 100%; }
 }
-#game { position: absolute; inset: 0; }
+#game { position: absolute; inset: 0; z-index: 1; }
 #game canvas { display: block; }
+
+/* ---- DERİNLİKLİ HAVA KATMANI & KIŞ KENAR BUZLANMASI (Dünya üstü, HUD/Kartların altı!) ---- */
+#weatherCanvas {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; z-index: 4;
+}
+#frostVignette {
+  position: absolute; inset: 0; pointer-events: none; z-index: 5;
+  opacity: 0; transition: opacity .65s ease;
+  /* Yalnızca ekranın en dış %12 kenarında zarif kristal kırağı; ortadaki oyun alanı %100 berrak! */
+  background:
+    radial-gradient(ellipse 84% 86% at 50% 50%, rgba(190,224,255,0) 64%, rgba(176,214,248,.16) 86%, rgba(215,238,255,.42) 100%);
+  box-shadow:
+    inset 0 0 28px 6px rgba(198,230,255,.32),
+    inset 0 0 68px 10px rgba(130,185,235,.18);
+}
+
+/* ---- NORTHGARD / APPLE HIG MEVSİM & YIL GÖSTERGESİ (Üst kaynak çubuğunun hemen altında şık cam-metalik rozet) ---- */
+#seasonHud {
+  position: absolute;
+  top: calc(var(--st) + 62px);
+  left: 50%; transform: translateX(-50%);
+  height: 30px; padding: 0 11px 0 4px;
+  display: inline-flex; align-items: center; gap: 7px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(16, 26, 38, .82), rgba(8, 15, 24, .88));
+  border: 1px solid rgba(214, 169, 84, .44);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .58), inset 0 1px 0 rgba(255, 240, 200, .14);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  pointer-events: none; z-index: 8;
+  font-family: 'Cinzel', Georgia, serif;
+  transition: border-color .4s, box-shadow .4s, opacity .3s;
+  --scol: #78e08f;
+}
+#seasonHud.s-spring { --scol: #74e08a; border-color: rgba(116, 224, 138, .48); }
+#seasonHud.s-summer { --scol: #f6c453; border-color: rgba(246, 196, 83, .52); }
+#seasonHud.s-autumn { --scol: #e87a3d; border-color: rgba(232, 122, 61, .52); }
+#seasonHud.s-winter { --scol: #94d2ff; border-color: rgba(148, 210, 255, .62); box-shadow: 0 4px 14px rgba(0,0,0,.62), 0 0 12px rgba(148,210,255,.24); }
+#app.cine #seasonHud { opacity: 0; }
+
+#seasonHud .s-orb {
+  position: relative; width: 24px; height: 24px; flex: 0 0 24px;
+  display: flex; align-items: center; justify-content: center;
+}
+#seasonHud .s-ring {
+  position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg);
+}
+#seasonHud .s-ring .track { fill: rgba(6, 12, 20, .75); stroke: rgba(255, 255, 255, .14); stroke-width: 2.6; }
+#seasonHud .s-ring .prog {
+  fill: none; stroke: var(--scol); stroke-width: 2.8; stroke-linecap: round;
+  transition: stroke-dashoffset .25s linear, stroke .4s;
+}
+#seasonHud .s-ico {
+  position: relative; width: 13px; height: 13px; display: flex; align-items: center; justify-content: center;
+  color: var(--scol); filter: drop-shadow(0 0 4px var(--scol));
+}
+#seasonHud .s-ico svg { width: 13px; height: 13px; display: block; }
+#seasonHud .s-meta { display: flex; align-items: baseline; gap: 6px; line-height: 1; white-space: nowrap; }
+#seasonHud .s-title {
+  display: inline-flex; align-items: baseline; gap: 4px;
+  font-size: 10.5px; font-weight: 900; letter-spacing: .3px; color: #f5e9ce;
+  text-shadow: 0 1px 2px #05090f; font-variant-numeric: tabular-nums;
+}
+#seasonHud .s-title em { font-style: normal; opacity: .55; }
+#seasonHud .s-title strong { color: var(--scol); font-weight: 900; }
+#seasonHud .s-weather {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 9.5px; font-weight: 700; letter-spacing: .2px;
+  padding: 2px 6px; border-radius: 8px;
+  background: rgba(255, 255, 255, .08); color: #dce8f5;
+  border: 0.5px solid rgba(255, 255, 255, .14);
+}
+#seasonHud .s-sec {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 10px; font-weight: 800; color: rgba(242, 223, 177, .78);
+  font-variant-numeric: tabular-nums; min-width: 22px; text-align: right;
+}
 
 /* İnce Kuzey altın-demir süre çubuğu */
 #timer { position: absolute; top: calc(var(--st) + 6px); left: 16px; right: 16px; height: 4px; border-radius: 3px;

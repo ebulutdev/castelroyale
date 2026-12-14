@@ -43,7 +43,10 @@ const CONFIG = {
   maxPoints: 999,
   buildMin: 2.6, // ana kuleye en yakın mesafe
   buildMax: 8, // ana kuleden en fazla (her eksende)
+  seasonDur: Number(process.env.SEASON_DUR) || 60, // her 60 saniyede bir tam mevsim geçişi (İlkbahar→Yaz→Sonbahar→Kış)
 };
+
+const SEASONS = ['spring', 'summer', 'autumn', 'winter'];
 
 // Bariyer kademeleri: 1 ahşap çit, 2 taş duvar, 3 okçu kulesi, 4 ateşli okçu, 5 iki katlı okçu, 6 mancınık
 const TIERS = [
@@ -249,7 +252,115 @@ class Room {
     this.shots = [];
     this.roundWinner = null;
     this.matchWinner = null;
+    this.climateTime = Number(process.env.START_SEASON_TIME) || 0;
+    this.snow = 0;
+    this.wetness = 0;
     this.maybeStart();
+  }
+
+  /** Sunucu yetkili 4 mevsim + hava durumu + kar/ıslaklık simülasyonu (iki oyuncu da birebir senkron). */
+  updateClimate(dt) {
+    if (!this.players.red && !this.players.blue) return;
+    const dur = Math.max(4, CONFIG.seasonDur);
+    this.climateTime += dt;
+    const total = this.climateTime;
+    const idx = Math.floor(total / dur) % 4;
+    const prog = (total % dur) / dur;
+
+    let weather = 'clear';
+    let targetSnow = 0;
+    let targetWet = 0;
+    let windX = -0.22;
+    let windY = 1.0;
+
+    if (idx === 0) {
+      // İlkbahar: başlangıçta kış karı yumuşakça erir, ikinci yarıda taze bahar sağanağı
+      weather = prog < 0.54 ? 'clear' : 'rain';
+      targetSnow = 0;
+      targetWet = weather === 'rain' ? 0.78 : 0.08;
+      windX = weather === 'rain' ? -0.38 : -0.18;
+    } else if (idx === 1) {
+      // Yaz: sıcak güneşli çayırlar → altın polen / ateşböceği esintisi
+      weather = prog < 0.52 ? 'clear' : 'pollen';
+      targetSnow = 0;
+      targetWet = 0;
+      windX = 0.24;
+    } else if (idx === 2) {
+      // Sonbahar: dökülen kızıl yapraklar → yağmur → sağanak fırtına
+      if (prog < 0.42) {
+        weather = 'leaves';
+        targetWet = 0.18;
+        windX = -0.46;
+      } else if (prog < 0.76) {
+        weather = 'rain';
+        targetWet = 0.85;
+        windX = -0.62;
+      } else {
+        weather = 'storm';
+        targetWet = 1.0;
+        windX = -0.98;
+      }
+      targetSnow = 0;
+    } else {
+      // Kış: lapa lapa kar → şiddetli tipi (blizzard) → derin kış örtüsü
+      if (prog < 0.34) {
+        weather = 'snow';
+        targetSnow = Math.min(0.62, (prog / 0.34) * 0.62);
+        targetWet = 0.25;
+        windX = -0.45;
+      } else if (prog < 0.78) {
+        weather = 'blizzard';
+        targetSnow = 0.62 + ((prog - 0.34) / 0.44) * 0.38;
+        targetWet = 0.12;
+        windX = -1.35;
+      } else {
+        weather = 'snow';
+        targetSnow = 1.0;
+        targetWet = 0.08;
+        windX = -0.52;
+      }
+    }
+
+    // Kar birikimi ve bahar erimesi + yağmur ıslanma/kuruma hızı (mevsim süresine oranlı)
+    const snowRate = targetSnow > this.snow ? (1.15 / Math.max(8, dur * 0.55)) : (1.0 / Math.max(4, dur * 0.22));
+    if (this.snow < targetSnow) this.snow = Math.min(targetSnow, this.snow + snowRate * dt);
+    else this.snow = Math.max(targetSnow, this.snow - snowRate * dt);
+
+    const wetRate = targetWet > this.wetness ? (1.0 / Math.max(3, dur * 0.14)) : (1.0 / Math.max(3, dur * 0.20));
+    if (this.wetness < targetWet) this.wetness = Math.min(targetWet, this.wetness + wetRate * dt);
+    else this.wetness = Math.max(targetWet, this.wetness - wetRate * dt);
+
+    this._weather = weather;
+    this._windX = windX;
+    this._windY = windY;
+  }
+
+  climateState() {
+    const dur = Math.max(4, CONFIG.seasonDur);
+    const total = this.climateTime || 0;
+    const idx = Math.floor(total / dur) % 4;
+    const nextIdx = (idx + 1) % 4;
+    const inS = total % dur;
+    const prog = inS / dur;
+    const rem = dur - inS;
+    const win = Math.min(5.0, dur * 0.25);
+    const rawB = rem < win ? (1 - rem / win) : 0;
+    const blend = rawB * rawB * (3 - 2 * rawB);
+    return {
+      year: 800 + Math.floor(total / (dur * 4)),
+      season: SEASONS[idx],
+      nextSeason: SEASONS[nextIdx],
+      seasonIdx: idx,
+      prog: Math.round(prog * 1000) / 1000,
+      blend: Math.round(blend * 1000) / 1000,
+      timeLeft: Math.max(0, Math.ceil(rem)),
+      dur,
+      weather: this._weather || 'clear',
+      snow: Math.round((this.snow || 0) * 1000) / 1000,
+      wetness: Math.round((this.wetness || 0) * 1000) / 1000,
+      windX: Math.round((this._windX ?? -0.2) * 100) / 100,
+      windY: Math.round((this._windY ?? 1.0) * 100) / 100,
+    };
   }
 
   // Savaş sisi: her takımın rakip yarıda açtığı bulut parçaları (maç boyu kalır)
@@ -1222,6 +1333,7 @@ class Room {
   // ---------------------------------------------------------------- döngü
   tick() {
     const dt = CONFIG.tickMs / 1000;
+    this.updateClimate(dt);
     if (this.phase !== 'waiting') this.timeLeft -= dt;
     switch (this.phase) {
       case 'prep':
@@ -1304,6 +1416,7 @@ class Room {
         u.stun > 0 ? 1 : u.charge && u.act <= 0 ? 3 : u.act > 0 ? 2 : 0,
       ]),
       shots: this.shots,
+      climate: this.climateState(),
     };
     for (const me of TEAMS) {
       const sid = this.players[me];

@@ -80,6 +80,7 @@ export class BarrierLayer {
     const p = this.wpt(off, x, y);
     const img = this.scene.add.image(p.x, p.y, name).setOrigin(s.ax / s.w, s.ay / s.h).setScale(1 / s.k).setDepth(depth).setAlpha(alpha);
     if (tint !== null) img.setTint(tint);
+    if (alpha >= 0.99 && tint === null) this.scene.climate?.attachSprite(img, name + '_n');
     return img;
   }
 
@@ -159,6 +160,30 @@ export class BarrierLayer {
     w.objs = r.objs;
     w.hits = r.hits;
     w.cells = cells;
+    // Bu dünyadaki kule/kamp meşale alevlerini ve ısı kaynaklarını güncelle
+    const cl = this.scene.climate;
+    if (cl) {
+      const grp = 'b_' + name;
+      cl.clearTorchGroup(grp);
+      const B = store.manifest.barriers;
+      const C = store.manifest.camps;
+      for (const [k, c] of cells) {
+        const [x, y] = k.split(',').map(Number);
+        let tList = null;
+        if (isCamp(c.tier)) tList = C?.[CAMP_KIND[c.tier]]?.torches;
+        else if (c.tier >= 3) tList = B?.towers?.[TIER_KIND[c.tier]]?.torches;
+        if (!tList || !tList.length) continue;
+        const p = this.wpt(off, x, y);
+        for (const o of tList) {
+          const rec = cl.addTorch(grp, p.x + o[0], p.y + o[1], x + y + 0.35, { scale: 0.28, radius: 165, intensity: 0.92 });
+          // Bulut maskesi altındaki rakip meşaleleri de yapılarla birlikte gizlensin
+          for (const ob of rec.objs) {
+            tag(ob, x, y, c);
+            w.objs.push(ob);
+          }
+        }
+      }
+    }
     return true;
   }
 
@@ -282,6 +307,7 @@ export class BarrierLayer {
       const work = c.tier === 13 ? { x: cx + wg[0] + 0.28, y: cy + wg[1] + 0.2 } : { x: cx + 0.7, y: cy + 0.3 };
       const look = c.tier === 13 ? { x: cx + wg[0], y: cy + wg[1] } : { x: cx + 0.35, y: cy + 0.35 };
       const spr = this.scene.add.sprite(0, 0, 'u_' + kind, UnitArt.firstFrame(kind)).setOrigin(u.ax / u.fw, u.ay / u.fh).setScale(1 / u.k);
+      this.scene.climate?.attachSprite(spr, 'u_' + kind + '_n', { unit: true, snowMul: 0.92 });
       this.workers.set(id, { world, off, kind, spr, x: work.x, y: work.y, work, look, state: 'work', t: 1 + Math.random() * 2, anim: '', cook: c.tier === 14, steam: Math.random() });
     }
   }

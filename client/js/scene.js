@@ -9,6 +9,7 @@ import { UnitArt, Brain, Fx, isSword, isKnight } from './unitfx.js';
 import { attachRiver, Foliage, hitStop } from './worldfx.js';
 import { SelectionUI } from './selection.js';
 import { FogLayer, FOG_DEPTH, TOWER_PATCH, patchAt } from './fog.js';
+import { ClimateController } from './seasons.js';
 const UNIT_SPRITE = ['soldier_', 'knight_', 'archer_']; // sunucudaki birlik türü sırası
 
 const OFF = { own: { x: 0, y: 0 }, enemy: { x: 0, y: 6000 }, arena: { x: 6000, y: 0 } };
@@ -44,6 +45,7 @@ export class GameScene extends Phaser.Scene {
     if (M.ui?.banner_blue?.file) this.load.image('ui_banner_blue', M.ui.banner_blue.file);
     UnitArt.preload(this);
     FogLayer.preload(this, M);
+    ClimateController.preload(this, M);
   }
 
   create() {
@@ -56,6 +58,7 @@ export class GameScene extends Phaser.Scene {
     this.makeTextures();
     UnitArt.create(this);
     this.fx = new Fx(this, wpt);
+    this.climate = new ClimateController(this);
     this.corpses = new Set();
     this.deadIds = new Set();
 
@@ -169,7 +172,8 @@ export class GameScene extends Phaser.Scene {
 
   placeGround(key, off) {
     const g = store.manifest[key];
-    return this.add.image(off.x + g.x, off.y + g.y, key).setOrigin(0, 0).setScale(1 / g.k).setDepth(-10000);
+    const img = this.add.image(off.x + g.x, off.y + g.y, key).setOrigin(0, 0).setScale(1 / g.k).setDepth(-10000);
+    return key === 'ground' ? this.climate.attachGround(img) : img;
   }
 
   // Çimen öbekleri: zemin dokusunun rengi yeşilse (yol/toprak değil) ve kule çevresi değilse
@@ -200,36 +204,25 @@ export class GameScene extends Phaser.Scene {
     for (const d of M.decor) {
       const s = M.sprites[d.sprite];
       const p = wpt(off, d.gx + dx, d.gy + dy);
-      this.add.image(p.x, p.y, d.sprite).setOrigin(s.ax / s.w, s.ay / s.h).setScale(1 / s.k).setDepth(d.depth + dx + dy);
+      const img = this.add.image(p.x, p.y, d.sprite).setOrigin(s.ax / s.w, s.ay / s.h).setScale(1 / s.k).setDepth(d.depth + dx + dy);
+      this.climate.attachSprite(img, d.sprite + '_n', { foliage: !!(d.foliage || s.foliage) });
     }
   }
 
-  /** Köprü başı mangallarına canlı sıcak ışık halesi ve birlik seçildiğinde kuzeye geçiş okları ekler. */
+  /** Köprü başı mangallarına canlı 20 kare Cycles alevleri, sıcak ışık havuzları ve geçiş okları ekler. */
   makeBridgeFx() {
     const bridges = store.manifest.river?.bridges || [[23, 13], [13, 23]];
     const L2 = 0.96 + 0.14;
     const W2 = 0.56;
-    // Her iki dünyada (üs ve arena) dört köşe mangal ışığı
+    // Her iki dünyada (üs ve arena) dört köşe köprü başı mangalı: canlı Cycles alevi + kar eriten ısı kaynağı
     for (const off of [OFF.enemy, OFF.arena]) {
       for (const [bx, by] of bridges) {
         for (const es of [-1, 1]) {
           for (const sp of [-1, 1]) {
             const gx = bx + es * L2 + sp * W2;
             const gy = by + es * L2 - sp * W2;
-            const p = wpt(off, gx, gy, 32);
-            const gl = this.add.image(p.x, p.y, 'glow')
-              .setBlendMode(Phaser.BlendModes.ADD)
-              .setScale(0.75)
-              .setAlpha(0.62)
-              .setDepth(gx + gy + 2);
-            this.tweens.add({
-              targets: gl,
-              alpha: { from: 0.44, to: 0.78 },
-              scale: { from: 0.68, to: 0.88 },
-              duration: 520 + Math.random() * 380,
-              yoyo: true,
-              repeat: -1,
-            });
+            const p = wpt(off, gx, gy, 38);
+            this.climate.addTorch('bridges', p.x, p.y, gx + gy + 2, { scale: 0.29, radius: 175, intensity: 1.05 });
           }
         }
       }
@@ -945,13 +938,14 @@ export class GameScene extends Phaser.Scene {
   }
 
   // ---------------------------------------------------------------- kuleler
-  makeTower(off, gx, gy, team, level) {
+  makeTower(off, gx, gy, team, level, slotKey = '') {
     const M = store.manifest;
     const t = M.towers[`${team}_${level}`];
     const s = M.sprites[t.sprite];
     const p = wpt(off, gx, gy);
     const scale = 1 / s.k;
     const img = this.add.image(p.x, p.y, t.sprite).setOrigin(s.ax / s.w, s.ay / s.h).setScale(scale).setDepth(gx + gy);
+    this.climate.attachSprite(img, t.sprite + '_n');
     const at = (o) => ({ x: p.x + o[0], y: p.y + o[1] });
     const ch = at(t.chimney);
     const smoke = this.add
@@ -966,14 +960,22 @@ export class GameScene extends Phaser.Scene {
         tint: 0xe6e2da,
       })
       .setDepth(2000);
-    const glows = t.lanterns.map((l) => {
+    // Ana kule meşaleleri + avlu ateş çanağı: canlı 20 kare Cycles alevi + kar eriten dinamik ışık havuzu
+    const torchGroup = 'tower_' + (slotKey || `${team}_${gx}_${gy}`);
+    this.climate.clearTorchGroup(torchGroup);
+    const tPts = (t.torches && t.torches.length) ? t.torches : (t.lanterns || []);
+    const glows = tPts.map((l, idx) => {
       const q = at(l);
-      const gl = this.add.image(q.x, q.y, 'glow').setBlendMode(Phaser.BlendModes.ADD).setDepth(gx + gy + 0.5).setScale(0.9);
-      this.tweens.add({ targets: gl, alpha: { from: 0.55, to: 0.9 }, scale: { from: 0.8, to: 1.05 }, duration: 500 + Math.random() * 500, yoyo: true, repeat: -1 });
-      return gl;
-    });
+      const isBrazier = idx >= 2;
+      this.climate.addTorch(torchGroup, q.x, q.y, gx + gy + 0.45, {
+        scale: isBrazier ? 0.34 : 0.22,
+        radius: isBrazier ? 235 : 185,
+        intensity: isBrazier ? 1.15 : 0.88,
+      });
+      return null;
+    }).filter(Boolean);
     const bar = this.add.graphics().setDepth(3000);
-    return { img, smoke, glows, bar, scale, team, x0: p.x, shootPt: at(t.shoot), top: at(t.top), door: { x: p.x, y: p.y - 20 }, base: p, hp: -1, def: t, state: 'intact', fires: [], depth: gx + gy };
+    return { img, smoke, glows, torchGroup, bar, scale, team, x0: p.x, shootPt: at(t.shoot), top: at(t.top), door: { x: p.x, y: p.y - 20 }, base: p, hp: -1, def: t, state: 'intact', fires: [], depth: gx + gy };
   }
 
   // Can oranına göre hasar durumu (intact > %66, damaged > %33, ruined): sprite değişir, yıkıkta ateş ve duman çıkar
@@ -988,6 +990,7 @@ export class GameScene extends Phaser.Scene {
     const s = store.manifest.sprites[st.sprite];
     if (!s || !this.textures.exists(st.sprite)) return;
     t.img.setTexture(st.sprite).setOrigin(s.ax / s.w, s.ay / s.h);
+    this.climate.setSpriteNormal(t.img, st.sprite + '_n');
     for (const fx of t.fires) fx.destroy();
     t.fires = (st.fires || []).map((o) => {
       const x = t.base.x + o[0];
@@ -1022,6 +1025,7 @@ export class GameScene extends Phaser.Scene {
 
   destroyTower(t) {
     if (!t) return;
+    if (t.torchGroup) this.climate.clearTorchGroup(t.torchGroup);
     t.img.destroy();
     t.smoke.destroy();
     t.bar.destroy();
@@ -1038,10 +1042,10 @@ export class GameScene extends Phaser.Scene {
     for (const t of Object.values(this.towers)) this.destroyTower(t);
     const en = other(me);
     this.towers = {
-      own: this.makeTower(OFF.own, 7, 7, me, level),
-      enemy: this.makeTower(OFF.enemy, 7, 7, en, level),
-      arenaOwn: this.makeTower(OFF.arena, ...OWN_A, me, level),
-      arenaEnemy: this.makeTower(OFF.arena, ...EN_A, en, level),
+      own: this.makeTower(OFF.own, 7, 7, me, level, 'own'),
+      enemy: this.makeTower(OFF.enemy, 7, 7, en, level, 'enemy'),
+      arenaOwn: this.makeTower(OFF.arena, ...OWN_A, me, level, 'arenaOwn'),
+      arenaEnemy: this.makeTower(OFF.arena, ...EN_A, en, level, 'arenaEnemy'),
     };
   }
 
@@ -1073,6 +1077,7 @@ export class GameScene extends Phaser.Scene {
     const u = store.manifest.units[kind];
     const p = wpt(off, x, y);
     const spr = this.add.sprite(0, 0, 'u_' + kind, UnitArt.firstFrame(kind)).setOrigin(u.ax / u.fw, u.ay / u.fh).setScale(1 / u.k);
+    this.climate.attachSprite(spr, 'u_' + kind + '_n', { unit: true, snowMul: 0.95 });
     const bar = this.add.graphics();
     const head = HEAD[kind.split('_')[0]] || u.ay / u.k;
     const c = this.add.container(p.x, p.y, [spr, bar]).setDepth(x + y);
@@ -1663,6 +1668,7 @@ export class GameScene extends Phaser.Scene {
     const spr = this.add.sprite(0, 0, 'u_' + kind, UnitArt.firstFrame(kind))
       .setOrigin(u.ax / u.fw, u.ay / u.fh)
       .setScale((1 / u.k) * 0.94);
+    this.climate.attachSprite(spr, 'u_' + kind + '_n', { unit: true, snowMul: 0.95 });
     // Normal okçudan ayıran Northgard tarzı baş üstü keşif madalyonu (grafik katmanında dinamik çizilir)
     const badge = this.add.graphics().setPosition(0, -60);
     const c = this.add.container(0, 0, [hud, spr, badge]).setAlpha(0);
@@ -2076,6 +2082,8 @@ export class GameScene extends Phaser.Scene {
     this.tickScouts(Math.min(0.1, delta / 1000));
 
     const dt = Math.min(0.1, delta / 1000);
+    if (s.climate) this.climate.syncFromServer(s.climate);
+    this.climate.update(time, dt);
     for (const u of this.units.values()) {
       const dx = u.tx - u.cx;
       const dy = u.ty - u.cy;

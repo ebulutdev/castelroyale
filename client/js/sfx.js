@@ -148,4 +148,20 @@ export const sfx = {
     lastCoin = now;
     tone(1174, 1568, 0.09, 'sine', 0.038);
   },
+  /** Mevsim değişimi: zarif kuzey arp / boynuz tınısı */
+  seasonChange(season) {
+    if (season === 'winter') {
+      burstNoise(0.45, 520, 0.7, 0.06);
+      tone(392, 330, 0.42, 'sine', 0.065);
+      tone(587, 523, 0.48, 'triangle', 0.045, 0.12);
+    } else if (season === 'spring') {
+      tone(523, 659, 0.26, 'sine', 0.055);
+      tone(784, 1046, 0.34, 'sine', 0.048, 0.10);
+    } else if (season === 'autumn') {
+      burstNoise(0.32, 780, 1.0, 0.05);
+      tone(440, 392, 0.35, 'triangle', 0.055);
+    } else {
+      tone(587, 740, 0.30, 'sine', 0.05);
+    }
+  },
 };

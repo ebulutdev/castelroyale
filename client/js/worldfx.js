@@ -9,8 +9,13 @@ import { store } from './store.js';
 const RIVER_FRAG = `
 precision mediump float;
 uniform sampler2D uMainSampler;
+uniform sampler2D uNormalSampler;
 uniform float uTime;
 uniform vec2 uTexel;
+uniform float uSnow;
+uniform float uWetness;
+uniform float uWarmth;
+uniform float uAutumn;
 varying vec2 outTexCoord;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -27,26 +32,73 @@ float waterOf(vec4 c) {
 
 void main() {
   vec4 base = texture2D(uMainSampler, outTexCoord);
+  if (base.a < 0.004) { gl_FragColor = vec4(0.0); return; }
   float w = waterOf(base);
-  if (w < 0.01) { gl_FragColor = base; return; }
-  vec2 px = outTexCoord / uTexel;                 // doku pikseli
-  vec2 p = px / vec2(46.0, 14.0);                 // dalgalar akış yönünde uzun
+  vec2 px = outTexCoord / uTexel;
   float t = uTime;
-  float n1 = noise(p + vec2(-t * 0.55, 0.0));
-  float n2 = noise(p * 2.1 + vec2(-t * 0.95, t * 0.12) + 4.2);
+
+  if (w < 0.01) {
+    // Köprüler, taş kemerler, kıyı kayaları, ağaçlar ve kıyı çimleri: zeminle %100 uyumlu 4 mevsim geçişi + kar!
+    vec3 rgb = base.rgb;
+    float grassM = smoothstep(0.015, 0.12, base.g - max(base.r, base.b) * 0.86);
+    if (uWarmth > 0.01 && grassM > 0.01) {
+      // Yaz: kıyı çimlerini sıcak altın-zeytin yaz çayırına kaydır (sıfır dikiş!)
+      vec3 sumCol = vec3(rgb.g * 1.06 + 0.04, rgb.g * 1.02 + 0.01, rgb.b * 0.72);
+      rgb = mix(rgb, sumCol, grassM * uWarmth * 0.78);
+    }
+    if (uAutumn > 0.01 && grassM > 0.01) {
+      // Sonbahar: kıyı çimlerini yanık kehribar-kızıla kaydır
+      vec3 autCol = vec3(rgb.g * 1.24 + 0.06, rgb.g * 0.64 + 0.02, rgb.b * 0.30);
+      rgb = mix(rgb, autCol, grassM * uAutumn * 0.88);
+    }
+    if (uSnow > 0.015) {
+      vec4 nSample = texture2D(uNormalSampler, outTexCoord);
+      float nz = (nSample.b / max(nSample.a, 0.004)) * 2.0 - 1.0;
+      float upSlope = smoothstep(0.28, 0.74, nz);
+      float fn = noise(px * 0.045) * 0.65 + noise(px * 0.13) * 0.35;
+      float th = mix(0.86, 0.18, uSnow);
+      float structCov = smoothstep(th, th + 0.28, upSlope + (fn - 0.35) * 0.40) * smoothstep(0.0, 0.25, uSnow);
+      // Kıyı çimleri kışın zeminle birebir aynı yoğunlukta karla örtülür; köprüler ve kayalar normal eğimiyle kaplanır!
+      float grassSnow = grassM * smoothstep(0.04, 0.78, uSnow) * (0.86 + 0.14 * fn);
+      float cov = max(structCov * 0.88, grassSnow * 0.94);
+      vec3 snowCol = mix(vec3(0.75, 0.84, 0.95), vec3(0.95, 0.98, 1.0), smoothstep(0.35, 0.92, nz));
+      rgb = mix(rgb, snowCol, clamp(cov, 0.0, 0.95));
+    }
+    if (uWetness > 0.02) {
+      rgb *= (1.0 - uWetness * 0.14);
+    }
+    gl_FragColor = vec4(rgb * base.a, base.a);
+    return;
+  }
+
+  vec2 p = px / vec2(46.0, 14.0);
+  float flowSpd = mix(1.0, 0.38, uSnow); // Kışın buzlanan akıntı ağırlaşır
+  float n1 = noise(p + vec2(-t * 0.55 * flowSpd, 0.0));
+  float n2 = noise(p * 2.1 + vec2(-t * 0.95 * flowSpd, t * 0.12) + 4.2);
   float rip = (n1 * 0.6 + n2 * 0.4) - 0.5;
   vec2 uv = outTexCoord + vec2(rip * 3.0, rip * 1.4) * uTexel;
   vec4 refr = texture2D(uMainSampler, uv);
-  vec4 col = mix(base, refr, waterOf(refr));      // kırılma kıyı piksellerini suya çekmesin
-  // kıyı: yukarı/aşağıda su bitiyorsa köpük
+  vec4 col = mix(base, refr, waterOf(refr));
+
   float up = waterOf(texture2D(uMainSampler, outTexCoord + vec2(0.0, -5.0) * uTexel));
   float dn = waterOf(texture2D(uMainSampler, outTexCoord + vec2(0.0, 5.0) * uTexel));
   float shore = 1.0 - min(up, dn);
-  float n3 = noise(px / vec2(9.0, 4.0) + vec2(-t * 1.4, 0.0));
+  float n3 = noise(px / vec2(9.0, 4.0) + vec2(-t * 1.4 * flowSpd, 0.0));
   float foam = shore * smoothstep(0.62, 0.85, n3 * 0.7 + n1 * 0.35 + 0.1 * sin(t * 2.0 + px.x * 0.05));
   float spec = smoothstep(0.86, 0.97, n3 * 0.6 + n2 * 0.5);
-  vec3 rgb = col.rgb * (0.94 + 0.12 * rip) + foam * vec3(0.38, 0.43, 0.46) + spec * vec3(0.22, 0.21, 0.17);
-  gl_FragColor = vec4(mix(base.rgb, rgb, w), base.a);
+
+  // Mevsimsel su tepkisi: Yaz altın pırıltı, Yağmur damla halkaları, Kış buzlu fiyort & kıyı buzlanması
+  float rainRip = uWetness * smoothstep(0.76, 0.95, noise(px / vec2(7.0, 4.0) + vec2(t * 2.8, -t * 3.4))) * 0.24;
+  float iceShore = uSnow * shore * smoothstep(0.28, 0.78, n1 * 0.55 + n2 * 0.45);
+  vec3 tint = mix(vec3(1.0), vec3(0.84, 0.94, 1.08), uSnow * 0.75);
+  tint = mix(tint, vec3(1.06, 1.03, 0.92), uWarmth * 0.45);
+  vec3 rgb = col.rgb * tint * (0.94 + 0.12 * rip)
+           + foam * vec3(0.38, 0.43, 0.46)
+           + spec * mix(vec3(0.22, 0.21, 0.17), vec3(0.30, 0.26, 0.16), uWarmth)
+           + rainRip * vec3(0.70, 0.82, 0.94);
+  rgb = mix(rgb, vec3(0.78, 0.89, 0.98), clamp(iceShore * 0.78, 0.0, 0.82));
+  vec3 finalRgb = mix(base.rgb, rgb, w);
+  gl_FragColor = vec4(finalRgb * base.a, base.a);
 }
 `;
 
@@ -54,22 +106,47 @@ export class RiverPipeline extends Phaser.Renderer.WebGL.Pipelines.SinglePipelin
   constructor(game) {
     super({ game, fragShader: RIVER_FRAG });
     this.texel = [1 / 2048, 1 / 256];
+    this.normalGlTex = null;
+    this.snow = 0;
+    this.wetness = 0;
+    this.warmth = 0;
+    this.autumn = 0;
   }
-  // Uniformlar yalnız boru hattı bağlandığında (onBind) ayarlanır; onPreRender her karede tüm boru hatlarında
-  // çağrılır ve aktif shader programını değiştirip diğer çizimleri bozar.
-  onBind() {
+  setClimate(snow, wetness, warmth, autumn = 0) {
+    this.snow = snow;
+    this.wetness = wetness;
+    this.warmth = warmth;
+    this.autumn = autumn;
+  }
+  onBind(gameObject) {
+    const gl = this.gl;
+    this.set1i('uNormalSampler', 1);
+    const nTex = this.normalGlTex || gameObject?.texture?.source?.[0]?.glTexture?.webGLTexture;
+    if (nTex) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, nTex);
+      gl.activeTexture(gl.TEXTURE0);
+    }
     this.set1f('uTime', this.game.loop.time * 0.001);
     this.set2f('uTexel', this.texel[0], this.texel[1]);
+    this.set1f('uSnow', this.snow);
+    this.set1f('uWetness', this.wetness);
+    this.set1f('uWarmth', this.warmth);
+    this.set1f('uAutumn', this.autumn);
   }
 }
 
-/** Nehir görüntüsüne akış shader'ını bağlar (WebGL değilse dokunmaz). */
+/** Nehir görüntüsüne akış + mevsim/buz/kar shader'ını bağlar (WebGL değilse dokunmaz). */
 export function attachRiver(scene, img) {
   const r = scene.renderer;
   if (!r.pipelines) return;
   if (!r.pipelines.has('River')) r.pipelines.add('River', new RiverPipeline(scene.game));
+  const pipe = r.pipelines.get('River');
   const src = img.texture.source[0];
-  r.pipelines.get('River').texel = [1 / src.width, 1 / src.height];
+  pipe.texel = [1 / src.width, 1 / src.height];
+  if (scene.textures.exists('river_n')) {
+    pipe.normalGlTex = scene.textures.get('river_n')?.source?.[0]?.glTexture?.webGLTexture || null;
+  }
   img.setPipeline('River');
 }
 
@@ -108,6 +185,7 @@ export class Foliage {
         const p = this.wpt(off, x, y);
         const img = this.scene.add.image(p.x, p.y, name).setOrigin(sp.ax / sp.w, sp.ay / sp.h).setScale((0.8 + rnd() * 0.45) / sp.k).setDepth(x + y - 0.05);
         if (rnd() < 0.5) img.setFlipX(true);
+        this.scene.climate?.attachSprite(img, name + '_n', { foliage: true, snowMul: 0.92 });
         this.tufts.push({ img, world, off, gx: x, gy: y, phase: x * 0.9 + y * 0.6, bend: 0, hidden: false });
         made++;
       }
