@@ -8,6 +8,7 @@
 //     tam opak örtü altında tamamen gizli kalır.
 //   - Açık arazi sınırında geniş, tüysü, soğuk mavi-gümüş Northgard sis bulutları çimen/nehir üstüne taşar.
 import { TW2, TH2 } from './iso.js';
+import { IS_MOBILE } from './store.js';
 
 const COLS = [[-24, -8], [-8, 8], [8, 24]];
 const ROWS = [[-19.5, -6.5], [-6.5, 6], [6, 20.5], [20.5, 34.75]];
@@ -47,8 +48,7 @@ void main() {
   vec2 warp = vec2(s1.r - 0.5, s1.g - 0.5) * 0.055;
   vec2 uv2 = wuv * 1.72 + vec2(-t * 0.011, t * 0.005) + warp;
   vec4 s2 = texture2D(uNoiseTex, uv2);
-  vec2 uv3 = wuv * 2.45 + vec2(t * 0.015, t * 0.004);
-  float wisp = texture2D(uNoiseTex, uv3).b;
+  ${IS_MOBILE ? 'float wisp = s2.b;' : 'vec2 uv3 = wuv * 2.45 + vec2(t * 0.015, t * 0.004);\n  float wisp = texture2D(uNoiseTex, uv3).b;'}
 
   // Kabarık, yuvarlak 3D bulut yastığı yüksekliği (buruşuk kâğıt/sert kabartma YOK!)
   float dome = s1.r * 0.62 + s2.g * 0.30 + wisp * 0.08;

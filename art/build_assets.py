@@ -15,13 +15,16 @@ FAST = '--fast' in ARGS
 QUALITY = next((a.split('=', 1)[1] for a in ARGS if a.startswith('--quality=')), 'draft' if FAST else 'final')
 FAST = FAST or QUALITY == 'draft'
 RENDER_PROFILES = {
-    #            tür:     örnek, adaptif eşik (RTX 5070 Ti OptiX yüksek kalite, acıma yok)
+    #            tür:     örnek, adaptif eşik
     'draft': {'units': {'samples': 24, 'thresh': 0.04}, 'world': {'samples': 32, 'thresh': 0.03},
               'ground': {'samples': 32, 'thresh': 0.03}, 'icons': {'samples': 32, 'thresh': 0.025},
-              'flames': {'samples': 32, 'thresh': 0.03}},
+              'flames': {'samples': 32, 'thresh': 0.03}, 'snowfx': {'samples': 32, 'thresh': 0.03}},
+    'high':  {'units': {'samples': 64, 'thresh': 0.018}, 'world': {'samples': 64, 'thresh': 0.018},
+              'ground': {'samples': 96, 'thresh': 0.015}, 'icons': {'samples': 96, 'thresh': 0.015},
+              'flames': {'samples': 64, 'thresh': 0.018}, 'snowfx': {'samples': 48, 'thresh': 0.018}},
     'final': {'units': {'samples': 288, 'thresh': 0.008}, 'world': {'samples': 640, 'thresh': 0.005},
               'ground': {'samples': 640, 'thresh': 0.005}, 'icons': {'samples': 512, 'thresh': 0.005},
-              'flames': {'samples': 256, 'thresh': 0.008}},
+              'flames': {'samples': 256, 'thresh': 0.008}, 'snowfx': {'samples': 128, 'thresh': 0.01}},
 }
 TARGETS = [a for a in ARGS if not a.startswith('--')] or ['all']
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -570,6 +573,69 @@ WORLD_MATS = {
     'eye':     ({'rough': 0.3, 'namt': 0.0, 'bump': 0, 'emission': 1.2}, {}),
 }
 
+def mat_ground_pad():
+    """Kamp avlusu için kenarları organik gürültüyle şeffaflaşan yumuşak toprak materyali (sıfır sticker kenarı)."""
+    m = bpy.data.materials.new('ground_pad')
+    m.use_nodes = True
+    nt = m.node_tree
+    N, Lk = nt.nodes, nt.links
+    N.clear()
+    out = N.new('ShaderNodeOutputMaterial')
+    mixs = N.new('ShaderNodeMixShader')
+    tr = N.new('ShaderNodeBsdfTransparent')
+    bs = N.new('ShaderNodeBsdfPrincipled')
+    vc = N.new('ShaderNodeVertexColor')
+    vc.layer_name = 'Col'
+    tc = N.new('ShaderNodeTexCoord')
+    vec = tc.outputs['Object']
+
+    # Çok ölçekli doğal toprak dokusu ve mikro pürüz
+    nf1 = noise(nt, vec, 4.5, detail=6, rough=0.62)
+    nf2 = noise(nt, vec, 14.0, detail=5, rough=0.58)
+    col = mul_color(nt, vc.outputs['Color'], maprange(nt, nf1, 0.78, 1.16))
+    col = mul_color(nt, col, maprange(nt, nf2, 0.88, 1.08))
+    Lk.new(col, bs.inputs['Base Color'])
+    bs.inputs['Roughness'].default_value = 0.94
+    bp = N.new('ShaderNodeBump')
+    bp.inputs['Strength'].default_value = 0.30
+    set_in(bp, 'Distance', 0.015)
+    Lk.new(nf2, bp.inputs['Height'])
+    Lk.new(bp.outputs['Normal'], bs.inputs['Normal'])
+
+    # Radyal kenar erimesi: merkezde ~0.82 opak toprak, r=0.52..0.95 arası gürültüyle 0.0 şeffaf!
+    sep = N.new('ShaderNodeSeparateXYZ')
+    Lk.new(vec, sep.inputs[0])
+    xx = N.new('ShaderNodeMath'); xx.operation = 'MULTIPLY'
+    Lk.new(sep.outputs['X'], xx.inputs[0]); Lk.new(sep.outputs['X'], xx.inputs[1])
+    yy = N.new('ShaderNodeMath'); yy.operation = 'MULTIPLY'
+    Lk.new(sep.outputs['Y'], yy.inputs[0]); Lk.new(sep.outputs['Y'], yy.inputs[1])
+    r2 = N.new('ShaderNodeMath'); r2.operation = 'ADD'
+    Lk.new(xx.outputs[0], r2.inputs[0]); Lk.new(yy.outputs[0], r2.inputs[1])
+    rr = N.new('ShaderNodeMath'); rr.operation = 'SQRT'
+    Lk.new(r2.outputs[0], rr.inputs[0])
+
+    # Kenar çizgisini organik dalgalandır
+    edge_n = N.new('ShaderNodeMath'); edge_n.operation = 'MULTIPLY_ADD'
+    Lk.new(nf1, edge_n.inputs[0])
+    edge_n.inputs[1].default_value = 0.26
+    Lk.new(rr.outputs[0], edge_n.inputs[2])
+
+    op = N.new('ShaderNodeMapRange')
+    op.clamp = True
+    op.interpolation_type = 'SMOOTHSTEP'
+    op.inputs['From Min'].default_value = 0.56
+    op.inputs['From Max'].default_value = 1.04
+    op.inputs['To Min'].default_value = 0.84
+    op.inputs['To Max'].default_value = 0.0
+    Lk.new(edge_n.outputs[0], op.inputs['Value'])
+
+    Lk.new(op.outputs['Result'], mixs.inputs['Fac'])
+    Lk.new(tr.outputs[0], mixs.inputs[1])
+    Lk.new(bs.outputs[0], mixs.inputs[2])
+    Lk.new(mixs.outputs[0], out.inputs['Surface'])
+    return m
+
+
 def make_materials():
     MAT.clear()
     for name, (kw, wear) in WORLD_MATS.items():
@@ -578,6 +644,7 @@ def make_materials():
             layer_wear(m, wear.get('cavity', 0), wear.get('edge', 0), wear.get('moss', 0), coat=wear.get('coat', 0), **WEAR_W)
         MAT[name] = m
     MAT['ground'] = mat_ground()
+    MAT['ground_pad'] = mat_ground_pad()
 
 # ---------------------------------------------------------------- mesh kurucu
 ICO = {}
@@ -843,6 +910,31 @@ def save_rgba_webp(arr_bottom_up, out_webp, quality=92, mode='RGBA'):
     vs.view_transform, vs.look, vs.exposure, st.file_format, st.color_mode, st.quality = saved
     return out_webp
 
+def save_linear_rgba_lossless(arr_bottom_up, out_path):
+    """Normal + Height×AO verisini YUV kaybı ve sRGB gama kayması OLMADAN %100 bit-kesin (lossless exact WebP / PNG) kaydeder."""
+    h, w = arr_bottom_up.shape[:2]
+    if out_path.lower().endswith('.webp'):
+        try:
+            from PIL import Image
+            # Blender alt→üst düzenini standart üst→alt sıraya çevirip %100 kayıpsız exact WebP kaydet
+            u8 = np.round(np.clip(arr_bottom_up[::-1], 0.0, 1.0) * 255.0).astype(np.uint8)
+            tmp_out = os.path.join(TMP, f'_lin_{os.path.basename(out_path)}')
+            Image.fromarray(u8, mode='RGBA').save(tmp_out, format='WEBP', lossless=True, exact=True, quality=100, method=6)
+            safe_replace(tmp_out, out_path)
+            return out_path
+        except Exception:
+            out_path = os.path.splitext(out_path)[0] + '.png'
+    im = bpy.data.images.new('_lin_tmp', w, h, alpha=True)
+    im.colorspace_settings.name = 'Non-Color'
+    im.pixels.foreach_set(np.clip(arr_bottom_up, 0.0, 1.0).astype(np.float32).ravel())
+    tmp_out = os.path.join(TMP, f'_lin_{os.path.basename(out_path)}')
+    im.filepath_raw = tmp_out
+    im.file_format = 'PNG'
+    im.save()
+    bpy.data.images.remove(im)
+    safe_replace(tmp_out, out_path)
+    return out_path
+
 def encode_world_normal(n_px, obj_alpha):
     """Cycles Dünya Normal geçişini WebGL kar/meşale shader'ı için RGBA [0..1] dokusuna kodlar:
     R/G = yatay normal (0.5 + 0.5*nx/ny), B = yukarı eğim (0.5 + 0.5*nz), A = saf nesne alfası (gölgede 0!)."""
@@ -856,12 +948,59 @@ def encode_world_normal(n_px, obj_alpha):
     out[obj_alpha <= 0.02] = (0.5, 0.5, 0.5, 0.0)
     return out
 
-def _single_pass_compositor(prefix, want_shadow=True, want_normal=True):
-    """Tek Cycles geçişinde Normal + (isteğe bağlı) Shadow Catcher EXR çıktıları yazar."""
+def encode_world_normal_v2(n_px, pos_px, ao_px, obj_alpha, anchor_z=0.0, foliage=False):
+    """Kayıpsız doğrusal rg_snow_v2 paketleme:
+      R, G = yatay Dünya normali (nx, ny); nz < 0 yüzeyler birim çembere yansıtılır (sahte yukarı eğim SIFIR!)
+      B    = Cycles Height × AO × UpGate kar-tutma maskesi (ground_pad bastırılır, derzler korunur, dik duvar=0!)
+      A    = saf nesne maskesi (gölgede 0.0)."""
+    vec = n_px[..., :3].astype(np.float32)
+    lens = np.linalg.norm(vec, axis=-1, keepdims=True)
+    valid = (lens > 1e-4) & (obj_alpha[..., None] > 0.02)
+    unit = np.where(valid, vec / np.maximum(lens, 1e-4), np.array([0.0, 0.0, 1.0], np.float32))
+
+    nz_raw = unit[..., 2]
+    xy = unit[..., :2]
+    xy_len = np.linalg.norm(xy, axis=-1, keepdims=True)
+    # Negatif nz (saçak altı / ters eğim) için yatay vektörü birim çembere (nz=0) yansıt → sqrt(1-nx²-ny²)=0!
+    neg = (nz_raw < 0.0)[..., None]
+    xy_eq = np.where(xy_len > 1e-4, xy / np.maximum(xy_len, 1e-4), np.array([1.0, 0.0], np.float32))
+    xy_out = np.where(neg, xy_eq, xy)
+
+    # Dünya Z yükseklik faktörü: z < 0.035m (kamp ground_pad) düşük ağırlık alır → beyaz çıkartma olmaz!
+    z_rel = np.clip((pos_px[..., 2] - anchor_z - 0.028) / 0.30, 0.0, 1.0)
+    h_w = 0.14 + 0.86 * (z_rel * z_rel * (3.0 - 2.0 * z_rel))
+
+    # Cycles gerçek 3B Ambient Occlusion (derzler & ahşap gölgeleri korunur)
+    ao_l = np.clip(0.2126 * ao_px[..., 0] + 0.7152 * ao_px[..., 1] + 0.0722 * ao_px[..., 2], 0.0, 1.0)
+
+    # Dikey duvar & saçak altı kapısı: nz <= 0.05 (çamda -0.06..0.18) piksellerde kar maskesi sıfıra bastırılır!
+    lo, hi = (-0.06, 0.18) if foliage else (-0.05, 0.20)
+    t_up = np.clip((nz_raw - lo) / (hi - lo), 0.0, 1.0)
+    up_gate = t_up * t_up * (3.0 - 2.0 * t_up)
+
+    snow_w = np.clip(h_w * (0.30 + 0.70 * ao_l) * up_gate, 0.0, 1.0)
+
+    out = np.empty_like(n_px, dtype=np.float32)
+    out[..., 0] = np.clip(xy_out[..., 0] * 0.5 + 0.5, 0.0, 1.0)
+    out[..., 1] = np.clip(xy_out[..., 1] * 0.5 + 0.5, 0.0, 1.0)
+    out[..., 2] = np.where(obj_alpha > 0.02, snow_w, 0.0)
+    out[..., 3] = np.clip(obj_alpha, 0.0, 1.0)
+    out[obj_alpha <= 0.02] = (0.5, 0.5, 0.0, 0.0)
+    return out
+
+def _single_pass_compositor(prefix, want_shadow=True, want_normal=True, want_snow_v2=False):
+    """Tek Cycles geçişinde Normal + (isteğe bağlı) Position/AO + Shadow Catcher EXR çıktıları yazar."""
     vl = bpy.context.view_layer
     old_n = vl.use_pass_normal
+    old_p = getattr(vl, 'use_pass_position', False)
+    old_a = getattr(vl, 'use_pass_ambient_occlusion', False)
     old_s = vl.cycles.use_pass_shadow_catcher
     vl.use_pass_normal = want_normal
+    if want_snow_v2:
+        if hasattr(vl, 'use_pass_position'):
+            vl.use_pass_position = True
+        if hasattr(vl, 'use_pass_ambient_occlusion'):
+            vl.use_pass_ambient_occlusion = True
     vl.cycles.use_pass_shadow_catcher = want_shadow
     tree = bpy.data.node_groups.new('SinglePassComp', 'CompositorNodeTree')
     old_tree = sc.compositing_node_group
@@ -882,12 +1021,24 @@ def _single_pass_compositor(prefix, want_shadow=True, want_normal=True):
     if want_normal:
         fo.file_output_items.new('RGBA', 'n')
         tree.links.new(rl.outputs['Normal'], fo.inputs['n'])
+    if want_snow_v2:
+        if 'Position' in rl.outputs:
+            fo.file_output_items.new('RGBA', 'p')
+            tree.links.new(rl.outputs['Position'], fo.inputs['p'])
+        ao_sock = rl.outputs.get('Ambient Occlusion') or rl.outputs.get('AO')
+        if ao_sock is not None:
+            fo.file_output_items.new('RGBA', 'a')
+            tree.links.new(ao_sock, fo.inputs['a'])
     if want_shadow:
         fo.file_output_items.new('RGBA', 's')
         tree.links.new(rl.outputs['Shadow Catcher'], fo.inputs['s'])
 
     def restore():
         vl.use_pass_normal = old_n
+        if hasattr(vl, 'use_pass_position'):
+            vl.use_pass_position = old_p
+        if hasattr(vl, 'use_pass_ambient_occlusion'):
+            vl.use_pass_ambient_occlusion = old_a
         vl.cycles.use_pass_shadow_catcher = old_s
         sc.compositing_node_group = old_tree
         sc.render.use_compositing = old_use
@@ -902,7 +1053,7 @@ def _read_img_arr(p):
     bpy.data.images.remove(im)
     return arr.reshape(h, w, 4)
 
-def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=None, transparent=True, fmt='PNG', render=True, emit_normal=False):
+def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=None, transparent=True, fmt='PNG', render=True, emit_normal=False, normal_v2=None, foliage=False):
     show_only(colls, shadow)
     bpy.context.view_layer.update()
     if bbox is None:
@@ -933,19 +1084,22 @@ def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=N
         st.quality = 95
     sc.render.filepath = path
     out_info = {'w': resx, 'h': resy, 'ax': round(resx / 2 - cx, 2), 'ay': round(resy / 2 - cy, 2), 'k': round(k, 4)}
+    use_v2 = transparent if normal_v2 is None else bool(normal_v2)
     if render:
         if emit_normal:
             stem = os.path.splitext(os.path.basename(path))[0]
             pref = os.path.join(TMP, f'_sp_{stem}_')
             n_exr = pref + 'n.exr'
+            p_exr = pref + 'p.exr'
+            a_exr = pref + 'a.exr'
             s_exr = pref + 's.exr'
             tmp_raw = os.path.join(TMP, f'_raw_{os.path.basename(path)}')
             tmp_comp = os.path.join(TMP, f'_comp_{os.path.basename(path)}')
-            for ep in (n_exr, s_exr, tmp_raw, tmp_comp):
+            for ep in (n_exr, p_exr, a_exr, s_exr, tmp_raw, tmp_comp):
                 if os.path.exists(ep):
                     os.remove(ep)
             sc.render.filepath = tmp_raw
-            restore = _single_pass_compositor(pref, want_shadow=shadow, want_normal=True)
+            restore = _single_pass_compositor(pref, want_shadow=shadow, want_normal=True, want_snow_v2=use_v2)
             try:
                 bpy.ops.render.render(write_still=True)
             finally:
@@ -977,14 +1131,24 @@ def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=N
                     os.remove(tmp_raw)
             else:
                 safe_replace(tmp_raw, path)
-            # 2) Dünya Normal haritasını WebP olarak kaydet (kar birikimi & meşale aydınlatması için)
+            # 2) Dünya Normal + Cycles Height×AO haritasını kaydet (v2: kayıpsız doğrusal PNG; v1: eski WebP)
             if os.path.exists(n_exr):
                 n_arr = _read_img_arr(n_exr)
-                n_enc = encode_world_normal(n_arr, obj_alpha if transparent else np.ones_like(obj_alpha))
-                n_webp = os.path.splitext(path)[0] + '_n.webp'
-                save_rgba_webp(n_enc, n_webp, quality=90)
-                out_info['normal'] = rel(n_webp)
-            for ep in (n_exr, s_exr):
+                eff_alpha = obj_alpha if transparent else np.ones_like(obj_alpha)
+                if use_v2 and os.path.exists(p_exr) and os.path.exists(a_exr):
+                    p_arr = _read_img_arr(p_exr)
+                    a_arr = _read_img_arr(a_exr)
+                    n_enc = encode_world_normal_v2(n_arr, p_arr, a_arr, eff_alpha, anchor_z=anchor[2], foliage=foliage)
+                    n_out = save_linear_rgba_lossless(n_enc, os.path.splitext(path)[0] + '_n.webp')
+                    out_info['normal'] = rel(n_out)
+                    out_info['nfmt'] = 2
+                else:
+                    n_enc = encode_world_normal(n_arr, eff_alpha)
+                    n_webp = os.path.splitext(path)[0] + '_n.webp'
+                    save_rgba_webp(n_enc, n_webp, quality=90)
+                    out_info['normal'] = rel(n_webp)
+                    out_info['nfmt'] = 1
+            for ep in (n_exr, p_exr, a_exr, s_exr):
                 if os.path.exists(ep):
                     os.remove(ep)
         else:
@@ -1016,7 +1180,7 @@ def assemble(grid, out_path, fw, fh, cols):
 
 # ================================================================ modüller
 # Dünya bölümleri art/world/*.py, birlikler art/units/*.py içinde; hepsi bu ad alanında yüklenir (ortak sc/MAT/MB).
-WORLD_PARTS = ['ground', 'decor', 'barriers', 'towers', 'camps', 'icons', 'cards', 'clouds', 'ui', 'flames']
+WORLD_PARTS = ['ground', 'decor', 'barriers', 'towers', 'camps', 'icons', 'cards', 'clouds', 'ui', 'flames', 'snow_fx']
 _ART = os.path.dirname(os.path.abspath(__file__))
 for _part in WORLD_PARTS:
     _p = os.path.join(_ART, 'world', _part + '.py')
@@ -1043,6 +1207,10 @@ def main():
     if want('flames'):
         render_profile('flames')
         render_flames(man)
+        render_profile('world')
+    if want('snowfx'):
+        render_profile('snowfx')
+        render_snow_fx(man)
         render_profile('world')
     if want('cards'):
         render_profile('icons')

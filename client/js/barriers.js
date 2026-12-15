@@ -16,7 +16,10 @@ export const CAMP_COST = { 11: 14, 12: 10, 13: 6, 14: 6, 15: 8 };
 export const CAMP_MAX = 2;
 export const isCamp = (t) => t >= 11;
 const ARMS = { px: [1, 0, 0.3], nx: [-1, 0, -0.3], py: [0, 1, 0.3], ny: [0, -1, -0.3] };
-const DECOR_CELLS = new Set(['11,4', '3,10']);
+// Ağaç, koru, kayalık, dağ, kuyu, korkuluk, rün taşı ve köprü giriş basamakları (sunucuyla birebir aynı)
+const BLOCKED_CELLS = new Set(
+  '-11,6 -11,7 -10,5 -10,6 -9,4 -9,10 -9,12 -9,13 -8,3 -8,9 -8,10 -8,11 -8,12 -8,13 -8,14 -7,2 -7,8 -7,9 -7,10 -7,11 -7,12 -7,13 -7,14 -7,15 -6,9 -6,10 -6,11 -6,12 -6,13 -6,14 -6,15 -6,16 -5,8 -5,9 -5,10 -5,11 -5,12 -5,13 -5,14 -5,15 -4,9 -3,14 -2,14 -2,20 -1,19 -1,20 -1,21 0,19 0,20 0,21 0,22 1,19 1,20 1,21 1,22 1,23 2,-7 2,-6 2,19 2,20 2,21 2,22 2,23 3,-8 3,10 3,19 3,20 3,21 3,22 3,23 4,19 4,20 4,21 4,22 4,23 4,24 5,-10 5,19 5,20 5,21 6,-11 6,19 6,20 6,21 6,24 7,-12 7,-11 7,19 7,20 7,21 8,-13 8,-12 8,-11 8,-5 8,21 9,-13 9,-12 9,-11 9,-7 9,-6 9,-5 9,-4 9,20 9,28 10,-12 10,-8 10,-7 10,-6 10,-5 11,-8 11,-7 11,-6 11,-5 11,4 11,29 12,-9 12,-8 12,27 13,-9 13,-8 13,-7 13,-6 13,-5 13,27 13,28 14,-8 14,-7 14,-6 14,-5 14,-3 14,-2 14,26 14,27 15,-7 15,-6 15,-5 15,24 15,25 15,26 16,-6 16,22 16,23 16,24 16,25 17,22 17,23 17,24 18,21 18,22 18,23 19,-3 19,-2 19,-1 19,4 19,5 19,6 19,7 19,19 19,20 19,21 19,22 20,-2 20,-1 20,3 20,4 20,5 20,6 20,7 20,8 20,19 20,20 20,21 21,-1 21,1 21,2 21,3 21,4 21,5 21,6 21,7 21,18 21,19 21,20 22,0 22,1 22,2 22,3 22,4 22,5 22,6 22,7 22,16 22,17 22,18 22,19 23,1 23,2 23,3 23,6 23,7 23,16 23,17 23,18 24,7 24,8 24,15 24,16 24,17 25,16 26,15'.split(' ')
+);
 const TOWER_DOOR = { x: 8.1, y: 8.1 };
 const key = (x, y) => `${x},${y}`;
 // bulut maskesi için yapı parçasına hücre ve takım bilgisi iliştirilir
@@ -26,12 +29,20 @@ const tag = (img, x, y, c) => {
 };
 const campCells = (x, y) => [[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]];
 
-// Sunucudaki kuralın aynısı (önizleme için)
-export const inField = (x, y) => x >= -4 && x <= 18 && y >= -4 && y <= 18 && x + y >= -6;
+// Sunucudaki kuralın aynısı: nehir kıyısından güney dağlarına, ağaç ve kayalıkların etrafına kadar genişletilmiş alan
+const FIELD_U0 = -22;
+const FIELD_U1 = 22;
+const FIELD_V0 = -5;
+const FIELD_V1 = 41;
+export const inField = (x, y) => {
+  const u = x - y;
+  const v = x + y;
+  return u >= FIELD_U0 && u <= FIELD_U1 && v >= FIELD_V0 && v <= FIELD_V1;
+};
 export function canBuildAt(x, y) {
   if (!inField(x, y)) return false;
   if (Math.hypot(x - 7, y - 7) < 2.6) return false;
-  return !DECOR_CELLS.has(key(x, y));
+  return !BLOCKED_CELLS.has(key(x, y));
 }
 
 // Başlangıç hücresinden parmağın olduğu hücreye: tek eksende çizgi, iki eksende dikdörtgen çerçeve
@@ -68,6 +79,31 @@ export class BarrierLayer {
     this.bars = scene.add.graphics().setDepth(3500);
     this.grid = this.makeGrid();
     this.workers = new Map();
+    this.activeMode = 'base';
+  }
+
+  _isWorldVisible(name) {
+    if (this.activeMode === 'split') return true;
+    const isArena = this.activeMode === 'arena' || this.activeMode === 'cine';
+    return isArena ? name === 'arena' : name !== 'arena';
+  }
+
+  setActiveWorld(mode) {
+    this.activeMode = mode || 'base';
+    for (const name of ['own', 'enemy', 'arena']) {
+      const worldOn = this._isWorldVisible(name);
+      const list = this.worlds[name].objs;
+      for (let i = 0; i < list.length; i++) {
+        const o = list[i];
+        if (!o || !o.scene) continue;
+        const vis = worldOn && !o._fogHidden;
+        if (o.visible !== vis) o.setVisible(vis);
+      }
+    }
+    for (const w of this.workers.values()) {
+      const vis = this._isWorldVisible(w.world) && !w.fogHidden;
+      if (w.spr.visible !== vis) w.spr.setVisible(vis);
+    }
   }
 
   wpt(off, x, y, z = 0) {
@@ -75,12 +111,12 @@ export class BarrierLayer {
     return { x: p.x + off.x, y: p.y + off.y };
   }
 
-  sprite(name, off, x, y, depth, alpha = 1, tint = null) {
+  sprite(name, off, x, y, depth, alpha = 1, tint = null, alwaysShader = false) {
     const s = store.manifest.sprites[name];
     const p = this.wpt(off, x, y);
     const img = this.scene.add.image(p.x, p.y, name).setOrigin(s.ax / s.w, s.ay / s.h).setScale(1 / s.k).setDepth(depth).setAlpha(alpha);
     if (tint !== null) img.setTint(tint);
-    if (alpha >= 0.99 && tint === null) this.scene.climate?.attachSprite(img, name + '_n');
+    if (alpha >= 0.99 && tint === null) this.scene.climate?.attachSprite(img, name + '_n', { alwaysShader });
     return img;
   }
 
@@ -94,7 +130,9 @@ export class BarrierLayer {
       const [x, y] = k.split(',').map(Number);
       const d = x + y;
       if (isCamp(c.tier)) {
-        const img = this.sprite(store.manifest.camps[CAMP_KIND[c.tier]][c.team], off, x, y, d + 0.2, alpha, tint);
+        const cDef = store.manifest.camps[CAMP_KIND[c.tier]];
+        const hasTorch = !!(cDef?.torches && cDef.torches.length);
+        const img = this.sprite(cDef[c.team], off, x, y, d + 0.2, alpha, tint, hasTorch);
         tag(img, x, y, c);
         objs.push(img);
         hits.push({ img, x: x - 0.5, y: y - 0.5 });
@@ -108,7 +146,9 @@ export class BarrierLayer {
       if (c.tier <= 2) {
         objs.push(tag(this.sprite(B.walls[mat].post, off, x, y, d, alpha, tint), x, y, c));
       } else {
-        const img = this.sprite(B.towers[TIER_KIND[c.tier]][c.team], off, x, y, d + 0.1, alpha, tint);
+        const tDef = B.towers[TIER_KIND[c.tier]];
+        const hasTorch = !!(tDef?.torches && tDef.torches.length);
+        const img = this.sprite(tDef[c.team], off, x, y, d + 0.1, alpha, tint, hasTorch);
         tag(img, x, y, c);
         objs.push(img);
         hits.push({ img, x, y });
@@ -126,13 +166,16 @@ export class BarrierLayer {
     let found = 0;
     const S = this.scene;
     for (const name of ['enemy', 'arena']) {
+      const worldOn = this._isWorldVisible(name);
       for (const o of this.worlds[name].objs) {
         if (!o._fog || o._fog.team === me) continue;
         const pi = patchAt(o._fog.x, o._fog.y);
         const show = pi < 0 || open.has(pi);
-        if (show === o.visible) continue;
-        o.setVisible(show);
-        if (show && animate && name === 'enemy') {
+        const wasHidden = !!o._fogHidden;
+        o._fogHidden = !show;
+        const wantVis = show && worldOn;
+        if (o.visible !== wantVis) o.setVisible(wantVis);
+        if (show && wasHidden && animate && name === 'enemy') {
           if (o._fog.tier >= 3 && o._fog.tier <= 6) found++;
           const y = o.y;
           S.tweens.killTweensOf(o);
@@ -145,7 +188,8 @@ export class BarrierLayer {
     for (const w of this.workers.values()) {
       if (w.world !== 'enemy') continue;
       const pi = patchAt(w.x, w.y);
-      w.spr.setVisible(pi < 0 || open.has(pi));
+      w.fogHidden = !(pi < 0 || open.has(pi));
+      w.spr.setVisible(!w.fogHidden && this._isWorldVisible(w.world));
     }
     return found;
   }
@@ -175,7 +219,12 @@ export class BarrierLayer {
         if (!tList || !tList.length) continue;
         const p = this.wpt(off, x, y);
         for (const o of tList) {
-          const rec = cl.addTorch(grp, p.x + o[0], p.y + o[1], x + y + 0.35, { scale: 0.28, radius: 165, intensity: 0.92 });
+          const rec = cl.addTorch(grp, p.x + o[0], p.y + o[1], x + y + 0.35, {
+            scale: 0.28,
+            radius: 165,
+            intensity: 0.92,
+            world: name === 'arena' ? 'arena' : 'base',
+          });
           // Bulut maskesi altındaki rakip meşaleleri de yapılarla birlikte gizlensin
           for (const ob of rec.objs) {
             tag(ob, x, y, c);
@@ -183,6 +232,9 @@ export class BarrierLayer {
           }
         }
       }
+    }
+    if (!this._isWorldVisible(name)) {
+      for (let i = 0; i < w.objs.length; i++) w.objs[i].setVisible(false);
     }
     return true;
   }
@@ -314,6 +366,7 @@ export class BarrierLayer {
 
   tickWorkers(dt) {
     for (const w of this.workers.values()) {
+      if (!this._isWorldVisible(w.world) || w.fogHidden) continue;
       let face = { x: w.look.x - w.x, y: w.look.y - w.y };
       let act = 'attack';
       if (w.cook) {
@@ -398,9 +451,9 @@ export class BarrierLayer {
   makeGrid() {
     const g = this.scene.add.graphics().setDepth(-8000).setVisible(false);
     const off = this.OFF.own;
-    g.lineStyle(2, 0xffffff, 0.22);
-    for (let x = -4; x <= 18; x++) {
-      for (let y = -4; y <= 18; y++) {
+    g.lineStyle(1.8, 0xffffff, 0.22);
+    for (let x = -14; x <= 32; x++) {
+      for (let y = -12; y <= 32; y++) {
         if (!canBuildAt(x, y)) continue;
         const pts = [[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]].map(([u, v]) => this.wpt(off, u, v));
         g.strokePoints(pts, true);

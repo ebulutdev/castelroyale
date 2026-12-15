@@ -5,10 +5,18 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   outline: none !important;
   -webkit-tap-highlight-color: transparent !important;
 }
-:root { --safe-top: 0px; --safe-bottom: 0px; }
-#app { position: relative; overflow: hidden; overflow: clip; height: 100dvh; width: 100%; max-width: calc(100dvh * 9 / 16); margin: 0 auto; --me: #e04a3a; --glow: #fff;
+:root {
+  --safe-top: 0px;
+  --safe-bottom: 0px;
+  --font-ui: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Cinzel', Georgia, serif;
+}
+#app { position: relative; overflow: hidden; overflow: clip; height: 100dvh; width: 100%; max-width: calc(100dvh * 9 / 16); margin: 0 auto; --me: #e04a3a; --en: #3d82e6; --glow: #fff;
   --st: max(env(safe-area-inset-top, 0px), var(--safe-top, 0px));
-  --sb: max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)); }
+  --sb: max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px));
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility; }
 @media (max-aspect-ratio: 10/16) {
   #app { max-width: 100%; }
 }
@@ -22,156 +30,335 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 }
 #frostVignette {
   position: absolute; inset: 0; pointer-events: none; z-index: 5;
-  opacity: 0; transition: opacity .65s ease;
-  /* Yalnızca ekranın en dış %12 kenarında zarif kristal kırağı; ortadaki oyun alanı %100 berrak! */
-  background:
-    radial-gradient(ellipse 84% 86% at 50% 50%, rgba(190,224,255,0) 64%, rgba(176,214,248,.16) 86%, rgba(215,238,255,.42) 100%);
-  box-shadow:
-    inset 0 0 28px 6px rgba(198,230,255,.32),
-    inset 0 0 68px 10px rgba(130,185,235,.18);
+  opacity: 0; transition: opacity .65s ease; will-change: opacity;
+  /* Saf radial gradient (ağır tam ekran inset box-shadow blur yok — mobil GPU 60 FPS!) */
+  background: radial-gradient(
+    ellipse 86% 88% at 50% 50%,
+    rgba(190, 224, 255, 0) 64%,
+    rgba(182, 218, 250, .14) 84%,
+    rgba(218, 240, 255, .36) 100%
+  );
 }
 
-/* ---- NORTHGARD / APPLE HIG MEVSİM & YIL GÖSTERGESİ (Üst kaynak çubuğunun hemen altında şık cam-metalik rozet) ---- */
-#seasonHud {
+/* ---- YUMUŞAK ÇOK DURAKLI ÜST & ALT ATMOSFERİK GEÇİŞ PERDELERİ (Kar/çim üstünde keskin çizgi veya siyah leke YOK!) ---- */
+.hud-scrim {
+  position: absolute; left: 0; right: 0; pointer-events: none; z-index: 6;
+  transition: opacity .35s ease, transform .35s cubic-bezier(.22, 1, .36, 1);
+  will-change: opacity, transform;
+}
+.hud-scrim.top {
+  top: 0;
+  height: calc(var(--st) + 92px);
+  background: linear-gradient(
+    180deg,
+    rgba(13, 24, 40, .34) 0%,
+    rgba(13, 24, 40, .22) 24%,
+    rgba(13, 24, 40, .11) 52%,
+    rgba(13, 24, 40, .04) 76%,
+    rgba(13, 24, 40, 0) 100%
+  );
+}
+.hud-scrim.bot {
+  bottom: 0;
+  height: calc(var(--sb) + 232px);
+  transform-origin: bottom center;
+  transform: scaleY(.66);
+  opacity: .84;
+  background: linear-gradient(
+    0deg,
+    rgba(14, 26, 44, .38) 0%,
+    rgba(14, 26, 44, .26) 20%,
+    rgba(14, 26, 44, .15) 44%,
+    rgba(14, 26, 44, .065) 68%,
+    rgba(14, 26, 44, .018) 86%,
+    rgba(14, 26, 44, 0) 100%
+  );
+}
+#app.tray .hud-scrim.bot,
+#app.selecting .hud-scrim.bot {
+  transform: scaleY(1);
+  opacity: 1;
+}
+#app.cine .hud-scrim { opacity: 0; }
+
+/* ---- ÜST BRONZ ÇİZGİYE ENTEGRE GPU-COMPOSITE SÜRE ŞERİDİ (Çift çizgi karmaşası yok, saf scaleX!) ---- */
+#timer {
   position: absolute;
-  top: calc(var(--st) + 62px);
-  left: 50%; transform: translateX(-50%);
-  height: 30px; padding: 0 11px 0 4px;
-  display: inline-flex; align-items: center; gap: 7px;
-  border-radius: 16px;
-  background: linear-gradient(180deg, rgba(16, 26, 38, .82), rgba(8, 15, 24, .88));
-  border: 1px solid rgba(214, 169, 84, .44);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, .58), inset 0 1px 0 rgba(255, 240, 200, .14);
-  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-  pointer-events: none; z-index: 8;
-  font-family: 'Cinzel', Georgia, serif;
-  transition: border-color .4s, box-shadow .4s, opacity .3s;
-  --scol: #78e08f;
+  top: calc(var(--st) + 4px);
+  left: 0; right: 0;
+  height: 2px;
+  pointer-events: none; overflow: hidden;
+  opacity: 0; transition: opacity .35s ease; z-index: 9;
+  -webkit-mask-image: linear-gradient(90deg, transparent 4%, #000 18%, #000 82%, transparent 96%);
+  mask-image: linear-gradient(90deg, transparent 4%, #000 18%, #000 82%, transparent 96%);
 }
-#seasonHud.s-spring { --scol: #74e08a; border-color: rgba(116, 224, 138, .48); }
-#seasonHud.s-summer { --scol: #f6c453; border-color: rgba(246, 196, 83, .52); }
-#seasonHud.s-autumn { --scol: #e87a3d; border-color: rgba(232, 122, 61, .52); }
-#seasonHud.s-winter { --scol: #94d2ff; border-color: rgba(148, 210, 255, .62); box-shadow: 0 4px 14px rgba(0,0,0,.62), 0 0 12px rgba(148,210,255,.24); }
-#app.cine #seasonHud { opacity: 0; }
-
-#seasonHud .s-orb {
-  position: relative; width: 24px; height: 24px; flex: 0 0 24px;
-  display: flex; align-items: center; justify-content: center;
-}
-#seasonHud .s-ring {
-  position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg);
-}
-#seasonHud .s-ring .track { fill: rgba(6, 12, 20, .75); stroke: rgba(255, 255, 255, .14); stroke-width: 2.6; }
-#seasonHud .s-ring .prog {
-  fill: none; stroke: var(--scol); stroke-width: 2.8; stroke-linecap: round;
-  transition: stroke-dashoffset .25s linear, stroke .4s;
-}
-#seasonHud .s-ico {
-  position: relative; width: 13px; height: 13px; display: flex; align-items: center; justify-content: center;
-  color: var(--scol); filter: drop-shadow(0 0 4px var(--scol));
-}
-#seasonHud .s-ico svg { width: 13px; height: 13px; display: block; }
-#seasonHud .s-meta { display: flex; align-items: baseline; gap: 6px; line-height: 1; white-space: nowrap; }
-#seasonHud .s-title {
-  display: inline-flex; align-items: baseline; gap: 4px;
-  font-size: 10.5px; font-weight: 900; letter-spacing: .3px; color: #f5e9ce;
-  text-shadow: 0 1px 2px #05090f; font-variant-numeric: tabular-nums;
-}
-#seasonHud .s-title em { font-style: normal; opacity: .55; }
-#seasonHud .s-title strong { color: var(--scol); font-weight: 900; }
-#seasonHud .s-weather {
-  font-family: system-ui, -apple-system, sans-serif;
-  font-size: 9.5px; font-weight: 700; letter-spacing: .2px;
-  padding: 2px 6px; border-radius: 8px;
-  background: rgba(255, 255, 255, .08); color: #dce8f5;
-  border: 0.5px solid rgba(255, 255, 255, .14);
-}
-#seasonHud .s-sec {
-  font-family: system-ui, -apple-system, sans-serif;
-  font-size: 10px; font-weight: 800; color: rgba(242, 223, 177, .78);
-  font-variant-numeric: tabular-nums; min-width: 22px; text-align: right;
-}
-
-/* İnce Kuzey altın-demir süre çubuğu */
-#timer { position: absolute; top: calc(var(--st) + 6px); left: 16px; right: 16px; height: 4px; border-radius: 3px;
-  background: rgba(8,14,22,.65); border: 1px solid rgba(214,169,84,.28); box-shadow: 0 2px 6px rgba(0,0,0,.55);
-  opacity: 0; transition: opacity .4s; pointer-events: none; overflow: hidden; z-index: 6; }
 #timer.prep, #timer.battle { opacity: 1; }
-#timerFill { height: 100%; transform-origin: left center; background: linear-gradient(90deg, #b6842c, #f2cf78); transition: transform .1s linear; }
-#timer.battle #timerFill { background: linear-gradient(90deg, #d8e6f2, #ffffff); }
+#timerFill {
+  width: 100%; height: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: linear-gradient(90deg, #c69134, #f6d884);
+  transition: transform .1s linear;
+  will-change: transform;
+}
+#timer.battle #timerFill { background: linear-gradient(90deg, #b8d8f0, #f5fbff); }
 
-/* ---- YEKPARE MOBİL NORTHGARD ÜST KAYNAK ÇUBUĞU (3D Blender hud_bar.webp) ---- */
+/* ---- TEK ŞERİTLİ NORTHGARD ÜST HUD ("Kuzey Şeridi" — 38px, 1fr auto 1fr tam merkez, sıfır backdrop-filter!) ---- */
 #hud {
   position: absolute;
-  top: calc(var(--st) + 6px);
-  left: 50%; transform: translateX(-50%);
-  width: min(352px, calc(100% - 18px));
-  height: 52px;
-  display: grid; grid-template-columns: 1fr 1fr 1fr; align-items: center;
-  padding: 4px 12px 5px;
-  background: url('assets/ui/hud_bar.webp') center / 100% 100% no-repeat;
-  filter: drop-shadow(0 6px 10px rgba(0,0,0,.72));
-  pointer-events: none; transition: opacity .3s;
-  font-family: 'Cinzel', Georgia, serif; z-index: 8;
+  top: calc(var(--st) + 4px);
+  left: 0; right: 0;
+  height: 38px;
+  padding: 0 10px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  background: linear-gradient(
+    90deg,
+    rgba(13, 20, 30, 0) 0%,
+    rgba(13, 20, 30, .74) 11%,
+    rgba(15, 23, 35, .86) 50%,
+    rgba(13, 20, 30, .74) 89%,
+    rgba(13, 20, 30, 0) 100%
+  );
+  pointer-events: none;
+  transition: opacity .3s ease;
+  font-family: var(--font-ui);
+  z-index: 8;
+  --scol: #7ec984;
 }
+/* Yanlara doğru %0'a sönümlenen üst ve alt 1px antik bronz çizgiler (kutu kesimi yok!) */
+#hud::before,
+#hud::after {
+  content: '';
+  position: absolute; left: 0; right: 0; height: 1px;
+  pointer-events: none;
+}
+#hud::before {
+  top: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(202, 171, 116, 0) 2%,
+    rgba(202, 171, 116, .28) 18%,
+    rgba(218, 186, 126, .46) 50%,
+    rgba(202, 171, 116, .28) 82%,
+    rgba(202, 171, 116, 0) 98%
+  );
+}
+#hud::after {
+  bottom: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(202, 171, 116, 0) 2%,
+    rgba(202, 171, 116, .36) 18%,
+    rgba(220, 188, 128, .54) 50%,
+    rgba(202, 171, 116, .36) 82%,
+    rgba(202, 171, 116, 0) 98%
+  );
+}
+#hud.s-spring { --scol: #7ec984; }
+#hud.s-summer { --scol: #efc056; }
+#hud.s-autumn { --scol: #e07e42; }
+#hud.s-winter { --scol: #87ccf8; }
+#app.cine #hud, #app.cine #seasonTip { opacity: 0; pointer-events: none; }
+
+/* Sol ve sağ kanatlar: orta kadrana yakın hizalanır (şeffaf kenarlara taşmaz, 390px'te sıfır taşma!) */
+#hud .ng-wing {
+  display: flex; align-items: center; min-width: 0;
+}
+#hud .ng-wing.left { justify-self: end; padding-right: 4px; gap: 5px; }
+#hud .ng-wing.right { justify-self: start; padding-left: 5px; gap: 8px; }
+
+#hud .ng-sep {
+  flex: 0 0 1px; width: 1px; height: 15px;
+  background: linear-gradient(180deg, rgba(202, 171, 116, 0), rgba(202, 171, 116, .30) 50%, rgba(202, 171, 116, 0));
+}
+
 #hud .res {
-  position: relative; height: 100%;
-  display: flex; align-items: center; justify-content: center; gap: 5px;
-  padding: 0 4px;
+  display: inline-flex; align-items: center; gap: 4px; line-height: 1;
+  transition: opacity .25s ease;
 }
 #hud .res i {
-  flex: 0 0 30px; width: 30px; height: 30px;
+  flex: 0 0 23px; width: 23px; height: 23px;
+  margin: -2px 0;
   background: center / contain no-repeat;
-  filter: drop-shadow(0 2px 3px rgba(0,0,0,.75));
 }
-#hud #rFood i { width: 32px; height: 32px; flex-basis: 32px; }
-#hud .res .val {
-  display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
-  min-width: 48px;
-}
-#hud .res .top {
-  display: flex; align-items: baseline; gap: 3px; line-height: 1;
-}
+#hud #rFood i { flex-basis: 25px; width: 25px; height: 25px; }
 #hud .res b {
-  color: #f6ebd2; font-size: 13.5px; font-weight: 900; letter-spacing: .2px;
+  color: #ECE7DF; font-size: 13.5px; font-weight: 800; letter-spacing: .1px;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 1.5px 0 #070d14, 1px 0 0 #070d14, -1px 0 0 #070d14, 0 -1px 0 #070d14;
-  transition: color .2s;
+  text-shadow: 0 1px 2px rgba(8, 14, 22, .65);
+  transition: color .2s ease;
+  text-align: right;
+}
+/* Sıfır layout jitter: hane sayısı veya +üretim hızı değişirken ikonlar milim kaymaz */
+#hud #rGold b { min-width: 2.6ch; }
+#hud #rFood b { min-width: 2.1ch; }
+#hud #rArmy b { min-width: 1.8ch; }
+#hud .res .cap {
+  font-size: 11px; font-weight: 700; color: rgba(236, 231, 223, .54);
+  font-variant-numeric: tabular-nums; margin-left: -3px;
+  text-shadow: 0 1px 2px rgba(8, 14, 22, .55);
 }
 #hud .res .rate {
-  font-style: normal; font-size: 10px; font-weight: 900; color: #7ee39b;
-  font-variant-numeric: tabular-nums; opacity: 0; transition: opacity .2s;
-  text-shadow: 0 1px 0 #070d14, 0 0 4px rgba(80,220,120,.35);
+  font-style: normal; font-size: 9.5px; font-weight: 800; color: rgba(134, 226, 158, .88);
+  font-variant-numeric: tabular-nums;
+  min-width: 1.5ch; text-align: left;
+  opacity: 0; transition: opacity .2s ease;
+  text-shadow: 0 1px 2px rgba(8, 14, 22, .55);
 }
 #hud .res .rate.on { opacity: 1; }
-/* İnce Northgard doluluk çubuğu (yiyecek ve ordu altında — sabit genişlik, sıfır kayma!) */
-#hud .res .gauge {
-  display: block; width: 46px; height: 3.5px; margin-top: 3px; border-radius: 2px;
-  background: rgba(6, 11, 18, .82); border: 0.5px solid rgba(214, 169, 84, .32); overflow: hidden;
-}
-#hud .res .gauge .fill {
-  display: block; width: 100%; height: 100%; transform-origin: left center;
-  transform: scaleX(0); transition: transform .28s ease-out;
-}
-#hud #rFood .fill { background: linear-gradient(90deg, #c68e28, #7ee39b); }
-#hud #rFood.low .fill { background: linear-gradient(90deg, #b8321c, #ff7a52); }
-#hud #rArmy .fill { background: linear-gradient(90deg, #b6842c, #f5d47a); }
 
-/* Sayı değişiminde KAYMA/ZIPLAMA yok: yalnız yumuşak metalik renk parlaması! */
+/* Saf Northgard durum renkleri: kutu değil yalnız ilgili rakam renklenir */
 #hud .res.up b { animation: resGlowUp .45s ease-out; }
 #hud .res.down b { animation: resGlowDn .35s ease-out; }
-#hud .res.low b { color: #ff8066; animation: lowBlink 1.1s ease-in-out infinite; }
+#hud #rFood.low b { color: #FF8368; animation: lowBlink 1.1s ease-in-out infinite; }
+#hud #rArmy.full b { color: #F5CC6C; }
 #hud.battle #rGold, #hud.battle #rFood { opacity: .48; }
-@keyframes resGlowUp { 0% { color: #ffe694; text-shadow: 0 0 8px rgba(255,220,110,.7), 0 1.5px 0 #070d14; } 100% { color: #f6ebd2; } }
-@keyframes resGlowDn { 0% { color: #ffb394; } 100% { color: #f6ebd2; } }
+@keyframes resGlowUp { 0% { color: #ffe694; text-shadow: 0 0 8px rgba(255, 220, 110, .55); } 100% { color: #ECE7DF; } }
+@keyframes resGlowDn { 0% { color: #ffb394; } 100% { color: #ECE7DF; } }
 @keyframes lowBlink { 50% { opacity: .55; } }
+
+/* 3 Turluk Minimal Maç Skoru Pimleri (CSS rotate(45deg) elmas — sıfır Unicode font kayması!) */
+#hud .score {
+  display: inline-flex; align-items: center; gap: 5px;
+}
+#hud .score .pips {
+  display: inline-flex; align-items: center; gap: 5px;
+}
+#hud .score .pip {
+  display: block; width: 6.5px; height: 6.5px;
+  transform: rotate(45deg); border-radius: 1.5px;
+  background: rgba(12, 20, 31, .74);
+  border: 1px solid rgba(202, 171, 116, .42);
+  transition: background-color .25s ease, border-color .25s ease, box-shadow .25s ease;
+}
+#hud .score .pips.me .pip.on {
+  background: var(--me);
+  border-color: rgba(255, 242, 214, .85);
+  box-shadow: 0 0 6px var(--me);
+}
+#hud .score .pips.en .pip.on {
+  background: var(--en);
+  border-color: rgba(255, 242, 214, .75);
+  box-shadow: 0 0 6px var(--en);
+}
+#hud .score .sdot {
+  width: 2.5px; height: 2.5px; border-radius: 50%;
+  background: rgba(202, 171, 116, .48);
+}
+
+/* ---- ORTA MEVSİM & İKLİM KADRANI (Tam %50 merkez, 44px dokunma hedefi, şeritten zarifçe sarkar) ---- */
+#seasonDial {
+  position: relative;
+  display: flex; flex-direction: column; align-items: center;
+  margin: 0 6px; padding: 0; border: 0; background: none;
+  cursor: pointer; pointer-events: auto;
+  transform: translateY(9px);
+  transition: transform .16s cubic-bezier(.22, 1.45, .42, 1);
+  will-change: transform;
+}
+#seasonDial:active { transform: translateY(9px) scale(.92); }
+#seasonDial .dial-ring {
+  position: relative; width: 42px; height: 42px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 38% 30%, #243346 0%, #101824 100%);
+  box-shadow:
+    0 6px 16px -4px rgba(8, 16, 28, .50),
+    inset 0 0 0 1px rgba(202, 171, 116, .42);
+  transition: box-shadow .4s ease;
+}
+#hud.s-winter #seasonDial .dial-ring {
+  box-shadow:
+    0 6px 16px -4px rgba(10, 24, 42, .48),
+    0 0 12px rgba(135, 204, 248, .24),
+    inset 0 0 0 1px rgba(154, 214, 255, .54);
+}
+#seasonDial .s-ring {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  transform: rotate(-90deg);
+}
+#seasonDial .s-ring .track {
+  fill: none; stroke: rgba(255, 255, 255, .10); stroke-width: 2.4;
+}
+#seasonDial .s-ring .prog {
+  fill: none; stroke: var(--scol); stroke-width: 2.6; stroke-linecap: round;
+}
+#seasonDial .s-ico {
+  position: relative; width: 17px; height: 17px;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--scol);
+}
+#seasonDial .s-ico svg { width: 17px; height: 17px; display: block; }
+#seasonDial .s-wx {
+  position: absolute; right: -4px; bottom: 0;
+  width: 15px; height: 15px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: #131d2b;
+  border: 1px solid rgba(202, 171, 116, .46);
+  color: #dceeff;
+  box-shadow: 0 2px 5px rgba(8, 14, 22, .45);
+  opacity: 0; transform: scale(.7);
+  transition: opacity .25s ease, transform .25s ease;
+}
+#seasonDial .s-wx.on { opacity: 1; transform: scale(1); }
+#seasonDial .s-wx svg { width: 9px; height: 9px; display: block; }
+#seasonDial .s-year {
+  margin-top: 2px; padding: 1px 6px; border-radius: 999px;
+  background: rgba(13, 21, 32, .82);
+  border: 0.5px solid rgba(202, 171, 116, .30);
+  font-family: var(--font-display); font-size: 8.5px; font-weight: 800; letter-spacing: .09em;
+  color: #D5B982; line-height: 1.25; white-space: nowrap;
+  text-shadow: 0 1px 1px rgba(6, 12, 20, .65);
+}
+
+/* ---- DOKUNUNCA AÇILAN İKLİM & KIŞ GERİ SAYIM İPUCU (2.8 sn sonra otomatik kapanır) ---- */
+#seasonTip {
+  position: absolute;
+  top: calc(var(--st) + 69px);
+  left: 50%;
+  transform: translate3d(-50%, -6px, 0) scale(.95);
+  opacity: 0; pointer-events: none; z-index: 26;
+  padding: 7px 13px; border-radius: 12px;
+  background: linear-gradient(180deg, rgba(18, 29, 44, .95), rgba(11, 19, 30, .97));
+  border: 1px solid rgba(202, 171, 116, .42);
+  box-shadow: 0 10px 26px -6px rgba(8, 16, 28, .50);
+  font-family: var(--font-ui); text-align: center; white-space: nowrap;
+  transition: opacity .2s ease, transform .22s cubic-bezier(.22, 1.35, .42, 1);
+  will-change: transform, opacity;
+}
+#seasonTip.on { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1); }
+#seasonTip .tip-top {
+  display: flex; align-items: center; justify-content: center; gap: 6px; line-height: 1.2;
+}
+#seasonTip .tip-top strong {
+  font-size: 11.5px; font-weight: 800; color: #f6efe0; letter-spacing: .15px;
+}
+#seasonTip .tip-wx {
+  font-size: 10px; font-weight: 700; padding: 1.5px 6px; border-radius: 999px;
+  background: rgba(255, 255, 255, .10); color: #dcebf8;
+  border: 0.5px solid rgba(255, 255, 255, .15);
+}
+#seasonTip .tip-sub {
+  margin-top: 3px; font-size: 10px; font-weight: 700;
+  color: rgba(213, 185, 130, .90); font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 356px) {
+  #hud { padding: 0 6px; }
+  #hud .ng-wing.left, #hud .ng-wing.right { gap: 5px; padding-left: 4px; padding-right: 4px; }
+  #hud .res i { flex-basis: 21px; width: 21px; height: 21px; }
+  #hud #rFood i { flex-basis: 23px; width: 23px; height: 23px; }
+  #hud .res b { font-size: 12.5px; }
+  #seasonDial { margin: 0 4px; }
+}
 
 /* ---- SAĞ KENAR SABİT NORTHGARD TABUR ROZETLERİ (Tek elle başparmak kavisi, GPU 60fps!) ---- */
 #warband {
   position: absolute; right: 10px; top: 57%; transform: translateY(-50%);
   display: flex; flex-direction: column; align-items: center; gap: 11px;
   opacity: 0; pointer-events: none; transition: opacity .24s; will-change: opacity; z-index: 16;
-  font-family: 'Cinzel', Georgia, serif;
+  font-family: var(--font-ui);
 }
 #warband.on { opacity: 1; }
 #warband.on .wb-item.on { pointer-events: auto; }
@@ -179,51 +366,61 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 
 #warband .wb-item {
   display: none; flex-direction: column; align-items: center;
-  width: 58px; border: 0; padding: 0; background: none; cursor: pointer;
+  width: 60px; border: 0; padding: 0; background: none; cursor: pointer;
   transition: transform .18s cubic-bezier(.22, 1.45, .42, 1); will-change: transform;
 }
 #warband .wb-item.on { display: flex; animation: wbPop .28s cubic-bezier(.22, 1.4, .42, 1) backwards; }
 @keyframes wbPop { from { transform: translateX(22px) scale(.72); opacity: 0; } }
 #warband .wb-item:active { transform: scale(.88) translateY(2px); }
 #warband .wb-item .frame {
-  position: relative; width: 52px; height: 52px;
+  position: relative; width: 52px; height: 52px; border-radius: 13px;
   background: url('assets/ui/frame_medal.webp') center / contain no-repeat;
-  filter: drop-shadow(0 5px 8px rgba(0,0,0,.74));
-  transition: filter .2s, transform .2s;
+  box-shadow:
+    0 7px 16px -4px rgba(12, 24, 42, .30),
+    0 2px 5px -1px rgba(12, 24, 42, .18);
+  transition: box-shadow .2s, transform .2s;
 }
 #warband .wb-item.sel .frame {
   background-image: url('assets/ui/frame_medal_active.webp');
-  filter: drop-shadow(0 0 12px rgba(242,207,120,.82)) drop-shadow(0 5px 9px rgba(0,0,0,.76));
+  box-shadow:
+    0 0 16px rgba(242, 207, 120, .55),
+    0 8px 18px -4px rgba(12, 24, 42, .30);
   transform: scale(1.06);
 }
 #warband .wb-item.part .frame {
-  filter: drop-shadow(0 0 8px rgba(242,207,120,.48)) drop-shadow(0 5px 8px rgba(0,0,0,.74));
+  box-shadow:
+    0 0 12px rgba(242, 207, 120, .38),
+    0 7px 16px -4px rgba(12, 24, 42, .28);
 }
 #warband .wb-item .art {
   position: absolute; inset: 4px 5px 6px;
   background: center 55% / contain no-repeat;
-  filter: drop-shadow(0 2px 3px rgba(0,0,0,.75));
 }
 #warband .wb-item .cnt {
   position: absolute; left: -6px; top: -4px;
-  width: 24px; height: 24px;
+  width: 24px; height: 24px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
   background: url('assets/ui/cost_seal.webp') center / contain no-repeat;
-  font-family: 'Lilita One', system-ui, sans-serif; font-size: 11.5px; color: #fff5d6;
+  box-shadow: 0 3px 8px -2px rgba(10, 20, 36, .35);
+  font-family: var(--font-ui); font-size: 11px; font-weight: 800; color: #fff8e6;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 1.5px 0 #070d14, -1px -1px 0 #070d14, 1px -1px 0 #070d14;
-  filter: drop-shadow(0 2px 4px rgba(0,0,0,.75));
+  text-shadow: 0 1px 2px rgba(8, 16, 28, .50);
 }
 #warband .wb-item .lbl {
-  margin-top: -4px; font-size: 8.5px; font-weight: 900; letter-spacing: .5px; color: #f2dfb1;
-  text-shadow: 0 1.5px 0 #070d14, -1px -1px 0 #070d14, 1px -1px 0 #070d14, -1px 1px 0 #070d14, 1px 1px 0 #070d14;
+  margin-top: -5px; padding: 1.5px 7px; border-radius: 999px;
+  background: linear-gradient(180deg, rgba(19, 32, 50, .88), rgba(11, 21, 35, .92));
+  border: 1px solid rgba(218, 178, 98, .36);
+  box-shadow: 0 4px 10px -3px rgba(10, 22, 38, .28);
+  font-size: 9.5px; font-weight: 700; letter-spacing: .2px; color: #faf2df;
+  text-shadow: 0 1px 1px rgba(8, 16, 28, .38);
+  white-space: nowrap;
 }
 
 /* Ekran bölünme çizgisi */
 #split { position: absolute; left: 0; right: 0; top: 50%; height: 6px; margin-top: -3px; pointer-events: none;
   background: linear-gradient(90deg, #523816, #d6a954 30%, #fff1c2 50%, #d6a954 70%, #523816);
-  box-shadow: 0 0 14px 3px rgba(242,207,120,.65), 0 2px 6px rgba(0,0,0,.6);
-  transform: scaleX(0); transition: transform .45s cubic-bezier(.3,1.4,.5,1); }
+  box-shadow: 0 0 14px 3px rgba(242, 207, 120, .60), 0 2px 8px rgba(10, 20, 36, .35);
+  transform: scaleX(0); transition: transform .45s cubic-bezier(.3, 1.4, .5, 1); }
 #split.on { transform: scaleX(1); }
 
 /* Tur kazananının rengiyle kenar parlaması */
@@ -237,18 +434,12 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   bottom: calc(var(--sb) + 12px);
   display: flex; justify-content: center; align-items: flex-end;
   background: none; border: 0; box-shadow: none;
-  font-family: 'Cinzel', Georgia, serif; color: #f6ead0;
+  font-family: var(--font-ui); color: #faf2df;
   transform: translate3d(0, 130%, 0); opacity: 0; pointer-events: none;
   transition: transform .28s cubic-bezier(.22, 1.35, .42, 1), opacity .2s;
   will-change: transform, opacity; z-index: 22;
 }
-#selbar::before {
-  content: ''; position: fixed; left: 0; right: 0; bottom: -20px; height: 155px;
-  background: radial-gradient(ellipse 84% 70% at 50% 100%, rgba(7, 13, 22, .74) 0%, rgba(7, 13, 22, 0) 100%);
-  opacity: 0; transition: opacity .25s; pointer-events: none; z-index: -1;
-}
 #selbar.on { transform: translate3d(0, 0, 0); opacity: 1; }
-#selbar.on::before { opacity: 1; }
 #selbar.on .cmds { pointer-events: auto; }
 #selbar button { font-family: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
 
@@ -257,23 +448,30 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   transition: transform .16s cubic-bezier(.22, 1.45, .42, 1); will-change: transform; }
 #selbar .cmd.hidden { display: none; }
 #selbar .cmd:active { transform: scale(.88) translateY(3px); }
-#selbar .cmd .disc { display: block; background: center / contain no-repeat; filter: drop-shadow(0 6px 10px rgba(0,0,0,.76)); }
+#selbar .cmd .disc {
+  display: block; background: center / contain no-repeat; border-radius: 50%;
+  box-shadow: 0 8px 20px -6px rgba(12, 24, 42, .34);
+}
 #selbar .cmd .lbl {
-  margin-top: -5px; font-weight: 900; font-size: 10px; letter-spacing: .6px; color: #f6e9cc;
-  text-shadow: 0 2px 0 #070d14, -1.5px -1.5px 0 #070d14, 1.5px -1.5px 0 #070d14, -1.5px 1.5px 0 #070d14, 1.5px 1.5px 0 #070d14, 0 4px 6px rgba(0,0,0,.85);
+  margin-top: -5px; padding: 2px 9px; border-radius: 999px;
+  background: linear-gradient(180deg, rgba(19, 32, 50, .88), rgba(11, 21, 35, .92));
+  border: 1px solid rgba(218, 178, 98, .38);
+  box-shadow: 0 4px 12px -3px rgba(10, 22, 38, .30);
+  font-weight: 800; font-size: 10px; letter-spacing: .5px; color: #faf2df;
+  text-shadow: 0 1px 1px rgba(8, 16, 28, .38);
 }
 
 /* Mobil GPU dostu saldırı nabzı: filter animasyonu yerine saf transform + opacity hale! */
 #selbar .cmd.attack::before {
   content: ''; position: absolute; left: 50%; top: 36px; width: 84px; height: 84px; margin: -42px 0 0 -42px;
   border-radius: 50%; pointer-events: none; z-index: -1;
-  background: radial-gradient(circle, rgba(255, 192, 82, .62) 0%, rgba(232, 82, 46, .28) 48%, rgba(232, 82, 46, 0) 74%);
+  background: radial-gradient(circle, rgba(255, 192, 82, .58) 0%, rgba(232, 82, 46, .24) 48%, rgba(232, 82, 46, 0) 74%);
   animation: gpuAuraPulse 1.9s ease-in-out infinite;
   will-change: transform, opacity;
 }
 #selbar .cmd.attack .disc { width: 72px; height: 78px; background-image: url('assets/ui/btn_attack.webp');
   animation: gpuFloat 1.9s ease-in-out infinite; will-change: transform; }
-#selbar .cmd.attack .lbl { color: #ffe39b; font-size: 10.5px; letter-spacing: .9px; margin-top: -6px; }
+#selbar .cmd.attack .lbl { color: #ffe59e; border-color: rgba(242, 200, 108, .55); font-size: 10.5px; letter-spacing: .7px; margin-top: -6px; }
 @keyframes gpuAuraPulse {
   0%, 100% { transform: scale(.92); opacity: .55; }
   50% { transform: scale(1.16); opacity: 1; }
@@ -285,33 +483,34 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 
 #selbar .cmd.horn .disc { width: 54px; height: 54px; background-image: url('assets/ui/btn_horn.webp'); }
 #selbar .cmd.horn .badge {
-  position: absolute; right: -4px; top: -4px; width: 24px; height: 24px;
+  position: absolute; right: -4px; top: -4px; width: 24px; height: 24px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
   background: url('assets/ui/cost_seal.webp') center / contain no-repeat;
-  font-family: 'Lilita One', system-ui, sans-serif; font-size: 11px; color: #fff5d6;
+  box-shadow: 0 3px 8px -2px rgba(10, 20, 36, .35);
+  font-family: var(--font-ui); font-size: 11px; font-weight: 800; color: #fff8e6;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 1.5px 0 #070d14;
+  text-shadow: 0 1px 2px rgba(8, 16, 28, .48);
 }
 #selbar .cmd.close .disc { width: 48px; height: 48px; background-image: url('assets/ui/btn_close.webp'); }
 #selbar .cmd.close { margin-bottom: 10px; }
 
 /* ---- DUYURU ---- */
 #banner { position: absolute; left: 0; right: 0; top: 34%; text-align: center; pointer-events: none; z-index: 15; opacity: 0;
-  font-family: 'Cinzel', Georgia, serif; font-size: 28px; font-weight: 900; letter-spacing: 2px; color: #fff2d2;
-  text-shadow: 0 0 18px var(--c, #f3d48a), 0 3px 0 #101924, 0 0 4px #000; }
+  font-family: var(--font-display); font-size: 27px; font-weight: 800; letter-spacing: 1.8px; color: #fff5de;
+  text-shadow: 0 0 20px var(--c, #f3d48a), 0 3px 12px rgba(10, 20, 34, .65), 0 1px 2px rgba(10, 20, 34, .82); }
 #banner.on { animation: bannerIn 2.2s ease-out forwards; }
 @keyframes bannerIn { 0% { opacity: 0; transform: scale(1.55); } 12% { opacity: 1; transform: scale(1); } 75% { opacity: 1; } 100% { opacity: 0; transform: translateY(-14px); } }
-#banner.small { font-size: 16px; letter-spacing: .6px; top: 40%; }
+#banner.small { font-family: var(--font-ui); font-size: 15px; font-weight: 800; letter-spacing: .5px; top: 40%; }
 
 /* Sinematik kenar kararması */
 .cineBar { position: absolute; left: 0; right: 0; height: 14%; z-index: 8; pointer-events: none; opacity: 0; transition: opacity .7s ease; }
-.cineBar.t { top: 0; background: linear-gradient(to bottom, rgba(6,10,16,.58), rgba(6,10,16,0)); }
-.cineBar.b { bottom: 0; background: linear-gradient(to top, rgba(6,10,16,.62), rgba(6,10,16,0)); }
+.cineBar.t { top: 0; background: linear-gradient(to bottom, rgba(10, 20, 34, .54), rgba(10, 20, 34, 0)); }
+.cineBar.b { bottom: 0; background: linear-gradient(to top, rgba(10, 20, 34, .58), rgba(10, 20, 34, 0)); }
 #app.cine .cineBar { opacity: 1; }
 #app.cine .cineBar.b::after {
   content: 'Geçmek için dokun'; position: absolute; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom));
-  padding: 5px 12px; border-radius: 999px; background: rgba(11,20,31,.72); border: 1px solid rgba(214,169,84,.55);
-  color: #f2dfb1; font: 700 11px 'Cinzel', Georgia, serif; letter-spacing: .5px;
+  padding: 5px 12px; border-radius: 999px; background: rgba(14, 25, 40, .82); border: 1px solid rgba(214, 174, 96, .50);
+  color: #faf2df; font: 700 11px var(--font-ui); letter-spacing: .3px;
 }
 #app.cine #palette, #app.cine #selbar, #app.cine #scoutPip, #app.cine #warband { opacity: 0; pointer-events: none; }
 
@@ -320,7 +519,7 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   position: absolute; left: 0; right: 0;
   bottom: calc(var(--sb) + 12px);
   pointer-events: none;
-  font-family: 'Lilita One', system-ui, sans-serif;
+  font-family: var(--font-ui);
   transform: translate3d(0, 130%, 0); opacity: 0;
   transition: transform .30s cubic-bezier(.22, 1.3, .42, 1), opacity .22s;
   will-change: transform, opacity;
@@ -332,31 +531,25 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 #app.selecting #palette .dock, #app.selecting #palette .tray { pointer-events: none; }
 #palette button { font-family: inherit; }
 
-/* Alt yumuşak atmosfer gölgesi (kutu yok) */
-#palette::before {
-  content: ''; position: fixed; left: 0; right: 0; bottom: -20px; height: 225px;
-  background: radial-gradient(ellipse 90% 72% at 50% 100%, rgba(7, 13, 22, .82) 0%, rgba(7, 13, 22, 0) 100%);
-  opacity: 0; transition: opacity .3s; pointer-events: none; z-index: -1;
-}
-#palette.open::before { opacity: 1; }
-
 #palette .dock { display: flex; justify-content: center; align-items: flex-end; gap: 20px; padding: 0 12px; }
 #palette .cat {
-  position: relative; width: 70px; border: 0; padding: 0; background: none; cursor: pointer;
+  position: relative; width: 72px; border: 0; padding: 0; background: none; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center;
   transition: transform .18s cubic-bezier(.22, 1.45, .42, 1); will-change: transform;
 }
 #palette .cat:active { transform: scale(.88) translateY(3px); }
 
 #palette .medal {
-  position: relative; width: 66px; height: 66px; margin: 0 auto;
+  position: relative; width: 66px; height: 66px; border-radius: 15px;
   background: url('assets/ui/frame_medal.webp') center / contain no-repeat;
-  filter: drop-shadow(0 6px 10px rgba(0,0,0,.72));
-  transition: transform .22s cubic-bezier(.22, 1.45, .42, 1);
+  box-shadow:
+    0 8px 20px -5px rgba(12, 24, 42, .32),
+    0 2px 6px -1px rgba(12, 24, 42, .18);
+  transition: transform .22s cubic-bezier(.22, 1.45, .42, 1), box-shadow .22s;
 }
 #palette .medal .art, #palette .medal .pick {
   position: absolute; inset: -13px -4px 7px;
   background: center 80% / contain no-repeat;
-  filter: drop-shadow(0 5px 4px rgba(0,0,0,.72));
   transition: transform .25s cubic-bezier(.22, 1.5, .42, 1), opacity .2s;
 }
 #palette .medal .art.wall, #palette .medal .pick.wall, #palette .card .art.wall {
@@ -370,12 +563,15 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 #palette .cat.has::before {
   content: ''; position: absolute; left: 50%; top: 32px; width: 82px; height: 82px; margin: -41px 0 0 -41px;
   border-radius: 50%; pointer-events: none; z-index: -1;
-  background: radial-gradient(circle, rgba(245, 212, 122, .62) 0%, rgba(245, 212, 122, 0) 70%);
+  background: radial-gradient(circle, rgba(245, 212, 122, .56) 0%, rgba(245, 212, 122, 0) 70%);
   animation: gpuAuraPulse 1.6s ease-in-out infinite;
   will-change: transform, opacity;
 }
 #palette .cat.has .medal {
   background-image: url('assets/ui/frame_medal_active.webp');
+  box-shadow:
+    0 0 18px rgba(242, 207, 120, .48),
+    0 8px 20px -5px rgba(12, 24, 42, .30);
   animation: gpuFloat 1.6s ease-in-out infinite;
   will-change: transform;
 }
@@ -383,19 +579,26 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 #palette .cat.act { transform: translateY(-6px); }
 #palette .cat.act .medal {
   background-image: url('assets/ui/frame_medal_active.webp');
-  filter: drop-shadow(0 0 12px rgba(242, 207, 120, .58)) drop-shadow(0 8px 14px rgba(0,0,0,.78));
+  box-shadow:
+    0 0 16px rgba(242, 207, 120, .44),
+    0 10px 22px -5px rgba(12, 24, 42, .32);
 }
 
 #palette .label {
-  position: relative; margin: -6px auto 0; padding: 1px 4px;
-  font-family: 'Cinzel', Georgia, serif; font-weight: 900; font-size: 10.5px; letter-spacing: .6px;
-  color: #f6ead0; text-align: center;
-  text-shadow: 0 2px 0 #091018, -1.5px -1.5px 0 #091018, 1.5px -1.5px 0 #091018, -1.5px 1.5px 0 #091018, 1.5px 1.5px 0 #091018, 0 4px 6px rgba(0,0,0,.85);
+  position: relative; display: inline-block;
+  margin: -5px auto 0; padding: 2px 9px; border-radius: 999px;
+  background: linear-gradient(180deg, rgba(19, 32, 50, .88), rgba(11, 21, 35, .92));
+  border: 1px solid rgba(218, 178, 98, .38);
+  box-shadow: 0 4px 12px -3px rgba(10, 22, 38, .28);
+  font-family: var(--font-ui); font-weight: 800; font-size: 9.8px; letter-spacing: .45px;
+  text-transform: uppercase;
+  color: #faf2df; text-align: center; white-space: nowrap;
+  text-shadow: 0 1px 1px rgba(8, 16, 28, .38);
 }
 
 /* ---- KUTUSUZ YÜZEN 3D NORTHGARD KOLEKSİYON KARTLARI ---- */
 #palette .tray {
-  position: absolute; left: 0; right: 0; bottom: 86px;
+  position: absolute; left: 0; right: 0; bottom: 88px;
   padding: 6px 0 8px;
   background: none; box-shadow: none; border-radius: 0;
   opacity: 0; visibility: hidden; transform: translateY(28px) scale(.92);
@@ -419,7 +622,7 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   --rot: calc(var(--mid, 0) * 2.8deg);
   --arc: calc(var(--mid, 0) * var(--mid, 0) * 2.4px);
   transform: translateY(var(--arc)) rotate(var(--rot));
-  transition: transform .18s cubic-bezier(.3, 1.5, .5, 1), filter .2s;
+  transition: transform .18s cubic-bezier(.3, 1.5, .5, 1);
   animation: cardDeal .30s cubic-bezier(.25, 1.45, .5, 1) backwards;
   animation-delay: calc(var(--i) * 35ms);
 }
@@ -428,19 +631,22 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   --arc: calc(var(--mid, 0) * var(--mid, 0) * 1.4px);
   flex: 0 0 auto; width: min(67px, calc((100% - 20px) / 6)); height: auto; aspect-ratio: 68 / 98;
 }
-#palette .hand[data-cat="def"] .card .name { font-size: 7.4px; line-height: 1.0; left: 5px; right: 5px; bottom: 7px; white-space: normal; overflow: visible; }
+#palette .hand[data-cat="def"] .card .name { font-size: 7.8px; line-height: 1.05; left: 5px; right: 5px; bottom: 7px; white-space: normal; overflow: visible; }
 #palette .hand[data-cat="def"] .card .art { top: -10px; bottom: 25px; left: 2px; right: 2px; }
 #palette .hand[data-cat="def"] .card .gem { width: 22px; height: 22px; left: -3px; top: 3px; }
-#palette .hand[data-cat="def"] .card .gem b { font-size: 10.5px; }
+#palette .hand[data-cat="def"] .card .gem b { font-size: 10px; }
 
 @keyframes cardDeal { from { transform: translateY(42px) scale(.78); opacity: 0; } }
 #palette .card:active { transform: translateY(calc(var(--arc) + 4px)) rotate(var(--rot)) scale(.94); }
 
 /* 3D Blender taçlı + alt metal isim plakalı kart çerçevesi */
 #palette .card .plate {
-  position: absolute; inset: 4px 0 0 0;
+  position: absolute; inset: 4px 0 0 0; border-radius: 10px;
   background: url('assets/ui/frame_card.webp') center / 100% 100% no-repeat;
-  filter: drop-shadow(0 8px 12px rgba(0,0,0,.78));
+  box-shadow:
+    0 10px 22px -6px rgba(10, 22, 38, .38),
+    0 3px 8px -2px rgba(10, 22, 38, .22);
+  transition: box-shadow .2s;
 }
 #palette .card .plate .bg {
   position: absolute; inset: 14px 10px 26px; border-radius: 6px;
@@ -452,40 +658,39 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 #palette .card .art {
   position: absolute; inset: -10px 4px 28px;
   background: center bottom / contain no-repeat;
-  filter: drop-shadow(0 6px 5px rgba(0,0,0,.75));
   pointer-events: none;
   transition: transform .2s cubic-bezier(.3, 1.5, .5, 1);
 }
 #palette .card:hover .art { transform: translateY(-4px) scale(1.06); }
 
-/* Kart adı: 3D metal alt isim plakasının TAM içine kazınmış altın-krem Cinzel */
+/* Kart adı: 3D metal alt isim plakasının içine oturan net Türkçe UI fontu */
 #palette .card .name {
-  position: absolute; left: 8px; right: 8px; bottom: 11px;
-  text-align: center; font-family: 'Cinzel', Georgia, serif; font-weight: 900; font-size: 8.5px; line-height: 1.05; letter-spacing: .25px;
-  color: #f6e7c6;
-  text-shadow: 0 1px 0 #070d14, 0 2px 3px rgba(0,0,0,.85);
+  position: absolute; left: 7px; right: 7px; bottom: 10px;
+  text-align: center; font-family: var(--font-ui); font-weight: 800; font-size: 8.8px; line-height: 1.08; letter-spacing: .1px;
+  color: #faf0d8;
+  text-shadow: 0 1px 2px rgba(8, 16, 28, .52);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   pointer-events: none;
 }
 
-/* Gerçek 3D Blender altın kasnaklı obsidyen bedel mührü (cost_seal.webp — düz CSS daire değil!) */
+/* Gerçek 3D Blender altın kasnaklı obsidyen bedel mührü (cost_seal.webp) */
 #palette .card .gem {
-  position: absolute; left: -5px; top: 2px; width: 28px; height: 28px;
+  position: absolute; left: -5px; top: 2px; width: 28px; height: 28px; border-radius: 50%;
   background: url('assets/ui/cost_seal.webp') center / contain no-repeat;
-  filter: drop-shadow(0 3px 5px rgba(0,0,0,.78));
+  box-shadow: 0 3px 8px -2px rgba(10, 20, 36, .36);
 }
 #palette .card .gem b {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  font-family: 'Lilita One', system-ui, sans-serif; font-size: 12px; font-weight: 900; color: #ffe8a6;
+  font-family: var(--font-ui); font-size: 11.5px; font-weight: 800; color: #ffecb2;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 1.5px 0 #070d14, -1px -1px 0 #070d14, 1px -1px 0 #070d14;
+  text-shadow: 0 1px 2px rgba(8, 16, 28, .50);
 }
 
 #palette .card .lim {
   position: absolute; right: 9px; top: 15px;
-  font-family: 'Cinzel', Georgia, serif; font-weight: 900; font-size: 8.5px; color: rgba(242, 223, 177, .88);
+  font-family: var(--font-ui); font-weight: 800; font-size: 8.8px; color: rgba(246, 234, 204, .92);
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 1px 0 #070d14, -1px -1px 0 #070d14, 1px -1px 0 #070d14;
+  text-shadow: 0 1px 2px rgba(8, 16, 28, .52);
 }
 
 #palette .card.r-c { --glow: rgba(112, 148, 182, .45); }
@@ -494,13 +699,17 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 #palette .card.r-l { --glow: rgba(86, 214, 208, .64); }
 
 #palette .card.sel { transform: translateY(-10px) scale(1.06) rotate(0deg) !important; z-index: 3; }
-#palette .card.sel .plate { filter: drop-shadow(0 0 14px rgba(242, 207, 120, .82)) drop-shadow(0 8px 12px rgba(0,0,0,.8)); }
-#palette .card.poor .plate, #palette .card.poor .art, #palette .card.poor .name { filter: grayscale(.85) brightness(.58); }
-#palette .card.poor .gem b { color: #ff7c66; }
+#palette .card.sel .plate {
+  box-shadow:
+    0 0 18px rgba(242, 207, 120, .62),
+    0 10px 22px -6px rgba(10, 22, 38, .36);
+}
+#palette .card.poor .plate, #palette .card.poor .art, #palette .card.poor .name { filter: grayscale(.85) brightness(.62); }
+#palette .card.poor .gem b { color: #ff8570; }
 #palette .card.full::after {
   content: 'MAX'; position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%) rotate(-10deg);
-  font-family: 'Cinzel', Georgia, serif; font-weight: 900; font-size: 14px; letter-spacing: 1px; color: #ff7a66;
-  text-shadow: 0 2px 0 #091018, -1.5px -1.5px 0 #091018, 1.5px -1.5px 0 #091018, -1.5px 1.5px 0 #091018, 1.5px 1.5px 0 #091018;
+  padding: 2px 7px; border-radius: 6px; background: rgba(14, 24, 38, .86); border: 1px solid rgba(255, 122, 102, .55);
+  font-family: var(--font-ui); font-weight: 800; font-size: 12px; letter-spacing: .8px; color: #ff8a75;
 }
 #palette .card.deny { animation: deny .3s; }
 @keyframes deny {
@@ -510,19 +719,9 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 
 #app.tray #selbar { opacity: 0; pointer-events: none; }
 
-/* Üst & alt yumuşak atmosferik çerçeve (HUD'u haritaya gömer, oyun derinliği katar) */
-#app::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 92px; z-index: 1; pointer-events: none;
-  background: linear-gradient(180deg, rgba(6,11,19,.66) 0%, rgba(6,11,19,0) 100%); }
-#palette::before {
-  content: ''; position: fixed; left: 0; right: 0; bottom: -20px; height: 225px;
-  background: radial-gradient(ellipse 94% 76% at 50% 100%, rgba(6, 11, 19, .80) 0%, rgba(6, 11, 19, 0) 100%);
-  opacity: .52; transition: opacity .3s; pointer-events: none; z-index: -1;
-}
-#palette.open::before { opacity: 1; }
-
 /* ---- Gözcü pusulası (aynı 3D Northgard frame_medal.webp dili!) ---- */
 #scoutPip {
-  position: absolute; top: calc(var(--st) + 74px); left: 50%;
+  position: absolute; top: calc(var(--st) + 76px); left: 50%;
   width: 56px; height: 56px; padding: 0; border: 0; background: none; cursor: pointer; z-index: 25;
   transform: translate3d(-50%, -82px, 0); opacity: 0; pointer-events: none;
   transition: transform .28s cubic-bezier(.22, 1.38, .42, 1), opacity .22s, left .25s ease-out;
@@ -530,19 +729,23 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 }
 #scoutPip.on { transform: translate3d(-50%, 0, 0); opacity: 1; pointer-events: auto; }
 #scoutPip.on:active { transform: translate3d(-50%, 2px, 0) scale(.90); }
-#scoutPip .frame { position: absolute; inset: 1px;
+#scoutPip .frame { position: absolute; inset: 1px; border-radius: 13px;
   background: url('assets/ui/frame_medal.webp') center / contain no-repeat;
-  filter: drop-shadow(0 5px 8px rgba(0,0,0,.72)); transition: transform .2s; }
-#scoutPip .art { position: absolute; inset: 3px 5px 7px; background: center 70% / contain no-repeat;
-  filter: drop-shadow(0 3px 2px rgba(0,0,0,.65)); }
+  box-shadow: 0 7px 16px -4px rgba(12, 24, 42, .32); transition: transform .2s; }
+#scoutPip .art { position: absolute; inset: 3px 5px 7px; background: center 70% / contain no-repeat; }
 #scoutPip svg.ring { position: absolute; inset: -1px; width: 58px; height: 58px; pointer-events: none; }
 #scoutPip .prog { fill: none; stroke: #f2cf78; stroke-width: 3; stroke-linecap: round;
   transition: stroke-dashoffset .12s linear; }
-#scoutPip .cnt, #scoutPip .dir { position: absolute; left: 0; right: 0; text-align: center;
-  font-family: 'Cinzel', Georgia, serif; font-weight: 900; color: #f6ead0;
-  text-shadow: 0 1.5px 0 #091018, -1px -1px 0 #091018, 1px -1px 0 #091018, -1px 1px 0 #091018, 1px 1px 0 #091018; }
-#scoutPip .cnt { bottom: -12px; font-size: 10px; }
-#scoutPip .dir { top: -12px; font-size: 9px; color: #f2cf78; }
+#scoutPip .cnt, #scoutPip .dir { position: absolute; left: 50%; transform: translateX(-50%); text-align: center;
+  font-family: var(--font-ui); font-weight: 800; color: #faf2df; }
+#scoutPip .cnt {
+  bottom: -14px; font-size: 9.5px; padding: 1px 7px; border-radius: 999px;
+  background: linear-gradient(180deg, rgba(19, 32, 50, .88), rgba(11, 21, 35, .92));
+  border: 1px solid rgba(218, 178, 98, .36);
+  box-shadow: 0 3px 10px -2px rgba(10, 22, 38, .28);
+  white-space: nowrap;
+}
+#scoutPip .dir { top: -13px; font-size: 9.5px; color: #f6d57f; text-shadow: 0 1px 3px rgba(10, 20, 34, .55); }
 #scoutPip.flash .frame { background-image: url('assets/ui/frame_medal_active.webp'); }
 #scoutPip.threat .prog { stroke: #ff7a4a; }
 #scoutPip.threat { animation: pipDanger .5s ease-in-out 4 alternate; }
@@ -551,11 +754,11 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 /* ---- DOKUNMATİK MOBİL EKRAN ERGONOMİSİ (başparmak dostu büyük hedefler & yaylı tepki) ---- */
 @media (pointer: coarse) {
   #palette .dock { gap: 22px; }
-  #palette .cat { width: 74px; }
+  #palette .cat { width: 76px; }
   #palette .medal { width: 70px; height: 70px; }
-  #palette .tray { bottom: 92px; }
+  #palette .tray { bottom: 94px; }
   #palette .card { flex: 0 0 92px; width: 92px; height: 124px; }
-  #warband .wb-item { width: 62px; }
+  #warband .wb-item { width: 64px; }
   #warband .wb-item .frame { width: 58px; height: 58px; }
   #selbar .cmd.attack .disc { width: 78px; height: 84px; }
   #selbar .cmd.horn .disc { width: 58px; height: 58px; }

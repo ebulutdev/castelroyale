@@ -972,8 +972,9 @@
    "h": 622,
    "ax": 261.45,
    "ay": 450.67,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_red_1_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_red_1.png"
   },
   "tower_red_2": {
@@ -981,8 +982,9 @@
    "h": 645,
    "ax": 261.44,
    "ay": 473.68,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_red_2_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_red_2.png"
   },
   "tower_red_3": {
@@ -990,8 +992,9 @@
    "h": 668,
    "ax": 261.42,
    "ay": 496.69,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_red_3_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_red_3.png"
   },
   "tower_red_4": {
@@ -999,8 +1002,9 @@
    "h": 795,
    "ax": 261.32,
    "ay": 623.54,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_red_4_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_red_4.png"
   },
   "tower_red_5": {
@@ -1008,8 +1012,9 @@
    "h": 872,
    "ax": 261.56,
    "ay": 700.74,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_red_5_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_red_5.png"
   },
   "tower_blue_1": {
@@ -1017,8 +1022,9 @@
    "h": 622,
    "ax": 261.45,
    "ay": 450.67,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_blue_1_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_blue_1.png"
   },
   "tower_blue_2": {
@@ -1026,8 +1032,9 @@
    "h": 645,
    "ax": 261.44,
    "ay": 473.68,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_blue_2_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_blue_2.png"
   },
   "tower_blue_3": {
@@ -1035,8 +1042,9 @@
    "h": 668,
    "ax": 261.42,
    "ay": 496.69,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_blue_3_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_blue_3.png"
   },
   "tower_blue_4": {
@@ -1044,8 +1052,9 @@
    "h": 795,
    "ax": 261.32,
    "ay": 623.54,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_blue_4_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_blue_4.png"
   },
   "tower_blue_5": {
@@ -1053,8 +1062,9 @@
    "h": 872,
    "ax": 261.56,
    "ay": 700.74,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_blue_5_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_blue_5.png"
   },
   "b_wood_post": {
@@ -1062,8 +1072,9 @@
    "h": 138,
    "ax": 22.45,
    "ay": 116.8,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_wood_post_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_wood_post.png"
   },
   "b_wood_px": {
@@ -1071,8 +1082,9 @@
    "h": 156,
    "ax": 2.34,
    "ay": 100.52,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_wood_px_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_wood_px.png"
   },
   "b_wood_nx": {
@@ -1080,8 +1092,9 @@
    "h": 126,
    "ax": 50.12,
    "ay": 122.87,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_wood_nx_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_wood_nx.png"
   },
   "b_wood_py": {
@@ -1089,8 +1102,9 @@
    "h": 148,
    "ax": 69.25,
    "ay": 92.52,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_wood_py_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_wood_py.png"
   },
   "b_wood_ny": {
@@ -1098,8 +1112,9 @@
    "h": 140,
    "ax": 21.1,
    "ay": 136.08,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_wood_ny_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_wood_ny.png"
   },
   "b_stone_post": {
@@ -1107,8 +1122,9 @@
    "h": 160,
    "ax": 54.89,
    "ay": 124.57,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_stone_post_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_stone_post.png"
   },
   "b_stone_px": {
@@ -1116,8 +1132,9 @@
    "h": 132,
    "ax": 25.73,
    "ay": 79.92,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_stone_px_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_stone_px.png"
   },
   "b_stone_nx": {
@@ -1125,8 +1142,9 @@
    "h": 133,
    "ax": 73.73,
    "ay": 113.8,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_stone_nx_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_stone_nx.png"
   },
   "b_stone_py": {
@@ -1134,8 +1152,9 @@
    "h": 133,
    "ax": 73.73,
    "ay": 79.87,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_stone_py_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_stone_py.png"
   },
   "b_stone_ny": {
@@ -1143,8 +1162,9 @@
    "h": 132,
    "ax": 25.73,
    "ay": 113.56,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_stone_ny_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_stone_ny.png"
   },
   "b_archer_red": {
@@ -1152,8 +1172,9 @@
    "h": 354,
    "ax": 94.86,
    "ay": 290.01,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_archer_red_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_archer_red.png"
   },
   "b_archer_blue": {
@@ -1161,8 +1182,9 @@
    "h": 354,
    "ax": 94.86,
    "ay": 290.01,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_archer_blue_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_archer_blue.png"
   },
   "b_fire_red": {
@@ -1170,8 +1192,9 @@
    "h": 274,
    "ax": 124.83,
    "ay": 209.47,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_fire_red_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_fire_red.png"
   },
   "b_fire_blue": {
@@ -1179,8 +1202,9 @@
    "h": 274,
    "ax": 124.83,
    "ay": 209.47,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_fire_blue_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_fire_blue.png"
   },
   "b_double_red": {
@@ -1188,8 +1212,9 @@
    "h": 448,
    "ax": 98.6,
    "ay": 363.03,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_double_red_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_double_red.png"
   },
   "b_double_blue": {
@@ -1197,8 +1222,9 @@
    "h": 448,
    "ax": 98.6,
    "ay": 363.03,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_double_blue_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_double_blue.png"
   },
   "b_catapult_red": {
@@ -1206,8 +1232,9 @@
    "h": 359,
    "ax": 104.07,
    "ay": 282.8,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_catapult_red_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_catapult_red.png"
   },
   "b_catapult_blue": {
@@ -1215,8 +1242,9 @@
    "h": 359,
    "ax": 104.07,
    "ay": 282.8,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/b_catapult_blue_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/b_catapult_blue.png"
   },
   "crate_0": {
@@ -1224,8 +1252,9 @@
    "h": 114,
    "ax": 50.02,
    "ay": 76.11,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/crate_0_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/crate_0.png"
   },
   "crate2_1": {
@@ -1233,8 +1262,9 @@
    "h": 109,
    "ax": 40.38,
    "ay": 78.3,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/crate2_1_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/crate2_1.png"
   },
   "crate_2": {
@@ -1242,8 +1272,9 @@
    "h": 81,
    "ax": 36.61,
    "ay": 52.89,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/crate_2_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/crate_2.png"
   },
   "barrel_3": {
@@ -1251,8 +1282,9 @@
    "h": 88,
    "ax": 34.08,
    "ay": 64.71,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/barrel_3_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/barrel_3.png"
   },
   "barrel_4": {
@@ -1260,8 +1292,9 @@
    "h": 88,
    "ax": 34.08,
    "ay": 64.71,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/barrel_4_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/barrel_4.png"
   },
   "well_5": {
@@ -1269,8 +1302,9 @@
    "h": 258,
    "ax": 104.4,
    "ay": 203.15,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/well_5_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/well_5.png"
   },
   "scarecrow_6": {
@@ -1278,8 +1312,9 @@
    "h": 167,
    "ax": 61.18,
    "ay": 150.66,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/scarecrow_6_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/scarecrow_6.png"
   },
   "c_knight_red": {
@@ -1287,8 +1322,9 @@
    "h": 403,
    "ax": 166.18,
    "ay": 272.74,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/c_knight_red_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/c_knight_red.png"
   },
   "c_knight_blue": {
@@ -1296,62 +1332,69 @@
    "h": 403,
    "ax": 166.18,
    "ay": 272.74,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/c_knight_blue_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/c_knight_blue.png"
   },
   "c_archer_red": {
-   "w": 388,
+   "w": 389,
    "h": 307,
-   "ax": 146.91,
-   "ay": 207.22,
-   "k": 2,
+   "ax": 148.0,
+   "ay": 206.98,
+   "k": 2.0,
    "normal": "assets/sprites/c_archer_red_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/c_archer_red.png"
   },
   "c_archer_blue": {
-   "w": 388,
+   "w": 389,
    "h": 307,
-   "ax": 146.91,
-   "ay": 207.22,
-   "k": 2,
+   "ax": 148.0,
+   "ay": 206.98,
+   "k": 2.0,
    "normal": "assets/sprites/c_archer_blue_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/c_archer_blue.png"
   },
   "c_mine_red": {
-   "w": 323,
+   "w": 325,
    "h": 328,
-   "ax": 145.61,
-   "ay": 228.2,
-   "k": 2,
+   "ax": 147.86,
+   "ay": 227.96,
+   "k": 2.0,
    "normal": "assets/sprites/c_mine_red_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/c_mine_red.png"
   },
   "c_mine_blue": {
-   "w": 323,
+   "w": 325,
    "h": 328,
-   "ax": 145.61,
-   "ay": 228.2,
-   "k": 2,
+   "ax": 147.86,
+   "ay": 227.96,
+   "k": 2.0,
    "normal": "assets/sprites/c_mine_blue_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/c_mine_blue.png"
   },
   "c_cook_red": {
    "w": 366,
-   "h": 347,
-   "ax": 147.81,
-   "ay": 247.37,
-   "k": 2,
+   "h": 348,
+   "ax": 147.93,
+   "ay": 247.63,
+   "k": 2.0,
    "normal": "assets/sprites/c_cook_red_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/c_cook_red.png"
   },
   "c_cook_blue": {
    "w": 366,
-   "h": 347,
-   "ax": 147.81,
-   "ay": 247.37,
-   "k": 2,
+   "h": 348,
+   "ax": 147.93,
+   "ay": 247.63,
+   "k": 2.0,
    "normal": "assets/sprites/c_cook_blue_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/c_cook_blue.png"
   },
   "tower_red_1_damaged": {
@@ -1359,8 +1402,9 @@
    "h": 622,
    "ax": 261.45,
    "ay": 450.67,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_red_1_damaged_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_red_1_damaged.png"
   },
   "tower_red_1_ruined": {
@@ -1368,8 +1412,9 @@
    "h": 622,
    "ax": 261.45,
    "ay": 450.67,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_red_1_ruined_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_red_1_ruined.png"
   },
   "tower_red_2_damaged": {
@@ -1377,8 +1422,9 @@
    "h": 645,
    "ax": 261.44,
    "ay": 473.68,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_red_2_damaged_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_red_2_damaged.png"
   },
   "tower_red_2_ruined": {
@@ -1386,8 +1432,9 @@
    "h": 645,
    "ax": 261.44,
    "ay": 473.68,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_red_2_ruined_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_red_2_ruined.png"
   },
   "tower_red_3_damaged": {
@@ -1395,8 +1442,9 @@
    "h": 668,
    "ax": 261.42,
    "ay": 496.69,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_red_3_damaged_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_red_3_damaged.png"
   },
   "tower_red_3_ruined": {
@@ -1404,8 +1452,9 @@
    "h": 668,
    "ax": 261.42,
    "ay": 496.69,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_red_3_ruined_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_red_3_ruined.png"
   },
   "tower_red_4_damaged": {
@@ -1413,8 +1462,9 @@
    "h": 795,
    "ax": 261.32,
    "ay": 623.54,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_red_4_damaged_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_red_4_damaged.png"
   },
   "tower_red_4_ruined": {
@@ -1422,8 +1472,9 @@
    "h": 795,
    "ax": 261.32,
    "ay": 623.54,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_red_4_ruined_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_red_4_ruined.png"
   },
   "tower_red_5_damaged": {
@@ -1431,8 +1482,9 @@
    "h": 872,
    "ax": 261.56,
    "ay": 700.74,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_red_5_damaged_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_red_5_damaged.png"
   },
   "tower_red_5_ruined": {
@@ -1440,8 +1492,9 @@
    "h": 872,
    "ax": 261.56,
    "ay": 700.74,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_red_5_ruined_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_red_5_ruined.png"
   },
   "tower_blue_1_damaged": {
@@ -1449,8 +1502,9 @@
    "h": 622,
    "ax": 261.45,
    "ay": 450.67,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_blue_1_damaged_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_blue_1_damaged.png"
   },
   "tower_blue_1_ruined": {
@@ -1458,8 +1512,9 @@
    "h": 622,
    "ax": 261.45,
    "ay": 450.67,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_blue_1_ruined_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_blue_1_ruined.png"
   },
   "tower_blue_2_damaged": {
@@ -1467,8 +1522,9 @@
    "h": 645,
    "ax": 261.44,
    "ay": 473.68,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_blue_2_damaged_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_blue_2_damaged.png"
   },
   "tower_blue_2_ruined": {
@@ -1476,8 +1532,9 @@
    "h": 645,
    "ax": 261.44,
    "ay": 473.68,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_blue_2_ruined_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_blue_2_ruined.png"
   },
   "tower_blue_3_damaged": {
@@ -1485,8 +1542,9 @@
    "h": 668,
    "ax": 261.42,
    "ay": 496.69,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_blue_3_damaged_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_blue_3_damaged.png"
   },
   "tower_blue_3_ruined": {
@@ -1494,8 +1552,9 @@
    "h": 668,
    "ax": 261.42,
    "ay": 496.69,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_blue_3_ruined_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_blue_3_ruined.png"
   },
   "tower_blue_4_damaged": {
@@ -1503,8 +1562,9 @@
    "h": 795,
    "ax": 261.32,
    "ay": 623.54,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_blue_4_damaged_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_blue_4_damaged.png"
   },
   "tower_blue_4_ruined": {
@@ -1512,8 +1572,9 @@
    "h": 795,
    "ax": 261.32,
    "ay": 623.54,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_blue_4_ruined_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_blue_4_ruined.png"
   },
   "tower_blue_5_damaged": {
@@ -1521,8 +1582,9 @@
    "h": 872,
    "ax": 261.56,
    "ay": 700.74,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_blue_5_damaged_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_blue_5_damaged.png"
   },
   "tower_blue_5_ruined": {
@@ -1530,8 +1592,9 @@
    "h": 872,
    "ax": 261.56,
    "ay": 700.74,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/tower_blue_5_ruined_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/tower_blue_5_ruined.png"
   },
   "t_grass_0": {
@@ -1539,8 +1602,9 @@
    "h": 43,
    "ax": 22.27,
    "ay": 29.7,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/t_grass_0_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/t_grass_0.png",
    "foliage": true
   },
@@ -1549,8 +1613,9 @@
    "h": 41,
    "ax": 20.31,
    "ay": 28.78,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/t_grass_1_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/t_grass_1.png",
    "foliage": true
   },
@@ -1559,8 +1624,9 @@
    "h": 40,
    "ax": 19.48,
    "ay": 31.26,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/t_tall_0_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/t_tall_0.png",
    "foliage": true
   },
@@ -1569,8 +1635,9 @@
    "h": 51,
    "ax": 17.39,
    "ay": 42.24,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/t_tall_1_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/t_tall_1.png",
    "foliage": true
   },
@@ -1579,8 +1646,9 @@
    "h": 33,
    "ax": 19.52,
    "ay": 23.51,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/t_flower_0_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/t_flower_0.png",
    "foliage": true
   },
@@ -1589,8 +1657,9 @@
    "h": 39,
    "ax": 19.25,
    "ay": 24.92,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/t_flower_1_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/t_flower_1.png",
    "foliage": true
   },
@@ -1599,8 +1668,9 @@
    "h": 37,
    "ax": 19.04,
    "ay": 26.21,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/t_yellow_0_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/t_yellow_0.png",
    "foliage": true
   },
@@ -1609,8 +1679,9 @@
    "h": 38,
    "ax": 20.38,
    "ay": 24.46,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/t_yellow_1_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/t_yellow_1.png",
    "foliage": true
   },
@@ -1619,8 +1690,9 @@
    "h": 45,
    "ax": 14.5,
    "ay": 35.82,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/t_reed_0_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/t_reed_0.png",
    "foliage": true
   },
@@ -1629,27 +1701,30 @@
    "h": 52,
    "ax": 16.89,
    "ay": 42.63,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/t_reed_1_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/t_reed_1.png",
    "foliage": true
   },
   "c_scout_red": {
-   "w": 612,
-   "h": 554,
-   "ax": 145.31,
-   "ay": 454.41,
-   "k": 2,
+   "w": 615,
+   "h": 555,
+   "ax": 148.06,
+   "ay": 454.67,
+   "k": 2.0,
    "normal": "assets/sprites/c_scout_red_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/c_scout_red.png"
   },
   "c_scout_blue": {
-   "w": 612,
-   "h": 554,
-   "ax": 145.31,
-   "ay": 454.41,
-   "k": 2,
+   "w": 615,
+   "h": 555,
+   "ax": 148.06,
+   "ay": 454.67,
+   "k": 2.0,
    "normal": "assets/sprites/c_scout_blue_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/c_scout_blue.png"
   },
   "pine_grove_10": {
@@ -1657,8 +1732,9 @@
    "h": 280,
    "ax": 126.66,
    "ay": 216.9,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/pine_grove_10_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/pine_grove_10.png",
    "foliage": true
   },
@@ -1667,8 +1743,9 @@
    "h": 38,
    "ax": 20.41,
    "ay": 26.39,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/t_heather_0_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/t_heather_0.png",
    "foliage": true
   },
@@ -1677,8 +1754,9 @@
    "h": 41,
    "ax": 19.26,
    "ay": 27.84,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/t_heather_1_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/t_heather_1.png",
    "foliage": true
   },
@@ -1687,8 +1765,9 @@
    "h": 153,
    "ax": 60.13,
    "ay": 127.49,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/weapon_rack_7_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/weapon_rack_7.png"
   },
   "rune_stone_8": {
@@ -1696,8 +1775,9 @@
    "h": 204,
    "ax": 51.41,
    "ay": 135.32,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/rune_stone_8_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/rune_stone_8.png"
   },
   "rune_stone_9": {
@@ -1705,8 +1785,9 @@
    "h": 197,
    "ax": 54.87,
    "ay": 133.79,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/rune_stone_9_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/rune_stone_9.png"
   },
   "autumn_grove_11": {
@@ -1714,8 +1795,9 @@
    "h": 319,
    "ax": 100.35,
    "ay": 235.8,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/autumn_grove_11_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/autumn_grove_11.png",
    "foliage": true
   },
@@ -1724,8 +1806,9 @@
    "h": 310,
    "ax": 97.2,
    "ay": 228.42,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/autumn_grove_12_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/autumn_grove_12.png",
    "foliage": true
   },
@@ -1734,8 +1817,9 @@
    "h": 292,
    "ax": 124.84,
    "ay": 224.52,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/pine_grove_13_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/pine_grove_13.png",
    "foliage": true
   },
@@ -1744,8 +1828,9 @@
    "h": 261,
    "ax": 136.7,
    "ay": 154.39,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/cliff_pine_14_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/cliff_pine_14.png",
    "foliage": true
   },
@@ -1754,8 +1839,9 @@
    "h": 261,
    "ax": 142.54,
    "ay": 151.53,
-   "k": 2,
+   "k": 2.0,
    "normal": "assets/sprites/cliff_pine_15_n.webp",
+   "nfmt": 2,
    "file": "assets/sprites/cliff_pine_15.png",
    "foliage": true
   }
@@ -1800,13 +1886,13 @@
     ]
    ],
    "top": [
-    0,
+    0.0,
     -172.79
    ],
    "states": {
     "intact": {
      "sprite": "tower_red_1",
-     "below": 1,
+     "below": 1.0,
      "fires": []
     },
     "damaged": {
@@ -1840,7 +1926,7 @@
       ],
       [
        -45.82,
-       -17
+       -17.0
       ],
       [
        32.79,
@@ -1889,13 +1975,13 @@
     ]
    ],
    "top": [
-    0,
+    0.0,
     -184.31
    ],
    "states": {
     "intact": {
      "sprite": "tower_red_2",
-     "below": 1,
+     "below": 1.0,
      "fires": []
     },
     "damaged": {
@@ -1978,13 +2064,13 @@
     ]
    ],
    "top": [
-    0,
+    0.0,
     -195.83
    ],
    "states": {
     "intact": {
      "sprite": "tower_red_3",
-     "below": 1,
+     "below": 1.0,
      "fires": []
     },
     "damaged": {
@@ -2067,13 +2153,13 @@
     ]
    ],
    "top": [
-    0,
+    0.0,
     -259.19
    ],
    "states": {
     "intact": {
      "sprite": "tower_red_4",
-     "below": 1,
+     "below": 1.0,
      "fires": []
     },
     "damaged": {
@@ -2156,13 +2242,13 @@
     ]
    ],
    "top": [
-    0,
+    0.0,
     -270.71
    ],
    "states": {
     "intact": {
      "sprite": "tower_red_5",
-     "below": 1,
+     "below": 1.0,
      "fires": []
     },
     "damaged": {
@@ -2245,13 +2331,13 @@
     ]
    ],
    "top": [
-    0,
+    0.0,
     -172.79
    ],
    "states": {
     "intact": {
      "sprite": "tower_blue_1",
-     "below": 1,
+     "below": 1.0,
      "fires": []
     },
     "damaged": {
@@ -2285,7 +2371,7 @@
       ],
       [
        -45.82,
-       -17
+       -17.0
       ],
       [
        32.79,
@@ -2334,13 +2420,13 @@
     ]
    ],
    "top": [
-    0,
+    0.0,
     -184.31
    ],
    "states": {
     "intact": {
      "sprite": "tower_blue_2",
-     "below": 1,
+     "below": 1.0,
      "fires": []
     },
     "damaged": {
@@ -2423,13 +2509,13 @@
     ]
    ],
    "top": [
-    0,
+    0.0,
     -195.83
    ],
    "states": {
     "intact": {
      "sprite": "tower_blue_3",
-     "below": 1,
+     "below": 1.0,
      "fires": []
     },
     "damaged": {
@@ -2512,13 +2598,13 @@
     ]
    ],
    "top": [
-    0,
+    0.0,
     -259.19
    ],
    "states": {
     "intact": {
      "sprite": "tower_blue_4",
-     "below": 1,
+     "below": 1.0,
      "fires": []
     },
     "damaged": {
@@ -2601,13 +2687,13 @@
     ]
    ],
    "top": [
-    0,
+    0.0,
     -270.71
    ],
    "states": {
     "intact": {
      "sprite": "tower_blue_5",
-     "below": 1,
+     "below": 1.0,
      "fires": []
     },
     "damaged": {
@@ -2690,7 +2776,7 @@
   },
   {
    "sprite": "well_5",
-   "gx": 11,
+   "gx": 11.0,
    "gy": 4.4,
    "depth": 15.4,
    "foliage": false
@@ -2727,19 +2813,19 @@
    "sprite": "pine_grove_10",
    "gx": -5.4,
    "gy": 9.4,
-   "depth": 4,
+   "depth": 4.0,
    "foliage": true
   },
   {
    "sprite": "autumn_grove_11",
    "gx": 9.4,
    "gy": -5.4,
-   "depth": 4,
+   "depth": 4.0,
    "foliage": true
   },
   {
    "sprite": "autumn_grove_12",
-   "gx": 5,
+   "gx": 5.0,
    "gy": 19.6,
    "depth": 24.6,
    "foliage": true
@@ -2747,7 +2833,7 @@
   {
    "sprite": "pine_grove_13",
    "gx": 19.6,
-   "gy": 5,
+   "gy": 5.0,
    "depth": 24.6,
    "foliage": true
   },
@@ -2848,11 +2934,11 @@
    "archer": {
     "red": "b_archer_red",
     "shoot": [
-     0,
+     0.0,
      -80.83
     ],
     "top": [
-     0,
+     0.0,
      -112.8
     ],
     "blue": "b_archer_blue"
@@ -2860,20 +2946,20 @@
    "fire": {
     "red": "b_fire_red",
     "shoot": [
-     0,
+     0.0,
      -65.08
     ],
     "top": [
-     0,
+     0.0,
      -98.4
     ],
     "fire": [
-     0,
+     0.0,
      -92.02
     ],
     "torches": [
      [
-      0,
+      0.0,
       -89.14
      ]
     ],
@@ -2882,15 +2968,15 @@
    "double": {
     "red": "b_double_red",
     "shoot": [
-     0,
+     0.0,
      -132.1
     ],
     "shoot2": [
-     0,
-     -42
+     0.0,
+     -42.0
     ],
     "top": [
-     0,
+     0.0,
      -151.2
     ],
     "torches": [
@@ -2908,7 +2994,7 @@
      -132.45
     ],
     "top": [
-     0,
+     0.0,
      -122.4
     ],
     "torches": [
@@ -2933,7 +3019,7 @@
     0.1
    ],
    "top": [
-    0,
+    0.0,
     -81.6
    ],
    "top_g": [
@@ -2951,16 +3037,16 @@
   "archer": {
    "red": "c_archer_red",
    "door": [
-    0,
-    0
+    0.0,
+    -0.0
    ],
    "door_g": [
-    0,
-    0
+    0.0,
+    0.0
    ],
    "top": [
-    0,
-    -72
+    0.0,
+    -72.0
    ],
    "top_g": [
     0,
@@ -2971,7 +3057,7 @@
   "mine": {
    "red": "c_mine_red",
    "door": [
-    0,
+    0.0,
     -3.58
    ],
    "door_g": [
@@ -2979,7 +3065,7 @@
     -0.053
    ],
    "work": [
-    36,
+    36.0,
     11.88
    ],
    "work_g": [
@@ -2987,8 +3073,8 @@
     -0.2
    ],
    "top": [
-    0,
-    -72
+    0.0,
+    -72.0
    ],
    "top_g": [
     0,
@@ -3013,7 +3099,7 @@
     0.15
    ],
    "work": [
-    0,
+    0.0,
     8.15
    ],
    "work_g": [
@@ -3021,7 +3107,7 @@
     0.12
    ],
    "smoke": [
-    0,
+    0.0,
     -10.8
    ],
    "smoke_g": [
@@ -3037,7 +3123,7 @@
     -0.5
    ],
    "top": [
-    0,
+    0.0,
     -74.4
    ],
    "top_g": [
@@ -3046,7 +3132,7 @@
    ],
    "torches": [
     [
-     0,
+     0.0,
      17.04
     ],
     [
@@ -3059,7 +3145,7 @@
   "scout": {
    "red": "c_scout_red",
    "door": [
-    0,
+    0.0,
     33.94
    ],
    "door_g": [
@@ -3067,7 +3153,7 @@
     0.5
    ],
    "eye": [
-    0,
+    0.0,
     -134.24
    ],
    "eye_g": [
@@ -3083,7 +3169,7 @@
     0.5
    ],
    "top": [
-    0,
+    0.0,
     -172.8
    ],
    "top_g": [
@@ -3313,6 +3399,12 @@
    "file": "assets/fx/torch_glow.webp",
    "w": 256,
    "h": 256
+  },
+  "snow_atlas": {
+   "atlas": "assets/fx/snow_atlas.webp",
+   "json": "assets/fx/snow_atlas.json",
+   "w": 512,
+   "h": 384
   }
  }
 }

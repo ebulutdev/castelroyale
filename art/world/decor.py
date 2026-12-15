@@ -265,12 +265,13 @@ def render_props(man):
             mb.build(f'p{i}', coll, bevel=0.0 if kind in ('pine_grove', 'autumn_grove', 'cliff_pine', 'rune_stone') else 0.008)
         name = f'{kind}_{i}'
         path = os.path.join(OUT, 'sprites', name + '.png')
-        info = render_view(path, [coll], anchor, k=2.0, emit_normal=True)
+        is_fol = kind in ('pine_grove', 'autumn_grove', 'cliff_pine')
+        info = render_view(path, [coll], anchor, k=2.0, emit_normal=True, foliage=is_fol)
         info['file'] = rel(path)
-        if kind in ('pine_grove', 'autumn_grove', 'cliff_pine'):
+        if is_fol:
             info['foliage'] = True
         man['sprites'][name] = info
-        man['decor'].append({'sprite': name, 'gx': anchor[0], 'gy': anchor[1], 'depth': round(depth, 2), 'foliage': kind in ('pine_grove', 'autumn_grove', 'cliff_pine')})
+        man['decor'].append({'sprite': name, 'gx': anchor[0], 'gy': anchor[1], 'depth': round(depth, 2), 'foliage': is_fol})
         drop_coll(coll)
 
 

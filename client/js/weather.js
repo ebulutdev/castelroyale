@@ -1,18 +1,17 @@
 // Kule İttifakı — Sıfır-GC GPU Dostu Derinlikli (Parallax) Hava Olayları Motoru
 // Konum: Oyun dünyası (z-index: 1) ile HUD/Kart arayüzü (z-index: 8+) arasında (z-index: 4, pointer-events: none).
-// Desteklenen hava durumları:
-//   • rain / storm  – 3 derinlik katmanlı rüzgâr açılı hız çizgileri + zeminde 45° izometrik su sıçrama halkaları
-//   • snow          – 3 derinlik katmanlı sinüsoidal salınımlı kar taneleri (yakın flu bokeh / orta net / uzak toz)
-//   • blizzard      – Şiddetli çapraz kar akışı + uçuşan kar dumanı şeritleri + yalnızca ekran kenarlarında zarif buzlanma
-//   • leaves        – Rüzgârda süzülen ve dönen kızıl/kehribar/altın sonbahar yaprakları
-//   • pollen        – Yaz gün ışığında süzülen sıcak altın polen / ateşböceği zerreleri
+// Mobil optimizasyon:
+//   • Mobilde 1× DPR (4× daha az piksel doldurma & WebView kompozit yükü)
+//   • Kare başına 0 createRadialGradient() (önceden çizilmiş offscreen damga dokuları)
+//   • Katman bazlı tekil beginPath()/stroke()/fill() gruplaması + açık havada boş kare atlama
+import { IS_MOBILE } from './store.js';
 
-const MAX_RAIN = 320;
-const MAX_SPLASH = 64;
-const MAX_SNOW = 280;
-const MAX_LEAF = 56;
-const MAX_POLLEN = 48;
-const MAX_DRIFT = 14;
+const MAX_RAIN = IS_MOBILE ? 130 : 280;
+const MAX_SPLASH = IS_MOBILE ? 26 : 56;
+const MAX_SNOW = IS_MOBILE ? 115 : 240;
+const MAX_LEAF = IS_MOBILE ? 28 : 52;
+const MAX_POLLEN = IS_MOBILE ? 22 : 44;
+const MAX_DRIFT = IS_MOBILE ? 5 : 12;
 
 export class WeatherOverlay {
   constructor(canvas, frostEl) {
@@ -21,7 +20,7 @@ export class WeatherOverlay {
     this.ctx = canvas.getContext('2d', { alpha: true });
     this.w = 720;
     this.h = 1280;
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.dpr = IS_MOBILE ? 1 : Math.min(1.5, window.devicePixelRatio || 1);
 
     // Hedef ve yumuşatılmış hava yoğunlukları (0..1)
     this.mode = 'clear';
@@ -33,11 +32,13 @@ export class WeatherOverlay {
     this.blizAmt = 0;
     this.leafAmt = 0;
     this.pollenAmt = 0;
+    this._wasActive = false;
+    this._lastFrostStr = '';
 
-    // Sıfır-GC önceden ayrılmış TypedArray havuzları (her karede 0 heap allocation!)
+    // Sıfır-GC önceden ayrılmış TypedArray havuzları
     this.rX = new Float32Array(MAX_RAIN);
     this.rY = new Float32Array(MAX_RAIN);
-    this.rZ = new Float32Array(MAX_RAIN); // 0.35..1.0 derinlik katmanı
+    this.rZ = new Float32Array(MAX_RAIN);
     this.rL = new Float32Array(MAX_RAIN);
 
     this.spX = new Float32Array(MAX_SPLASH);
@@ -69,6 +70,7 @@ export class WeatherOverlay {
     this.drW = new Float32Array(MAX_DRIFT);
     this.drS = new Float32Array(MAX_DRIFT);
 
+    this._makeStamps();
     this._initPools();
     this.resize();
     this._onResize = () => this.resize();
@@ -80,6 +82,54 @@ export class WeatherOverlay {
 
     this._lastT = performance.now();
     this._raf = requestAnimationFrame((t) => this._loop(t));
+  }
+
+  /** Tek seferlik offscreen damga dokuları: her karede 50+ createRadialGradient() maliyetini sıfırlar! */
+  _makeStamps() {
+    // 1) Yakın bokeh kar tanesi (48×48)
+    const b = document.createElement('canvas');
+    b.width = 48;
+    b.height = 48;
+    const bc = b.getContext('2d');
+    const bg = bc.createRadialGradient(24, 24, 3, 24, 24, 23);
+    bg.addColorStop(0, 'rgba(246,251,255,1)');
+    bg.addColorStop(0.55, 'rgba(232,244,255,0.55)');
+    bg.addColorStop(1, 'rgba(220,238,255,0)');
+    bc.fillStyle = bg;
+    bc.fillRect(0, 0, 48, 48);
+    this._bokehStamp = b;
+
+    // 2) Tipi kar dumanı şeridi (160×36)
+    const d = document.createElement('canvas');
+    d.width = 160;
+    d.height = 36;
+    const dc = d.getContext('2d');
+    dc.save();
+    dc.translate(80, 18);
+    dc.scale(1, 36 / 160);
+    const dg = dc.createRadialGradient(0, 0, 4, 0, 0, 78);
+    dg.addColorStop(0, 'rgba(226,240,255,1)');
+    dg.addColorStop(0.55, 'rgba(220,236,255,0.42)');
+    dg.addColorStop(1, 'rgba(220,236,255,0)');
+    dc.fillStyle = dg;
+    dc.beginPath();
+    dc.arc(0, 0, 78, 0, Math.PI * 2);
+    dc.fill();
+    dc.restore();
+    this._driftStamp = d;
+
+    // 3) Yaz altın polen parıltısı (32×32)
+    const p = document.createElement('canvas');
+    p.width = 32;
+    p.height = 32;
+    const pc = p.getContext('2d');
+    const pg = pc.createRadialGradient(16, 16, 1, 16, 16, 15);
+    pg.addColorStop(0, 'rgba(255,246,196,1)');
+    pg.addColorStop(0.45, 'rgba(255,224,124,0.45)');
+    pg.addColorStop(1, 'rgba(255,212,96,0)');
+    pc.fillStyle = pg;
+    pc.fillRect(0, 0, 32, 32);
+    this._pollenStamp = p;
   }
 
   _initPools() {
@@ -99,7 +149,6 @@ export class WeatherOverlay {
     for (let i = 0; i < MAX_SNOW; i++) {
       this.snX[i] = Math.random();
       this.snY[i] = Math.random();
-      // 3 gerçek derinlik katmanı: %46 uzak ince kar tozu, %39 orta net taneler, %15 yakın büyük flu bokeh
       const r = Math.random();
       this.snZ[i] = r < 0.46 ? 0 : (r < 0.85 ? 1 : 2);
       this.snP[i] = Math.random() * 6.283;
@@ -133,7 +182,7 @@ export class WeatherOverlay {
     const h = Math.max(1, Math.round(rect?.height || window.innerHeight));
     this.w = w;
     this.h = h;
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.dpr = IS_MOBILE ? 1 : Math.min(1.5, window.devicePixelRatio || 1);
     this.canvas.width = Math.round(w * this.dpr);
     this.canvas.height = Math.round(h * this.dpr);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -149,7 +198,7 @@ export class WeatherOverlay {
   _loop(now) {
     const dt = Math.min(0.05, Math.max(0.001, (now - this._lastT) * 0.001));
     this._lastT = now;
-    this._step(now * 0.001, dt);
+    if (!document.hidden) this._step(now * 0.001, dt);
     this._raf = requestAnimationFrame((t) => this._loop(t));
   }
 
@@ -163,23 +212,46 @@ export class WeatherOverlay {
     this.leafAmt   += ((m === 'leaves' ? 1 : 0) - this.leafAmt) * k;
     this.pollenAmt += ((m === 'pollen' ? 1 : 0) - this.pollenAmt) * k;
 
-    // Kenar buzlanma çerçevesi (yalnızca en dış %12 kenarlar — ortadaki oyun alanı %100 açık!)
+    // Kenar buzlanma çerçevesi: yalnız değer gerçekten değişince DOM'a yaz!
     if (this.frostEl) {
-      const frostOp = Math.min(0.82, this.snowDepth * 0.36 + this.blizAmt * 0.48);
-      this.frostEl.style.opacity = frostOp < 0.01 ? '0' : frostOp.toFixed(3);
+      const frostOp = Math.min(0.75, this.snowDepth * 0.34 + this.blizAmt * 0.42);
+      const nextStr = frostOp < 0.01 ? '0' : frostOp.toFixed(2);
+      if (nextStr !== this._lastFrostStr) {
+        this._lastFrostStr = nextStr;
+        this.frostEl.style.opacity = nextStr;
+      }
     }
+
+    const anyActive =
+      this.rainAmt > 0.015 ||
+      this.blizAmt > 0.02 ||
+      this.snowAmt > 0.015 ||
+      this.leafAmt > 0.015 ||
+      this.pollenAmt > 0.015;
 
     const ctx = this.ctx;
     const W = this.w;
     const H = this.h;
+    if (!anyActive) {
+      if (this._wasActive) {
+        ctx.clearRect(0, 0, W, H);
+        this._wasActive = false;
+      }
+      return;
+    }
+    this._wasActive = true;
     ctx.clearRect(0, 0, W, H);
 
-    // 1) YAĞMUR & FIRTINA (rüzgâr açılı hız çizgileri + izometrik su sıçrama halkaları)
+    // 1) YAĞMUR & FIRTINA (2 gruplanmış derinlik geçişi: 320 draw yerine 2 stroke!)
     if (this.rainAmt > 0.015) {
-      const count = Math.round((150 + 170 * this.stormAmt) * this.rainAmt);
+      const count = Math.round((MAX_RAIN * 0.48 + MAX_RAIN * 0.52 * this.stormAmt) * this.rainAmt);
       const wx = this.windX * (220 + 260 * this.stormAmt);
       const wy = 680 + 380 * this.stormAmt;
-      ctx.lineCap = 'round';
+      const slope = wx / wy;
+      const lenScale = 1 + 0.35 * this.stormAmt;
+      const invW = 1 / W;
+      const invH = 1 / H;
+
       for (let i = 0; i < count; i++) {
         const z = this.rZ[i];
         let x = this.rX[i] * W + wx * z * dt;
@@ -187,22 +259,46 @@ export class WeatherOverlay {
         if (y > H + 40) { y = -20 - Math.random() * 40; x = Math.random() * (W + 240) - 120; }
         if (x < -80) x += W + 160;
         if (x > W + 80) x -= W + 160;
-        this.rX[i] = x / W;
-        this.rY[i] = y / H;
-
-        const len = this.rL[i] * (0.7 + 0.65 * z) * (1 + 0.35 * this.stormAmt);
-        const dx = (wx / wy) * len;
-        const al = (0.14 + 0.28 * z) * this.rainAmt;
-        ctx.strokeStyle = `rgba(196,222,248,${al.toFixed(3)})`;
-        ctx.lineWidth = 0.75 + 0.85 * z;
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x + dx, y + len);
-        ctx.stroke();
+        this.rX[i] = x * invW;
+        this.rY[i] = y * invH;
       }
 
-      // Zemine ve kule çatılarına çarpan mikro izometrik su sıçrama halkaları
-      const spN = Math.round((32 + 32 * this.stormAmt) * this.rainAmt);
+      ctx.lineCap = 'round';
+      // Uzak yağmur katmanı
+      ctx.strokeStyle = `rgba(196,222,248,${(0.24 * this.rainAmt).toFixed(2)})`;
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      for (let i = 0; i < count; i++) {
+        const z = this.rZ[i];
+        if (z >= 0.68) continue;
+        const x = this.rX[i] * W;
+        const y = this.rY[i] * H;
+        const len = this.rL[i] * (0.7 + 0.65 * z) * lenScale;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + slope * len, y + len);
+      }
+      ctx.stroke();
+
+      // Yakın yağmur katmanı
+      ctx.strokeStyle = `rgba(210,232,252,${(0.40 * this.rainAmt).toFixed(2)})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let i = 0; i < count; i++) {
+        const z = this.rZ[i];
+        if (z < 0.68) continue;
+        const x = this.rX[i] * W;
+        const y = this.rY[i] * H;
+        const len = this.rL[i] * (0.7 + 0.65 * z) * lenScale;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + slope * len, y + len);
+      }
+      ctx.stroke();
+
+      // Zeminde izometrik su sıçrama halkaları (tekil gruplanmış stroke!)
+      const spN = Math.round((MAX_SPLASH * 0.5 + MAX_SPLASH * 0.5 * this.stormAmt) * this.rainAmt);
+      ctx.strokeStyle = `rgba(210,235,255,${(0.26 * this.rainAmt).toFixed(2)})`;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
       for (let i = 0; i < spN; i++) {
         this.spT[i] += dt / this.spD[i];
         if (this.spT[i] >= 1) {
@@ -214,20 +310,22 @@ export class WeatherOverlay {
         const p = this.spT[i];
         const rx = this.spR[i] * (0.35 + p * 1.15);
         const ry = rx * 0.48;
-        const al = (1 - p) * 0.36 * this.rainAmt;
-        ctx.strokeStyle = `rgba(210,235,255,${al.toFixed(3)})`;
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        ctx.ellipse(this.spX[i] * W, this.spY[i] * H, rx, ry, 0, 0, Math.PI * 2);
-        ctx.stroke();
+        const sx = this.spX[i] * W;
+        const sy = this.spY[i] * H;
+        ctx.moveTo(sx + rx, sy);
+        ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
       }
+      ctx.stroke();
     }
 
-    // 2) TİPİ KAR DUMANI ŞERİTLERİ (blizzard snowdrift mist)
+    // 2) TİPİ KAR DUMANI ŞERİTLERİ (önceden çizilmiş damga — 0 createRadialGradient!)
     if (this.blizAmt > 0.02) {
       const spd = 290 + 180 * Math.abs(this.windX);
+      const dir = Math.sign(this.windX || -1);
+      ctx.save();
+      ctx.globalAlpha = 0.12 * this.blizAmt;
       for (let i = 0; i < MAX_DRIFT; i++) {
-        let x = this.drX[i] * (W + 400) - 200 + Math.sign(this.windX || -1) * spd * this.drS[i] * dt;
+        let x = this.drX[i] * (W + 400) - 200 + dir * spd * this.drS[i] * dt;
         let y = this.drY[i] * H + 42 * this.drS[i] * dt;
         if (x < -280) x = W + 240;
         if (x > W + 280) x = -240;
@@ -236,68 +334,89 @@ export class WeatherOverlay {
         this.drY[i] = y / H;
         const rw = this.drW[i];
         const rh = 24 + (i % 3) * 12;
-        const g = ctx.createRadialGradient(x, y, 2, x, y, rw * 0.5);
-        const al = 0.11 * this.blizAmt;
-        g.addColorStop(0, `rgba(220,236,255,${al.toFixed(3)})`);
-        g.addColorStop(1, 'rgba(220,236,255,0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.ellipse(x, y, rw * 0.5, rh, -0.18, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.drawImage(this._driftStamp, x - rw * 0.5, y - rh, rw, rh * 2);
       }
+      ctx.restore();
     }
 
-    // 3) 3 DERİNLİK KATMANLI LAPA LAPA KAR & TİPİ
+    // 3) 3 DERİNLİK KATMANLI LAPA LAPA KAR & TİPİ (gruplanmış tekil geçiş + bokeh damgası!)
     if (this.snowAmt > 0.015) {
-      const count = Math.round((175 + 105 * this.blizAmt) * this.snowAmt);
-      for (let i = 0; i < count; i++) {
-        const layer = this.snZ[i]; // 0=uzak, 1=orta, 2=yakın bokeh
-        const s = this.snS[i];
-        const fall = (layer === 0 ? 52 : layer === 1 ? 95 : 152) * s * (1 + 1.25 * this.blizAmt);
-        const drift = this.windX * (layer === 0 ? 48 : layer === 1 ? 105 : 175) * (1 + 1.15 * this.blizAmt);
-        const sway = Math.sin(t * (1.2 + layer * 0.5) + this.snP[i]) * (layer === 0 ? 14 : layer === 1 ? 26 : 42) * (1 - 0.55 * this.blizAmt);
+      const count = Math.round((MAX_SNOW * 0.62 + MAX_SNOW * 0.38 * this.blizAmt) * this.snowAmt);
+      const blizFall = 1 + 1.25 * this.blizAmt;
+      const blizDrift = 1 + 1.15 * this.blizAmt;
+      const swayScale = 1 - 0.55 * this.blizAmt;
+      const invW = 1 / W;
+      const invH = 1 / H;
 
+      for (let i = 0; i < count; i++) {
+        const layer = this.snZ[i];
+        const s = this.snS[i];
+        const fall = (layer === 0 ? 52 : layer === 1 ? 95 : 152) * s * blizFall;
+        const drift = this.windX * (layer === 0 ? 48 : layer === 1 ? 105 : 175) * blizDrift;
+        const sway = Math.sin(t * (1.2 + layer * 0.5) + this.snP[i]) * (layer === 0 ? 14 : layer === 1 ? 26 : 42) * swayScale;
         let x = this.snX[i] * W + (drift + sway) * dt;
         let y = this.snY[i] * H + fall * dt;
         if (y > H + 20) { y = -16; x = Math.random() * W; }
         if (x < -24) x += W + 48;
         if (x > W + 24) x -= W + 48;
-        this.snX[i] = x / W;
-        this.snY[i] = y / H;
-
-        const rad = (layer === 0 ? 1.35 : layer === 1 ? 2.55 : 4.8) * s;
-        const al = (layer === 0 ? 0.45 : layer === 1 ? 0.74 : 0.36) * this.snowAmt;
-        if (layer === 2) {
-          // Kameraya yakın büyük hafif flu (bokeh) kar tanesi
-          const g = ctx.createRadialGradient(x, y, rad * 0.15, x, y, rad);
-          g.addColorStop(0, `rgba(244,250,255,${al.toFixed(3)})`);
-          g.addColorStop(1, 'rgba(220,238,255,0)');
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(x, y, rad, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (this.blizAmt > 0.35 && layer === 1) {
-          // Tipide hafif rüzgâr izli kar çizgisi
-          ctx.strokeStyle = `rgba(235,246,255,${(al * 0.85).toFixed(3)})`;
-          ctx.lineWidth = rad * 0.85;
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.moveTo(x, y);
-          ctx.lineTo(x + drift * 0.032, y + fall * 0.032);
-          ctx.stroke();
-        } else {
-          ctx.fillStyle = `rgba(238,247,255,${al.toFixed(3)})`;
-          ctx.beginPath();
-          ctx.arc(x, y, rad, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        this.snX[i] = x * invW;
+        this.snY[i] = y * invH;
       }
+
+      // Katman 0: Uzak ince kar tozu (hızlı fillRect)
+      ctx.fillStyle = `rgba(238,247,255,${(0.45 * this.snowAmt).toFixed(2)})`;
+      for (let i = 0; i < count; i++) {
+        if (this.snZ[i] !== 0) continue;
+        const d = 2.6 * this.snS[i];
+        ctx.fillRect(this.snX[i] * W - d * 0.5, this.snY[i] * H - d * 0.5, d, d);
+      }
+
+      // Katman 1: Orta net kar taneleri (tipide tekil gruplanmış çizgi, karda tekil gruplanmış daire)
+      if (this.blizAmt > 0.35) {
+        const dxBase = this.windX * 105 * blizDrift * 0.032;
+        const dyBase = 95 * blizFall * 0.032;
+        ctx.strokeStyle = `rgba(236,246,255,${(0.62 * this.snowAmt).toFixed(2)})`;
+        ctx.lineWidth = 2.1;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (let i = 0; i < count; i++) {
+          if (this.snZ[i] !== 1) continue;
+          const x = this.snX[i] * W;
+          const y = this.snY[i] * H;
+          const s = this.snS[i];
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + dxBase, y + dyBase * s);
+        }
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = `rgba(240,248,255,${(0.74 * this.snowAmt).toFixed(2)})`;
+        ctx.beginPath();
+        for (let i = 0; i < count; i++) {
+          if (this.snZ[i] !== 1) continue;
+          const x = this.snX[i] * W;
+          const y = this.snY[i] * H;
+          const rad = 2.55 * this.snS[i];
+          ctx.moveTo(x + rad, y);
+          ctx.arc(x, y, rad, 0, Math.PI * 2);
+        }
+        ctx.fill();
+      }
+
+      // Katman 2: Kameraya yakın büyük flu bokeh kar taneleri (önceden çizilmiş damga!)
+      ctx.globalAlpha = 0.38 * this.snowAmt;
+      for (let i = 0; i < count; i++) {
+        if (this.snZ[i] !== 2) continue;
+        const rad = 5.0 * this.snS[i];
+        ctx.drawImage(this._bokehStamp, this.snX[i] * W - rad, this.snY[i] * H - rad, rad * 2, rad * 2);
+      }
+      ctx.globalAlpha = 1;
     }
 
     // 4) SONBAHAR RÜZGÂR YAPRAKLARI
     if (this.leafAmt > 0.015) {
       const PAL = ['#d4521e', '#e58e26', '#b8321a', '#e8b93c'];
       const count = Math.round(MAX_LEAF * this.leafAmt);
+      ctx.globalAlpha = 0.78 * this.leafAmt;
       for (let i = 0; i < count; i++) {
         const v = this.lfV[i];
         let x = this.lfX[i] * W + (this.windX * 92 + Math.sin(t * 1.9 + i) * 34) * v * dt;
@@ -315,7 +434,6 @@ export class WeatherOverlay {
         ctx.translate(x, y);
         ctx.rotate(this.lfA[i]);
         ctx.scale(1, 0.35 + Math.abs(flip) * 0.65);
-        ctx.globalAlpha = 0.78 * this.leafAmt;
         ctx.fillStyle = PAL[this.lfC[i]];
         ctx.beginPath();
         ctx.ellipse(0, 0, sz, sz * 0.48, 0, 0, Math.PI * 2);
@@ -325,7 +443,7 @@ export class WeatherOverlay {
       ctx.globalAlpha = 1;
     }
 
-    // 5) YAZ ALTIN POLEN & ATEŞBÖCEKLERİ
+    // 5) YAZ ALTIN POLEN & ATEŞBÖCEKLERİ (önceden çizilmiş damga — 0 createRadialGradient!)
     if (this.pollenAmt > 0.015) {
       const count = Math.round(MAX_POLLEN * this.pollenAmt);
       for (let i = 0; i < count; i++) {
@@ -337,21 +455,17 @@ export class WeatherOverlay {
         this.plX[i] = x / W;
         this.plY[i] = y / H;
         const pulse = 0.45 + 0.55 * Math.sin(t * 2.6 + ph * 2);
-        const rad = this.plS[i] * (0.85 + 0.35 * pulse);
-        const al = 0.52 * pulse * this.pollenAmt;
-        const g = ctx.createRadialGradient(x, y, 0.2, x, y, rad * 2.4);
-        g.addColorStop(0, `rgba(255,244,186,${al.toFixed(3)})`);
-        g.addColorStop(1, 'rgba(255,212,96,0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(x, y, rad * 2.4, 0, Math.PI * 2);
-        ctx.fill();
+        const rad = this.plS[i] * (0.85 + 0.35 * pulse) * 2.4;
+        ctx.globalAlpha = 0.54 * pulse * this.pollenAmt;
+        ctx.drawImage(this._pollenStamp, x - rad, y - rad, rad * 2, rad * 2);
       }
+      ctx.globalAlpha = 1;
     }
   }
 
   destroy() {
     cancelAnimationFrame(this._raf);
     window.removeEventListener('resize', this._onResize);
+    if (this._ro) this._ro.disconnect();
   }
 }

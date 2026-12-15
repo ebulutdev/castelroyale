@@ -260,7 +260,7 @@ export class SelectionUI {
   flashText(u, text) {
     const S = this.scene;
     const tx = S.add
-      .text(u.c.x, u.c.y - u.h - 26, text, { fontFamily: 'Cinzel, Georgia, serif', fontSize: '14px', fontStyle: 'bold', color: '#f6ead0', stroke: '#091018', strokeThickness: 4 })
+      .text(u.c.x, u.c.y - u.h - 26, text, { fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif", fontSize: '13.5px', fontStyle: 'bold', color: '#faf3e3', stroke: '#102034', strokeThickness: 2.5 })
       .setOrigin(0.5)
       .setDepth(4600);
     S.tweens.add({ targets: tx, y: tx.y - 18, alpha: 0, delay: 500, duration: 500, onComplete: () => tx.destroy() });

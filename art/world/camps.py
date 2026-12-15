@@ -99,32 +99,35 @@ def fire(mb, c, rng, s=1.0):
                 (0.058 * s, 0.052 * s, 0.038 * s), jit((0.44, 0.42, 0.39), rng, 0.12), 'rock', 1, rng)
 
 def ground_pad(mb, r, color=(0.45, 0.36, 0.24), rng=None):
-    """Düz gri plastik disk yerine organik kenarlı toprak avlu + çevre çakıl taşları."""
+    """Yumuşak radyal alfa erimeli toprak avlu (sert disk kenarı ve kışın beyaz çıkartma efekti SIFIR)."""
     rng = rng or random.Random(23)
     n = 32
-    verts = [(0.0, 0.0, 0.008)]
-    ring_top = []
-    ring_bot = []
+    # Zeminle neredeyse sıfır hizada düz yumuşak avlu (kenar şeffaflaşması 'ground_pad' shader'ında yapılır)
+    verts = [(0.0, 0.0, 0.002)]
+    ring_mid = []
+    ring_out = []
     for i in range(n):
         a = 2.0 * math.pi * i / n
-        wob = 1.0 + 0.055 * math.sin(a * 5.0 + 0.7) + 0.032 * math.cos(a * 3.0 - 1.1)
+        wob = 1.0 + 0.055 * math.sin(a * 5.0 + 0.7) + 0.030 * math.cos(a * 3.0 - 1.1)
         rr = r * wob
-        ring_top.append((math.cos(a) * rr * 0.94, math.sin(a) * rr * 0.94, 0.006))
-        ring_bot.append((math.cos(a) * rr, math.sin(a) * rr, -0.012))
-    verts += ring_top + ring_bot
+        ring_mid.append((math.cos(a) * rr * 0.66, math.sin(a) * rr * 0.66, 0.002))
+        ring_out.append((math.cos(a) * rr * 1.02, math.sin(a) * rr * 1.02, 0.001))
+    verts += ring_mid + ring_out
     faces = []
     for i in range(n):
         i2 = (i + 1) % n
         faces.append((0, 1 + i, 1 + i2))
         faces.append((1 + i, 1 + n + i, 1 + n + i2, 1 + i2))
-    mb.add(verts, faces, color, 'rock', smooth=True)
-    # Avlu kenarında doğal küçük çakıl taşları
-    for i in range(14):
-        a = (i / 14.0) * 6.283 + rng.uniform(-0.18, 0.18)
-        d = r * rng.uniform(0.84, 0.98)
-        sz = rng.uniform(0.035, 0.070)
-        g = rng.uniform(0.42, 0.58)
-        mb.rock((math.cos(a) * d, math.sin(a) * d, sz * 0.28), (sz, sz * 0.8, sz * 0.45), (g, g * 0.97, g * 0.92), 'rock', 1, rng)
+    # Koyu nemli avlu toprağı: hem çayırda hem kış karında yumuşak doğal geçiş sağlar
+    pad_col = (color[0] * 0.72, color[1] * 0.70, color[2] * 0.66)
+    mb.add(verts, faces, pad_col, 'ground_pad', smooth=True)
+    # Avlu kenarında organik dağınık küçük çakıl taşları (iç yarıçapta kalır, beyaz halka çizmez)
+    for i in range(10):
+        a = (i / 10.0) * 6.283 + rng.uniform(-0.24, 0.24)
+        d = r * rng.uniform(0.66, 0.84)
+        sz = rng.uniform(0.030, 0.056)
+        g = rng.uniform(0.38, 0.50)
+        mb.rock((math.cos(a) * d, math.sin(a) * d, sz * 0.22), (sz, sz * 0.8, sz * 0.40), (g, g * 0.97, g * 0.93), 'rock', 1, rng)
 
 # ---------------------------------------------------------------- at ahırı (şövalye kampı)
 def camp_knight(mb, team, rng):
