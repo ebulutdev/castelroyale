@@ -100,6 +100,15 @@ KNIGHT_ANIMS = {
     'skill': (k_charge, 10, False, 13, 7),
 }
 
+def paladin_cfg(team):
+    """Ağır Zırhlı Şövalye (yaya): tam çelik levha zırh, büyük şövalye miğferi, uçurtma kalkan, uzun kılıç ve pelerin."""
+    tc = TEAM[team]
+    return {'body': {'sx': 1.18, 'wx': 1.02, 'hx': 1.06, 'limb': 1.12},
+            'cloth': (0.26, 0.27, 0.31), 'armor': 'plate', 'tabard': tc['cloth'], 'emb': emblem_color(team), 'trim': GOLD,
+            'helm': 'great', 'paint': tc['paint'], 'pauldrons': True, 'glove': (0.48, 0.50, 0.54), 'greaves': True,
+            'itemR': 'sword', 'itemL': 'shield_kite', 'blade': 0.54, 'pants': (0.48, 0.50, 0.54), 'boot': (0.38, 0.40, 0.44),
+            'cape': tc['cloth'], 'cape_trim': GOLD, 'cape_long': True, 'pouch': False, 'scabbard': True}
+
 def unit_table():
     U = {}
     ss = 2.0 if QUALITY == 'ultra' else 1.0
@@ -107,11 +116,15 @@ def unit_table():
         U['soldier_' + team] = (mk_human(soldier_cfg(team)), human_anims('sword', (H(h_whirl, 'sword'), 10, False, 16, 5)), 1.80 * ss if ss > 1 else 2.2, 1.80)
         U['archer_' + team] = (mk_human(archer_cfg(team)), human_anims('bow', (H(h_volley, 'bow'), 10, False, 13, 6)), 1.80 * ss if ss > 1 else 2.2, 1.80)
         U['knight_' + team] = (mk_knight(team), KNIGHT_ANIMS, 1.60 * ss if ss > 1 else 2.0, 1.60)
+        U['paladin_' + team] = (mk_human(paladin_cfg(team)), human_anims('sword', (H(h_whirl, 'sword'), 10, False, 16, 5)), 1.72 * ss if ss > 1 else 2.1, 1.72)
         U['miner_' + team] = (mk_human(miner_cfg(team)), worker_anims('pick'), 1.65 * ss if ss > 1 else 2.0, 1.65)
         U['cook_' + team] = (mk_human(cook_cfg(team)), worker_anims('ladle'), 1.65 * ss if ss > 1 else 2.0, 1.65)
+    U['wolf'] = (mk_wolf(), WOLF_ANIMS, 1.80 * ss if ss > 1 else 2.2, 1.80)
     return U
 
 def anim_speeds(name):
     if name.startswith('knight'):
         return {'walk': KNIGHT_SPEED['walk'], 'run': KNIGHT_SPEED['run']}
+    if name.startswith('wolf'):
+        return {'walk': WOLF_SPEED['walk'], 'run': WOLF_SPEED['run']}
     return {'walk': round(gait_speed(WALK), 3), 'run': round(gait_speed(RUN), 3)}

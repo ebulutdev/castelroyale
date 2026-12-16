@@ -19,6 +19,9 @@ export const store = {
   players: {},
   structures: [],
   regiments: [],
+  units: [],
+  wolfDens: [],
+  unitStats: null,
   season: 'spring',
   seasonProgress: 0,
   elapsed: 0,
@@ -30,6 +33,15 @@ export const store = {
   leaderId: null,
   selectedZoneId: null,
   selectedRegimentId: null,
+  selectedUnitIds: new Set(),
+  // Varsayılan 'pan' = parmakla / fareyle haritayı serbestçe sağa-sola kaydır!
+  // 'box' = tek seferlik birleşik kutu seçimi (asker + yapı), bırakınca otomatik 'pan'a döner!
+  selectMode: 'pan',
+  // Yapı geri dönüşüm / yıkım modu (%50 iade, tekli & çoklu seçim)
+  demolishMode: false,
+  selectedStructIds: new Set(),
+  // Birleşik kutu hem asker hem yapı yakalarsa hangi alt çubuğun önde olduğu: 'units' | 'structs'
+  activeSelTab: 'units',
 
   // 1v1 Yapı aracı kodu: 0=yok, 1..6=duvar/kule kademeleri, 11..17=2x2 kamplar
   tool: 0,
@@ -45,11 +57,20 @@ export const store = {
   buildCamp: () => {},
   upgradeCell: () => {},
   removeCell: () => {},
+  removeBatch: () => {},
   moveRegiment: () => {},
+  commandUnits: () => {},
+  stopUnits: () => {},
+  assignSquad: () => {},
   upgradeCastle: () => {},
   setStance: () => {},
   setTool: () => {},
+  setSelectMode: () => {},
+  setDemolishMode: () => {},
+  structRefund: () => ({ gold: 0, wood: 0 }),
   closeTray: () => {},
+  onSelectionChanged: () => {},
+  onDemolishChanged: () => {},
   onZoneSelected: () => {},
   onToast: () => {},
   haptic: () => {},

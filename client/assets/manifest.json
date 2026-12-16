@@ -964,6 +964,355 @@
     ]
    },
    "normal": "assets/sprites/unit_cook_blue_n.webp"
+  },
+  "paladin_red": {
+   "atlas": "assets/sprites/unit_paladin_red.webp",
+   "json": "assets/sprites/unit_paladin_red.json",
+   "fw": 320,
+   "fh": 234,
+   "ax": 136.77,
+   "ay": 148.39,
+   "k": 1.72,
+   "anims": {
+    "idle": {
+     "start": 0,
+     "n": 8,
+     "loop": true,
+     "fps": 6
+    },
+    "idle2": {
+     "start": 8,
+     "n": 16,
+     "loop": true,
+     "fps": 8
+    },
+    "walk": {
+     "start": 24,
+     "n": 16,
+     "loop": true,
+     "fps": 32
+    },
+    "run": {
+     "start": 40,
+     "n": 14,
+     "loop": true,
+     "fps": 32
+    },
+    "attack": {
+     "start": 54,
+     "n": 10,
+     "loop": true,
+     "fps": 14,
+     "hit": 5
+    },
+    "hurt": {
+     "start": 64,
+     "n": 4,
+     "loop": false,
+     "fps": 16
+    },
+    "death": {
+     "start": 68,
+     "n": 12,
+     "loop": false,
+     "fps": 12
+    },
+    "stun": {
+     "start": 80,
+     "n": 8,
+     "loop": true,
+     "fps": 8
+    },
+    "skill": {
+     "start": 88,
+     "n": 10,
+     "loop": false,
+     "fps": 16,
+     "hit": 5
+    }
+   },
+   "speed": {
+    "walk": 1.533,
+    "run": 2.286
+   },
+   "v": 3,
+   "src": {
+    "fw": 391,
+    "fh": 286,
+    "ax": 167.11,
+    "ay": 181.36,
+    "k": 2.1
+   },
+   "facings": {
+    "front": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "idle2",
+     "run",
+     "skill",
+     "stun",
+     "walk"
+    ],
+    "back": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "idle2",
+     "run",
+     "skill",
+     "stun",
+     "walk"
+    ],
+    "side": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "down": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "up": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ]
+   },
+   "normal": "assets/sprites/unit_paladin_red_n.webp"
+  },
+  "paladin_blue": {
+   "atlas": "assets/sprites/unit_paladin_blue.webp",
+   "json": "assets/sprites/unit_paladin_blue.json",
+   "fw": 320,
+   "fh": 234,
+   "ax": 136.77,
+   "ay": 148.39,
+   "k": 1.72,
+   "anims": {
+    "idle": {
+     "start": 0,
+     "n": 8,
+     "loop": true,
+     "fps": 6
+    },
+    "idle2": {
+     "start": 8,
+     "n": 16,
+     "loop": true,
+     "fps": 8
+    },
+    "walk": {
+     "start": 24,
+     "n": 16,
+     "loop": true,
+     "fps": 32
+    },
+    "run": {
+     "start": 40,
+     "n": 14,
+     "loop": true,
+     "fps": 32
+    },
+    "attack": {
+     "start": 54,
+     "n": 10,
+     "loop": true,
+     "fps": 14,
+     "hit": 5
+    },
+    "hurt": {
+     "start": 64,
+     "n": 4,
+     "loop": false,
+     "fps": 16
+    },
+    "death": {
+     "start": 68,
+     "n": 12,
+     "loop": false,
+     "fps": 12
+    },
+    "stun": {
+     "start": 80,
+     "n": 8,
+     "loop": true,
+     "fps": 8
+    },
+    "skill": {
+     "start": 88,
+     "n": 10,
+     "loop": false,
+     "fps": 16,
+     "hit": 5
+    }
+   },
+   "speed": {
+    "walk": 1.533,
+    "run": 2.286
+   },
+   "v": 3,
+   "src": {
+    "fw": 391,
+    "fh": 286,
+    "ax": 167.11,
+    "ay": 181.36,
+    "k": 2.1
+   },
+   "facings": {
+    "front": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "idle2",
+     "run",
+     "skill",
+     "stun",
+     "walk"
+    ],
+    "back": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "idle2",
+     "run",
+     "skill",
+     "stun",
+     "walk"
+    ],
+    "side": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "down": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "up": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ]
+   },
+   "normal": "assets/sprites/unit_paladin_blue_n.webp"
+  },
+  "wolf": {
+   "atlas": "assets/sprites/unit_wolf.webp",
+   "json": "assets/sprites/unit_wolf.json",
+   "fw": 260,
+   "fh": 222,
+   "ax": 108.59,
+   "ay": 148.04,
+   "k": 1.8,
+   "anims": {
+    "idle": {
+     "start": 0,
+     "n": 8,
+     "loop": true,
+     "fps": 6
+    },
+    "idle2": {
+     "start": 8,
+     "n": 10,
+     "loop": true,
+     "fps": 8
+    },
+    "walk": {
+     "start": 18,
+     "n": 12,
+     "loop": true,
+     "fps": 16
+    },
+    "run": {
+     "start": 30,
+     "n": 10,
+     "loop": true,
+     "fps": 20
+    },
+    "attack": {
+     "start": 40,
+     "n": 10,
+     "loop": true,
+     "fps": 14,
+     "hit": 5
+    },
+    "hurt": {
+     "start": 50,
+     "n": 4,
+     "loop": false,
+     "fps": 16
+    },
+    "death": {
+     "start": 54,
+     "n": 10,
+     "loop": false,
+     "fps": 12
+    }
+   },
+   "speed": {
+    "walk": 0.622,
+    "run": 2.471
+   },
+   "v": 3,
+   "src": {
+    "fw": 318,
+    "fh": 271,
+    "ax": 132.81,
+    "ay": 180.72,
+    "k": 2.2
+   },
+   "facings": {
+    "front": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "idle2",
+     "run",
+     "walk"
+    ],
+    "back": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "idle2",
+     "run",
+     "walk"
+    ],
+    "side": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "down": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "up": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ]
+   },
+   "normal": "assets/sprites/unit_wolf_n.webp"
   }
  },
  "sprites": {

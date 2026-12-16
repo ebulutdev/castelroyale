@@ -90,6 +90,13 @@ io.on('connection', (socket) => {
     ack?.(continent.handleRemoveCell(pid, payload || {}));
   });
 
+  socket.on('continent:removeBatch', (payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.handleRemoveBatch(pid, payload || {}));
+  });
+
   socket.on('continent:upgradeCastle', (_payload, ack) => {
     const continent = manager.continents.get(socket.data.continentId);
     const pid = socket.data.playerId;
@@ -109,6 +116,27 @@ io.on('connection', (socket) => {
     const pid = socket.data.playerId;
     if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
     ack?.(continent.handleMoveRegiment(pid, payload || {}));
+  });
+
+  socket.on('continent:commandUnits', (payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.handleCommandUnits(pid, payload || {}));
+  });
+
+  socket.on('continent:stopUnits', (payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.handleStopUnits(pid, payload || {}));
+  });
+
+  socket.on('continent:assignSquad', (payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.handleAssignSquad(pid, payload || {}));
   });
 
   socket.on('continent:claimReward', (_payload, ack) => {

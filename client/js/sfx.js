@@ -155,6 +155,7 @@ export const sfx = {
       tone(392, 330, 0.42, 'sine', 0.065);
       tone(587, 523, 0.48, 'triangle', 0.045, 0.12);
     } else if (season === 'spring') {
+      burstNoise(0.28, 860, 0.9, 0.05);
       tone(523, 659, 0.26, 'sine', 0.055);
       tone(784, 1046, 0.34, 'sine', 0.048, 0.10);
     } else if (season === 'autumn') {
@@ -163,5 +164,30 @@ export const sfx = {
     } else {
       tone(587, 740, 0.30, 'sine', 0.05);
     }
+  },
+  /** Ok fırlatma vınlaması */
+  bow() {
+    burstNoise(0.06, 2200, 1.8, 0.065);
+    tone(420, 210, 0.075, 'triangle', 0.05);
+  },
+  /** Kılıç / zırh çarpışması */
+  sword() {
+    burstNoise(0.05, 3100, 3.2, 0.075);
+    tone(980, 620, 0.065, 'sawtooth', 0.038);
+  },
+  /** Yabani kurt hırıltısı / ısırığı */
+  wolfBite() {
+    tone(145, 78, 0.11, 'sawtooth', 0.075);
+    burstNoise(0.08, 720, 1.4, 0.08, 0.02);
+  },
+  /** Kurt uluması (savaş başlangıcı) */
+  wolfHowl() {
+    tone(290, 460, 0.22, 'triangle', 0.06);
+    tone(460, 340, 0.34, 'sine', 0.055, 0.18);
+  },
+  /** Yeni asker üretildi bildirimi */
+  spawn() {
+    tone(440, 587, 0.07, 'triangle', 0.055);
+    tone(659, 784, 0.09, 'sine', 0.045, 0.04);
   },
 };

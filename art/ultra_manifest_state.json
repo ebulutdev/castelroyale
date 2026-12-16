@@ -827,6 +827,33 @@
    "elapsed_s": 48.63,
    "file": "assets/sprites/c_scout_blue.png",
    "ts": 1797396187
+  },
+  "unit_paladin_red": {
+   "sig": "unit_v4:high:2.10:1.72",
+   "w": 320,
+   "h": 234,
+   "samples": 64,
+   "elapsed_s": 235.72,
+   "file": "assets/sprites/unit_paladin_red.webp",
+   "ts": 1797407635
+  },
+  "unit_paladin_blue": {
+   "sig": "unit_v4:high:2.10:1.72",
+   "w": 320,
+   "h": 234,
+   "samples": 64,
+   "elapsed_s": 232.57,
+   "file": "assets/sprites/unit_paladin_blue.webp",
+   "ts": 1797407868
+  },
+  "unit_wolf": {
+   "sig": "unit_v4:high:2.20:1.80",
+   "w": 260,
+   "h": 222,
+   "samples": 64,
+   "elapsed_s": 131.99,
+   "file": "assets/sprites/unit_wolf.webp",
+   "ts": 1797408000
   }
  }
 }

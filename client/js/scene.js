@@ -9,8 +9,23 @@ import { store, IS_MOBILE } from './store.js';
 import { PowerManager } from './perf.js';
 import { UnitArt } from './unitfx.js';
 import { iso, setProj, TW2, TH2 } from './iso.js';
+import { sfx } from './sfx.js';
 
 export const WORLD_SCALE = 5;
+
+const UNIT_LABELS = { soldier: 'Kılıçlı', archer: 'Okçu', knight: 'Atlı', paladin: 'Şövalye', wolf: 'Kurt' };
+
+function dirToFace(dx, dy) {
+  if (Math.hypot(dx, dy) < 0.01) return { face: 'front', flip: false };
+  const ang = Math.atan2(dy, dx);
+  const pi = Math.PI;
+  if (Math.abs(ang - pi / 2) < pi / 8) return { face: 'down', flip: false };
+  if (Math.abs(ang + pi / 2) < pi / 8) return { face: 'up', flip: false };
+  if (Math.abs(ang) < pi / 8) return { face: 'side', flip: true };
+  if (Math.abs(ang) > (7 * pi) / 8) return { face: 'side', flip: false };
+  if (ang > 0) return { face: 'front', flip: dx >= 0 };
+  return { face: 'back', flip: dx >= 0 };
+}
 
 const ARMS = { px: [1, 0, 0.3], nx: [-1, 0, -0.3], py: [0, 1, 0.3], ny: [0, -1, -0.3] };
 const TIER_KIND = [null, 'wood', 'stone', 'archer', 'fire', 'double', 'catapult'];
@@ -110,12 +125,28 @@ export class BlitzScene extends Phaser.Scene {
     this.allOcc = new Map();
     this.ownOcc = new Map();
     this.ownHits = [];
+    this.allHits = [];
     this._lastStructSig = '';
     this.gridVisible = false;
 
-    this.regimentGroups = new Map();
+    this.unitSprites = new Map();
+    this.unitUiGfx = null;
+    this.selBoxGfx = null;
+    this.selBoxHudEl = null;
+    this.selBox = null;
+    this.demolishGfx = null;
+    this.demolishPreviewIds = new Set();
+    this.lastUnitTap = { id: null, t: 0 };
+    this.panBtn = 0; // 0=none, 1=left, 2=right/mid
+    this.camKeys = { w: false, a: false, s: false, d: false, up: false, down: false, left: false, right: false };
+
     this.ripples = [];
     this.bursts = [];
+    this.projectiles = [];
+    this.slashes = [];
+    this.corpses = [];
+    this.floatTexts = [];
+    this._lastSfxTs = {};
 
     // 1v1 Düzenleme & Jest durumu
     this.edit = null;
@@ -137,6 +168,7 @@ export class BlitzScene extends Phaser.Scene {
     this.dragPrev = { x: 0, y: 0 };
     this.vel = { x: 0, y: 0 };
     this.pinchDist = 0;
+    this.pinchMid = null;
     this.pinchLockUntil = 0;
     this.zoomingTween = false;
     this._resizeTimer = null;
@@ -244,8 +276,12 @@ export class BlitzScene extends Phaser.Scene {
     this._initLivingAtmosphere();
 
     this.fxGfx = this.add.graphics().setDepth(8500);
+    this.unitUiGfx = this.add.graphics().setDepth(8550);
+    this.demolishGfx = this.add.graphics().setDepth(4995);
     this.tetherG = this.add.graphics().setDepth(8600).setVisible(false);
     this.holdRing = this.add.graphics().setDepth(8700).setVisible(false);
+    this.selBoxGfx = this.add.graphics().setDepth(9050).setVisible(false);
+    this.selBoxHudEl = document.getElementById('selBoxHud');
 
     this.ghostCostText = this.add.text(0, 0, '', {
       fontFamily: 'Plus Jakarta Sans, sans-serif', fontSize: '20px', fontStyle: '800',
@@ -702,7 +738,7 @@ export class BlitzScene extends Phaser.Scene {
     this.redrawBorders(false);
     this._syncSlotLabels();
     this._syncStructures();
-    this._syncRegiments();
+    this._syncUnits();
     this._updateLodVisibility();
   }
 
@@ -942,13 +978,14 @@ export class BlitzScene extends Phaser.Scene {
         }
       }
 
-      if ((st.code === 13 || st.code === 14) && store.manifest?.units) {
-        const uKey = `${st.code === 13 ? 'miner' : 'cook'}_${team}`;
+      if ((st.code === 13 || st.code === 14 || st.code === 16) && store.manifest?.units) {
+        const uKey = `${st.code === 14 ? 'cook' : 'miner'}_${team}`;
         const um = store.manifest.units[uKey];
         if (um && this.textures.exists('u_' + uKey)) {
           const wp = iso(st.gx + 1.05, st.gy + 0.95);
           const worker = this.add.sprite(wp.x, wp.y, 'u_' + uKey, UnitArt.firstFrame(uKey))
             .setOrigin(um.ax / um.fw, um.ay / um.fh).setScale(1 / (um.k || 1.8)).setDepth(baseD + 5);
+          if (st.code === 16) worker.setTint(0xe8d0a8);
           const animKey = UnitArt.key(uKey, 'work', 'front') || UnitArt.key(uKey, 'idle', 'front');
           if (animKey) worker.play(animKey);
           this.structWorkers.push(worker);
@@ -958,9 +995,11 @@ export class BlitzScene extends Phaser.Scene {
 
     const res = this._composeStructures(cellsMap, { depthBase: 1000, alpha: 1, collectHits: true });
     this.structObjs.push(...res.objs);
+    this.allHits = res.hits;
     this.ownHits = res.hits.filter((h) => !!this.ownOcc.get(ckey(h.gx, h.gy)));
     this._cellsCache = cellsMap;
     if (this.gridVisible) this._redrawGrid();
+    this.syncDemolishVisuals();
   }
 
   _clearGhost() {
@@ -1074,7 +1113,8 @@ export class BlitzScene extends Phaser.Scene {
     const m = new Map([[k, { code: o.code, team: 'blue', ownerId: store.myPlayerId }]]);
     this.ghostObjs.push(...this._composeStructures(m, { depthBase: 5000, alpha: 0.92, tint: 0xff4538 }).objs);
     const p = isCamp(o.code) ? iso(o.gx + 0.5, o.gy + 0.5) : iso(o.gx, o.gy);
-    this.ghostCostText?.setText('🗑 Kaldır').setColor('#fecaca').setPosition(p.x, p.y - 110).setVisible(true);
+    const rf = store.structRefund(o);
+    this.ghostCostText?.setText(`♻ Kaldır (+${rf.gold}A · +${rf.wood}O)`).setColor('#fecaca').setPosition(p.x, p.y - 110).setVisible(true);
     return true;
   }
 
@@ -1414,62 +1454,173 @@ export class BlitzScene extends Phaser.Scene {
     }
   }
 
-  _syncRegiments() {
+  _resolveUnitKey(kind, ownerId) {
+    if (kind === 'wolf') return 'wolf';
+    const team = ownerId === store.myPlayerId ? 'blue' : 'red';
+    const exact = `${kind}_${team}`;
+    if (store.manifest?.units?.[exact] && this.textures.exists('u_' + exact)) return exact;
+    if (kind === 'paladin') return `soldier_${team}`;
+    return `soldier_${team}`;
+  }
+
+  _playSfxThrottled(name, minMs = 140) {
+    const now = this.time.now;
+    if (now - (this._lastSfxTs[name] || 0) < minMs) return;
+    this._lastSfxTs[name] = now;
+    sfx[name]?.();
+  }
+
+  _syncUnits() {
     const seen = new Set();
     const U = store.manifest?.units || {};
-    for (const r of store.regiments || []) {
-      seen.add(r.id);
-      const tx = r.wx * WORLD_SCALE, ty = r.wy * WORLD_SCALE;
-      const isMe = r.ownerId === store.myPlayerId;
-      const team = isMe ? 'blue' : 'red';
-      const owner = store.players[r.ownerId];
+    const units = store.units || [];
 
-      let grp = this.regimentGroups.get(r.id);
-      if (!grp) {
-        const banner = this.add.container(tx, ty - 76).setDepth(8800);
-        const pill = this.add.circle(0, 0, 16, hexToInt(owner?.color || '#3b82f6'), 0.90).setStrokeStyle(2.2, 0xf8efd8, 0.95);
-        const countTxt = this.add.text(0, 0, String(r.units), { fontFamily: 'Plus Jakarta Sans, sans-serif', fontSize: '13px', fontStyle: '800', color: '#ffffff' }).setOrigin(0.5);
-        banner.add([pill, countTxt]);
-        grp = { id: r.id, team, curX: tx, curY: ty, targetX: tx, targetY: ty, banner, countTxt, soldiers: [] };
-        this.regimentGroups.set(r.id, grp);
-      }
+    for (const u of units) {
+      seen.add(u.id);
+      const tx = u.x * WORLD_SCALE, ty = u.y * WORLD_SCALE;
+      const uKey = this._resolveUnitKey(u.t, u.o);
+      const um = U[uKey];
+      if (!um || !this.textures.exists('u_' + uKey)) continue;
 
-      grp.targetX = tx; grp.targetY = ty;
-      grp.countTxt.setText(String(r.units));
+      let rec = this.unitSprites.get(u.id);
+      if (!rec) {
+        const isBig = u.t === 'knight' || u.t === 'wolf';
+        const shadow = this.add.ellipse(tx, ty + 4, isBig ? 46 : 34, isBig ? 22 : 16, 0x06100a, 0.36).setDepth(82);
+        const selRing = this.add.graphics().setPosition(tx, ty + 2).setDepth(84).setVisible(false);
+        const rw = isBig ? 58 : 42, rh = rw * 0.52;
+        selRing.fillStyle(0xf2cf78, 0.22).fillEllipse(0, 0, rw + 4, rh + 2);
+        selRing.fillStyle(0x3d82e6, 0.24).fillEllipse(0, 0, rw - 4, rh - 2);
+        selRing.lineStyle(4, 0x081018, 0.55).strokeEllipse(0, 1.5, rw + 2, rh + 1);
+        selRing.lineStyle(2.6, 0xf2cf78, 0.98).strokeEllipse(0, 0, rw, rh);
+        selRing.lineStyle(1.4, 0xfff7dc, 0.85).strokeEllipse(0, 0, rw - 8, rh - 4);
 
-      const wantCount = Math.min(10, Math.max(1, r.units));
-      const comp = r.comp || { soldier: r.units, archer: 0, knight: 0 };
-      while (grp.soldiers.length < wantCount) {
-        const idx = grp.soldiers.length;
-        const unitType = (idx % 4 === 3 && comp.knight > 0) ? 'knight' : (idx % 3 === 2 && comp.archer > 0) ? 'archer' : 'soldier';
-        const uKey = `${unitType}_${team}`;
-        const um = U[uKey];
-        if (!um || !this.textures.exists('u_' + uKey)) break;
+        const prevRing = this.add.graphics().setPosition(tx, ty + 2).setDepth(85).setVisible(false);
+        prevRing.lineStyle(2.8, 0x7ef7d4, 0.95).strokeEllipse(0, 0, rw + 4, rh + 2);
 
-        const col = idx % 4, row = Math.floor(idx / 4);
-        const ox = (col - 1.5) * 46 + (row % 2 === 1 ? 14 : 0);
-        const oy = (row - 0.5) * 34;
-
-        const shadow = this.add.ellipse(tx + ox, ty + oy + 4, 34, 16, 0x06100a, 0.34).setDepth(80);
-        const spr = this.add.sprite(tx + ox, ty + oy, 'u_' + uKey, UnitArt.firstFrame(uKey))
-          .setOrigin(um.ax / um.fw, um.ay / um.fh).setScale(1 / (um.k || 1.8)).setDepth(1000 + ((ty + oy) / TH2) * 10 + 3);
+        const spr = this.add.sprite(tx, ty, 'u_' + uKey, UnitArt.firstFrame(uKey))
+          .setOrigin(um.ax / um.fw, um.ay / um.fh)
+          .setScale(1 / (um.k || 1.8))
+          .setDepth(1000 + (ty / TH2) * 10 + 3);
         const idleKey = UnitArt.key(uKey, 'idle', 'front');
-        if (idleKey) spr.play(idleKey);
-        grp.soldiers.push({ spr, shadow, uKey, ox, oy, moving: false, face: 'front' });
-      }
-      while (grp.soldiers.length > wantCount) {
-        const rem = grp.soldiers.pop();
-        rem.spr.destroy(); rem.shadow.destroy();
+        if (idleKey) spr.play({ key: idleKey, startFrame: Math.floor(Math.random() * 6) });
+
+        rec = {
+          id: u.id, ownerId: u.o, kind: u.t, uKey,
+          curX: tx, curY: ty, targetX: tx, targetY: ty,
+          hp: u.hp, mhp: u.mhp, state: u.s || 'idle', squad: u.sq || 0,
+          fx: u.fx || 0, fy: u.fy || 1,
+          spr, shadow, selRing, prevRing,
+          animKey: idleKey || '', face: 'front', flip: false,
+          idleAltT: 2.5 + Math.random() * 5.5,
+          h: Math.round((um.fh / (um.k || 1.8)) * 0.56),
+        };
+        this.unitSprites.set(u.id, rec);
+      } else {
+        rec.targetX = tx; rec.targetY = ty;
+        rec.hp = u.hp; rec.mhp = u.mhp;
+        rec.state = u.s || 'idle';
+        rec.squad = u.sq || 0;
+        if (Math.hypot(u.fx || 0, u.fy || 0) > 0.05) { rec.fx = u.fx; rec.fy = u.fy; }
       }
     }
 
-    for (const [id, grp] of this.regimentGroups.entries()) {
+    for (const [id, rec] of this.unitSprites.entries()) {
       if (!seen.has(id)) {
-        grp.banner.destroy(true);
-        for (const s of grp.soldiers) { s.spr.destroy(); s.shadow.destroy(); }
-        this.regimentGroups.delete(id);
+        rec.spr.destroy();
+        rec.shadow.destroy();
+        rec.selRing.destroy();
+        rec.prevRing.destroy();
+        this.unitSprites.delete(id);
       }
     }
+    this.syncSelectionVisuals();
+  }
+
+  syncSelectionVisuals() {
+    for (const [id, rec] of this.unitSprites.entries()) {
+      const sel = rec.ownerId === store.myPlayerId && store.selectedUnitIds.has(id);
+      rec.selRing.setVisible(sel && rec.spr.visible);
+    }
+  }
+
+  handleCombatEvents(events) {
+    const cam = this.cameras.main;
+    const view = cam.worldView;
+    const inView = (wx, wy) => wx >= view.x - 240 && wx <= view.right + 240 && wy >= view.y - 240 && wy <= view.bottom + 240;
+
+    for (const ev of events) {
+      if (ev.type === 'proj') {
+        const x0 = ev.x0 * WORLD_SCALE, y0 = ev.y0 * WORLD_SCALE - 34;
+        const x1 = ev.x1 * WORLD_SCALE, y1 = ev.y1 * WORLD_SCALE - 22;
+        const dist = Math.hypot(x1 - x0, y1 - y0);
+        const dur = Phaser.Math.Clamp(dist / (ev.kind === 'rock' ? 950 : 1850), 0.18, 0.52);
+        const arc = Math.min(ev.kind === 'rock' ? 220 : 135, dist * (ev.kind === 'rock' ? 0.34 : 0.20));
+        this.projectiles.push({ kind: ev.kind || 'arrow', x0, y0, x1, y1, arc, t: 0, dur });
+        if (inView(x0, y0) || inView(x1, y1)) this._playSfxThrottled('bow', 170);
+      } else if (ev.type === 'melee') {
+        const x0 = ev.x0 * WORLD_SCALE, y0 = ev.y0 * WORLD_SCALE - 24;
+        const x1 = ev.x1 * WORLD_SCALE, y1 = ev.y1 * WORLD_SCALE - 24;
+        const ang = Math.atan2(y1 - y0, x1 - x0);
+        const isWolf = ev.kind === 'wolf';
+        this.slashes.push({ x: (x0 + x1) * 0.5, y: (y0 + y1) * 0.5, ang, isWolf, t: 0, dur: 0.22 });
+        if (inView(x1, y1)) {
+          this.spawnBurst(x1, y1, isWolf ? 0xd93838 : 0xffe4a0, isWolf ? 5 : 4);
+          this._playSfxThrottled(isWolf ? 'wolfBite' : 'sword', 180);
+        }
+      } else if (ev.type === 'death') {
+        const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
+        if (inView(wx, wy)) {
+          this.spawnBurst(wx, wy - 18, 0x9c1212, 10);
+          const uKey = this._resolveUnitKey(ev.kind, ev.o);
+          const um = store.manifest?.units?.[uKey];
+          const deathAnim = UnitArt.key(uKey, 'death', 'front');
+          if (um && this.textures.exists('u_' + uKey)) {
+            const sp = this.add.sprite(wx, wy, 'u_' + uKey, UnitArt.firstFrame(uKey))
+              .setOrigin(um.ax / um.fw, um.ay / um.fh).setScale(1 / (um.k || 1.8))
+              .setDepth(990 + (wy / TH2) * 10);
+            if (deathAnim) sp.play({ key: deathAnim, repeat: 0 });
+            this.corpses.push({ spr: sp, t: 0, dur: 4.0 });
+          }
+        }
+      } else if (ev.type === 'spawn') {
+        if (ev.ownerId === store.myPlayerId) {
+          const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
+          if (inView(wx, wy)) {
+            this.spawnBurst(wx, wy - 10, 0xf2cf78, 7);
+            this._spawnFloatText(wx, wy - 54, `+1 ${UNIT_LABELS[ev.kind] || 'Asker'}`, '#a7f3d0');
+            this._playSfxThrottled('spawn', 400);
+          }
+        }
+      } else if (ev.type === 'bounty') {
+        if (ev.ownerId === store.myPlayerId) {
+          const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
+          this._spawnFloatText(wx, wy - 64, `+${ev.gold}A · +${ev.food}Y`, '#fde68a');
+          this.spawnBurst(wx, wy - 20, 0xf5d068, 10);
+          sfx.coin?.();
+        }
+      } else if (ev.type === 'howl') {
+        const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
+        if (inView(wx, wy)) {
+          this.spawnRipple(wx, wy, 0xf97316);
+          this._spawnFloatText(wx, wy - 62, '🐺 Kurt Saldırısı!', '#fdba74');
+          this._playSfxThrottled('wolfHowl', 2400);
+        }
+      } else if (ev.type === 'structDestroyed') {
+        const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
+        if (inView(wx, wy)) {
+          this.spawnBurst(wx, wy - 26, 0xd8b47c, 16);
+          this.cameras.main.shake(120, 0.0025);
+        }
+      }
+    }
+  }
+
+  _spawnFloatText(wx, wy, text, color = '#ffefc2') {
+    const tx = this.add.text(wx, wy, text, {
+      fontFamily: 'Plus Jakarta Sans, sans-serif', fontSize: '20px', fontStyle: '800',
+      color, stroke: '#09121d', strokeThickness: 4,
+    }).setOrigin(0.5).setDepth(8950);
+    this.floatTexts.push({ tx, t: 0, dur: 1.35 });
   }
 
   _clearDynamicSprites() {
@@ -1480,16 +1631,23 @@ export class BlitzScene extends Phaser.Scene {
     for (const w of this.structWorkers) w.destroy();
     this.structWorkers = [];
     this._clearGhost();
-    for (const g of this.regimentGroups.values()) {
-      g.banner.destroy(true);
-      for (const s of g.soldiers) { s.spr.destroy(); s.shadow.destroy(); }
+    for (const u of this.unitSprites.values()) {
+      u.spr.destroy(); u.shadow.destroy(); u.selRing.destroy(); u.prevRing.destroy();
     }
-    this.regimentGroups.clear();
+    this.unitSprites.clear();
+    for (const c of this.corpses) c.spr.destroy();
+    this.corpses = [];
+    for (const f of this.floatTexts) f.tx.destroy();
+    this.floatTexts = [];
+    this.projectiles = [];
+    this.slashes = [];
     this.torchGlows = [];
     this.allOcc.clear();
     this.ownOcc.clear();
     this.ownHits = [];
+    this.allHits = [];
     this._lastStructSig = '';
+    this._cancelSelBox();
   }
 
   zoomToZone(zoneId, targetZoom = null, duration = 1050) {
@@ -1542,20 +1700,17 @@ export class BlitzScene extends Phaser.Scene {
     const z = cam.zoom;
     const view = cam.worldView;
 
-    // 8K 4×3 yüksek çözünürlüklü karolar: yaklaştıkça (z >= 0.14) yalnızca ekrandakileri çiz!
     const useHiRes = z >= 0.12;
     for (const t of this.hiResTiles) {
       const vis = useHiRes && t.maxX >= view.x && t.minX <= view.right && t.maxY >= view.y && t.minY <= view.bottom;
       if (t.img.visible !== vis) t.img.setVisible(vis);
     }
 
-    // Zoom değiştikçe sınır kalınlığını sabit ~1.7-2.0 ekran pikselinde tut (asla kalın boru gibi şişmez!)
     if (this.tacticalBorderGfx) this.tacticalBorderGfx.setAlpha(1).setVisible(true);
     if (this.strategicBorderGfx) this.strategicBorderGfx.setVisible(false);
     this.redrawBorders(false);
     if (this.overlayGfx) this.overlayGfx.setVisible(store.mode === 'landing' || (store.contestedZones?.length > 0));
 
-    // Yakın oynanışta üstte yazı/isim etiketi YOK — saf 3D dünya! Yalnız landing veya uzak kıta bakışında göster.
     const lblScale = Phaser.Math.Clamp(0.46 / Math.max(0.020, z), 0.72, 17);
     for (let i = 0; i < this.slotLabels.length; i++) {
       const lbl = this.slotLabels[i];
@@ -1570,7 +1725,7 @@ export class BlitzScene extends Phaser.Scene {
       }
     }
 
-    const showUnits = z >= 0.16;
+    const showUnits = z >= 0.14;
     for (const o of this.structObjs) {
       const inView = o.x >= view.x - 360 && o.x <= view.right + 360 && o.y >= view.y - 360 && o.y <= view.bottom + 360;
       if (o.visible !== inView) o.setVisible(inView);
@@ -1579,12 +1734,13 @@ export class BlitzScene extends Phaser.Scene {
       const inView = showUnits && w.x >= view.x - 240 && w.x <= view.right + 240 && w.y >= view.y - 240 && w.y <= view.bottom + 240;
       if (w.visible !== inView) w.setVisible(inView);
     }
-    for (const grp of this.regimentGroups.values()) {
-      const inView = grp.curX >= view.x - 300 && grp.curX <= view.right + 300 && grp.curY >= view.y - 300 && grp.curY <= view.bottom + 300;
-      if (grp.banner.visible !== (inView && z >= 0.14)) grp.banner.setVisible(inView && z >= 0.14);
-      for (const s of grp.soldiers) {
-        const su = inView && showUnits;
-        if (s.spr.visible !== su) { s.spr.setVisible(su); s.shadow.setVisible(su); }
+    for (const u of this.unitSprites.values()) {
+      const inView = showUnits && u.curX >= view.x - 220 && u.curX <= view.right + 220 && u.curY >= view.y - 220 && u.curY <= view.bottom + 220;
+      if (u.spr.visible !== inView) {
+        u.spr.setVisible(inView);
+        u.shadow.setVisible(inView);
+        u.selRing.setVisible(inView && u.ownerId === store.myPlayerId && store.selectedUnitIds.has(u.id));
+        if (!inView) u.prevRing.setVisible(false);
       }
     }
   }
@@ -1607,7 +1763,6 @@ export class BlitzScene extends Phaser.Scene {
 
   _recalcZoomBounds() {
     const vw = Math.max(280, this.scale.width), vh = Math.max(400, this.scale.height);
-    // Ada ekranın ana kadrajını güçlü doldursun (küçük pul gibi kalmasın!), etrafı canlı sonsuz okyanus!
     this.fitZoom = Math.min(vw / (this.tacticalW * 0.88), vh / (this.tacticalH * 0.88));
     this.minZoom = this.fitZoom * 0.88;
     this.tacticalZoom = Phaser.Math.Clamp(vw / 780, 0.48, 0.78);
@@ -1659,8 +1814,365 @@ export class BlitzScene extends Phaser.Scene {
     }
   }
 
+  // ---- RTS Birlik Seçimi, SS Tarzı Kutu Seçim ve Hedef/Saldırı Yardımcıları ----
+  _pickUnitAt(wx, wy, filter = 'any') {
+    const cam = this.cameras.main;
+    const hitR = Math.max(32, 26 / Math.max(0.25, cam.zoom));
+    let best = null, bestD = hitR;
+    for (const u of this.unitSprites.values()) {
+      if (!u.spr.visible) continue;
+      if (filter === 'own' && u.ownerId !== store.myPlayerId) continue;
+      if (filter === 'hostile' && u.ownerId === store.myPlayerId) continue;
+      const d = Math.hypot(wx - u.curX, wy - (u.curY - u.h * 0.42));
+      if (d < bestD) { bestD = d; best = u; }
+    }
+    return best;
+  }
+
+  _pickHostileStructAt(wx, wy) {
+    const c = this.toGrid(wx, wy);
+    const direct = this.allOcc.get(ckey(c.x, c.y));
+    if (direct && direct.ownerId !== store.myPlayerId) return direct;
+    for (let i = this.allHits.length - 1; i >= 0; i--) {
+      const h = this.allHits[i];
+      if (!h.img?.scene || !h.img.visible) continue;
+      if (h.img.getBounds?.().contains(wx, wy)) {
+        const rec = this.allOcc.get(ckey(h.gx, h.gy));
+        if (rec && rec.ownerId !== store.myPlayerId) return rec;
+      }
+    }
+    return null;
+  }
+
+  syncDemolishVisuals() {
+    const g = this.demolishGfx;
+    if (!g) return;
+    g.clear();
+    if (!store.demolishMode && store.selectedStructIds.size === 0 && this.demolishPreviewIds.size === 0) return;
+
+    const myId = store.myPlayerId;
+    const isDemolish = !!store.demolishMode;
+    const drawFootprint = (st, fillCol, fillA, strokeCol, strokeW, drawX = false) => {
+      let pts;
+      if (st.code === 99) {
+        pts = [[st.gx - 1.5, st.gy - 1.5], [st.gx + 1.5, st.gy - 1.5], [st.gx + 1.5, st.gy + 1.5], [st.gx - 1.5, st.gy + 1.5]].map(([u, v]) => iso(u, v));
+      } else if (isCamp(st.code)) {
+        pts = [[st.gx - 0.5, st.gy - 0.5], [st.gx + 1.5, st.gy - 0.5], [st.gx + 1.5, st.gy + 1.5], [st.gx - 0.5, st.gy + 1.5]].map(([u, v]) => iso(u, v));
+      } else {
+        pts = [[st.gx - 0.5, st.gy - 0.5], [st.gx + 0.5, st.gy - 0.5], [st.gx + 0.5, st.gy + 0.5], [st.gx - 0.5, st.gy + 0.5]].map(([u, v]) => iso(u, v));
+      }
+      g.fillStyle(fillCol, fillA);
+      g.fillPoints(pts, true);
+      g.lineStyle(strokeW, strokeCol, 0.96);
+      g.strokePoints(pts, true);
+
+      if (drawX) {
+        const c = isCamp(st.code) ? iso(st.gx + 0.5, st.gy + 0.5) : iso(st.gx, st.gy);
+        const r = isCamp(st.code) ? 18 : 11;
+        g.lineStyle(3.0, 0x091018, 0.68);
+        g.lineBetween(c.x - r, c.y - r * 0.6, c.x + r, c.y + r * 0.6);
+        g.lineBetween(c.x + r, c.y - r * 0.6, c.x - r, c.y + r * 0.6);
+        g.lineStyle(2.0, 0xffe4dc, 0.95);
+        g.lineBetween(c.x - r, c.y - r * 0.6, c.x + r, c.y + r * 0.6);
+        g.lineBetween(c.x + r, c.y - r * 0.6, c.x - r, c.y + r * 0.6);
+      }
+    };
+
+    for (const st of store.structures || []) {
+      if (st.ownerId !== myId) continue;
+      const isProtected = st.code === 99 || st.code === 17;
+      const isSel = store.selectedStructIds.has(st.id);
+      const isPrev = this.demolishPreviewIds.has(st.id);
+      if (isSel) {
+        if (isProtected) drawFootprint(st, 0xf2cf78, 0.18, 0xffe9a6, 2.8, false);
+        else if (isDemolish) drawFootprint(st, 0xef4444, 0.36, 0xff9a85, 3.2, true);
+        else drawFootprint(st, 0xf59e0b, 0.24, 0xfde68a, 2.8, false);
+      } else if (isPrev && !isProtected) {
+        if (isDemolish) drawFootprint(st, 0xf97316, 0.28, 0xfdba74, 2.6, false);
+        else drawFootprint(st, 0xf2cf78, 0.22, 0x7ef7d4, 2.4, false);
+      } else if (isDemolish && !isProtected) {
+        drawFootprint(st, 0xfca5a5, 0.08, 0xf87171, 1.3, false);
+      }
+    }
+  }
+
+  onBatchRemoved(items, refundG, refundW) {
+    if (!items?.length) return;
+    let sumX = 0, sumY = 0;
+    for (const it of items) {
+      const p = isCamp(it.code) ? iso(it.gx + 0.5, it.gy + 0.5) : iso(it.gx, it.gy);
+      sumX += p.x; sumY += p.y;
+      this.spawnBurst(p.x, p.y - 20, 0xff8068, 9);
+      this.spawnRipple(p.x, p.y, 0xff7a66);
+    }
+    this.cameras.main.shake(75, 0.0018);
+    if (refundG > 0 || refundW > 0) {
+      this._spawnFloatText(sumX / items.length, sumY / items.length - 54, `♻ +${refundG}A · +${refundW}O`, '#fde68a');
+    }
+  }
+
+  _showSelBoxHud(sx, sy, ex, ey, html, isDemolish = false) {
+    const el = this.selBoxHudEl || (this.selBoxHudEl = document.getElementById('selBoxHud'));
+    if (!el) return;
+    el.innerHTML = html;
+    el.classList.toggle('demolish', !!isDemolish);
+    el.classList.remove('hidden');
+
+    const vw = Math.max(320, this.scale.width);
+    const vh = Math.max(400, this.scale.height);
+    const railSafe = 54;
+    const minX = Math.min(sx, ex);
+    const minY = Math.min(sy, ey);
+    const maxY = Math.max(sy, ey);
+    const ew = Math.min(el.offsetWidth || 160, vw - railSafe - 14);
+    const eh = el.offsetHeight || 24;
+
+    const left = Phaser.Math.Clamp(minX, 8, Math.max(8, vw - railSafe - ew));
+    let top = minY - eh - 8;
+    if (top < 44) top = Math.min(vh - 108, maxY + 8);
+    top = Phaser.Math.Clamp(top, 44, vh - 104);
+    el.style.left = `${Math.round(left)}px`;
+    el.style.top = `${Math.round(top)}px`;
+  }
+
+  _hideSelBoxHud() {
+    const el = this.selBoxHudEl || (this.selBoxHudEl = document.getElementById('selBoxHud'));
+    el?.classList.add('hidden');
+  }
+
+  _cancelSelBox() {
+    this.selBox = null;
+    this.selBoxGfx?.clear().setVisible(false);
+    this._hideSelBoxHud();
+    for (const u of this.unitSprites.values()) u.prevRing.setVisible(false);
+    if (this.demolishPreviewIds.size > 0) {
+      this.demolishPreviewIds.clear();
+      this.syncDemolishVisuals();
+    }
+  }
+
+  _updateDemolishBox(sx, sy, ex, ey) {
+    const cam = this.cameras.main;
+    const w0 = cam.getWorldPoint(sx, sy);
+    const w1 = cam.getWorldPoint(ex, ey);
+    const x0 = Math.min(w0.x, w1.x), x1 = Math.max(w0.x, w1.x);
+    const y0 = Math.min(w0.y, w1.y), y1 = Math.max(w0.y, w1.y);
+    const bw = x1 - x0, bh = y1 - y0;
+
+    this.demolishPreviewIds.clear();
+    let count = 0, rfG = 0, rfW = 0;
+    const myId = store.myPlayerId;
+    for (const st of store.structures || []) {
+      if (st.ownerId !== myId || st.code === 99 || st.code === 17) continue;
+      const p = isCamp(st.code) ? iso(st.gx + 0.5, st.gy + 0.5) : iso(st.gx, st.gy);
+      if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) {
+        this.demolishPreviewIds.add(st.id);
+        const rf = store.structRefund(st);
+        rfG += rf.gold; rfW += rf.wood;
+        count++;
+      }
+    }
+    this.syncDemolishVisuals();
+
+    const g = this.selBoxGfx;
+    if (!g) return;
+    const invZ = 1 / Math.max(0.14, cam.zoom);
+    g.clear().setVisible(true);
+    g.fillStyle(count > 0 ? 0xef4444 : 0xf97316, count > 0 ? 0.14 : 0.08);
+    g.fillRect(x0, y0, bw, bh);
+    g.lineStyle(2.4 * invZ, 0x070d14, 0.48);
+    g.strokeRect(x0, y0, bw, bh);
+    g.lineStyle(1.6 * invZ, count > 0 ? 0xff7a66 : 0xfdba74, 0.94);
+    g.strokeRect(x0, y0, bw, bh);
+
+    const br = Math.min(14 * invZ, bw * 0.35, bh * 0.35);
+    g.lineStyle(2.8 * invZ, 0xffe4dc, 1);
+    const drawCorner = (cx, cy, dx, dy) => {
+      g.beginPath(); g.moveTo(cx, cy + dy * br); g.lineTo(cx, cy); g.lineTo(cx + dx * br, cy); g.strokePath();
+    };
+    drawCorner(x0, y0, 1, 1);
+    drawCorner(x1, y0, -1, 1);
+    drawCorner(x0, y1, 1, -1);
+    drawCorner(x1, y1, -1, -1);
+
+    const html = count > 0
+      ? `♻ ${count} Yapı <span class="sb-sep">·</span> <span class="sb-refund">+${rfG}A +${rfW}O</span>`
+      : '♻ Yapıları kutu içine al';
+    this._showSelBoxHud(sx, sy, ex, ey, html, true);
+  }
+
+  _finishDemolishBox(additive = false) {
+    const picked = [...this.demolishPreviewIds];
+    this._cancelSelBox();
+    if (picked.length > 0) {
+      if (!additive) store.selectedStructIds.clear();
+      for (const id of picked) store.selectedStructIds.add(id);
+      store.activeSelTab = 'structs';
+      sfx.select?.();
+      store.haptic?.('medium');
+      store.onDemolishChanged();
+    } else if (!additive && store.selectedStructIds.size > 0) {
+      store.selectedStructIds.clear();
+      store.onDemolishChanged();
+    }
+  }
+
+  _updateSelBox(sx, sy, ex, ey) {
+    const cam = this.cameras.main;
+    const w0 = cam.getWorldPoint(sx, sy);
+    const w1 = cam.getWorldPoint(ex, ey);
+    const x0 = Math.min(w0.x, w1.x), x1 = Math.max(w0.x, w1.x);
+    const y0 = Math.min(w0.y, w1.y), y1 = Math.max(w0.y, w1.y);
+    const bw = x1 - x0, bh = y1 - y0;
+
+    // 1) Kutu içindeki kendi askerleri
+    let uCount = 0;
+    const byKind = { soldier: 0, paladin: 0, archer: 0, knight: 0 };
+    for (const u of this.unitSprites.values()) {
+      const inside = u.ownerId === store.myPlayerId && u.spr.visible &&
+        u.curX >= x0 && u.curX <= x1 && (u.curY - u.h * 0.35) >= y0 && (u.curY - u.h * 0.35) <= y1;
+      u.prevRing.setVisible(inside);
+      if (inside) { uCount++; byKind[u.kind] = (byKind[u.kind] || 0) + 1; }
+    }
+
+    // 2) Kutu içindeki kendi inşa edilen yapıları (duvar, kule, kamp)
+    this.demolishPreviewIds.clear();
+    let sCount = 0, rfG = 0, rfW = 0;
+    const myId = store.myPlayerId;
+    for (const st of store.structures || []) {
+      if (st.ownerId !== myId || st.code === 99 || st.code === 17) continue;
+      const p = isCamp(st.code) ? iso(st.gx + 0.5, st.gy + 0.5) : iso(st.gx, st.gy);
+      if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) {
+        this.demolishPreviewIds.add(st.id);
+        const rf = store.structRefund(st);
+        rfG += rf.gold; rfW += rf.wood;
+        sCount++;
+      }
+    }
+    this.syncDemolishVisuals();
+
+    const anyHit = uCount > 0 || sCount > 0;
+    const g = this.selBoxGfx;
+    if (!g) return;
+    const invZ = 1 / Math.max(0.14, cam.zoom);
+    g.clear().setVisible(true);
+    g.fillStyle(anyHit ? 0xf2cf78 : 0x94b8d8, anyHit ? 0.11 : 0.07);
+    g.fillRect(x0, y0, bw, bh);
+    g.lineStyle(2.2 * invZ, 0x070d14, 0.42);
+    g.strokeRect(x0, y0, bw, bh);
+    g.lineStyle(1.5 * invZ, anyHit ? 0xf5d682 : 0xc2d8ee, 0.92);
+    g.strokeRect(x0, y0, bw, bh);
+
+    const br = Math.min(14 * invZ, bw * 0.35, bh * 0.35);
+    g.lineStyle(2.6 * invZ, 0xfff4d0, 0.98);
+    const drawCorner = (cx, cy, dx, dy) => {
+      g.beginPath(); g.moveTo(cx, cy + dy * br); g.lineTo(cx, cy); g.lineTo(cx + dx * br, cy); g.strokePath();
+    };
+    drawCorner(x0, y0, 1, 1);
+    drawCorner(x1, y0, -1, 1);
+    drawCorner(x0, y1, 1, -1);
+    drawCorner(x1, y1, -1, -1);
+
+    const chips = [];
+    if (byKind.soldier) chips.push(`${byKind.soldier}🛡`);
+    if (byKind.paladin) chips.push(`${byKind.paladin}👑`);
+    if (byKind.archer)  chips.push(`${byKind.archer}🏹`);
+    if (byKind.knight)  chips.push(`${byKind.knight}🐎`);
+    const uPart = uCount > 0 ? `⚔ ${uCount}${chips.length ? ' · ' + chips.join(' ') : ''}` : '';
+    const sPart = sCount > 0 ? `♻ ${sCount} Yapı <span class="sb-refund">+${rfG}A +${rfW}O</span>` : '';
+    const html = uPart && sPart
+      ? `${uPart} <span class="sb-sep">|</span> ${sPart}`
+      : (uPart || sPart || '⛶ Asker veya yapı seç');
+    this._showSelBoxHud(sx, sy, ex, ey, html, false);
+  }
+
+  _finishSelBox(additive = false) {
+    if (!this.selBox) return;
+    const pickedUnits = [];
+    for (const u of this.unitSprites.values()) {
+      if (u.prevRing.visible && u.ownerId === store.myPlayerId) pickedUnits.push(u.id);
+    }
+    const pickedStructs = [...this.demolishPreviewIds];
+    this._cancelSelBox();
+
+    // Tek seferlik kutu seçim: kutuyu bırakır bırakmaz harita tekrar serbestçe kaydırılabilir!
+    if (store.selectMode === 'box') store.setSelectMode('pan');
+
+    if (pickedUnits.length > 0 || pickedStructs.length > 0) {
+      if (!additive) {
+        store.selectedUnitIds.clear();
+        store.selectedStructIds.clear();
+      }
+      for (const id of pickedUnits) store.selectedUnitIds.add(id);
+      for (const id of pickedStructs) store.selectedStructIds.add(id);
+      store.activeSelTab = pickedUnits.length > 0 ? 'units' : 'structs';
+      if (store.tool) store.setTool(0);
+      sfx.select?.();
+      store.haptic?.('medium');
+      store.onSelectionChanged();
+      store.onDemolishChanged();
+    } else if (!additive && (store.selectedUnitIds.size > 0 || store.selectedStructIds.size > 0)) {
+      store.selectedUnitIds.clear();
+      store.selectedStructIds.clear();
+      store.onSelectionChanged();
+      store.onDemolishChanged();
+    }
+  }
+
+  _issueCommandAt(wx, wy) {
+    if (store.selectedUnitIds.size === 0) return false;
+    const unitIds = [...store.selectedUnitIds];
+
+    // 1) Düşman birliğe veya yabani kurda doğrudan tıklama -> Saldır!
+    const hostileU = this._pickUnitAt(wx, wy, 'hostile');
+    if (hostileU) {
+      this.spawnRipple(hostileU.curX, hostileU.curY, 0xff4d42);
+      this.spawnBurst(hostileU.curX, hostileU.curY - 18, 0xff6b58, 7);
+      store.commandUnits({ unitIds, targetUnitId: hostileU.id });
+      store.haptic?.('medium');
+      return true;
+    }
+
+    // 2) Düşman yapıya tıklama -> Kuşat / Yık!
+    const hostileSt = this._pickHostileStructAt(wx, wy);
+    if (hostileSt) {
+      const sp = isCamp(hostileSt.code) ? iso(hostileSt.gx + 0.5, hostileSt.gy + 0.5) : iso(hostileSt.gx, hostileSt.gy);
+      this.spawnRipple(sp.x, sp.y, 0xff4d42);
+      store.commandUnits({ unitIds, targetStructId: hostileSt.structId });
+      store.haptic?.('medium');
+      return true;
+    }
+
+    // 3) Haritada bir noktaya tıklama -> Saf düzeninde yürü & yoldaki kurt/düşmana saldır!
+    const zid = this.hitTestZone(wx, wy);
+    if (zid < 0) return false;
+    const isEnemyOrWild = store.zoneOwners[zid] !== store.myPlayerId;
+    this.spawnRipple(wx, wy, isEnemyOrWild ? 0xff7a45 : 0xf2cf78);
+    store.commandUnits({ unitIds, wx: wx / WORLD_SCALE, wy: wy / WORLD_SCALE });
+    store.haptic?.('light');
+    return true;
+  }
+
   _bindInputs() {
     this.input.addPointer(1);
+    this.input.mouse?.disableContextMenu();
+
+    // Masaüstü WASD / Ok tuşlarıyla akıcı kamera kaydırma
+    const setKey = (ev, down) => {
+      if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+      const k = ev.key.toLowerCase();
+      if (k === 'w') this.camKeys.w = down;
+      else if (k === 'a') this.camKeys.a = down;
+      else if (k === 's') this.camKeys.s = down;
+      else if (k === 'd') this.camKeys.d = down;
+      else if (k === 'arrowup') this.camKeys.up = down;
+      else if (k === 'arrowdown') this.camKeys.down = down;
+      else if (k === 'arrowleft') this.camKeys.left = down;
+      else if (k === 'arrowright') this.camKeys.right = down;
+    };
+    window.addEventListener('keydown', (e) => setKey(e, true));
+    window.addEventListener('keyup', (e) => setKey(e, false));
+    window.addEventListener('blur', () => { for (const k of Object.keys(this.camKeys)) this.camKeys[k] = false; });
 
     this.input.on('pointerdown', (p) => {
       if (this.zoomingTween) return;
@@ -1668,8 +2180,19 @@ export class BlitzScene extends Phaser.Scene {
       store.closeTray?.();
 
       if (this.input.pointer1.isDown && this.input.pointer2.isDown) {
-        this._clearHold(); this.cancelEdit(); this.dragging = false;
-        this.pinchDist = Phaser.Math.Distance.Between(this.input.pointer1.x, this.input.pointer1.y, this.input.pointer2.x, this.input.pointer2.y);
+        this._clearHold(); this.cancelEdit(); this._cancelSelBox(); this.dragging = false; this.panBtn = 0;
+        const p1 = this.input.pointer1, p2 = this.input.pointer2;
+        this.pinchDist = Phaser.Math.Distance.Between(p1.x, p1.y, p2.x, p2.y);
+        this.pinchMid = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
+        return;
+      }
+
+      // Sağ veya orta fare tuşu: sürüklerse kamera kaydırır, kısa sağ tık seçili birliklere emir verir!
+      if (!this._isTouchPtr(p) && (p.rightButtonDown() || p.middleButtonDown())) {
+        this._clearHold(); this.cancelEdit(); this._cancelSelBox();
+        this.dragging = true; this.dragMoved = false; this.panBtn = 2;
+        this.dragStart = { x: p.x, y: p.y }; this.dragPrev = { x: p.x, y: p.y };
+        this.vel = { x: 0, y: 0 };
         return;
       }
 
@@ -1677,18 +2200,20 @@ export class BlitzScene extends Phaser.Scene {
         if (this.startEdit(p, store.tool)) { store.haptic?.('light'); return; }
       }
 
-      this.dragging = true; this.dragMoved = false;
+      this.dragging = true; this.dragMoved = false; this.panBtn = 1;
       this.dragStart = { x: p.x, y: p.y }; this.dragPrev = { x: p.x, y: p.y };
       this.vel = { x: 0, y: 0 };
 
-      if (store.mode === 'playing' && !store.tool && this.cameras.main.zoom >= 0.28) {
-        const wp = this.cameras.main.getWorldPoint(p.x, p.y);
+      const cam = this.cameras.main;
+      if (store.mode === 'playing' && !store.tool && !store.demolishMode && store.selectMode === 'pan' && cam.zoom >= 0.14) {
+        const wp = cam.getWorldPoint(p.x, p.y);
         const hit = this.pickOwn(wp.x, wp.y);
-        if (hit && hit.rec.code !== 99 && hit.rec.code !== 17) {
-          const id = ++this.pressId;
-          const touch = this._isTouchPtr(p);
-          const holdMs = touch ? 270 : 290;
-          const jitterTol = touch ? 16 : 10;
+        const id = ++this.pressId;
+        const touch = this._isTouchPtr(p);
+        const jitterTol = touch ? 16 : 10;
+
+        if (hit && hit.rec.code !== 99 && hit.rec.code !== 17 && store.selectedUnitIds.size === 0) {
+          const holdMs = touch ? 280 : 300;
           this.holdState = { id, ptr: p, t0: this.time.now, dur: holdMs, x: p.x, y: p.y };
           this.time.delayedCall(holdMs, () => {
             if (this.pressId !== id || !p.isDown || this.dragMoved || this.input.pointer2.isDown) { this._clearHold(); return; }
@@ -1696,6 +2221,19 @@ export class BlitzScene extends Phaser.Scene {
             this._clearHold();
             this.dragging = false;
             if (this.startEdit(p, 0)) store.haptic?.('medium');
+          });
+        } else if (!hit) {
+          // Harita kaydırma modunda: hızlı kaydır = harita kayar · ~230ms basılı tut + çek = asker+yapı seçim kutusu!
+          const holdMs = touch ? 230 : 250;
+          this.holdState = { id, ptr: p, t0: this.time.now, dur: holdMs, x: p.x, y: p.y };
+          this.time.delayedCall(holdMs, () => {
+            if (this.pressId !== id || !p.isDown || this.dragMoved || this.input.pointer2.isDown) { this._clearHold(); return; }
+            if (Math.hypot(p.x - this.dragStart.x, p.y - this.dragStart.y) >= jitterTol) { this._clearHold(); return; }
+            this._clearHold();
+            this.dragging = false;
+            this.selBox = { sx: p.x, sy: p.y, ex: p.x, ey: p.y, active: true, kind: 'unit' };
+            this._updateSelBox(p.x, p.y, p.x, p.y);
+            store.haptic?.('medium');
           });
         }
       }
@@ -1705,27 +2243,66 @@ export class BlitzScene extends Phaser.Scene {
       if (this.zoomingTween) return;
       const cam = this.cameras.main;
 
+      // 2 parmakla aynı anda hem harita kaydırma hem yakınlaştırma (pinch + pan)!
       if (this.input.pointer1.isDown && this.input.pointer2.isDown) {
-        this._clearHold(); this.cancelEdit();
+        this._clearHold(); this.cancelEdit(); this._cancelSelBox();
         this.pinchLockUntil = this.time.now + 150;
-        const d = Phaser.Math.Distance.Between(this.input.pointer1.x, this.input.pointer1.y, this.input.pointer2.x, this.input.pointer2.y);
-        if (this.pinchDist > 10) {
-          this._applyCamera(this.focusWx, this.focusWy, cam.zoom * (d / this.pinchDist));
-          this._updateLodVisibility();
+        const p1 = this.input.pointer1, p2 = this.input.pointer2;
+        const d = Phaser.Math.Distance.Between(p1.x, p1.y, p2.x, p2.y);
+        const mx = (p1.x + p2.x) * 0.5, my = (p1.y + p2.y) * 0.5;
+        let nextZoom = cam.zoom;
+        if (this.pinchDist > 10 && d > 10) nextZoom = cam.zoom * (d / this.pinchDist);
+        let nextWx = this.focusWx, nextWy = this.focusWy;
+        if (this.pinchMid) {
+          nextWx -= (mx - this.pinchMid.x) / cam.zoom;
+          nextWy -= (my - this.pinchMid.y) / cam.zoom;
         }
-        this.pinchDist = d; this.dragMoved = true;
+        this._applyCamera(nextWx, nextWy, nextZoom);
+        this._updateLodVisibility();
+        if (this.gridVisible) this._redrawGrid();
+        this.pinchDist = d;
+        this.pinchMid = { x: mx, y: my };
+        this.dragMoved = true;
         return;
       }
 
       if (this.edit) { this.moveEdit(p); return; }
 
+      if (this.selBox && p.isDown) {
+        this.selBox.ex = p.x; this.selBox.ey = p.y;
+        if (this.selBox.kind === 'demolish') this._updateDemolishBox(this.selBox.sx, this.selBox.sy, p.x, p.y);
+        else this._updateSelBox(this.selBox.sx, this.selBox.sy, p.x, p.y);
+        return;
+      }
+
       if (this.dragging && p.isDown) {
-        const dx = p.x - this.dragPrev.x, dy = p.y - this.dragPrev.y;
-        if (Math.hypot(p.x - this.dragStart.x, p.y - this.dragStart.y) > (this._isTouchPtr(p) ? 11 : 7)) {
+        const distFromStart = Math.hypot(p.x - this.dragStart.x, p.y - this.dragStart.y);
+        const thresh = this._isTouchPtr(p) ? 10 : 6;
+        if (distFromStart > thresh) {
           this.dragMoved = true;
           this._clearHold();
+
+          // Yıkım / Geri Dönüşüm modunda sürükle -> Çoklu yapı seçim kutusu!
+          if (this.panBtn === 1 && store.mode === 'playing' && store.demolishMode && cam.zoom >= 0.14) {
+            this.dragging = false;
+            this.selBox = { sx: this.dragStart.x, sy: this.dragStart.y, ex: p.x, ey: p.y, active: true, kind: 'demolish' };
+            this._updateDemolishBox(this.selBox.sx, this.selBox.sy, p.x, p.y);
+            return;
+          }
+
+          // Tek seferlik ⛶ SEÇ modu (veya PC'de Shift + sürükle) => Birleşik Asker+Yapı Kutu Seçimi!
+          const wantBox = this.panBtn === 1 && store.mode === 'playing' && !store.tool &&
+            (store.selectMode === 'box' || !!p.event?.shiftKey) && cam.zoom >= 0.14;
+          if (wantBox) {
+            this.dragging = false;
+            this.selBox = { sx: this.dragStart.x, sy: this.dragStart.y, ex: p.x, ey: p.y, active: true, kind: 'unit' };
+            this._updateSelBox(this.selBox.sx, this.selBox.sy, p.x, p.y);
+            return;
+          }
         }
+        // Varsayılan: 1 parmak / sol tık sürükle HER ZAMAN haritayı serbestçe sağa-sola kaydırır!
         if (this.dragMoved) {
+          const dx = p.x - this.dragPrev.x, dy = p.y - this.dragPrev.y;
           this._applyCamera(this.focusWx - dx / cam.zoom, this.focusWy - dy / cam.zoom, cam.zoom);
           this.vel = { x: -dx / cam.zoom, y: -dy / cam.zoom };
           this.power?.setState({ hasInertia: true });
@@ -1764,15 +2341,39 @@ export class BlitzScene extends Phaser.Scene {
     this.input.on('pointerup', (p) => {
       this.pressId++;
       this._clearHold();
-      if (!this.input.pointer1.isDown || !this.input.pointer2.isDown) this.pinchDist = 0;
+      if (!this.input.pointer1.isDown || !this.input.pointer2.isDown) {
+        this.pinchDist = 0;
+        this.pinchMid = null;
+      }
 
       if (this.edit) { this.endEdit(); return; }
 
+      if (this.selBox) {
+        if (this.selBox.kind === 'demolish') this._finishDemolishBox(!!p.event?.shiftKey);
+        else this._finishSelBox(!!p.event?.shiftKey);
+        this.dragging = false; this.panBtn = 0;
+        return;
+      }
+
       const wasClick = this.dragging && !this.dragMoved;
-      this.dragging = false;
+      const btn = this.panBtn;
+      this.dragging = false; this.panBtn = 0;
       if (!wasClick || this.zoomingTween || this.time.now < this.pinchLockUntil) return;
 
+      // Tek seferlik ⛶ SEÇ aktifken sürüklemek yerine tıklandıysa serbest harita moduna dön
+      if (store.selectMode === 'box') store.setSelectMode('pan');
+
       const wp = this.cameras.main.getWorldPoint(p.x, p.y);
+
+      // Kısa sağ tık: yıkım modundaysa kapat; değilse ve seçili birlik varsa doğrudan emir ver!
+      if (btn === 2) {
+        if (store.mode === 'playing') {
+          if (store.demolishMode) store.setDemolishMode(false);
+          else if (store.selectedUnitIds.size > 0) this._issueCommandAt(wp.x, wp.y);
+        }
+        return;
+      }
+
       const zid = this.hitTestZone(wp.x, wp.y);
       if (zid < 0) return;
       const z = store.continent.zones[zid];
@@ -1785,32 +2386,133 @@ export class BlitzScene extends Phaser.Scene {
         return;
       }
 
-      if (store.mode !== 'playing') return;
+      if (store.mode !== 'playing' || store.tool > 0) return;
 
-      if (this.cameras.main.zoom < 0.24 && !store.tool) {
+      // Yıkım / Geri Dönüşüm modunda tekli tıklama -> Yapıyı seç / bırak!
+      if (store.demolishMode) {
+        const hit = this.pickOwn(wp.x, wp.y);
+        if (!hit) return;
+        const rec = hit.rec;
+        if (rec.code === 99 || rec.code === 17) {
+          sfx.deny?.();
+          store.onToast('Ana Kale ve Sınır Karakolu kaldırılamaz.');
+          return;
+        }
+        const q = isCamp(rec.code) ? iso(rec.gx + 0.5, rec.gy + 0.5) : iso(rec.gx, rec.gy);
+        if (store.selectedStructIds.has(rec.structId)) {
+          store.selectedStructIds.delete(rec.structId);
+          sfx.click?.();
+        } else {
+          store.selectedStructIds.add(rec.structId);
+          sfx.select?.();
+          this.spawnRipple(q.x, q.y, 0xff7a66);
+        }
+        store.haptic?.('light');
+        store.onDemolishChanged();
+        return;
+      }
+
+      if (this.cameras.main.zoom < 0.22 && store.selectedUnitIds.size === 0 && store.selectedStructIds.size === 0) {
         store.selectedZoneId = zid;
         this.zoomToZone(zid, this.tacticalZoom, 620);
         return;
       }
 
+      const unitsActive = store.selectedUnitIds.size > 0 && !(store.selectedStructIds.size > 0 && store.activeSelTab === 'structs');
+
+      // 1) Birlik sekmesi aktifken düşmana/kurda/haritaya tıklama -> Doğrudan Hareket & Saldırı emri!
+      if (unitsActive) {
+        const ownU = this._pickUnitAt(wp.x, wp.y, 'own');
+        if (ownU) {
+          const now = this.time.now;
+          if (this.lastUnitTap.id === ownU.id && now - this.lastUnitTap.t < 350) {
+            const view = this.cameras.main.worldView;
+            store.selectedUnitIds.clear();
+            for (const u of this.unitSprites.values()) {
+              if (u.ownerId === store.myPlayerId && u.kind === ownU.kind && view.contains(u.curX, u.curY)) {
+                store.selectedUnitIds.add(u.id);
+              }
+            }
+            this.lastUnitTap.id = null;
+            sfx.select?.();
+            store.onSelectionChanged();
+            return;
+          }
+          this.lastUnitTap = { id: ownU.id, t: now };
+          if (p.event?.shiftKey) {
+            if (store.selectedUnitIds.has(ownU.id)) store.selectedUnitIds.delete(ownU.id);
+            else store.selectedUnitIds.add(ownU.id);
+          } else {
+            store.selectedUnitIds.clear();
+            store.selectedUnitIds.add(ownU.id);
+          }
+          sfx.select?.();
+          store.onSelectionChanged();
+          return;
+        }
+        this._issueCommandAt(wp.x, wp.y);
+        return;
+      }
+
+      // 2) Kendi askerine tıkla -> Askeri seç!
+      const ownU = this._pickUnitAt(wp.x, wp.y, 'own');
+      if (ownU) {
+        this.lastUnitTap = { id: ownU.id, t: this.time.now };
+        store.selectedStructIds.clear();
+        store.selectedUnitIds.clear();
+        store.selectedUnitIds.add(ownU.id);
+        store.activeSelTab = 'units';
+        sfx.select?.();
+        store.haptic?.('light');
+        store.onSelectionChanged();
+        store.onDemolishChanged();
+        return;
+      }
+
+      // 3) Kendi yapına tıkla -> Yapıyı seç (Alt çubukta ⬆ Yükselt ve ♻ %50 Kaldır seçenekleri açılır!)
       const hit = this.pickOwn(wp.x, wp.y);
       if (hit) {
         const rec = hit.rec;
         const q = isCamp(rec.code) ? iso(rec.gx + 0.5, rec.gy + 0.5) : iso(rec.gx, rec.gy);
-        this.spawnRipple(q.x, q.y, 0xf2cf78);
-        if ((rec.code >= 1 && rec.code <= 5) || rec.code === 15 || rec.code === 99) {
-          store.haptic?.('medium');
-          this.spawnBurst(q.x, q.y - 36, 0xffe49c, 10);
-          store.upgradeCell(hit.x, hit.y);
+        const multiMode = store.selectedStructIds.size > 1 || !!p.event?.shiftKey;
+        if (multiMode) {
+          if (rec.code === 99 || rec.code === 17) {
+            sfx.deny?.();
+            store.onToast('Ana Kale ve Sınır Karakolu çoklu yıkıma eklenemez.');
+            return;
+          }
+          if (store.selectedStructIds.has(rec.structId)) {
+            store.selectedStructIds.delete(rec.structId);
+            sfx.click?.();
+          } else {
+            store.selectedStructIds.add(rec.structId);
+            sfx.select?.();
+            this.spawnRipple(q.x, q.y, 0xf2cf78);
+          }
+        } else if (store.selectedStructIds.size === 1 && store.selectedStructIds.has(rec.structId)) {
+          store.selectedStructIds.clear();
+          sfx.click?.();
+        } else {
+          store.selectedStructIds.clear();
+          store.selectedStructIds.add(rec.structId);
+          store.activeSelTab = 'structs';
+          sfx.select?.();
+          this.spawnRipple(q.x, q.y, 0xf2cf78);
         }
+        store.haptic?.('light');
+        store.onDemolishChanged();
         return;
       }
 
-      if (store.tool > 0) return;
-
+      // Boş zemine tıklandıysa seçili yapıları temizle
+      if (store.selectedStructIds.size > 0) {
+        store.selectedStructIds.clear();
+        if (store.selectedUnitIds.size > 0) store.activeSelTab = 'units';
+        sfx.click?.();
+        store.onDemolishChanged();
+        store.onSelectionChanged();
+      }
       store.selectedZoneId = zid;
-      this.spawnRipple(wp.x, wp.y, 0xf0c563);
-      store.moveRegiment(wp.x / WORLD_SCALE, wp.y / WORLD_SCALE);
     });
 
     this.input.on('wheel', (_p, _objs, _dx, dy) => {
@@ -1825,6 +2527,20 @@ export class BlitzScene extends Phaser.Scene {
   update(time, delta) {
     const dtSec = Math.min(0.05, delta / 1000);
     this._syncOceanAndAtmosphere(time, dtSec);
+
+    // WASD / Ok tuşlarıyla akıcı kamera hareketi
+    if (store.mode === 'playing' && !this.zoomingTween) {
+      const kx = (this.camKeys.d || this.camKeys.right ? 1 : 0) - (this.camKeys.a || this.camKeys.left ? 1 : 0);
+      const ky = (this.camKeys.s || this.camKeys.down ? 1 : 0) - (this.camKeys.w || this.camKeys.up ? 1 : 0);
+      if (kx !== 0 || ky !== 0) {
+        const cam = this.cameras.main;
+        const sp = (680 / Math.max(0.05, cam.zoom)) * dtSec;
+        const len = Math.hypot(kx, ky);
+        this._applyCamera(this.focusWx + (kx / len) * sp, this.focusWy + (ky / len) * sp, cam.zoom);
+        this._updateLodVisibility();
+        if (this.gridVisible) this._redrawGrid();
+      }
+    }
 
     if (this.holdState && this.holdRing) {
       const hs = this.holdState;
@@ -1864,31 +2580,150 @@ export class BlitzScene extends Phaser.Scene {
       tg.spr.setScale(tg.baseScale * flick).setAlpha(0.68 * flick);
     }
 
-    const lerpAlpha = Math.min(1, delta / Math.max(90, store.lastDtMs || 500));
-    for (const grp of this.regimentGroups.values()) {
-      const dx = grp.targetX - grp.curX, dy = grp.targetY - grp.curY;
-      const dist = Math.hypot(dx, dy);
-      const isMoving = dist > 4;
-      if (isMoving) { grp.curX += dx * lerpAlpha; grp.curY += dy * lerpAlpha; }
-      else { grp.curX = grp.targetX; grp.curY = grp.targetY; }
-      grp.banner.setPosition(grp.curX, grp.curY - 82);
+    // ---- Bireysel birliklerin interpolasyonu, 8-yön animasyonu ve can çubukları ----
+    const lerpAlpha = Math.min(1, delta / Math.max(85, store.lastDtMs || 280));
+    const uig = this.unitUiGfx;
+    uig?.clear();
+    const camZoom = this.cameras.main.zoom;
+    const pulseA = 0.78 + 0.22 * Math.sin(time * 0.006);
 
-      const face = Math.abs(dx) > Math.abs(dy) * 1.4 ? 'side' : dy < -8 ? 'back' : 'front';
-      const flip = dx < -2;
-      for (const s of grp.soldiers) {
-        const ux = grp.curX + s.ox, uy = grp.curY + s.oy;
-        s.spr.setPosition(ux, uy).setDepth(1000 + (uy / TH2) * 10 + 3);
-        s.shadow.setPosition(ux, uy + 4);
-        if (isMoving) UnitArt.flip(s.spr, flip);
-        if (s.moving !== isMoving || (isMoving && s.face !== face)) {
-          s.moving = isMoving; s.face = face;
-          const anim = UnitArt.key(s.uKey, isMoving ? 'run' : 'idle', isMoving ? face : 'front');
-          if (anim && s.spr.anims.currentAnim?.key !== anim) s.spr.play(anim);
+    for (const u of this.unitSprites.values()) {
+      const dx = u.targetX - u.curX, dy = u.targetY - u.curY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 1.5) {
+        u.curX += dx * lerpAlpha;
+        u.curY += dy * lerpAlpha;
+      } else {
+        u.curX = u.targetX; u.curY = u.targetY;
+      }
+
+      if (!u.spr.visible) continue;
+
+      u.spr.setPosition(u.curX, u.curY).setDepth(1000 + (u.curY / TH2) * 10 + 3);
+      u.shadow.setPosition(u.curX, u.curY + 4);
+      u.selRing.setPosition(u.curX, u.curY + 2);
+      u.prevRing.setPosition(u.curX, u.curY + 2);
+      if (u.selRing.visible) u.selRing.setAlpha(pulseA);
+
+      // 8 yön seçimi (hareket varsa hareket yönü, yoksa sunucu bakış yönü)
+      const dirX = dist > 2 ? dx : u.fx;
+      const dirY = dist > 2 ? dy : u.fy;
+      const { face, flip } = dirToFace(dirX, dirY);
+      u.face = face;
+      u.flip = flip;
+      UnitArt.flip(u.spr, flip);
+
+      let wantAnim = u.state;
+      if (wantAnim === 'idle' && dist > 3) wantAnim = (u.kind === 'knight' || u.kind === 'wolf') ? 'run' : 'walk';
+      if (wantAnim === 'idle') {
+        u.idleAltT -= dtSec;
+        if (u.idleAltT <= 0) {
+          u.idleAltT = 4.5 + Math.random() * 6.5;
+          const alt = u.kind === 'knight' ? 'graze' : 'idle2';
+          const altKey = UnitArt.key(u.uKey, alt, face);
+          if (altKey && altKey.includes(`_${alt}_`)) {
+            u.animKey = altKey;
+            u.spr.play({ key: altKey, repeat: 0 });
+            u.spr.once('animationcomplete-' + altKey, () => { u.animKey = ''; });
+          }
         }
+      }
+      if (wantAnim !== 'idle' || !u.animKey || (!u.animKey.includes('_idle2_') && !u.animKey.includes('_graze_'))) {
+        const key = UnitArt.key(u.uKey, wantAnim, face);
+        if (key && key !== u.animKey) {
+          u.animKey = key;
+          u.spr.play(key);
+        }
+      }
+
+      // Can çubuğu ve bölük numarası (hasarlıysa, seçiliyse veya vahşi kurtsa!)
+      const isSel = u.ownerId === store.myPlayerId && store.selectedUnitIds.has(u.id);
+      const damaged = u.hp < u.mhp;
+      if (uig && camZoom >= 0.20 && (damaged || isSel || u.ownerId === 'wild')) {
+        const bw = u.kind === 'knight' || u.kind === 'paladin' ? 40 : 32;
+        const bh = 5.5;
+        const bx = u.curX - bw * 0.5;
+        const by = u.curY - u.h - 14;
+        const frac = Phaser.Math.Clamp(u.hp / Math.max(1, u.mhp), 0, 1);
+        const col = u.ownerId === store.myPlayerId ? 0x38bdf8 : u.ownerId === 'wild' ? 0xf59e0b : 0xef4444;
+        uig.fillStyle(0x070d14, 0.82).fillRect(bx - 1.5, by - 1.5, bw + 3, bh + 3);
+        uig.fillStyle(col, 0.96).fillRect(bx, by, bw * frac, bh);
       }
     }
 
+    // Hasarlı yapı can çubukları
+    if (uig && camZoom >= 0.22) {
+      for (const st of store.structures || []) {
+        if (st.hp >= st.maxHp || st.hp <= 0) continue;
+        const p = isCamp(st.code) ? iso(st.gx + 0.5, st.gy + 0.5) : iso(st.gx, st.gy);
+        const bw = st.code === 99 ? 90 : isCamp(st.code) ? 62 : 44;
+        const bh = 7;
+        const bx = p.x - bw * 0.5;
+        const by = p.y - (st.code === 99 ? 142 : 96);
+        const frac = Phaser.Math.Clamp(st.hp / Math.max(1, st.maxHp), 0, 1);
+        const col = st.ownerId === store.myPlayerId ? 0x38bdf8 : 0xef4444;
+        uig.fillStyle(0x070d14, 0.85).fillRect(bx - 2, by - 2, bw + 4, bh + 4);
+        uig.fillStyle(col, 0.95).fillRect(bx, by, bw * frac, bh);
+      }
+    }
+
+    // ---- Efektler: oklar, ateş okları, mancınık taşları, kılıç/pençe izleri, dalgalar, cesetler ----
     this.fxGfx.clear();
+
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const pr = this.projectiles[i];
+      pr.t += dtSec;
+      const p = Math.min(1, pr.t / pr.dur);
+      const x = pr.x0 + (pr.x1 - pr.x0) * p;
+      const y = pr.y0 + (pr.y1 - pr.y0) * p - Math.sin(p * Math.PI) * pr.arc;
+      const pPrev = Math.max(0, p - 0.08);
+      const px = pr.x0 + (pr.x1 - pr.x0) * pPrev;
+      const py = pr.y0 + (pr.y1 - pr.y0) * pPrev - Math.sin(pPrev * Math.PI) * pr.arc;
+      const ang = Math.atan2(y - py, x - px);
+
+      if (pr.kind === 'rock') {
+        this.fxGfx.fillStyle(0x3a3d42, 0.95).fillCircle(x, y, 10);
+        this.fxGfx.lineStyle(2.5, 0x8f969e, 0.8).strokeCircle(x, y, 10);
+      } else {
+        const len = pr.kind === 'fire' ? 28 : 24;
+        const tx = x - Math.cos(ang) * len, ty = y - Math.sin(ang) * len;
+        // Rüzgâr izi
+        this.fxGfx.lineStyle(2.5, pr.kind === 'fire' ? 0xff7b24 : 0xfff4d4, 0.40);
+        this.fxGfx.lineBetween(px, py, tx, ty);
+        // Ok gövdesi + ucu
+        this.fxGfx.lineStyle(3.2, 0x6b4423, 0.96).lineBetween(tx, ty, x, y);
+        this.fxGfx.fillStyle(pr.kind === 'fire' ? 0xffaa28 : 0xe5eef8, 1).fillCircle(x, y, pr.kind === 'fire' ? 5.5 : 3.5);
+      }
+
+      if (pr.t >= pr.dur) {
+        this.spawnBurst(pr.x1, pr.y1, pr.kind === 'fire' ? 0xff8c28 : pr.kind === 'rock' ? 0xb8a484 : 0xffe4a0, pr.kind === 'rock' ? 12 : 4);
+        this.projectiles.splice(i, 1);
+      }
+    }
+
+    for (let i = this.slashes.length - 1; i >= 0; i--) {
+      const sl = this.slashes[i];
+      sl.t += dtSec;
+      if (sl.t >= sl.dur) { this.slashes.splice(i, 1); continue; }
+      const p = sl.t / sl.dur;
+      const a = 1 - p;
+      const r = 18 + p * 20;
+      if (sl.isWolf) {
+        // 3 kırmızı kurt pençe/ısırık çizgisi
+        for (const off of [-10, 0, 10]) {
+          const ox = -Math.sin(sl.ang) * off, oy = Math.cos(sl.ang) * off;
+          this.fxGfx.lineStyle(3.5 * a, 0xff453a, a * 0.92);
+          this.fxGfx.lineBetween(sl.x + ox - Math.cos(sl.ang) * r, sl.y + oy - Math.sin(sl.ang) * r,
+            sl.x + ox + Math.cos(sl.ang) * r, sl.y + oy + Math.sin(sl.ang) * r);
+        }
+      } else {
+        this.fxGfx.lineStyle(4.2 * a, 0xfff4d6, a * 0.92);
+        this.fxGfx.beginPath();
+        this.fxGfx.arc(sl.x, sl.y, r, sl.ang - 1.0, sl.ang + 1.0, false);
+        this.fxGfx.strokePath();
+      }
+    }
+
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const rp = this.ripples[i];
       rp.t += dtSec;
@@ -1905,6 +2740,21 @@ export class BlitzScene extends Phaser.Scene {
       const a = 1 - b.t / b.dur;
       this.fxGfx.fillStyle(b.col, a);
       this.fxGfx.fillCircle(b.x, b.y, b.r * a);
+    }
+
+    for (let i = this.corpses.length - 1; i >= 0; i--) {
+      const cp = this.corpses[i];
+      cp.t += dtSec;
+      if (cp.t > cp.dur - 1.2) cp.spr.setAlpha(Math.max(0, (cp.dur - cp.t) / 1.2));
+      if (cp.t >= cp.dur) { cp.spr.destroy(); this.corpses.splice(i, 1); }
+    }
+
+    for (let i = this.floatTexts.length - 1; i >= 0; i--) {
+      const ft = this.floatTexts[i];
+      ft.t += dtSec;
+      ft.tx.y -= 34 * dtSec;
+      if (ft.t > ft.dur * 0.55) ft.tx.setAlpha(Math.max(0, 1 - (ft.t - ft.dur * 0.55) / (ft.dur * 0.45)));
+      if (ft.t >= ft.dur) { ft.tx.destroy(); this.floatTexts.splice(i, 1); }
     }
 
     this.pulsePhase += dtSec * 3.2;
@@ -1926,6 +2776,21 @@ export class BlitzScene extends Phaser.Scene {
         this.pulseGfx.closePath(); this.pulseGfx.strokePath();
         this.pulseGfx.lineStyle(2.2 / zCam, 0xf0c563, 0.55 + pulse * 0.42);
         this.pulseGfx.strokeCircle(z.cx * WORLD_SCALE, z.cy * WORLD_SCALE, (10 + pulse * 3.5) / zCam);
+      }
+    } else if (c && store.mode === 'playing' && store.wolfDens?.length) {
+      // Vahşi kurt bölgelerinin zarif kehribar tehlike halkaları
+      const zCam = Math.max(0.025, this.cameras.main.zoom);
+      const pulse = 0.5 + 0.5 * Math.sin(this.pulsePhase * 0.9);
+      for (const den of store.wolfDens) {
+        if (!den.alive || store.zoneOwners[den.z] !== null) continue;
+        const wx = den.wx * WORLD_SCALE, wy = den.wy * WORLD_SCALE;
+        if (zCam < 0.25) {
+          this.pulseGfx.lineStyle(2.0 / zCam, 0xf59e0b, 0.42 + pulse * 0.32);
+          this.pulseGfx.strokeCircle(wx, wy, (9 + pulse * 3) / zCam);
+        } else {
+          this.pulseGfx.lineStyle(2.4, 0xd97706, 0.24 + pulse * 0.14);
+          this.pulseGfx.strokeEllipse(wx, wy, 260, 150);
+        }
       }
     }
   }

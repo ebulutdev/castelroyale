@@ -107,6 +107,65 @@
       </div>
     </header>
 
+    <!-- SAĞ KENAR KOMPAKT NORTHGARD SEÇİM & BÖLÜK ŞERİDİ -->
+    <aside id="warbandRail" aria-label="Birlik ve Yapı Seçimi">
+      <button id="btnSelectMode" type="button" class="wb-mode" title="Kutu çizerek asker veya yapı seç (seçince harita tekrar kayar) [Boşluk]">
+        <span class="wb-m-ico" id="selModeIco">⛶</span>
+        <span class="wb-m-lbl" id="selModeLbl">SEÇ</span>
+      </button>
+      <button id="btnDemolishMode" type="button" class="wb-mode wb-recycle" title="Yapıları tekli veya çoklu seçip %50 iadeyle kaldır [R]">
+        <span class="wb-m-ico">♻</span>
+        <span class="wb-m-lbl">YIK</span>
+      </button>
+      <div class="wb-sep"></div>
+      <div id="wbTypes" class="wb-types"></div>
+      <div class="wb-sep"></div>
+      <div id="wbSquads" class="wb-squads">
+        <button type="button" class="wb-sq" data-sq="1" title="Bölük 1 (Tuş: 1)"><b>B1</b><span class="sq-cnt">0</span></button>
+        <button type="button" class="wb-sq" data-sq="2" title="Bölük 2 (Tuş: 2)"><b>B2</b><span class="sq-cnt">0</span></button>
+        <button type="button" class="wb-sq" data-sq="3" title="Bölük 3 (Tuş: 3)"><b>B3</b><span class="sq-cnt">0</span></button>
+      </div>
+    </aside>
+
+    <!-- KUTU SEÇİMİ SIRASINDA EKRAN İÇİNDE KALAN KOMPAKT YÜZEN ROZET -->
+    <div id="selBoxHud" class="hidden" aria-hidden="true"></div>
+
+    <!-- ALT SEÇİLİ BİRLİK KOMUTA ÇUBUĞU -->
+    <div id="unitCmdBar" aria-live="polite">
+      <div class="uc-head">
+        <div class="uc-top-row">
+          <span class="uc-summary" id="ucSummary">0 Birlik</span>
+          <button type="button" class="uc-tab-switch hidden" id="btnSwitchToStructs" data-cmd="switchStructs">♻ 0 Yapı</button>
+        </div>
+        <span class="uc-hint">Kaydır: Harita · Hedefe tıkla: Yürü &amp; Saldır</span>
+      </div>
+      <div class="uc-actions">
+        <button type="button" class="uc-btn sq" data-cmd="saveSq1" title="Seçili askerleri Bölük 1 yap">B1</button>
+        <button type="button" class="uc-btn sq" data-cmd="saveSq2" title="Seçili askerleri Bölük 2 yap">B2</button>
+        <button type="button" class="uc-btn sq" data-cmd="saveSq3" title="Seçili askerleri Bölük 3 yap">B3</button>
+        <button type="button" class="uc-btn" data-cmd="stop" title="Seçili birlikleri durdur (X)">Dur</button>
+        <button type="button" class="uc-btn gold" data-cmd="all" title="Tüm orduyu seç (Q)">Tümü</button>
+        <button type="button" class="uc-btn close" data-cmd="clear" title="Seçimi bırak (Esc)">✕</button>
+      </div>
+    </div>
+
+    <!-- ALT YAPI YÖNETİM & GERİ DÖNÜŞÜM ÇUBUĞU (%50 İade + Tekli Yükseltme) -->
+    <div id="demolishBar" aria-live="polite">
+      <div class="uc-head">
+        <div class="uc-top-row">
+          <span class="uc-summary dm-title" id="dmSummary">♻ Yapı Seç (%50 İade)</span>
+          <button type="button" class="uc-tab-switch units hidden" id="btnSwitchToUnits" data-dm="switchUnits">⚔ 0 Asker</button>
+        </div>
+        <span class="uc-hint" id="dmHint">Yapılara tekli tıkla veya kutu çekerek çoklu seç</span>
+      </div>
+      <div class="uc-actions">
+        <button type="button" class="uc-btn gold hidden" id="btnDmUpgrade" data-dm="upgrade">⬆ Yükselt</button>
+        <button type="button" class="uc-btn danger" id="btnDmConfirm" data-dm="confirm" disabled>♻ Kaldır</button>
+        <button type="button" class="uc-btn" data-dm="clear" title="Yapı seçimini temizle">Temizle</button>
+        <button type="button" class="uc-btn close" data-dm="exit" title="Kapat (Esc)">✕</button>
+      </div>
+    </div>
+
     <!-- ORİJİNAL 1v1 KUTUSUZ YÜZEN 3D BLENDER KART YELPAZESİ VE 3 MADALYON -->
     <div id="palette" class="on"></div>
   </div>
