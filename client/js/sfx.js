@@ -185,6 +185,21 @@ export const sfx = {
     tone(290, 460, 0.22, 'triangle', 0.06);
     tone(460, 340, 0.34, 'sine', 0.055, 0.18);
   },
+  /** Alfa Kurt sürü baskını çağrısı: çok sesli uzak kuzey uluması + rüzgâr */
+  wolfPackHowl() {
+    burstNoise(0.55, 420, 0.8, 0.055);
+    tone(240, 440, 0.32, 'triangle', 0.085, 0.0);
+    tone(440, 310, 0.58, 'sine', 0.080, 0.28);
+    tone(310, 520, 0.28, 'sine', 0.052, 0.22);
+    tone(520, 360, 0.48, 'sine', 0.048, 0.46);
+  },
+  /** Kurt İni çöküşü: tok granit moloz + fetih tınısı */
+  denCollapse() {
+    tone(110, 42, 0.34, 'sawtooth', 0.14);
+    burstNoise(0.32, 360, 0.9, 0.16);
+    tone(523, 659, 0.18, 'triangle', 0.08, 0.12);
+    tone(784, 1046, 0.26, 'sine', 0.085, 0.22);
+  },
   /** Yeni asker üretildi bildirimi */
   spawn() {
     tone(440, 587, 0.07, 'triangle', 0.055);

@@ -12,8 +12,190 @@ import { iso, setProj, TW2, TH2 } from './iso.js';
 import { sfx } from './sfx.js';
 
 export const WORLD_SCALE = 5;
+const ISO_ELLIPSE = 0.62;
+const FORM_ISO_Y = 0.82;
+const MIN_BUILD_ZOOM = 0.10;
 
-const UNIT_LABELS = { soldier: 'Kılıçlı', archer: 'Okçu', knight: 'Atlı', paladin: 'Şövalye', wolf: 'Kurt' };
+// GPU Seçici Hanedan Renk Gölgelendiricisi (Phaser 3.90 WebGL MultiPipeline):
+// Blender `_blue` takım kumaşını, kalkanını, kale çatısını ve sancağını sıfır ek VRAM ile
+// her oyuncunun sunucu-otoriteli kanonik `p.color` rengine çevirir (çelik zırh, deri, ahşap ve ten %100 korunur!).
+const TEAM_COLOR_FS = [
+  '#define SHADER_NAME TEAM_COLOR_FS',
+  '#ifdef GL_FRAGMENT_PRECISION_HIGH',
+  'precision highp float;',
+  '#else',
+  'precision mediump float;',
+  '#endif',
+  'uniform sampler2D uMainSampler[%count%];',
+  'varying vec2 outTexCoord;',
+  'varying float outTexId;',
+  'varying float outTintEffect;',
+  'varying vec4 outTint;',
+  'vec3 rgb2hsv(vec3 c) {',
+  '  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);',
+  '  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));',
+  '  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));',
+  '  float d = q.x - min(q.w, q.y);',
+  '  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1.0e-5)), d / (q.x + 1.0e-5), q.x);',
+  '}',
+  'vec3 hsv2rgb(vec3 c) {',
+  '  vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);',
+  '  return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);',
+  '}',
+  'void main() {',
+  '  vec4 texture;',
+  '  %forloop%',
+  '  if (outTintEffect == 2.0) {',
+  '    gl_FragColor = vec4(outTint.bgr * outTint.a, outTint.a);',
+  '    return;',
+  '  }',
+  '  float a = texture.a;',
+  '  if (a < 0.004) {',
+  '    gl_FragColor = vec4(0.0);',
+  '    return;',
+  '  }',
+  '  vec3 src = texture.rgb / a;',
+  '  vec3 teamRgb = outTint.bgr;',
+  '  if (outTintEffect == 1.0) {',
+  '    vec3 filled = mix(src, teamRgb, a);',
+  '    gl_FragColor = vec4(filled * (a * outTint.a), a * outTint.a);',
+  '    return;',
+  '  }',
+  '  vec3 hsv = rgb2hsv(src);',
+  '  float hDist = abs(hsv.x - 0.605);',
+  '  hDist = min(hDist, 1.0 - hDist);',
+  '  float hueMask = 1.0 - smoothstep(0.085, 0.148, hDist);',
+  '  float satMask = smoothstep(0.18, 0.36, hsv.y);',
+  '  float blueDom = smoothstep(0.025, 0.11, src.b - max(src.r, src.g * 0.94));',
+  '  float mask = hueMask * satMask * blueDom;',
+  '  vec3 tHsv = rgb2hsv(teamRgb);',
+  '  float newSat = clamp(hsv.y * clamp(tHsv.y / 0.66, 0.35, 1.35), 0.0, 1.0);',
+  '  float newVal = clamp(hsv.z * mix(0.84, 1.18, tHsv.z), 0.0, 1.0);',
+  '  vec3 recolored = hsv2rgb(vec3(tHsv.x, newSat, newVal));',
+  '  vec3 finalRgb = mix(src, recolored, mask);',
+  '  float outA = a * outTint.a;',
+  '  gl_FragColor = vec4(finalRgb * outA, outA);',
+  '}',
+].join('\n');
+
+function createTeamColorPipeline(game) {
+  const Multi = window.Phaser?.Renderer?.WebGL?.Pipelines?.MultiPipeline;
+  if (!Multi) return null;
+  class TeamColorPipeline extends Multi {
+    constructor(g) {
+      super({ game: g, name: 'TeamColor', fragShader: TEAM_COLOR_FS });
+    }
+  }
+  return new TeamColorPipeline(game);
+}
+
+const UNIT_LABELS = { soldier: 'Kılıçlı', archer: 'Okçu', knight: 'Atlı', paladin: 'Şövalye', wolf: 'Kurt', wolf_alpha: 'Alfa Kurt' };
+const ROMAN_SQUAD = ['', 'I', 'II', 'III'];
+
+// Seçim kutusu HUD için fırçalanmış altın/fildişi (#ebd5a7) 1.75px inline SVG mikro ikonlar (sıfır sistem emojisi!)
+const BOX_SVG = {
+  box: '<svg class="sb-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M3 6.5V3h3.5M11.5 3H15v3.5M15 11.5V15h-3.5M6.5 15H3v-3.5"/></svg>',
+  sword: '<svg class="sb-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 3.5L7 11M11.8 3.5h2.7v2.7M5.2 9.2l3.6 3.6M3.5 14.5l3-3"/></svg>',
+  shield: '<svg class="sb-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M9 2.5l5.2 2v4.3c0 3.4-2.2 5.7-5.2 6.9-3-1.2-5.2-3.5-5.2-6.9V4.5L9 2.5z"/></svg>',
+  crown: '<svg class="sb-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M3 13.5h12L16 6l-3.6 2.8L9 4.2 5.6 8.8 2 6l1 7.5z"/></svg>',
+  bow: '<svg class="sb-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M5.5 3.2c4.8 1.6 6.7 5.2 5.2 11.6M5.5 3.2L11 14.8M3.2 9h11.3M12.2 6.8L14.6 9l-2.4 2.2"/></svg>',
+  horse: '<svg class="sb-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 14.5v-4.2l3.2-4.8 3.3-2 3 2.5-1.8 2.6-2.7-.4-1.5 2.4h4.5v3.9"/></svg>',
+  recycle: '<svg class="sb-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 4.2L9 2.5l2.8 1.7M14.2 8.2l1.3 3-2.3 2.3M3.8 8.2l-1.3 3 2.3 2.3M5.8 14.2h6.4"/></svg>',
+};
+
+// Sunucuyla birebir 3-Hat Savaş & Toplanma Meydanı Formasyonu (yönlü V-okları ve ön cephe yayı için)
+function computeClientTacticalSlots(units, cx, cy, fwdX, fwdY, { tight = false } = {}) {
+  const fLen = Math.hypot(fwdX, fwdY) || 1;
+  const fx = fwdX / fLen, fy = fwdY / fLen;
+  const rightX = -fy, rightY = fx;
+  const front = [], flanks = [], back = [];
+  for (const u of units) {
+    if (u.kind === 'archer') back.push(u);
+    else if (u.kind === 'knight') flanks.push(u);
+    else front.push(u);
+  }
+  front.sort((a, b) => (a.kind === 'paladin' ? 0 : 1) - (b.kind === 'paladin' ? 0 : 1) || a.id - b.id);
+  const orderedFront = [];
+  front.forEach((u, idx) => (idx % 2 === 0 ? orderedFront.push(u) : orderedFront.unshift(u)));
+  back.sort((a, b) => a.id - b.id);
+  flanks.sort((a, b) => a.id - b.id);
+
+  const sp = (tight ? 15.5 : 16.5) * WORLD_SCALE;
+  const rowSp = 15.5 * WORLD_SCALE;
+  const knightSp = 19.5 * WORLD_SCALE;
+  const knightRowSp = 19.5 * WORLD_SCALE;
+
+  const calcGrid = (n) => {
+    if (!n) return { rows: 0, cols: 0 };
+    const idealCols = Math.max(5, Math.ceil(Math.sqrt(n * 2.5)));
+    const rows = Math.ceil(n / idealCols);
+    const cols = Math.ceil(n / rows);
+    return { rows, cols };
+  };
+
+  const fg = calcGrid(orderedFront.length);
+  const bg = calcGrid(back.length);
+  const lineGap = (fg.rows > 0 && bg.rows > 0) ? (tight ? 17.5 : 21.0) * WORLD_SCALE : 0;
+  const frontSpan = fg.rows > 0 ? (fg.rows - 1) * rowSp : 0;
+  const backSpan = bg.rows > 0 ? (bg.rows - 1) * rowSp : 0;
+  const totalSpan = frontSpan + lineGap + backSpan;
+  const frontDepth = fg.rows > 0 ? (totalSpan * 0.5) : 0;
+  const backDepth = bg.rows > 0 ? (fg.rows > 0 ? (frontDepth - frontSpan - lineGap) : (backSpan * 0.5)) : 0;
+
+  const out = [];
+  let maxAbsLat = sp * 0.6;
+  const placeBlock = (arr, grid, depthOffset, role) => {
+    if (!arr.length) return;
+    arr.forEach((u, i) => {
+      const r = Math.floor(i / grid.cols);
+      const inRow = r === grid.rows - 1 ? arr.length - r * grid.cols : grid.cols;
+      const lat = ((i % grid.cols) - (inRow - 1) / 2) * sp;
+      const dep = depthOffset - r * rowSp;
+      if (Math.abs(lat) > maxAbsLat) maxAbsLat = Math.abs(lat);
+      out.push({
+        wx: cx + rightX * lat + fx * dep,
+        wy: cy + (rightY * lat + fy * dep) * FORM_ISO_Y,
+        kind: u.kind,
+        role,
+        fx,
+        fy,
+      });
+    });
+  };
+
+  placeBlock(orderedFront, fg, frontDepth, 'front');
+  placeBlock(back, bg, backDepth, 'back');
+
+  const coreCols = Math.max(fg.cols, bg.cols);
+  const wingBase = coreCols > 0 ? ((coreCols - 1) * 0.5 * sp + knightSp) : (knightSp * 0.5);
+  const flankStartDep = fg.rows > 0 ? frontDepth : (bg.rows > 0 ? backDepth : 0);
+  flanks.forEach((u, i) => {
+    const side = i % 2 === 0 ? 1 : -1;
+    const rank = Math.floor(i / 2);
+    const lat = side * (wingBase + (rank % 2) * knightSp);
+    const dep = flankStartDep - Math.floor(rank / 2) * knightRowSp;
+    if (Math.abs(lat) > maxAbsLat) maxAbsLat = Math.abs(lat);
+    out.push({
+      wx: cx + rightX * lat + fx * dep,
+      wy: cy + (rightY * lat + fy * dep) * FORM_ISO_Y,
+      kind: u.kind,
+      role: 'flank',
+      fx,
+      fy,
+    });
+  });
+
+  const leadDep = fg.rows > 0 ? frontDepth : (bg.rows > 0 ? backDepth : 0);
+  out.arcInfo = {
+    cx,
+    cy,
+    fx,
+    fy,
+    frontDep: leadDep + 12 * WORLD_SCALE,
+    halfW: Math.max(38, maxAbsLat + 18),
+  };
+  return out;
+}
 
 function dirToFace(dx, dy) {
   if (Math.hypot(dx, dy) < 0.01) return { face: 'front', flip: false };
@@ -130,6 +312,8 @@ export class BlitzScene extends Phaser.Scene {
     this.gridVisible = false;
 
     this.unitSprites = new Map();
+    this.wolfDenSprites = new Map();
+    this.raidAlerts = [];
     this.unitUiGfx = null;
     this.selBoxGfx = null;
     this.selBoxHudEl = null;
@@ -141,12 +325,17 @@ export class BlitzScene extends Phaser.Scene {
     this.camKeys = { w: false, a: false, s: false, d: false, up: false, down: false, left: false, right: false };
 
     this.ripples = [];
+    this.ghostSlots = [];
+    this.ghostArcs = [];
+    this.formAim = null;
+    this.squadBadges = [];
     this.bursts = [];
     this.projectiles = [];
     this.slashes = [];
     this.corpses = [];
     this.floatTexts = [];
     this._lastSfxTs = {};
+    this.lastGroundTap = { wx: 0, wy: 0, t: 0 };
 
     // 1v1 Düzenleme & Jest durumu
     this.edit = null;
@@ -197,7 +386,7 @@ export class BlitzScene extends Phaser.Scene {
 
     // 3) Yeni Blender 5.3 Blitz Yapıları & 16 Kare Animasyonlu Odak Objeleri
     const BS = M.blitz_structures || {};
-    for (const k of ['c_lumber', 'outpost_frontier', 'scout_tower_1', 'scout_tower_2', 'scout_tower_3', 'scout_tower_4', 'scout_tower_5']) {
+    for (const k of ['c_lumber', 'outpost_frontier', 'wolf_den', 'wolf_den_ruined', 'scout_tower_1', 'scout_tower_2', 'scout_tower_3', 'scout_tower_4', 'scout_tower_5']) {
       if (BS[k]?.file) this.load.image(`bs_${k}`, BS[k].file);
     }
     const P3 = M.props3d || {};
@@ -233,6 +422,18 @@ export class BlitzScene extends Phaser.Scene {
     if (store.manifest?.proj) setProj(store.manifest.proj);
     this.power = new PowerManager(this.game);
     store.power = this.power;
+    this.hasTeamShader = false;
+    if (this.game?.renderer?.pipelines?.add) {
+      try {
+        if (!this.game.renderer.pipelines.has('TeamColor')) {
+          const pipe = createTeamColorPipeline(this.game);
+          if (pipe) this.game.renderer.pipelines.add('TeamColor', pipe);
+        }
+        this.hasTeamShader = this.game.renderer.pipelines.has('TeamColor');
+      } catch (err) {
+        console.warn('TeamColor shader devre dışı (fallback):', err);
+      }
+    }
     if (store.manifest?.units) UnitArt.create(this);
 
     this._buildTorchGlowTexture();
@@ -284,24 +485,52 @@ export class BlitzScene extends Phaser.Scene {
     this.selBoxHudEl = document.getElementById('selBoxHud');
 
     this.ghostCostText = this.add.text(0, 0, '', {
-      fontFamily: 'Plus Jakarta Sans, sans-serif', fontSize: '20px', fontStyle: '800',
-      color: '#ffecb2', backgroundColor: 'rgba(9, 20, 32, 0.88)', padding: { x: 10, y: 4 },
+      fontFamily: 'Manrope, -apple-system, sans-serif', fontSize: '20px', fontStyle: '800',
+      color: '#ffecb2', backgroundColor: 'rgba(9, 20, 32, 0.88)', padding: { x: 10, y: 5 },
     }).setOrigin(0.5, 1).setDepth(8650).setVisible(false);
 
     this.overlayGfx = this.add.graphics().setDepth(9100);
     this.strategicBorderGfx = this.add.graphics().setDepth(9200);
     this.pulseGfx = this.add.graphics().setDepth(9300);
 
-    // 4) HANEDAN KRALLIK SANCAK PLAKALARI (Solunda krallık kalkan arması + koyu arduvaz taş plaka + altın çerçeve)
+    // 4) HANEDAN KRALLIK SANCAK PLAKALARI (yalnızca dolu krallıklar için — BOŞ KIYI metni YOK!)
     for (let i = 0; i < 8; i++) {
       const cont = this.add.container(0, 0).setDepth(9400).setVisible(false);
       const bg = this.add.graphics();
       const txt = this.add.text(10, 0, '', {
-        fontFamily: 'Plus Jakarta Sans, sans-serif', fontSize: '22px', fontStyle: '800',
-        color: '#f8efd8',
+        fontFamily: 'Alegreya SC, Alegreya, Georgia, serif', fontSize: '23px', fontStyle: '700',
+        color: '#f8efd8', padding: { x: 2, y: 4 },
       }).setOrigin(0, 0.5);
       cont.add([bg, txt]);
       this.slotLabels.push({ cont, bg, txt, lastKey: '' });
+    }
+
+    // 5) Bölük Sancak Rozetleri (I · 8, II · 4, III · 2 ve Seçili Tabur) — saha içi yüzen flama rozetleri
+    this.squadBadges = [];
+    for (let i = 0; i < 4; i++) {
+      const cont = this.add.container(0, 0).setDepth(8880).setVisible(false);
+      const bg = this.add.graphics();
+      const txt = this.add.text(4, 0, '', {
+        fontFamily: 'Manrope, -apple-system, sans-serif', fontSize: '12px', fontStyle: '800',
+        color: '#f5e8c8', padding: { x: 1, y: 2 },
+      }).setOrigin(0.5, 0.5);
+      cont.add([bg, txt]);
+      this.squadBadges.push({ cont, bg, txt, lastSig: '' });
+    }
+
+    // 6) Uzak Kıta Haritası Stratejik Ordu Önizleme Sancakları (harita büyütülünce / uzaklaşınca askerler ASLA kaybolmaz!)
+    this.armyMarkers = [];
+    this._armyMarkerHits = [];
+    this._lastFocusedZoneId = null;
+    for (let i = 0; i < 32; i++) {
+      const cont = this.add.container(0, 0).setDepth(9450).setVisible(false);
+      const bg = this.add.graphics();
+      const txt = this.add.text(0, 1, '', {
+        fontFamily: 'Manrope, -apple-system, sans-serif', fontSize: '12px', fontStyle: '800',
+        color: '#fff8e6', stroke: '#070d14', strokeThickness: 3, padding: { x: 1, y: 1 },
+      }).setOrigin(0.5, 0.5);
+      cont.add([bg, txt]);
+      this.armyMarkers.push({ cont, bg, txt, lastSig: '' });
     }
 
     this._bindInputs();
@@ -574,14 +803,27 @@ export class BlitzScene extends Phaser.Scene {
         .setAlpha(isWinter ? 0.20 : 0.48);
     }
 
-    // 2) Nefes alan kıyı köpüğü & canlı iç göl parıltısı / halkaları
+    // 2) Derin okyanus kabartma kıyı gölgesi + zarif kıyı dalgası & canlı iç göl parıltısı
     const wg = this.waterFxGfx;
     if (wg) {
       wg.clear();
-      const surfWave = 0.5 + 0.5 * Math.sin(tSec * 1.55);
-      const surfAlpha = isWinter ? 0.07 : (0.10 + surfWave * 0.14);
-      const surfWidth = (isWinter ? 18 : (22 + surfWave * 16));
-      wg.lineStyle(surfWidth, isWinter ? 0xdbeeff : 0xb8f0fa, surfAlpha);
+      // Kıyı altına hafif güneydoğu derinlik gölgesi (adayı denizden kabartmalı şekilde ayırır!)
+      const shW = Phaser.Math.Clamp(22 * (1 / Math.max(0.035, z)), 18, 95);
+      wg.lineStyle(shW, 0x030a12, isWinter ? 0.14 : 0.22);
+      for (let i = 0; i < this._coastEdgePaths.length; i++) {
+        const path = this._coastEdgePaths[i];
+        wg.beginPath();
+        for (let k = 0; k < path.length; k++) {
+          const sx = path[k][0] + 24, sy = path[k][1] + 32;
+          if (k === 0) wg.moveTo(sx, sy); else wg.lineTo(sx, sy);
+        }
+        wg.strokePath();
+      }
+      // Sert sticker parıltısı yerine ince, nefes alan yarı-saydam kıyı köpüğü fısıltısı
+      const surfWave = 0.5 + 0.5 * Math.sin(tSec * 1.45);
+      const surfAlpha = isWinter ? 0.05 : (0.055 + surfWave * 0.075);
+      const surfWidth = isWinter ? 10 : (10 + surfWave * 8);
+      wg.lineStyle(surfWidth, isWinter ? 0xdbeeff : 0xcaf3fa, surfAlpha);
       for (let i = 0; i < this._coastEdgePaths.length; i++) {
         const path = this._coastEdgePaths[i];
         wg.beginPath();
@@ -625,12 +867,13 @@ export class BlitzScene extends Phaser.Scene {
       if (cs.spr.y > this.tacticalH + 1600) cs.spr.y = -1600;
     }
 
-    // 4) Mevsim partikülleri & 3 süzülen martı (ekran uzayında hafif, object-pooled)
+    // 4) Mevsim partikülleri (YALNIZCA yakın taktik görünümde — uzak okyanusta beyaz benek YOK!) & 3 süzülen martı
     const ag = this.atmoGfx;
     if (ag) {
       ag.clear();
       const view = cam.worldView;
-      const pCount = profile === 'eco' ? 0 : profile === 'balanced' ? 14 : this.atmoParticles.length;
+      const showAtmoDust = z >= 0.14;
+      const pCount = (!showAtmoDust || profile === 'eco') ? 0 : profile === 'balanced' ? 14 : this.atmoParticles.length;
       const season = store.season || 'spring';
       const pCol = season === 'winter' ? 0xf0f8ff : season === 'autumn' ? 0xe07834 : 0xfff2c2;
       const pAlpha = season === 'winter' ? 0.55 : season === 'autumn' ? 0.48 : 0.34;
@@ -691,38 +934,43 @@ export class BlitzScene extends Phaser.Scene {
     this.redrawBorders(true);
   }
 
-  /** Northgard tarzı çok zarif, zoom-uyumlu kesikli haritacı bölge çizgileri (3D araziyi boğmaz!) */
+  /** Çift katmanlı gravür haritacı bölge sınırları (oyuk koyu gölge + ince sıcak parşömen ışıltısı) */
   _drawSubtleZoneEdges(continent, px = 5) {
     const g = this.zoneEdgesGfx;
     if (!g || !continent) return;
     g.clear();
-    const dashLen = 8 * px;
-    const gapLen = 7 * px;
-    g.lineStyle(1.1 * px, 0x0b1620, 0.18);
-    for (const e of continent.edges) {
-      if (e.zoneB === -1 || !e.path || e.path.length < 2) continue;
-      let carry = 0;
-      let drawing = true;
-      for (let i = 0; i < e.path.length - 1; i++) {
-        let x0 = e.path[i][0] * WORLD_SCALE, y0 = e.path[i][1] * WORLD_SCALE;
-        const x1 = e.path[i + 1][0] * WORLD_SCALE, y1 = e.path[i + 1][1] * WORLD_SCALE;
-        let segLen = Math.hypot(x1 - x0, y1 - y0);
-        if (segLen < 1e-3) continue;
-        const ux = (x1 - x0) / segLen, uy = (y1 - y0) / segLen;
-        while (segLen > 0) {
-          const target = (drawing ? dashLen : gapLen) - carry;
-          const step = Math.min(segLen, target);
-          const nx = x0 + ux * step, ny = y0 + uy * step;
-          if (drawing) {
-            g.beginPath(); g.moveTo(x0, y0); g.lineTo(nx, ny); g.strokePath();
-          }
-          x0 = nx; y0 = ny; segLen -= step; carry += step;
-          if (carry >= (drawing ? dashLen : gapLen) - 1e-3) {
-            carry = 0; drawing = !drawing;
+    const dashLen = 9.5 * px;
+    const gapLen = 7.5 * px;
+    const drawDashedPass = (lineW, col, alpha, ox, oy) => {
+      g.lineStyle(lineW, col, alpha);
+      for (const e of continent.edges) {
+        if (e.zoneB === -1 || !e.path || e.path.length < 2) continue;
+        let carry = 0;
+        let drawing = true;
+        for (let i = 0; i < e.path.length - 1; i++) {
+          let x0 = e.path[i][0] * WORLD_SCALE + ox, y0 = e.path[i][1] * WORLD_SCALE + oy;
+          const x1 = e.path[i + 1][0] * WORLD_SCALE + ox, y1 = e.path[i + 1][1] * WORLD_SCALE + oy;
+          let segLen = Math.hypot(x1 - x0, y1 - y0);
+          if (segLen < 1e-3) continue;
+          const ux = (x1 - x0) / segLen, uy = (y1 - y0) / segLen;
+          while (segLen > 0) {
+            const target = (drawing ? dashLen : gapLen) - carry;
+            const step = Math.min(segLen, target);
+            const nx = x0 + ux * step, ny = y0 + uy * step;
+            if (drawing) {
+              g.beginPath(); g.moveTo(x0, y0); g.lineTo(nx, ny); g.strokePath();
+            }
+            x0 = nx; y0 = ny; segLen -= step; carry += step;
+            if (carry >= (drawing ? dashLen : gapLen) - 1e-3) {
+              carry = 0; drawing = !drawing;
+            }
           }
         }
       }
-    }
+    };
+    // Alt oyuk gölge + 0.7px kaydırılmış sıcak parşömen kenar parıltısı (kabartmalı harita çizgisi)
+    drawDashedPass(1.35 * px, 0x061018, 0.24, 0, 0);
+    drawDashedPass(0.72 * px, 0xf4e8c8, 0.14, 0.7 * px, 0.7 * px);
   }
 
   syncState() {
@@ -738,6 +986,7 @@ export class BlitzScene extends Phaser.Scene {
     this.redrawBorders(false);
     this._syncSlotLabels();
     this._syncStructures();
+    this._syncWolfDens();
     this._syncUnits();
     this._updateLodVisibility();
   }
@@ -755,12 +1004,99 @@ export class BlitzScene extends Phaser.Scene {
     this._redrawGrid();
   }
 
+  /** Sunucu NavGrid ile birebir dağ/göl arazi engeli kontrolü (inşa hayaleti anlık uyarısı için) */
+  _isTerrainBlocked(wx, wy) {
+    const c = store.continent;
+    if (!c) return false;
+    const lx = wx / WORLD_SCALE;
+    const ly = wy / WORLD_SCALE;
+    for (const m of store.mountains || []) {
+      const dx = lx - m.lx, dy = ly - m.ly;
+      const r = (m.r || 26) * 0.94;
+      if (dx * dx + dy * dy <= r * r) return true;
+    }
+    const L_TO_M = 5.0 / (48 * Math.SQRT2);
+    const zones = c.zones || [];
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      if (z.biome !== 'lake_fish') continue;
+      const dxM = (lx - z.cx) * L_TO_M, dyM = (ly - z.cy) * L_TO_M;
+      if (dxM * dxM + dyM * dyM > 78) continue;
+      const inLake = (xM, yM) => {
+        const ang = Math.atan2(yM, xM);
+        const rad = 4.35 + 0.80 * Math.sin(ang * 3.0 + z.id) + 0.45 * Math.cos(ang * 2.0 - z.id * 0.7) + 0.55;
+        return Math.hypot(xM * 0.88, yM * 1.12) < rad;
+      };
+      if (inLake(dxM, dyM) || inLake(dxM, dyM - 0.85)) return true;
+    }
+    return false;
+  }
+
   _redrawGrid() {
     const g = this.gridGfx;
     if (!g || !this.gridVisible || store.mode !== 'playing' || !store.continent) return;
     const cam = this.cameras.main;
-    if (cam.zoom < 0.28) { g.clear().setVisible(false); return; }
+    if (cam.zoom < MIN_BUILD_ZOOM) { g.clear().setVisible(false); return; }
     g.clear().setVisible(true);
+
+    const isOutpost = store.tool === 17;
+    const myId = store.myPlayerId;
+    const zones = store.continent.zones;
+
+    // Uzak/Orta zoomda (0.10..0.22): inşa edilebilir tüm bölgeleri zarif ışıkla vurgula + imleç çevresinde 7×7 kare kılavuz çiz!
+    if (cam.zoom < 0.22) {
+      const strokeW = Math.max(2.2, 1.9 / cam.zoom);
+      for (let zi = 0; zi < zones.length; zi++) {
+        const z = zones[zi];
+        const owner = store.zoneOwners[zi];
+        let valid = owner === myId;
+        let col = 0xe5c168;
+        if (isOutpost) {
+          const activeDen = (store.wolfDens || []).some((d) => d.z === zi && !d.dead);
+          valid = owner === null && !activeDen && z.neighbors.some((n) => store.zoneOwners[n] === myId)
+            && !(z.isSpawn && store.peaceLeft > 0);
+          col = 0x5eead4;
+        }
+        if (!valid) continue;
+        g.fillStyle(col, 0.11);
+        g.lineStyle(strokeW, col, 0.45);
+        g.beginPath();
+        for (let i = 0; i < z.poly.length; i++) {
+          const x = z.poly[i][0] * WORLD_SCALE, y = z.poly[i][1] * WORLD_SCALE;
+          if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+        }
+        g.closePath();
+        g.fillPath();
+        g.strokePath();
+      }
+
+      // İmleç / aktif düzenleme noktası çevresinde 7×7 yerel izometrik kılavuz halesi
+      const anchor = this.edit?.at || this.edit?.end || this.hoverCell;
+      if (anchor) {
+        const cx0 = anchor.x, cy0 = anchor.y;
+        const rad = 3;
+        const lineW = Math.max(1.8, 1.35 / cam.zoom);
+        for (let dx = -rad; dx <= rad; dx++) {
+          for (let dy = -rad; dy <= rad; dy++) {
+            const gx = cx0 + dx, gy = cy0 + dy;
+            const p = iso(gx, gy);
+            const zid = this.hitTestZone(p.x, p.y);
+            if (zid < 0) continue;
+            const owner = store.zoneOwners[zid];
+            const okZone = isOutpost
+              ? (owner === null && zones[zid].neighbors.some((n) => store.zoneOwners[n] === myId))
+              : (owner === myId);
+            if (!okZone) continue;
+            const occ = this.allOcc.has(ckey(gx, gy)) || this._isTerrainBlocked(p.x, p.y);
+            const falloff = 1 - Math.hypot(dx, dy) / (rad + 1.4);
+            g.lineStyle(lineW, occ ? 0xff7058 : (isOutpost ? 0x5eead4 : 0xf5e2b0), Math.max(0.10, falloff * (occ ? 0.34 : 0.48)));
+            const pts = [[gx - 0.5, gy - 0.5], [gx + 0.5, gy - 0.5], [gx + 0.5, gy + 0.5], [gx - 0.5, gy + 0.5]].map(([u, v]) => iso(u, v));
+            g.strokePoints(pts, true);
+          }
+        }
+      }
+      return;
+    }
 
     const view = cam.worldView;
     const corners = [
@@ -773,10 +1109,6 @@ export class BlitzScene extends Phaser.Scene {
     const maxGx = Math.ceil(Math.max(...corners.map((c) => c.x)));
     const minGy = Math.floor(Math.min(...corners.map((c) => c.y)));
     const maxGy = Math.ceil(Math.max(...corners.map((c) => c.y)));
-
-    const isOutpost = store.tool === 17;
-    const myId = store.myPlayerId;
-    const zones = store.continent.zones;
 
     for (let gx = minGx; gx <= maxGx; gx++) {
       for (let gy = minGy; gy <= maxGy; gy++) {
@@ -793,12 +1125,27 @@ export class BlitzScene extends Phaser.Scene {
           col = 0x5eead4; alpha = 0.34;
         }
         if (!show) continue;
-        const occ = this.allOcc.has(ckey(gx, gy));
+        const occ = this.allOcc.has(ckey(gx, gy)) || this._isTerrainBlocked(p.x, p.y);
         g.lineStyle(1.5, occ ? 0xff7058 : col, occ ? 0.16 : alpha);
         const pts = [[gx - 0.5, gy - 0.5], [gx + 0.5, gy - 0.5], [gx + 0.5, gy + 0.5], [gx - 0.5, gy + 0.5]].map(([u, v]) => iso(u, v));
         g.strokePoints(pts, true);
       }
     }
+  }
+
+  /** Tüm oyuncuların gördüğü ortak kanonik krallık rengi (0xRRGGBB) */
+  _ownerColorInt(ownerId) {
+    if (!ownerId || ownerId === 'wild') return 0xd97706;
+    const p = store.players?.[ownerId];
+    if (p?.color) return hexToInt(p.color);
+    return ownerId === store.myPlayerId ? 0x2e86de : 0xe03c3c;
+  }
+
+  /** Bir sprite veya yapıya o oyuncunun kanonik krallık rengini seçici GPU shader ile uygular */
+  _applyTeamShader(obj, ownerId) {
+    if (!this.hasTeamShader || !obj || !ownerId || ownerId === 'wild') return obj;
+    obj.setPipeline('TeamColor').setTint(this._ownerColorInt(ownerId));
+    return obj;
   }
 
   _placeIsoSprite(name, gx, gy, depth, alpha = 1, tint = null) {
@@ -826,10 +1173,16 @@ export class BlitzScene extends Phaser.Scene {
       const [gx, gy] = k.split(',').map(Number);
       const d = depthBase + (gx + gy) * 10;
 
+      const useTeamColor = tint === null && alpha >= 0.99 && !!c.ownerId && c.ownerId !== 'wild';
+
       if (c.code === 99) {
         const tk = `tower_${c.team}_${Math.min(5, Math.max(1, c.level || 1))}`;
         const img = this._placeIsoSprite(tk, gx, gy, d + 2, alpha, tint);
-        if (img) { objs.push(img); if (collectHits) hits.push({ img, gx, gy, structId: c.structId }); }
+        if (img) {
+          if (useTeamColor) this._applyTeamShader(img, c.ownerId);
+          objs.push(img);
+          if (collectHits) hits.push({ img, gx, gy, structId: c.structId });
+        }
         continue;
       }
 
@@ -881,13 +1234,18 @@ export class BlitzScene extends Phaser.Scene {
           if (this.textures.exists(bKey)) {
             const ban = this.add.image(0, -34, bKey).setOrigin(0.5, 0.72).setScale(0.54);
             if (tint !== null) ban.setTint(tint);
+            else if (useTeamColor) this._applyTeamShader(ban, c.ownerId);
             cont.add(ban);
           }
           objs.push(cont);
           if (collectHits) hits.push({ img: cont, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
         } else if (C?.[kind]?.[c.team]) {
           const img = this._placeIsoSprite(C[kind][c.team], gx, gy, d + 2, alpha, tint);
-          if (img) { objs.push(img); if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId }); }
+          if (img) {
+            if (useTeamColor) this._applyTeamShader(img, c.ownerId);
+            objs.push(img);
+            if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
+          }
         }
         continue;
       }
@@ -911,7 +1269,11 @@ export class BlitzScene extends Phaser.Scene {
         const tk = tDef?.[c.team];
         if (tk) {
           const img = this._placeIsoSprite(tk, gx, gy, d + 1, alpha, tint);
-          if (img) { objs.push(img); if (collectHits) hits.push({ img, gx, gy, structId: c.structId }); }
+          if (img) {
+            if (useTeamColor) this._applyTeamShader(img, c.ownerId);
+            objs.push(img);
+            if (collectHits) hits.push({ img, gx, gy, structId: c.structId });
+          }
         }
       }
     }
@@ -920,7 +1282,7 @@ export class BlitzScene extends Phaser.Scene {
 
   _syncStructures() {
     const structs = store.structures || [];
-    const sig = structs.map((s) => `${s.id}:${s.code}:${s.level}:${s.gx},${s.gy}:${s.ownerId}`).join('|');
+    const sig = structs.map((s) => `${s.id}:${s.code}:${s.level}:${s.gx},${s.gy}:${s.ownerId}:${store.players?.[s.ownerId]?.color || ''}`).join('|');
     if (sig === this._lastStructSig) return;
     this._lastStructSig = sig;
 
@@ -940,7 +1302,7 @@ export class BlitzScene extends Phaser.Scene {
 
     for (const st of structs) {
       const isMe = st.ownerId === myId;
-      const team = isMe ? 'blue' : 'red';
+      const team = this.hasTeamShader ? 'blue' : (isMe ? 'blue' : 'red');
       const owner = store.players[st.ownerId];
       const rec = { gx: st.gx, gy: st.gy, code: st.code, level: st.level, structId: st.id, ownerId: st.ownerId, zoneId: st.zoneId };
 
@@ -985,11 +1347,28 @@ export class BlitzScene extends Phaser.Scene {
           const wp = iso(st.gx + 1.05, st.gy + 0.95);
           const worker = this.add.sprite(wp.x, wp.y, 'u_' + uKey, UnitArt.firstFrame(uKey))
             .setOrigin(um.ax / um.fw, um.ay / um.fh).setScale(1 / (um.k || 1.8)).setDepth(baseD + 5);
-          if (st.code === 16) worker.setTint(0xe8d0a8);
+          if (this.hasTeamShader) this._applyTeamShader(worker, st.ownerId);
+          else if (st.code === 16) worker.setTint(0xe8d0a8);
           const animKey = UnitArt.key(uKey, 'work', 'front') || UnitArt.key(uKey, 'idle', 'front');
           if (animKey) worker.play(animKey);
           this.structWorkers.push(worker);
         }
+      }
+
+      // Yükseltilmiş Kışlalar (Sv.2..Sv.5) ve İzci Kuleleri üzerinde zarif seviye rozeti
+      if ((st.code === 11 || st.code === 12 || st.code === 15) && (st.level || 1) >= 2) {
+        const bCont = this.add.container(p.x, p.y - 84).setDepth(baseD + 12);
+        const bg = this.add.graphics();
+        const kCol = this._ownerColorInt(st.ownerId);
+        bg.fillStyle(0x09111a, 0.90).fillRoundedRect(-21, -10, 42, 20, 4);
+        bg.fillStyle(kCol, 0.96).fillRoundedRect(-19, -8, 4, 16, 2);
+        bg.lineStyle(1.4, 0xe5c168, 0.92).strokeRoundedRect(-21, -10, 42, 20, 4);
+        const txt = this.add.text(3, 0, `Sv.${st.level}`, {
+          fontFamily: 'Manrope, -apple-system, sans-serif', fontSize: '12px', fontStyle: '800',
+          color: '#fef0c7',
+        }).setOrigin(0.5, 0.5);
+        bCont.add([bg, txt]);
+        this.structBadges.push(bCont);
       }
     }
 
@@ -1019,28 +1398,42 @@ export class BlitzScene extends Phaser.Scene {
     const okSet = new Set();
     const badSet = new Set();
     const validList = [];
+    let lastReason = 'Uygun değil';
 
     for (const [gx, gy] of cells) {
       const k = ckey(gx, gy);
-      if (this.allOcc.has(k)) continue;
-      const zid = this.zoneAtGrid(gx, gy);
+      if (this.allOcc.has(k)) { lastReason = 'Alan dolu'; continue; }
+      const p = iso(gx, gy);
+      const zid = this.hitTestZone(p.x, p.y);
       const inMine = zid >= 0 && store.zoneOwners[zid] === store.myPlayerId;
-      const good = inMine && remG >= cost.gold && remW >= cost.wood;
-      if (good) { remG -= cost.gold; remW -= cost.wood; validList.push([gx, gy]); }
+      const blockedTerrain = inMine && this._isTerrainBlocked(p.x, p.y);
+      const afford = remG >= cost.gold && remW >= cost.wood;
+      const good = inMine && !blockedTerrain && afford;
+      if (good) {
+        remG -= cost.gold; remW -= cost.wood; validList.push([gx, gy]);
+      } else {
+        if (!inMine) lastReason = 'Kendi toprağına kur';
+        else if (blockedTerrain) lastReason = 'Dağ/Göl üstü';
+        else if (!afford) lastReason = 'Kaynak yetersiz';
+      }
       all.set(k, { code: tier, team: 'blue', ownerId: store.myPlayerId });
       (good ? okSet : badSet).add(k);
     }
 
+    const camZoom = Math.max(0.10, this.cameras.main?.zoom || 0.5);
+    const strokeW = Math.max(2.2, 1.5 / camZoom);
     const dg = this.add.graphics().setDepth(4990);
     for (const k of okSet) {
       const [x, y] = k.split(',').map(Number);
-      dg.fillStyle(0x5eead4, 0.28);
-      dg.fillPoints([[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]].map(([u, v]) => iso(u, v)), true);
+      const pts = [[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]].map(([u, v]) => iso(u, v));
+      dg.fillStyle(0x5eead4, 0.30).fillPoints(pts, true);
+      dg.lineStyle(strokeW, 0x5eead4, 0.85).strokePoints(pts, true);
     }
     for (const k of badSet) {
       const [x, y] = k.split(',').map(Number);
-      dg.fillStyle(0xef4444, 0.30);
-      dg.fillPoints([[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]].map(([u, v]) => iso(u, v)), true);
+      const pts = [[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]].map(([u, v]) => iso(u, v));
+      dg.fillStyle(0xef4444, 0.34).fillPoints(pts, true);
+      dg.lineStyle(strokeW, 0xef4444, 0.85).strokePoints(pts, true);
     }
     this.ghostObjs.push(dg);
 
@@ -1051,46 +1444,77 @@ export class BlitzScene extends Phaser.Scene {
       const last = cells[cells.length - 1];
       const lp = iso(last[0], last[1]);
       const n = validList.length;
-      this.ghostCostText.setText(n > 0 ? `${n}× · ${n * cost.gold}A ${n * cost.wood}O` : 'Geçersiz')
-        .setColor(n > 0 ? '#a7f3d0' : '#fca5a5').setPosition(lp.x, lp.y - 84).setVisible(true);
+      const lblSc = Phaser.Math.Clamp(0.55 / camZoom, 0.9, 3.0);
+      this.ghostCostText.setScale(lblSc)
+        .setText(n > 0 ? `${n}× · ${n * cost.gold}A ${n * cost.wood}O` : lastReason)
+        .setColor(n > 0 ? '#a7f3d0' : '#fca5a5')
+        .setPosition(lp.x, lp.y - 78 * Math.min(2.0, lblSc))
+        .setVisible(true);
     }
     return validList;
   }
 
-  _canPlaceCamp(ax, ay, code) {
+  _checkCampPlace(ax, ay, code) {
     const me = store.players[store.myPlayerId];
-    if (!me) return false;
+    if (!me) return { ok: false, reason: 'Bağlantı yok' };
     const cost = cellCost(code);
-    if (me.gold < cost.gold || me.wood < cost.wood) return false;
+    if (me.gold < cost.gold || me.wood < cost.wood) return { ok: false, reason: 'Kaynak yetersiz' };
     const cells = campCells(ax, ay);
-    if (cells.some(([cx, cy]) => this.allOcc.has(ckey(cx, cy)))) return false;
+    if (cells.some(([cx, cy]) => this.allOcc.has(ckey(cx, cy)))) return { ok: false, reason: 'Alan dolu' };
 
-    const cz = this.zoneAtGrid(ax + 0.5, ay + 0.5);
-    if (cz < 0) return false;
-    if (code === 17) {
-      if (store.zoneOwners[cz] !== null) return false;
-      const z = store.continent.zones[cz];
-      if (z.isSpawn && store.peaceLeft > 0) return false;
-      return z.neighbors.some((n) => store.zoneOwners[n] === me.id);
+    const cp = iso(ax + 0.5, ay + 0.5);
+    const cz = this.hitTestZone(cp.x, cp.y);
+    if (cz < 0) return { ok: false, reason: 'Kara üstüne kur' };
+    if (this._isTerrainBlocked(cp.x, cp.y) || cells.some(([cx, cy]) => { const q = iso(cx, cy); return this._isTerrainBlocked(q.x, q.y); })) {
+      return { ok: false, reason: 'Dağ/Göl üstü' };
     }
-    const maxP = store.config?.camps?.[code]?.maxPerZone || 2;
-    const have = store.structures.filter((s) => s.ownerId === me.id && s.zoneId === cz && s.code === code).length;
-    if (have >= maxP) return false;
-    return cells.every(([cx, cy]) => {
+
+    if (code === 17) {
+      const owned = store.zoneOwners.filter((o) => o === me.id).length;
+      const maxZ = store.config?.maxZonesByCastle?.[me.castleLvl] || 2;
+      if (owned >= maxZ) return { ok: false, reason: 'Kale seviyesi yetersiz' };
+      if (store.zoneOwners[cz] !== null) return { ok: false, reason: 'Tarafsız bölge seç' };
+      const z = store.continent.zones[cz];
+      if (z.isSpawn && store.peaceLeft > 0) return { ok: false, reason: 'Barış süresinde kapalı' };
+      if (!z.neighbors.some((n) => store.zoneOwners[n] === me.id)) return { ok: false, reason: 'Sınır komşusu olmalı' };
+      if ((store.wolfDens || []).some((d) => d.z === cz && !d.dead)) return { ok: false, reason: 'Önce Kurt İnini yık' };
+      if ((store.units || []).some((u) => u.o === 'wild' && u.z === cz)) return { ok: false, reason: 'Önce kurtları temizle' };
+      return { ok: true, reason: '' };
+    }
+
+    const allMine = cells.every(([cx, cy]) => {
       const zid = this.zoneAtGrid(cx, cy);
       return zid >= 0 && store.zoneOwners[zid] === me.id;
     });
+    if (!allMine) return { ok: false, reason: 'Kendi toprağına kur' };
+
+    if (code === 11 || code === 12) {
+      const maxB = store.config?.maxBarracksPerZone || 2;
+      const haveB = store.structures.filter((s) => s.ownerId === me.id && s.zoneId === cz && (s.code === 11 || s.code === 12)).length;
+      if (haveB >= maxB) return { ok: false, reason: `Bölgede maks ${maxB} kışla (Yükselt!)` };
+    }
+    const maxP = store.config?.camps?.[code]?.maxPerZone || 2;
+    const have = store.structures.filter((s) => s.ownerId === me.id && s.zoneId === cz && s.code === code).length;
+    if (have >= maxP) return { ok: false, reason: `Bu bölgede limit dolu (${have}/${maxP})` };
+    return { ok: true, reason: '' };
+  }
+
+  _canPlaceCamp(ax, ay, code) {
+    return this._checkCampPlace(ax, ay, code).ok;
   }
 
   _drawCampGhost(ax, ay, code) {
     this._clearGhost();
-    const good = this._canPlaceCamp(ax, ay, code);
+    const res = this._checkCampPlace(ax, ay, code);
+    const good = res.ok;
     const m = new Map([[ckey(ax + 0.5, ay + 0.5), { code, team: 'blue', ownerId: store.myPlayerId }]]);
-    this.ghostObjs.push(...this._composeStructures(m, { depthBase: 5000, alpha: good ? 0.82 : 0.56, tint: good ? 0xc8ffc0 : 0xff6a5a }).objs);
+    this.ghostObjs.push(...this._composeStructures(m, { depthBase: 5000, alpha: good ? 0.85 : 0.58, tint: good ? 0xc8ffc0 : 0xff6a5a }).objs);
 
+    const camZoom = Math.max(0.10, this.cameras.main?.zoom || 0.5);
+    const lineW = Math.max(3, 2.2 / camZoom);
     const g = this.add.graphics().setDepth(4990);
-    g.fillStyle(good ? 0x5eead4 : 0xef4444, 0.28);
-    g.lineStyle(3, good ? 0x5eead4 : 0xef4444, 0.9);
+    g.fillStyle(good ? 0x5eead4 : 0xef4444, 0.30);
+    g.lineStyle(lineW, good ? 0x5eead4 : 0xef4444, 0.94);
     const pts = [[ax - 0.5, ay - 0.5], [ax + 1.5, ay - 0.5], [ax + 1.5, ay + 1.5], [ax - 0.5, ay + 1.5]].map(([u, v]) => iso(u, v));
     g.fillPoints(pts, true);
     g.strokePoints(pts, true);
@@ -1099,9 +1523,14 @@ export class BlitzScene extends Phaser.Scene {
     if (this.ghostCostText) {
       const cp = iso(ax + 0.5, ay + 0.5);
       const c = cellCost(code);
-      this.ghostCostText.setText(good ? `${c.gold}A · ${c.wood}O` : 'Uygun değil')
-        .setColor(good ? '#a7f3d0' : '#fca5a5').setPosition(cp.x, cp.y - 118).setVisible(true);
+      const lblSc = Phaser.Math.Clamp(0.55 / camZoom, 0.9, 3.0);
+      this.ghostCostText.setScale(lblSc)
+        .setText(good ? `${c.gold}A · ${c.wood}O` : (res.reason || 'Uygun değil'))
+        .setColor(good ? '#a7f3d0' : '#fca5a5')
+        .setPosition(cp.x, cp.y - 108 * Math.min(1.9, lblSc))
+        .setVisible(true);
     }
+    this._lastCampReason = res.reason || '';
     return good;
   }
 
@@ -1114,7 +1543,7 @@ export class BlitzScene extends Phaser.Scene {
     this.ghostObjs.push(...this._composeStructures(m, { depthBase: 5000, alpha: 0.92, tint: 0xff4538 }).objs);
     const p = isCamp(o.code) ? iso(o.gx + 0.5, o.gy + 0.5) : iso(o.gx, o.gy);
     const rf = store.structRefund(o);
-    this.ghostCostText?.setText(`♻ Kaldır (+${rf.gold}A · +${rf.wood}O)`).setColor('#fecaca').setPosition(p.x, p.y - 110).setVisible(true);
+    this.ghostCostText?.setText(`Kaldır (+${rf.gold}A · +${rf.wood}O)`).setColor('#fecaca').setPosition(p.x, p.y - 110).setVisible(true);
     return true;
   }
 
@@ -1159,7 +1588,7 @@ export class BlitzScene extends Phaser.Scene {
   }
 
   startEdit(p, tool = 0) {
-    if (store.mode !== 'playing' || this.cameras.main.zoom < 0.28) return false;
+    if (store.mode !== 'playing' || this.cameras.main.zoom < MIN_BUILD_ZOOM) return false;
     const w = tool ? this._editWorldPt(p) : this.cameras.main.getWorldPoint(p.x, p.y);
 
     if (isCamp(tool)) {
@@ -1167,6 +1596,7 @@ export class BlitzScene extends Phaser.Scene {
       this.edit = { mode: 'camp', code: tool, at: a, ok: false };
       this.showGrid(true);
       this.edit.ok = this._drawCampGhost(a.x, a.y, tool);
+      if (this.cameras.main.zoom < 0.22) this._redrawGrid();
       return true;
     }
 
@@ -1193,6 +1623,7 @@ export class BlitzScene extends Phaser.Scene {
     this.edit = { mode: 'draw', tier: tool, start: c, end: c, cells: [] };
     this.showGrid(true);
     this.edit.cells = this._drawWallGhost(lineOrRect(c, c), tool);
+    if (this.cameras.main.zoom < 0.22) this._redrawGrid();
     return true;
   }
 
@@ -1211,6 +1642,7 @@ export class BlitzScene extends Phaser.Scene {
       if (a.x === e.at.x && a.y === e.at.y) return;
       e.at = a;
       e.ok = this._drawCampGhost(a.x, a.y, e.code);
+      if (this.cameras.main.zoom < 0.22) this._redrawGrid();
       store.haptic?.('light');
       return;
     }
@@ -1218,6 +1650,7 @@ export class BlitzScene extends Phaser.Scene {
     if (c.x === e.end.x && c.y === e.end.y) return;
     e.end = c;
     e.cells = this._drawWallGhost(lineOrRect(e.start, c), e.tier);
+    if (this.cameras.main.zoom < 0.22) this._redrawGrid();
     store.haptic?.('light');
   }
 
@@ -1236,6 +1669,9 @@ export class BlitzScene extends Phaser.Scene {
       this.cameras.main.shake(90, 0.0020);
       const q = iso(e.at.x + 0.5, e.at.y + 0.5);
       this.spawnBurst(q.x, q.y - 24, 0xffe49c, 12);
+    } else if (e.mode === 'camp' && !e.ok && this._lastCampReason) {
+      sfx.deny?.();
+      store.onToast(this._lastCampReason);
     } else if (e.mode === 'remove') {
       store.removeCell(e.cell.x, e.cell.y);
       const q = iso(e.cell.x, e.cell.y);
@@ -1265,7 +1701,7 @@ export class BlitzScene extends Phaser.Scene {
     this._lastBorderSig = sig;
     this._lastBorderZoom = z;
 
-    const px = Phaser.Math.Clamp(1 / z, 1.35, 32);
+    const px = Phaser.Math.Clamp(1 / z, 1.2, 42);
     this._drawSubtleZoneEdges(c, px);
 
     const g = this.tacticalBorderGfx;
@@ -1285,10 +1721,19 @@ export class BlitzScene extends Phaser.Scene {
       gfx.closePath(); gfx.fillPath();
     };
 
-    for (const cz of store.contestedZones || []) highlightZone(ov, cz, 0xd97726, 0.28);
+    for (const cz of store.contestedZones || []) highlightZone(ov, cz, 0xd97726, 0.24);
     if (this.hoverZoneId >= 0 && store.mode === 'landing') {
       const hz = c.zones[this.hoverZoneId];
-      if (hz?.isSpawn && store.slots[hz.spawnSlot] === null) highlightZone(ov, this.hoverZoneId, 0x5eead4, 0.20);
+      if (hz?.isSpawn && store.slots[hz.spawnSlot] === null) {
+        highlightZone(ov, this.hoverZoneId, 0xe8c36e, 0.13);
+        ov.lineStyle(2.0 * px, 0xf2cf78, 0.62);
+        ov.beginPath();
+        for (let i = 0; i < hz.poly.length; i++) {
+          const x = hz.poly[i][0] * WORLD_SCALE, y = hz.poly[i][1] * WORLD_SCALE;
+          if (i === 0) ov.moveTo(x, y); else ov.lineTo(x, y);
+        }
+        ov.closePath(); ov.strokePath();
+      }
     }
 
     const ownerOf = (zid) => (zid >= 0 ? store.zoneOwners[zid] || null : null);
@@ -1432,6 +1877,16 @@ export class BlitzScene extends Phaser.Scene {
     g.fillRect(sx - 5.5, sy - 7.5, 4.5, 7.5);
   }
 
+  refreshTypography() {
+    for (const lbl of this.slotLabels) {
+      if (!lbl) continue;
+      lbl.lastKey = '';
+      lbl.txt?.setFontFamily('Alegreya SC, Alegreya, Georgia, serif');
+    }
+    this.ghostCostText?.setFontFamily('Manrope, -apple-system, sans-serif');
+    this._syncSlotLabels();
+  }
+
   _syncSlotLabels() {
     const c = store.continent;
     if (!c) return;
@@ -1442,25 +1897,114 @@ export class BlitzScene extends Phaser.Scene {
       const lbl = this.slotLabels[s];
       if (!z || !lbl) continue;
 
-      lbl.cont.setPosition(z.cx * WORLD_SCALE, z.cy * WORLD_SCALE + 260);
+      lbl.cont.setPosition(z.cx * WORLD_SCALE, z.cy * WORLD_SCALE + (store.mode === 'playing' ? 330 : 260));
       if (pid && store.players[pid]) {
         const p = store.players[pid];
         const isMe = pid === store.myPlayerId;
         const isLeader = pid === store.leaderId;
         this._drawNameplate(lbl, p.nickname, hexToInt(p.color), isLeader, isMe, false);
-      } else if (store.mode === 'landing') {
-        this._drawNameplate(lbl, 'BOŞ KIYI', 0x2699a6, false, false, true);
+      } else {
+        // BOŞ KIYI yazı plakası kaldırıldı — boş kıyılarda yalnızca metinsiz Bronz/Altın Liman-Kalkan Madalyonu çizilir!
+        lbl.lastKey = '';
+        lbl.cont.setVisible(false);
       }
     }
   }
 
   _resolveUnitKey(kind, ownerId) {
+    if (kind === 'wolf_alpha') {
+      if (store.manifest?.units?.wolf_alpha && this.textures.exists('u_wolf_alpha')) return 'wolf_alpha';
+      return 'wolf';
+    }
     if (kind === 'wolf') return 'wolf';
-    const team = ownerId === store.myPlayerId ? 'blue' : 'red';
+    // WebGL TeamColor shader aktifken TÜM oyuncular (dost + tüm düşmanlar) _blue temel dokusunu kullanıp
+    // sunucu-otoriteli kanonik `owner.color` rengine boyanır — böylece her kullanıcı aynı oyuncuyu AYNI renkte görür!
+    const team = this.hasTeamShader ? 'blue' : (ownerId === store.myPlayerId ? 'blue' : 'red');
     const exact = `${kind}_${team}`;
     if (store.manifest?.units?.[exact] && this.textures.exists('u_' + exact)) return exact;
     if (kind === 'paladin') return `soldier_${team}`;
     return `soldier_${team}`;
+  }
+
+  /** Dinamik 3B Boolean-oyma Kurt İni (wolf_den / wolf_den_ruined) sprite katmanını senkronize eder */
+  _syncWolfDens() {
+    const dens = store.wolfDens || [];
+    const BS = store.manifest?.blitz_structures || {};
+    const seen = new Set();
+
+    for (const den of dens) {
+      seen.add(den.z);
+      const wx = den.wx * WORLD_SCALE;
+      const wy = den.wy * WORLD_SCALE;
+      const wantKey = den.dead ? 'wolf_den_ruined' : 'wolf_den';
+      const texKey = `bs_${wantKey}`;
+      if (!this.textures.exists(texKey)) continue;
+      const meta = BS[wantKey];
+      const ox = meta && meta.w ? meta.ax / meta.w : 0.5;
+      const oy = meta && meta.h ? meta.ay / meta.h : 0.62;
+      const sc = den.dead ? 0.44 : 0.46;
+      const denTint = store.season === 'winter' ? 0xdbeafe : 0xffffff;
+
+      let rec = this.wolfDenSprites.get(den.z);
+      if (!rec) {
+        const img = this.add.image(wx, wy, texKey)
+          .setOrigin(ox, oy)
+          .setScale(sc)
+          .setTint(denTint)
+          .setDepth(1000 + (wy / TH2) * 10 + 1);
+        rec = { zoneId: den.z, wx, wy, key: texKey, img, dead: !!den.dead };
+        this.wolfDenSprites.set(den.z, rec);
+      } else {
+        rec.wx = wx; rec.wy = wy;
+        rec.img.setPosition(wx, wy).setTint(denTint).setDepth(1000 + (wy / TH2) * 10 + 1);
+        if (rec.key !== texKey) {
+          rec.key = texKey;
+          rec.dead = !!den.dead;
+          rec.img.setTexture(texKey).setOrigin(ox, oy).setScale(sc);
+        }
+      }
+    }
+
+    for (const [zid, rec] of this.wolfDenSprites.entries()) {
+      if (!seen.has(zid)) {
+        rec.img.destroy();
+        this.wolfDenSprites.delete(zid);
+      }
+    }
+  }
+
+  _pickWolfDenAt(wx, wy) {
+    let best = null, bestD2 = 138 * 138;
+    for (const den of store.wolfDens || []) {
+      if (den.dead) continue;
+      const dx = den.wx * WORLD_SCALE - wx;
+      const dy = (den.wy * WORLD_SCALE - 22) - wy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestD2) { bestD2 = d2; best = den; }
+    }
+    return best;
+  }
+
+  panToLogical(lx, ly) {
+    if (!Number.isFinite(lx) || !Number.isFinite(ly)) return;
+    const cam = this.cameras.main;
+    this.zoomingTween = true;
+    this.vel.x = 0; this.vel.y = 0;
+    const tx = lx * WORLD_SCALE, ty = ly * WORLD_SCALE;
+    const goalZoom = Math.max(cam.zoom, this.tacticalZoom * 0.85);
+    const startX = cam.scrollX + cam.width / 2, startY = cam.scrollY + cam.height / 2;
+    const startZ = cam.zoom;
+    const proxy = { t: 0 };
+    this.tweens.add({
+      targets: proxy, t: 1, duration: 700, ease: 'Cubic.easeOut',
+      onUpdate: () => {
+        const fx = Phaser.Math.Linear(startX, tx, proxy.t);
+        const fy = Phaser.Math.Linear(startY, ty, proxy.t);
+        const fz = Phaser.Math.Linear(startZ, goalZoom, proxy.t);
+        this._applyCamera(fx, fy, fz);
+      },
+      onComplete: () => { this.zoomingTween = false; this._updateLodVisibility(); },
+    });
   }
 
   _playSfxThrottled(name, minMs = 140) {
@@ -1484,30 +2028,38 @@ export class BlitzScene extends Phaser.Scene {
 
       let rec = this.unitSprites.get(u.id);
       if (!rec) {
-        const isBig = u.t === 'knight' || u.t === 'wolf';
-        const shadow = this.add.ellipse(tx, ty + 4, isBig ? 46 : 34, isBig ? 22 : 16, 0x06100a, 0.36).setDepth(82);
+        const isBig = u.t === 'knight' || u.t === 'wolf' || u.t === 'wolf_alpha';
+        const shadowW = u.t === 'wolf_alpha' ? 54 : isBig ? 44 : 34;
+        const shadow = this.add.ellipse(tx, ty + 4, shadowW, shadowW * 0.54, 0x06100a, 0.34).setDepth(82);
         const selRing = this.add.graphics().setPosition(tx, ty + 2).setDepth(84).setVisible(false);
-        const rw = isBig ? 58 : 42, rh = rw * 0.52;
-        selRing.fillStyle(0xf2cf78, 0.22).fillEllipse(0, 0, rw + 4, rh + 2);
-        selRing.fillStyle(0x3d82e6, 0.24).fillEllipse(0, 0, rw - 4, rh - 2);
-        selRing.lineStyle(4, 0x081018, 0.55).strokeEllipse(0, 1.5, rw + 2, rh + 1);
-        selRing.lineStyle(2.6, 0xf2cf78, 0.98).strokeEllipse(0, 0, rw, rh);
-        selRing.lineStyle(1.4, 0xfff7dc, 0.85).strokeEllipse(0, 0, rw - 8, rh - 4);
+        const rw = isBig ? 52 : 38, rh = rw * ISO_ELLIPSE;
+        selRing.fillStyle(0xe5c168, 0.14).fillEllipse(0, 0, rw, rh);
+        selRing.lineStyle(3.2, 0x070d14, 0.56).strokeEllipse(0, 1.2, rw + 1.5, rh + 1);
+        selRing.lineStyle(2.0, 0xe5c168, 0.96).strokeEllipse(0, 0, rw, rh);
+        selRing.lineStyle(1.0, 0xfff3cf, 0.58).strokeEllipse(0, 0, rw - 7, (rw - 7) * ISO_ELLIPSE);
 
         const prevRing = this.add.graphics().setPosition(tx, ty + 2).setDepth(85).setVisible(false);
-        prevRing.lineStyle(2.8, 0x7ef7d4, 0.95).strokeEllipse(0, 0, rw + 4, rh + 2);
+        prevRing.fillStyle(0xe5c168, 0.10).fillEllipse(0, 0, rw + 3, (rw + 3) * ISO_ELLIPSE);
+        prevRing.lineStyle(2.2, 0xf2d68a, 0.94).strokeEllipse(0, 0, rw + 3, (rw + 3) * ISO_ELLIPSE);
 
         const spr = this.add.sprite(tx, ty, 'u_' + uKey, UnitArt.firstFrame(uKey))
           .setOrigin(um.ax / um.fw, um.ay / um.fh)
           .setScale(1 / (um.k || 1.8))
           .setDepth(1000 + (ty / TH2) * 10 + 3);
+        const ownerCol = this._ownerColorInt(u.o);
+        if (u.o !== 'wild') this._applyTeamShader(spr, u.o);
         const idleKey = UnitArt.key(uKey, 'idle', 'front');
         if (idleKey) spr.play({ key: idleKey, startFrame: Math.floor(Math.random() * 6) });
 
         rec = {
-          id: u.id, ownerId: u.o, kind: u.t, uKey,
+          id: u.id, ownerId: u.o, ownerColor: ownerCol, kind: u.t, uKey,
           curX: tx, curY: ty, targetX: tx, targetY: ty,
           hp: u.hp, mhp: u.mhp, state: u.s || 'idle', squad: u.sq || 0,
+          stance: u.st || 'a',
+          winterSick: !!u.wk,
+          vetLvl: u.vl || 1,
+          hitFlashUntil: 0,
+          combatUntil: (u.s === 'attack' || u.s === 'hurt') ? this.time.now + 1600 : 0,
           fx: u.fx || 0, fy: u.fy || 1,
           spr, shadow, selRing, prevRing,
           animKey: idleKey || '', face: 'front', flip: false,
@@ -1516,10 +2068,25 @@ export class BlitzScene extends Phaser.Scene {
         };
         this.unitSprites.set(u.id, rec);
       } else {
+        const now = this.time.now;
+        if (u.hp < rec.hp) {
+          rec.hitFlashUntil = now + 135;
+          rec.combatUntil = now + 2400;
+        } else if (u.s === 'attack' || u.s === 'hurt') {
+          rec.combatUntil = now + 1500;
+        }
+        const nextCol = this._ownerColorInt(u.o);
+        if (u.o !== 'wild' && rec.ownerColor !== nextCol) {
+          rec.ownerColor = nextCol;
+          this._applyTeamShader(rec.spr, u.o);
+        }
         rec.targetX = tx; rec.targetY = ty;
         rec.hp = u.hp; rec.mhp = u.mhp;
         rec.state = u.s || 'idle';
         rec.squad = u.sq || 0;
+        rec.stance = u.st || 'a';
+        rec.winterSick = !!u.wk;
+        rec.vetLvl = u.vl || 1;
         if (Math.hypot(u.fx || 0, u.fy || 0) > 0.05) { rec.fx = u.fx; rec.fy = u.fy; }
       }
     }
@@ -1561,7 +2128,7 @@ export class BlitzScene extends Phaser.Scene {
         const x0 = ev.x0 * WORLD_SCALE, y0 = ev.y0 * WORLD_SCALE - 24;
         const x1 = ev.x1 * WORLD_SCALE, y1 = ev.y1 * WORLD_SCALE - 24;
         const ang = Math.atan2(y1 - y0, x1 - x0);
-        const isWolf = ev.kind === 'wolf';
+        const isWolf = ev.kind === 'wolf' || ev.kind === 'wolf_alpha';
         this.slashes.push({ x: (x0 + x1) * 0.5, y: (y0 + y1) * 0.5, ang, isWolf, t: 0, dur: 0.22 });
         if (inView(x1, y1)) {
           this.spawnBurst(x1, y1, isWolf ? 0xd93838 : 0xffe4a0, isWolf ? 5 : 4);
@@ -1570,7 +2137,7 @@ export class BlitzScene extends Phaser.Scene {
       } else if (ev.type === 'death') {
         const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
         if (inView(wx, wy)) {
-          this.spawnBurst(wx, wy - 18, 0x9c1212, 10);
+          this.spawnBurst(wx, wy - 18, ev.cause === 'winter' ? 0x84cc16 : 0x9c1212, 10);
           const uKey = this._resolveUnitKey(ev.kind, ev.o);
           const um = store.manifest?.units?.[uKey];
           const deathAnim = UnitArt.key(uKey, 'death', 'front');
@@ -1578,8 +2145,17 @@ export class BlitzScene extends Phaser.Scene {
             const sp = this.add.sprite(wx, wy, 'u_' + uKey, UnitArt.firstFrame(uKey))
               .setOrigin(um.ax / um.fw, um.ay / um.fh).setScale(1 / (um.k || 1.8))
               .setDepth(990 + (wy / TH2) * 10);
+            if (ev.o !== 'wild') this._applyTeamShader(sp, ev.o);
             if (deathAnim) sp.play({ key: deathAnim, repeat: 0 });
             this.corpses.push({ spr: sp, t: 0, dur: 4.0 });
+          }
+        }
+      } else if (ev.type === 'winterPoison') {
+        const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
+        if (inView(wx, wy)) {
+          this.spawnBurst(wx, wy - 20, ev.severe ? 0x84cc16 : 0x38bdf8, 5);
+          if (ev.ownerId === store.myPlayerId) {
+            this._spawnFloatText(wx, wy - 56, ev.severe ? 'Açlık & Zehir!' : 'Donma!', ev.severe ? '#bef264' : '#7dd3fc');
           }
         }
       } else if (ev.type === 'spawn') {
@@ -1594,16 +2170,48 @@ export class BlitzScene extends Phaser.Scene {
       } else if (ev.type === 'bounty') {
         if (ev.ownerId === store.myPlayerId) {
           const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
-          this._spawnFloatText(wx, wy - 64, `+${ev.gold}A · +${ev.food}Y`, '#fde68a');
-          this.spawnBurst(wx, wy - 20, 0xf5d068, 10);
+          const lbl = ev.alpha ? `Alfa Avı! +${ev.gold}A · +${ev.food}Y` : `+${ev.gold}A · +${ev.food}Y`;
+          this._spawnFloatText(wx, wy - 64, lbl, ev.alpha ? '#fcd34d' : '#fde68a');
+          this.spawnBurst(wx, wy - 20, ev.alpha ? 0xf97316 : 0xf5d068, ev.alpha ? 16 : 10);
           sfx.coin?.();
         }
       } else if (ev.type === 'howl') {
         const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
         if (inView(wx, wy)) {
-          this.spawnRipple(wx, wy, 0xf97316);
-          this._spawnFloatText(wx, wy - 62, '🐺 Kurt Saldırısı!', '#fdba74');
-          this._playSfxThrottled('wolfHowl', 2400);
+          this.spawnRipple(wx, wy, ev.alpha ? 0xef4444 : 0xf97316);
+          this._spawnFloatText(wx, wy - 62, ev.alpha ? 'Alfa Uluması!' : 'Kurt Saldırısı!', '#fdba74');
+          this._playSfxThrottled(ev.alpha ? 'wolfPackHowl' : 'wolfHowl', 2400);
+        }
+      } else if (ev.type === 'wolfRaid') {
+        const tx = ev.x * WORLD_SCALE, ty = ev.y * WORLD_SCALE;
+        const dx = ev.denWx * WORLD_SCALE, dy = ev.denWy * WORLD_SCALE;
+        this.raidAlerts.push({ x: tx, y: ty, t: 0, dur: 5.5 });
+        this.raidAlerts.push({ x: dx, y: dy, t: 0, dur: 4.0 });
+        if (ev.targetPlayerId === store.myPlayerId) {
+          this._playSfxThrottled('wolfPackHowl', 3000);
+          store.onWolfRaid?.(ev);
+        } else if (inView(dx, dy) || inView(tx, ty)) {
+          this._playSfxThrottled('wolfPackHowl', 3500);
+        }
+      } else if (ev.type === 'denDestroyed') {
+        const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
+        this.spawnBurst(wx, wy - 28, 0x9ca3af, 20);
+        this.spawnBurst(wx, wy - 22, 0xf5d068, 12);
+        this.spawnRipple(wx, wy, 0xf2cf78);
+        if (inView(wx, wy)) {
+          this.cameras.main.shake(160, 0.0032);
+          sfx.denCollapse?.();
+        }
+        if (ev.ownerId === store.myPlayerId) {
+          this._spawnFloatText(wx, wy - 76, `Kurt İni Yıkıldı! +${ev.gold}A · +${ev.food}Y`, '#fde68a');
+          if (!inView(wx, wy)) sfx.denCollapse?.();
+        }
+      } else if (ev.type === 'charge') {
+        const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
+        if (inView(wx, wy)) {
+          this.spawnRipple(wx, wy, 0xfde047);
+          this.spawnBurst(wx, wy - 18, 0xfef08a, 10);
+          this._playSfxThrottled('attack', 350);
         }
       } else if (ev.type === 'structDestroyed') {
         const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
@@ -1617,8 +2225,8 @@ export class BlitzScene extends Phaser.Scene {
 
   _spawnFloatText(wx, wy, text, color = '#ffefc2') {
     const tx = this.add.text(wx, wy, text, {
-      fontFamily: 'Plus Jakarta Sans, sans-serif', fontSize: '20px', fontStyle: '800',
-      color, stroke: '#09121d', strokeThickness: 4,
+      fontFamily: 'Manrope, -apple-system, sans-serif', fontSize: '20px', fontStyle: '800',
+      color, stroke: '#09121d', strokeThickness: 4, padding: { x: 2, y: 3 },
     }).setOrigin(0.5).setDepth(8950);
     this.floatTexts.push({ tx, t: 0, dur: 1.35 });
   }
@@ -1635,12 +2243,21 @@ export class BlitzScene extends Phaser.Scene {
       u.spr.destroy(); u.shadow.destroy(); u.selRing.destroy(); u.prevRing.destroy();
     }
     this.unitSprites.clear();
+    for (const d of this.wolfDenSprites.values()) d.img.destroy();
+    this.wolfDenSprites.clear();
+    this.raidAlerts = [];
     for (const c of this.corpses) c.spr.destroy();
     this.corpses = [];
     for (const f of this.floatTexts) f.tx.destroy();
     this.floatTexts = [];
     this.projectiles = [];
     this.slashes = [];
+    this.ghostSlots = [];
+    this.ghostArcs = [];
+    this.formAim = null;
+    for (const sb of this.squadBadges || []) sb.cont.setVisible(false);
+    for (const am of this.armyMarkers || []) am.cont.setVisible(false);
+    this._armyMarkerHits = [];
     this.torchGlows = [];
     this.allOcc.clear();
     this.ownOcc.clear();
@@ -1648,6 +2265,43 @@ export class BlitzScene extends Phaser.Scene {
     this.allHits = [];
     this._lastStructSig = '';
     this._cancelSelBox();
+  }
+
+  /** Kameranın şu an ortaladığı bölge kendi toprağımızsa onu, değilse seçili/ana bölgeyi döndürür */
+  getFocusedZoneId() {
+    const me = store.players?.[store.myPlayerId];
+    const zid = this.hitTestZone(this.focusWx, this.focusWy);
+    if (zid >= 0 && store.zoneOwners?.[zid] === store.myPlayerId) return zid;
+    if (store.selectedZoneId !== null && store.selectedZoneId !== undefined && store.zoneOwners?.[store.selectedZoneId] === store.myPlayerId) {
+      return store.selectedZoneId;
+    }
+    return me?.homeZoneId ?? null;
+  }
+
+  /** Ana Kaleye geri dönmeden, kameranın olduğu yerde yumuşak yakınlaşır */
+  zoomAtFocus(targetZoom = 0.24, duration = 320) {
+    return this.zoomToPoint(this.focusWx, this.focusWy, targetZoom, duration);
+  }
+
+  /** Haritada belirtilen dünya noktasına yumuşak yakınlaşır (Ana Kaleye atlamaz!) */
+  zoomToPoint(wx, wy, targetZoom = 0.24, duration = 360) {
+    const cam = this.cameras.main;
+    if (!cam) return;
+    this.zoomingTween = true;
+    this.vel.x = 0; this.vel.y = 0;
+    const goalZoom = Phaser.Math.Clamp(targetZoom, this.minZoom, this.maxZoom);
+    const startX = cam.scrollX + cam.width / 2, startY = cam.scrollY + cam.height / 2;
+    const proxy = { x: startX, y: startY, z: cam.zoom };
+    this.tweens.killTweensOf(proxy);
+    this.tweens.add({
+      targets: proxy, x: wx, y: wy, z: goalZoom, duration, ease: 'Cubic.easeOut',
+      onUpdate: () => { this._applyCamera(proxy.x, proxy.y, proxy.z); this._updateLodVisibility(); },
+      onComplete: () => {
+        this.zoomingTween = false; this.focusWx = wx; this.focusWy = wy;
+        this._updateLodVisibility();
+        if (this.gridVisible) this._redrawGrid();
+      },
+    });
   }
 
   zoomToZone(zoneId, targetZoom = null, duration = 1050) {
@@ -1716,19 +2370,32 @@ export class BlitzScene extends Phaser.Scene {
       const lbl = this.slotLabels[i];
       if (!lbl?.cont) continue;
       lbl.cont.setScale(lblScale);
-      if (store.mode === 'landing') {
+      const hasOwner = !!(store.slots[i] && store.players?.[store.slots[i]]);
+      if (!hasOwner) {
+        lbl.cont.setVisible(false);
+      } else if (store.mode === 'landing') {
         lbl.cont.setAlpha(1).setVisible(true);
-      } else if (z < 0.20 && store.slots[i]) {
+      } else if (z < 0.20) {
         lbl.cont.setAlpha(Phaser.Math.Clamp((0.20 - z) / 0.08, 0, 1)).setVisible(true);
       } else {
         lbl.cont.setVisible(false);
       }
     }
 
-    const showUnits = z >= 0.14;
+    const showUnits = z >= 0.11;
+    const showDens = z >= 0.08 && store.mode === 'playing';
+    for (const d of this.wolfDenSprites.values()) {
+      const inView = showDens && d.wx >= view.x - 360 && d.wx <= view.right + 360 && d.wy >= view.y - 360 && d.wy <= view.bottom + 360;
+      if (d.img.visible !== inView) d.img.setVisible(inView);
+    }
     for (const o of this.structObjs) {
       const inView = o.x >= view.x - 360 && o.x <= view.right + 360 && o.y >= view.y - 360 && o.y <= view.bottom + 360;
       if (o.visible !== inView) o.setVisible(inView);
+    }
+    const showBadges = z >= 0.17;
+    for (const b of this.structBadges) {
+      const inView = showBadges && b.x >= view.x - 240 && b.x <= view.right + 240 && b.y >= view.y - 240 && b.y <= view.bottom + 240;
+      if (b.visible !== inView) b.setVisible(inView);
     }
     for (const w of this.structWorkers) {
       const inView = showUnits && w.x >= view.x - 240 && w.x <= view.right + 240 && w.y >= view.y - 240 && w.y <= view.bottom + 240;
@@ -1741,6 +2408,16 @@ export class BlitzScene extends Phaser.Scene {
         u.shadow.setVisible(inView);
         u.selRing.setVisible(inView && u.ownerId === store.myPlayerId && store.selectedUnitIds.has(u.id));
         if (!inView) u.prevRing.setVisible(false);
+      }
+    }
+
+    // Kamerayı başka fethettiğin bir bölgeye kaydırınca inşa kartı limit rozetlerini (0/2, 1/2) canlı güncelle
+    if (store.mode === 'playing' && store.myPlayerId) {
+      const fz = this.hitTestZone(this.focusWx, this.focusWy);
+      if (fz >= 0 && store.zoneOwners?.[fz] === store.myPlayerId && fz !== this._lastFocusedZoneId) {
+        this._lastFocusedZoneId = fz;
+        store.selectedZoneId = fz;
+        store.refreshCardStates?.();
       }
     }
   }
@@ -1763,10 +2440,10 @@ export class BlitzScene extends Phaser.Scene {
 
   _recalcZoomBounds() {
     const vw = Math.max(280, this.scale.width), vh = Math.max(400, this.scale.height);
-    this.fitZoom = Math.min(vw / (this.tacticalW * 0.88), vh / (this.tacticalH * 0.88));
-    this.minZoom = this.fitZoom * 0.88;
-    this.tacticalZoom = Phaser.Math.Clamp(vw / 780, 0.48, 0.78);
-    this.maxZoom = Math.max(1.18, this.tacticalZoom * 1.9);
+    this.fitZoom = Math.min(vw / (this.tacticalW * 0.88), vh / (this.tacticalH * 0.96));
+    this.minZoom = this.fitZoom * 0.86;
+    this.tacticalZoom = Phaser.Math.Clamp(Math.min(vw, vh) / 760, 0.48, 0.82);
+    this.maxZoom = Math.max(1.22, this.tacticalZoom * 1.9);
   }
 
   _applyCamera(wx, wy, zoom) {
@@ -1907,7 +2584,7 @@ export class BlitzScene extends Phaser.Scene {
     }
     this.cameras.main.shake(75, 0.0018);
     if (refundG > 0 || refundW > 0) {
-      this._spawnFloatText(sumX / items.length, sumY / items.length - 54, `♻ +${refundG}A · +${refundW}O`, '#fde68a');
+      this._spawnFloatText(sumX / items.length, sumY / items.length - 54, `İade +${refundG}A · +${refundW}O`, '#fde68a');
     }
   }
 
@@ -1996,8 +2673,8 @@ export class BlitzScene extends Phaser.Scene {
     drawCorner(x1, y1, -1, -1);
 
     const html = count > 0
-      ? `♻ ${count} Yapı <span class="sb-sep">·</span> <span class="sb-refund">+${rfG}A +${rfW}O</span>`
-      : '♻ Yapıları kutu içine al';
+      ? `${BOX_SVG.recycle} ${count} Yapı <span class="sb-sep">·</span> <span class="sb-refund">+${rfG}A +${rfW}O</span>`
+      : `${BOX_SVG.recycle} Yapıları kutu içine al`;
     this._showSelBoxHud(sx, sy, ex, ey, html, true);
   }
 
@@ -2074,15 +2751,15 @@ export class BlitzScene extends Phaser.Scene {
     drawCorner(x1, y1, -1, -1);
 
     const chips = [];
-    if (byKind.soldier) chips.push(`${byKind.soldier}🛡`);
-    if (byKind.paladin) chips.push(`${byKind.paladin}👑`);
-    if (byKind.archer)  chips.push(`${byKind.archer}🏹`);
-    if (byKind.knight)  chips.push(`${byKind.knight}🐎`);
-    const uPart = uCount > 0 ? `⚔ ${uCount}${chips.length ? ' · ' + chips.join(' ') : ''}` : '';
-    const sPart = sCount > 0 ? `♻ ${sCount} Yapı <span class="sb-refund">+${rfG}A +${rfW}O</span>` : '';
+    if (byKind.paladin) chips.push(`<span class="sb-chip">${BOX_SVG.crown}${byKind.paladin}</span>`);
+    if (byKind.soldier) chips.push(`<span class="sb-chip">${BOX_SVG.shield}${byKind.soldier}</span>`);
+    if (byKind.archer)  chips.push(`<span class="sb-chip">${BOX_SVG.bow}${byKind.archer}</span>`);
+    if (byKind.knight)  chips.push(`<span class="sb-chip">${BOX_SVG.horse}${byKind.knight}</span>`);
+    const uPart = uCount > 0 ? `${BOX_SVG.sword} ${uCount}${chips.length ? ' <span class="sb-sep">·</span> ' + chips.join(' ') : ''}` : '';
+    const sPart = sCount > 0 ? `${BOX_SVG.recycle} ${sCount} Yapı <span class="sb-refund">+${rfG}A +${rfW}O</span>` : '';
     const html = uPart && sPart
       ? `${uPart} <span class="sb-sep">|</span> ${sPart}`
-      : (uPart || sPart || '⛶ Asker veya yapı seç');
+      : (uPart || sPart || `${BOX_SVG.box} Asker veya yapı seç`);
     this._showSelBoxHud(sx, sy, ex, ey, html, false);
   }
 
@@ -2119,36 +2796,114 @@ export class BlitzScene extends Phaser.Scene {
     }
   }
 
-  _issueCommandAt(wx, wy) {
+  _getSelectedUnitSprites() {
+    const selList = [];
+    for (const id of store.selectedUnitIds) {
+      const u = this.unitSprites.get(id);
+      if (u && u.ownerId === store.myPlayerId) selList.push(u);
+    }
+    return selList;
+  }
+
+  _defaultFormationFacing(wx, wy, selList) {
+    if (!selList.length) return { fx: 0, fy: 1 };
+    let mx = 0, my = 0;
+    for (const u of selList) { mx += u.curX; my += u.curY; }
+    mx /= selList.length; my /= selList.length;
+    const d = Math.hypot(wx - mx, wy - my);
+    const ang = d > 10 ? Math.atan2(wy - my, wx - mx) : Math.PI * 0.5;
+    return { fx: Math.cos(ang), fy: Math.sin(ang) };
+  }
+
+  spawnFormationPreview(wx, wy, fx, fy, { tight = false, dur = 0.90 } = {}) {
+    const selList = this._getSelectedUnitSprites();
+    if (!selList.length) return;
+    const slots = computeClientTacticalSlots(selList, wx, wy, fx, fy, { tight });
+    this.ghostSlots = slots.map((s) => ({
+      wx: s.wx, wy: s.wy, kind: s.kind, role: s.role, fx: s.fx, fy: s.fy, t: 0, dur,
+    }));
+    if (slots.arcInfo) {
+      this.ghostArcs.push({ ...slots.arcInfo, t: 0, dur });
+    }
+  }
+
+  _issueCommandAt(wx, wy, { forceMove = false, fx = null, fy = null } = {}) {
     if (store.selectedUnitIds.size === 0) return false;
     const unitIds = [...store.selectedUnitIds];
+    const hasCustomFacing = fx !== null && fy !== null && Math.hypot(fx, fy) > 0.1;
 
-    // 1) Düşman birliğe veya yabani kurda doğrudan tıklama -> Saldır!
-    const hostileU = this._pickUnitAt(wx, wy, 'hostile');
-    if (hostileU) {
-      this.spawnRipple(hostileU.curX, hostileU.curY, 0xff4d42);
-      this.spawnBurst(hostileU.curX, hostileU.curY - 18, 0xff6b58, 7);
-      store.commandUnits({ unitIds, targetUnitId: hostileU.id });
-      store.haptic?.('medium');
-      return true;
+    if (!hasCustomFacing) {
+      // 1) Düşman birliğe veya yabani kurda doğrudan tıklama -> Saldır! (Uzak kıta görünümünde stratejik ordu sancağı da hedeflenir!)
+      const hostileU = this._pickUnitAt(wx, wy, 'hostile');
+      if (hostileU) {
+        this.ghostSlots = [];
+        this.ghostArcs = [];
+        this.spawnRipple(hostileU.curX, hostileU.curY, 0xff4d42);
+        this.spawnBurst(hostileU.curX, hostileU.curY - 18, 0xff6b58, 7);
+        store.commandUnits({ unitIds, targetUnitId: hostileU.id });
+        store.haptic?.('medium');
+        return true;
+      }
+      const hostileMarker = this._pickArmyMarkerAt(wx, wy, 'hostile');
+      if (hostileMarker && hostileMarker.unitIds.length > 0) {
+        this.ghostSlots = [];
+        this.ghostArcs = [];
+        this.spawnRipple(hostileMarker.cx, hostileMarker.cy, 0xff4d42);
+        store.commandUnits({ unitIds, targetUnitId: hostileMarker.unitIds[0] });
+        store.haptic?.('medium');
+        return true;
+      }
+
+      // 2) Düşman yapıya tıklama -> Kuşat / Yık!
+      const hostileSt = this._pickHostileStructAt(wx, wy);
+      if (hostileSt) {
+        this.ghostSlots = [];
+        this.ghostArcs = [];
+        const sp = isCamp(hostileSt.code) ? iso(hostileSt.gx + 0.5, hostileSt.gy + 0.5) : iso(hostileSt.gx, hostileSt.gy);
+        this.spawnRipple(sp.x, sp.y, 0xff4d42);
+        store.commandUnits({ unitIds, targetStructId: hostileSt.structId });
+        store.haptic?.('medium');
+        return true;
+      }
+
+      // 2.5) Aktif Kurt İnine tıklama -> İni Kuşat & Yık!
+      const activeDen = this._pickWolfDenAt(wx, wy);
+      if (activeDen) {
+        this.ghostSlots = [];
+        this.ghostArcs = [];
+        const dx = activeDen.wx * WORLD_SCALE, dy = activeDen.wy * WORLD_SCALE;
+        this.spawnRipple(dx, dy, 0xf97316);
+        this.spawnBurst(dx, dy - 22, 0xfdba74, 8);
+        store.commandUnits({ unitIds, targetDenZoneId: activeDen.z });
+        store.haptic?.('medium');
+        return true;
+      }
     }
 
-    // 2) Düşman yapıya tıklama -> Kuşat / Yık!
-    const hostileSt = this._pickHostileStructAt(wx, wy);
-    if (hostileSt) {
-      const sp = isCamp(hostileSt.code) ? iso(hostileSt.gx + 0.5, hostileSt.gy + 0.5) : iso(hostileSt.gx, hostileSt.gy);
-      this.spawnRipple(sp.x, sp.y, 0xff4d42);
-      store.commandUnits({ unitIds, targetStructId: hostileSt.structId });
-      store.haptic?.('medium');
-      return true;
-    }
-
-    // 3) Haritada bir noktaya tıklama -> Saf düzeninde yürü & yoldaki kurt/düşmana saldır!
+    // 3) Haritada bir noktaya tıklama / cephe sürükleme -> Yönlü V-Okları & Cephe Yayı (900 ms) + Yürüyüş!
     const zid = this.hitTestZone(wx, wy);
     if (zid < 0) return false;
+    const now = this.time.now;
+    const isDoubleGround = !hasCustomFacing && (now - this.lastGroundTap.t < 380) && (Math.hypot(wx - this.lastGroundTap.wx, wy - this.lastGroundTap.wy) < 95);
+    this.lastGroundTap = { wx, wy, t: isDoubleGround ? 0 : now };
+    const wantForce = !!forceMove || isDoubleGround;
+
     const isEnemyOrWild = store.zoneOwners[zid] !== store.myPlayerId;
-    this.spawnRipple(wx, wy, isEnemyOrWild ? 0xff7a45 : 0xf2cf78);
-    store.commandUnits({ unitIds, wx: wx / WORLD_SCALE, wy: wy / WORLD_SCALE });
+    const col = wantForce ? 0x67ccf2 : (isEnemyOrWild ? 0xe89b48 : 0xe5c168);
+    this.spawnRipple(wx, wy, col);
+    if (wantForce) this._spawnFloatText(wx, wy - 44, 'Acil Yürüyüş', '#93c5fd');
+
+    const selList = this._getSelectedUnitSprites();
+    let useFx = fx, useFy = fy;
+    if (!hasCustomFacing) {
+      const def = this._defaultFormationFacing(wx, wy, selList);
+      useFx = def.fx; useFy = def.fy;
+    }
+    this.spawnFormationPreview(wx, wy, useFx, useFy, { tight: false, dur: 0.90 });
+
+    const payload = { unitIds, wx: wx / WORLD_SCALE, wy: wy / WORLD_SCALE, forceMove: wantForce };
+    if (hasCustomFacing) { payload.fx = useFx; payload.fy = useFy; }
+    store.commandUnits(payload);
     store.haptic?.('light');
     return true;
   }
@@ -2223,18 +2978,37 @@ export class BlitzScene extends Phaser.Scene {
             if (this.startEdit(p, 0)) store.haptic?.('medium');
           });
         } else if (!hit) {
-          // Harita kaydırma modunda: hızlı kaydır = harita kayar · ~230ms basılı tut + çek = asker+yapı seçim kutusu!
-          const holdMs = touch ? 230 : 250;
-          this.holdState = { id, ptr: p, t0: this.time.now, dur: holdMs, x: p.x, y: p.y };
-          this.time.delayedCall(holdMs, () => {
-            if (this.pressId !== id || !p.isDown || this.dragMoved || this.input.pointer2.isDown) { this._clearHold(); return; }
-            if (Math.hypot(p.x - this.dragStart.x, p.y - this.dragStart.y) >= jitterTol) { this._clearHold(); return; }
-            this._clearHold();
-            this.dragging = false;
-            this.selBox = { sx: p.x, sy: p.y, ex: p.x, ey: p.y, active: true, kind: 'unit' };
-            this._updateSelBox(p.x, p.y, p.x, p.y);
-            store.haptic?.('medium');
-          });
+          const unitsActiveNow = store.selectedUnitIds.size > 0 && !store.rallyPlacementMode
+            && !(store.selectedStructIds.size > 0 && store.activeSelTab === 'structs');
+          const onUnitOrStruct = this._pickUnitAt(wp.x, wp.y, 'any') || this._pickHostileStructAt(wp.x, wp.y) || this._pickWolfDenAt(wp.x, wp.y);
+          if (unitsActiveNow && !onUnitOrStruct && this.hitTestZone(wp.x, wp.y) >= 0) {
+            // Birlik seçiliyken hedef zemine >185ms basılı tut + sürükle -> Canlı Cephe Açısı Döndürme!
+            const holdMs = 185;
+            this.holdState = { id, ptr: p, t0: this.time.now, dur: holdMs, x: p.x, y: p.y };
+            this.time.delayedCall(holdMs, () => {
+              if (this.pressId !== id || !p.isDown || this.dragMoved || this.input.pointer2.isDown) { this._clearHold(); return; }
+              if (Math.hypot(p.x - this.dragStart.x, p.y - this.dragStart.y) >= jitterTol) { this._clearHold(); return; }
+              this._clearHold();
+              this.dragging = false;
+              const selList = this._getSelectedUnitSprites();
+              const def = this._defaultFormationFacing(wp.x, wp.y, selList);
+              this.formAim = { wx: wp.x, wy: wp.y, sx: p.x, sy: p.y, fx: def.fx, fy: def.fy, aimed: false };
+              store.haptic?.('light');
+            });
+          } else {
+            // Harita kaydırma modunda: hızlı kaydır = harita kayar · ~230ms basılı tut + çek = asker+yapı seçim kutusu!
+            const holdMs = touch ? 230 : 250;
+            this.holdState = { id, ptr: p, t0: this.time.now, dur: holdMs, x: p.x, y: p.y };
+            this.time.delayedCall(holdMs, () => {
+              if (this.pressId !== id || !p.isDown || this.dragMoved || this.input.pointer2.isDown) { this._clearHold(); return; }
+              if (Math.hypot(p.x - this.dragStart.x, p.y - this.dragStart.y) >= jitterTol) { this._clearHold(); return; }
+              this._clearHold();
+              this.dragging = false;
+              this.selBox = { sx: p.x, sy: p.y, ex: p.x, ey: p.y, active: true, kind: 'unit' };
+              this._updateSelBox(p.x, p.y, p.x, p.y);
+              store.haptic?.('medium');
+            });
+          }
         }
       }
     });
@@ -2268,6 +3042,21 @@ export class BlitzScene extends Phaser.Scene {
 
       if (this.edit) { this.moveEdit(p); return; }
 
+      if (this.formAim && p.isDown) {
+        const dScr = Math.hypot(p.x - this.formAim.sx, p.y - this.formAim.sy);
+        if (dScr > 12) {
+          const wpNow = cam.getWorldPoint(p.x, p.y);
+          const dx = wpNow.x - this.formAim.wx, dy = wpNow.y - this.formAim.wy;
+          const dW = Math.hypot(dx, dy);
+          if (dW > 8) {
+            this.formAim.fx = dx / dW;
+            this.formAim.fy = dy / dW;
+            this.formAim.aimed = true;
+          }
+        }
+        return;
+      }
+
       if (this.selBox && p.isDown) {
         this.selBox.ex = p.x; this.selBox.ey = p.y;
         if (this.selBox.kind === 'demolish') this._updateDemolishBox(this.selBox.sx, this.selBox.sy, p.x, p.y);
@@ -2282,6 +3071,27 @@ export class BlitzScene extends Phaser.Scene {
           this.dragMoved = true;
           this._clearHold();
 
+          // Masaüstünde birlik seçiliyken Sağ Tık + Sürükle -> Canlı Cephe Açısı Döndürme!
+          if (this.panBtn === 2 && p.rightButtonDown?.() && store.mode === 'playing' && !store.demolishMode && store.selectedUnitIds.size > 0) {
+            const wpStart = cam.getWorldPoint(this.dragStart.x, this.dragStart.y);
+            if (this.hitTestZone(wpStart.x, wpStart.y) >= 0) {
+              const wpNow = cam.getWorldPoint(p.x, p.y);
+              const dx = wpNow.x - wpStart.x, dy = wpNow.y - wpStart.y;
+              const dW = Math.hypot(dx, dy);
+              const selList = this._getSelectedUnitSprites();
+              const def = this._defaultFormationFacing(wpStart.x, wpStart.y, selList);
+              this.dragging = false;
+              this.formAim = {
+                wx: wpStart.x, wy: wpStart.y,
+                sx: this.dragStart.x, sy: this.dragStart.y,
+                fx: dW > 8 ? dx / dW : def.fx,
+                fy: dW > 8 ? dy / dW : def.fy,
+                aimed: dW > 8,
+              };
+              return;
+            }
+          }
+
           // Yıkım / Geri Dönüşüm modunda sürükle -> Çoklu yapı seçim kutusu!
           if (this.panBtn === 1 && store.mode === 'playing' && store.demolishMode && cam.zoom >= 0.14) {
             this.dragging = false;
@@ -2290,7 +3100,7 @@ export class BlitzScene extends Phaser.Scene {
             return;
           }
 
-          // Tek seferlik ⛶ SEÇ modu (veya PC'de Shift + sürükle) => Birleşik Asker+Yapı Kutu Seçimi!
+          // Tek seferlik kutu SEÇ modu (veya PC'de Shift + sürükle) => Birleşik Asker+Yapı Kutu Seçimi!
           const wantBox = this.panBtn === 1 && store.mode === 'playing' && !store.tool &&
             (store.selectMode === 'box' || !!p.event?.shiftKey) && cam.zoom >= 0.14;
           if (wantBox) {
@@ -2317,18 +3127,20 @@ export class BlitzScene extends Phaser.Scene {
         const wp = cam.getWorldPoint(p.x, p.y);
         const zid = this.hitTestZone(wp.x, wp.y);
         if (zid !== this.hoverZoneId) { this.hoverZoneId = zid; this.redrawBorders(false); }
-        if (store.mode === 'playing' && store.tool > 0 && cam.zoom >= 0.28) {
+        if (store.mode === 'playing' && store.tool > 0 && cam.zoom >= MIN_BUILD_ZOOM) {
           if (isCamp(store.tool)) {
             const a = this.campAnchor(wp.x, wp.y);
             if (!this.hoverCell || this.hoverCell.x !== a.x || this.hoverCell.y !== a.y || this.hoverCell.t !== store.tool) {
               this.hoverCell = { x: a.x, y: a.y, t: store.tool };
               this._drawCampGhost(a.x, a.y, store.tool);
+              if (cam.zoom < 0.22 && this.gridVisible) this._redrawGrid();
             }
           } else {
             const c = this.toGrid(wp.x, wp.y);
             if (!this.hoverCell || this.hoverCell.x !== c.x || this.hoverCell.y !== c.y || this.hoverCell.t !== store.tool) {
               this.hoverCell = { x: c.x, y: c.y, t: store.tool };
               this._drawWallGhost([[c.x, c.y]], store.tool);
+              if (cam.zoom < 0.22 && this.gridVisible) this._redrawGrid();
             }
           }
         } else if (this.hoverCell) {
@@ -2348,6 +3160,15 @@ export class BlitzScene extends Phaser.Scene {
 
       if (this.edit) { this.endEdit(); return; }
 
+      if (this.formAim) {
+        const aim = this.formAim;
+        this.formAim = null;
+        this.dragging = false;
+        this.panBtn = 0;
+        this._issueCommandAt(aim.wx, aim.wy, aim.aimed ? { fx: aim.fx, fy: aim.fy } : {});
+        return;
+      }
+
       if (this.selBox) {
         if (this.selBox.kind === 'demolish') this._finishDemolishBox(!!p.event?.shiftKey);
         else this._finishSelBox(!!p.event?.shiftKey);
@@ -2360,16 +3181,25 @@ export class BlitzScene extends Phaser.Scene {
       this.dragging = false; this.panBtn = 0;
       if (!wasClick || this.zoomingTween || this.time.now < this.pinchLockUntil) return;
 
-      // Tek seferlik ⛶ SEÇ aktifken sürüklemek yerine tıklandıysa serbest harita moduna dön
+      // Tek seferlik kutu SEÇ aktifken sürüklemek yerine tıklandıysa serbest harita moduna dön
       if (store.selectMode === 'box') store.setSelectMode('pan');
 
       const wp = this.cameras.main.getWorldPoint(p.x, p.y);
 
-      // Kısa sağ tık: yıkım modundaysa kapat; değilse ve seçili birlik varsa doğrudan emir ver!
+      // Kısa sağ tık: yıkım/sancak modundaysa kapat; birlik seçiliyse emir ver; Ana Kale seçiliyse Toplanma Sancağını taşı!
       if (btn === 2) {
         if (store.mode === 'playing') {
           if (store.demolishMode) store.setDemolishMode(false);
+          else if (store.rallyPlacementMode) store.setRallyMode(false);
           else if (store.selectedUnitIds.size > 0) this._issueCommandAt(wp.x, wp.y);
+          else if (store.selectedStructIds.size === 1) {
+            const selId = [...store.selectedStructIds][0];
+            const st = (store.structures || []).find((s) => s.id === selId && s.ownerId === store.myPlayerId);
+            if (st && st.code === 99) {
+              this.spawnRipple(wp.x, wp.y, 0xe5c168);
+              store.setRallyPoint(wp.x / WORLD_SCALE, wp.y / WORLD_SCALE);
+            }
+          }
         }
         return;
       }
@@ -2386,7 +3216,22 @@ export class BlitzScene extends Phaser.Scene {
         return;
       }
 
-      if (store.mode !== 'playing' || store.tool > 0) return;
+      if (store.mode !== 'playing') return;
+      if (store.tool > 0) {
+        // Kıta geneli çok uzaktayken inşa aracıyla tıklanırsa Ana Kaleye DEĞİL, tam tıklanan noktaya yakınlaş!
+        if (this.cameras.main.zoom < MIN_BUILD_ZOOM) {
+          this.zoomToPoint(wp.x, wp.y, 0.24, 360);
+        }
+        return;
+      }
+
+      // Ana Kale Toplanma Sancağı (Rally Pennant) yerleştirme modu aktifse zemine sancağı dik!
+      if (store.rallyPlacementMode) {
+        this.spawnRipple(wp.x, wp.y, 0xe5c168);
+        store.setRallyPoint(wp.x / WORLD_SCALE, wp.y / WORLD_SCALE);
+        store.setRallyMode(false);
+        return;
+      }
 
       // Yıkım / Geri Dönüşüm modunda tekli tıklama -> Yapıyı seç / bırak!
       if (store.demolishMode) {
@@ -2410,6 +3255,23 @@ export class BlitzScene extends Phaser.Scene {
         store.haptic?.('light');
         store.onDemolishChanged();
         return;
+      }
+
+      // Uzak kıta görünümünde dost Stratejik Ordu Önizleme Sancağına tıklama -> Bölüğü anında seç!
+      if (this.cameras.main.zoom < 0.175) {
+        const ownMarker = this._pickArmyMarkerAt(wp.x, wp.y, 'own');
+        if (ownMarker && ownMarker.unitIds.length > 0) {
+          store.selectedStructIds.clear();
+          if (!p.event?.shiftKey) store.selectedUnitIds.clear();
+          for (const uid of ownMarker.unitIds) store.selectedUnitIds.add(uid);
+          store.activeSelTab = 'units';
+          this.spawnRipple(ownMarker.cx, ownMarker.cy, 0xf2cf78);
+          sfx.select?.();
+          store.haptic?.('light');
+          store.onSelectionChanged();
+          store.onDemolishChanged();
+          return;
+        }
       }
 
       if (this.cameras.main.zoom < 0.22 && store.selectedUnitIds.size === 0 && store.selectedStructIds.size === 0) {
@@ -2450,6 +3312,24 @@ export class BlitzScene extends Phaser.Scene {
           store.onSelectionChanged();
           return;
         }
+        // Kendi yapına tıklama koruması: düşman hedeflenmiyorsa orduyu kalenin/kampın üstüne yürütme, o yapıyı seç!
+        if (!this._pickUnitAt(wp.x, wp.y, 'hostile') && !this._pickHostileStructAt(wp.x, wp.y) && !this._pickArmyMarkerAt(wp.x, wp.y, 'hostile')) {
+          const ownHit = this.pickOwn(wp.x, wp.y);
+          if (ownHit) {
+            const rec = ownHit.rec;
+            const q = isCamp(rec.code) ? iso(rec.gx + 0.5, rec.gy + 0.5) : iso(rec.gx, rec.gy);
+            store.selectedUnitIds.clear();
+            store.selectedStructIds.clear();
+            store.selectedStructIds.add(rec.structId);
+            store.activeSelTab = 'structs';
+            this.spawnRipple(q.x, q.y, 0xf2cf78);
+            sfx.select?.();
+            store.haptic?.('light');
+            store.onSelectionChanged();
+            store.onDemolishChanged();
+            return;
+          }
+        }
         this._issueCommandAt(wp.x, wp.y);
         return;
       }
@@ -2469,7 +3349,7 @@ export class BlitzScene extends Phaser.Scene {
         return;
       }
 
-      // 3) Kendi yapına tıkla -> Yapıyı seç (Alt çubukta ⬆ Yükselt ve ♻ %50 Kaldır seçenekleri açılır!)
+      // 3) Kendi yapına tıkla -> Yapıyı seç (Alt çubukta Yükselt, Toplanma Sancağı ve %50 Kaldır seçenekleri açılır!)
       const hit = this.pickOwn(wp.x, wp.y);
       if (hit) {
         const rec = hit.rec;
@@ -2521,6 +3401,14 @@ export class BlitzScene extends Phaser.Scene {
       this._applyCamera(this.focusWx, this.focusWy, this.cameras.main.zoom * (dy > 0 ? 0.87 : 1.15));
       this._updateLodVisibility();
       if (this.gridVisible) this._redrawGrid();
+      if (!IS_MOBILE && store.tool > 0 && this.hoverCell && !this.edit) {
+        if (this.cameras.main.zoom >= MIN_BUILD_ZOOM) {
+          if (isCamp(store.tool)) this._drawCampGhost(this.hoverCell.x, this.hoverCell.y, store.tool);
+          else this._drawWallGhost([[this.hoverCell.x, this.hoverCell.y]], store.tool);
+        } else {
+          this._clearGhost();
+        }
+      }
     });
   }
 
@@ -2547,16 +3435,24 @@ export class BlitzScene extends Phaser.Scene {
       const elapsed = this.time.now - hs.t0;
       if (!hs.ptr.isDown || elapsed > hs.dur + 40) {
         this._clearHold();
-      } else if (elapsed > 85) {
+      } else if (elapsed > 75) {
         const cam = this.cameras.main;
-        const frac = Phaser.Math.Clamp((elapsed - 85) / (hs.dur - 85), 0, 1);
+        const frac = Phaser.Math.Clamp((elapsed - 75) / Math.max(40, hs.dur - 75), 0, 1);
         const wp = cam.getWorldPoint(hs.x, hs.y);
         const r = 28 / cam.zoom;
+        const ry = r * ISO_ELLIPSE;
         this.holdRing.clear().setVisible(true);
-        this.holdRing.lineStyle(4 / cam.zoom, 0x070d14, 0.58).strokeCircle(wp.x, wp.y, r);
-        this.holdRing.lineStyle(3.2 / cam.zoom, 0xf2cf78, 0.96);
+        this.holdRing.lineStyle(3.8 / cam.zoom, 0x070d14, 0.58).strokeEllipse(wp.x, wp.y, r * 2, ry * 2);
+        this.holdRing.lineStyle(2.8 / cam.zoom, 0xe5c168, 0.96);
         this.holdRing.beginPath();
-        this.holdRing.arc(wp.x, wp.y, r, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2, false);
+        const segs = Math.max(2, Math.ceil(frac * 24));
+        for (let s = 0; s <= segs; s++) {
+          const a = -Math.PI / 2 + (s / 24) * Math.min(1, frac) * (24 / segs) * Math.PI * 2;
+          const px = wp.x + Math.cos(a) * r;
+          const py = wp.y + Math.sin(a) * ry;
+          if (s === 0) this.holdRing.moveTo(px, py);
+          else this.holdRing.lineTo(px, py);
+        }
         this.holdRing.strokePath();
       }
     }
@@ -2580,8 +3476,8 @@ export class BlitzScene extends Phaser.Scene {
       tg.spr.setScale(tg.baseScale * flick).setAlpha(0.68 * flick);
     }
 
-    // ---- Bireysel birliklerin interpolasyonu, 8-yön animasyonu ve can çubukları ----
-    const lerpAlpha = Math.min(1, delta / Math.max(85, store.lastDtMs || 280));
+    // ---- Bireysel birliklerin 120 Hz uyumlu üstel interpolasyonu, 8-yön animasyonu ve can çubukları ----
+    const lerpAlpha = 1 - Math.exp(-delta / 65);
     const uig = this.unitUiGfx;
     uig?.clear();
     const camZoom = this.cameras.main.zoom;
@@ -2614,7 +3510,7 @@ export class BlitzScene extends Phaser.Scene {
       UnitArt.flip(u.spr, flip);
 
       let wantAnim = u.state;
-      if (wantAnim === 'idle' && dist > 3) wantAnim = (u.kind === 'knight' || u.kind === 'wolf') ? 'run' : 'walk';
+      if (wantAnim === 'idle' && dist > 3) wantAnim = (u.kind === 'knight' || u.kind === 'wolf' || u.kind === 'wolf_alpha') ? 'run' : 'walk';
       if (wantAnim === 'idle') {
         u.idleAltT -= dtSec;
         if (u.idleAltT <= 0) {
@@ -2636,22 +3532,59 @@ export class BlitzScene extends Phaser.Scene {
         }
       }
 
-      // Can çubuğu ve bölük numarası (hasarlıysa, seçiliyse veya vahşi kurtsa!)
-      const isSel = u.ownerId === store.myPlayerId && store.selectedUnitIds.has(u.id);
+      // Sıfır gürültülü 24×3.5 px mikro can çubuğu: tam canlı & sağlıklı birimlerde GİZLİ; hasarlı, çatışmada veya kış zehirlenmesinde AÇIK!
       const damaged = u.hp < u.mhp;
-      if (uig && camZoom >= 0.20 && (damaged || isSel || u.ownerId === 'wild')) {
-        const bw = u.kind === 'knight' || u.kind === 'paladin' ? 40 : 32;
-        const bh = 5.5;
-        const bx = u.curX - bw * 0.5;
-        const by = u.curY - u.h - 14;
-        const frac = Phaser.Math.Clamp(u.hp / Math.max(1, u.mhp), 0, 1);
-        const col = u.ownerId === store.myPlayerId ? 0x38bdf8 : u.ownerId === 'wild' ? 0xf59e0b : 0xef4444;
-        uig.fillStyle(0x070d14, 0.82).fillRect(bx - 1.5, by - 1.5, bw + 3, bh + 3);
-        uig.fillStyle(col, 0.96).fillRect(bx, by, bw * frac, bh);
+      const inCombat = u.state === 'attack' || u.state === 'hurt' || time < (u.combatUntil || 0);
+      const isSick = !!u.winterSick;
+      const isAlpha = u.kind === 'wolf_alpha';
+      if (isSick && uig && camZoom >= 0.16) {
+        // Kış açlığı & zehirlenme: yeşil-buzul nabız halkası ve yükselen toksik damlacıklar
+        const sp = 0.5 + 0.5 * Math.sin(time * 0.009 + u.id);
+        uig.lineStyle(2.0, 0x84cc16, 0.42 + sp * 0.36).strokeEllipse(u.curX, u.curY + 2, 34, 34 * ISO_ELLIPSE);
+        const rise = ((time * 0.032 + u.id * 17) % 24);
+        uig.fillStyle(0xa3e635, (1 - rise / 24) * 0.82).fillCircle(u.curX + Math.sin(time * 0.008 + u.id) * 6, u.curY - 14 - rise, 2.8);
+      }
+      if (uig && camZoom >= 0.20) {
+        const invZ = Phaser.Math.Clamp(1 / camZoom, 0.85, 2.15);
+        if (damaged || inCombat || isSick) {
+          const bw = (isAlpha ? 28 : 24) * invZ;
+          const bh = 3.5 * invZ;
+          const pad = 1.15 * invZ;
+          const bx = u.curX - bw * 0.5;
+          const by = u.curY - u.h - (isAlpha ? 15 : 11);
+          const frac = Phaser.Math.Clamp(u.hp / Math.max(1, u.mhp), 0, 1);
+          const flashing = time < (u.hitFlashUntil || 0);
+          const col = flashing
+            ? 0xffffff
+            : isSick ? 0x84cc16
+            : isAlpha ? 0xf97316
+            : u.ownerId === 'wild' ? 0xf59e0b
+            : (u.ownerColor || this._ownerColorInt(u.ownerId));
+          uig.fillStyle(0x070d14, 0.92).fillRect(bx - pad, by - pad, bw + pad * 2, bh + pad * 2);
+          uig.lineStyle(0.9 * invZ, isSick ? 0x22d3ee : isAlpha ? 0xfcd34d : 0x243447, 0.88).strokeRect(bx - pad, by - pad, bw + pad * 2, bh + pad * 2);
+          uig.fillStyle(col, 0.98).fillRect(bx, by, bw * frac, bh);
+        }
+        if (isAlpha) {
+          // Alfa Kurt küçük altın taç nişanı (tam candayken bar olmadan yalnız zarif nişan görünür)
+          const cx = u.curX;
+          const cy = u.curY - u.h - ((damaged || inCombat) ? 19 : 10);
+          uig.fillStyle(0x070d14, 0.75);
+          uig.fillTriangle(cx, cy - 8.5, cx - 6.5, cy + 1.5, cx + 6.5, cy + 1.5);
+          uig.fillStyle(0xfcd34d, 0.96);
+          uig.fillTriangle(cx, cy - 7.5, cx - 5.2, cy + 0.8, cx + 5.2, cy + 0.8);
+          uig.fillStyle(0xef4444, 0.95);
+          uig.fillCircle(cx, cy - 2.2, 1.8);
+        }
       }
     }
 
-    // Hasarlı yapı can çubukları
+    this._updateSquadBadges(camZoom);
+    this._updateStrategicArmyMarkers(camZoom, time);
+    if (uig && store.mode === 'playing' && camZoom >= 0.16) {
+      this._drawRallyPennant(uig, time, camZoom);
+    }
+
+    // Hasarlı yapı & Kurt İni can çubukları
     if (uig && camZoom >= 0.22) {
       for (const st of store.structures || []) {
         if (st.hp >= st.maxHp || st.hp <= 0) continue;
@@ -2661,9 +3594,18 @@ export class BlitzScene extends Phaser.Scene {
         const bx = p.x - bw * 0.5;
         const by = p.y - (st.code === 99 ? 142 : 96);
         const frac = Phaser.Math.Clamp(st.hp / Math.max(1, st.maxHp), 0, 1);
-        const col = st.ownerId === store.myPlayerId ? 0x38bdf8 : 0xef4444;
+        const col = this._ownerColorInt(st.ownerId);
         uig.fillStyle(0x070d14, 0.85).fillRect(bx - 2, by - 2, bw + 4, bh + 4);
         uig.fillStyle(col, 0.95).fillRect(bx, by, bw * frac, bh);
+      }
+      for (const den of store.wolfDens || []) {
+        if (den.dead || !den.mhp || den.hp >= den.mhp) continue;
+        const wx = den.wx * WORLD_SCALE, wy = den.wy * WORLD_SCALE;
+        const bw = 68, bh = 7;
+        const bx = wx - bw * 0.5, by = wy - 104;
+        const frac = Phaser.Math.Clamp(den.hp / Math.max(1, den.mhp), 0, 1);
+        uig.fillStyle(0x070d14, 0.86).fillRect(bx - 2, by - 2, bw + 4, bh + 4);
+        uig.fillStyle(0xf97316, 0.96).fillRect(bx, by, bw * frac, bh);
       }
     }
 
@@ -2724,13 +3666,48 @@ export class BlitzScene extends Phaser.Scene {
       }
     }
 
+    // 0 ms anlık yönlü izometrik V-okları (chevrons) ve ön cephe yayı (900 ms yumuşak sönümlü)
+    for (let i = this.ghostArcs.length - 1; i >= 0; i--) {
+      const ga = this.ghostArcs[i];
+      ga.t += dtSec;
+      if (ga.t >= ga.dur) { this.ghostArcs.splice(i, 1); continue; }
+      const p = ga.t / ga.dur;
+      const a = (1 - p) * (1 - p * 0.35);
+      this._drawFrontArc(this.fxGfx, ga, a);
+    }
+    for (let i = this.ghostSlots.length - 1; i >= 0; i--) {
+      const gs = this.ghostSlots[i];
+      gs.t += dtSec;
+      if (gs.t >= gs.dur) { this.ghostSlots.splice(i, 1); continue; }
+      const p = gs.t / gs.dur;
+      const a = (1 - p) * (1 - p * 0.38);
+      const sc = 0.88 + Math.sin(Math.min(1, p * 4.2) * Math.PI * 0.5) * 0.12;
+      this._drawDirectionalSlot(this.fxGfx, gs, a, sc);
+    }
+
+    // Canlı Cephe Açısı Döndürme (>185 ms basılı tut + sürükle veya sağ tık + sürükle)
+    if (this.formAim && store.selectedUnitIds.size > 0) {
+      const selList = this._getSelectedUnitSprites();
+      if (selList.length > 0) {
+        const liveSlots = computeClientTacticalSlots(selList, this.formAim.wx, this.formAim.wy, this.formAim.fx, this.formAim.fy);
+        if (liveSlots.arcInfo) this._drawFrontArc(this.fxGfx, liveSlots.arcInfo, 0.96);
+        for (const ls of liveSlots) this._drawDirectionalSlot(this.fxGfx, ls, 0.95, 1.0);
+        if (this.formAim.aimed) {
+          const ax1 = this.formAim.wx + this.formAim.fx * 95;
+          const ay1 = this.formAim.wy + this.formAim.fy * 95 * FORM_ISO_Y;
+          this.fxGfx.lineStyle(2.2, 0xe5c168, 0.65).lineBetween(this.formAim.wx, this.formAim.wy, ax1, ay1);
+        }
+      }
+    }
+
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const rp = this.ripples[i];
       rp.t += dtSec;
       if (rp.t >= rp.dur) { this.ripples.splice(i, 1); continue; }
       const p = rp.t / rp.dur;
-      this.fxGfx.lineStyle(4 * (1 - p), rp.color, (1 - p) * 0.9);
-      this.fxGfx.strokeEllipse(rp.wx, rp.wy, 28 + p * 95, 16 + p * 54);
+      const w = 28 + p * 96;
+      this.fxGfx.lineStyle(3.6 * (1 - p), rp.color, (1 - p) * 0.88);
+      this.fxGfx.strokeEllipse(rp.wx, rp.wy, w, w * ISO_ELLIPSE);
     }
     for (let i = this.bursts.length - 1; i >= 0; i--) {
       const b = this.bursts[i];
@@ -2757,41 +3734,497 @@ export class BlitzScene extends Phaser.Scene {
       if (ft.t >= ft.dur) { ft.tx.destroy(); this.floatTexts.splice(i, 1); }
     }
 
-    this.pulsePhase += dtSec * 3.2;
+    this.pulsePhase += dtSec * 2.4;
     this.pulseGfx.clear();
     const c = store.continent;
     if (c && store.mode === 'landing') {
+      // Metinsiz 28–32 px Bronz/Altın Liman-Kalkan Madalyonu (mobilde hover gerektirmez, sıfır BOŞ KIYI yazısı!)
       const zCam = Math.max(0.018, this.cameras.main.zoom);
-      const pulse = 0.45 + 0.45 * Math.sin(this.pulsePhase);
+      const px = 1 / zCam;
+      const pulse = 0.5 + 0.5 * Math.sin(this.pulsePhase);
+      const g = this.pulseGfx;
       for (let s = 0; s < 8; s++) {
         if (store.slots[s] !== null) continue;
         const z = c.zones[c.spawnZoneIds[s]];
         if (!z) continue;
-        this.pulseGfx.lineStyle(2.6 / zCam, 0x5eead4, 0.35 + pulse * 0.48);
-        this.pulseGfx.beginPath();
-        for (let i = 0; i < z.poly.length; i++) {
-          const px = z.poly[i][0] * WORLD_SCALE, py = z.poly[i][1] * WORLD_SCALE;
-          if (i === 0) this.pulseGfx.moveTo(px, py); else this.pulseGfx.lineTo(px, py);
-        }
-        this.pulseGfx.closePath(); this.pulseGfx.strokePath();
-        this.pulseGfx.lineStyle(2.2 / zCam, 0xf0c563, 0.55 + pulse * 0.42);
-        this.pulseGfx.strokeCircle(z.cx * WORLD_SCALE, z.cy * WORLD_SCALE, (10 + pulse * 3.5) / zCam);
+        const cx = z.cx * WORLD_SCALE;
+        const cy = z.cy * WORLD_SCALE;
+        const isHover = this.hoverZoneId === z.id;
+        const r = (isHover ? 16.5 : 15) * px; // ~30–33 px çap
+
+        // 1) Yavaş nefes alan sıcak kehribar-altın halka (0xd9a441)
+        const auraR = r + (3.2 + pulse * 4.2) * px;
+        g.fillStyle(0xd9a441, (isHover ? 0.16 : 0.08) + pulse * 0.08);
+        g.fillCircle(cx, cy, auraR);
+        g.lineStyle((isHover ? 1.9 : 1.4) * px, 0xd9a441, (isHover ? 0.62 : 0.30) + pulse * 0.28);
+        g.strokeCircle(cx, cy, auraR);
+
+        // 2) Kalkan-Madalyon dış gölgesi + koyu dövme arduvaz gövde
+        const shieldPoly = (ox, oy, sc) => [
+          { x: cx + ox - 11.5 * sc, y: cy + oy - 13.0 * sc },
+          { x: cx + ox + 11.5 * sc, y: cy + oy - 13.0 * sc },
+          { x: cx + ox + 13.0 * sc, y: cy + oy - 9.5 * sc },
+          { x: cx + ox + 12.2 * sc, y: cy + oy + 2.5 * sc },
+          { x: cx + ox,             y: cy + oy + 14.5 * sc },
+          { x: cx + ox - 12.2 * sc, y: cy + oy + 2.5 * sc },
+          { x: cx + ox - 13.0 * sc, y: cy + oy - 9.5 * sc },
+        ];
+        const sc = (isHover ? 1.12 : 1.0) * px;
+        g.fillStyle(0x040910, 0.56);
+        g.fillPoints(shieldPoly(1.8 * px, 3.0 * px, sc), true);
+        g.fillStyle(isHover ? 0x24384c : 0x162332, 0.94);
+        g.fillPoints(shieldPoly(0, 0, sc), true);
+
+        // 3) Dövme Bronz/Altın dış çerçeve + ince iç pirinç çizgisi
+        g.lineStyle(2.1 * px, isHover ? 0xf6da8a : 0xd9a441, 0.96);
+        g.strokePoints(shieldPoly(0, 0, sc), true);
+        g.lineStyle(0.9 * px, 0xffefbe, isHover ? 0.55 : 0.32);
+        g.strokePoints(shieldPoly(0, 0, sc * 0.80), true);
+
+        // 4) Ortada zarif altın liman çapası sembolü (0xf5d482)
+        const icoCol = isHover ? 0xfff0be : 0xf0c96e;
+        g.lineStyle(1.85 * px, icoCol, 0.96);
+        // Çapa halkası (üst)
+        g.strokeCircle(cx, cy - 6.0 * sc, 2.2 * sc);
+        // Dikey gövde + yatay kol
+        g.lineBetween(cx, cy - 3.6 * sc, cx, cy + 7.2 * sc);
+        g.lineBetween(cx - 4.4 * sc, cy - 1.2 * sc, cx + 4.4 * sc, cy - 1.2 * sc);
+        // Alt çapa yayı (iki kol)
+        g.beginPath();
+        g.arc(cx, cy + 1.8 * sc, 5.6 * sc, Math.PI * 0.16, Math.PI * 0.84, false);
+        g.strokePath();
+        // Çapa uç çengelleri
+        g.fillStyle(icoCol, 0.98);
+        g.fillCircle(cx - 5.1 * sc, cy + 4.2 * sc, 1.35 * sc);
+        g.fillCircle(cx + 5.1 * sc, cy + 4.2 * sc, 1.35 * sc);
       }
-    } else if (c && store.mode === 'playing' && store.wolfDens?.length) {
-      // Vahşi kurt bölgelerinin zarif kehribar tehlike halkaları
+    } else if (c && store.mode === 'playing') {
       const zCam = Math.max(0.025, this.cameras.main.zoom);
-      const pulse = 0.5 + 0.5 * Math.sin(this.pulsePhase * 0.9);
-      for (const den of store.wolfDens) {
-        if (!den.alive || store.zoneOwners[den.z] !== null) continue;
+      const pulse = 0.5 + 0.5 * Math.sin(this.pulsePhase * 1.15);
+      // 1) Kurt inleri: uzaktan sade kehribar/kızıl işaret; yakından mağara karanlığında canlı parlayan gözler + baskın halkası!
+      for (const den of store.wolfDens || []) {
+        if (den.dead || store.zoneOwners[den.z] !== null) continue;
         const wx = den.wx * WORLD_SCALE, wy = den.wy * WORLD_SCALE;
+        const isRaiding = den.rs === 'howling_gather' || den.rs === 'raiding_pack';
+        const isHungry = (den.hun || 0) >= 55;
         if (zCam < 0.25) {
-          this.pulseGfx.lineStyle(2.0 / zCam, 0xf59e0b, 0.42 + pulse * 0.32);
-          this.pulseGfx.strokeCircle(wx, wy, (9 + pulse * 3) / zCam);
+          const col = isRaiding ? 0xef4444 : 0xd99b38;
+          const dFar = ((isRaiding ? 22 : 15) + pulse * 6) / zCam;
+          this.pulseGfx.lineStyle((isRaiding ? 2.6 : 1.7) / zCam, col, (isRaiding ? 0.56 : 0.34) + pulse * 0.30);
+          this.pulseGfx.strokeEllipse(wx, wy, dFar, dFar * ISO_ELLIPSE);
         } else {
-          this.pulseGfx.lineStyle(2.4, 0xd97706, 0.24 + pulse * 0.14);
-          this.pulseGfx.strokeEllipse(wx, wy, 260, 150);
+          // Mağara ağzının karanlığında açlığa göre parlayan çift kurt gözü (dinamik!)
+          if (den.alive > 0 && uig) {
+            const eyeAlpha = Phaser.Math.Clamp(0.28 + ((den.hun || 0) / 100) * 0.52 + pulse * 0.20, 0.25, 1.0);
+            const eyeCol = isRaiding ? 0xff3b1f : isHungry ? 0xff9f1a : 0xf5b942;
+            const ex = wx + 2, ey = wy + 6;
+            uig.fillStyle(eyeCol, eyeAlpha * 0.35).fillCircle(ex - 6.5, ey, 5.2);
+            uig.fillStyle(eyeCol, eyeAlpha * 0.35).fillCircle(ex + 6.5, ey, 5.2);
+            uig.fillStyle(eyeCol, eyeAlpha).fillCircle(ex - 6.5, ey, 2.3);
+            uig.fillStyle(eyeCol, eyeAlpha).fillCircle(ex + 6.5, ey, 2.3);
+          }
+          // Yalnız baskın başlarken / sürerken zarif kızıl-kehribar izometrik alarm halkası
+          if (isRaiding) {
+            const rw = 230 + pulse * 26;
+            this.pulseGfx.lineStyle(3.2, 0xef4444, 0.38 + pulse * 0.34);
+            this.pulseGfx.strokeEllipse(wx, wy + 12, rw, rw * ISO_ELLIPSE);
+          }
         }
       }
+      // 2) Baskın hedefi genişleyen kırmızı-kehribar izometrik harita uyarı dalgaları
+      for (let i = this.raidAlerts.length - 1; i >= 0; i--) {
+        const al = this.raidAlerts[i];
+        al.t += dtSec;
+        if (al.t >= al.dur) { this.raidAlerts.splice(i, 1); continue; }
+        const phase = (al.t * 1.15) % 1.0;
+        const fade = Math.min(1, (al.dur - al.t) / 1.0) * (1 - phase);
+        const dAlert = ((28 + phase * 180) * 2) / Math.max(0.25, Math.min(1, zCam * 2.2));
+        this.pulseGfx.lineStyle(3.0 / Math.max(0.14, zCam), 0xef4444, fade * 0.78);
+        this.pulseGfx.strokeEllipse(al.x, al.y, dAlert, dAlert * ISO_ELLIPSE);
+      }
+    }
+  }
+
+  /** Yönlü izometrik mevzi elipsi + bakış açısını gösteren V-oku (chevron) */
+  _drawDirectionalSlot(g, gs, a, sc = 1.0) {
+    const roleCol = gs.role === 'back' ? 0x9ec5e8 : gs.role === 'flank' ? 0xe89b48 : 0xe5c168;
+    const isBig = gs.kind === 'knight' || gs.kind === 'paladin';
+    const rw = (isBig ? 36 : 28) * sc;
+    const rh = rw * ISO_ELLIPSE;
+    g.fillStyle(roleCol, a * 0.13).fillEllipse(gs.wx, gs.wy, rw, rh);
+    g.lineStyle(2.4, 0x070d14, a * 0.45).strokeEllipse(gs.wx, gs.wy + 1, rw + 1, rh + 1);
+    g.lineStyle(1.6, roleCol, a * 0.78).strokeEllipse(gs.wx, gs.wy, rw, rh);
+
+    const fx = gs.fx || 0, fy = gs.fy || 1;
+    const rx = -fy, ry = fx;
+    const chL = (isBig ? 10.5 : 8.6) * sc;
+    const chW = (isBig ? 9.0 : 7.4) * sc;
+    const tipX = gs.wx + fx * chL;
+    const tipY = gs.wy + fy * chL * ISO_ELLIPSE;
+    const lX = gs.wx + (-fx * chL * 0.46 - rx * chW);
+    const lY = gs.wy + (-fy * chL * 0.46 - ry * chW) * ISO_ELLIPSE;
+    const rX = gs.wx + (-fx * chL * 0.46 + rx * chW);
+    const rY = gs.wy + (-fy * chL * 0.46 + ry * chW) * ISO_ELLIPSE;
+
+    g.lineStyle(3.2, 0x070d14, a * 0.56);
+    g.beginPath(); g.moveTo(lX, lY + 1); g.lineTo(tipX, tipY + 1); g.lineTo(rX, rY + 1); g.strokePath();
+    g.lineStyle(2.0, roleCol, a * 0.96);
+    g.beginPath(); g.moveTo(lX, lY); g.lineTo(tipX, tipY); g.lineTo(rX, rY); g.strokePath();
+  }
+
+  /** Ön hattın önünde fırçalanmış altın cephe yayı ve merkez hücum oku */
+  _drawFrontArc(g, arc, a) {
+    const { cx, cy, fx, fy, frontDep, halfW } = arc;
+    const rightX = -fy, rightY = fx;
+    const pts = [];
+    const steps = 12;
+    for (let s = 0; s <= steps; s++) {
+      const t = -1 + (2 * s) / steps;
+      const lat = t * halfW;
+      const dep = frontDep + (1 - t * t) * 18;
+      pts.push({
+        x: cx + rightX * lat + fx * dep,
+        y: cy + (rightY * lat + fy * dep) * FORM_ISO_Y,
+      });
+    }
+    g.lineStyle(3.8, 0x070d14, a * 0.48);
+    g.beginPath();
+    pts.forEach((pt, idx) => (idx === 0 ? g.moveTo(pt.x, pt.y + 1.5) : g.lineTo(pt.x, pt.y + 1.5)));
+    g.strokePath();
+
+    g.lineStyle(2.1, 0xe5c168, a * 0.92);
+    g.beginPath();
+    pts.forEach((pt, idx) => (idx === 0 ? g.moveTo(pt.x, pt.y) : g.lineTo(pt.x, pt.y)));
+    g.strokePath();
+
+    const mid = pts[Math.floor(steps / 2)];
+    const tipX = mid.x + fx * 12, tipY = mid.y + fy * 12 * ISO_ELLIPSE;
+    const w1X = mid.x + (-fx * 4 - rightX * 8.5), w1Y = mid.y + (-fy * 4 - rightY * 8.5) * ISO_ELLIPSE;
+    const w2X = mid.x + (-fx * 4 + rightX * 8.5), w2Y = mid.y + (-fy * 4 + rightY * 8.5) * ISO_ELLIPSE;
+    g.lineStyle(2.2, 0xfff0c2, a * 0.96);
+    g.beginPath(); g.moveTo(w1X, w1Y); g.lineTo(tipX, tipY); g.lineTo(w2X, w2Y); g.strokePath();
+  }
+
+  /** Kraliyet Toplanma Meydanı Sancağı (Rally Pennant) — izometrik taban + dalgalanan hanedan flaması */
+  _drawRallyPennant(g, time, camZoom) {
+    const me = store.players?.[store.myPlayerId];
+    if (!me || !Number.isFinite(me.rallyWx) || !Number.isFinite(me.rallyWy) || (me.rallyWx === 0 && me.rallyWy === 0)) return;
+    const rx = me.rallyWx * WORLD_SCALE;
+    const ry = me.rallyWy * WORLD_SCALE;
+    const fx = Number.isFinite(me.rallyFx) ? me.rallyFx : 0;
+    const fy = Number.isFinite(me.rallyFy) ? me.rallyFy : 1;
+    const kCol = parseInt(String(me.color || '#3b82f6').replace('#', ''), 16) || 0x3b82f6;
+
+    const castleSelected = store.selectedStructIds.size === 1
+      && (store.structures || []).some((s) => s.id === [...store.selectedStructIds][0] && s.code === 99 && s.ownerId === store.myPlayerId);
+    const activePulse = store.rallyPlacementMode || castleSelected;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 0.005);
+
+    if (activePulse) {
+      const aw = 68 + pulse * 14;
+      g.fillStyle(0xe5c168, 0.10 + pulse * 0.08).fillEllipse(rx, ry, aw, aw * ISO_ELLIPSE);
+      g.lineStyle(2.0, 0xf5d482, 0.55 + pulse * 0.35).strokeEllipse(rx, ry, aw, aw * ISO_ELLIPSE);
+    }
+
+    // İzometrik bronz/altın zemin kaidesi + cephe V-oku
+    const bw = 34, bh = bw * ISO_ELLIPSE;
+    g.fillStyle(0x09111a, 0.46).fillEllipse(rx, ry + 1.5, bw + 4, bh + 3);
+    g.fillStyle(0xe5c168, 0.18).fillEllipse(rx, ry, bw, bh);
+    g.lineStyle(2.0, 0xe5c168, 0.88).strokeEllipse(rx, ry, bw, bh);
+    const rgtX = -fy, rgtY = fx;
+    const tipX = rx + fx * 15, tipY = ry + fy * 15 * ISO_ELLIPSE;
+    const lX = rx + fx * 6 - rgtX * 8, lY = ry + (fy * 6 - rgtY * 8) * ISO_ELLIPSE;
+    const rX = rx + fx * 6 + rgtX * 8, rY = ry + (fy * 6 + rgtY * 8) * ISO_ELLIPSE;
+    g.lineStyle(1.9, 0xfff0c2, 0.90);
+    g.beginPath(); g.moveTo(lX, lY); g.lineTo(tipX, tipY); g.lineTo(rX, rY); g.strokePath();
+
+    // Sancak direği + altın mızrak tepesi + dalgalanan krallık kırlangıç flaması
+    const poleH = 44;
+    const wave = Math.sin(time * 0.0048) * 3.2;
+    g.lineStyle(4.0, 0x070d14, 0.65).lineBetween(rx + 1, ry + 1, rx + 1, ry - poleH + 1);
+    g.lineStyle(2.4, 0xd8b46c, 0.96).lineBetween(rx, ry, rx, ry - poleH);
+
+    const fyTop = ry - poleH + 2;
+    const flagPts = [
+      { x: rx + 1, y: fyTop },
+      { x: rx + 25, y: fyTop + 3.5 + wave * 0.7 },
+      { x: rx + 19, y: fyTop + 8.5 + wave * 0.5 },
+      { x: rx + 25, y: fyTop + 13.5 + wave },
+      { x: rx + 1, y: fyTop + 15.5 },
+    ];
+    g.fillStyle(0x070d14, 0.45);
+    g.fillPoints(flagPts.map((p) => ({ x: p.x + 1.5, y: p.y + 1.8 })), true);
+    g.fillStyle(kCol, 0.94);
+    g.fillPoints(flagPts, true);
+    g.lineStyle(1.3, 0xf2d68a, 0.92);
+    g.strokePoints(flagPts, true);
+
+    // Altın mızrak başlığı
+    g.fillStyle(0xfff0be, 0.98);
+    g.fillTriangle(rx, ry - poleH - 7, rx - 3.4, ry - poleH + 1, rx + 3.4, ry - poleH + 1);
+  }
+
+  /** Bölük (I, II, III) ve toplu seçili tabur ağırlık merkezi üzerinde yüzen Hanedan Sancak Rozetleri */
+  _updateSquadBadges(camZoom) {
+    if (!this.squadBadges?.length) return;
+    if (store.mode !== 'playing' || camZoom < 0.20) {
+      for (const sb of this.squadBadges) sb.cont.setVisible(false);
+      return;
+    }
+
+    const me = store.players?.[store.myPlayerId];
+    const kCol = parseInt(String(me?.color || '#3b82f6').replace('#', ''), 16) || 0x3b82f6;
+    const groups = [[], [], [], []]; // [1..3] = sq 1..3, [0] = özel seçili grup
+    for (const u of this.unitSprites.values()) {
+      if (u.ownerId !== store.myPlayerId || !u.spr.visible) continue;
+      if (u.squad >= 1 && u.squad <= 3) groups[u.squad].push(u);
+      if (store.selectedUnitIds.has(u.id)) groups[0].push(u);
+    }
+
+    const badgeScale = Phaser.Math.Clamp(0.88 / Math.max(0.24, camZoom), 1.0, 2.25);
+    const placedCenters = [];
+
+    const renderBadge = (slotIdx, list, labelText, isHighlighted) => {
+      const sb = this.squadBadges[slotIdx];
+      if (!sb) return;
+      if (!list || list.length < 2) {
+        sb.cont.setVisible(false);
+        return;
+      }
+      let sx = 0, sy = 0, minTop = Infinity;
+      for (const u of list) {
+        sx += u.curX;
+        sy += u.curY;
+        const topY = u.curY - u.h;
+        if (topY < minTop) minTop = topY;
+      }
+      const cx = sx / list.length;
+      const cy = Math.min(sy / list.length - 54, minTop - 16 * badgeScale);
+      for (const pc of placedCenters) {
+        if (Math.hypot(cx - pc.x, cy - pc.y) < 38 * badgeScale) {
+          sb.cont.setVisible(false);
+          return;
+        }
+      }
+      placedCenters.push({ x: cx, y: cy });
+
+      const sig = `${labelText}|${isHighlighted ? 1 : 0}|${kCol}`;
+      if (sb.lastSig !== sig) {
+        sb.lastSig = sig;
+        sb.txt.setText(labelText);
+        sb.txt.setColor(isHighlighted ? '#fff4d2' : '#ebd5a7');
+        const tw = Math.max(30, sb.txt.width);
+        const w = tw + 18, h = 19;
+        sb.txt.setPosition(3, 0);
+        sb.bg.clear();
+        sb.bg.fillStyle(0x050a10, 0.52).fillRoundedRect(-w / 2 + 1, -h / 2 + 1.8, w, h, 4);
+        sb.bg.fillStyle(0x0e1722, 0.92).fillRoundedRect(-w / 2, -h / 2, w, h, 4);
+        // Sol hanedan renk şeridi
+        sb.bg.fillStyle(kCol, 0.96).fillRoundedRect(-w / 2 + 2, -h / 2 + 2.5, 4.5, h - 5, 2);
+        sb.bg.lineStyle(isHighlighted ? 1.6 : 1.15, isHighlighted ? 0xf2cf78 : 0xc49f59, isHighlighted ? 0.98 : 0.72)
+          .strokeRoundedRect(-w / 2, -h / 2, w, h, 4);
+      }
+      sb.cont.setPosition(cx, cy).setScale(badgeScale).setVisible(true);
+    };
+
+    let matchedSquadSel = false;
+    for (let sq = 1; sq <= 3; sq++) {
+      const list = groups[sq];
+      const allSel = list.length >= 2 && list.length === groups[0].length && list.every((u) => store.selectedUnitIds.has(u.id));
+      if (allSel) matchedSquadSel = true;
+      renderBadge(sq - 1, list, `${ROMAN_SQUAD[sq]} · ${list.length}`, allSel);
+    }
+
+    if (!matchedSquadSel && groups[0].length >= 2) {
+      renderBadge(3, groups[0], `TABUR · ${groups[0].length}`, true);
+    } else {
+      this.squadBadges[3]?.cont.setVisible(false);
+    }
+  }
+
+  /** Uzak kıta görünümünde stratejik ordu önizleme sancağına dokunmayı algılar */
+  _pickArmyMarkerAt(wx, wy, filter = 'any') {
+    if (!this._armyMarkerHits?.length) return null;
+    let best = null, bestD = Infinity;
+    for (const h of this._armyMarkerHits) {
+      if (filter === 'own' && h.ownerId !== store.myPlayerId) continue;
+      if (filter === 'hostile' && h.ownerId === store.myPlayerId) continue;
+      const d = Math.hypot(wx - h.cx, wy - h.cy);
+      if (d <= h.hitR && d < bestD) {
+        bestD = d;
+        best = h;
+      }
+    }
+    return best;
+  }
+
+  /** Harita uzaklaştırıldığında (kıta görünümü) askerlerin kaybolmasını önleyen Stratejik Ordu Önizleme Sancakları */
+  _updateStrategicArmyMarkers(camZoom, time) {
+    this._armyMarkerHits.length = 0;
+    if (!this.armyMarkers?.length) return;
+    if (store.mode !== 'playing' || camZoom >= 0.175) {
+      for (const m of this.armyMarkers) m.cont.setVisible(false);
+      return;
+    }
+
+    const alpha = Phaser.Math.Clamp((0.175 - camZoom) / 0.045, 0, 1);
+    const clusterDist = Phaser.Math.Clamp(42 / Math.max(0.032, camZoom), 320, 940);
+    const clusterDist2 = clusterDist * clusterDist;
+    const clusters = [];
+
+    for (const u of this.unitSprites.values()) {
+      const isWild = u.ownerId === 'wild';
+      const isSel = u.ownerId === store.myPlayerId && store.selectedUnitIds.has(u.id);
+      const inCombat = u.state === 'attack' || u.state === 'hurt' || time < (u.combatUntil || 0);
+      const moving = u.state === 'walk' || u.state === 'run' || Math.hypot(u.targetX - u.curX, u.targetY - u.curY) > 6;
+
+      let matched = null;
+      for (let i = 0; i < clusters.length; i++) {
+        const cl = clusters[i];
+        if (cl.ownerId !== u.ownerId) continue;
+        const dx = u.curX - cl.cx, dy = u.curY - cl.cy;
+        if (dx * dx + dy * dy <= clusterDist2) {
+          matched = cl;
+          break;
+        }
+      }
+      if (!matched) {
+        clusters.push({
+          ownerId: u.ownerId,
+          isWild,
+          sumX: u.curX, sumY: u.curY, cx: u.curX, cy: u.curY,
+          count: 1,
+          unitIds: [u.id],
+          anySelected: isSel,
+          inCombat,
+          moving,
+          sumFx: moving ? (u.fx || 0) : 0,
+          sumFy: moving ? (u.fy || 0) : 0,
+          hasAlpha: u.kind === 'wolf_alpha',
+        });
+      } else {
+        matched.sumX += u.curX;
+        matched.sumY += u.curY;
+        matched.count += 1;
+        matched.cx = matched.sumX / matched.count;
+        matched.cy = matched.sumY / matched.count;
+        matched.unitIds.push(u.id);
+        if (isSel) matched.anySelected = true;
+        if (inCombat) matched.inCombat = true;
+        if (moving) {
+          matched.moving = true;
+          matched.sumFx += (u.fx || 0);
+          matched.sumFy += (u.fy || 0);
+        }
+        if (u.kind === 'wolf_alpha') matched.hasAlpha = true;
+      }
+    }
+
+    // Kendi ordularımız ve büyük düşman orduları her zaman öncelikli gösterilsin
+    clusters.sort((a, b) => {
+      const pa = a.ownerId === store.myPlayerId ? 2 : a.isWild ? 0 : 1;
+      const pb = b.ownerId === store.myPlayerId ? 2 : b.isWild ? 0 : 1;
+      if (pa !== pb) return pb - pa;
+      return b.count - a.count;
+    });
+
+    const mScale = Phaser.Math.Clamp(0.95 / Math.max(0.024, camZoom), 4.8, 30);
+    const pulse = 0.5 + 0.5 * Math.sin(time * 0.0065);
+    const maxSlots = this.armyMarkers.length;
+
+    let used = 0;
+    for (let i = 0; i < clusters.length && used < maxSlots; i++) {
+      const cl = clusters[i];
+      const slot = this.armyMarkers[used++];
+      const isMe = cl.ownerId === store.myPlayerId;
+      const ownerP = !cl.isWild ? store.players?.[cl.ownerId] : null;
+      const col = cl.isWild
+        ? (cl.hasAlpha ? 0xf97316 : 0xd97706)
+        : (hexToInt(ownerP?.color) || (isMe ? 0x3b82f6 : 0xef4444));
+      const dirLen = Math.hypot(cl.sumFx, cl.sumFy);
+      const dirKey = cl.moving && dirLen > 0.15 ? `${Math.round(Math.atan2(cl.sumFy, cl.sumFx) * 4)}` : '0';
+      const pulseStep = (cl.anySelected || cl.inCombat) ? Math.round(pulse * 5) : 0;
+      const sig = `${cl.ownerId}|${cl.count}|${cl.isWild ? 1 : 0}|${cl.anySelected ? 1 : 0}|${cl.inCombat ? 1 : 0}|${dirKey}|${pulseStep}|${col}`;
+
+      if (slot.lastSig !== sig) {
+        slot.lastSig = sig;
+        const g = slot.bg;
+        g.clear();
+
+        if (cl.isWild) {
+          // Yabani kurt sürüsü: keskin kehribar/obsidyen elmas nişan
+          const r = cl.hasAlpha ? 12.5 : 10.5;
+          if (cl.inCombat) {
+            g.fillStyle(0xef4444, 0.24 + pulse * 0.22).fillCircle(0, 0, r + 5.5 + pulse * 2.5);
+          }
+          const dPts = [{ x: 0, y: -r }, { x: r, y: 0 }, { x: 0, y: r }, { x: -r, y: 0 }];
+          g.fillStyle(0x050a10, 0.58).fillPoints(dPts.map((pt) => ({ x: pt.x + 1.2, y: pt.y + 1.8 })), true);
+          g.fillStyle(0x1b1510, 0.94).fillPoints(dPts, true);
+          g.lineStyle(cl.hasAlpha ? 2.1 : 1.6, col, 0.96).strokePoints(dPts, true);
+          slot.txt.setText(String(cl.count)).setFontSize('10px').setColor(cl.hasAlpha ? '#fed7aa' : '#fde68a').setPosition(0, 0.5);
+        } else {
+          // Krallık Taburu: Hanedan Kalkan Sancağı + adet + hareket/çatışma göstergesi
+          const w = cl.count >= 10 ? 15.5 : 13.5;
+          const hTop = -13.5, hBot = 14.5;
+          const shPts = [
+            { x: -w, y: hTop },
+            { x: w, y: hTop },
+            { x: w, y: 2.5 },
+            { x: 0, y: hBot },
+            { x: -w, y: 2.5 },
+          ];
+          if (cl.anySelected) {
+            const ar = 20 + pulse * 3.5;
+            g.fillStyle(0xf2cf78, 0.16 + pulse * 0.10).fillCircle(0, 0, ar);
+            g.lineStyle(2.1, 0xfde047, 0.72 + pulse * 0.26).strokeCircle(0, 0, ar);
+          } else if (cl.inCombat) {
+            const ar = 18.5 + pulse * 3.8;
+            g.fillStyle(0xef4444, 0.18 + pulse * 0.14).fillCircle(0, 0, ar);
+            g.lineStyle(2.0, 0xf87171, 0.70 + pulse * 0.28).strokeCircle(0, 0, ar);
+          }
+
+          // Yürüyüş yönü dış V-oku (chevron)
+          if (cl.moving && dirLen > 0.15) {
+            const ux = cl.sumFx / dirLen, uy = cl.sumFy / dirLen;
+            const rx = -uy, ry = ux;
+            const dist = 21;
+            const tx = ux * (dist + 5.5), ty = uy * (dist + 5.5);
+            const lx = ux * dist - rx * 5.2, ly = uy * dist - ry * 5.2;
+            const rxp = ux * dist + rx * 5.2, ryp = uy * dist + ry * 5.2;
+            g.lineStyle(3.2, 0x050a10, 0.65);
+            g.beginPath(); g.moveTo(lx, ly); g.lineTo(tx, ty); g.lineTo(rxp, ryp); g.strokePath();
+            g.lineStyle(2.0, isMe ? 0xf5d482 : col, 0.96);
+            g.beginPath(); g.moveTo(lx, ly); g.lineTo(tx, ty); g.lineTo(rxp, ryp); g.strokePath();
+          }
+
+          // Kalkan gölgesi + koyu kuzey arduvaz gövde
+          g.fillStyle(0x040910, 0.60).fillPoints(shPts.map((pt) => ({ x: pt.x + 1.5, y: pt.y + 2.2 })), true);
+          g.fillStyle(0x0d1622, 0.95).fillPoints(shPts, true);
+          // Üst hanedan renk bandı (kalkanın üst 6.5 px'i)
+          g.fillStyle(col, 0.96).fillRect(-w + 1.5, hTop + 1.5, (w - 1.5) * 2, 6.2);
+          // Dövme bronz / altın veya krallık dış çerçeve
+          const rimCol = cl.anySelected ? 0xfde047 : (isMe ? 0xe5c168 : col);
+          g.lineStyle(cl.anySelected ? 2.4 : 1.9, rimCol, 0.98).strokePoints(shPts, true);
+          // Üst kılıç/mızrak tepesi süsü
+          g.fillStyle(isMe ? 0xfff0c2 : col, 0.96);
+          g.fillTriangle(0, hTop - 5.5, -3.2, hTop, 3.2, hTop);
+
+          slot.txt.setText(String(cl.count)).setFontSize('12px').setColor(isMe ? '#fff4d2' : '#f8fafc').setPosition(0, 2.5);
+        }
+      }
+
+      slot.cont.setPosition(cl.cx, cl.cy).setScale(mScale).setAlpha(alpha).setVisible(true);
+      this._armyMarkerHits.push({
+        ownerId: cl.ownerId,
+        cx: cl.cx,
+        cy: cl.cy,
+        hitR: (cl.isWild ? 18 : 24) * mScale,
+        unitIds: cl.unitIds,
+      });
+    }
+
+    for (let i = used; i < maxSlots; i++) {
+      this.armyMarkers[i].cont.setVisible(false);
     }
   }
 }

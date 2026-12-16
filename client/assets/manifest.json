@@ -1212,10 +1212,10 @@
   "wolf": {
    "atlas": "assets/sprites/unit_wolf.webp",
    "json": "assets/sprites/unit_wolf.json",
-   "fw": 260,
-   "fh": 222,
-   "ax": 108.59,
-   "ay": 148.04,
+   "fw": 254,
+   "fh": 241,
+   "ax": 112.13,
+   "ay": 154.08,
    "k": 1.8,
    "anims": {
     "idle": {
@@ -1268,10 +1268,10 @@
    },
    "v": 3,
    "src": {
-    "fw": 318,
-    "fh": 271,
-    "ax": 132.81,
-    "ay": 180.72,
+    "fw": 310,
+    "fh": 294,
+    "ax": 136.85,
+    "ay": 187.97,
     "k": 2.2
    },
    "facings": {
@@ -1313,6 +1313,111 @@
     ]
    },
    "normal": "assets/sprites/unit_wolf_n.webp"
+  },
+  "wolf_alpha": {
+   "atlas": "assets/sprites/unit_wolf_alpha.webp",
+   "json": "assets/sprites/unit_wolf_alpha.json",
+   "fw": 301,
+   "fh": 285,
+   "ax": 131.49,
+   "ay": 181.14,
+   "k": 1.72,
+   "anims": {
+    "idle": {
+     "start": 0,
+     "n": 8,
+     "loop": true,
+     "fps": 6
+    },
+    "idle2": {
+     "start": 8,
+     "n": 10,
+     "loop": true,
+     "fps": 8
+    },
+    "walk": {
+     "start": 18,
+     "n": 12,
+     "loop": true,
+     "fps": 16
+    },
+    "run": {
+     "start": 30,
+     "n": 10,
+     "loop": true,
+     "fps": 20
+    },
+    "attack": {
+     "start": 40,
+     "n": 10,
+     "loop": true,
+     "fps": 14,
+     "hit": 5
+    },
+    "hurt": {
+     "start": 50,
+     "n": 4,
+     "loop": false,
+     "fps": 16
+    },
+    "death": {
+     "start": 54,
+     "n": 10,
+     "loop": false,
+     "fps": 12
+    }
+   },
+   "speed": {
+    "walk": 0.622,
+    "run": 2.471
+   },
+   "v": 3,
+   "src": {
+    "fw": 368,
+    "fh": 348,
+    "ax": 160.76,
+    "ay": 221.18,
+    "k": 2.1
+   },
+   "facings": {
+    "front": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "idle2",
+     "run",
+     "walk"
+    ],
+    "back": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "idle2",
+     "run",
+     "walk"
+    ],
+    "side": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "down": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "up": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ]
+   },
+   "normal": "assets/sprites/unit_wolf_alpha_n.webp"
   }
  },
  "sprites": {
@@ -3997,6 +4102,26 @@
    "frames": 16,
    "cols": 4,
    "fps": 12
+  },
+  "wolf_den": {
+   "file": "assets/props/wolf_den.webp",
+   "normal": "assets/props/wolf_den_n.webp",
+   "nfmt": 2,
+   "w": 640,
+   "h": 640,
+   "ax": 315.98,
+   "ay": 330.22,
+   "k": 1.6728
+  },
+  "wolf_den_ruined": {
+   "file": "assets/props/wolf_den_ruined.webp",
+   "normal": "assets/props/wolf_den_ruined_n.webp",
+   "nfmt": 2,
+   "w": 640,
+   "h": 640,
+   "ax": 319.82,
+   "ay": 320.21,
+   "k": 1.6988
   }
  },
  "ui_icons3d": {

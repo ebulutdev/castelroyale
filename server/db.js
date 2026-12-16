@@ -8,21 +8,21 @@ const { DatabaseSync } = require('node:sqlite');
 
 const DEFAULT_DB_PATH = path.join(__dirname, '..', 'data', 'kule.db');
 const KINGDOM_COLORS = [
-  '#d99b26', // Kehribar Altını
-  '#2e7dd1', // Kuzey Kobaltı
-  '#c93b3b', // Kızıl Yakut
-  '#2f9e66', // Zümrüt Orman
-  '#7e4ac4', // Hanedan Moru
-  '#2699a6', // Fiyort Turkuazı
-  '#c7672c', // Dövme Bakır
-  '#8a9bb0', // Gümüş Kurt
-  '#b5455e', // Bordo Sancak
+  '#2e86de', // Kuzey Kobaltı (Mavi)
+  '#e03c3c', // Kızıl Yakut (Kırmızı)
+  '#27ae60', // Zümrüt Orman (Yeşil)
+  '#e6a119', // Kehribar Altını (Altın Sarısı)
+  '#8e44ad', // Hanedan Moru (Mor)
+  '#0ea5b7', // Fiyort Turkuazı (Turkuaz)
+  '#e66822', // Dövme Bakır (Turuncu)
+  '#d63d7f', // Bordo Sancak (Fuşya/Bordo)
   '#4d8f3b', // Yosun Çam
   '#3e6b9e', // Buzul Çelik
   '#a67c37', // Tunç Başak
   '#6658a6', // Gece Çivit
   '#388c7a', // Yeşim Kıyı
   '#9e4b34', // Kiremit Kızılı
+  '#8a9bb0', // Gümüş Kurt
   '#6b7f96', // Demir Fırtına
 ];
 

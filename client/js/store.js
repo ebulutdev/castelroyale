@@ -21,6 +21,7 @@ export const store = {
   regiments: [],
   units: [],
   wolfDens: [],
+  mountains: [],
   unitStats: null,
   season: 'spring',
   seasonProgress: 0,
@@ -39,6 +40,8 @@ export const store = {
   selectMode: 'pan',
   // Yapı geri dönüşüm / yıkım modu (%50 iade, tekli & çoklu seçim)
   demolishMode: false,
+  // Ana Kale Toplanma Sancağı (Rally Pennant) taşıma modu
+  rallyPlacementMode: false,
   selectedStructIds: new Set(),
   // Birleşik kutu hem asker hem yapı yakalarsa hangi alt çubuğun önde olduğu: 'units' | 'structs'
   activeSelTab: 'units',
@@ -64,6 +67,9 @@ export const store = {
   assignSquad: () => {},
   upgradeCastle: () => {},
   setStance: () => {},
+  setRallyPoint: () => {},
+  reformUnits: () => {},
+  setRallyMode: () => {},
   setTool: () => {},
   setSelectMode: () => {},
   setDemolishMode: () => {},
@@ -72,6 +78,7 @@ export const store = {
   onSelectionChanged: () => {},
   onDemolishChanged: () => {},
   onZoneSelected: () => {},
+  onWolfRaid: () => {},
   onToast: () => {},
   haptic: () => {},
 };

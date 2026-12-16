@@ -119,7 +119,8 @@ def unit_table():
         U['paladin_' + team] = (mk_human(paladin_cfg(team)), human_anims('sword', (H(h_whirl, 'sword'), 10, False, 16, 5)), 1.72 * ss if ss > 1 else 2.1, 1.72)
         U['miner_' + team] = (mk_human(miner_cfg(team)), worker_anims('pick'), 1.65 * ss if ss > 1 else 2.0, 1.65)
         U['cook_' + team] = (mk_human(cook_cfg(team)), worker_anims('ladle'), 1.65 * ss if ss > 1 else 2.0, 1.65)
-    U['wolf'] = (mk_wolf(), WOLF_ANIMS, 1.80 * ss if ss > 1 else 2.2, 1.80)
+    U['wolf'] = (mk_wolf(False), WOLF_ANIMS, 1.80 * ss if ss > 1 else 2.2, 1.80)
+    U['wolf_alpha'] = (mk_wolf(True), WOLF_ANIMS, 1.72 * ss if ss > 1 else 2.1, 1.72)
     return U
 
 def anim_speeds(name):

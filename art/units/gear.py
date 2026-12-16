@@ -23,10 +23,117 @@ UNIT_MATS = {
     'woodh':   (dict(rough=0.68, rough_var=0.13, nscale=1.3, namt=0.38, bump=0.48, stretch=(1.2, 14, 14)), 0.52, 0.32, {}),
     'tile':    (dict(rough=0.54, rough_var=0.12, nscale=13, namt=0.18, bump=0.38),                  0.46, 0.28, {}),
     'coat':    (dict(rough=0.40, rough_var=0.07, nscale=72, namt=0.10, bump=0.12, sheen=0.48),      0.42, 0.0, {'Sheen Roughness': 0.26}),
+    'wolf_undercoat': (dict(rough=0.84, rough_var=0.08, nscale=14.0, namt=0.22, bump=0.48, stretch=(2.0, 16.0, 2.0), sheen=0.86), 0.62, 0.0, {'Sheen Roughness': 0.44}),
+    'wolf_scar':      (dict(rough=0.56, rough_var=0.08, nscale=36.0, namt=0.14, bump=0.28), 0.48, 0.0, {}),
+    'wolf_eye_alpha': (dict(rough=0.18, namt=0.0, bump=0.0, emission=5.8), 0.0, 0.0, {}),
     'hair':    (dict(rough=0.44, rough_var=0.08, nscale=2.6, namt=0.40, bump=0.62, stretch=(16, 16, 1.0), sheen=0.52), 0.56, 0.0, {}),
     'hoof':    (dict(rough=0.30, rough_var=0.08, nscale=44, namt=0.12, bump=0.20),                  0.36, 0.26, {}),
     'lamp':    (dict(rough=0.3, namt=0.0, bump=0, emission=16.0),                                   0.0, 0.0, {}),
 }
+
+def _make_wolf_fur_mat(name, is_alpha=False):
+    """3-Bantlı Agouti (kök kömür -> orta sıcak boz -> uç koruyucu koyu kıl) + Anatomik Ters Gölgeleme
+    (sırt koyu arduvaz -> yanlar boz -> karın/boğaz buz kremi) + Alfa gümüş-beyaz savaş yelesi Cycles kürk materyali."""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    N, Lk = nt.nodes, nt.links
+    N.clear()
+    out = N.new('ShaderNodeOutputMaterial')
+    bs = N.new('ShaderNodeBsdfPrincipled')
+
+    # Geometry Nodes'tan gelen öznitelikler: fur_t (0..1 kök->uç), fur_nz (-1..+1 karın->sırt), fur_rand (0..1), fur_zone (0..1 yele)
+    a_t = N.new('ShaderNodeAttribute'); a_t.attribute_name = 'fur_t'
+    a_nz = N.new('ShaderNodeAttribute'); a_nz.attribute_name = 'fur_nz'
+    a_rnd = N.new('ShaderNodeAttribute'); a_rnd.attribute_name = 'fur_rand'
+    a_zone = N.new('ShaderNodeAttribute'); a_zone.attribute_name = 'fur_zone'
+
+    # 1) Anatomik Ters Gölgeleme (Counter-Shading): fur_nz (-1..+1 -> 0..1)
+    nz_map = N.new('ShaderNodeMapRange')
+    nz_map.clamp = True
+    nz_map.inputs['From Min'].default_value = -0.85
+    nz_map.inputs['From Max'].default_value = 0.85
+    Lk.new(a_nz.outputs['Fac'], nz_map.inputs['Value'])
+
+    cs_ramp = N.new('ShaderNodeValToRGB')
+    cs_ramp.color_ramp.interpolation = 'B_SPLINE'
+    cr = cs_ramp.color_ramp
+    cr.elements[0].position = 0.0
+    cr.elements[1].position = 1.0
+    e_mid = cr.elements.new(0.46)
+    e_hi = cr.elements.new(0.74)
+    if not is_alpha:
+        cr.elements[0].color = (0.62, 0.56, 0.45, 1.0)    # karın / boğaz / çene altı: sıcak buz kremi
+        e_mid.color          = (0.24, 0.195, 0.145, 1.0)  # böğürler: zengin kuzey boz-kahve orman kurdu
+        e_hi.color           = (0.115, 0.105, 0.098, 1.0) # üst omuz koyulaşması
+        cr.elements[1].color = (0.042, 0.044, 0.052, 1.0) # sırt omurgası (+Z): derin arduvaz-kömür
+    else:
+        cr.elements[0].color = (0.34, 0.36, 0.40, 1.0)    # Alfa karın/boğaz: soğuk kül grisi
+        e_mid.color          = (0.068, 0.072, 0.084, 1.0) # Alfa böğür: derin demir-kömür
+        e_hi.color           = (0.032, 0.034, 0.042, 1.0)
+        cr.elements[1].color = (0.018, 0.020, 0.026, 1.0) # Alfa sırt: saf obsidyen-antrasit!
+    Lk.new(nz_map.outputs['Result'], cs_ramp.inputs['Fac'])
+    base_col = cs_ramp.outputs['Color']
+
+    # Alfa Kurt omuz/ense gümüş-beyaz savaş yelesi (fur_zone = 1 -> parlak kuzey gümüşü!)
+    if is_alpha:
+        base_col = mix_color(nt, a_zone.outputs['Fac'], base_col, (0.84, 0.88, 0.95))
+    else:
+        # Normal kurtta yele/kuyruk tutamlarına sıcak kül-boz derinlik
+        base_col = mix_color(nt, a_zone.outputs['Fac'], base_col, (0.20, 0.175, 0.145))
+
+    # 2) Kökten Uca Agouti 3-Bantlı Geçiş (0.0-0.30 koyu kök -> 0.30-0.82 sıcak gövde -> 0.82-1.0 koyu koruyucu uç)
+    ag_ramp = N.new('ShaderNodeValToRGB')
+    ag_ramp.color_ramp.interpolation = 'LINEAR'
+    ar = ag_ramp.color_ramp
+    ar.elements[0].position = 0.0
+    ar.elements[0].color = (0.28, 0.27, 0.30, 1.0)
+    ar.elements[1].position = 1.0
+    ar.elements[1].color = (0.44, 0.45, 0.50, 1.0) if not is_alpha else (0.58, 0.60, 0.66, 1.0)
+    a1 = ar.elements.new(0.28); a1.color = (0.42, 0.40, 0.42, 1.0)
+    a2 = ar.elements.new(0.46); a2.color = (1.24, 1.18, 1.08, 1.0) if not is_alpha else (1.16, 1.18, 1.24, 1.0)
+    a3 = ar.elements.new(0.78); a3.color = (1.12, 1.06, 0.98, 1.0) if not is_alpha else (1.22, 1.25, 1.32, 1.0)
+    Lk.new(a_t.outputs['Fac'], ag_ramp.inputs['Fac'])
+
+    col = mul_color(nt, base_col, ag_ramp.outputs['Color'])
+
+    # 3) Tutam başına doğal ton çeşitliliği (fur_rand 0..1 -> 0.82..1.18)
+    col = mul_color(nt, col, mix_color(nt, a_rnd.outputs['Fac'], (0.82, 0.80, 0.78), (1.18, 1.16, 1.14)))
+
+    # 4) İnce boyuna kıl lif kabartması (tutam normalini bozmadan kıl dokusu hissi)
+    tc = N.new('ShaderNodeTexCoord')
+    mp = N.new('ShaderNodeMapping')
+    mp.inputs['Scale'].default_value = (4.0, 28.0, 4.0)
+    Lk.new(tc.outputs['Object'], mp.inputs['Vector'])
+    nf = noise(nt, mp.outputs['Vector'], 12.0, detail=6, rough=0.60)
+    col = mul_color(nt, col, maprange(nt, nf, 0.90, 1.10))
+
+    # Kök bölgelerinde hafif Ambient Occlusion derinliği (küme gölge vadileri!)
+    ao = N.new('ShaderNodeAmbientOcclusion')
+    ao.samples = 8
+    ao.inputs['Distance'].default_value = 0.08
+    Lk.new(col, ao.inputs['Color'])
+    dark = mul_color(nt, col, maprange(nt, ao.outputs['AO'], 0.45, 1.0))
+    Lk.new(dark, bs.inputs['Base Color'])
+
+    # Fiziksel Kürk / Anizotropik Parıltı (Soğuk kuzey Rim Light kürk uçlarında ışıldarken koyu sırtı soluklaştırmaz!)
+    bs.inputs['Roughness'].default_value = 0.68 if not is_alpha else 0.60
+    set_in(bs, 'Specular IOR Level', 0.28)
+    set_in(bs, 'Sheen Weight', 0.56 if not is_alpha else 0.65)
+    set_in(bs, 'Sheen Roughness', 0.34)
+    set_in(bs, 'Sheen Tint', (0.82, 0.86, 0.94, 1.0) if not is_alpha else (0.78, 0.86, 1.0, 1.0))
+    set_in(bs, 'Subsurface Weight', 0.05)
+    set_in(bs, 'Subsurface Scale', 0.012)
+
+    # Hafif kıl kabartması (özel 70/30 Geometry Nodes normalini korur, üzerine %12 mikro lif ekler)
+    bp = N.new('ShaderNodeBump')
+    bp.inputs['Strength'].default_value = 0.14
+    set_in(bp, 'Distance', 0.008)
+    Lk.new(nf, bp.inputs['Height'])
+    Lk.new(bp.outputs['Normal'], bs.inputs['Normal'])
+
+    Lk.new(bs.outputs[0], out.inputs['Surface'])
+    return m
 
 def ensure_materials():
     """Birlik malzemelerini kurar ve genel adları u_* malzemelerine yönlendirir."""
@@ -41,10 +148,14 @@ def ensure_materials():
             if name == 'skin':
                 set_in(bs, 'Subsurface Radius', (1.0, 0.45, 0.25))
             MAT['u_' + name] = m
-        for k in ('mail', 'steel', 'leather', 'coat', 'hair', 'hoof'):
+        MAT['u_wolf_fur'] = _make_wolf_fur_mat('u_wolf_fur', is_alpha=False)
+        MAT['u_wolf_fur_alpha'] = _make_wolf_fur_mat('u_wolf_fur_alpha', is_alpha=True)
+        for k in ('mail', 'steel', 'leather', 'coat', 'hair', 'hoof', 'wolf_undercoat', 'wolf_scar', 'wolf_eye_alpha', 'wolf_fur', 'wolf_fur_alpha'):
             MAT.setdefault(k, MAT['u_' + k])
     MAT_REMAP.clear()
     MAT_REMAP.update({k: 'u_' + k for k in UNIT_MATS})
+    MAT_REMAP['wolf_fur'] = 'u_wolf_fur'
+    MAT_REMAP['wolf_fur_alpha'] = 'u_wolf_fur_alpha'
 
 def release_materials():
     MAT_REMAP.clear()

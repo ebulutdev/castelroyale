@@ -1,0 +1,575 @@
+// Kule İttifakı — Sunucu Otoriteli A* Navigasyon Izgarası (NavGrid)
+// • Tüm duvarlar (dost ve düşman), binalar, kurt inleri, 3B dağlar, donmamış göller ve nehirler etrafından en kısa yolu bulur.
+// • Dost ordular kendi duvarlarının içinden hayalet gibi geçmez; açık boşluklardan / kapılardan yürür.
+// • Kış mevsiminde (lakesFrozen = true) donmuş göller ve nehirler geçilebilir buz köprülerine dönüşür.
+// • Köprüler (edge.kind === 'bridge') nehirler üstünde her mevsim açık geçit sağlar.
+// • Line-of-Sight (String Pulling) yumuşatmasıyla zikzak yapmadan akıcı doğal rota üretir.
+
+const fs = require('fs');
+const path = require('path');
+
+const CELL = 10; // 10 mantıksal birim (~50 dünya px): 1-hücre duvar geçidi bile net açık kalır!
+const SQRT2 = Math.SQRT2;
+const L_TO_M = 5.0 / (48 * Math.SQRT2);
+
+// Statik arazi bayrakları
+const FLAG_OCEAN = 1;
+const FLAG_MOUNTAIN = 2;
+const FLAG_LAKE = 4;
+const FLAG_RIVER = 8;
+const FLAG_BRIDGE = 16;
+
+// Dinamik yapı/duvar bayrakları
+const SFLAG_SOLID = 1;
+const SFLAG_WOOD_WALL = 2;
+const SFLAG_STONE_WALL = 4;
+
+// 8 yön (dx, dy, adım maliyeti)
+const DIRS = [
+  [1, 0, 1.0], [-1, 0, 1.0], [0, 1, 1.0], [0, -1, 1.0],
+  [1, 1, SQRT2], [1, -1, SQRT2], [-1, 1, SQRT2], [-1, -1, SQRT2],
+];
+
+let _cachedObstacles254052 = null;
+function loadObstaclesForSeed(seed) {
+  if (Number(seed) === 254052) {
+    if (_cachedObstacles254052 !== null) return _cachedObstacles254052;
+    const p = path.join(__dirname, 'terrain_obstacles_254052.json');
+    try {
+      if (fs.existsSync(p)) {
+        const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+        _cachedObstacles254052 = Array.isArray(raw.mountains) ? raw.mountains : [];
+        return _cachedObstacles254052;
+      }
+    } catch {}
+    _cachedObstacles254052 = [];
+  }
+  return null;
+}
+
+function pointSegDist2(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay;
+  const l2 = dx * dx + dy * dy;
+  if (l2 < 1e-6) return (px - ax) ** 2 + (py - ay) ** 2;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2));
+  const cx = ax + t * dx, cy = ay + t * dy;
+  return (px - cx) ** 2 + (py - cy) ** 2;
+}
+
+class NavGrid {
+  constructor(continent, zoneAtLogicalFn) {
+    this.continent = continent;
+    this.zoneAtLogical = zoneAtLogicalFn;
+    this.w = continent.worldW;
+    this.h = continent.worldH;
+    this.cols = Math.ceil(this.w / CELL);
+    this.rows = Math.ceil(this.h / CELL);
+    this.size = this.cols * this.rows;
+
+    this.terrain = new Uint8Array(this.size);
+    this.dyn = new Uint8Array(this.size);
+    this.wallTeam = new Uint16Array(this.size); // 0 = yok, >=1 = takım kimlik indeksi
+    this.teamIds = new Map();
+    this.nextTeamIdx = 1;
+    this.structDirty = true;
+
+    // A* tekrar kullanılabilir tip dizileri (sıfır çöp toplama!)
+    this._gScore = new Float32Array(this.size);
+    this._parent = new Int32Array(this.size);
+    this._closed = new Uint32Array(this.size);
+    this._visited = new Uint32Array(this.size);
+    this._stamp = 1;
+    this._heapNodes = new Int32Array(this.size);
+    this._heapF = new Float32Array(this.size);
+
+    this.mountains = [];
+    this.lakes = [];
+    this.bridges = [];
+
+    this._bakeStaticTerrain();
+  }
+
+  _teamIdx(teamId) {
+    if (!teamId) return 0;
+    let idx = this.teamIds.get(teamId);
+    if (!idx) {
+      idx = this.nextTeamIdx++;
+      this.teamIds.set(teamId, idx);
+    }
+    return idx;
+  }
+
+  toCell(wx, wy) {
+    const cx = Math.max(0, Math.min(this.cols - 1, Math.floor(wx / CELL)));
+    const cy = Math.max(0, Math.min(this.rows - 1, Math.floor(wy / CELL)));
+    return { cx, cy, idx: cy * this.cols + cx };
+  }
+
+  cellCenter(cx, cy) {
+    return { wx: (cx + 0.5) * CELL, wy: (cy + 0.5) * CELL };
+  }
+
+  _bakeStaticTerrain() {
+    const cont = this.continent;
+    const zones = cont.zones || [];
+    const edges = cont.edges || [];
+
+    // 1) Göller (continent.py ile birebir organik göl havzası!)
+    this.lakes = zones.filter((z) => z.biome === 'lake_fish');
+
+    // 2) Nehirler ve Köprüler
+    const riverSegs = [];
+    this.bridges = [];
+    for (const e of edges) {
+      if (e.kind !== 'river' && e.kind !== 'bridge') continue;
+      const pts = e.path || [];
+      for (let i = 0; i < pts.length - 1; i++) {
+        riverSegs.push([pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]]);
+      }
+      if (e.kind === 'bridge' && pts.length > 0) {
+        const mid = pts[Math.floor(pts.length / 2)];
+        this.bridges.push({ lx: mid[0], ly: mid[1], r: 28 });
+      }
+    }
+
+    // 3) 3B Dağlar ve Maden Kayalıkları (seed 254052 için Blender'dan birebir çıkarılmış liste + genel fallback)
+    const bakedMtns = loadObstaclesForSeed(cont.seed);
+    if (bakedMtns && bakedMtns.length > 0) {
+      this.mountains = bakedMtns;
+    } else {
+      // Farklı seed'ler için deterministik dağ sırtı + maden kayalıkları
+      const roadPairs = new Set((cont.roads || []).map(([a, b]) => `${Math.min(a, b)}-${Math.max(a, b)}`));
+      const mtns = [];
+      for (const e of edges) {
+        if (e.zoneB < 0 || e.kind === 'river' || e.kind === 'bridge') continue;
+        const k = `${Math.min(e.zoneA, e.zoneB)}-${Math.max(e.zoneA, e.zoneB)}`;
+        if (roadPairs.has(k)) continue;
+        const za = zones[e.zoneA], zb = zones[e.zoneB];
+        if (!za || !zb) continue;
+        if (za.biome === 'mine' || zb.biome === 'mine' || za.biome === 'goblin' || zb.biome === 'goblin' || za.ring === 'core' || zb.ring === 'core') {
+          const pts = e.path || [];
+          const mid = pts[Math.floor(pts.length / 2)];
+          if (mid && !za.isSpawn && !zb.isSpawn) {
+            mtns.push({ lx: mid[0], ly: mid[1], r: 24, kind: 'peak' });
+          }
+        }
+      }
+      this.mountains = mtns;
+    }
+
+    // 4) Statik ızgarayı doldur (kara, okyanus, göl, nehir)
+    for (let cy = 0; cy < this.rows; cy++) {
+      const ly = (cy + 0.5) * CELL;
+      for (let cx = 0; cx < this.cols; cx++) {
+        const lx = (cx + 0.5) * CELL;
+        const idx = cy * this.cols + cx;
+        const zid = this.zoneAtLogical(cont, lx, ly);
+        if (zid < 0) {
+          this.terrain[idx] = FLAG_OCEAN;
+          continue;
+        }
+        let flags = 0;
+
+        // Göl havzası testi (art/world/continent.py ile birebir rad + kıyı şev payı + Z=-0.85m izometrik projeksiyon eşlemesi!)
+        for (let i = 0; i < this.lakes.length; i++) {
+          const lz = this.lakes[i];
+          const dxM = (lx - lz.cx) * L_TO_M;
+          const dyM = (ly - lz.cy) * L_TO_M;
+          if (dxM * dxM + dyM * dyM > 78) continue;
+          const checkLake = (xM, yM) => {
+            const ang = Math.atan2(yM, xM);
+            const rad = 4.35 + 0.80 * Math.sin(ang * 3.0 + lz.id) + 0.45 * Math.cos(ang * 2.0 - lz.id * 0.7) + 0.55;
+            return Math.hypot(xM * 0.88, yM * 1.12) < rad;
+          };
+          // Hem gerçek göl tabanı hem Z=-0.85m su yüzeyinin +Y izometrik izdüşümü engellenir!
+          if (checkLake(dxM, dyM) || checkLake(dxM, dyM - 0.85)) { flags |= FLAG_LAKE; break; }
+        }
+
+        // Nehir kanyonu testi
+        if (!(flags & FLAG_LAKE) && riverSegs.length > 0) {
+          const rivR2 = (1.02 / L_TO_M) ** 2;
+          for (let i = 0; i < riverSegs.length; i++) {
+            const s = riverSegs[i];
+            if (pointSegDist2(lx, ly, s[0], s[1], s[2], s[3]) < rivR2) {
+              flags |= FLAG_RIVER;
+              break;
+            }
+          }
+        }
+
+        this.terrain[idx] = flags;
+      }
+    }
+
+    // 5) 3B Dağ tabanlarını damgala (ana yolların / spawn merkezlerinin üstünü kapatmadan)
+    const spawnZones = zones.filter((z) => z.isSpawn);
+    for (const m of this.mountains) {
+      // Başlangıç kale meydanını bozma
+      if (spawnZones.some((sz) => (m.lx - sz.cx) ** 2 + (m.ly - sz.cy) ** 2 < 88 * 88)) continue;
+      // Bir köprünün tam üstünü tıkama
+      if (this.bridges.some((b) => (m.lx - b.lx) ** 2 + (m.ly - b.ly) ** 2 < (m.r + 18) ** 2)) continue;
+      const r = Math.max(12, Number(m.r) || 22);
+      const x0 = Math.max(0, Math.floor((m.lx - r) / CELL));
+      const x1 = Math.min(this.cols - 1, Math.floor((m.lx + r) / CELL));
+      const y0 = Math.max(0, Math.floor((m.ly - r) / CELL));
+      const y1 = Math.min(this.rows - 1, Math.floor((m.ly + r) / CELL));
+      const r2 = r * r;
+      for (let cy = y0; cy <= y1; cy++) {
+        const ly = (cy + 0.5) * CELL;
+        for (let cx = x0; cx <= x1; cx++) {
+          const lx = (cx + 0.5) * CELL;
+          if ((lx - m.lx) ** 2 + (ly - m.ly) ** 2 <= r2) {
+            this.terrain[cy * this.cols + cx] |= FLAG_MOUNTAIN;
+          }
+        }
+      }
+    }
+
+    // 6) Köprü geçitlerini nehir üstünde kesinlikle aç!
+    for (const b of this.bridges) {
+      const r = b.r || 28;
+      const x0 = Math.max(0, Math.floor((b.lx - r) / CELL));
+      const x1 = Math.min(this.cols - 1, Math.floor((b.lx + r) / CELL));
+      const y0 = Math.max(0, Math.floor((b.ly - r) / CELL));
+      const y1 = Math.min(this.rows - 1, Math.floor((b.ly + r) / CELL));
+      const r2 = r * r;
+      for (let cy = y0; cy <= y1; cy++) {
+        const ly = (cy + 0.5) * CELL;
+        for (let cx = x0; cx <= x1; cx++) {
+          const lx = (cx + 0.5) * CELL;
+          const idx = cy * this.cols + cx;
+          if (!(this.terrain[idx] & FLAG_OCEAN) && (lx - b.lx) ** 2 + (ly - b.ly) ** 2 <= r2) {
+            this.terrain[idx] = (this.terrain[idx] & ~(FLAG_RIVER | FLAG_MOUNTAIN)) | FLAG_BRIDGE;
+          }
+        }
+      }
+    }
+  }
+
+  markDirty() {
+    this.structDirty = true;
+  }
+
+  /** Tüm canlı binaları, duvarları (dost+düşman) ve kurt ini kayalarını dinamik katmana damgalar */
+  syncStructures(players, wolfDens, structLogicalCenterFn, structExclRadiusFn) {
+    if (!this.structDirty) return;
+    this.structDirty = false;
+    this.dyn.fill(0);
+    this.wallTeam.fill(0);
+
+    const stampDisk = (lx, ly, r, flag, teamIdx = 0) => {
+      const x0 = Math.max(0, Math.floor((lx - r) / CELL));
+      const x1 = Math.min(this.cols - 1, Math.floor((lx + r) / CELL));
+      const y0 = Math.max(0, Math.floor((ly - r) / CELL));
+      const y1 = Math.min(this.rows - 1, Math.floor((ly + r) / CELL));
+      const r2 = r * r;
+      for (let cy = y0; cy <= y1; cy++) {
+        const py = (cy + 0.5) * CELL;
+        for (let cx = x0; cx <= x1; cx++) {
+          const px = (cx + 0.5) * CELL;
+          if ((px - lx) ** 2 + (py - ly) ** 2 <= r2) {
+            const idx = cy * this.cols + cx;
+            this.dyn[idx] |= flag;
+            if (teamIdx && !(this.dyn[idx] & SFLAG_SOLID)) {
+              this.wallTeam[idx] = teamIdx;
+            }
+          }
+        }
+      }
+    };
+
+    for (const p of players.values()) {
+      if (p.eliminatedAt) continue;
+      const tIdx = this._teamIdx(p.teamId || p.id);
+      for (const st of p.structures) {
+        if (st.hp <= 0) continue;
+        const sp = structLogicalCenterFn(st);
+        if (st.code === 1) {
+          // Ahşap Duvar: r=8.2 -> bitişik duvarlar tam sızdırmaz (16.4 > 11.76), 1-hücre boşluk temiz geçit (11.76 > 8.2)!
+          stampDisk(sp.lx, sp.ly, 8.2, SFLAG_WOOD_WALL, tIdx);
+        } else if (st.code === 2) {
+          // Taş Duvar: r=8.2
+          stampDisk(sp.lx, sp.ly, 8.2, SFLAG_STONE_WALL, tIdx);
+        } else {
+          const exR = structExclRadiusFn(st.code);
+          stampDisk(sp.lx, sp.ly, exR + 1.5, SFLAG_SOLID, 0);
+        }
+      }
+    }
+
+    for (const den of wolfDens || []) {
+      stampDisk(den.denWx, den.denWy, den.destroyed ? 16 : 20, SFLAG_SOLID, 0);
+    }
+  }
+
+  /** Yalnızca statik arazi (okyanus, dağ, donmamış göl/nehir) engeli mi? */
+  isTerrainBlocked(lx, ly, lakesFrozen = false) {
+    const { idx } = this.toCell(lx, ly);
+    const tf = this.terrain[idx];
+    if (tf & (FLAG_OCEAN | FLAG_MOUNTAIN)) return true;
+    if (!lakesFrozen && (tf & (FLAG_LAKE | FLAG_RIVER)) && !(tf & FLAG_BRIDGE)) return true;
+    return false;
+  }
+
+  /** Hücre geçiş maliyeti: 0 = geçilemez, 1 = açık zemin, >1 = yüksek maliyetli düşman duvarı (gedik açma) */
+  _cellCost(idx, myTeamIdx, lakesFrozen, allowBreach, isWild, goalIdx, startIdx) {
+    const tf = this.terrain[idx];
+    if (tf & (FLAG_OCEAN | FLAG_MOUNTAIN)) return 0;
+    if (!lakesFrozen && (tf & (FLAG_LAKE | FLAG_RIVER)) && !(tf & FLAG_BRIDGE)) return 0;
+
+    if (idx === startIdx || idx === goalIdx) return 1.0;
+
+    const df = this.dyn[idx];
+    if (!df) return 1.0;
+    if (df & SFLAG_SOLID) return 0;
+
+    // Duvar (Ahşap veya Taş)
+    const wTeam = this.wallTeam[idx];
+    if (wTeam === myTeamIdx && myTeamIdx !== 0) {
+      // KENDİ / MÜTTEFİK DUVARI: KESİNLİKLE GEÇİLMEZ — ordu kapı/boşluktan dolanır!
+      return 0;
+    }
+    if (!allowBreach) return 0;
+    if (isWild) {
+      // Kurtlar yalnız Ahşap Çiti (SFLAG_WOOD_WALL) kemirir; Taş Duvarı (SFLAG_STONE_WALL) aşamaz!
+      if (df & SFLAG_STONE_WALL) return 0;
+      if (df & SFLAG_WOOD_WALL) return 18.0;
+      return 0;
+    }
+    // Düşman askeri: açık kapı/boşluk varsa orayı tercih eder (cost=1), kapalıysa duvarı kırar (cost=22)!
+    return (df & SFLAG_STONE_WALL) ? 26.0 : 18.0;
+  }
+
+  /** Verilen noktaya en yakın geçilebilir hücreyi (spiral taramayla) bulur */
+  findNearestWalkable(lx, ly, lakesFrozen = false, teamId = null, maxRings = 16) {
+    const tIdx = this._teamIdx(teamId);
+    const c0 = this.toCell(lx, ly);
+    if (this._cellCost(c0.idx, tIdx, lakesFrozen, false, false, -1, -1) === 1.0) {
+      return { wx: lx, wy: ly, cx: c0.cx, cy: c0.cy, idx: c0.idx };
+    }
+    let best = null, bestD2 = Infinity;
+    for (let r = 1; r <= maxRings; r++) {
+      for (let dx = -r; dx <= r; dx++) {
+        for (let dy = -r; dy <= r; dy++) {
+          if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+          const cx = c0.cx + dx, cy = c0.cy + dy;
+          if (cx < 0 || cx >= this.cols || cy < 0 || cy >= this.rows) continue;
+          const idx = cy * this.cols + cx;
+          if (this._cellCost(idx, tIdx, lakesFrozen, false, false, -1, -1) === 1.0) {
+            const p = this.cellCenter(cx, cy);
+            const d2 = (p.wx - lx) ** 2 + (p.wy - ly) ** 2;
+            if (d2 < bestD2) { bestD2 = d2; best = { wx: p.wx, wy: p.wy, cx, cy, idx }; }
+          }
+        }
+      }
+      if (best) return best;
+    }
+    return { wx: lx, wy: ly, cx: c0.cx, cy: c0.cy, idx: c0.idx };
+  }
+
+  /** İki hücre arasında %100 engelsiz (duvarsız, dağsız, gölsüz, binasız) düz görüş hattı var mı? */
+  hasClearLine(cx0, cy0, cx1, cy1, myTeamIdx, lakesFrozen) {
+    let x0 = cx0, y0 = cy0;
+    const dx = Math.abs(cx1 - x0), dy = Math.abs(cy1 - y0);
+    const sx = x0 < cx1 ? 1 : -1, sy = y0 < cy1 ? 1 : -1;
+    let err = dx - dy;
+    let steps = 0;
+    const maxSteps = dx + dy + 4;
+    while (steps++ < maxSteps) {
+      if (!(x0 === cx0 && y0 === cy0) && !(x0 === cx1 && y0 === cy1)) {
+        const idx = y0 * this.cols + x0;
+        const tf = this.terrain[idx];
+        if (tf & (FLAG_OCEAN | FLAG_MOUNTAIN)) return false;
+        if (!lakesFrozen && (tf & (FLAG_LAKE | FLAG_RIVER)) && !(tf & FLAG_BRIDGE)) return false;
+        if (this.dyn[idx] !== 0) return false;
+      }
+      if (x0 === cx1 && y0 === cy1) return true;
+      const e2 = err * 2;
+      const stepX = e2 > -dy;
+      const stepY = e2 < dx;
+      if (stepX && stepY) {
+        // Çapraz geçerken her iki kardinal komşu da açık olmalı (duvar/dağ köşesini kesme!)
+        const idxA = y0 * this.cols + (x0 + sx);
+        const idxB = (y0 + sy) * this.cols + x0;
+        if (this._cellCost(idxA, myTeamIdx, lakesFrozen, false, false, -1, -1) !== 1.0) return false;
+        if (this._cellCost(idxB, myTeamIdx, lakesFrozen, false, false, -1, -1) !== 1.0) return false;
+      }
+      if (stepX) { err -= dy; x0 += sx; }
+      if (stepY) { err += dx; y0 += sy; }
+    }
+    return true;
+  }
+
+  /** A* En Kısa Yol + String-Pulling Yumuşatma. Döndürdüğü dizi: [{ wx, wy }, ...] */
+  findPath(startWx, startWy, goalWx, goalWy, {
+    teamId = null,
+    lakesFrozen = false,
+    allowBreach = true,
+    isWild = false,
+    maxExpansions = 3800,
+  } = {}) {
+    const myTeamIdx = this._teamIdx(teamId);
+    const sc = this.toCell(startWx, startWy);
+    let gc = this.toCell(goalWx, goalWy);
+
+    // Hedef hücre geçilemez arazideyse (göl/dağ/bina/duvar), en yakın temiz kenara çek
+    if (this._cellCost(gc.idx, myTeamIdx, lakesFrozen, allowBreach, isWild, -1, sc.idx) === 0) {
+      const near = this.findNearestWalkable(goalWx, goalWy, lakesFrozen, teamId, 14);
+      gc = { cx: near.cx, cy: near.cy, idx: near.idx };
+      goalWx = near.wx;
+      goalWy = near.wy;
+    }
+
+    if (sc.idx === gc.idx) return [{ wx: goalWx, wy: goalWy }];
+
+    // O(D) Hızlı Düz Hat Kontrolü: arada engel yoksa A* çalıştırmadan doğrudan git!
+    if (this.hasClearLine(sc.cx, sc.cy, gc.cx, gc.cy, myTeamIdx, lakesFrozen)) {
+      return [{ wx: goalWx, wy: goalWy }];
+    }
+
+    // A* arama (Binary Min-Heap, sıfır GC!)
+    const stamp = ++this._stamp;
+    if (stamp >= 0x7ffffff0) {
+      this._closed.fill(0);
+      this._visited.fill(0);
+      this._stamp = 1;
+    }
+    const curStamp = this._stamp;
+    const cols = this.cols, rows = this.rows;
+    const gScore = this._gScore;
+    const parent = this._parent;
+    const closed = this._closed;
+    const visited = this._visited;
+    const hNodes = this._heapNodes;
+    const hF = this._heapF;
+
+    let heapSize = 0;
+    const heapPush = (node, f) => {
+      let i = heapSize++;
+      hNodes[i] = node;
+      hF[i] = f;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (hF[p] <= f) break;
+        hNodes[i] = hNodes[p]; hF[i] = hF[p];
+        i = p;
+      }
+      hNodes[i] = node; hF[i] = f;
+    };
+    const heapPop = () => {
+      const top = hNodes[0];
+      heapSize--;
+      if (heapSize > 0) {
+        const lastN = hNodes[heapSize];
+        const lastF = hF[heapSize];
+        let i = 0;
+        const half = heapSize >> 1;
+        while (i < half) {
+          let ch = (i << 1) + 1;
+          const r = ch + 1;
+          if (r < heapSize && hF[r] < hF[ch]) ch = r;
+          if (lastF <= hF[ch]) break;
+          hNodes[i] = hNodes[ch]; hF[i] = hF[ch];
+          i = ch;
+        }
+        hNodes[i] = lastN; hF[i] = lastF;
+      }
+      return top;
+    };
+
+    const octile = (ax, ay, bx, by) => {
+      const dx = Math.abs(ax - bx), dy = Math.abs(ay - by);
+      return (dx > dy ? dx + (SQRT2 - 1) * dy : dy + (SQRT2 - 1) * dx);
+    };
+
+    visited[sc.idx] = curStamp;
+    gScore[sc.idx] = 0;
+    parent[sc.idx] = -1;
+    heapPush(sc.idx, octile(sc.cx, sc.cy, gc.cx, gc.cy));
+
+    let bestNode = sc.idx;
+    let bestH = octile(sc.cx, sc.cy, gc.cx, gc.cy);
+    let expanded = 0;
+    let found = false;
+
+    while (heapSize > 0 && expanded < maxExpansions) {
+      const cur = heapPop();
+      if (closed[cur] === curStamp) continue;
+      closed[cur] = curStamp;
+      expanded++;
+
+      if (cur === gc.idx) { found = true; bestNode = cur; break; }
+
+      const cx = cur % cols;
+      const cy = (cur - cx) / cols;
+      const curG = gScore[cur];
+
+      const ch = octile(cx, cy, gc.cx, gc.cy);
+      if (ch < bestH) { bestH = ch; bestNode = cur; }
+
+      for (let d = 0; d < 8; d++) {
+        const dir = DIRS[d];
+        const nx = cx + dir[0], ny = cy + dir[1];
+        if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
+        const nIdx = ny * cols + nx;
+        if (closed[nIdx] === curStamp) continue;
+
+        const cCost = this._cellCost(nIdx, myTeamIdx, lakesFrozen, allowBreach, isWild, gc.idx, sc.idx);
+        if (cCost <= 0) continue;
+
+        // Çapraz köşe kesmeyi önle (duvar/dağ köşesinden sızma sıfır!)
+        if (dir[0] !== 0 && dir[1] !== 0) {
+          const cA = this._cellCost(cy * cols + nx, myTeamIdx, lakesFrozen, allowBreach, isWild, gc.idx, sc.idx);
+          const cB = this._cellCost(ny * cols + cx, myTeamIdx, lakesFrozen, allowBreach, isWild, gc.idx, sc.idx);
+          if (cA <= 0 || cB <= 0) continue;
+        }
+
+        const tentG = curG + dir[2] * cCost;
+        if (visited[nIdx] !== curStamp || tentG < gScore[nIdx]) {
+          visited[nIdx] = curStamp;
+          gScore[nIdx] = tentG;
+          parent[nIdx] = cur;
+          heapPush(nIdx, tentG + octile(nx, ny, gc.cx, gc.cy) * 1.04);
+        }
+      }
+    }
+
+    // Yolu geri çıkar
+    const rawCells = [];
+    let cur = found ? gc.idx : bestNode;
+    let guard = 0;
+    while (cur >= 0 && guard++ < 1500) {
+      const cx = cur % cols;
+      const cy = (cur - cx) / cols;
+      rawCells.push({ cx, cy, idx: cur });
+      if (cur === sc.idx) break;
+      cur = parent[cur];
+    }
+    rawCells.reverse();
+    if (rawCells.length <= 1) return [{ wx: goalWx, wy: goalWy }];
+
+    // Line-of-Sight String Pulling (Yol Yumuşatma — akıcı doğal köşeler!)
+    const smooth = [];
+    let anchor = 0;
+    while (anchor < rawCells.length - 1) {
+      let far = rawCells.length - 1;
+      while (far > anchor + 1) {
+        if (this.hasClearLine(rawCells[anchor].cx, rawCells[anchor].cy, rawCells[far].cx, rawCells[far].cy, myTeamIdx, lakesFrozen)) {
+          break;
+        }
+        far--;
+      }
+      const pt = rawCells[far];
+      if (far === rawCells.length - 1 && found) {
+        smooth.push({ wx: goalWx, wy: goalWy });
+      } else {
+        smooth.push(this.cellCenter(pt.cx, pt.cy));
+      }
+      anchor = far;
+    }
+
+    return smooth.length ? smooth : [{ wx: goalWx, wy: goalWy }];
+  }
+}
+
+module.exports = { NavGrid, CELL, FLAG_OCEAN, FLAG_MOUNTAIN, FLAG_LAKE, FLAG_RIVER, FLAG_BRIDGE };

@@ -21,13 +21,13 @@ let _lastSeasonSvg = '';
 const KINDS = ['wood', 'stone', 'archer', 'fire', 'double', 'catapult'];
 const CAMP_KIND_MAP = { 11: 'knight', 12: 'archer', 13: 'mine', 14: 'cook', 15: 'scout', 16: 'lumber', 17: 'outpost' };
 const CARD_META = {
-  11: { name: 'Atlı Kışla',  role: 'Atlı üretir', r: 'e' },
-  12: { name: 'Okçu Kampı',  role: 'Okçu üretir', r: 'r' },
-  16: { name: 'Oduncu',      role: '+Odun',       r: 'c' },
-  13: { name: 'Maden',       role: '+Altın',      r: 'c' },
-  14: { name: 'Aşçı',        role: '+Yemek · Hız',r: 'c' },
-  15: { name: 'İzci',        role: 'Görüş',       r: 'r' },
-  17: { name: 'Karakol',     role: 'Bölge al',    r: 'l' },
+  11: { name: 'Atlı Kışla',  role: 'Atlı · Sv.1-5', r: 'e' },
+  12: { name: 'Okçu Kampı',  role: 'Okçu · Sv.1-5', r: 'r' },
+  16: { name: 'Oduncu',      role: '+Odun',         r: 'c' },
+  13: { name: 'Maden',       role: '+Altın',        r: 'c' },
+  14: { name: 'Aşçı',        role: '+Yemek · Ocak', r: 'c' },
+  15: { name: 'İzci',        role: 'Görüş',         r: 'r' },
+  17: { name: 'Karakol',     role: 'Bölge al',      r: 'l' },
   1:  { name: 'Ahşap Duvar', role: '',            r: 'c' },
   2:  { name: 'Taş Duvar',   role: '',            r: 'c' },
   3:  { name: 'Okçu Kulesi', role: '',            r: 'r' },
@@ -36,12 +36,27 @@ const CARD_META = {
   6:  { name: 'Mancınık',    role: '',            r: 'l' },
 };
 const UNIT_KIND_LIST = ['all', 'soldier', 'archer', 'knight', 'paladin'];
+const ROMAN_SQ = { 1: 'I', 2: 'II', 3: 'III' };
+
+// Emojisiz 1.75px fırçalanmış altın/fildişi (#ebd5a7) vektör ikon seti
+const UI_SVGS = {
+  box: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M3 6.5V3h3.5M11.5 3H15v3.5M15 11.5V15h-3.5M6.5 15H3v-3.5"/></svg>',
+  recycle: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 4.2L9 2.5l2.8 1.7M14.2 8.2l1.3 3-2.3 2.3M3.8 8.2l-1.3 3 2.3 2.3M5.8 14.2h6.4"/></svg>',
+  swords: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 3.5L7 11M11.8 3.5h2.7v2.7M5.2 9.2l3.6 3.6M3.5 14.5l3-3"/></svg>',
+  shield: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M9 2.4l5.4 2.1v4.4c0 3.5-2.3 5.9-5.4 7.1-3.1-1.2-5.4-3.6-5.4-7.1V4.5L9 2.4z"/></svg>',
+  bow: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M5.5 3.2c4.8 1.6 6.7 5.2 5.2 11.6M5.5 3.2L11 14.8M3.2 9h11.3M12.2 6.8L14.6 9l-2.4 2.2"/></svg>',
+  horse: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 14.5v-4.2l3.2-4.8 3.3-2 3 2.5-1.8 2.6-2.7-.4-1.5 2.4h4.5v3.9"/></svg>',
+  crown: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M3 13.5h12L16 6l-3.6 2.8L9 4.2 5.6 8.8 2 6l1 7.5z"/></svg>',
+  upgrade: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14.5V4M4.8 8.2L9 4l4.2 4.2"/></svg>',
+  pennant: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5v13M4.5 3.4h9.8l-2.3 3.2 2.3 3.2H4.5"/></svg>',
+};
+
 const UNIT_KIND_META = {
-  all:     { label: 'Tümü',    ico: '⚔' },
-  soldier: { label: 'Kılıçlı', ico: '🛡' },
-  archer:  { label: 'Okçu',    ico: '🏹' },
-  knight:  { label: 'Atlı',    ico: '🐎' },
-  paladin: { label: 'Şövalye', ico: '👑' },
+  all:     { label: 'Tümü',    ico: UI_SVGS.swords },
+  soldier: { label: 'Kılıçlı', ico: UI_SVGS.shield },
+  archer:  { label: 'Okçu',    ico: UI_SVGS.bow },
+  knight:  { label: 'Atlı',    ico: UI_SVGS.horse },
+  paladin: { label: 'Şövalye', ico: UI_SVGS.crown },
 };
 const CATS = [
   { id: 'army', name: 'Kışla', tiers: [11, 12] },
@@ -82,15 +97,38 @@ function haptic(style = 'light') {
 store.haptic = haptic;
 
 let toastTimer = null;
-function showToast(msg) {
+let toastClickAction = null;
+function showToast(msg, { dur = 1800, onClick = null } = {}) {
   const el = $('toast');
   if (!el) return;
   el.textContent = msg;
+  el.style.pointerEvents = onClick ? 'auto' : '';
+  el.style.cursor = onClick ? 'pointer' : '';
+  toastClickAction = onClick;
+  el.onclick = onClick ? () => { const fn = toastClickAction; toastClickAction = null; el.classList.remove('on'); fn?.(); } : null;
   el.classList.add('on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('on'), 1800);
+  toastTimer = setTimeout(() => {
+    el.classList.remove('on');
+    el.style.pointerEvents = '';
+    el.onclick = null;
+    toastClickAction = null;
+  }, dur);
 }
 store.onToast = showToast;
+store.onWolfRaid = (ev) => {
+  const label = ev.hasAlpha
+    ? `Alfa Kurt Sürüsü (${ev.packSize}) Sınırına İniyor!`
+    : 'Aç Kurt Sürüsü Sınırına Yaklaşıyor!';
+  showToast(label, {
+    dur: 4500,
+    onClick: () => {
+      if (store.scene && Number.isFinite(ev.x) && Number.isFinite(ev.y)) {
+        store.scene.panToLogical?.(ev.x, ev.y);
+      }
+    },
+  });
+};
 
 const cardEls = [];
 let openCat = null;
@@ -155,9 +193,9 @@ function setTool(t) {
       store.selectedUnitIds.clear();
       store.onSelectionChanged();
     }
-    const me = store.players[store.myPlayerId];
-    if (store.scene && store.scene.cameras.main.zoom < 0.34 && me) {
-      store.scene.zoomToZone(me.homeZoneId, store.scene.tacticalZoom, 480);
+    // Ana Kaleye zorla geri dönme! Oyuncunun baktığı yerde kal; yalnızca kıta geneli aşırı uzaktaysa (<0.10) olduğu yere yumuşak yakınlaş.
+    if (store.scene && store.scene.cameras.main.zoom < 0.10) {
+      store.scene.zoomAtFocus?.(0.20, 320);
     }
   }
   store.scene?.onToolChanged?.(store.tool);
@@ -274,7 +312,10 @@ function buildPalette() {
 
 function refreshCardStates() {
   const me = store.players[store.myPlayerId];
-  const zid = store.selectedZoneId ?? me?.homeZoneId;
+  const zid = store.scene?.getFocusedZoneId?.() ?? store.selectedZoneId ?? me?.homeZoneId;
+  const myZoneIds = me
+    ? store.zoneOwners.reduce((acc, o, idx) => { if (o === me.id) acc.push(idx); return acc; }, [])
+    : [];
   for (const el of cardEls) {
     const tier = Number(el.dataset.tier);
     const cost = toolCost(tier);
@@ -282,21 +323,40 @@ function refreshCardStates() {
     if (el._wcost) el._wcost.textContent = `${cost.wood}O`;
     if (!me) continue;
 
-    let full = false;
-    if (tier >= 11 && tier !== 17 && zid !== undefined && zid !== null) {
+    let fullHere = false;
+    let fullEverywhere = false;
+    if ((tier === 11 || tier === 12) && zid !== undefined && zid !== null) {
+      // Her alınan bölgede Atlı + Okçu TOPLAM en fazla 2 kışla!
+      const maxB = store.config?.maxBarracksPerZone || 2;
+      const haveB = store.structures.filter((s) => s.ownerId === me.id && s.zoneId === zid && (s.code === 11 || s.code === 12)).length;
+      fullHere = haveB >= maxB;
+      fullEverywhere = myZoneIds.length > 0 && myZoneIds.every((oz) =>
+        store.structures.filter((s) => s.ownerId === me.id && s.zoneId === oz && (s.code === 11 || s.code === 12)).length >= maxB
+      );
+      if (el._limEl) el._limEl.textContent = `${haveB}/${maxB}`;
+    } else if (tier >= 11 && tier !== 17 && zid !== undefined && zid !== null) {
       const cfg = store.config?.camps?.[tier];
       const maxP = cfg?.maxPerZone || 2;
       const have = store.structures.filter((s) => s.ownerId === me.id && s.zoneId === zid && s.code === tier).length;
-      full = have >= maxP;
+      fullHere = have >= maxP;
+      fullEverywhere = myZoneIds.length > 0 && myZoneIds.every((oz) =>
+        store.structures.filter((s) => s.ownerId === me.id && s.zoneId === oz && s.code === tier).length >= maxP
+      );
       if (el._limEl) el._limEl.textContent = `${have}/${maxP}`;
+    } else if (tier === 17) {
+      const maxZ = store.config?.maxZonesByCastle?.[me.castleLvl] || 2;
+      fullHere = myZoneIds.length >= maxZ;
+      fullEverywhere = fullHere;
+      if (el._limEl) el._limEl.textContent = `${myZoneIds.length}/${maxZ}`;
     } else if (el._limEl) {
       el._limEl.textContent = '';
     }
-    const poor = me.gold < cost.gold || me.wood < cost.wood || full;
+    const poor = me.gold < cost.gold || me.wood < cost.wood || fullEverywhere;
     el.classList.toggle('poor', poor);
-    el.classList.toggle('full', full);
+    el.classList.toggle('full', fullHere);
   }
 }
+store.refreshCardStates = refreshCardStates;
 
 const wbTypeSlots = {};
 const wbSquadBtns = {};
@@ -325,17 +385,67 @@ function buildWarbandRail() {
     wbTypeSlots[kind] = { btn, ico: btn.querySelector('.wb-ico'), cnt: btn.querySelector('.wb-cnt') };
   }
 
-  for (const btn of document.querySelectorAll('#wbSquads .wb-sq')) {
-    const sq = Number(btn.dataset.sq);
-    wbSquadBtns[sq] = { btn, cnt: btn.querySelector('.sq-cnt') };
-    btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+  const bindSquadPill = (btn, sq) => {
+    let holdTimer = null;
+    let didLongPress = false;
+    const clearHold = () => { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } };
+    btn.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      didLongPress = false;
+      clearHold();
+      if (e.button === 2) return;
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        if (store.selectedUnitIds.size > 0) {
+          didLongPress = true;
+          unlockAudio();
+          haptic('medium');
+          saveCurrentToSquad(sq);
+        }
+      }, 390);
+    });
+    btn.addEventListener('pointerup', clearHold);
+    btn.addEventListener('pointerleave', clearHold);
+    btn.addEventListener('pointercancel', clearHold);
+    btn.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      clearHold();
+      if (store.selectedUnitIds.size > 0) {
+        unlockAudio();
+        haptic('medium');
+        saveCurrentToSquad(sq);
+      }
+    });
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      clearHold();
+      if (didLongPress) { didLongPress = false; return; }
       unlockAudio();
       btn.blur?.();
       haptic('light');
-      selectSquad(sq);
+      if ((e.ctrlKey || e.shiftKey) && store.selectedUnitIds.size > 0) {
+        saveCurrentToSquad(sq);
+        return;
+      }
+      const hasMembers = myUnits().some((u) => u.sq === sq);
+      if (!hasMembers && store.selectedUnitIds.size > 0) {
+        saveCurrentToSquad(sq);
+      } else {
+        selectSquad(sq);
+      }
     });
+  };
+
+  for (const btn of document.querySelectorAll('#wbSquads .wb-sq')) {
+    const sq = Number(btn.dataset.sq);
+    wbSquadBtns[sq] = { btn, cnt: btn.querySelector('.sq-cnt') };
+    bindSquadPill(btn, sq);
+  }
+
+  for (const btn of document.querySelectorAll('#tacticalDock .td-roman-sq')) {
+    const sq = Number(btn.dataset.sq);
+    bindSquadPill(btn, sq);
   }
 
   const modeBtn = $('btnSelectMode');
@@ -346,10 +456,11 @@ function buildWarbandRail() {
     modeBtn.blur?.();
     haptic('medium');
     if (store.demolishMode) setDemolishMode(false);
+    if (store.rallyPlacementMode) setRallyMode(false);
     if (store.tool) setTool(0);
     const next = store.selectMode === 'box' ? 'pan' : 'box';
     setSelectMode(next);
-    if (next === 'box') showToast('⛶ Kutu çek: Asker + Yapı seç (sonra harita serbest)');
+    if (next === 'box') showToast('Kutu çek: Asker ve Yapı seç (bırakınca harita serbest)');
   });
   setSelectMode(store.selectMode);
 
@@ -384,28 +495,42 @@ function buildWarbandRail() {
         const s = (store.structures || []).find((x) => x.id === id && x.ownerId === store.myPlayerId);
         if (s) store.upgradeCell(s.gx, s.gy);
       }
+    } else if (act === 'rally') {
+      setRallyMode(!store.rallyPlacementMode);
     } else if (act === 'switchUnits') {
       store.demolishMode = false;
+      setRallyMode(false);
       store.activeSelTab = 'units';
       sfx.click?.();
       refreshSelectionUi();
       refreshDemolishUi();
     } else if (act === 'clear') {
+      setRallyMode(false);
       store.selectedStructIds.clear();
       sfx.click?.();
       refreshDemolishUi();
       refreshSelectionUi();
     } else if (act === 'exit') {
       sfx.click?.();
+      setRallyMode(false);
       store.selectedUnitIds.clear();
       setDemolishMode(false);
       refreshSelectionUi();
     }
   });
 
-  const cmdBar = $('unitCmdBar');
-  cmdBar?.addEventListener('pointerdown', (e) => e.stopPropagation());
-  cmdBar?.addEventListener('click', (e) => {
+  const dock = $('tacticalDock');
+  dock?.addEventListener('pointerdown', (e) => e.stopPropagation());
+  dock?.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-filter-kind]');
+    if (chip) {
+      e.stopPropagation();
+      unlockAudio();
+      chip.blur?.();
+      haptic('light');
+      filterSelectionByKind(chip.dataset.filterKind);
+      return;
+    }
     const b = e.target.closest('[data-cmd]');
     if (!b) return;
     e.stopPropagation();
@@ -423,22 +548,56 @@ function buildWarbandRail() {
       sfx.click?.();
       refreshSelectionUi();
       refreshDemolishUi();
+    } else if (cmd === 'reform') {
+      haptic('medium');
+      store.reformUnits();
     } else if (cmd === 'all') {
       selectAllMyUnits();
     } else if (cmd === 'stop') {
       store.stopUnits([...store.selectedUnitIds]);
       sfx.click?.();
       showToast('Seçili birlikler durduruldu');
-    } else if (cmd.startsWith('saveSq')) {
-      const sq = Number(cmd.slice(6));
-      if (store.selectedUnitIds.size > 0) {
-        store.assignSquad([...store.selectedUnitIds], sq);
-        sfx.select?.();
-        showToast(`${store.selectedUnitIds.size} birlik → Bölük ${sq}`);
-      }
+    } else if (cmd.startsWith('stance:')) {
+      const st = cmd.slice(7);
+      if (store.selectedUnitIds.size > 0) store.setStance(st);
     }
   });
 }
+
+function saveCurrentToSquad(sq) {
+  if (store.selectedUnitIds.size === 0) return;
+  const ids = [...store.selectedUnitIds];
+  store.assignSquad(ids, sq);
+  sfx.select?.();
+  showToast(`${ids.length} birlik → Bölük ${ROMAN_SQ[sq] || sq}`);
+}
+
+function filterSelectionByKind(kind) {
+  const mine = myUnits();
+  const inSel = mine.filter((u) => store.selectedUnitIds.has(u.id) && u.t === kind);
+  const allOfKind = mine.filter((u) => u.t === kind);
+  if (!allOfKind.length) return;
+  const onlyThisKindSelected = inSel.length > 0 && inSel.length === store.selectedUnitIds.size;
+  store.selectedUnitIds.clear();
+  const targetList = (onlyThisKindSelected && inSel.length < allOfKind.length) ? allOfKind : (inSel.length ? inSel : allOfKind);
+  for (const u of targetList) store.selectedUnitIds.add(u.id);
+  sfx.select?.();
+  refreshSelectionUi();
+}
+
+function setRallyMode(on) {
+  const next = !!on;
+  store.rallyPlacementMode = next;
+  $('btnDmRally')?.classList.toggle('on', next);
+  if (next) {
+    if (store.tool) setTool(0);
+    if (store.selectMode === 'box') setSelectMode('pan');
+    sfx.click?.();
+    showToast('Toplanma Sancağı için kendi toprağındaki açık bir çayıra dokun');
+  }
+  refreshDemolishUi();
+}
+store.setRallyMode = setRallyMode;
 
 function setSelectMode(mode) {
   store.selectMode = mode === 'box' ? 'box' : 'pan';
@@ -446,7 +605,7 @@ function setSelectMode(mode) {
   const ico = $('selModeIco');
   const lbl = $('selModeLbl');
   if (btn) btn.classList.toggle('on', store.selectMode === 'box');
-  if (ico) ico.textContent = '⛶';
+  if (ico) ico.innerHTML = UI_SVGS.box;
   if (lbl) lbl.textContent = store.selectMode === 'box' ? 'KUTU ÇEK' : 'SEÇ';
 }
 store.setSelectMode = setSelectMode;
@@ -461,6 +620,10 @@ function structLabel(st) {
   if (!st) return 'Yapı';
   if (st.code === 99) return `Ana Kale Sv.${st.level || 1}`;
   if (st.code === 15) return `İzci Kulesi Sv.${st.level || 1}`;
+  if (st.code === 11 || st.code === 12) {
+    const base = store.config?.camps?.[st.code]?.label || CARD_META[st.code]?.name || 'Kışla';
+    return `${base} Sv.${st.level || 1}`;
+  }
   if (st.code >= 11) return store.config?.camps?.[st.code]?.label || CARD_META[st.code]?.name || 'Kamp';
   return store.config?.tiers?.[st.code]?.label || CARD_META[st.code]?.name || 'Savunma';
 }
@@ -472,6 +635,17 @@ function structUpgradeInfo(st) {
     if (lv >= 5) return null;
     const cost = store.config?.castleUpgradeCost?.[lv + 1];
     return cost ? { label: `Kale Sv.${lv + 1}`, gold: cost.gold, wood: cost.wood } : null;
+  }
+  if (st.code === 11 || st.code === 12) {
+    const lv = Math.max(1, st.level || 1);
+    const upg = store.config?.barracksUpgrades?.[st.code];
+    if (!upg || lv >= (upg.maxLevel || 5)) return null;
+    const cost = upg.cost?.[lv + 1];
+    if (!cost) return null;
+    const capGain = (upg.armyCap?.[lv + 1] || 0) - (upg.armyCap?.[lv] || 0);
+    const batchN = upg.batch?.[lv + 1] || 1;
+    const tag = batchN > 1 ? `Sv.${lv + 1} · +${capGain}Kap · ×${batchN}` : `Sv.${lv + 1} · +${capGain}Kap`;
+    return { label: tag, gold: cost.gold, wood: cost.wood };
   }
   if (st.code === 15) {
     const lv = st.level || 1;
@@ -498,6 +672,12 @@ function structRefund(st) {
         g += Math.round(cfg.gold * lv * 1.1);
         w += Math.round(cfg.wood * lv * 1.1);
       }
+    } else if ((st.code === 11 || st.code === 12) && st.level > 1) {
+      const upg = store.config?.barracksUpgrades?.[st.code];
+      for (let lv = 2; lv <= st.level; lv++) {
+        const c = upg?.cost?.[lv];
+        if (c) { g += c.gold; w += c.wood; }
+      }
     }
     return { gold: Math.floor(g * 0.5), wood: Math.floor(w * 0.5) };
   }
@@ -518,12 +698,12 @@ function syncBottomBars() {
   const btnToStructs = $('btnSwitchToStructs');
   if (btnToStructs) {
     btnToStructs.classList.toggle('hidden', !(showUnits && sN > 0));
-    btnToStructs.textContent = `♻ ${sN} Yapı`;
+    btnToStructs.innerHTML = `${UI_SVGS.recycle}<span>${sN} Yapı</span>`;
   }
   const btnToUnits = $('btnSwitchToUnits');
   if (btnToUnits) {
     btnToUnits.classList.toggle('hidden', !(showDemolish && uN > 0));
-    btnToUnits.textContent = `⚔ ${uN} Asker`;
+    btnToUnits.innerHTML = `${UI_SVGS.swords}<span>${uN} Asker</span>`;
   }
 }
 
@@ -531,16 +711,17 @@ function setDemolishMode(on) {
   const next = !!on;
   store.demolishMode = next;
   if (next) {
+    if (store.rallyPlacementMode) store.rallyPlacementMode = false;
     if (store.tool) setTool(0);
     if (store.selectMode === 'box') setSelectMode('pan');
     store.closeTray?.();
     store.activeSelTab = 'structs';
-    const me = store.players[store.myPlayerId];
-    if (store.scene && store.scene.cameras.main.zoom < 0.28 && me) {
-      store.scene.zoomToZone(me.homeZoneId, store.scene.tacticalZoom, 480);
+    if (store.scene && store.scene.cameras.main.zoom < 0.10) {
+      store.scene.zoomAtFocus?.(0.20, 320);
     }
     sfx.click?.();
   } else {
+    store.rallyPlacementMode = false;
     store.selectedStructIds.clear();
     if (store.selectedUnitIds.size > 0) store.activeSelTab = 'units';
   }
@@ -579,32 +760,50 @@ function refreshDemolishUi() {
   const hintEl = $('dmHint');
   const btn = $('btnDmConfirm');
   const upgBtn = $('btnDmUpgrade');
+  const rallyBtn = $('btnDmRally');
   const single = n === 1 ? selList[0] : null;
+  const isCastle = !!(single && single.code === 99);
+  if (!isCastle && store.rallyPlacementMode) store.rallyPlacementMode = false;
   const upg = single ? structUpgradeInfo(single) : null;
 
   if (upgBtn) {
     upgBtn.classList.toggle('hidden', !upg);
-    if (upg) upgBtn.textContent = `⬆ ${upg.label} (${upg.gold}A·${upg.wood}O)`;
+    if (upg) upgBtn.innerHTML = `${UI_SVGS.upgrade}<span>${upg.label} (${upg.gold}A·${upg.wood}O)</span>`;
+  }
+  if (rallyBtn) {
+    rallyBtn.classList.toggle('hidden', !isCastle);
+    rallyBtn.classList.toggle('on', !!store.rallyPlacementMode);
+    rallyBtn.innerHTML = `${UI_SVGS.pennant}<span>${store.rallyPlacementMode ? 'Çayıra Dokun…' : 'Toplanma Sancağı'}</span>`;
   }
 
   if (sumEl) {
     if (single) {
-      sumEl.textContent = `${structLabel(single)}${removableN ? ` · %50: +${refundG}A +${refundW}O` : ''}`;
+      sumEl.innerHTML = `${isCastle ? UI_SVGS.crown : UI_SVGS.recycle}<span>${structLabel(single)}${removableN ? ` · %50: +${refundG}A +${refundW}O` : ''}</span>`;
     } else if (n > 1) {
-      sumEl.textContent = `♻ ${n} Yapı · %50 İade: +${refundG}A · +${refundW}O`;
+      sumEl.innerHTML = `${UI_SVGS.recycle}<span>${n} Yapı · %50 İade: +${refundG}A · +${refundW}O</span>`;
     } else {
-      sumEl.textContent = '♻ Geri Dönüşüm (%50 İade)';
+      sumEl.innerHTML = `${UI_SVGS.recycle}<span>Geri Dönüşüm (%50 İade)</span>`;
     }
   }
   if (hintEl) {
-    hintEl.textContent = n > 0
-      ? 'Kaydır: Harita · Yapıya tıkla: Ekle/Çıkar'
-      : 'Yapılara tıkla veya kutu çekerek seç';
+    if (isCastle) {
+      hintEl.textContent = store.rallyPlacementMode
+        ? 'Kendi toprağındaki açık bir çayıra dokun → Kraliyet Toplanma Meydanı oraya taşınır'
+        : 'Toplanma Sancağını taşımak için butona bas (veya masaüstünde çayıra sağ tıkla)';
+    } else if (single && (single.code === 11 || single.code === 12)) {
+      hintEl.textContent = 'Yükselttikçe ordu kapasitesi, eğitim hızı ve çıkan asker sayısı artar (Sv.3: ×2 · Sv.5: ×3)';
+    } else {
+      hintEl.textContent = n > 0
+        ? 'Kaydır: Harita · Yapıya tıkla: Ekle/Çıkar'
+        : 'Yapılara tıkla veya kutu çekerek seç';
+    }
   }
   if (btn) {
     btn.classList.toggle('hidden', single && removableN === 0);
     btn.disabled = removableN === 0;
-    btn.textContent = removableN > 0 ? `♻ Kaldır (+${refundG}A · +${refundW}O)` : '♻ Kaldır';
+    btn.innerHTML = removableN > 0
+      ? `${UI_SVGS.recycle}<span>Kaldır (+${refundG}A · +${refundW}O)</span>`
+      : `${UI_SVGS.recycle}<span>Kaldır</span>`;
   }
   const clrBtn = document.querySelector('#demolishBar [data-dm="clear"]');
   if (clrBtn) clrBtn.classList.toggle('hidden', n <= 1 && !store.demolishMode);
@@ -648,8 +847,9 @@ function toggleSelectByKind(kind) {
 
 function selectSquad(sq) {
   const mine = myUnits().filter((u) => u.sq === sq);
-  if (!mine.length) return showToast(`Bölük ${sq} boş (birlik seçip B${sq}'e bas)`);
+  if (!mine.length) return showToast(`Bölük ${ROMAN_SQ[sq] || sq} boş (birlik seçip ${ROMAN_SQ[sq] || sq} rozetine basılı tut)`);
   if (store.demolishMode) setDemolishMode(false);
+  if (store.rallyPlacementMode) setRallyMode(false);
   if (store.tool) setTool(0);
   store.selectedStructIds.clear();
   const alreadyOnly = store.selectedUnitIds.size === mine.length && mine.every((u) => store.selectedUnitIds.has(u.id));
@@ -723,21 +923,57 @@ function refreshSelectionUi() {
 
   for (const sq of [1, 2, 3]) {
     const sb = wbSquadBtns[sq];
-    if (!sb) continue;
     const c = bySq[sq];
-    sb.cnt.textContent = String(c);
-    sb.btn.classList.toggle('empty', c === 0);
-    sb.btn.classList.toggle('sel', c > 0 && selBySq[sq] === c && selN === c);
+    const exactMatch = c > 0 && selBySq[sq] === c && selN === c;
+    if (sb) {
+      sb.cnt.textContent = String(c);
+      sb.btn.classList.toggle('empty', c === 0);
+      sb.btn.classList.toggle('sel', exactMatch);
+    }
+    const dockSq = document.querySelector(`#tacticalDock .td-roman-sq[data-sq="${sq}"]`);
+    if (dockSq) {
+      dockSq.classList.toggle('populated', c > 0);
+      dockSq.classList.toggle('active', exactMatch);
+    }
   }
 
-  const sumEl = $('ucSummary');
-  if (sumEl && selN > 0) {
-    const chips = [];
-    if (selByKind.soldier) chips.push(`${selByKind.soldier}🛡`);
-    if (selByKind.paladin) chips.push(`${selByKind.paladin}👑`);
-    if (selByKind.archer)  chips.push(`${selByKind.archer}🏹`);
-    if (selByKind.knight)  chips.push(`${selByKind.knight}🐎`);
-    sumEl.textContent = `⚔ ${selN} Asker · ${chips.join(' ')}`;
+  const chipsWrap = $('tdCompChips');
+  if (chipsWrap && selN > 0) {
+    const order = ['paladin', 'soldier', 'archer', 'knight'];
+    const presentKinds = order.filter((k) => selByKind[k] > 0);
+    const sig = presentKinds.map((k) => `${k}:${selByKind[k]}:${byKind[k]}`).join('|');
+    if (chipsWrap.dataset.sig !== sig) {
+      chipsWrap.dataset.sig = sig;
+      chipsWrap.innerHTML = presentKinds.map((k) => {
+        const meta = UNIT_KIND_META[k];
+        const focused = presentKinds.length === 1;
+        return `<button type="button" class="td-chip${focused ? ' focused' : ''}" data-filter-kind="${k}" title="${meta.label} sınıfını filtrele (tekrar tıkla: tüm ${meta.label} birimlerini seç)">`
+          + `${meta.ico}<span class="td-chip-lbl">${meta.label}</span><span class="td-chip-cnt">×${selByKind[k]}</span></button>`;
+      }).join('');
+    }
+
+    // Seçili birliklerin ağırlıklı taktik duruşunu kayar göstergede vurgula
+    const stCount = { a: 0, d: 0, r: 0 };
+    for (const u of mine) {
+      if (store.selectedUnitIds.has(u.id)) {
+        const k = u.st === 'd' ? 'd' : u.st === 'r' ? 'r' : 'a';
+        stCount[k]++;
+      }
+    }
+    const dom = stCount.r >= stCount.a && stCount.r >= stCount.d ? 'retreat'
+      : stCount.d >= stCount.a ? 'defensive' : 'aggressive';
+    const idxMap = { aggressive: 0, defensive: 1, retreat: 2 };
+    const seg = $('tdStanceSeg');
+    if (seg) {
+      seg.style.setProperty('--st-idx', String(idxMap[dom] ?? 0));
+      seg.dataset.active = dom;
+    }
+    for (const btn of document.querySelectorAll('#tacticalDock .td-stance')) {
+      btn.classList.toggle('on', btn.dataset.stance === dom);
+    }
+  } else if (chipsWrap && selN === 0 && chipsWrap.dataset.sig) {
+    chipsWrap.dataset.sig = '';
+    chipsWrap.innerHTML = '';
   }
 
   syncBottomBars();
@@ -747,6 +983,7 @@ store.onSelectionChanged = refreshSelectionUi;
 
 window.__handleMobileBack = () => {
   if (openCat) { store.closeTray(); return true; }
+  if (store.rallyPlacementMode) { setRallyMode(false); return true; }
   if (store.selectMode === 'box') { setSelectMode('pan'); return true; }
   if (store.demolishMode || store.selectedStructIds.size > 0) { setDemolishMode(false); return true; }
   if (store.tool) { setTool(0); return true; }
@@ -790,6 +1027,11 @@ async function boot() {
 
   setupUiHandlers();
   connectServer();
+
+  // Google Fonts (Alegreya SC / Alegreya / Manrope) yüklendikten sonra Phaser canvas metinlerini keskinleştir
+  document.fonts?.ready?.then(() => {
+    store.scene?.refreshTypography?.();
+  });
 }
 
 let socket = null;
@@ -853,6 +1095,7 @@ function applyContinentInit(data, isReconnect) {
   store.zoneOwners = data.zoneOwners || []; store.contestedZones = data.contestedZones || [];
   store.players = data.players || {}; store.season = data.season || 'spring';
   store.units = data.units || []; store.wolfDens = data.wolfDens || [];
+  store.mountains = data.mountains || [];
   store.elapsed = data.elapsed || 0; store.matchDur = data.matchDur || 720;
   store.lakesFrozen = !!data.lakesFrozen; store.leaderId = data.leaderId || null;
   store.selectedUnitIds.clear();
@@ -926,6 +1169,39 @@ function updateGameHud() {
   const armyEl = $('rArmy');
   if (armyEl) { armyEl.querySelector('.val').textContent = String(me.army ?? 0); armyEl.querySelector('.cap').textContent = `/${me.armyCap ?? 24}`; }
 
+  // Kış Aş Ocağı besleme & ısınma göstergesi (Sonbahar sonu & Kış boyunca görünür)
+  const hearthEl = $('rHearth');
+  const sepHearth = $('sepHearth');
+  const showHearth = store.season === 'winter' || (store.season === 'autumn' && (store.seasonProgress || 0) >= 0.45);
+  if (hearthEl) {
+    hearthEl.classList.toggle('hidden', !showHearth);
+    sepHearth?.classList.toggle('hidden', !showHearth);
+    if (showHearth) {
+      const hCap = me.winterHearthCap ?? 8;
+      const ws = me.winterStatus || 'warm';
+      hearthEl.querySelector('.val').textContent = String(me.army ?? 0);
+      hearthEl.querySelector('.cap').textContent = `/${hCap}`;
+      hearthEl.classList.toggle('warn', ws === 'hungry' || (store.season === 'autumn' && (me.army ?? 0) > hCap));
+      hearthEl.classList.toggle('danger', ws === 'starving');
+      hearthEl.title = ws === 'starving'
+        ? 'AÇLIK & ZEHİRLENME! Yemek bitti — Hemen Aşçı Kampı kur!'
+        : ws === 'hungry'
+        ? `Kış Ocağı Yetersiz (${me.army}/${hCap})! Fazla askerler üşüyüp can kaybediyor — Aşçı Kampı kur!`
+        : `Kış Aş Ocağı Yeterli (${me.army}/${hCap}) — Ordu kışı rahat geçiriyor.`;
+      if (store.season === 'winter' && ws !== 'warm' && store._lastWinterWarn !== ws) {
+        store._lastWinterWarn = ws;
+        showToast(
+          ws === 'starving'
+            ? 'KIŞ AÇLIĞI! Erzak tükendi, ordun zehirlenip can kaybediyor — Aşçı Kampı kur!'
+            : `Kış soğuğu! Aş Ocağı (${me.army}/${hCap}) yetersiz — Aşçı Kampı kur!`,
+          { dur: 4500 }
+        );
+      } else if (store.season !== 'winter') {
+        store._lastWinterWarn = '';
+      }
+    }
+  }
+
   const ownedCount = store.zoneOwners.filter((o) => o === me.id).length;
   const maxZones = store.config?.maxZonesByCastle?.[me.castleLvl] || 2;
   const zEl = $('rZones');
@@ -934,6 +1210,8 @@ function updateGameHud() {
   const sorted = Object.values(store.players).sort((a, b) => (b.score || 0) - (a.score || 0));
   const rankEl = $('rRank');
   if (rankEl) rankEl.querySelector('.val').textContent = `#${Math.max(1, sorted.findIndex((p) => p.id === me.id) + 1)}`;
+  const swatchEl = $('myKingdomSwatch');
+  if (swatchEl && me.color) swatchEl.style.background = me.color;
 
   const topBar = $('topBar');
   if (topBar) topBar.className = `s-${store.season}`;
@@ -1020,7 +1298,7 @@ function setupUiHandlers() {
     socket?.emit('continent:removeCell', { gx, gy }, (res) => {
       if (res?.error) { sfx.deny?.(); return showToast(res.error); }
       sfx.click?.();
-      showToast(`♻ Kaldırıldı (%50 İade: +${res.refundG ?? 0}A · +${res.refundW ?? 0}O)`);
+      showToast(`Kaldırıldı (%50 İade: +${res.refundG ?? 0}A · +${res.refundW ?? 0}O)`);
     });
   };
 
@@ -1034,7 +1312,7 @@ function setupUiHandlers() {
       store.selectedStructIds.clear();
       refreshDemolishUi();
       store.scene?.onBatchRemoved?.(res.removedItems || [], res.refundG || 0, res.refundW || 0);
-      showToast(`♻ ${res.removed} yapı geri dönüştürüldü (+${res.refundG}A · +${res.refundW}O)`);
+      showToast(`${res.removed} yapı geri dönüştürüldü (+${res.refundG}A · +${res.refundW}O)`);
     });
   };
 
@@ -1042,7 +1320,7 @@ function setupUiHandlers() {
     unlockAudio();
     socket?.emit('continent:commandUnits', payload, (res) => {
       if (res?.error) return showToast(res.error);
-      if (res?.mode === 'attackUnit' || res?.mode === 'attackStruct') sfx.attack?.();
+      if (res?.mode === 'attackUnit' || res?.mode === 'attackStruct' || res?.mode === 'attackDen') sfx.attack?.();
       else sfx.order?.();
     });
   };
@@ -1053,6 +1331,51 @@ function setupUiHandlers() {
 
   store.assignSquad = (unitIds, squad) => {
     socket?.emit('continent:assignSquad', { unitIds, squad });
+  };
+
+  store.setStance = (stance) => {
+    unlockAudio();
+    const unitIds = [...store.selectedUnitIds];
+    if (!unitIds.length) return;
+    socket?.emit('continent:setStance', { unitIds, stance }, (res) => {
+      if (res?.error) return showToast(res.error);
+      const lbl = stance === 'defensive' ? 'Mevzi Tut (Mevziyi korur, -%15 ok hasarı)'
+        : stance === 'retreat' ? 'Acil Geri Çekilme (+%12 hız)'
+        : 'Hücum (1.15× algılama)';
+      if (stance === 'retreat') sfx.order?.();
+      else sfx.select?.();
+      showToast(lbl);
+    });
+  };
+
+  store.setRallyPoint = (wx, wy) => {
+    unlockAudio();
+    socket?.emit('continent:setRallyPoint', { wx, wy }, (res) => {
+      if (res?.error) { sfx.deny?.(); return showToast(res.error); }
+      sfx.order?.();
+      const me = store.players?.[store.myPlayerId];
+      if (me) {
+        me.rallyWx = res.rallyWx;
+        me.rallyWy = res.rallyWy;
+        me.rallyFx = res.rallyFx;
+        me.rallyFy = res.rallyFy;
+      }
+      showToast('Kraliyet Toplanma Sancağı taşındı');
+    });
+  };
+
+  store.reformUnits = () => {
+    unlockAudio();
+    const unitIds = [...store.selectedUnitIds];
+    if (!unitIds.length) return;
+    socket?.emit('continent:reformUnits', { unitIds }, (res) => {
+      if (res?.error) { sfx.deny?.(); return showToast(res.error); }
+      sfx.order?.();
+      if (Number.isFinite(res?.cx) && Number.isFinite(res?.cy)) {
+        store.scene?.spawnFormationPreview?.(res.cx * 5, res.cy * 5, res.fx || 0, res.fy || 1, { tight: true, dur: 0.90 });
+      }
+      showToast('Tabur 3-hat saf düzenine hizalandı');
+    });
   };
 
   store.moveRegiment = (wx, wy) => {
@@ -1074,17 +1397,24 @@ function setupUiHandlers() {
     }
   });
 
-  // Masaüstü klavye kısayolları: 1/2/3 Bölük seç (Ctrl+1/2/3 kaydet), A Tümü, S Dur, Space Kutu/Harita, Esc İptal
+  // Masaüstü klavye kısayolları: 1/2/3 Bölük I/II/III (Ctrl+1..3 kaydet), R Hizala, B Yıkım, Z/C/V Duruş, Space Kutu, Esc İptal
   window.addEventListener('keydown', (e) => {
     if (store.mode !== 'playing') return;
     if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
     const k = e.key.toLowerCase();
     if (k === 'escape') {
-      if (store.selectMode === 'box') setSelectMode('pan');
+      if (store.rallyPlacementMode) setRallyMode(false);
+      else if (store.selectMode === 'box') setSelectMode('pan');
       else if (store.demolishMode || store.selectedStructIds.size > 0) setDemolishMode(false);
       else if (store.tool) setTool(0);
       else if (store.selectedUnitIds.size > 0) { store.selectedUnitIds.clear(); refreshSelectionUi(); }
     } else if (k === 'r') {
+      if (store.selectedUnitIds.size > 0 && !store.demolishMode && !e.shiftKey) {
+        store.reformUnits();
+      } else {
+        setDemolishMode(!store.demolishMode);
+      }
+    } else if (k === 'b') {
       setDemolishMode(!store.demolishMode);
     } else if ((k === 'delete' || k === 'backspace' || k === 'enter') && store.selectedStructIds.size > 0 && (store.demolishMode || store.activeSelTab === 'structs' || store.selectedUnitIds.size === 0)) {
       const remIds = [...store.selectedStructIds].filter((id) => {
@@ -1098,9 +1428,10 @@ function setupUiHandlers() {
     } else if (k === ' ') {
       e.preventDefault();
       if (store.demolishMode) setDemolishMode(false);
+      if (store.rallyPlacementMode) setRallyMode(false);
       if (store.tool) setTool(0);
       setSelectMode(store.selectMode === 'box' ? 'pan' : 'box');
-      showToast(store.selectMode === 'box' ? '⛶ Kutu çiz (asker + yapı)' : '✋ Serbest Harita Kaydırma');
+      showToast(store.selectMode === 'box' ? 'Kutu çiz (asker + yapı)' : 'Serbest Harita Kaydırma');
     } else if (k === 'q' || (k === 'a' && (e.ctrlKey || e.metaKey))) {
       e.preventDefault();
       selectAllMyUnits();
@@ -1108,13 +1439,17 @@ function setupUiHandlers() {
       store.stopUnits([...store.selectedUnitIds]);
       sfx.click?.();
       showToast('Seçili birlikler durduruldu');
+    } else if (k === 'z' && store.selectedUnitIds.size > 0) {
+      store.setStance('aggressive');
+    } else if (k === 'c' && store.selectedUnitIds.size > 0) {
+      store.setStance('defensive');
+    } else if (k === 'v' && store.selectedUnitIds.size > 0) {
+      store.setStance('retreat');
     } else if (['1', '2', '3'].includes(k)) {
       const sq = Number(k);
       if ((e.ctrlKey || e.shiftKey) && store.selectedUnitIds.size > 0) {
         e.preventDefault();
-        store.assignSquad([...store.selectedUnitIds], sq);
-        sfx.select?.();
-        showToast(`${store.selectedUnitIds.size} birlik → Bölük ${sq}`);
+        saveCurrentToSquad(sq);
       } else {
         selectSquad(sq);
       }

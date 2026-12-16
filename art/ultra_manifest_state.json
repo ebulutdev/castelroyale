@@ -848,12 +848,39 @@
   },
   "unit_wolf": {
    "sig": "unit_v4:high:2.20:1.80",
-   "w": 260,
-   "h": 222,
+   "w": 254,
+   "h": 241,
    "samples": 64,
-   "elapsed_s": 131.99,
+   "elapsed_s": 131.36,
    "file": "assets/sprites/unit_wolf.webp",
-   "ts": 1797408000
+   "ts": 1797420182
+  },
+  "wolf_den": {
+   "sig": "final:640:2048:False:False",
+   "w": 640,
+   "h": 640,
+   "samples": 160,
+   "elapsed_s": 8.47,
+   "file": "assets/props/wolf_den.webp",
+   "ts": 1797419979
+  },
+  "wolf_den_ruined": {
+   "sig": "final:640:2048:False:False",
+   "w": 640,
+   "h": 640,
+   "samples": 160,
+   "elapsed_s": 4.43,
+   "file": "assets/props/wolf_den_ruined.webp",
+   "ts": 1797419984
+  },
+  "unit_wolf_alpha": {
+   "sig": "unit_v4:high:2.10:1.72",
+   "w": 301,
+   "h": 285,
+   "samples": 64,
+   "elapsed_s": 191.24,
+   "file": "assets/sprites/unit_wolf_alpha.webp",
+   "ts": 1797420374
   }
  }
 }

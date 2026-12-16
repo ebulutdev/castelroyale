@@ -7,7 +7,7 @@
   <title>Kule İttifakı — Blitz Kıta</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Alegreya+SC:wght@700;800&family=Alegreya:wght@600;700;800&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -46,7 +46,9 @@
     <div class="land-bottom">
       <div class="land-actions">
         <button id="btnQuickDrop" type="button" class="cta-norse"><span class="nd">◆</span> HIZLI YERLEŞ <span class="nd">◆</span></button>
-        <button id="btnNewContinent" type="button" class="cta-norse-icon" title="Yeni kıta">↻</button>
+        <button id="btnNewContinent" type="button" class="cta-norse-icon" title="Yeni kıta" aria-label="Yeni kıta">
+          <svg class="ui-svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M16.2 10a6.2 6.2 0 1 1-1.6-4.2M16.4 3.6v3h-3"/></svg>
+        </button>
       </div>
     </div>
   </div>
@@ -86,6 +88,16 @@
         </button>
 
         <div class="tb-wing right">
+          <div class="norse-res compact hearth-pill hidden" id="rHearth" title="Kış Aş Ocağı Kapasitesi (Yetersizse ordu aç kalıp zehirlenir)">
+            <span class="res-ico hearth-svg" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none">
+                <path d="M10 3.2c1.8 2.2 3.2 4.1 3.2 6.1a3.2 3.2 0 1 1-6.4 0c0-1.1.5-2.2 1.2-3.2.2 1.1.9 1.6 1.4 1.6.1-1.5.1-3 .6-4.5z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" fill="currentColor" fill-opacity="0.22"/>
+                <path d="M4.5 14.2h11M6 16.5h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <b class="val">0</b><small class="cap">/8</small>
+          </div>
+          <span class="norse-sep hidden" id="sepHearth" aria-hidden="true"></span>
           <div class="norse-res compact" id="rArmy" title="Ordu">
             <img src="assets/icons/helmet.png" alt="" class="res-ico">
             <b class="val">0</b><small class="cap">/20</small>
@@ -100,69 +112,110 @@
             <b class="val">1</b><small class="cap">/2</small>
           </div>
           <span class="norse-sep" aria-hidden="true"></span>
-          <div class="norse-rank" id="rRank" title="Kıta Sırası">
+          <div class="norse-rank" id="rRank" title="Krallık Rengi ve Kıta Sırası">
+            <span class="kingdom-swatch" id="myKingdomSwatch" aria-hidden="true"></span>
             <b class="val">#1</b>
           </div>
         </div>
       </div>
     </header>
 
-    <!-- SAĞ KENAR KOMPAKT NORTHGARD SEÇİM & BÖLÜK ŞERİDİ -->
+    <!-- SAĞ KENAR KOMPAKT NORTHGARD SEÇİM & BÖLÜK ŞERİDİ (SIFIR EMOJİ — INLINE SVG) -->
     <aside id="warbandRail" aria-label="Birlik ve Yapı Seçimi">
       <button id="btnSelectMode" type="button" class="wb-mode" title="Kutu çizerek asker veya yapı seç (seçince harita tekrar kayar) [Boşluk]">
-        <span class="wb-m-ico" id="selModeIco">⛶</span>
+        <span class="wb-m-ico" id="selModeIco" aria-hidden="true">
+          <svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M3 6.5V3h3.5M11.5 3H15v3.5M15 11.5V15h-3.5M6.5 15H3v-3.5"/></svg>
+        </span>
         <span class="wb-m-lbl" id="selModeLbl">SEÇ</span>
       </button>
-      <button id="btnDemolishMode" type="button" class="wb-mode wb-recycle" title="Yapıları tekli veya çoklu seçip %50 iadeyle kaldır [R]">
-        <span class="wb-m-ico">♻</span>
+      <button id="btnDemolishMode" type="button" class="wb-mode wb-recycle" title="Yapıları tekli veya çoklu seçip %50 iadeyle kaldır [B]">
+        <span class="wb-m-ico" aria-hidden="true">
+          <svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 4.2L9 2.5l2.8 1.7M14.2 8.2l1.3 3-2.3 2.3M3.8 8.2l-1.3 3 2.3 2.3M5.8 14.2h6.4"/></svg>
+        </span>
         <span class="wb-m-lbl">YIK</span>
       </button>
       <div class="wb-sep"></div>
       <div id="wbTypes" class="wb-types"></div>
       <div class="wb-sep"></div>
       <div id="wbSquads" class="wb-squads">
-        <button type="button" class="wb-sq" data-sq="1" title="Bölük 1 (Tuş: 1)"><b>B1</b><span class="sq-cnt">0</span></button>
-        <button type="button" class="wb-sq" data-sq="2" title="Bölük 2 (Tuş: 2)"><b>B2</b><span class="sq-cnt">0</span></button>
-        <button type="button" class="wb-sq" data-sq="3" title="Bölük 3 (Tuş: 3)"><b>B3</b><span class="sq-cnt">0</span></button>
+        <button type="button" class="wb-sq" data-sq="1" title="Bölük I (Tuş: 1 · Kaydet: Ctrl+1 veya basılı tut)"><b>I</b><span class="sq-cnt">0</span></button>
+        <button type="button" class="wb-sq" data-sq="2" title="Bölük II (Tuş: 2 · Kaydet: Ctrl+2 veya basılı tut)"><b>II</b><span class="sq-cnt">0</span></button>
+        <button type="button" class="wb-sq" data-sq="3" title="Bölük III (Tuş: 3 · Kaydet: Ctrl+3 veya basılı tut)"><b>III</b><span class="sq-cnt">0</span></button>
       </div>
     </aside>
 
     <!-- KUTU SEÇİMİ SIRASINDA EKRAN İÇİNDE KALAN KOMPAKT YÜZEN ROZET -->
     <div id="selBoxHud" class="hidden" aria-hidden="true"></div>
 
-    <!-- ALT SEÇİLİ BİRLİK KOMUTA ÇUBUĞU -->
-    <div id="unitCmdBar" aria-live="polite">
-      <div class="uc-head">
-        <div class="uc-top-row">
-          <span class="uc-summary" id="ucSummary">0 Birlik</span>
-          <button type="button" class="uc-tab-switch hidden" id="btnSwitchToStructs" data-cmd="switchStructs">♻ 0 Yapı</button>
+    <!-- ALT-ORTA EMOJİSİZ NORTHGARD / APPLE HIG TAKTİK KOMUTA DOCK'U -->
+    <div id="tacticalDock" aria-live="polite">
+      <div class="td-inner">
+        <!-- 1. Sol Grup: Birlik Kompozisyon Filtre Çipleri -->
+        <div class="td-group td-left">
+          <div id="tdCompChips" class="td-chips" aria-label="Seçili Birlik Sınıfları"></div>
+          <button type="button" class="td-struct-pill hidden" id="btnSwitchToStructs" data-cmd="switchStructs"></button>
         </div>
-        <span class="uc-hint">Kaydır: Harita · Hedefe tıkla: Yürü &amp; Saldır</span>
-      </div>
-      <div class="uc-actions">
-        <button type="button" class="uc-btn sq" data-cmd="saveSq1" title="Seçili askerleri Bölük 1 yap">B1</button>
-        <button type="button" class="uc-btn sq" data-cmd="saveSq2" title="Seçili askerleri Bölük 2 yap">B2</button>
-        <button type="button" class="uc-btn sq" data-cmd="saveSq3" title="Seçili askerleri Bölük 3 yap">B3</button>
-        <button type="button" class="uc-btn" data-cmd="stop" title="Seçili birlikleri durdur (X)">Dur</button>
-        <button type="button" class="uc-btn gold" data-cmd="all" title="Tüm orduyu seç (Q)">Tümü</button>
-        <button type="button" class="uc-btn close" data-cmd="clear" title="Seçimi bırak (Esc)">✕</button>
+
+        <span class="td-vsep" aria-hidden="true"></span>
+
+        <!-- 2. Orta Grup: Kayar Plakalı 3 Taktik Duruş Kontrolü -->
+        <div class="td-group td-center">
+          <div class="td-stance-seg" id="tdStanceSeg" role="group" aria-label="Taktik Duruş" style="--st-idx:0">
+            <span class="td-stance-pill" aria-hidden="true"></span>
+            <button type="button" class="td-stance on" data-stance="aggressive" data-idx="0" data-cmd="stance:aggressive" title="Hücum: 1.15× algılama, düşmanı kovalar (Z)">
+              <svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 3.5L7 11M11.8 3.5h2.7v2.7M5.2 9.2l3.6 3.6M3.5 14.5l3-3"/></svg>
+              <span>HÜCUM</span>
+            </button>
+            <button type="button" class="td-stance" data-stance="defensive" data-idx="1" data-cmd="stance:defensive" title="Mevzi Tut: Mevzide kal, gelen ok hasarını -%15 azaltır (C)">
+              <svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M9 2.4l5.4 2.1v4.4c0 3.5-2.3 5.9-5.4 7.1-3.1-1.2-5.4-3.6-5.4-7.1V4.5L9 2.4z"/></svg>
+              <span>MEVZİ TUT</span>
+            </button>
+            <button type="button" class="td-stance" data-stance="retreat" data-idx="2" data-cmd="stance:retreat" title="Çekil: Dövüşü anında kes, +%12 hızla kaleye çekil (V)">
+              <svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.8v12.4M4.5 3.6h9.5l-2.2 3.3 2.2 3.3H4.5"/></svg>
+              <span>ÇEKİL</span>
+            </button>
+          </div>
+        </div>
+
+        <span class="td-vsep" aria-hidden="true"></span>
+
+        <!-- 3. Sağ Grup: Hizala (R) · Roma Rakamlı Bölük Kalkanları (I/II/III) · Kapat -->
+        <div class="td-group td-right">
+          <button type="button" class="td-act-btn td-reform" data-cmd="reform" title="Dağınık askerleri oldukları yerde 3-hat saf düzenine hizala (R)">
+            <svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M3.2 5h11.6M4.8 9h8.4M6.4 13h5.2"/><circle cx="3.2" cy="5" r="0.9" fill="currentColor"/><circle cx="9" cy="5" r="0.9" fill="currentColor"/><circle cx="14.8" cy="5" r="0.9" fill="currentColor"/></svg>
+            <span>HİZALA</span>
+          </button>
+
+          <div class="td-roman-group" aria-label="Bölük Kalkanları">
+            <button type="button" class="td-roman-sq" data-sq="1" title="Bölük I: Tıkla seç/ata · Basılı tut veya Ctrl+1 kaydet"><span>I</span></button>
+            <button type="button" class="td-roman-sq" data-sq="2" title="Bölük II: Tıkla seç/ata · Basılı tut veya Ctrl+2 kaydet"><span>II</span></button>
+            <button type="button" class="td-roman-sq" data-sq="3" title="Bölük III: Tıkla seç/ata · Basılı tut veya Ctrl+3 kaydet"><span>III</span></button>
+          </div>
+
+          <button type="button" class="td-close-btn" data-cmd="clear" title="Seçimi temizle (Esc)" aria-label="Seçimi temizle">
+            <svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/></svg>
+          </button>
+        </div>
       </div>
     </div>
 
-    <!-- ALT YAPI YÖNETİM & GERİ DÖNÜŞÜM ÇUBUĞU (%50 İade + Tekli Yükseltme) -->
+    <!-- ALT YAPI YÖNETİM, TOPLANMA SANCAĞI & GERİ DÖNÜŞÜM ÇUBUĞU (%50 İade + Tekli Yükseltme) -->
     <div id="demolishBar" aria-live="polite">
       <div class="uc-head">
         <div class="uc-top-row">
-          <span class="uc-summary dm-title" id="dmSummary">♻ Yapı Seç (%50 İade)</span>
-          <button type="button" class="uc-tab-switch units hidden" id="btnSwitchToUnits" data-dm="switchUnits">⚔ 0 Asker</button>
+          <span class="uc-summary dm-title" id="dmSummary">Yapı Yönetimi</span>
+          <button type="button" class="uc-tab-switch units hidden" id="btnSwitchToUnits" data-dm="switchUnits"></button>
         </div>
         <span class="uc-hint" id="dmHint">Yapılara tekli tıkla veya kutu çekerek çoklu seç</span>
       </div>
       <div class="uc-actions">
-        <button type="button" class="uc-btn gold hidden" id="btnDmUpgrade" data-dm="upgrade">⬆ Yükselt</button>
-        <button type="button" class="uc-btn danger" id="btnDmConfirm" data-dm="confirm" disabled>♻ Kaldır</button>
+        <button type="button" class="uc-btn gold hidden" id="btnDmUpgrade" data-dm="upgrade"></button>
+        <button type="button" class="uc-btn brass hidden" id="btnDmRally" data-dm="rally" title="Kraliyet Toplanma Sancağını başka bir çayıra taşı"></button>
+        <button type="button" class="uc-btn danger" id="btnDmConfirm" data-dm="confirm" disabled></button>
         <button type="button" class="uc-btn" data-dm="clear" title="Yapı seçimini temizle">Temizle</button>
-        <button type="button" class="uc-btn close" data-dm="exit" title="Kapat (Esc)">✕</button>
+        <button type="button" class="uc-btn close" data-dm="exit" title="Kapat (Esc)" aria-label="Kapat">
+          <svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/></svg>
+        </button>
       </div>
     </div>
 

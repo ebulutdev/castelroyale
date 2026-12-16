@@ -118,9 +118,9 @@ def configure_gpu_render():
     c.adaptive_min_samples = 48 if is_ultra else (32 if not FAST else 8)
     for k, v in (('use_light_tree', True), ('sample_clamp_direct', 0.0), ('sample_clamp_indirect', 6.0 if is_ultra else 8.0),
                  ('pixel_filter_type', 'BLACKMAN_HARRIS'), ('filter_width', 1.15 if is_ultra else 1.25), ('blur_glossy', 0.45 if is_ultra else 0.5),
-                 ('max_bounces', 14 if is_ultra else 8), ('diffuse_bounces', 6 if is_ultra else 4),
-                 ('glossy_bounces', 6 if is_ultra else 4), ('transmission_bounces', 8 if is_ultra else 4),
-                 ('transparent_max_bounces', 24 if is_ultra else 8), ('volume_bounces', 4 if is_ultra else 2),
+                 ('max_bounces', 14 if is_ultra else 10), ('diffuse_bounces', 6 if is_ultra else 5),
+                 ('glossy_bounces', 6 if is_ultra else 6), ('transmission_bounces', 8 if is_ultra else 4),
+                 ('transparent_max_bounces', 24 if is_ultra else 16), ('volume_bounces', 4 if is_ultra else 2),
                  ('use_auto_tile', True), ('tile_size', 4096 if is_ultra else 2048),
                  ('caustics_reflective', False), ('caustics_refractive', False),
                  ('denoising_input_passes', 'RGB_ALBEDO_NORMAL')):

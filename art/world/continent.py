@@ -60,7 +60,10 @@ def _load_continent_geo():
 
 
 def _make_continent_ground_mat(season='spring'):
-    """Kadifemsi, gözü dinlendiren Northgard ada zemin shader'ı (kıyı dışına şeffaf erime destekli!)."""
+    """3D kabartmalı Northgard ada zemin shader'ı:
+       • Eğim kayası (Normal.Z < 0.92 -> dik falez/vadi duvarlarında kuzey arduvaz kayası açığa çıkar!)
+       • Gerçek Cycles Ambient Occlusion (dağ etekleri, kıyı yar'ları ve nehir vadilerinde derin gölge!)
+       • Yükseklik tonlaması (Position.Z) + kıyı dışı şeffaf erime (MaskA.Alpha)."""
     m = bpy.data.materials.new(f'cont_ground_{season}')
     m.use_nodes = True
     nt = m.node_tree
@@ -71,6 +74,7 @@ def _make_continent_ground_mat(season='spring'):
     bs = N.new('ShaderNodeBsdfPrincipled')
     tc = N.new('ShaderNodeTexCoord')
     vec = tc.outputs['Object']
+    geom = N.new('ShaderNodeNewGeometry')
 
     vc_bio = N.new('ShaderNodeVertexColor')
     vc_bio.layer_name = 'BiomeCol'
@@ -83,21 +87,22 @@ def _make_continent_ground_mat(season='spring'):
     n_med = noise(nt, vec, 0.55, detail=6, rough=0.58)
     n_turf = noise(nt, vec, 2.6, detail=6, rough=0.60)
     n_blade = noise(nt, vec, 14.0, detail=5, rough=0.62)
+    n_rock = noise(nt, vec, 3.8, detail=8, rough=0.68)
 
-    # Gözü dinlendiren kadifemsi güneş-gölge çayır geçişleri (karıncalı gürültü YOK!)
-    col = mul_color(nt, vc_bio.outputs['Color'], maprange(nt, n_macro, 0.78, 1.24))
-    col = mul_color(nt, col, maprange(nt, n_turf, 0.88, 1.14))
+    # Gözü dinlendiren kadifemsi çayır geçişleri
+    col = mul_color(nt, vc_bio.outputs['Color'], maprange(nt, n_macro, 0.76, 1.26))
+    col = mul_color(nt, col, maprange(nt, n_turf, 0.87, 1.15))
     col = mul_color(nt, col, maprange(nt, n_blade, 0.90, 1.10))
 
     if season == 'autumn':
         sun_patch = maprange(nt, n_med, -0.18, 0.72)
         sun_patch.node.clamp = True
-        warm_grass = mix_color(nt, n_turf, (0.44, 0.25, 0.044), (0.58, 0.36, 0.068))
+        warm_grass = mix_color(nt, n_turf, (0.44, 0.24, 0.042), (0.60, 0.36, 0.068))
         col = mix_color(nt, sun_patch, col, warm_grass)
     elif season != 'winter':
         sun_patch = maprange(nt, n_med, -0.22, 0.68)
         sun_patch.node.clamp = True
-        warm_grass = mix_color(nt, n_turf, (0.14, 0.28, 0.036), (0.23, 0.35, 0.056))
+        warm_grass = mix_color(nt, n_turf, (0.14, 0.28, 0.036), (0.24, 0.36, 0.056))
         col = mix_color(nt, sun_patch, col, warm_grass)
 
     # Yumuşak patikalar (MaskA.G)
@@ -109,8 +114,8 @@ def _make_continent_ground_mat(season='spring'):
     dirt_ramp = N.new('ShaderNodeMapRange')
     dirt_ramp.clamp = True
     dirt_ramp.interpolation_type = 'SMOOTHSTEP'
-    dirt_ramp.inputs['From Min'].default_value = 0.52
-    dirt_ramp.inputs['From Max'].default_value = 0.92
+    dirt_ramp.inputs['From Min'].default_value = 0.50
+    dirt_ramp.inputs['From Max'].default_value = 0.90
     Lk.new(dirt_add.outputs[0], dirt_ramp.inputs['Value'])
     dirt_c = mix_color(nt, n_blade,
                        (0.14, 0.11, 0.064) if season != 'winter' else (0.42, 0.48, 0.56),
@@ -126,31 +131,66 @@ def _make_continent_ground_mat(season='spring'):
     sand_ramp = N.new('ShaderNodeMapRange')
     sand_ramp.clamp = True
     sand_ramp.interpolation_type = 'SMOOTHSTEP'
-    sand_ramp.inputs['From Min'].default_value = 0.44
-    sand_ramp.inputs['From Max'].default_value = 0.84
+    sand_ramp.inputs['From Min'].default_value = 0.46
+    sand_ramp.inputs['From Max'].default_value = 0.86
     Lk.new(sand_add.outputs[0], sand_ramp.inputs['Value'])
     sand_c = mix_color(nt, n_blade,
-                       (0.21, 0.18, 0.12) if season != 'winter' else (0.32, 0.38, 0.46),
-                       (0.35, 0.30, 0.20) if season != 'winter' else (0.56, 0.64, 0.74))
+                       (0.22, 0.18, 0.12) if season != 'winter' else (0.34, 0.40, 0.48),
+                       (0.36, 0.31, 0.21) if season != 'winter' else (0.58, 0.66, 0.76))
     col = mix_color(nt, sand_ramp.outputs['Result'], col, sand_c)
 
+    # EĞİM KAYASI (Slope-based Cliff Rock): Normal.Z < 0.92 olan dik kıyı yar'ı, vadi ve sırt yamaçları arduvaz kayaya döner!
+    sep_n = N.new('ShaderNodeSeparateXYZ')
+    Lk.new(geom.outputs['Normal'], sep_n.inputs['Vector'])
+    slope_ramp = N.new('ShaderNodeMapRange')
+    slope_ramp.clamp = True
+    slope_ramp.interpolation_type = 'SMOOTHSTEP'
+    slope_ramp.inputs['From Min'].default_value = 0.72
+    slope_ramp.inputs['From Max'].default_value = 0.93
+    slope_ramp.inputs['To Min'].default_value = 1.0
+    slope_ramp.inputs['To Max'].default_value = 0.0
+    Lk.new(sep_n.outputs['Z'], slope_ramp.inputs['Value'])
+    cliff_col = mix_color(nt, n_rock,
+                          (0.11, 0.14, 0.18) if season != 'winter' else (0.16, 0.21, 0.28),
+                          (0.24, 0.28, 0.34) if season != 'winter' else (0.34, 0.40, 0.48))
+    col = mix_color(nt, slope_ramp.outputs['Result'], col, cliff_col)
+
     # Islak kıyı koyulaşması (MaskA.B)
-    wet_dark = mix_color(nt, sep.outputs['Blue'], (1.0, 1.0, 1.0), (0.46, 0.49, 0.52))
+    wet_dark = mix_color(nt, sep.outputs['Blue'], (1.0, 1.0, 1.0), (0.44, 0.48, 0.52))
     col = mul_color(nt, col, wet_dark)
 
+    # GERÇEK CYCLES AMBIENT OCCLUSION: falez dipleri, nehir yatakları ve dağ eteklerinde heykelimsi 3D derinlik!
+    ao = N.new('ShaderNodeAmbientOcclusion')
+    ao.samples = 8
+    ao.only_local = False
+    ao.inputs['Distance'].default_value = 3.2
+    ao_ramp = N.new('ShaderNodeMapRange')
+    ao_ramp.clamp = True
+    ao_ramp.inputs['From Min'].default_value = 0.22
+    ao_ramp.inputs['From Max'].default_value = 1.0
+    ao_ramp.inputs['To Min'].default_value = 0.54
+    ao_ramp.inputs['To Max'].default_value = 1.0
+    Lk.new(ao.outputs['AO'], ao_ramp.inputs['Value'])
+    ao_col = mix_color(nt, ao_ramp.outputs['Result'], (0.50, 0.56, 0.66), (1.0, 1.0, 1.0))
+    col = mul_color(nt, col, ao_col)
+
     if season == 'winter':
-        bsdf_set(bs, **{'Coat Weight': 0.32, 'Coat Roughness': 0.24})
+        bsdf_set(bs, **{'Coat Weight': 0.30, 'Coat Roughness': 0.24})
 
     Lk.new(col, bs.inputs['Base Color'])
-    bsdf_set(bs, **{'Roughness': 0.68 if season == 'winter' else 0.90, 'Specular IOR Level': 0.18})
+    bsdf_set(bs, **{'Roughness': 0.68 if season == 'winter' else 0.88, 'Specular IOR Level': 0.20})
 
     # KRİTİK: MaskA.Alpha = ada şeffaflık maskesi (deniz tabanı kıyıdan uzaklaşınca 0.0'a pürüzsüzce erir!)
     Lk.new(vc_msk.outputs['Alpha'], bs.inputs['Alpha'])
 
+    # Çayır + kayalık eğimlerde daha güçlü mikro kabartma bump'ı
+    bump_h = mix_color(nt, slope_ramp.outputs['Result'], n_blade, n_rock)
+    sep_bh = N.new('ShaderNodeSeparateColor')
+    Lk.new(bump_h, sep_bh.inputs['Color'])
     bp = N.new('ShaderNodeBump')
-    bp.inputs['Strength'].default_value = 0.42
-    bp.inputs['Distance'].default_value = 0.04
-    Lk.new(n_blade, bp.inputs['Height'])
+    bp.inputs['Strength'].default_value = 0.58
+    bp.inputs['Distance'].default_value = 0.06
+    Lk.new(sep_bh.outputs['Red'], bp.inputs['Height'])
     Lk.new(bp.outputs['Normal'], bs.inputs['Normal'])
 
     Lk.new(bs.outputs[0], out.inputs['Surface'])
@@ -346,8 +386,8 @@ def _build_continent_scene(coll, geo, season='spring'):
     half_w = half_v / math.sin(ELEV)
     pad_u, pad_w = 8.0, 10.0
 
-    nu = 300 if FAST else 480
-    nw = 270 if FAST else 430
+    nu = 320 if FAST else 560
+    nw = 290 if FAST else 500
     us = np.linspace(-(half_u + pad_u), half_u + pad_u, nu + 1, dtype=np.float32)
     ws = np.linspace(-(half_w + pad_w), half_w + pad_w, nw + 1, dtype=np.float32)
     uu, ww = np.meshgrid(us, ws, indexing='ij')
@@ -417,26 +457,53 @@ def _build_continent_scene(coll, geo, season='spring'):
     road_wob = 0.34 * np.sin(0.35 * gx - 0.42 * gy) + 0.16 * np.cos(0.9 * gx + 0.7 * gy)
     road_m = np.clip((0.58 - (d_road_m + road_wob)) / 0.88, 0.0, 1.0) * 0.46 * (sd_eff > 1.4)
 
-    water_z = -0.18
-    sea_t = np.clip(-sd_eff / 8.0, 0.0, 1.0)
-    z_sea = -0.05 - 2.10 * (sea_t ** 0.80)
-    land_t = np.clip(sd_eff / 1.8, 0.0, 1.0)
-    land_ramp = land_t * land_t * (3.0 - 2.0 * land_t)
-    rolling = (0.14 + 0.16 * np.sin(0.08 * gx + 0.06 * gy + 0.5) * np.cos(0.07 * gy - 0.05 * gx)
-               + 0.07 * np.sin(0.22 * gx - 0.19 * gy + 1.4))
-    z_land = 0.03 + (0.14 + rolling) * land_ramp
+    # =====================================================================
+    # SIFIR PARALAKS 3D KABARTMA YÜKSELTİ HARİTASI (Z = 0.0m Kara Referansı!)
+    # • İnşa edilebilir tüm bölge merkezleri, başlangıç ovaları ve sınır tabanı Z = 0.0m (±0.08m)
+    #   düzlemindedir → Phaser iso(gx,gy) ve redrawBorders 0 piksel kaymayla birebir oturur!
+    # • Okyanus yüzeyi Z = -0.85m, deniz tabanı -2.20m'ye iner → kıyı boyunca dik 0.85m kayalık
+    #   yar (escarpment) ve okyanus gölgesi oluşur!
+    # • İnşa dışı sınır sırtları ve dağ etekleri +0.55..+1.35m kabararak dağ silsilelerini taşır!
+    # =====================================================================
+    water_z = -0.85
+    sea_t = np.clip(-(sd_eff + 0.35) / 9.0, 0.0, 1.0)
+    z_sea = -0.94 - 1.26 * (sea_t ** 0.78)
 
+    # Kıyı yar'ı: sd_eff = -0.55m (deniz tabanı) → sd_eff = +0.75m (Z = 0.0m kara düzlemi!)
+    escarp_t = np.clip((sd_eff + 0.55) / 1.30, 0.0, 1.0)
+    escarp_s = escarp_t * escarp_t * (3.0 - 2.0 * escarp_t)
+
+    # Doğal mikro çayır dalgalanması (±0.075m — sıfır paralaks hatası)
+    micro_roll = (0.050 * np.sin(0.11 * gx + 0.09 * gy + 0.5) * np.cos(0.09 * gy - 0.08 * gx)
+                  + 0.025 * np.sin(0.28 * gx - 0.24 * gy + 1.4))
+
+    # İnşa edilemeyen sınır sırtları & maden/goblin eteklerinde 3D tepe kabartması (yol & merkez açıklıklar hariç!)
+    min_d_center = np.full(n_pts, 99.0, dtype=np.float32)
+    highland_boost = np.zeros(n_pts, dtype=np.float32)
     spawn_flat = np.zeros(n_pts, dtype=np.float32)
     for z in zones:
-        if not z['isSpawn']:
-            continue
         dm = np.hypot((lx - z['cx']) * L_TO_M, (ly - z['cy']) * L_TO_M)
-        spawn_flat = np.maximum(spawn_flat, np.clip((7.8 - dm) / 2.4, 0.0, 1.0))
-    z_land = z_land * (1.0 - spawn_flat) + 0.14 * spawn_flat
+        r_clr = 7.6 if z['isSpawn'] else (5.8 if z['biome'] == 'forest' else 6.6)
+        min_d_center = np.minimum(min_d_center, dm - r_clr)
+        if z['isSpawn']:
+            spawn_flat = np.maximum(spawn_flat, np.clip((7.8 - dm) / 2.2, 0.0, 1.0))
+        elif z['biome'] in ('mine', 'goblin', 'rune'):
+            # Bölge dış çeperindeki sırtlara ekstra heykelimsi kabartma
+            ring_m = np.clip((dm - 5.8) / 2.8, 0.0, 1.0) * np.clip((11.5 - dm) / 3.0, 0.0, 1.0)
+            highland_boost = np.maximum(highland_boost, ring_m * 0.72)
 
-    z_arr = np.where(sd_eff >= 0.0, z_land, z_sea)
+    ridge_mask = (np.clip(min_d_center / 3.0, 0.0, 1.0)
+                  * np.clip((d_road_m - 1.5) / 1.8, 0.0, 1.0)
+                  * np.clip((sd_eff - 1.4) / 1.8, 0.0, 1.0)
+                  * (1.0 - spawn_flat))
+    ridged_wave = (1.0 - np.abs(np.sin(0.22 * gx + 0.17 * gy + 0.8))) * (0.65 + 0.35 * np.cos(0.31 * gx - 0.27 * gy))
+    z_land = micro_roll * (1.0 - spawn_flat * 0.75) + (ridge_mask * 0.78 + highland_boost * ridge_mask * 0.65) * (0.45 + 0.55 * ridged_wave)
+
+    # Kara + kıyı yar'ı + deniz tabanını pürüzsüz birleştir
+    z_arr = z_sea * (1.0 - escarp_s) + z_land * escarp_s
+    # İç göller & nehir kanyonları (su yüzeyi Z = -0.85m, tabanı -1.55m -> belirgin 0.85m oyulmuş vadi kıyıları!)
     inland_water = np.maximum(lake_depth, riv_in)
-    z_arr = z_arr * (1.0 - inland_water) + (-0.98 * lake_depth - 0.75 * riv_in * (1.0 - lake_depth)) * inland_water
+    z_arr = z_arr * (1.0 - inland_water) + (-1.58 * lake_depth - 1.32 * riv_in * (1.0 - lake_depth)) * inland_water
     z_arr = z_arr.astype(np.float32)
 
     if season == 'winter':
@@ -469,15 +536,15 @@ def _build_continent_scene(coll, geo, season='spring'):
         bio_w += w
     bio_rgb /= bio_w[:, None]
 
-    shore_sand = np.maximum(np.clip(1.0 - np.abs(sd_eff - 0.18) / 0.88, 0.0, 1.0), np.maximum(lake_bank * 0.42, riv_bank * 0.44))
-    seabed_m = np.clip(-sd_eff / 1.2, 0.0, 1.0)
-    sb_col = np.array([0.16, 0.15, 0.10], np.float32) * (1.0 - sea_t[:, None]) + np.array([0.018, 0.044, 0.068], np.float32) * sea_t[:, None]
+    shore_sand = np.maximum(np.clip(1.0 - np.abs(sd_eff - 0.25) / 0.80, 0.0, 1.0), np.maximum(lake_bank * 0.48, riv_bank * 0.48))
+    seabed_m = np.clip(-(sd_eff + 0.15) / 1.4, 0.0, 1.0)
+    sb_col = np.array([0.15, 0.14, 0.10], np.float32) * (1.0 - sea_t[:, None]) + np.array([0.014, 0.038, 0.062], np.float32) * sea_t[:, None]
     bio_rgb = bio_rgb * (1.0 - seabed_m[:, None]) + sb_col * seabed_m[:, None]
 
-    wetness = np.clip((water_z + 0.34 - z_arr) / 0.38, 0.0, 1.0)
+    wetness = np.clip((water_z + 0.42 - z_arr) / 0.46, 0.0, 1.0)
 
-    # ŞEFFAF ADA FETHRİNG: kara + 3.2m sığ kıyı tabanı opak, -3.2m..-6.2m arası %0 alfaya yumuşakça erir!
-    t_land_a = np.clip((sd_eff + 5.0) / 4.2, 0.0, 1.0)
+    # ŞEFFAF ADA FETHRİNG: kara + sığ kıyı tabanı opak, -4.2m..-8.0m arası %0 alfaya yumuşakça erir!
+    t_land_a = np.clip((sd_eff + 7.2) / 5.2, 0.0, 1.0)
     land_alpha = (t_land_a * t_land_a * (3.0 - 2.0 * t_land_a)).astype(np.float32)
 
     ii, jj = np.meshgrid(np.arange(nu), np.arange(nw), indexing='ij')
@@ -485,7 +552,7 @@ def _build_continent_scene(coll, geo, season='spring'):
     all_quads = np.stack([a, a + (nw + 1), a + (nw + 1) + 1, a + 1], axis=1)
     # Yalnız adaya & kıyı sahanlığına değen dörtgenleri tut (dış okyanus tamamen boş ve şeffaf!)
     q_sd = sd_eff[all_quads].max(axis=1)
-    keep_t = q_sd > -6.0
+    keep_t = q_sd > -8.2
     t_quads = all_quads[keep_t]
 
     verts = np.stack([gx, gy, z_arr], axis=1)
@@ -513,16 +580,16 @@ def _build_continent_scene(coll, geo, season='spring'):
     coll.objects.link(ob_t)
     ob_t.parent = MIRROR
 
-    # Şeffaf Kıyı Sahanlığı + İç Buzul Gölleri Su Mesh'i (yalnız kıyı -8.2m içeriği -> dışı %100 şeffaf!)
-    w_depth = np.clip((water_z - z_arr) / 2.0, 0.0, 1.0)
+    # Şeffaf Kıyı Sahanlığı + İç Buzul Gölleri Su Mesh'i (Z = -0.85m, dışı %100 şeffaf!)
+    w_depth = np.clip((water_z - z_arr) / 1.35, 0.0, 1.0)
     w_is_inland = np.clip((sd_eff - 0.5) / 1.2, 0.0, 1.0)
-    w_foam = np.clip(1.0 - np.abs(water_z - z_arr - 0.08) / 0.22, 0.0, 1.0) * (1.0 - w_is_inland * 0.60)
-    # Dış kıyı sahanlığı alfasi: kıyıda ~0.82 turkuaz, -1.5m..-7.5m arasında 0.0'a yumuşakça erir!
-    t_wa = np.clip((sd_eff + 7.4) / 6.2, 0.0, 1.0)
-    shelf_alpha = (t_wa * t_wa * (3.0 - 2.0 * t_wa)) * 0.84
-    w_alpha = np.where(w_is_inland > 0.5, 0.96, np.maximum(shelf_alpha, w_foam * 0.92)).astype(np.float32)
+    w_foam = np.clip(1.0 - np.abs(water_z - z_arr - 0.06) / 0.28, 0.0, 1.0) * (1.0 - w_is_inland * 0.55)
+    # Dış kıyı sahanlığı alfası: kıyıda ~0.86 zengin fiyort turkuazı, -2m..-9.5m arası 0.0'a yumuşakça erir!
+    t_wa = np.clip((sd_eff + 9.4) / 7.8, 0.0, 1.0)
+    shelf_alpha = (t_wa * t_wa * (3.0 - 2.0 * t_wa)) * 0.86
+    w_alpha = np.where(w_is_inland > 0.5, 0.96, np.maximum(shelf_alpha, w_foam * 0.90)).astype(np.float32)
 
-    keep_w = (q_sd > -8.0) & (z_arr[all_quads].min(axis=1) < water_z + 0.12)
+    keep_w = (q_sd > -10.0) & (z_arr[all_quads].min(axis=1) < water_z + 0.16)
     w_quads = all_quads[keep_w]
     w_verts = np.stack([gx, gy, np.full(n_pts, water_z, np.float32)], axis=1)
     w_me = bpy.data.meshes.new('cont_water')
@@ -561,8 +628,8 @@ def _build_continent_scene(coll, geo, season='spring'):
     def sample_z(px, py):
         return sample_z_sd(px, py)[0]
 
-    # Kadifemsi 3D çim yaprakları (yumuşak renk geçişi, düşük gürültü!)
-    land_idx = np.flatnonzero((sd_eff > 0.7) & (z_arr > 0.02) & (inland_water < 0.05) & (road_m < 0.42))
+    # Kadifemsi 3D çim yaprakları (Z = 0.0m düzlemi dahil tüm kuru çayırlar!)
+    land_idx = np.flatnonzero((sd_eff > 0.85) & (z_arr > -0.18) & (inland_water < 0.05) & (road_m < 0.42))
     n_blades = (260000 if FAST else (420000 if season == 'winter' else 1100000))
     if len(land_idx) > 0:
         pick_i = np_rng.choice(land_idx, size=n_blades, replace=True)
@@ -611,7 +678,7 @@ def _build_continent_scene(coll, geo, season='spring'):
 
     def safe_prop_spot(px, py, allow_clearing=False, min_lake=4.6):
         z0, sd0 = sample_z_sd(px, py)
-        if z0 < 0.05 or sd0 < 0.75:
+        if z0 < -0.18 or sd0 < 0.85:
             return False
         for lx0, ly0 in lake_centers:
             if math.hypot(px - lx0, py - ly0) < min_lake:
@@ -620,18 +687,24 @@ def _build_continent_scene(coll, geo, season='spring'):
             return False
         return True
 
-    # A) Kıyı falezleri: yalnızca belirgin kayalık burunlarda (az sayıda, temiz silüet!)
+    # A) Kıyı Falezleri: dik kayalık burunlarda 0.0m'den -0.85m suya inen güçlü falez kümeleri!
     for i_e, e in enumerate(edges):
-        if e['zoneB'] != -1 or i_e % 3 != 0:
+        if e['zoneB'] != -1:
             continue
-        mid = e['path'][len(e['path']) // 2]
-        gx0, gy0 = _l_to_g(mid[0], mid[1])
-        if in_any_clearing(gx0, gy0, radius_mul=0.95):
+        za = zones[e['zoneA']]
+        # Başlangıç koylarının ön orta kumsalını ferah bırak, yan burunları ve tampon kıyıları falezle taçlandır
+        if za['isSpawn'] and i_e % 2 == 0:
             continue
-        sc_k = prng.uniform(0.95, 1.45)
-        nordic_cliff(rb, gx0, gy0, sample_z(gx0, gy0) - 0.14, 1.0 * sc_k, 0.85 * sc_k, 0.95 * sc_k, prng)
+        pts = e['path']
+        for frac in (0.35, 0.70):
+            pt = pts[min(len(pts) - 1, int(len(pts) * frac))]
+            gx0, gy0 = _l_to_g(pt[0], pt[1])
+            if in_any_clearing(gx0, gy0, radius_mul=0.92):
+                continue
+            sc_k = prng.uniform(1.35, 2.05)
+            nordic_cliff(rb, gx0, gy0, -0.88, 1.15 * sc_k, 0.95 * sc_k, 1.25 * sc_k, prng)
 
-    # B) Dağ Sırtları (-%75 AZALTIM: yalnızca ~20–24 heykelimsi sırt -> maden arkası + seçili sınır geçitleri!)
+    # B) Heykelimsi Dağ Silsileleri (+3.2m..+5.2m — yalnızca inşa dışı sınır sırtları & maden/goblin arkaları!)
     placed_mtn = []
     for e in edges:
         if e['zoneB'] == -1 or e['kind'] in ('river', 'bridge'):
@@ -640,21 +713,23 @@ def _build_continent_scene(coll, geo, season='spring'):
         if pair in road_pairs:
             continue
         za, zb = zones[e['zoneA']], zones[e['zoneB']]
-        is_mine_edge = (za['biome'] == 'mine' or zb['biome'] == 'mine')
-        if not is_mine_edge:
-            continue  # Sıradan ovalara/ormanlara rastgele dağ koyma!
-        if prng.random() > 0.38:
+        is_mine_or_gob = (za['biome'] in ('mine', 'goblin') or zb['biome'] in ('mine', 'goblin'))
+        is_core_ridge = (za['ring'] == 'core' or zb['ring'] == 'core')
+        prob = 0.78 if is_mine_or_gob else (0.48 if is_core_ridge else 0.22)
+        if prng.random() > prob:
             continue
-        pt = e['path'][len(e['path']) // 2]
-        mx, my = _l_to_g(pt[0], pt[1])
-        if not safe_prop_spot(mx, my, min_lake=5.2):
-            continue
-        if any(math.hypot(mx - px, my - py) < 5.5 for px, py in placed_mtn):
-            continue
-        rad = prng.uniform(1.8, 2.5)
-        h = prng.uniform(2.3, 3.4)
-        nordic_mountain(rb, mx, my, sample_z(mx, my), rad, h, prng, snow=(is_win or h > 2.8))
-        placed_mtn.append((mx, my))
+        pts = e['path']
+        for frac in ((0.38, 0.68) if is_mine_or_gob else (0.50,)):
+            pt = pts[min(len(pts) - 1, int(len(pts) * frac))]
+            mx, my = _l_to_g(pt[0], pt[1])
+            if not safe_prop_spot(mx, my, min_lake=5.2):
+                continue
+            if any(math.hypot(mx - px, my - py) < 4.4 for px, py in placed_mtn):
+                continue
+            rad = prng.uniform(2.0, 3.0) if (is_mine_or_gob or is_core_ridge) else prng.uniform(1.6, 2.3)
+            h = prng.uniform(3.2, 5.2) if (is_mine_or_gob or is_core_ridge) else prng.uniform(2.4, 3.6)
+            nordic_mountain(rb, mx, my, sample_z(mx, my) - 0.10, rad, h, prng, snow=(is_win or h > 3.7))
+            placed_mtn.append((mx, my))
 
     # C) Köprüler & Nehir Kıyıları
     bridge_pts = []
@@ -679,13 +754,13 @@ def _build_continent_scene(coll, geo, season='spring'):
             r = prng.uniform(4.3, 4.9)
             px, py = lcx + math.cos(a) * r, lcy + math.sin(a) * r
             z0 = sample_z(px, py)
-            if z0 < -0.14:
+            if z0 < -0.82:
                 continue
             nordic_boulder(rb, px, py, z0, prng.uniform(0.55, 0.90), prng)
             for _ in range(7):
                 sx, sy = px + prng.gauss(0, 0.35), py + prng.gauss(0, 0.35)
                 sz = sample_z(sx, sy)
-                if sz > -0.18:
+                if sz > -0.82:
                     pb.cyl((sx, sy, sz - 0.04), (sx + prng.uniform(-0.06, 0.06), sy + prng.uniform(-0.06, 0.06), sz + prng.uniform(0.38, 0.62)),
                            0.014, 0.004, 4, jit((0.24, 0.36, 0.10), prng, 0.16), 'leaf', caps=False)
 
@@ -739,7 +814,7 @@ def _build_continent_scene(coll, geo, season='spring'):
             _goblin_camp_landmark(pb, zcx, zcy, z_c, prng)
             plant_cluster(zcx - 6.8, zcy - 5.2, n_trees=3, radius=1.7, autumn_prob=0.45)
         elif b == 'fertile':
-            if z_c > 0.05:
+            if z_c > -0.18:
                 well(pb, zcx + 3.6, zcy - 2.4, prng)
             plant_cluster(zcx + 7.2, zcy + 5.0, n_trees=3, radius=1.6, autumn_prob=0.38)
         elif b == 'lake_fish':
@@ -773,9 +848,24 @@ def _build_continent_scene(coll, geo, season='spring'):
 
 
 def _render_continent_season(geo, season='spring', out_dir=None, full_w=6144, full_h=3964, cols=4, rows=3, samples=96):
-    """Şeffaf dış okyanuslu (RGBA) Northgard 3D adasını tek kesintisiz RTX OptiX geçişinde renderlar!"""
+    """Şeffaf dış okyanuslu (RGBA), 33° kabartma güneşli ve +%25 kuzey gökyüzü dolgulu Northgard 3D adası!"""
     coll = new_coll(f'continent_{season}')
     restore_light = _apply_season_lighting(season)
+
+    # Dengeli yan kabartma ışığı: 33° güneş eğimi (sun.angle=3.2°) + +%25 serin kuzey gökyüzü dolgusu!
+    sun_ob = bpy.data.objects['Sun']
+    sun = sun_ob.data
+    bg = sc.world.node_tree.nodes['Background'].inputs[1]
+    saved_relief = (tuple(sun_ob.rotation_euler), sun.angle, sun.energy, bg.default_value)
+    # 33° güneş eğimi (kuzey-batıdan sıcak ışık -> doğu/güneydoğuya keskin kabartma gölgesi!)
+    sun_horiz = math.hypot(SUNB.x, SUNB.y)
+    sun_z33 = sun_horiz * math.tan(math.radians(33.0))
+    sb_relief = Vector((SUNB.x, SUNB.y, sun_z33)).normalized()
+    sun_ob.rotation_euler = sb_relief.to_track_quat('Z', 'Y').to_euler()
+    sun.angle = math.radians(3.2)
+    sun.energy = sun.energy * 1.12
+    bg.default_value = bg.default_value * 1.25
+
     anchor, half_u, half_v = _build_continent_scene(coll, geo, season=season)
 
     show_only([coll], shadow=False)
@@ -817,6 +907,7 @@ def _render_continent_season(geo, season='spring', out_dir=None, full_w=6144, fu
         sc.cycles.samples = old_samples
         sc.cycles.adaptive_threshold = old_thresh
         sc.render.film_transparent = old_trans
+        sun_ob.rotation_euler, sun.angle, sun.energy, bg.default_value = saved_relief
         restore_light()
         drop_coll(coll)
         for mn in (f'cont_ground_{season}', f'cont_water_{season}'):
@@ -842,7 +933,7 @@ def _render_continent_season(geo, season='spring', out_dir=None, full_w=6144, fu
             tiles.append({'r': r, 'c': c_i, 'file': f'assets/continent/{fname}', 'x': x0, 'y': y0, 'w': x1 - x0, 'h': y1 - y0})
 
     ov_w, ov_h = 2048, 1321
-    ov = lanczos_downscale(top_down, ov_w, ov_h, unsharp=False)
+    ov = lanczos_downscale(top_down, ov_w, ov_h, unsharp=True)
     ov_name = f'{season}_overview.webp'
     save_rgba_webp(ov[::-1], os.path.join(out_dir, ov_name), quality=92, mode='RGBA')
 

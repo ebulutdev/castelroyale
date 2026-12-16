@@ -111,6 +111,20 @@ io.on('connection', (socket) => {
     ack?.(continent.handleSetStance(pid, payload || {}));
   });
 
+  socket.on('continent:setRallyPoint', (payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.handleSetRallyPoint(pid, payload || {}));
+  });
+
+  socket.on('continent:reformUnits', (payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.handleReformUnits(pid, payload || {}));
+  });
+
   socket.on('continent:moveRegiment', (payload, ack) => {
     const continent = manager.continents.get(socket.data.continentId);
     const pid = socket.data.playerId;
