@@ -29,10 +29,11 @@ def mk_knight(team):
 
 def soldier_cfg(team):
     tc = TEAM[team]
-    return {'body': {'sx': 1.10, 'wx': 0.95, 'hx': 1.00, 'limb': 1.05},
-            'cloth': (0.36, 0.30, 0.22), 'armor': 'mail', 'tabard': tc['cloth'], 'emb': emblem_color(team), 'trim': emblem_color(team),
-            'helm': 'nasal', 'paint': tc['paint'], 'pauldrons': True, 'shoulder': (0.42, 0.44, 0.48), 'forearm': (0.30, 0.18, 0.09), 'glove': (0.26, 0.15, 0.07),
-            'knee_pad': True, 'itemR': 'sword', 'itemL': 'shield_round', 'pants': (0.25, 0.20, 0.15), 'boot': (0.24, 0.14, 0.07), 'scabbard': True}
+    return {'body': {'sx': 1.12, 'wx': 0.96, 'hx': 1.01, 'limb': 1.06},
+            'cloth': (0.34, 0.28, 0.20), 'armor': 'mail', 'tabard': tc['cloth'], 'emb': emblem_color(team), 'trim': GOLD,
+            'helm': 'nasal', 'paint': tc['paint'], 'pauldrons': True, 'shoulder': STEEL, 'forearm': DSTEEL, 'glove': (0.44, 0.46, 0.50),
+            'cape': tc['cloth'], 'cape_trim': GOLD, 'cape_long': False, 'beard': (0.24, 0.14, 0.07), 'stern': True,
+            'knee_pad': True, 'greaves': True, 'itemR': 'sword', 'itemL': 'shield_round', 'pants': (0.24, 0.19, 0.14), 'boot': (0.24, 0.14, 0.07), 'scabbard': True}
 
 def archer_cfg(team):
     tc = TEAM[team]
@@ -101,12 +102,13 @@ KNIGHT_ANIMS = {
 
 def unit_table():
     U = {}
+    ss = 2.0 if QUALITY == 'ultra' else 1.0
     for team in ('red', 'blue'):
-        U['soldier_' + team] = (mk_human(soldier_cfg(team)), human_anims('sword', (H(h_whirl, 'sword'), 10, False, 16, 5)), 2.2, 1.80)
-        U['archer_' + team] = (mk_human(archer_cfg(team)), human_anims('bow', (H(h_volley, 'bow'), 10, False, 13, 6)), 2.2, 1.80)
-        U['knight_' + team] = (mk_knight(team), KNIGHT_ANIMS, 2.0, 1.60)
-        U['miner_' + team] = (mk_human(miner_cfg(team)), worker_anims('pick'), 2.0, 1.65)
-        U['cook_' + team] = (mk_human(cook_cfg(team)), worker_anims('ladle'), 2.0, 1.65)
+        U['soldier_' + team] = (mk_human(soldier_cfg(team)), human_anims('sword', (H(h_whirl, 'sword'), 10, False, 16, 5)), 1.80 * ss if ss > 1 else 2.2, 1.80)
+        U['archer_' + team] = (mk_human(archer_cfg(team)), human_anims('bow', (H(h_volley, 'bow'), 10, False, 13, 6)), 1.80 * ss if ss > 1 else 2.2, 1.80)
+        U['knight_' + team] = (mk_knight(team), KNIGHT_ANIMS, 1.60 * ss if ss > 1 else 2.0, 1.60)
+        U['miner_' + team] = (mk_human(miner_cfg(team)), worker_anims('pick'), 1.65 * ss if ss > 1 else 2.0, 1.65)
+        U['cook_' + team] = (mk_human(cook_cfg(team)), worker_anims('ladle'), 1.65 * ss if ss > 1 else 2.0, 1.65)
     return U
 
 def anim_speeds(name):

@@ -5,9 +5,9 @@
 # Birlik ışığı. Gölge yakalayıcının gölgesi = gölgeli ışık / toplam ışık; gölgesiz dolgu ışığı birimi aydınlatırken
 # gölgeyi de açar. Böylece birimler aynı parlaklıkta kalır, yerdeki gölge siyah leke değil yumuşak, yarı saydam olur.
 UNIT_LIGHT = {
-    'key': 3.2, 'key_angle': 13,      # gölge düşüren sıcak güneş (açı büyüdükçe gölge kenarı yumuşar)
-    'fill': 1.7, 'fill_cam': 0.8,     # gölgesiz dolgu: güneş yönü ile kamera yönü arası
-    'rim': 2.6,                       # gölgesiz serin kontur (arkadan): üstten bakışta zırh & omuz parlaması
+    'key': 3.6, 'key_angle': 11,      # gölge düşüren sıcak altın saat güneşi (keskin ama doğal temas gölgesi)
+    'fill': 1.65, 'fill_cam': 0.85,   # gölgesiz dolgu: yüz ve tabard detayları karanlıkta kaybolmasın
+    'rim': 3.1,                       # güçlü serin kuzey kontur ışığı: çelik zırh, miğfer ve kılıç kenarlarını parlatır
     'samples': 288,
 }
 
@@ -98,7 +98,9 @@ def shadow_from_catcher(a, s_px):
     m[..., 3] = Au
     return comb, m
 
-def _scale_rgba(arr, nw, nh, premul=True):
+def _scale_rgba(arr, nw, nh, premul=True, unsharp=False):
+    if 'lanczos_downscale' in globals() and (arr.shape[0] > nh or arr.shape[1] > nw):
+        return lanczos_downscale(arr, nw, nh, unsharp=unsharp)
     h, w = arr.shape[:2]
     b = arr.copy()
     if premul:
@@ -140,9 +142,9 @@ def load_trim(p, scale=1.0, thr=0.03):
             n_enc = encode_world_normal(n_px, obj_alpha)
     if abs(scale - 1.0) > 1e-3:
         nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
-        a = _scale_rgba(a, nw, nh, premul=True)
+        a = _scale_rgba(a, nw, nh, premul=True, unsharp=(QUALITY == 'ultra'))
         if n_enc is not None:
-            n_enc = _scale_rgba(n_enc, nw, nh, premul=True)
+            n_enc = _scale_rgba(n_enc, nw, nh, premul=True, unsharp=False)
         w, h = nw, nh
     a = np.ascontiguousarray(a[::-1])
     if n_enc is not None:
@@ -432,10 +434,26 @@ def render_units(man):
     restore = unit_lights()
     only = [a for a in ARGS if a.startswith('--only=')]
     pick = only[0][7:].split(',') if only else None
+    import time as _utime
     for name, (builder, anims, k, ko) in unit_table().items():
         if pick and not any(name.startswith(p) for p in pick):
             continue
+        out_webp = os.path.join(OUT, 'sprites', f'unit_{name}.webp')
+        sig = f'unit_v4:{QUALITY}:{k:.2f}:{ko:.2f}'
+        if 'checkpoint_skip' in globals() and checkpoint_skip(f'unit_{name}', sig, out_webp):
+            print(f'[RESUME SKIP] unit_{name}.webp ({QUALITY})')
+            continue
+        t0 = _utime.time()
         render_unit2(man, name, builder, anims, k, ko)
+        try:
+            with open(os.path.join(OUT, 'manifest.json'), 'w') as _mf:
+                json.dump(man, _mf, indent=1)
+        except Exception:
+            pass
+        if 'checkpoint_record' in globals():
+            u_ent = man.get('units', {}).get(name, {})
+            checkpoint_record(f'unit_{name}', sig, u_ent.get('fw', 0), u_ent.get('fh', 0),
+                              sc.cycles.samples, _utime.time() - t0, out_webp)
     man.get('units', {}).pop('goblin', None)
     restore()
 

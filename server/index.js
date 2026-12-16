@@ -1,93 +1,154 @@
+// Kule İttifakı — Yatay 12 Dk Çok Oyunculu Kıta Sunucusu (Express + Socket.io + node:sqlite WAL)
 const express = require('express');
 const http = require('http');
 const os = require('os');
 const path = require('path');
 const { Server } = require('socket.io');
-const { Room, CONFIG } = require('./game');
+const { createDb } = require('./db');
+const { BlitzManager, BLITZ_CONFIG } = require('./blitz');
 
 const app = express();
 app.use(express.static(path.join(__dirname, '..', 'client')));
 
+const dbStore = createDb();
 const server = http.createServer(app);
-// Mobil uygulama (Capacitor) farklı origin'den bağlanacağı için CORS açık.
 const io = new Server(server, { cors: { origin: '*' } });
+const manager = new BlitzManager(io, dbStore);
 
-const rooms = new Map();
-const LETTERS = 'ABCDEFGHJKLMNPRSTUVYZ';
-
-function makeCode() {
-  let code;
-  do {
-    code = Array.from({ length: 4 }, () => LETTERS[Math.floor(Math.random() * LETTERS.length)]).join('');
-  } while (rooms.has(code));
-  return code;
-}
-
-function joinRoom(socket, room, ack) {
-  const team = room.addPlayer(socket.id);
-  if (!team) return ack?.({ error: 'Oda dolu' });
-  socket.join(room.code);
-  socket.data.room = room.code;
-  socket.data.team = team;
-  ack?.({ ok: true, code: room.code, team, config: CONFIG });
-}
-
-function leaveRoom(socket) {
-  const room = rooms.get(socket.data.room);
-  if (!room) return;
-  room.removePlayer(socket.data.team);
-  socket.leave(room.code);
-  socket.data.room = null;
-  if (room.isEmpty()) {
-    room.stop();
-    rooms.delete(room.code);
-  }
-}
+app.get('/api/continents', (_req, res) => {
+  res.json({ continents: manager.listOpenSummary(), timeScale: BLITZ_CONFIG.timeScale });
+});
 
 io.on('connection', (socket) => {
-  // Hızlı eşleşme: bekleyen bir oda varsa ona, yoksa yeni odaya
-  socket.on('quick', (_payload, ack) => {
-    if (socket.data.room && rooms.has(socket.data.room)) {
-      return ack?.({ ok: true, code: socket.data.room, team: socket.data.team, config: CONFIG });
+  socket.on('auth', (payload, ack) => {
+    const profile = dbStore.getOrCreateProfile(payload?.token, payload?.nickname);
+    socket.data.token = profile.token;
+    socket.data.profile = profile;
+
+    const active = manager.findActiveMatchForToken(profile.token);
+    if (active) {
+      const { continent, player } = active;
+      continent.attachSocket(player, socket);
+      const init = continent.getInitPayload(player.id);
+      socket.emit('continent:reconnect', { profile, ...init });
+      return ack?.({ ok: true, reconnected: true, profile, ...init });
     }
-    let room = [...rooms.values()].find((r) => r.isOpen());
-    if (!room) {
-      room = new Room(makeCode(), io);
-      rooms.set(room.code, room);
+
+    const continent = manager.findOrCreateOpenContinent({
+      inviteCode: payload?.inviteCode,
+      league: profile.league,
+    });
+    socket.join(continent.roomName);
+    socket.data.continentId = continent.id;
+    socket.data.inviteCode = payload?.inviteCode || null;
+
+    const init = continent.getInitPayload(null);
+    socket.emit('continent:init', { profile, ...init });
+    ack?.({ ok: true, reconnected: false, profile, ...init });
+  });
+
+  socket.on('continent:claimSlot', (payload, ack) => {
+    const profile = socket.data.profile;
+    const continent = manager.continents.get(socket.data.continentId);
+    if (!profile || !continent) return ack?.({ error: 'Önce kıtaya bağlanmalısın.' });
+    const res = continent.claimSlot({
+      socket,
+      profile,
+      slotIndex: payload?.slotIndex,
+      quick: !!payload?.quick,
+      friendToken: payload?.friendToken || null,
+    });
+    if (res.error) return ack?.(res);
+    ack?.({ ...res, init: continent.getInitPayload(res.playerId) });
+  });
+
+  socket.on('continent:buildBatch', (payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.handleBuildBatch(pid, payload || {}));
+  });
+
+  socket.on('continent:buildCamp', (payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.handleBuildCamp(pid, payload || {}));
+  });
+
+  socket.on('continent:upgradeCell', (payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.handleUpgradeCell(pid, payload || {}));
+  });
+
+  socket.on('continent:removeCell', (payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.handleRemoveCell(pid, payload || {}));
+  });
+
+  socket.on('continent:upgradeCastle', (_payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.handleUpgradeCastle(pid));
+  });
+
+  socket.on('continent:setStance', (payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.handleSetStance(pid, payload || {}));
+  });
+
+  socket.on('continent:moveRegiment', (payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.handleMoveRegiment(pid, payload || {}));
+  });
+
+  socket.on('continent:claimReward', (_payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.claimEarlyReward(pid));
+  });
+
+  socket.on('continent:newContinent', (_payload, ack) => {
+    const profile = socket.data.profile;
+    if (!profile) return ack?.({ error: 'Profil bulunamadı.' });
+    if (socket.data.continentId) {
+      const old = manager.continents.get(socket.data.continentId);
+      if (old) socket.leave(old.roomName);
     }
-    joinRoom(socket, room, ack);
+    const next = manager.createContinent({ league: profile.league });
+    socket.join(next.roomName);
+    socket.data.continentId = next.id;
+    socket.data.playerId = null;
+    const init = next.getInitPayload(null);
+    socket.emit('continent:init', { profile, ...init });
+    ack?.({ ok: true, ...init });
   });
 
-  socket.on('room:create', (_payload, ack) => {
-    leaveRoom(socket);
-    const room = new Room(makeCode(), io);
-    rooms.set(room.code, room);
-    joinRoom(socket, room, ack);
+  socket.on('disconnect', () => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (continent && pid) continent.handleDisconnect(pid);
   });
-
-  socket.on('room:join', (payload, ack) => {
-    const code = String(payload?.code || '').trim().toUpperCase();
-    const room = rooms.get(code);
-    if (!room) return ack?.({ error: 'Oda bulunamadı' });
-    if (socket.data.room === code) return ack?.({ ok: true, code, team: socket.data.team, config: CONFIG });
-    leaveRoom(socket);
-    joinRoom(socket, room, ack);
-  });
-
-  socket.on('action', (a) => {
-    const room = rooms.get(socket.data.room);
-    room?.handleAction(socket.data.team, a);
-  });
-
-  socket.on('disconnect', () => leaveRoom(socket));
 });
 
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Kule İttifakı sunucusu: http://localhost:${PORT}`);
+  console.log(`Kule İttifakı Blitz Kıta sunucusu (TIME_SCALE=${BLITZ_CONFIG.timeScale}x): http://localhost:${PORT}`);
   for (const list of Object.values(os.networkInterfaces())) {
     for (const ni of list || []) {
-      if (ni.family === 'IPv4' && !ni.internal) console.log(`  Telefondan (aynı Wi-Fi): http://${ni.address}:${PORT}`);
+      if (ni.family === 'IPv4' && !ni.internal) {
+        console.log(`  Telefondan (aynı Wi-Fi): http://${ni.address}:${PORT}`);
+      }
     }
   }
 });

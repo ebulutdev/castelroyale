@@ -16,10 +16,10 @@
   "soldier_red": {
    "atlas": "assets/sprites/unit_soldier_red.webp",
    "json": "assets/sprites/unit_soldier_red.json",
-   "fw": 314,
-   "fh": 226,
-   "ax": 132.02,
-   "ay": 144.53,
+   "fw": 311,
+   "fh": 224,
+   "ax": 130.5,
+   "ay": 144.11,
    "k": 1.8,
    "anims": {
     "idle": {
@@ -38,41 +38,41 @@
      "start": 24,
      "n": 16,
      "loop": true,
-     "fps": 34
+     "fps": 32
     },
     "run": {
      "start": 40,
-     "n": 12,
+     "n": 14,
      "loop": true,
-     "fps": 30
+     "fps": 32
     },
     "attack": {
-     "start": 52,
+     "start": 54,
      "n": 10,
      "loop": true,
      "fps": 14,
      "hit": 5
     },
     "hurt": {
-     "start": 62,
+     "start": 64,
      "n": 4,
      "loop": false,
      "fps": 16
     },
     "death": {
-     "start": 66,
+     "start": 68,
      "n": 12,
      "loop": false,
      "fps": 12
     },
     "stun": {
-     "start": 78,
+     "start": 80,
      "n": 8,
      "loop": true,
      "fps": 8
     },
     "skill": {
-     "start": 86,
+     "start": 88,
      "n": 10,
      "loop": false,
      "fps": 16,
@@ -80,16 +80,16 @@
     }
    },
    "speed": {
-    "walk": 1.558,
-    "run": 2.361
+    "walk": 1.533,
+    "run": 2.286
    },
    "v": 3,
    "src": {
-    "fw": 384,
-    "fh": 276,
-    "ax": 161.45,
-    "ay": 176.5,
-    "k": 2.2
+    "fw": 622,
+    "fh": 447,
+    "ax": 261.01,
+    "ay": 287.58,
+    "k": 3.6
    },
    "facings": {
     "front": [
@@ -138,10 +138,10 @@
   "soldier_blue": {
    "atlas": "assets/sprites/unit_soldier_blue.webp",
    "json": "assets/sprites/unit_soldier_blue.json",
-   "fw": 314,
-   "fh": 226,
-   "ax": 132.02,
-   "ay": 144.53,
+   "fw": 311,
+   "fh": 224,
+   "ax": 130.5,
+   "ay": 144.11,
    "k": 1.8,
    "anims": {
     "idle": {
@@ -160,41 +160,41 @@
      "start": 24,
      "n": 16,
      "loop": true,
-     "fps": 34
+     "fps": 32
     },
     "run": {
      "start": 40,
-     "n": 12,
+     "n": 14,
      "loop": true,
-     "fps": 30
+     "fps": 32
     },
     "attack": {
-     "start": 52,
+     "start": 54,
      "n": 10,
      "loop": true,
      "fps": 14,
      "hit": 5
     },
     "hurt": {
-     "start": 62,
+     "start": 64,
      "n": 4,
      "loop": false,
      "fps": 16
     },
     "death": {
-     "start": 66,
+     "start": 68,
      "n": 12,
      "loop": false,
      "fps": 12
     },
     "stun": {
-     "start": 78,
+     "start": 80,
      "n": 8,
      "loop": true,
      "fps": 8
     },
     "skill": {
-     "start": 86,
+     "start": 88,
      "n": 10,
      "loop": false,
      "fps": 16,
@@ -202,16 +202,16 @@
     }
    },
    "speed": {
-    "walk": 1.558,
-    "run": 2.361
+    "walk": 1.533,
+    "run": 2.286
    },
    "v": 3,
    "src": {
-    "fw": 384,
-    "fh": 276,
-    "ax": 161.45,
-    "ay": 176.5,
-    "k": 2.2
+    "fw": 622,
+    "fh": 447,
+    "ax": 261.01,
+    "ay": 287.58,
+    "k": 3.6
    },
    "facings": {
     "front": [
@@ -260,10 +260,10 @@
   "knight_red": {
    "atlas": "assets/sprites/unit_knight_red.webp",
    "json": "assets/sprites/unit_knight_red.json",
-   "fw": 302,
-   "fh": 238,
-   "ax": 104.83,
-   "ay": 165.49,
+   "fw": 301,
+   "fh": 240,
+   "ax": 106.05,
+   "ay": 169.44,
    "k": 1.6,
    "anims": {
     "idle": {
@@ -280,43 +280,43 @@
     },
     "walk": {
      "start": 20,
-     "n": 12,
-     "loop": true,
-     "fps": 12
-    },
-    "run": {
-     "start": 32,
-     "n": 8,
+     "n": 16,
      "loop": true,
      "fps": 16
     },
+    "run": {
+     "start": 36,
+     "n": 12,
+     "loop": true,
+     "fps": 22
+    },
     "attack": {
-     "start": 40,
+     "start": 48,
      "n": 10,
      "loop": true,
      "fps": 12,
      "hit": 5
     },
     "hurt": {
-     "start": 50,
+     "start": 58,
      "n": 4,
      "loop": false,
      "fps": 16
     },
     "death": {
-     "start": 54,
+     "start": 62,
      "n": 14,
      "loop": false,
      "fps": 12
     },
     "stun": {
-     "start": 68,
+     "start": 76,
      "n": 8,
      "loop": true,
      "fps": 8
     },
     "skill": {
-     "start": 76,
+     "start": 84,
      "n": 10,
      "loop": false,
      "fps": 13,
@@ -325,15 +325,15 @@
    },
    "speed": {
     "walk": 0.477,
-    "run": 2.353
+    "run": 2.211
    },
    "v": 3,
    "src": {
-    "fw": 377,
-    "fh": 297,
-    "ax": 130.87,
-    "ay": 206.52,
-    "k": 2
+    "fw": 602,
+    "fh": 480,
+    "ax": 212.09,
+    "ay": 338.87,
+    "k": 3.2
    },
    "facings": {
     "front": [
@@ -382,10 +382,10 @@
   "knight_blue": {
    "atlas": "assets/sprites/unit_knight_blue.webp",
    "json": "assets/sprites/unit_knight_blue.json",
-   "fw": 302,
-   "fh": 238,
-   "ax": 104.83,
-   "ay": 165.49,
+   "fw": 301,
+   "fh": 240,
+   "ax": 106.05,
+   "ay": 169.44,
    "k": 1.6,
    "anims": {
     "idle": {
@@ -402,43 +402,43 @@
     },
     "walk": {
      "start": 20,
-     "n": 12,
-     "loop": true,
-     "fps": 12
-    },
-    "run": {
-     "start": 32,
-     "n": 8,
+     "n": 16,
      "loop": true,
      "fps": 16
     },
+    "run": {
+     "start": 36,
+     "n": 12,
+     "loop": true,
+     "fps": 22
+    },
     "attack": {
-     "start": 40,
+     "start": 48,
      "n": 10,
      "loop": true,
      "fps": 12,
      "hit": 5
     },
     "hurt": {
-     "start": 50,
+     "start": 58,
      "n": 4,
      "loop": false,
      "fps": 16
     },
     "death": {
-     "start": 54,
+     "start": 62,
      "n": 14,
      "loop": false,
      "fps": 12
     },
     "stun": {
-     "start": 68,
+     "start": 76,
      "n": 8,
      "loop": true,
      "fps": 8
     },
     "skill": {
-     "start": 76,
+     "start": 84,
      "n": 10,
      "loop": false,
      "fps": 13,
@@ -447,15 +447,15 @@
    },
    "speed": {
     "walk": 0.477,
-    "run": 2.353
+    "run": 2.211
    },
    "v": 3,
    "src": {
-    "fw": 377,
-    "fh": 297,
-    "ax": 130.87,
-    "ay": 206.52,
-    "k": 2
+    "fw": 602,
+    "fh": 480,
+    "ax": 212.09,
+    "ay": 338.87,
+    "k": 3.2
    },
    "facings": {
     "front": [
@@ -504,10 +504,10 @@
   "archer_red": {
    "atlas": "assets/sprites/unit_archer_red.webp",
    "json": "assets/sprites/unit_archer_red.json",
-   "fw": 250,
-   "fh": 208,
-   "ax": 105.78,
-   "ay": 150.06,
+   "fw": 246,
+   "fh": 204,
+   "ax": 103.8,
+   "ay": 148.03,
    "k": 1.8,
    "anims": {
     "idle": {
@@ -526,41 +526,41 @@
      "start": 24,
      "n": 16,
      "loop": true,
-     "fps": 34
+     "fps": 32
     },
     "run": {
      "start": 40,
-     "n": 12,
+     "n": 14,
      "loop": true,
-     "fps": 30
+     "fps": 32
     },
     "attack": {
-     "start": 52,
+     "start": 54,
      "n": 10,
      "loop": true,
      "fps": 10,
      "hit": 7
     },
     "hurt": {
-     "start": 62,
+     "start": 64,
      "n": 4,
      "loop": false,
      "fps": 16
     },
     "death": {
-     "start": 66,
+     "start": 68,
      "n": 12,
      "loop": false,
      "fps": 12
     },
     "stun": {
-     "start": 78,
+     "start": 80,
      "n": 8,
      "loop": true,
      "fps": 8
     },
     "skill": {
-     "start": 86,
+     "start": 88,
      "n": 10,
      "loop": false,
      "fps": 13,
@@ -568,16 +568,16 @@
     }
    },
    "speed": {
-    "walk": 1.558,
-    "run": 2.361
+    "walk": 1.533,
+    "run": 2.286
    },
    "v": 3,
    "src": {
-    "fw": 306,
-    "fh": 254,
-    "ax": 129.48,
-    "ay": 183.25,
-    "k": 2.2
+    "fw": 493,
+    "fh": 408,
+    "ax": 208.02,
+    "ay": 296.05,
+    "k": 3.6
    },
    "facings": {
     "front": [
@@ -626,10 +626,10 @@
   "archer_blue": {
    "atlas": "assets/sprites/unit_archer_blue.webp",
    "json": "assets/sprites/unit_archer_blue.json",
-   "fw": 250,
-   "fh": 208,
-   "ax": 105.78,
-   "ay": 150.06,
+   "fw": 246,
+   "fh": 204,
+   "ax": 103.8,
+   "ay": 148.03,
    "k": 1.8,
    "anims": {
     "idle": {
@@ -648,41 +648,41 @@
      "start": 24,
      "n": 16,
      "loop": true,
-     "fps": 34
+     "fps": 32
     },
     "run": {
      "start": 40,
-     "n": 12,
+     "n": 14,
      "loop": true,
-     "fps": 30
+     "fps": 32
     },
     "attack": {
-     "start": 52,
+     "start": 54,
      "n": 10,
      "loop": true,
      "fps": 10,
      "hit": 7
     },
     "hurt": {
-     "start": 62,
+     "start": 64,
      "n": 4,
      "loop": false,
      "fps": 16
     },
     "death": {
-     "start": 66,
+     "start": 68,
      "n": 12,
      "loop": false,
      "fps": 12
     },
     "stun": {
-     "start": 78,
+     "start": 80,
      "n": 8,
      "loop": true,
      "fps": 8
     },
     "skill": {
-     "start": 86,
+     "start": 88,
      "n": 10,
      "loop": false,
      "fps": 13,
@@ -690,16 +690,16 @@
     }
    },
    "speed": {
-    "walk": 1.558,
-    "run": 2.361
+    "walk": 1.533,
+    "run": 2.286
    },
    "v": 3,
    "src": {
-    "fw": 306,
-    "fh": 254,
-    "ax": 129.48,
-    "ay": 183.25,
-    "k": 2.2
+    "fw": 493,
+    "fh": 408,
+    "ax": 208.02,
+    "ay": 296.05,
+    "k": 3.6
    },
    "facings": {
     "front": [
@@ -748,10 +748,10 @@
   "miner_red": {
    "atlas": "assets/sprites/unit_miner_red.webp",
    "json": "assets/sprites/unit_miner_red.json",
-   "fw": 197,
-   "fh": 137,
-   "ax": 66.07,
-   "ay": 101.42,
+   "fw": 193,
+   "fh": 133,
+   "ax": 64.05,
+   "ay": 99.41,
    "k": 1.65,
    "anims": {
     "idle": {
@@ -764,7 +764,7 @@
      "start": 8,
      "n": 16,
      "loop": true,
-     "fps": 34
+     "fps": 32
     },
     "work": {
      "start": 24,
@@ -775,16 +775,16 @@
     }
    },
    "speed": {
-    "walk": 1.558,
-    "run": 2.361
+    "walk": 1.533,
+    "run": 2.286
    },
    "v": 3,
    "src": {
-    "fw": 239,
-    "fh": 166,
-    "ax": 80.16,
-    "ay": 122.89,
-    "k": 2
+    "fw": 386,
+    "fh": 266,
+    "ax": 128.09,
+    "ay": 198.82,
+    "k": 3.3
    },
    "facings": {
     "front": [
@@ -803,10 +803,10 @@
   "miner_blue": {
    "atlas": "assets/sprites/unit_miner_blue.webp",
    "json": "assets/sprites/unit_miner_blue.json",
-   "fw": 197,
-   "fh": 137,
-   "ax": 66.07,
-   "ay": 101.42,
+   "fw": 193,
+   "fh": 133,
+   "ax": 64.05,
+   "ay": 99.41,
    "k": 1.65,
    "anims": {
     "idle": {
@@ -819,7 +819,7 @@
      "start": 8,
      "n": 16,
      "loop": true,
-     "fps": 34
+     "fps": 32
     },
     "work": {
      "start": 24,
@@ -830,16 +830,16 @@
     }
    },
    "speed": {
-    "walk": 1.558,
-    "run": 2.361
+    "walk": 1.533,
+    "run": 2.286
    },
    "v": 3,
    "src": {
-    "fw": 239,
-    "fh": 166,
-    "ax": 80.16,
-    "ay": 122.89,
-    "k": 2
+    "fw": 386,
+    "fh": 266,
+    "ax": 128.09,
+    "ay": 198.82,
+    "k": 3.3
    },
    "facings": {
     "front": [
@@ -858,10 +858,10 @@
   "cook_red": {
    "atlas": "assets/sprites/unit_cook_red.webp",
    "json": "assets/sprites/unit_cook_red.json",
-   "fw": 182,
-   "fh": 143,
-   "ax": 66.61,
-   "ay": 106.34,
+   "fw": 178,
+   "fh": 138,
+   "ax": 64.8,
+   "ay": 103.56,
    "k": 1.65,
    "anims": {
     "idle": {
@@ -874,7 +874,7 @@
      "start": 8,
      "n": 16,
      "loop": true,
-     "fps": 34
+     "fps": 32
     },
     "work": {
      "start": 24,
@@ -885,16 +885,16 @@
     }
    },
    "speed": {
-    "walk": 1.558,
-    "run": 2.361
+    "walk": 1.533,
+    "run": 2.286
    },
    "v": 3,
    "src": {
-    "fw": 221,
-    "fh": 173,
-    "ax": 80.88,
-    "ay": 128.65,
-    "k": 2
+    "fw": 357,
+    "fh": 277,
+    "ax": 129.96,
+    "ay": 207.87,
+    "k": 3.3
    },
    "facings": {
     "front": [
@@ -913,10 +913,10 @@
   "cook_blue": {
    "atlas": "assets/sprites/unit_cook_blue.webp",
    "json": "assets/sprites/unit_cook_blue.json",
-   "fw": 182,
-   "fh": 143,
-   "ax": 66.61,
-   "ay": 106.34,
+   "fw": 178,
+   "fh": 138,
+   "ax": 64.8,
+   "ay": 103.56,
    "k": 1.65,
    "anims": {
     "idle": {
@@ -929,7 +929,7 @@
      "start": 8,
      "n": 16,
      "loop": true,
-     "fps": 34
+     "fps": 32
     },
     "work": {
      "start": 24,
@@ -940,16 +940,16 @@
     }
    },
    "speed": {
-    "walk": 1.558,
-    "run": 2.361
+    "walk": 1.533,
+    "run": 2.286
    },
    "v": 3,
    "src": {
-    "fw": 221,
-    "fh": 173,
-    "ax": 80.88,
-    "ay": 128.65,
-    "k": 2
+    "fw": 357,
+    "fh": 277,
+    "ax": 129.96,
+    "ay": 207.87,
+    "k": 3.3
    },
    "facings": {
     "front": [
@@ -973,7 +973,7 @@
    "ax": 261.45,
    "ay": 450.67,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_1_n.webp",
+   "normal": "assets/sprites/tower_red_1_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_red_1.png"
   },
@@ -983,7 +983,7 @@
    "ax": 261.44,
    "ay": 473.68,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_2_n.webp",
+   "normal": "assets/sprites/tower_red_2_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_red_2.png"
   },
@@ -993,7 +993,7 @@
    "ax": 261.42,
    "ay": 496.69,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_3_n.webp",
+   "normal": "assets/sprites/tower_red_3_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_red_3.png"
   },
@@ -1003,7 +1003,7 @@
    "ax": 261.32,
    "ay": 623.54,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_4_n.webp",
+   "normal": "assets/sprites/tower_red_4_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_red_4.png"
   },
@@ -1013,7 +1013,7 @@
    "ax": 261.56,
    "ay": 700.74,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_5_n.webp",
+   "normal": "assets/sprites/tower_red_5_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_red_5.png"
   },
@@ -1023,7 +1023,7 @@
    "ax": 261.45,
    "ay": 450.67,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_1_n.webp",
+   "normal": "assets/sprites/tower_blue_1_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_blue_1.png"
   },
@@ -1033,7 +1033,7 @@
    "ax": 261.44,
    "ay": 473.68,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_2_n.webp",
+   "normal": "assets/sprites/tower_blue_2_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_blue_2.png"
   },
@@ -1043,7 +1043,7 @@
    "ax": 261.42,
    "ay": 496.69,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_3_n.webp",
+   "normal": "assets/sprites/tower_blue_3_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_blue_3.png"
   },
@@ -1053,7 +1053,7 @@
    "ax": 261.32,
    "ay": 623.54,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_4_n.webp",
+   "normal": "assets/sprites/tower_blue_4_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_blue_4.png"
   },
@@ -1063,7 +1063,7 @@
    "ax": 261.56,
    "ay": 700.74,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_5_n.webp",
+   "normal": "assets/sprites/tower_blue_5_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_blue_5.png"
   },
@@ -1073,7 +1073,7 @@
    "ax": 22.45,
    "ay": 116.8,
    "k": 2.0,
-   "normal": "assets/sprites/b_wood_post_n.webp",
+   "normal": "assets/sprites/b_wood_post_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_wood_post.png"
   },
@@ -1083,7 +1083,7 @@
    "ax": 2.34,
    "ay": 100.52,
    "k": 2.0,
-   "normal": "assets/sprites/b_wood_px_n.webp",
+   "normal": "assets/sprites/b_wood_px_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_wood_px.png"
   },
@@ -1093,7 +1093,7 @@
    "ax": 50.12,
    "ay": 122.87,
    "k": 2.0,
-   "normal": "assets/sprites/b_wood_nx_n.webp",
+   "normal": "assets/sprites/b_wood_nx_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_wood_nx.png"
   },
@@ -1103,7 +1103,7 @@
    "ax": 69.25,
    "ay": 92.52,
    "k": 2.0,
-   "normal": "assets/sprites/b_wood_py_n.webp",
+   "normal": "assets/sprites/b_wood_py_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_wood_py.png"
   },
@@ -1113,17 +1113,17 @@
    "ax": 21.1,
    "ay": 136.08,
    "k": 2.0,
-   "normal": "assets/sprites/b_wood_ny_n.webp",
+   "normal": "assets/sprites/b_wood_ny_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_wood_ny.png"
   },
   "b_stone_post": {
-   "w": 204,
-   "h": 160,
-   "ax": 54.89,
-   "ay": 124.57,
+   "w": 222,
+   "h": 179,
+   "ax": 57.26,
+   "ay": 138.09,
    "k": 2.0,
-   "normal": "assets/sprites/b_stone_post_n.webp",
+   "normal": "assets/sprites/b_stone_post_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_stone_post.png"
   },
@@ -1133,7 +1133,7 @@
    "ax": 25.73,
    "ay": 79.92,
    "k": 2.0,
-   "normal": "assets/sprites/b_stone_px_n.webp",
+   "normal": "assets/sprites/b_stone_px_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_stone_px.png"
   },
@@ -1143,7 +1143,7 @@
    "ax": 73.73,
    "ay": 113.8,
    "k": 2.0,
-   "normal": "assets/sprites/b_stone_nx_n.webp",
+   "normal": "assets/sprites/b_stone_nx_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_stone_nx.png"
   },
@@ -1153,7 +1153,7 @@
    "ax": 73.73,
    "ay": 79.87,
    "k": 2.0,
-   "normal": "assets/sprites/b_stone_py_n.webp",
+   "normal": "assets/sprites/b_stone_py_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_stone_py.png"
   },
@@ -1163,7 +1163,7 @@
    "ax": 25.73,
    "ay": 113.56,
    "k": 2.0,
-   "normal": "assets/sprites/b_stone_ny_n.webp",
+   "normal": "assets/sprites/b_stone_ny_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_stone_ny.png"
   },
@@ -1173,7 +1173,7 @@
    "ax": 94.86,
    "ay": 290.01,
    "k": 2.0,
-   "normal": "assets/sprites/b_archer_red_n.webp",
+   "normal": "assets/sprites/b_archer_red_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_archer_red.png"
   },
@@ -1183,7 +1183,7 @@
    "ax": 94.86,
    "ay": 290.01,
    "k": 2.0,
-   "normal": "assets/sprites/b_archer_blue_n.webp",
+   "normal": "assets/sprites/b_archer_blue_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_archer_blue.png"
   },
@@ -1193,7 +1193,7 @@
    "ax": 124.83,
    "ay": 209.47,
    "k": 2.0,
-   "normal": "assets/sprites/b_fire_red_n.webp",
+   "normal": "assets/sprites/b_fire_red_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_fire_red.png"
   },
@@ -1203,7 +1203,7 @@
    "ax": 124.83,
    "ay": 209.47,
    "k": 2.0,
-   "normal": "assets/sprites/b_fire_blue_n.webp",
+   "normal": "assets/sprites/b_fire_blue_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_fire_blue.png"
   },
@@ -1213,7 +1213,7 @@
    "ax": 98.6,
    "ay": 363.03,
    "k": 2.0,
-   "normal": "assets/sprites/b_double_red_n.webp",
+   "normal": "assets/sprites/b_double_red_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_double_red.png"
   },
@@ -1223,7 +1223,7 @@
    "ax": 98.6,
    "ay": 363.03,
    "k": 2.0,
-   "normal": "assets/sprites/b_double_blue_n.webp",
+   "normal": "assets/sprites/b_double_blue_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_double_blue.png"
   },
@@ -1233,7 +1233,7 @@
    "ax": 104.07,
    "ay": 282.8,
    "k": 2.0,
-   "normal": "assets/sprites/b_catapult_red_n.webp",
+   "normal": "assets/sprites/b_catapult_red_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_catapult_red.png"
   },
@@ -1243,7 +1243,7 @@
    "ax": 104.07,
    "ay": 282.8,
    "k": 2.0,
-   "normal": "assets/sprites/b_catapult_blue_n.webp",
+   "normal": "assets/sprites/b_catapult_blue_n.png",
    "nfmt": 2,
    "file": "assets/sprites/b_catapult_blue.png"
   },
@@ -1253,7 +1253,7 @@
    "ax": 50.02,
    "ay": 76.11,
    "k": 2.0,
-   "normal": "assets/sprites/crate_0_n.webp",
+   "normal": "assets/sprites/crate_0_n.png",
    "nfmt": 2,
    "file": "assets/sprites/crate_0.png"
   },
@@ -1263,7 +1263,7 @@
    "ax": 40.38,
    "ay": 78.3,
    "k": 2.0,
-   "normal": "assets/sprites/crate2_1_n.webp",
+   "normal": "assets/sprites/crate2_1_n.png",
    "nfmt": 2,
    "file": "assets/sprites/crate2_1.png"
   },
@@ -1273,7 +1273,7 @@
    "ax": 36.61,
    "ay": 52.89,
    "k": 2.0,
-   "normal": "assets/sprites/crate_2_n.webp",
+   "normal": "assets/sprites/crate_2_n.png",
    "nfmt": 2,
    "file": "assets/sprites/crate_2.png"
   },
@@ -1283,7 +1283,7 @@
    "ax": 34.08,
    "ay": 64.71,
    "k": 2.0,
-   "normal": "assets/sprites/barrel_3_n.webp",
+   "normal": "assets/sprites/barrel_3_n.png",
    "nfmt": 2,
    "file": "assets/sprites/barrel_3.png"
   },
@@ -1293,7 +1293,7 @@
    "ax": 34.08,
    "ay": 64.71,
    "k": 2.0,
-   "normal": "assets/sprites/barrel_4_n.webp",
+   "normal": "assets/sprites/barrel_4_n.png",
    "nfmt": 2,
    "file": "assets/sprites/barrel_4.png"
   },
@@ -1303,7 +1303,7 @@
    "ax": 104.4,
    "ay": 203.15,
    "k": 2.0,
-   "normal": "assets/sprites/well_5_n.webp",
+   "normal": "assets/sprites/well_5_n.png",
    "nfmt": 2,
    "file": "assets/sprites/well_5.png"
   },
@@ -1313,7 +1313,7 @@
    "ax": 61.18,
    "ay": 150.66,
    "k": 2.0,
-   "normal": "assets/sprites/scarecrow_6_n.webp",
+   "normal": "assets/sprites/scarecrow_6_n.png",
    "nfmt": 2,
    "file": "assets/sprites/scarecrow_6.png"
   },
@@ -1323,7 +1323,7 @@
    "ax": 166.18,
    "ay": 272.74,
    "k": 2.0,
-   "normal": "assets/sprites/c_knight_red_n.webp",
+   "normal": "assets/sprites/c_knight_red_n.png",
    "nfmt": 2,
    "file": "assets/sprites/c_knight_red.png"
   },
@@ -1333,7 +1333,7 @@
    "ax": 166.18,
    "ay": 272.74,
    "k": 2.0,
-   "normal": "assets/sprites/c_knight_blue_n.webp",
+   "normal": "assets/sprites/c_knight_blue_n.png",
    "nfmt": 2,
    "file": "assets/sprites/c_knight_blue.png"
   },
@@ -1343,7 +1343,7 @@
    "ax": 148.0,
    "ay": 206.98,
    "k": 2.0,
-   "normal": "assets/sprites/c_archer_red_n.webp",
+   "normal": "assets/sprites/c_archer_red_n.png",
    "nfmt": 2,
    "file": "assets/sprites/c_archer_red.png"
   },
@@ -1353,7 +1353,7 @@
    "ax": 148.0,
    "ay": 206.98,
    "k": 2.0,
-   "normal": "assets/sprites/c_archer_blue_n.webp",
+   "normal": "assets/sprites/c_archer_blue_n.png",
    "nfmt": 2,
    "file": "assets/sprites/c_archer_blue.png"
   },
@@ -1363,7 +1363,7 @@
    "ax": 147.86,
    "ay": 227.96,
    "k": 2.0,
-   "normal": "assets/sprites/c_mine_red_n.webp",
+   "normal": "assets/sprites/c_mine_red_n.png",
    "nfmt": 2,
    "file": "assets/sprites/c_mine_red.png"
   },
@@ -1373,7 +1373,7 @@
    "ax": 147.86,
    "ay": 227.96,
    "k": 2.0,
-   "normal": "assets/sprites/c_mine_blue_n.webp",
+   "normal": "assets/sprites/c_mine_blue_n.png",
    "nfmt": 2,
    "file": "assets/sprites/c_mine_blue.png"
   },
@@ -1383,7 +1383,7 @@
    "ax": 147.93,
    "ay": 247.63,
    "k": 2.0,
-   "normal": "assets/sprites/c_cook_red_n.webp",
+   "normal": "assets/sprites/c_cook_red_n.png",
    "nfmt": 2,
    "file": "assets/sprites/c_cook_red.png"
   },
@@ -1393,7 +1393,7 @@
    "ax": 147.93,
    "ay": 247.63,
    "k": 2.0,
-   "normal": "assets/sprites/c_cook_blue_n.webp",
+   "normal": "assets/sprites/c_cook_blue_n.png",
    "nfmt": 2,
    "file": "assets/sprites/c_cook_blue.png"
   },
@@ -1403,7 +1403,7 @@
    "ax": 261.45,
    "ay": 450.67,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_1_damaged_n.webp",
+   "normal": "assets/sprites/tower_red_1_damaged_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_red_1_damaged.png"
   },
@@ -1413,7 +1413,7 @@
    "ax": 261.45,
    "ay": 450.67,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_1_ruined_n.webp",
+   "normal": "assets/sprites/tower_red_1_ruined_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_red_1_ruined.png"
   },
@@ -1423,7 +1423,7 @@
    "ax": 261.44,
    "ay": 473.68,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_2_damaged_n.webp",
+   "normal": "assets/sprites/tower_red_2_damaged_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_red_2_damaged.png"
   },
@@ -1433,7 +1433,7 @@
    "ax": 261.44,
    "ay": 473.68,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_2_ruined_n.webp",
+   "normal": "assets/sprites/tower_red_2_ruined_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_red_2_ruined.png"
   },
@@ -1443,7 +1443,7 @@
    "ax": 261.42,
    "ay": 496.69,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_3_damaged_n.webp",
+   "normal": "assets/sprites/tower_red_3_damaged_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_red_3_damaged.png"
   },
@@ -1453,7 +1453,7 @@
    "ax": 261.42,
    "ay": 496.69,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_3_ruined_n.webp",
+   "normal": "assets/sprites/tower_red_3_ruined_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_red_3_ruined.png"
   },
@@ -1463,7 +1463,7 @@
    "ax": 261.32,
    "ay": 623.54,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_4_damaged_n.webp",
+   "normal": "assets/sprites/tower_red_4_damaged_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_red_4_damaged.png"
   },
@@ -1473,7 +1473,7 @@
    "ax": 261.32,
    "ay": 623.54,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_4_ruined_n.webp",
+   "normal": "assets/sprites/tower_red_4_ruined_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_red_4_ruined.png"
   },
@@ -1483,7 +1483,7 @@
    "ax": 261.56,
    "ay": 700.74,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_5_damaged_n.webp",
+   "normal": "assets/sprites/tower_red_5_damaged_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_red_5_damaged.png"
   },
@@ -1493,7 +1493,7 @@
    "ax": 261.56,
    "ay": 700.74,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_5_ruined_n.webp",
+   "normal": "assets/sprites/tower_red_5_ruined_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_red_5_ruined.png"
   },
@@ -1503,7 +1503,7 @@
    "ax": 261.45,
    "ay": 450.67,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_1_damaged_n.webp",
+   "normal": "assets/sprites/tower_blue_1_damaged_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_blue_1_damaged.png"
   },
@@ -1513,7 +1513,7 @@
    "ax": 261.45,
    "ay": 450.67,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_1_ruined_n.webp",
+   "normal": "assets/sprites/tower_blue_1_ruined_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_blue_1_ruined.png"
   },
@@ -1523,7 +1523,7 @@
    "ax": 261.44,
    "ay": 473.68,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_2_damaged_n.webp",
+   "normal": "assets/sprites/tower_blue_2_damaged_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_blue_2_damaged.png"
   },
@@ -1533,7 +1533,7 @@
    "ax": 261.44,
    "ay": 473.68,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_2_ruined_n.webp",
+   "normal": "assets/sprites/tower_blue_2_ruined_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_blue_2_ruined.png"
   },
@@ -1543,7 +1543,7 @@
    "ax": 261.42,
    "ay": 496.69,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_3_damaged_n.webp",
+   "normal": "assets/sprites/tower_blue_3_damaged_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_blue_3_damaged.png"
   },
@@ -1553,7 +1553,7 @@
    "ax": 261.42,
    "ay": 496.69,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_3_ruined_n.webp",
+   "normal": "assets/sprites/tower_blue_3_ruined_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_blue_3_ruined.png"
   },
@@ -1563,7 +1563,7 @@
    "ax": 261.32,
    "ay": 623.54,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_4_damaged_n.webp",
+   "normal": "assets/sprites/tower_blue_4_damaged_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_blue_4_damaged.png"
   },
@@ -1573,7 +1573,7 @@
    "ax": 261.32,
    "ay": 623.54,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_4_ruined_n.webp",
+   "normal": "assets/sprites/tower_blue_4_ruined_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_blue_4_ruined.png"
   },
@@ -1583,7 +1583,7 @@
    "ax": 261.56,
    "ay": 700.74,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_5_damaged_n.webp",
+   "normal": "assets/sprites/tower_blue_5_damaged_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_blue_5_damaged.png"
   },
@@ -1593,7 +1593,7 @@
    "ax": 261.56,
    "ay": 700.74,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_5_ruined_n.webp",
+   "normal": "assets/sprites/tower_blue_5_ruined_n.png",
    "nfmt": 2,
    "file": "assets/sprites/tower_blue_5_ruined.png"
   },
@@ -1603,7 +1603,7 @@
    "ax": 22.27,
    "ay": 29.7,
    "k": 2.0,
-   "normal": "assets/sprites/t_grass_0_n.webp",
+   "normal": "assets/sprites/t_grass_0_n.png",
    "nfmt": 2,
    "file": "assets/sprites/t_grass_0.png",
    "foliage": true
@@ -1614,7 +1614,7 @@
    "ax": 20.31,
    "ay": 28.78,
    "k": 2.0,
-   "normal": "assets/sprites/t_grass_1_n.webp",
+   "normal": "assets/sprites/t_grass_1_n.png",
    "nfmt": 2,
    "file": "assets/sprites/t_grass_1.png",
    "foliage": true
@@ -1625,7 +1625,7 @@
    "ax": 19.48,
    "ay": 31.26,
    "k": 2.0,
-   "normal": "assets/sprites/t_tall_0_n.webp",
+   "normal": "assets/sprites/t_tall_0_n.png",
    "nfmt": 2,
    "file": "assets/sprites/t_tall_0.png",
    "foliage": true
@@ -1636,7 +1636,7 @@
    "ax": 17.39,
    "ay": 42.24,
    "k": 2.0,
-   "normal": "assets/sprites/t_tall_1_n.webp",
+   "normal": "assets/sprites/t_tall_1_n.png",
    "nfmt": 2,
    "file": "assets/sprites/t_tall_1.png",
    "foliage": true
@@ -1647,7 +1647,7 @@
    "ax": 19.52,
    "ay": 23.51,
    "k": 2.0,
-   "normal": "assets/sprites/t_flower_0_n.webp",
+   "normal": "assets/sprites/t_flower_0_n.png",
    "nfmt": 2,
    "file": "assets/sprites/t_flower_0.png",
    "foliage": true
@@ -1658,7 +1658,7 @@
    "ax": 19.25,
    "ay": 24.92,
    "k": 2.0,
-   "normal": "assets/sprites/t_flower_1_n.webp",
+   "normal": "assets/sprites/t_flower_1_n.png",
    "nfmt": 2,
    "file": "assets/sprites/t_flower_1.png",
    "foliage": true
@@ -1669,7 +1669,7 @@
    "ax": 19.04,
    "ay": 26.21,
    "k": 2.0,
-   "normal": "assets/sprites/t_yellow_0_n.webp",
+   "normal": "assets/sprites/t_yellow_0_n.png",
    "nfmt": 2,
    "file": "assets/sprites/t_yellow_0.png",
    "foliage": true
@@ -1680,7 +1680,7 @@
    "ax": 20.38,
    "ay": 24.46,
    "k": 2.0,
-   "normal": "assets/sprites/t_yellow_1_n.webp",
+   "normal": "assets/sprites/t_yellow_1_n.png",
    "nfmt": 2,
    "file": "assets/sprites/t_yellow_1.png",
    "foliage": true
@@ -1691,7 +1691,7 @@
    "ax": 14.5,
    "ay": 35.82,
    "k": 2.0,
-   "normal": "assets/sprites/t_reed_0_n.webp",
+   "normal": "assets/sprites/t_reed_0_n.png",
    "nfmt": 2,
    "file": "assets/sprites/t_reed_0.png",
    "foliage": true
@@ -1702,7 +1702,7 @@
    "ax": 16.89,
    "ay": 42.63,
    "k": 2.0,
-   "normal": "assets/sprites/t_reed_1_n.webp",
+   "normal": "assets/sprites/t_reed_1_n.png",
    "nfmt": 2,
    "file": "assets/sprites/t_reed_1.png",
    "foliage": true
@@ -1713,7 +1713,7 @@
    "ax": 148.06,
    "ay": 454.67,
    "k": 2.0,
-   "normal": "assets/sprites/c_scout_red_n.webp",
+   "normal": "assets/sprites/c_scout_red_n.png",
    "nfmt": 2,
    "file": "assets/sprites/c_scout_red.png"
   },
@@ -1723,7 +1723,7 @@
    "ax": 148.06,
    "ay": 454.67,
    "k": 2.0,
-   "normal": "assets/sprites/c_scout_blue_n.webp",
+   "normal": "assets/sprites/c_scout_blue_n.png",
    "nfmt": 2,
    "file": "assets/sprites/c_scout_blue.png"
   },
@@ -1733,7 +1733,7 @@
    "ax": 126.66,
    "ay": 216.9,
    "k": 2.0,
-   "normal": "assets/sprites/pine_grove_10_n.webp",
+   "normal": "assets/sprites/pine_grove_10_n.png",
    "nfmt": 2,
    "file": "assets/sprites/pine_grove_10.png",
    "foliage": true
@@ -1744,7 +1744,7 @@
    "ax": 20.41,
    "ay": 26.39,
    "k": 2.0,
-   "normal": "assets/sprites/t_heather_0_n.webp",
+   "normal": "assets/sprites/t_heather_0_n.png",
    "nfmt": 2,
    "file": "assets/sprites/t_heather_0.png",
    "foliage": true
@@ -1755,7 +1755,7 @@
    "ax": 19.26,
    "ay": 27.84,
    "k": 2.0,
-   "normal": "assets/sprites/t_heather_1_n.webp",
+   "normal": "assets/sprites/t_heather_1_n.png",
    "nfmt": 2,
    "file": "assets/sprites/t_heather_1.png",
    "foliage": true
@@ -1766,7 +1766,7 @@
    "ax": 60.13,
    "ay": 127.49,
    "k": 2.0,
-   "normal": "assets/sprites/weapon_rack_7_n.webp",
+   "normal": "assets/sprites/weapon_rack_7_n.png",
    "nfmt": 2,
    "file": "assets/sprites/weapon_rack_7.png"
   },
@@ -1776,7 +1776,7 @@
    "ax": 51.41,
    "ay": 135.32,
    "k": 2.0,
-   "normal": "assets/sprites/rune_stone_8_n.webp",
+   "normal": "assets/sprites/rune_stone_8_n.png",
    "nfmt": 2,
    "file": "assets/sprites/rune_stone_8.png"
   },
@@ -1786,7 +1786,7 @@
    "ax": 54.87,
    "ay": 133.79,
    "k": 2.0,
-   "normal": "assets/sprites/rune_stone_9_n.webp",
+   "normal": "assets/sprites/rune_stone_9_n.png",
    "nfmt": 2,
    "file": "assets/sprites/rune_stone_9.png"
   },
@@ -1796,7 +1796,7 @@
    "ax": 100.35,
    "ay": 235.8,
    "k": 2.0,
-   "normal": "assets/sprites/autumn_grove_11_n.webp",
+   "normal": "assets/sprites/autumn_grove_11_n.png",
    "nfmt": 2,
    "file": "assets/sprites/autumn_grove_11.png",
    "foliage": true
@@ -1807,7 +1807,7 @@
    "ax": 97.2,
    "ay": 228.42,
    "k": 2.0,
-   "normal": "assets/sprites/autumn_grove_12_n.webp",
+   "normal": "assets/sprites/autumn_grove_12_n.png",
    "nfmt": 2,
    "file": "assets/sprites/autumn_grove_12.png",
    "foliage": true
@@ -1818,7 +1818,7 @@
    "ax": 124.84,
    "ay": 224.52,
    "k": 2.0,
-   "normal": "assets/sprites/pine_grove_13_n.webp",
+   "normal": "assets/sprites/pine_grove_13_n.png",
    "nfmt": 2,
    "file": "assets/sprites/pine_grove_13.png",
    "foliage": true
@@ -1829,7 +1829,7 @@
    "ax": 136.7,
    "ay": 154.39,
    "k": 2.0,
-   "normal": "assets/sprites/cliff_pine_14_n.webp",
+   "normal": "assets/sprites/cliff_pine_14_n.png",
    "nfmt": 2,
    "file": "assets/sprites/cliff_pine_14.png",
    "foliage": true
@@ -1840,7 +1840,7 @@
    "ax": 142.54,
    "ay": 151.53,
    "k": 2.0,
-   "normal": "assets/sprites/cliff_pine_15_n.webp",
+   "normal": "assets/sprites/cliff_pine_15_n.png",
    "nfmt": 2,
    "file": "assets/sprites/cliff_pine_15.png",
    "foliage": true
@@ -3257,8 +3257,8 @@
   },
   "wall_stone": {
    "file": "assets/cards/wall_stone.webp",
-   "w": 460,
-   "h": 451
+   "w": 448,
+   "h": 460
   },
   "tower_archer_red": {
    "file": "assets/cards/tower_archer_red.webp",
@@ -3304,26 +3304,26 @@
  "clouds": [
   {
    "file": "assets/clouds/cloud_0.webp",
-   "w": 377,
-   "h": 202,
+   "w": 368,
+   "h": 194,
    "kind": "wisp"
   },
   {
    "file": "assets/clouds/cloud_1.webp",
-   "w": 368,
-   "h": 182,
+   "w": 365,
+   "h": 175,
    "kind": "wisp"
   },
   {
    "file": "assets/clouds/cloud_2.webp",
-   "w": 371,
-   "h": 184,
+   "w": 365,
+   "h": 176,
    "kind": "wisp"
   },
   {
    "file": "assets/clouds/cloud_3.webp",
-   "w": 379,
-   "h": 199,
+   "w": 369,
+   "h": 191,
    "kind": "wisp"
   }
  ],
@@ -3392,7 +3392,7 @@
    "fh": 160,
    "frames": 20,
    "fps": 22,
-   "ax": 64,
+   "ax": 64.0,
    "ay": 134.4
   },
   "torch_glow": {
@@ -3405,6 +3405,321 @@
    "json": "assets/fx/snow_atlas.json",
    "w": 512,
    "h": 384
+  }
+ },
+ "continent3d": "assets/continent/meta.json",
+ "biomes": {
+  "ocean_deep": {
+   "file": "assets/biomes/ocean_deep.webp",
+   "normal": ""
+  },
+  "ocean_caustics": {
+   "file": "assets/biomes/ocean_caustics.webp",
+   "normal": ""
+  },
+  "meadow_plains": {
+   "file": "assets/biomes/meadow_plains.webp",
+   "normal": "assets/biomes/meadow_plains_n.webp"
+  },
+  "water_coastal_shelf": {
+   "file": "assets/biomes/water_coastal_shelf.webp",
+   "normal": ""
+  },
+  "lake_water": {
+   "file": "assets/biomes/lake_water.webp",
+   "normal": ""
+  },
+  "ice_frozen": {
+   "file": "assets/biomes/ice_frozen.webp",
+   "normal": "assets/biomes/ice_frozen_n.webp"
+  },
+  "forest_floor": {
+   "file": "assets/biomes/forest_floor.webp",
+   "normal": "assets/biomes/forest_floor_n.webp"
+  },
+  "fertile_soil": {
+   "file": "assets/biomes/fertile_soil.webp",
+   "normal": "assets/biomes/fertile_soil_n.webp"
+  },
+  "highland_slate": {
+   "file": "assets/biomes/highland_slate.webp",
+   "normal": "assets/biomes/highland_slate_n.webp"
+  }
+ },
+ "props3d": {
+  "pine_cluster_a": {
+   "file": "assets/props/pine_cluster_a.webp",
+   "normal": "assets/props/pine_cluster_a_n.webp",
+   "w": 512,
+   "h": 512
+  },
+  "node_mine_gold": {
+   "file": "assets/props/node_mine_gold.webp",
+   "normal": "assets/props/node_mine_gold_n.webp",
+   "w": 512,
+   "h": 512
+  },
+  "pine_cluster_b": {
+   "file": "assets/props/pine_cluster_b.webp",
+   "normal": "assets/props/pine_cluster_b_n.webp",
+   "w": 512,
+   "h": 512
+  },
+  "birch_cluster_autumn": {
+   "file": "assets/props/birch_cluster_autumn.webp",
+   "normal": "assets/props/birch_cluster_autumn_n.webp",
+   "w": 512,
+   "h": 512
+  },
+  "cliff_ridge_a": {
+   "file": "assets/props/cliff_ridge_a.webp",
+   "normal": "assets/props/cliff_ridge_a_n.webp",
+   "w": 512,
+   "h": 512
+  },
+  "cliff_ridge_b": {
+   "file": "assets/props/cliff_ridge_b.webp",
+   "normal": "assets/props/cliff_ridge_b_n.webp",
+   "w": 512,
+   "h": 512
+  },
+  "node_fertile_mill": {
+   "file": "assets/props/node_fertile_mill.webp",
+   "normal": "assets/props/node_fertile_mill_n.webp",
+   "w": 512,
+   "h": 512
+  },
+  "node_lake_dock": {
+   "file": "assets/props/node_lake_dock.webp",
+   "normal": "assets/props/node_lake_dock_n.webp",
+   "w": 512,
+   "h": 512
+  },
+  "node_rune_monolith": {
+   "file": "assets/props/node_rune_monolith.webp",
+   "normal": "assets/props/node_rune_monolith_n.webp",
+   "w": 512,
+   "h": 512
+  },
+  "node_fertile_mill_anim": {
+   "file": "assets/props/node_fertile_mill_anim.webp",
+   "fw": 256,
+   "fh": 256,
+   "frames": 16,
+   "cols": 4,
+   "fps": 12
+  },
+  "node_rune_monolith_anim": {
+   "file": "assets/props/node_rune_monolith_anim.webp",
+   "fw": 256,
+   "fh": 256,
+   "frames": 16,
+   "cols": 4,
+   "fps": 12
+  }
+ },
+ "blitz_structures": {
+  "castle_keep_1": {
+   "file": "assets/props/castle_keep_1.webp",
+   "normal": "assets/props/castle_keep_1_n.webp",
+   "w": 512,
+   "h": 512
+  },
+  "castle_keep_3": {
+   "file": "assets/props/castle_keep_3.webp",
+   "normal": "assets/props/castle_keep_3_n.webp",
+   "w": 512,
+   "h": 512
+  },
+  "castle_keep_5": {
+   "file": "assets/props/castle_keep_5.webp",
+   "normal": "assets/props/castle_keep_5_n.webp",
+   "w": 768,
+   "h": 768
+  },
+  "outpost_frontier": {
+   "file": "assets/props/outpost_frontier.webp",
+   "normal": "assets/props/outpost_frontier_n.webp",
+   "w": 512,
+   "h": 512
+  },
+  "scout_tower_1": {
+   "file": "assets/props/scout_tower_1.webp",
+   "normal": "assets/props/scout_tower_1_n.webp",
+   "w": 512,
+   "h": 512
+  },
+  "scout_tower_2": {
+   "file": "assets/props/scout_tower_2.webp",
+   "normal": "assets/props/scout_tower_2_n.webp",
+   "w": 512,
+   "h": 512
+  },
+  "scout_tower_3": {
+   "file": "assets/props/scout_tower_3.webp",
+   "normal": "assets/props/scout_tower_3_n.webp",
+   "w": 512,
+   "h": 512
+  },
+  "scout_tower_4": {
+   "file": "assets/props/scout_tower_4.webp",
+   "normal": "assets/props/scout_tower_4_n.webp",
+   "w": 512,
+   "h": 512
+  },
+  "scout_tower_5": {
+   "file": "assets/props/scout_tower_5.webp",
+   "normal": "assets/props/scout_tower_5_n.webp",
+   "nfmt": 2,
+   "w": 512,
+   "h": 512,
+   "ax": 123.59,
+   "ay": 367.79,
+   "k": 1.4317
+  },
+  "c_lumber": {
+   "file": "assets/props/c_lumber.webp",
+   "normal": "assets/props/c_lumber_n.webp",
+   "nfmt": 2,
+   "w": 512,
+   "h": 512,
+   "ax": 216.04,
+   "ay": 321.17,
+   "k": 2.5779
+  },
+  "camp_goblin": {
+   "file": "assets/props/camp_goblin.webp",
+   "normal": "assets/props/camp_goblin_n.webp",
+   "nfmt": 2,
+   "w": 512,
+   "h": 512,
+   "ax": 203.38,
+   "ay": 309.38,
+   "k": 2.095
+  },
+  "scout_rider": {
+   "file": "assets/props/scout_rider.webp",
+   "normal": "assets/props/scout_rider_n.webp",
+   "nfmt": 2,
+   "w": 384,
+   "h": 384,
+   "ax": 118.08,
+   "ay": 262.85,
+   "k": 2.6546
+  },
+  "battalion_banner": {
+   "file": "assets/props/battalion_banner.webp",
+   "normal": "assets/props/battalion_banner_n.webp",
+   "nfmt": 2,
+   "w": 384,
+   "h": 384,
+   "ax": 96.27,
+   "ay": 290.92,
+   "k": 2.1052
+  },
+  "castle_banner_torch_anim": {
+   "file": "assets/props/castle_banner_torch_anim.webp",
+   "fw": 256,
+   "fh": 256,
+   "frames": 16,
+   "cols": 4,
+   "fps": 12
+  },
+  "outpost_banner_anim": {
+   "file": "assets/props/outpost_banner_anim.webp",
+   "fw": 256,
+   "fh": 256,
+   "frames": 16,
+   "cols": 4,
+   "fps": 12
+  },
+  "camp_goblin_fire_anim": {
+   "file": "assets/props/camp_goblin_fire_anim.webp",
+   "fw": 256,
+   "fh": 256,
+   "frames": 16,
+   "cols": 4,
+   "fps": 12
+  },
+  "scout_tower_4_beacon_anim": {
+   "file": "assets/props/scout_tower_4_beacon_anim.webp",
+   "fw": 256,
+   "fh": 256,
+   "frames": 16,
+   "cols": 4,
+   "fps": 12
+  }
+ },
+ "ui_icons3d": {
+  "ui_gold": {
+   "file": "assets/ui/ui_gold.webp",
+   "normal": "",
+   "nfmt": 0,
+   "w": 128,
+   "h": 128,
+   "ax": 58.78,
+   "ay": 76.36,
+   "k": 1.3592
+  },
+  "ui_food": {
+   "file": "assets/ui/ui_food.webp",
+   "normal": "",
+   "nfmt": 0,
+   "w": 128,
+   "h": 128,
+   "ax": 51.22,
+   "ay": 80.62,
+   "k": 1.0353
+  },
+  "ui_wood": {
+   "file": "assets/ui/ui_wood.webp",
+   "normal": "",
+   "nfmt": 0,
+   "w": 128,
+   "h": 128,
+   "ax": 64.36,
+   "ay": 77.2,
+   "k": 1.01
+  },
+  "chest_wood": {
+   "file": "assets/ui/chest_wood.webp",
+   "normal": "",
+   "nfmt": 0,
+   "w": 128,
+   "h": 128,
+   "ax": 64.0,
+   "ay": 83.29,
+   "k": 0.9746
+  },
+  "chest_silver": {
+   "file": "assets/ui/chest_silver.webp",
+   "normal": "",
+   "nfmt": 0,
+   "w": 128,
+   "h": 128,
+   "ax": 64.0,
+   "ay": 83.29,
+   "k": 0.9746
+  },
+  "chest_gold": {
+   "file": "assets/ui/chest_gold.webp",
+   "normal": "",
+   "nfmt": 0,
+   "w": 128,
+   "h": 128,
+   "ax": 64.0,
+   "ay": 83.29,
+   "k": 0.9746
+  },
+  "chest_royal": {
+   "file": "assets/ui/chest_royal.webp",
+   "normal": "",
+   "nfmt": 0,
+   "w": 128,
+   "h": 128,
+   "ax": 64.0,
+   "ay": 83.29,
+   "k": 0.9746
   }
  }
 }

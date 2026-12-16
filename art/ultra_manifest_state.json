@@ -1,0 +1,832 @@
+{
+ "completed": {
+  "biome_ocean_deep": {
+   "sig": "biome4d:ultra:512:ocean_deep",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 19.81,
+   "file": "assets/biomes/ocean_deep.webp",
+   "ts": 1797370425
+  },
+  "biome_ocean_caustics": {
+   "sig": "biome4d:ultra:512:ocean_caustics",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 8.01,
+   "file": "assets/biomes/ocean_caustics.webp",
+   "ts": 1797370433
+  },
+  "biome_meadow_plains": {
+   "sig": "biome4d:ultra:512:meadow_plains",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 28.05,
+   "file": "assets/biomes/meadow_plains.webp",
+   "ts": 1797370547
+  },
+  "pine_cluster_a": {
+   "sig": "ultra:512:2560:True:False",
+   "w": 2560,
+   "h": 2560,
+   "samples": 1280,
+   "elapsed_s": 157.79,
+   "file": "assets/props/pine_cluster_a.webp",
+   "ts": 1797370800
+  },
+  "node_mine_gold": {
+   "sig": "ultra:512:2048:False:False",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 101.8,
+   "file": "assets/props/node_mine_gold.webp",
+   "ts": 1797371325
+  },
+  "castle_keep_1": {
+   "sig": "ultra:512:2048:False:False",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 111.95,
+   "file": "assets/props/castle_keep_1.webp",
+   "ts": 1797369613
+  },
+  "ui_gold": {
+   "sig": "ultra:128:512:False:False",
+   "w": 512,
+   "h": 512,
+   "samples": 1280,
+   "elapsed_s": 2.39,
+   "file": "assets/ui/ui_gold.webp",
+   "ts": 1797377068
+  },
+  "biome_water_coastal_shelf": {
+   "sig": "biome4d:ultra:512:water_coastal_shelf",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 27.65,
+   "file": "assets/biomes/water_coastal_shelf.webp",
+   "ts": 1797370461
+  },
+  "biome_lake_water": {
+   "sig": "biome4d:ultra:512:lake_water",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 19.53,
+   "file": "assets/biomes/lake_water.webp",
+   "ts": 1797370480
+  },
+  "biome_ice_frozen": {
+   "sig": "biome4d:ultra:512:ice_frozen",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 38.54,
+   "file": "assets/biomes/ice_frozen.webp",
+   "ts": 1797370519
+  },
+  "biome_forest_floor": {
+   "sig": "biome4d:ultra:512:forest_floor",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 25.65,
+   "file": "assets/biomes/forest_floor.webp",
+   "ts": 1797370573
+  },
+  "biome_fertile_soil": {
+   "sig": "biome4d:ultra:512:fertile_soil",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 36.49,
+   "file": "assets/biomes/fertile_soil.webp",
+   "ts": 1797370609
+  },
+  "biome_highland_slate": {
+   "sig": "biome4d:ultra:512:highland_slate",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 33.1,
+   "file": "assets/biomes/highland_slate.webp",
+   "ts": 1797370642
+  },
+  "pine_cluster_b": {
+   "sig": "ultra:512:2560:True:False",
+   "w": 2560,
+   "h": 2560,
+   "samples": 1280,
+   "elapsed_s": 166.47,
+   "file": "assets/props/pine_cluster_b.webp",
+   "ts": 1797370967
+  },
+  "birch_cluster_autumn": {
+   "sig": "ultra:512:2048:True:False",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 99.93,
+   "file": "assets/props/birch_cluster_autumn.webp",
+   "ts": 1797371067
+  },
+  "cliff_ridge_a": {
+   "sig": "ultra:512:2048:False:False",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 79.09,
+   "file": "assets/props/cliff_ridge_a.webp",
+   "ts": 1797371146
+  },
+  "cliff_ridge_b": {
+   "sig": "ultra:512:2048:False:False",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 77.97,
+   "file": "assets/props/cliff_ridge_b.webp",
+   "ts": 1797371224
+  },
+  "node_fertile_mill": {
+   "sig": "ultra:512:2048:False:False",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 90.49,
+   "file": "assets/props/node_fertile_mill.webp",
+   "ts": 1797371416
+  },
+  "node_lake_dock": {
+   "sig": "ultra:512:2048:False:False",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 95.0,
+   "file": "assets/props/node_lake_dock.webp",
+   "ts": 1797371511
+  },
+  "node_rune_monolith": {
+   "sig": "ultra:512:2048:False:False",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 111.13,
+   "file": "assets/props/node_rune_monolith.webp",
+   "ts": 1797371622
+  },
+  "node_fertile_mill_anim": {
+   "sig": "anim:ultra:256:16",
+   "w": 1024,
+   "h": 1024,
+   "samples": 512,
+   "elapsed_s": 42.76,
+   "file": "assets/props/node_fertile_mill_anim.webp",
+   "ts": 1797371665
+  },
+  "node_rune_monolith_anim": {
+   "sig": "anim:ultra:256:16",
+   "w": 1024,
+   "h": 1024,
+   "samples": 512,
+   "elapsed_s": 49.78,
+   "file": "assets/props/node_rune_monolith_anim.webp",
+   "ts": 1797371715
+  },
+  "castle_keep_3": {
+   "sig": "ultra:512:2048:False:False",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 109.77,
+   "file": "assets/props/castle_keep_3.webp",
+   "ts": 1797371824
+  },
+  "castle_keep_5": {
+   "sig": "ultra:768:2560:False:False",
+   "w": 2560,
+   "h": 2560,
+   "samples": 1280,
+   "elapsed_s": 174.49,
+   "file": "assets/props/castle_keep_5.webp",
+   "ts": 1797371999
+  },
+  "outpost_frontier": {
+   "sig": "ultra:512:2048:False:False",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 102.76,
+   "file": "assets/props/outpost_frontier.webp",
+   "ts": 1797372102
+  },
+  "scout_tower_1": {
+   "sig": "ultra:512:2048:False:False",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 79.21,
+   "file": "assets/props/scout_tower_1.webp",
+   "ts": 1797372181
+  },
+  "scout_tower_2": {
+   "sig": "ultra:512:2048:False:False",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 81.37,
+   "file": "assets/props/scout_tower_2.webp",
+   "ts": 1797372262
+  },
+  "scout_tower_3": {
+   "sig": "ultra:512:2048:False:False",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 79.53,
+   "file": "assets/props/scout_tower_3.webp",
+   "ts": 1797372342
+  },
+  "scout_tower_4": {
+   "sig": "ultra:512:2048:False:True",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1536,
+   "elapsed_s": 117.3,
+   "file": "assets/props/scout_tower_4.webp",
+   "ts": 1797372459
+  },
+  "scout_tower_5": {
+   "sig": "ultra:512:2048:False:False",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 103.13,
+   "file": "assets/props/scout_tower_5.webp",
+   "ts": 1797376779
+  },
+  "c_lumber": {
+   "sig": "ultra:512:2048:False:False",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1280,
+   "elapsed_s": 83.28,
+   "file": "assets/props/c_lumber.webp",
+   "ts": 1797376863
+  },
+  "camp_goblin": {
+   "sig": "ultra:512:2048:False:True",
+   "w": 2048,
+   "h": 2048,
+   "samples": 1536,
+   "elapsed_s": 108.14,
+   "file": "assets/props/camp_goblin.webp",
+   "ts": 1797376971
+  },
+  "scout_rider": {
+   "sig": "ultra:384:1536:False:False",
+   "w": 1536,
+   "h": 1536,
+   "samples": 1280,
+   "elapsed_s": 52.33,
+   "file": "assets/props/scout_rider.webp",
+   "ts": 1797377023
+  },
+  "battalion_banner": {
+   "sig": "ultra:384:1536:False:False",
+   "w": 1536,
+   "h": 1536,
+   "samples": 1280,
+   "elapsed_s": 42.88,
+   "file": "assets/props/battalion_banner.webp",
+   "ts": 1797377066
+  },
+  "ui_food": {
+   "sig": "ultra:128:512:False:False",
+   "w": 512,
+   "h": 512,
+   "samples": 1280,
+   "elapsed_s": 1.42,
+   "file": "assets/ui/ui_food.webp",
+   "ts": 1797377070
+  },
+  "ui_wood": {
+   "sig": "ultra:128:512:False:False",
+   "w": 512,
+   "h": 512,
+   "samples": 1280,
+   "elapsed_s": 1.64,
+   "file": "assets/ui/ui_wood.webp",
+   "ts": 1797377072
+  },
+  "chest_wood": {
+   "sig": "ultra:128:512:False:False",
+   "w": 512,
+   "h": 512,
+   "samples": 1280,
+   "elapsed_s": 1.87,
+   "file": "assets/ui/chest_wood.webp",
+   "ts": 1797377073
+  },
+  "chest_silver": {
+   "sig": "ultra:128:512:False:False",
+   "w": 512,
+   "h": 512,
+   "samples": 1280,
+   "elapsed_s": 2.14,
+   "file": "assets/ui/chest_silver.webp",
+   "ts": 1797377076
+  },
+  "chest_gold": {
+   "sig": "ultra:128:512:False:False",
+   "w": 512,
+   "h": 512,
+   "samples": 1280,
+   "elapsed_s": 1.92,
+   "file": "assets/ui/chest_gold.webp",
+   "ts": 1797377077
+  },
+  "chest_royal": {
+   "sig": "ultra:128:512:False:False",
+   "w": 512,
+   "h": 512,
+   "samples": 1280,
+   "elapsed_s": 2.02,
+   "file": "assets/ui/chest_royal.webp",
+   "ts": 1797377080
+  },
+  "castle_banner_torch_anim": {
+   "sig": "anim:ultra:256:16",
+   "w": 1024,
+   "h": 1024,
+   "samples": 512,
+   "elapsed_s": 55.0,
+   "file": "assets/props/castle_banner_torch_anim.webp",
+   "ts": 1797377135
+  },
+  "outpost_banner_anim": {
+   "sig": "anim:ultra:256:16",
+   "w": 1024,
+   "h": 1024,
+   "samples": 512,
+   "elapsed_s": 47.23,
+   "file": "assets/props/outpost_banner_anim.webp",
+   "ts": 1797377182
+  },
+  "camp_goblin_fire_anim": {
+   "sig": "anim:ultra:256:16",
+   "w": 1024,
+   "h": 1024,
+   "samples": 512,
+   "elapsed_s": 41.09,
+   "file": "assets/props/camp_goblin_fire_anim.webp",
+   "ts": 1797377223
+  },
+  "scout_tower_4_beacon_anim": {
+   "sig": "anim:ultra:256:16",
+   "w": 1024,
+   "h": 1024,
+   "samples": 512,
+   "elapsed_s": 45.78,
+   "file": "assets/props/scout_tower_4_beacon_anim.webp",
+   "ts": 1797377269
+  },
+  "b_stone_post": {
+   "sig": "barrier_v2:ultra:b_stone_post",
+   "w": 222,
+   "h": 179,
+   "samples": 1280,
+   "elapsed_s": 8.05,
+   "file": "assets/sprites/b_stone_post.png",
+   "ts": 1797380023
+  },
+  "b_archer_blue": {
+   "sig": "barrier_v2:ultra:b_archer_blue",
+   "w": 386,
+   "h": 354,
+   "samples": 1280,
+   "elapsed_s": 21.87,
+   "file": "assets/sprites/b_archer_blue.png",
+   "ts": 1797380045
+  },
+  "c_knight_blue": {
+   "sig": "camp_v2:ultra:c_knight_blue",
+   "w": 398,
+   "h": 403,
+   "samples": 1280,
+   "elapsed_s": 30.29,
+   "file": "assets/sprites/c_knight_blue.png",
+   "ts": 1797380077
+  },
+  "unit_soldier_red": {
+   "sig": "unit_v4:ultra:3.60:1.80",
+   "w": 311,
+   "h": 224,
+   "samples": 1024,
+   "elapsed_s": 2664.65,
+   "file": "assets/sprites/unit_soldier_red.webp",
+   "ts": 1797382998
+  },
+  "unit_archer_red": {
+   "sig": "unit_v4:ultra:3.60:1.80",
+   "w": 246,
+   "h": 204,
+   "samples": 1024,
+   "elapsed_s": 2129.92,
+   "file": "assets/sprites/unit_archer_red.webp",
+   "ts": 1797385128
+  },
+  "unit_knight_red": {
+   "sig": "unit_v4:ultra:3.20:1.60",
+   "w": 301,
+   "h": 240,
+   "samples": 1024,
+   "elapsed_s": 2666.01,
+   "file": "assets/sprites/unit_knight_red.webp",
+   "ts": 1797387794
+  },
+  "unit_miner_red": {
+   "sig": "unit_v4:ultra:3.30:1.65",
+   "w": 193,
+   "h": 133,
+   "samples": 1024,
+   "elapsed_s": 246.4,
+   "file": "assets/sprites/unit_miner_red.webp",
+   "ts": 1797388040
+  },
+  "unit_cook_red": {
+   "sig": "unit_v4:ultra:3.30:1.65",
+   "w": 178,
+   "h": 138,
+   "samples": 1024,
+   "elapsed_s": 299.51,
+   "file": "assets/sprites/unit_cook_red.webp",
+   "ts": 1797388340
+  },
+  "unit_soldier_blue": {
+   "sig": "unit_v4:ultra:3.60:1.80",
+   "w": 311,
+   "h": 224,
+   "samples": 1024,
+   "elapsed_s": 2567.41,
+   "file": "assets/sprites/unit_soldier_blue.webp",
+   "ts": 1797390907
+  },
+  "unit_archer_blue": {
+   "sig": "unit_v4:ultra:3.60:1.80",
+   "w": 246,
+   "h": 204,
+   "samples": 1024,
+   "elapsed_s": 1649.05,
+   "file": "assets/sprites/unit_archer_blue.webp",
+   "ts": 1797392556
+  },
+  "unit_knight_blue": {
+   "sig": "unit_v4:ultra:3.20:1.60",
+   "w": 301,
+   "h": 240,
+   "samples": 1024,
+   "elapsed_s": 1379.6,
+   "file": "assets/sprites/unit_knight_blue.webp",
+   "ts": 1797393936
+  },
+  "unit_miner_blue": {
+   "sig": "unit_v4:ultra:3.30:1.65",
+   "w": 193,
+   "h": 133,
+   "samples": 1024,
+   "elapsed_s": 109.5,
+   "file": "assets/sprites/unit_miner_blue.webp",
+   "ts": 1797394045
+  },
+  "unit_cook_blue": {
+   "sig": "unit_v4:ultra:3.30:1.65",
+   "w": 178,
+   "h": 138,
+   "samples": 1024,
+   "elapsed_s": 131.62,
+   "file": "assets/sprites/unit_cook_blue.webp",
+   "ts": 1797394177
+  },
+  "tower_red_1": {
+   "sig": "tower_v2:ultra:tower_red_1",
+   "w": 861,
+   "h": 622,
+   "samples": 1024,
+   "elapsed_s": 116.54,
+   "file": "assets/sprites/tower_red_1.png",
+   "ts": 1797394293
+  },
+  "tower_red_2": {
+   "sig": "tower_v2:ultra:tower_red_2",
+   "w": 887,
+   "h": 645,
+   "samples": 1024,
+   "elapsed_s": 124.72,
+   "file": "assets/sprites/tower_red_2.png",
+   "ts": 1797394418
+  },
+  "tower_red_3": {
+   "sig": "tower_v2:ultra:tower_red_3",
+   "w": 913,
+   "h": 668,
+   "samples": 1024,
+   "elapsed_s": 132.57,
+   "file": "assets/sprites/tower_red_3.png",
+   "ts": 1797394551
+  },
+  "tower_red_4": {
+   "sig": "tower_v2:ultra:tower_red_4",
+   "w": 1056,
+   "h": 795,
+   "samples": 1024,
+   "elapsed_s": 178.51,
+   "file": "assets/sprites/tower_red_4.png",
+   "ts": 1797394729
+  },
+  "tower_red_5": {
+   "sig": "tower_v2:ultra:tower_red_5",
+   "w": 1125,
+   "h": 872,
+   "samples": 1024,
+   "elapsed_s": 207.38,
+   "file": "assets/sprites/tower_red_5.png",
+   "ts": 1797394937
+  },
+  "tower_blue_1": {
+   "sig": "tower_v2:ultra:tower_blue_1",
+   "w": 861,
+   "h": 622,
+   "samples": 1024,
+   "elapsed_s": 116.16,
+   "file": "assets/sprites/tower_blue_1.png",
+   "ts": 1797395053
+  },
+  "tower_blue_2": {
+   "sig": "tower_v2:ultra:tower_blue_2",
+   "w": 887,
+   "h": 645,
+   "samples": 1024,
+   "elapsed_s": 124.51,
+   "file": "assets/sprites/tower_blue_2.png",
+   "ts": 1797395177
+  },
+  "tower_blue_3": {
+   "sig": "tower_v2:ultra:tower_blue_3",
+   "w": 913,
+   "h": 668,
+   "samples": 1024,
+   "elapsed_s": 133.32,
+   "file": "assets/sprites/tower_blue_3.png",
+   "ts": 1797395311
+  },
+  "tower_blue_4": {
+   "sig": "tower_v2:ultra:tower_blue_4",
+   "w": 1056,
+   "h": 795,
+   "samples": 1024,
+   "elapsed_s": 182.18,
+   "file": "assets/sprites/tower_blue_4.png",
+   "ts": 1797395493
+  },
+  "tower_blue_5": {
+   "sig": "tower_v2:ultra:tower_blue_5",
+   "w": 1125,
+   "h": 872,
+   "samples": 1024,
+   "elapsed_s": 302.32,
+   "file": "assets/sprites/tower_blue_5.png",
+   "ts": 1797395795
+  },
+  "b_wood_post": {
+   "sig": "barrier_v2:ultra:b_wood_post",
+   "w": 157,
+   "h": 138,
+   "samples": 1024,
+   "elapsed_s": 2.93,
+   "file": "assets/sprites/b_wood_post.png",
+   "ts": 1797395798
+  },
+  "b_wood_px": {
+   "sig": "barrier_v2:ultra:b_wood_px",
+   "w": 179,
+   "h": 156,
+   "samples": 1024,
+   "elapsed_s": 4.71,
+   "file": "assets/sprites/b_wood_px.png",
+   "ts": 1797395803
+  },
+  "b_wood_nx": {
+   "sig": "barrier_v2:ultra:b_wood_nx",
+   "w": 147,
+   "h": 126,
+   "samples": 1024,
+   "elapsed_s": 2.25,
+   "file": "assets/sprites/b_wood_nx.png",
+   "ts": 1797395805
+  },
+  "b_wood_py": {
+   "sig": "barrier_v2:ultra:b_wood_py",
+   "w": 165,
+   "h": 148,
+   "samples": 1024,
+   "elapsed_s": 4.03,
+   "file": "assets/sprites/b_wood_py.png",
+   "ts": 1797395809
+  },
+  "b_wood_ny": {
+   "sig": "barrier_v2:ultra:b_wood_ny",
+   "w": 183,
+   "h": 140,
+   "samples": 1024,
+   "elapsed_s": 3.84,
+   "file": "assets/sprites/b_wood_ny.png",
+   "ts": 1797395813
+  },
+  "b_stone_px": {
+   "sig": "barrier_v2:ultra:b_stone_px",
+   "w": 166,
+   "h": 132,
+   "samples": 1024,
+   "elapsed_s": 2.72,
+   "file": "assets/sprites/b_stone_px.png",
+   "ts": 1797395816
+  },
+  "b_stone_nx": {
+   "sig": "barrier_v2:ultra:b_stone_nx",
+   "w": 166,
+   "h": 133,
+   "samples": 1024,
+   "elapsed_s": 2.55,
+   "file": "assets/sprites/b_stone_nx.png",
+   "ts": 1797395818
+  },
+  "b_stone_py": {
+   "sig": "barrier_v2:ultra:b_stone_py",
+   "w": 166,
+   "h": 133,
+   "samples": 1024,
+   "elapsed_s": 2.76,
+   "file": "assets/sprites/b_stone_py.png",
+   "ts": 1797395821
+  },
+  "b_stone_ny": {
+   "sig": "barrier_v2:ultra:b_stone_ny",
+   "w": 166,
+   "h": 132,
+   "samples": 1024,
+   "elapsed_s": 3.16,
+   "file": "assets/sprites/b_stone_ny.png",
+   "ts": 1797395824
+  },
+  "b_archer_red": {
+   "sig": "barrier_v2:ultra:b_archer_red",
+   "w": 386,
+   "h": 354,
+   "samples": 1024,
+   "elapsed_s": 16.54,
+   "file": "assets/sprites/b_archer_red.png",
+   "ts": 1797395841
+  },
+  "b_fire_red": {
+   "sig": "barrier_v2:ultra:b_fire_red",
+   "w": 377,
+   "h": 274,
+   "samples": 1024,
+   "elapsed_s": 14.96,
+   "file": "assets/sprites/b_fire_red.png",
+   "ts": 1797395856
+  },
+  "b_fire_blue": {
+   "sig": "barrier_v2:ultra:b_fire_blue",
+   "w": 377,
+   "h": 274,
+   "samples": 1024,
+   "elapsed_s": 15.18,
+   "file": "assets/sprites/b_fire_blue.png",
+   "ts": 1797395871
+  },
+  "b_double_red": {
+   "sig": "barrier_v2:ultra:b_double_red",
+   "w": 470,
+   "h": 448,
+   "samples": 1024,
+   "elapsed_s": 28.55,
+   "file": "assets/sprites/b_double_red.png",
+   "ts": 1797395899
+  },
+  "b_double_blue": {
+   "sig": "barrier_v2:ultra:b_double_blue",
+   "w": 470,
+   "h": 448,
+   "samples": 1024,
+   "elapsed_s": 27.2,
+   "file": "assets/sprites/b_double_blue.png",
+   "ts": 1797395927
+  },
+  "b_catapult_red": {
+   "sig": "barrier_v2:ultra:b_catapult_red",
+   "w": 441,
+   "h": 359,
+   "samples": 1024,
+   "elapsed_s": 20.41,
+   "file": "assets/sprites/b_catapult_red.png",
+   "ts": 1797395947
+  },
+  "b_catapult_blue": {
+   "sig": "barrier_v2:ultra:b_catapult_blue",
+   "w": 441,
+   "h": 359,
+   "samples": 1024,
+   "elapsed_s": 19.63,
+   "file": "assets/sprites/b_catapult_blue.png",
+   "ts": 1797395967
+  },
+  "c_knight_red": {
+   "sig": "camp_v2:ultra:c_knight_red",
+   "w": 398,
+   "h": 403,
+   "samples": 1024,
+   "elapsed_s": 21.78,
+   "file": "assets/sprites/c_knight_red.png",
+   "ts": 1797395988
+  },
+  "c_archer_red": {
+   "sig": "camp_v2:ultra:c_archer_red",
+   "w": 389,
+   "h": 307,
+   "samples": 1024,
+   "elapsed_s": 13.94,
+   "file": "assets/sprites/c_archer_red.png",
+   "ts": 1797396002
+  },
+  "c_archer_blue": {
+   "sig": "camp_v2:ultra:c_archer_blue",
+   "w": 389,
+   "h": 307,
+   "samples": 1024,
+   "elapsed_s": 14.08,
+   "file": "assets/sprites/c_archer_blue.png",
+   "ts": 1797396016
+  },
+  "c_mine_red": {
+   "sig": "camp_v2:ultra:c_mine_red",
+   "w": 325,
+   "h": 328,
+   "samples": 1024,
+   "elapsed_s": 15.38,
+   "file": "assets/sprites/c_mine_red.png",
+   "ts": 1797396032
+  },
+  "c_mine_blue": {
+   "sig": "camp_v2:ultra:c_mine_blue",
+   "w": 325,
+   "h": 328,
+   "samples": 1024,
+   "elapsed_s": 15.59,
+   "file": "assets/sprites/c_mine_blue.png",
+   "ts": 1797396047
+  },
+  "c_cook_red": {
+   "sig": "camp_v2:ultra:c_cook_red",
+   "w": 366,
+   "h": 348,
+   "samples": 1024,
+   "elapsed_s": 20.46,
+   "file": "assets/sprites/c_cook_red.png",
+   "ts": 1797396068
+  },
+  "c_cook_blue": {
+   "sig": "camp_v2:ultra:c_cook_blue",
+   "w": 366,
+   "h": 348,
+   "samples": 1024,
+   "elapsed_s": 20.33,
+   "file": "assets/sprites/c_cook_blue.png",
+   "ts": 1797396088
+  },
+  "c_scout_red": {
+   "sig": "camp_v2:ultra:c_scout_red",
+   "w": 615,
+   "h": 555,
+   "samples": 1024,
+   "elapsed_s": 50.23,
+   "file": "assets/sprites/c_scout_red.png",
+   "ts": 1797396138
+  },
+  "c_scout_blue": {
+   "sig": "camp_v2:ultra:c_scout_blue",
+   "w": 615,
+   "h": 555,
+   "samples": 1024,
+   "elapsed_s": 48.63,
+   "file": "assets/sprites/c_scout_blue.png",
+   "ts": 1797396187
+  }
+ }
+}

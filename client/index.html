@@ -4,57 +4,127 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
   <meta name="theme-color" content="#070d14">
-  <title>Kule</title>
+  <title>Kule İttifakı — Blitz Kıta</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="app">
+<div id="app" class="mode-landing">
   <div id="game"></div>
-  <canvas id="weatherCanvas" aria-hidden="true"></canvas>
-  <div id="frostVignette" aria-hidden="true"></div>
-  <div class="hud-scrim top" aria-hidden="true"></div>
-  <div class="hud-scrim bot" aria-hidden="true"></div>
-  <div id="timer"><div id="timerFill"></div></div>
-  <header id="hud" class="s-spring">
-    <div class="ng-wing left">
-      <div class="res" id="rGold"><i></i><b>0</b><em class="rate"></em></div>
-      <span class="ng-sep" aria-hidden="true"></span>
-      <div class="res" id="rFood"><i></i><b>0</b><em class="rate"></em></div>
-    </div>
-    <button id="seasonDial" type="button" aria-label="Mevsim ve iklim bilgisi">
-      <span class="dial-ring">
-        <svg class="s-ring" viewBox="0 0 44 44" aria-hidden="true">
-          <circle class="track" cx="22" cy="22" r="19"/>
-          <circle class="prog" cx="22" cy="22" r="19" pathLength="100" stroke-dasharray="100" stroke-dashoffset="0"/>
-        </svg>
-        <span class="s-ico" id="seasonIco"></span>
-        <span class="s-wx" id="seasonWx" aria-hidden="true"></span>
-      </span>
-      <span class="s-year" id="seasonYear">YIL 800</span>
-    </button>
-    <div class="ng-wing right">
-      <div class="res" id="rArmy"><i></i><b>0</b><small class="cap">/20</small></div>
-      <span class="ng-sep" aria-hidden="true"></span>
-      <div class="score" id="rScore" aria-label="Maç skoru">
-        <span class="pips me"><i class="pip"></i><i class="pip"></i></span>
-        <span class="sdot" aria-hidden="true"></span>
-        <span class="pips en"><i class="pip"></i><i class="pip"></i></span>
+  <div id="vignette" aria-hidden="true"></div>
+
+  <!-- İLK EKRAN: DİKEY 9:16 CANLI 3D KITA KIYI SEÇİMİ (NORTHGARD STİLİ) -->
+  <div id="landingUi">
+    <div class="land-top">
+      <div class="norse-plate brand-bar">
+        <span class="norse-rivet tl"></span><span class="norse-rivet tr"></span>
+        <span class="norse-rivet bl"></span><span class="norse-rivet br"></span>
+        <span class="brand-crest" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M12 2.5l7.5 3.2v5.4c0 4.8-3 8.6-7.5 10.4-4.5-1.8-7.5-5.6-7.5-10.4V5.7L12 2.5z" fill="currentColor" opacity="0.20"/><path d="M12 2.5l7.5 3.2v5.4c0 4.8-3 8.6-7.5 10.4-4.5-1.8-7.5-5.6-7.5-10.4V5.7L12 2.5z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 7v9M9 10.5h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </span>
+        <div class="brand-copy">
+          <div class="brand-title"><span class="nd">◆</span> KULE İTTİFAKI <span class="nd">◆</span></div>
+          <div class="brand-sub"><span id="landContinentMeta">0/8 Kıyı</span></div>
+        </div>
+      </div>
+
+      <div class="land-profile">
+        <input id="nickInput" type="text" maxlength="18" placeholder="Lord Adın…" aria-label="Takma ad">
+        <div class="norse-stat trophy-pill" title="Kupa ve Lig">
+          <img src="assets/ui/ui_gold.webp" alt="" class="pill-ico">
+          <b id="landTrophies">0</b>
+        </div>
+        <button id="btnCopyInvite" type="button" class="norse-stat invite-pill" title="Davet kodunu kopyala">
+          <b id="landInviteCode">----</b>
+          <svg class="copy-ico" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="7" y="7" width="9" height="10" rx="1" stroke="currentColor" stroke-width="1.7"/><path d="M4 13V4.5A1.5 1.5 0 0 1 5.5 3H13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        </button>
       </div>
     </div>
-  </header>
-  <div id="seasonTip" role="status" aria-live="polite">
-    <div class="tip-top"><strong id="tipSeason">İlkbahar</strong><span class="tip-wx" id="tipWeather">Güneşli</span></div>
-    <div class="tip-sub" id="tipEta">Kışa 3 dk</div>
+
+    <div class="land-bottom">
+      <div class="land-actions">
+        <button id="btnQuickDrop" type="button" class="cta-norse"><span class="nd">◆</span> HIZLI YERLEŞ <span class="nd">◆</span></button>
+        <button id="btnNewContinent" type="button" class="cta-norse-icon" title="Yeni kıta">↻</button>
+      </div>
+    </div>
   </div>
-  <div id="warband"></div>
-  <div id="split"></div>
-  <div id="banner"></div>
-  <div class="cineBar t"></div><div class="cineBar b"></div>
-  <div id="palette"></div>
+
+  <!-- OYUN İÇİ AUTHENTIC NORTHGARD ÇELİK-ARDUVAZ ÜST ŞERİDİ + ALT 3D BLENDER MADALYONLAR -->
+  <div id="gameHud" aria-hidden="true">
+    <div class="hud-scrim top"></div>
+    <div class="hud-scrim bot"></div>
+
+    <header id="topBar" class="s-spring">
+      <div class="norse-rail">
+        <div class="tb-wing left">
+          <div class="norse-res" id="rGold" title="Altın">
+            <img src="assets/ui/ui_gold.webp" alt="" class="res-ico">
+            <div class="res-num"><b class="val">0</b><em class="rate">+0</em></div>
+          </div>
+          <span class="norse-sep" aria-hidden="true"></span>
+          <div class="norse-res" id="rFood" title="Yemek">
+            <img src="assets/ui/ui_food.webp" alt="" class="res-ico">
+            <div class="res-num"><b class="val">0</b><em class="rate">+0</em></div>
+          </div>
+          <span class="norse-sep" aria-hidden="true"></span>
+          <div class="norse-res" id="rWood" title="Odun">
+            <img src="assets/ui/ui_wood.webp" alt="" class="res-ico">
+            <div class="res-num"><b class="val">0</b><em class="rate">+0</em></div>
+          </div>
+        </div>
+
+        <button id="seasonBadge" type="button" class="season-crest" title="Kıta / Kale Görünümü">
+          <span class="sc-emblem" id="seasonEmblem" aria-hidden="true">
+            <svg viewBox="0 0 20 20" fill="none"><path d="M10 17V9M10 10C10 6.5 13 4 16.5 4c0 3.8-2.5 6.5-6.5 6.5M10 12.5C10 9.5 7.2 7 3.8 7c0 3.2 2.4 5.5 6.2 5.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="sc-copy">
+            <span id="seasonName">İlkbahar</span>
+            <b id="matchClock">12:00</b>
+          </span>
+        </button>
+
+        <div class="tb-wing right">
+          <div class="norse-res compact" id="rArmy" title="Ordu">
+            <img src="assets/icons/helmet.png" alt="" class="res-ico">
+            <b class="val">0</b><small class="cap">/20</small>
+          </div>
+          <span class="norse-sep" aria-hidden="true"></span>
+          <div class="norse-res compact" id="rZones" title="Bölgeler">
+            <span class="res-ico flag-svg" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none">
+                <path d="M4.5 2.5v15M4.5 3.5h10l-2 3.8 2 3.7h-10" stroke="#d5b368" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="rgba(213,179,104,0.22)"/>
+              </svg>
+            </span>
+            <b class="val">1</b><small class="cap">/2</small>
+          </div>
+          <span class="norse-sep" aria-hidden="true"></span>
+          <div class="norse-rank" id="rRank" title="Kıta Sırası">
+            <b class="val">#1</b>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- ORİJİNAL 1v1 KUTUSUZ YÜZEN 3D BLENDER KART YELPAZESİ VE 3 MADALYON -->
+    <div id="palette" class="on"></div>
+  </div>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <div id="endModal" class="hidden">
+    <div class="end-card">
+      <img src="assets/ui/chest_royal.webp" alt="" class="end-chest-art">
+      <h2 id="endTitle">KITA TAMAMLANDI</h2>
+      <div class="norse-rule"><span>◆</span></div>
+      <div id="endRewardRow" class="end-rewards"></div>
+      <div id="endStandings" class="end-standings"></div>
+      <button id="btnPlayAgain" type="button" class="cta-norse"><span class="nd">◆</span> YENİ KITAYA GEÇ <span class="nd">◆</span></button>
+    </div>
+  </div>
 </div>
+
 <script src="vendor/phaser.min.js"></script>
 <script src="vendor/socket.io.min.js"></script>
 <script type="module" src="js/main.js"></script>

@@ -12,19 +12,19 @@ DLEATHER = (0.19, 0.10, 0.045)
 UNIT_MATS = {
     #  ad:      mat_base argümanları                                                                cavity edge  ekstra
     'plain':   (dict(rough=0.58, namt=0.05, bump=0),                                                0.35, 0.10, {}),
-    'cloth':   (dict(rough=0.86, rough_var=0.06, nscale=95, namt=0.10, bump=0.22),                  0.48, 0.08, {'Sheen Weight': 0.78, 'Sheen Roughness': 0.36}),
-    'skin':    (dict(rough=0.46, rough_var=0.05, nscale=24, namt=0.05, bump=0.04),                  0.28, 0.0, {'Subsurface Weight': 0.22, 'Subsurface Scale': 0.022}),
-    'gold':    (dict(rough=0.21, rough_var=0.06, metal=1.0, nscale=140, namt=0.05, bump=0.14),      0.52, 0.40, {'Coat Weight': 0.26, 'Coat Roughness': 0.06}),
-    'metal':   (dict(rough=0.27, rough_var=0.09, metal=1.0, nscale=140, namt=0.07, bump=0.18),      0.52, 0.40, {'Coat Weight': 0.20}),
-    'steel':   (dict(rough=0.19, rough_var=0.07, metal=1.0, nscale=165, namt=0.06, bump=0.20),      0.54, 0.50, {'Coat Weight': 0.30, 'Coat Roughness': 0.05}),
-    'mail':    (dict(rough=0.44, rough_var=0.12, metal=1.0, nscale=340, namt=0.48, bump=1.28),      0.68, 0.28, {}),
-    'leather': (dict(rough=0.48, rough_var=0.12, nscale=30, namt=0.22, bump=0.40),                  0.54, 0.36, {'Coat Weight': 0.12, 'Coat Roughness': 0.30}),
-    'wood':    (dict(rough=0.70, rough_var=0.12, nscale=1.2, namt=0.34, bump=0.40, stretch=(14, 14, 1.2)), 0.48, 0.28, {}),
-    'woodh':   (dict(rough=0.70, rough_var=0.12, nscale=1.2, namt=0.34, bump=0.40, stretch=(1.2, 14, 14)), 0.48, 0.28, {}),
-    'tile':    (dict(rough=0.58, rough_var=0.12, nscale=12, namt=0.16, bump=0.32),                  0.42, 0.22, {}),
-    'coat':    (dict(rough=0.44, rough_var=0.06, nscale=65, namt=0.08, bump=0.08, sheen=0.40),      0.38, 0.0, {'Sheen Roughness': 0.30}),
-    'hair':    (dict(rough=0.46, rough_var=0.08, nscale=2.4, namt=0.36, bump=0.55, stretch=(16, 16, 1.0), sheen=0.45), 0.52, 0.0, {}),
-    'hoof':    (dict(rough=0.32, rough_var=0.08, nscale=40, namt=0.10, bump=0.16),                  0.32, 0.22, {}),
+    'cloth':   (dict(rough=0.84, rough_var=0.07, nscale=105, namt=0.12, bump=0.28),                 0.54, 0.12, {'Sheen Weight': 0.88, 'Sheen Roughness': 0.32}),
+    'skin':    (dict(rough=0.44, rough_var=0.05, nscale=26, namt=0.05, bump=0.05),                  0.30, 0.0, {'Subsurface Weight': 0.25, 'Subsurface Scale': 0.024}),
+    'gold':    (dict(rough=0.18, rough_var=0.06, metal=1.0, nscale=150, namt=0.06, bump=0.16),      0.56, 0.48, {'Coat Weight': 0.36, 'Coat Roughness': 0.05}),
+    'metal':   (dict(rough=0.23, rough_var=0.09, metal=1.0, nscale=150, namt=0.08, bump=0.22),      0.56, 0.48, {'Coat Weight': 0.28, 'Coat Roughness': 0.08}),
+    'steel':   (dict(rough=0.16, rough_var=0.07, metal=1.0, nscale=180, namt=0.07, bump=0.24),      0.62, 0.58, {'Coat Weight': 0.40, 'Coat Roughness': 0.04}),
+    'mail':    (dict(rough=0.40, rough_var=0.12, metal=1.0, nscale=360, namt=0.52, bump=1.45),      0.74, 0.34, {'Coat Weight': 0.14}),
+    'leather': (dict(rough=0.44, rough_var=0.13, nscale=34, namt=0.26, bump=0.48),                  0.58, 0.42, {'Coat Weight': 0.18, 'Coat Roughness': 0.26}),
+    'wood':    (dict(rough=0.68, rough_var=0.13, nscale=1.3, namt=0.38, bump=0.48, stretch=(14, 14, 1.2)), 0.52, 0.32, {}),
+    'woodh':   (dict(rough=0.68, rough_var=0.13, nscale=1.3, namt=0.38, bump=0.48, stretch=(1.2, 14, 14)), 0.52, 0.32, {}),
+    'tile':    (dict(rough=0.54, rough_var=0.12, nscale=13, namt=0.18, bump=0.38),                  0.46, 0.28, {}),
+    'coat':    (dict(rough=0.40, rough_var=0.07, nscale=72, namt=0.10, bump=0.12, sheen=0.48),      0.42, 0.0, {'Sheen Roughness': 0.26}),
+    'hair':    (dict(rough=0.44, rough_var=0.08, nscale=2.6, namt=0.40, bump=0.62, stretch=(16, 16, 1.0), sheen=0.52), 0.56, 0.0, {}),
+    'hoof':    (dict(rough=0.30, rough_var=0.08, nscale=44, namt=0.12, bump=0.20),                  0.36, 0.26, {}),
     'lamp':    (dict(rough=0.3, namt=0.0, bump=0, emission=16.0),                                   0.0, 0.0, {}),
 }
 
@@ -818,12 +818,16 @@ def saddle(mb, team):
     for sx in (-1, 1):
         mb.box(sx * 0.10 - 0.006, -0.14, 0.06, sx * 0.10 + 0.006, 0.06, 0.20, DLEATHER, 'leather')
         mb.beam((sx * 0.195, 0.03, 0.10), (sx * 0.125, 0.03, -0.17), 0.042, 0.009, Vector((sx, 0, 0)), DLEATHER, 'leather')
-    # Göğüslük kayışı ve altın madalyon
+    # Göğüslük kayışı, çelik göğüs zırhı (peytral) ve altın hanedan madalyonu
     pts = [(-0.195, 0.12, 0.12), (-0.125, 0.32, -0.01), (0.0, 0.39, -0.04), (0.125, 0.32, -0.01), (0.195, 0.12, 0.12)]
     for a, b in zip(pts, pts[1:]):
-        mb.beam(a, b, 0.034, 0.009, Vector((0, 1, 0.2)), DLEATHER, 'leather')
-    mb.cyl((0, 0.39, -0.04), (0, 0.405, -0.04), 0.038, None, 16, GOLD, 'gold')
-    mb.cyl((0, 0.405, -0.04), (0, 0.410, -0.04), 0.022, None, 16, tc['cloth'], 'cloth')
+        mb.beam(a, b, 0.036, 0.010, Vector((0, 1, 0.2)), DLEATHER, 'leather')
+    # Çelik savaş atı göğüs zırh plakaları (peytral) + altın perçinler
+    wrap(mb, [(0.214, -0.09), (0.224, -0.01), (0.210, 0.07)], 38, 142, STEEL, 'steel', n=14, c=(0, 0.19, 0.0))
+    wrap(mb, [(0.218, -0.094), (0.220, -0.076)], 38, 142, GOLD, 'gold', n=14, c=(0, 0.19, 0.0))
+    rivets(mb, [(0.225 * math.cos(math.radians(a)), 0.19 + 0.225 * math.sin(math.radians(a)), 0.05) for a in (52, 74, 106, 128)], 0.007, GOLD)
+    mb.cyl((0, 0.405, -0.03), (0, 0.422, -0.03), 0.044, None, 16, GOLD, 'gold')
+    mb.cyl((0, 0.422, -0.03), (0, 0.429, -0.03), 0.025, None, 16, tc['cloth'], 'cloth')
 
 def drape_pleated(mb, y0, y1, cz, rx, rz, a0, a1, color, trim, front=False):
     """Atın sağrısına ve göğsüne dökülen pileli, altın biyeli kumaş örtü (caparison)."""
@@ -879,15 +883,21 @@ def bridle(mb, team):
              xf=Matrix.Translation((0, 0.14, -0.048)) @ Matrix.Rotation(-0.6, 4, 'X') @ Matrix.Translation((0, -0.14, 0.048)))
 
 def chanfron(mb, paint=None):
-    """Savaş atı yüz zırhı: oluklu çelik alın plakası, altın perçinler, küçük sorguç."""
+    """Savaş atı yüz zırhı: oluklu çelik alın plakası, yanak zırhları, altın alın mahmuzu, perçinler ve sorguç."""
     up = Vector((0, 0.6, 0.8)).normalized()
-    mb.prism([(-0.052, 0.085), (0.052, 0.085), (0.036, -0.125), (0.0, -0.155), (-0.036, -0.125)], (0, 0.075, 0.055),
-             Vector((1, 0, 0)), Vector((0, 0.85, -0.53)), up, -0.004, 0.007, STEEL, 'steel')
-    rivets(mb, [(sx * 0.042, 0.032, 0.090) for sx in (-1, 1)] + [(0, 0.205, -0.042)], 0.006, GOLD)
-    mb.cyl((0, 0.0, 0.105), (0, -0.01, 0.155), 0.013, 0.009, 8, GOLD, 'gold')
+    mb.prism([(-0.054, 0.088), (0.054, 0.088), (0.038, -0.128), (0.0, -0.158), (-0.038, -0.128)], (0, 0.075, 0.055),
+             Vector((1, 0, 0)), Vector((0, 0.85, -0.53)), up, -0.004, 0.008, STEEL, 'steel')
+    # Orta altın sırt şeridi + alın mahmuzu (rondel spike)
+    mb.beam((0, 0.035, 0.095), (0, 0.200, -0.040), 0.014, 0.008, up, GOLD, 'gold')
+    mb.cyl((0, 0.115, 0.035), (0, 0.145, 0.075), 0.012, 0.002, 8, GOLD, 'gold')
+    # Çelik yanak siperlikleri
+    for sx in (-1, 1):
+        mb.obox((sx * 0.068, 0.058, 0.030), Vector((0.006, 0, 0)), Vector((0, 0.042, -0.022)), Vector((0, 0.012, 0.026)), DSTEEL, 'steel')
+    rivets(mb, [(sx * 0.044, 0.032, 0.090) for sx in (-1, 1)] + [(0, 0.205, -0.042)], 0.0065, GOLD)
+    mb.cyl((0, 0.0, 0.105), (0, -0.01, 0.158), 0.014, 0.010, 8, GOLD, 'gold')
     if paint:
-        pts = [(0, -0.008 - t * 0.08, 0.155 + 0.025 * math.sin(t * math.pi) - 0.03 * t) for t in (0, 0.35, 0.7, 1.0)]
-        plume_crest(mb, pts, [0.014, 0.032, 0.028, 0.010], [0.006, 0.012, 0.010, 0.004], paint, 'cloth')
+        pts = [(0, -0.008 - t * 0.095, 0.158 + 0.028 * math.sin(t * math.pi) - 0.032 * t) for t in (0, 0.35, 0.7, 1.0)]
+        plume_crest(mb, pts, [0.016, 0.036, 0.032, 0.012], [0.007, 0.014, 0.011, 0.004], paint, 'cloth')
 
 def mane(mb, dark, n=12):
     """Yele: boyun sırtı boyunca savrulan gür saç tutamları."""

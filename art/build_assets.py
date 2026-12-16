@@ -25,6 +25,9 @@ RENDER_PROFILES = {
     'final': {'units': {'samples': 288, 'thresh': 0.008}, 'world': {'samples': 640, 'thresh': 0.005},
               'ground': {'samples': 640, 'thresh': 0.005}, 'icons': {'samples': 512, 'thresh': 0.005},
               'flames': {'samples': 256, 'thresh': 0.008}, 'snowfx': {'samples': 128, 'thresh': 0.01}},
+    'ultra': {'units': {'samples': 512, 'thresh': 0.005}, 'world': {'samples': 1024, 'thresh': 0.004},
+              'ground': {'samples': 768, 'thresh': 0.005}, 'icons': {'samples': 768, 'thresh': 0.004},
+              'flames': {'samples': 384, 'thresh': 0.006}, 'snowfx': {'samples': 256, 'thresh': 0.008}},
 }
 TARGETS = [a for a in ARGS if not a.startswith('--')] or ['all']
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -107,15 +110,18 @@ def setup_gpu():
 
 def configure_gpu_render():
     """RTX 5070 Ti OptiX için üst düzey Cycles ayarları:
-    Blackman-Harris 1.25 keskin piksel filtresi, Filter Glossy 0.5, RGB_ALBEDO_NORMAL denoiser,
-    adaptif örnekleme ve persistent data (sahne GPU VRAM'inde sabit kalır)."""
+    Blackman-Harris keskin piksel filtresi, Filter Glossy 0.5, RGB_ALBEDO_NORMAL denoiser,
+    adaptif örnekleme, tam GI (ultra) ve persistent data (sahne GPU VRAM'inde sabit kalır)."""
     c = sc.cycles
+    is_ultra = (QUALITY == 'ultra')
     c.use_adaptive_sampling = True
-    c.adaptive_min_samples = 32 if not FAST else 8
-    for k, v in (('use_light_tree', True), ('sample_clamp_direct', 0.0), ('sample_clamp_indirect', 8.0),
-                 ('pixel_filter_type', 'BLACKMAN_HARRIS'), ('filter_width', 1.25), ('blur_glossy', 0.5),
-                 ('max_bounces', 8), ('diffuse_bounces', 4), ('glossy_bounces', 4), ('transmission_bounces', 4),
-                 ('transparent_max_bounces', 8), ('volume_bounces', 2),
+    c.adaptive_min_samples = 48 if is_ultra else (32 if not FAST else 8)
+    for k, v in (('use_light_tree', True), ('sample_clamp_direct', 0.0), ('sample_clamp_indirect', 6.0 if is_ultra else 8.0),
+                 ('pixel_filter_type', 'BLACKMAN_HARRIS'), ('filter_width', 1.15 if is_ultra else 1.25), ('blur_glossy', 0.45 if is_ultra else 0.5),
+                 ('max_bounces', 14 if is_ultra else 8), ('diffuse_bounces', 6 if is_ultra else 4),
+                 ('glossy_bounces', 6 if is_ultra else 4), ('transmission_bounces', 8 if is_ultra else 4),
+                 ('transparent_max_bounces', 24 if is_ultra else 8), ('volume_bounces', 4 if is_ultra else 2),
+                 ('use_auto_tile', True), ('tile_size', 4096 if is_ultra else 2048),
                  ('caustics_reflective', False), ('caustics_refractive', False),
                  ('denoising_input_passes', 'RGB_ALBEDO_NORMAL')):
         if hasattr(c, k):
@@ -541,29 +547,29 @@ def layer_wear(m, cavity, edge, moss=0.0, ao_dist=0.06, edge_dist=0.006, coat=0.
 WEAR_W = {'ao_dist': 0.2, 'edge_dist': 0.018}
 WORLD_MATS = {
     'plain':   ({'rough': 0.6, 'namt': 0.05, 'bump': 0}, {}),
-    'stone':   ({'rough': 0.84, 'rough_var': 0.14, 'nscale': 6.5, 'namt': 0.20, 'bump': 0.58, 'brick': {'w': 0.30, 'h': 0.15}, 'tint': 0.64},
-                {'cavity': 0.52, 'edge': 0.34, 'moss': 0.62}),
-    'rock':    ({'rough': 0.82, 'rough_var': 0.15, 'nscale': 7.5, 'namt': 0.26, 'bump': 0.65, 'tint': 0.54},
-                {'cavity': 0.52, 'edge': 0.36, 'moss': 0.46}),
-    'cliff':   ({'rough': 0.76, 'rough_var': 0.14, 'nscale': 4.8, 'namt': 0.16, 'bump': 0.36, 'tint': 0.92},
-                {'cavity': 0.56, 'edge': 0.50, 'moss': 0.28}),
-    'foliage': ({'rough': 0.72, 'rough_var': 0.10, 'nscale': 9.5, 'namt': 0.14, 'bump': 0.18, 'translucent': 0.20},
-                {'cavity': 0.44, 'edge': 0.16}),
-    'wood':    ({'rough': 0.74, 'rough_var': 0.15, 'nscale': 1.3, 'namt': 0.34, 'bump': 0.42, 'stretch': (14, 14, 1.2)},
-                {'cavity': 0.46, 'edge': 0.24, 'moss': 0.36}),
-    'woodh':   ({'rough': 0.74, 'rough_var': 0.15, 'nscale': 1.3, 'namt': 0.34, 'bump': 0.42, 'stretch': (1.2, 14, 14)},
-                {'cavity': 0.46, 'edge': 0.24}),
-    'plaster': ({'rough': 0.88, 'rough_var': 0.10, 'nscale': 5.5, 'namt': 0.10, 'bump': 0.30, 'tint': 0.84},
-                {'cavity': 0.48, 'edge': 0.12, 'moss': 0.38}),
-    'metal':   ({'rough': 0.30, 'rough_var': 0.12, 'metal': 1.0, 'nscale': 22, 'namt': 0.08, 'bump': 0.14},
-                {'cavity': 0.42, 'edge': 0.42, 'coat': 0.22}),
-    'gold':    ({'rough': 0.22, 'rough_var': 0.08, 'metal': 1.0, 'nscale': 26, 'namt': 0.04, 'bump': 0.06},
-                {'cavity': 0.34, 'edge': 0.30, 'coat': 0.18}),
-    'cloth':   ({'rough': 0.88, 'rough_var': 0.06, 'nscale': 60, 'namt': 0.08, 'bump': 0.14, 'sheen': 0.72},
-                {'cavity': 0.38}),
-    'skin':    ({'rough': 0.5, 'nscale': 20, 'namt': 0.05, 'bump': 0.05}, {}),
-    'tile':    ({'rough': 0.58, 'rough_var': 0.16, 'nscale': 13, 'namt': 0.18, 'bump': 0.36},
-                {'cavity': 0.48, 'edge': 0.32, 'coat': 0.14}),
+    'stone':   ({'rough': 0.82, 'rough_var': 0.16, 'nscale': 6.8, 'namt': 0.24, 'bump': 0.72, 'brick': {'w': 0.30, 'h': 0.15}, 'tint': 0.64},
+                {'cavity': 0.62, 'edge': 0.44, 'moss': 0.68}),
+    'rock':    ({'rough': 0.80, 'rough_var': 0.16, 'nscale': 7.8, 'namt': 0.28, 'bump': 0.76, 'tint': 0.55},
+                {'cavity': 0.62, 'edge': 0.46, 'moss': 0.54}),
+    'cliff':   ({'rough': 0.74, 'rough_var': 0.15, 'nscale': 4.8, 'namt': 0.18, 'bump': 0.44, 'tint': 0.92},
+                {'cavity': 0.60, 'edge': 0.52, 'moss': 0.30}),
+    'foliage': ({'rough': 0.70, 'rough_var': 0.10, 'nscale': 9.5, 'namt': 0.15, 'bump': 0.22, 'translucent': 0.22},
+                {'cavity': 0.48, 'edge': 0.18}),
+    'wood':    ({'rough': 0.72, 'rough_var': 0.16, 'nscale': 1.4, 'namt': 0.38, 'bump': 0.54, 'stretch': (14, 14, 1.2)},
+                {'cavity': 0.54, 'edge': 0.34, 'moss': 0.42}),
+    'woodh':   ({'rough': 0.72, 'rough_var': 0.16, 'nscale': 1.4, 'namt': 0.38, 'bump': 0.54, 'stretch': (1.2, 14, 14)},
+                {'cavity': 0.54, 'edge': 0.34}),
+    'plaster': ({'rough': 0.86, 'rough_var': 0.12, 'nscale': 6.0, 'namt': 0.14, 'bump': 0.38, 'tint': 0.84},
+                {'cavity': 0.54, 'edge': 0.16, 'moss': 0.44}),
+    'metal':   ({'rough': 0.24, 'rough_var': 0.11, 'metal': 1.0, 'nscale': 26, 'namt': 0.10, 'bump': 0.20},
+                {'cavity': 0.50, 'edge': 0.50, 'coat': 0.32}),
+    'gold':    ({'rough': 0.19, 'rough_var': 0.08, 'metal': 1.0, 'nscale': 28, 'namt': 0.05, 'bump': 0.10},
+                {'cavity': 0.42, 'edge': 0.42, 'coat': 0.30}),
+    'cloth':   ({'rough': 0.86, 'rough_var': 0.07, 'nscale': 68, 'namt': 0.10, 'bump': 0.20, 'sheen': 0.80},
+                {'cavity': 0.44}),
+    'skin':    ({'rough': 0.48, 'nscale': 22, 'namt': 0.05, 'bump': 0.06}, {}),
+    'tile':    ({'rough': 0.52, 'rough_var': 0.16, 'nscale': 14, 'namt': 0.20, 'bump': 0.44},
+                {'cavity': 0.54, 'edge': 0.40, 'coat': 0.24}),
     'glass':   ({'rough': 0.22, 'namt': 0.0, 'bump': 0, 'emission': 2.6}, {}),
     'lamp':    ({'rough': 0.28, 'namt': 0.0, 'bump': 0, 'emission': 16.0}, {}),
     'leaf':    ({'rough': 0.68, 'rough_var': 0.10, 'nscale': 30, 'namt': 0.22, 'bump': 0.42, 'translucent': 0.26},
@@ -1070,8 +1076,11 @@ def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=N
     cam.data.ortho_scale = max(resx, resy) / ppu
     cam.rotation_euler = Matrix((RB, U, D)).transposed().to_euler()
     cam.location = Vector(B(anchor)) + RB * (cx / ppu) - U * (cy / ppu) + D * 80
-    sc.render.resolution_x = resx
-    sc.render.resolution_y = resy
+    # --quality=ultra: kale/duvar/kamp/kart için 2x gerçek süper-örnekleme + Lanczos3 keskinleştirme!
+    bn = os.path.basename(path)
+    ss = 2 if (render and QUALITY == 'ultra' and not bn.startswith('_st_') and max(resx, resy) <= 1800 and 'lanczos_downscale' in globals()) else 1
+    sc.render.resolution_x = resx * ss
+    sc.render.resolution_y = resy * ss
     sc.render.film_transparent = transparent
     st = sc.render.image_settings
     st.file_format = fmt
@@ -1118,11 +1127,17 @@ def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=N
                 comp = b_arr.copy()
                 comp[..., 3] = A2
                 comp[..., :3] = np.where(A2[..., None] > 1e-4, pre / np.maximum(A2[..., None], 1e-4), 0.0)
+            else:
+                comp = b_arr
+            if ss > 1:
+                comp = lanczos_downscale(comp, resx, resy, unsharp=True)
+            if (shadow and os.path.exists(s_exr)) or ss > 1:
                 im_b = bpy.data.images.new('_b_comp', resx, resy, alpha=True)
                 im_b.colorspace_settings.name = 'sRGB'
                 im_b.pixels.foreach_set(np.clip(comp, 0.0, 1.0).astype(np.float32).ravel())
                 vs_s = (sc.view_settings.view_transform, sc.view_settings.look, sc.view_settings.exposure)
                 sc.view_settings.view_transform, sc.view_settings.look, sc.view_settings.exposure = 'Standard', 'None', 0.0
+                sc.render.resolution_x, sc.render.resolution_y = resx, resy
                 im_b.save_render(tmp_comp, scene=sc)
                 sc.view_settings.view_transform, sc.view_settings.look, sc.view_settings.exposure = vs_s
                 bpy.data.images.remove(im_b)
@@ -1139,11 +1154,15 @@ def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=N
                     p_arr = _read_img_arr(p_exr)
                     a_arr = _read_img_arr(a_exr)
                     n_enc = encode_world_normal_v2(n_arr, p_arr, a_arr, eff_alpha, anchor_z=anchor[2], foliage=foliage)
+                    if ss > 1:
+                        n_enc = lanczos_downscale(n_enc, resx, resy, unsharp=False)
                     n_out = save_linear_rgba_lossless(n_enc, os.path.splitext(path)[0] + '_n.webp')
                     out_info['normal'] = rel(n_out)
                     out_info['nfmt'] = 2
                 else:
                     n_enc = encode_world_normal(n_arr, eff_alpha)
+                    if ss > 1:
+                        n_enc = lanczos_downscale(n_enc, resx, resy, unsharp=False)
                     n_webp = os.path.splitext(path)[0] + '_n.webp'
                     save_rgba_webp(n_enc, n_webp, quality=90)
                     out_info['normal'] = rel(n_webp)
@@ -1155,7 +1174,23 @@ def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=N
             tmp_out = os.path.join(TMP, f'_rv_{os.path.basename(path)}')
             sc.render.filepath = tmp_out
             bpy.ops.render.render(write_still=True)
-            safe_replace(tmp_out, path)
+            if ss > 1:
+                arr_o = lanczos_downscale(_read_img_arr(tmp_out), resx, resy, unsharp=True)
+                im_o = bpy.data.images.new('_rv_ss', resx, resy, alpha=(fmt == 'PNG'))
+                im_o.colorspace_settings.name = 'sRGB'
+                im_o.pixels.foreach_set(np.clip(arr_o, 0.0, 1.0).astype(np.float32).ravel())
+                vs_s = (sc.view_settings.view_transform, sc.view_settings.look, sc.view_settings.exposure)
+                sc.view_settings.view_transform, sc.view_settings.look, sc.view_settings.exposure = 'Standard', 'None', 0.0
+                sc.render.resolution_x, sc.render.resolution_y = resx, resy
+                tmp_ds = os.path.join(TMP, f'_rvds_{os.path.basename(path)}')
+                im_o.save_render(tmp_ds, scene=sc)
+                sc.view_settings.view_transform, sc.view_settings.look, sc.view_settings.exposure = vs_s
+                bpy.data.images.remove(im_o)
+                if os.path.exists(tmp_out):
+                    os.remove(tmp_out)
+                safe_replace(tmp_ds, path)
+            else:
+                safe_replace(tmp_out, path)
     return out_info
 
 def rel(p):
@@ -1180,7 +1215,7 @@ def assemble(grid, out_path, fw, fh, cols):
 
 # ================================================================ modüller
 # Dünya bölümleri art/world/*.py, birlikler art/units/*.py içinde; hepsi bu ad alanında yüklenir (ortak sc/MAT/MB).
-WORLD_PARTS = ['ground', 'decor', 'barriers', 'towers', 'camps', 'icons', 'cards', 'clouds', 'ui', 'flames', 'snow_fx']
+WORLD_PARTS = ['ground', 'decor', 'barriers', 'towers', 'camps', 'icons', 'cards', 'clouds', 'ui', 'flames', 'snow_fx', 'studio_rig', 'biomes', 'props', 'blitz_structures', 'continent']
 _ART = os.path.dirname(os.path.abspath(__file__))
 for _part in WORLD_PARTS:
     _p = os.path.join(_ART, 'world', _part + '.py')
@@ -1193,41 +1228,56 @@ def main():
     mpath = os.path.join(OUT, 'manifest.json')
     man = json.load(open(mpath)) if os.path.exists(mpath) else {}
     man['ppu'] = PPU1
+    def _flush():
+        with open(mpath, 'w') as fh:
+            json.dump(man, fh, indent=1)
     if want('icons'):
         render_profile('icons')
         render_icons(man)
         render_profile('world')
+        _flush()
     if want('ui'):
         render_profile('icons')
         render_ui(man)
         render_profile('world')
+        _flush()
     if want('clouds'):
         render_profile('world')
         render_clouds(man)
+        _flush()
     if want('flames'):
         render_profile('flames')
         render_flames(man)
         render_profile('world')
+        _flush()
     if want('snowfx'):
         render_profile('snowfx')
         render_snow_fx(man)
         render_profile('world')
+        _flush()
     if want('cards'):
         render_profile('icons')
         render_cards(man)
         render_profile('world')
+        _flush()
     if want('units'):
         render_units(man)
+        _flush()
     if want('props'):
         render_props(man)
+        _flush()
     if want('props') or 'tufts' in TARGETS:
         render_tufts(man)
+        _flush()
     if want('towers'):
         render_towers(man)
+        _flush()
     if want('barriers'):
         render_barriers(man)
+        _flush()
     if want('camps'):
         render_camps(man)
+        _flush()
     if want('troops') and not want('units'):
         render_troops(man)
     if 'poses' in TARGETS:
@@ -1240,6 +1290,14 @@ def main():
         render_ground(man)
     if want('arena'):
         render_arena(man)
+    if 'biomes' in TARGETS:
+        render_biomes(man)
+    if 'props3d' in TARGETS:
+        render_props3d(man)
+    if 'blitz_structures' in TARGETS:
+        render_blitz_structures(man)
+    if 'continent' in TARGETS:
+        render_continent(man)
     with open(mpath, 'w') as fh:
         json.dump(man, fh, indent=1)
     print('DONE', mpath)

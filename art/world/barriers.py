@@ -40,13 +40,39 @@ def stone_arm(mb, d, rng):
     stone_wall(mb, (0.0, 0.0), (d[0] * 0.5, d[1] * 0.5), rng, (False, False))
 
 def stone_post(mb, rng):
-    zz = 0.0
-    for i, hh in enumerate((0.22, 0.20, 0.20, 0.18)):
-        s = 0.205 - i * 0.006
-        g = rng.uniform(0.84, 1.06)
-        mb.box(-s, -s, zz, s, s, zz + hh - 0.010, (0.65 * g, 0.63 * g, 0.58 * g), 'rock')
+    """Oyma köşe taşlı, demir kuşaklı, pirinç perçinli ve mazgallı orta çağ taş sur burcu."""
+    # 1) Geniş yosunlu taş kaide (plinth)
+    mb.box(-0.245, -0.245, 0.0, 0.245, 0.245, 0.13, (0.52, 0.50, 0.46), 'rock')
+    # 2) İç harç çekirdeği + şaşırtmalı yontma kesme taş sıraları (ashlar blocks)
+    mb.box(-0.190, -0.190, 0.12, 0.190, 0.190, 0.78, (0.24, 0.23, 0.21), 'rock')
+    zz = 0.13
+    for row_i, hh in enumerate((0.17, 0.16, 0.16, 0.16)):
+        s = 0.212 - row_i * 0.004
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                g = rng.uniform(0.84, 1.08)
+                col = (0.64 * g, 0.62 * g, 0.57 * g)
+                dx = 0.014 if (row_i + (1 if sx > 0 else 0)) % 2 == 0 else 0.0
+                x0 = (0.008 if sx > 0 else -s - dx)
+                x1 = (s + dx if sx > 0 else -0.008)
+                y0 = (0.008 if sy > 0 else -s)
+                y1 = (s if sy > 0 else -0.008)
+                mb.box(x0, y0, zz, x1, y1, zz + hh - 0.012, col, 'rock')
         zz += hh
-    mb.box(-0.245, -0.245, zz, 0.245, 0.245, zz + 0.075, (0.74, 0.72, 0.67), 'rock')
+    # 3) Dövme demir köşe kuşağı + altın/pirinç perçinler
+    mb.box(-0.222, -0.222, 0.43, 0.222, 0.222, 0.475, (0.20, 0.21, 0.24), 'metal')
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            mb.sphere((sx * 0.224, sy * 0.224, 0.452), 0.016, (1, 1, 1), (0.82, 0.64, 0.22), 'gold', 6, 4)
+    # 4) Taşkın yontma taş korniş + 4 köşe mazgal dişi (merlons) + demir başlık
+    mb.box(-0.258, -0.258, zz, 0.258, 0.258, zz + 0.072, (0.72, 0.70, 0.65), 'rock')
+    z_top = zz + 0.072
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            cx, cy = sx * 0.175, sy * 0.175
+            mb.box(cx - 0.072, cy - 0.072, z_top, cx + 0.072, cy + 0.072, z_top + 0.125, (0.66, 0.64, 0.59), 'rock')
+            mb.box(cx - 0.080, cy - 0.080, z_top + 0.125, cx + 0.080, cy + 0.080, z_top + 0.148, (0.75, 0.73, 0.68), 'rock')
+    mb.sphere((0.0, 0.0, z_top + 0.03), 0.048, (1.0, 1.0, 0.7), (0.22, 0.23, 0.26), 'metal', 8, 5)
 
 def flame_cluster(mb, c, rng, s=1.0):
     """Organik, çok katmanlı kıvrımlı alev kümesi + parlayan kor yatağı."""
@@ -436,22 +462,37 @@ BARRIER_TOWERS = [('archer', tower_archer), ('fire', tower_fire), ('double', tow
 
 def render_barriers(man):
     man.setdefault('sprites', {})
-    out = {'tiers': ['wood', 'stone', 'archer', 'fire', 'double', 'catapult'], 'walls': {}, 'towers': {}}
+    prev = man.get('barriers') or {}
+    out = {'tiers': ['wood', 'stone', 'archer', 'fire', 'double', 'catapult'],
+           'walls': dict(prev.get('walls', {})), 'towers': dict(prev.get('towers', {}))}
+    only = [a.split('=', 1)[1].split(',') for a in ARGS if a.startswith('--only=')]
+    pick = set(only[0]) if only else None
+    import time as _btime
 
     def shot(name, builder, bevel=0.0):
+        path = os.path.join(OUT, 'sprites', name + '.png')
+        sig = f'barrier_v2:{QUALITY}:{name}'
+        if pick and name not in pick:
+            return None
+        if not pick and 'checkpoint_skip' in globals() and checkpoint_skip(name, sig, path) and name in man['sprites']:
+            print(f'[RESUME SKIP] {name}.png ({QUALITY})')
+            return None
+        t0 = _btime.time()
         coll = new_coll(name)
         mb = MB()
         meta = builder(mb)
         mb.build(name, coll, bevel=bevel)
-        path = os.path.join(OUT, 'sprites', name + '.png')
         info = render_view(path, [coll], (0, 0, 0), k=2.0, emit_normal=True)
         info['file'] = rel(path)
         man['sprites'][name] = info
         drop_coll(coll)
+        if 'checkpoint_record' in globals():
+            checkpoint_record(name, sig, info['w'], info['h'], sc.cycles.samples, _btime.time() - t0, path)
         return meta or {}
 
     for mat, post, arm, bev in (('wood', wood_post, wood_arm, 0.0), ('stone', stone_post, stone_arm, 0.01)):
-        w = {'post': f'b_{mat}_post', 'arms': {}}
+        w = dict(out['walls'].get(mat) or {'post': f'b_{mat}_post', 'arms': {}})
+        w['arms'] = dict(w.get('arms', {}))
         shot(w['post'], lambda mb, post=post: post(mb, random.Random(5)), bevel=bev)
         for i, (key, d) in enumerate(ARMS.items()):
             name = f'b_{mat}_{key}'
@@ -459,15 +500,16 @@ def render_barriers(man):
             w['arms'][key] = name
         out['walls'][mat] = w
     for kind, builder in BARRIER_TOWERS:
-        entry = {}
+        entry = dict(out['towers'].get(kind, {}))
         for team in ('red', 'blue'):
             name = f'b_{kind}_{team}'
             meta = shot(name, lambda mb, builder=builder, team=team: builder(mb, team, random.Random(9)), bevel=0.006)
             entry[team] = name
-            for k2, p in meta.items():
-                if k2 == 'torches':
-                    entry['torches'] = [screen_off(tp, (0, 0, 0)) for tp in p]
-                else:
-                    entry[k2] = screen_off(p, (0, 0, 0))
+            if meta:
+                for k2, p in meta.items():
+                    if k2 == 'torches':
+                        entry['torches'] = [screen_off(tp, (0, 0, 0)) for tp in p]
+                    else:
+                        entry[k2] = screen_off(p, (0, 0, 0))
         out['towers'][kind] = entry
     man['barriers'] = out

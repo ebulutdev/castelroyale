@@ -69,11 +69,11 @@ def hoof_path(p, G):
 def stance(p, G):
     return (p % 1.0) < G['duty']
 
-# Yürüyüş: 4 vuruş (sol arka, sol ön, sağ arka, sağ ön). Dörtnal: arka çift → ön çift → havada evre.
+# Yürüyüş: 4 vuruş (16 kare ipeksi yürüyüş). Dörtnal: 12 kare akıcı dörtnal (arka çift → ön çift → havada evre).
 # S = basış evresinde toynağın gövdeye göre süpürdüğü yol; hız = S / (duty · n / fps) → ayak kayması yok.
-H_WALK = {'S': 0.2955, 'duty': 0.62, 'lift': 0.075, 'n': 12, 'fps': 12,
+H_WALK = {'S': 0.2955, 'duty': 0.62, 'lift': 0.082, 'n': 16, 'fps': 16,
           'offs': {'bl': 0.0, 'fl': 0.25, 'br': 0.5, 'fr': 0.75}}
-H_RUN = {'S': 0.40, 'duty': 0.34, 'lift': 0.15, 'n': 8, 'fps': 16,
+H_RUN = {'S': 0.41, 'duty': 0.34, 'lift': 0.165, 'n': 12, 'fps': 22,
          'offs': {'bl': 0.0, 'br': 0.1, 'fl': 0.4, 'fr': 0.5}}
 
 def horse_gait(P, t, G, body_z, pitch):
@@ -165,17 +165,18 @@ def k_walk(P, f, n):
     P.rot('r_spine', x=-0.04 + 0.03 * math.sin(ph * 2 - 0.6), z=-0.04 * math.sin(ph))
 
 def k_run(P, f, n):
-    # Dörtnal: arka çift itiş → ön çift → havada evre; gövde yunuslar, binici eyerde öne eğilip amortize eder
+    # Dörtnal: arka çift itiş → ön çift → havada evre; gövde yunuslar, binici üzengide öne eğilip hücuma kalkar
     t = f / n
     ph = 2 * math.pi * t
-    pitch = 0.09 * math.sin(ph - 0.6)
-    bz = horse_gait(P, t, H_RUN, H_BODY + 0.03 * math.sin(ph * 2 - 1.2), pitch)
-    P.rot('hneck', x=-0.35 - pitch * 1.6)
-    P.rot('hhead', x=0.1 + pitch)
-    secondary(P, ph, 1.3)
-    rider_seat(P, lean=-0.32 - pitch, sword_x=0.95)
-    P.loc('r_pelvis', z=0.03 - 0.5 * (bz - H_BODY - 0.03 * math.sin(ph * 2 - 1.2)) + 0.02 * math.sin(ph * 2 - 2.0), rel=True)
-    P.rot('r_elR', x=0.2)
+    pitch = 0.115 * math.sin(ph - 0.6)
+    bz = horse_gait(P, t, H_RUN, H_BODY + 0.036 * math.sin(ph * 2 - 1.2), pitch)
+    P.rot('hneck', x=-0.38 - pitch * 1.7)
+    P.rot('hhead', x=0.14 + pitch * 1.1)
+    secondary(P, ph, 1.55)
+    rider_seat(P, lean=-0.36 - pitch, sword_x=1.08 + 0.10 * math.sin(ph * 2 - 0.9))
+    P.loc('r_pelvis', z=0.036 - 0.5 * (bz - H_BODY - 0.036 * math.sin(ph * 2 - 1.2)) + 0.024 * math.sin(ph * 2 - 2.0), rel=True)
+    P.rot('r_elR', x=0.18)
+    P.add('r_shL', x=0.12, y=0.14)
 
 def k_attack(P, f, n):
     # 10 kare: hazırlık (kılıç geride, gövde bükülür) → vuruş 5 (at ön toynağıyla eşzamanlı yere vurur) → takip → toparlanma

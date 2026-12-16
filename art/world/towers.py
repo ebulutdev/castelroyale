@@ -495,13 +495,23 @@ def build_tower(coll, team, level, state='intact'):
 
 def render_towers(man):
     man.setdefault('sprites', {})
-    man['towers'] = {}
+    man.setdefault('towers', {})
+    only = [a.split('=', 1)[1].split(',') for a in ARGS if a.startswith('--only=')]
+    pick = set(only[0]) if only else None
+    import time as _ttime
     for team in ('red', 'blue'):
         for level in range(1, 6):
-            coll = new_coll(f'tower_{team}_{level}')
-            meta = build_tower(coll, team, level)
             name = f'tower_{team}_{level}'
+            if pick and name not in pick:
+                continue
             path = os.path.join(OUT, 'sprites', name + '.png')
+            sig = f'tower_v2:{QUALITY}:{name}'
+            if not pick and 'checkpoint_skip' in globals() and checkpoint_skip(name, sig, path) and f'{team}_{level}' in man['towers']:
+                print(f'[RESUME SKIP] {name}.png ({QUALITY})')
+                continue
+            t0 = _ttime.time()
+            coll = new_coll(name)
+            meta = build_tower(coll, team, level)
             info = render_view(path, [coll], (7.0, 7.0, 0), k=2.0, emit_normal=True)
             info['file'] = rel(path)
             man['sprites'][name] = info
@@ -513,11 +523,13 @@ def render_towers(man):
                 sname = f'{name}_{state}'
                 coll = new_coll(sname)
                 dmeta = build_tower(coll, team, level, state)
-                path = os.path.join(OUT, 'sprites', sname + '.png')
-                info = render_view(path, [coll], (7.0, 7.0, 0), k=2.0, emit_normal=True)
-                info['file'] = rel(path)
-                man['sprites'][sname] = info
+                spath = os.path.join(OUT, 'sprites', sname + '.png')
+                sinfo = render_view(spath, [coll], (7.0, 7.0, 0), k=2.0, emit_normal=True)
+                sinfo['file'] = rel(spath)
+                man['sprites'][sname] = sinfo
                 entry['states'][state] = {'sprite': sname, 'below': below, 'fires': dmeta['fires']}
                 drop_coll(coll)
             man['towers'][f'{team}_{level}'] = entry
+            if 'checkpoint_record' in globals():
+                checkpoint_record(name, sig, info['w'], info['h'], sc.cycles.samples, _ttime.time() - t0, path)
 

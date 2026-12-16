@@ -21,3 +21,9 @@ desktop.ini
 mobile/.expo/
 mobile/dist/
 *.log
+
+# yerel SQLite veritabanı
+data/
+
+# büyük ham fragman video çıktıları (GitHub dosya boyutu sınırı)
+art/trailer/out/

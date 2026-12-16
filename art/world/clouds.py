@@ -524,11 +524,11 @@ def render_clouds(man):
         tuple(bgn.inputs[0].default_value), bgn.inputs[1].default_value,
     )
 
-    cy.samples = 48 if FAST else 80
-    cy.volume_bounces = 6 if FAST else 8
+    cy.samples = 48 if FAST else (160 if QUALITY == 'ultra' else 80)
+    cy.volume_bounces = 6 if FAST else (10 if QUALITY == 'ultra' else 8)
     try:
-        cy.volume_step_rate = 0.72 if FAST else 0.55
-        cy.volume_max_steps = 512
+        cy.volume_step_rate = 0.72 if FAST else (0.40 if QUALITY == 'ultra' else 0.55)
+        cy.volume_max_steps = 768 if QUALITY == 'ultra' else 512
         cy.denoising_input_passes = 'RGB'
         cy.denoiser = 'OPENIMAGEDENOISE'
     except Exception:

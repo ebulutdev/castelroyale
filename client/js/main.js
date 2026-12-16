@@ -1,411 +1,174 @@
-// Ekranda yazı ve simge yok: yalnızca oyun sahnesi, ince bir süre çubuğu ve ekran bölünme çizgisi.
+// Kule İttifakı — Dikey (9:16) Saf Northgard 3D Kıta & 1v1 Kart Yelpazesi Kontrolcüsü
 import { SERVER_URL } from './config.js';
-import { GameScene } from './scene.js';
+import { BlitzScene } from './scene.js';
 import { store, IS_MOBILE } from './store.js';
+import { getSavedProfile } from './perf.js';
 import { sfx, unlockAudio } from './sfx.js';
-import { WeatherOverlay } from './weather.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
-const TEAM_CSS = { red: '#e04a3a', blue: '#3d82e6' };
-const weatherCanvasEl = $('weatherCanvas');
-const frostVignetteEl = $('frostVignette');
-// WebGL aktifken hava efektleri Phaser içindeki tek draw-call GpuWeatherLayer'da çalışır (0 ikincil rAF & 0 Canvas2D yükü!).
-// Yalnızca WebGL yoksa Canvas2D WeatherOverlay yedek olarak başlatılır.
-let weatherOverlay = null;
-if (weatherCanvasEl) weatherCanvasEl.style.display = 'none';
-store.onGpuWeatherReady = (gpuLayer) => {
-  if (gpuLayer && lastClimate) gpuLayer.setClimate(lastClimate);
-  if (weatherOverlay) {
-    weatherOverlay.destroy();
-    weatherOverlay = null;
-  }
-  if (weatherCanvasEl) weatherCanvasEl.style.display = 'none';
+const TOKEN_KEY = 'kule_player_token';
+const NICK_KEY = 'kule_player_nick';
+
+const SEASON_LABELS = { spring: 'İlkbahar', summer: 'Yaz', autumn: 'Sonbahar', winter: 'Kış' };
+const SEASON_SVGS = {
+  spring: '<svg viewBox="0 0 20 20" fill="none"><path d="M10 17V9M10 10C10 6.5 13 4 16.5 4c0 3.8-2.5 6.5-6.5 6.5M10 12.5C10 9.5 7.2 7 3.8 7c0 3.2 2.4 5.5 6.2 5.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  summer: '<svg viewBox="0 0 20 20" fill="none"><circle cx="10" cy="10" r="3.6" stroke="currentColor" stroke-width="1.7"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M15.3 4.7l-1.6 1.6M6.3 13.7l-1.6 1.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  autumn: '<svg viewBox="0 0 20 20" fill="none"><path d="M10 17V6M10 3l2.2 3.8L16 6.2l-2.3 3.2L15 12l-5-1.2L5 12l1.3-2.6L4 6.2l3.8.6L10 3z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
+  winter: '<svg viewBox="0 0 20 20" fill="none"><path d="M10 2.5v15M3.5 6.25l13 7.5M16.5 6.25l-13 7.5M8 4l2 2 2-2M8 16l2-2 2 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
-
-// Mevsim ve hava durumu etiketleri + keskin vektörel kuzey ikonları
-const SEASON_META = {
-  spring: {
-    name: 'İlkbahar', color: '#74e08a', announce: 'İLKBAHAR · KARLAR ERİYOR',
-    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M17 8C8 10 5.9 16.17 3.82 21.34l1.89.66.95-2.3c.48.17.98.3 1.34.3C19 20 22 3 22 3c-1 2-8 2.25-13 3.25S2 11.5 2 13.5s1.75 3.75 1.75 3.75C7 8 17 8 17 8z"/></svg>',
-  },
-  summer: {
-    name: 'Yaz', color: '#f6c453', announce: 'YAZ GELDİ · GÜNEŞLİ ÇAYIRLAR',
-    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="5"/><path d="M12 1v3M12 20v3M4.22 4.22l2.12 2.12M17.66 17.66l2.12 2.12M1 12h3M20 12h3M4.22 19.78l2.12-2.12M17.66 6.34l2.12-2.12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
-  },
-  autumn: {
-    name: 'Sonbahar', color: '#e87a3d', announce: 'SONBAHAR · YAPRAK DÖKÜMÜ',
-    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 5.2 4.8-1.4-2.1 4.4 4.1 2-4.4 2.1.8 3.2-4.4-1.3V22h-2v-5.8l-4.4 1.3.8-3.2L3 12.2l4.1-2L5 5.8l4.8 1.4z"/></svg>',
-  },
-  winter: {
-    name: 'Kış', color: '#94d2ff', announce: 'KIŞ GELDİ · TİPİ YAKLAŞIYOR',
-    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/></svg>',
-  },
-};
-const WEATHER_LABEL = {
-  clear: 'Güneşli',
-  rain: 'Yağmur',
-  storm: 'Fırtına',
-  leaves: 'Rüzgâr',
-  pollen: 'Esinti',
-  snow: 'Kar Yağışı',
-  blizzard: 'Tipi!',
-};
-const WEATHER_SVG = {
-  rain: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 2.2C8 2.2 4 6.8 4 9.8a4 4 0 0 0 8 0C12 6.8 8 2.2 8 2.2z"/></svg>',
-  storm: '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M9.4 1.5L3.6 9h3.9l-1 5.5L12.4 7H8.5l.9-5.5z"/></svg>',
-  leaves: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 6h8a2 2 0 1 0-2-2M2 10h10a2 2 0 1 1-2 2"/></svg>',
-  snow: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 2v12M2 8h12M3.8 3.8l8.4 8.4M12.2 3.8l-8.4 8.4"/></svg>',
-  blizzard: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 5.5h9a2 2 0 1 0-2-2M2 10.5h11a1.8 1.8 0 1 1-1.8 1.8"/><circle cx="4.5" cy="13" r="1" fill="currentColor" stroke="none"/></svg>',
-};
-
-let lastSeasonKey = null;
-let lastClimate = null;
-let tipOpen = false;
-let tipTimer = null;
-
-const seasonCache = {
-  hud: null,
-  dial: null,
-  ico: null,
-  wx: null,
-  year: null,
-  prog: null,
-  tip: null,
-  tipSeason: null,
-  tipWeather: null,
-  tipEta: null,
-  cls: '',
-  wxKey: '',
-  yearTxt: '',
-  progPct: -1,
-  tipSeasonTxt: '',
-  tipWeatherTxt: '',
-  tipEtaTxt: '',
-};
-
-function ensureSeasonEls() {
-  if (seasonCache.hud) return true;
-  seasonCache.hud = $('hud');
-  if (!seasonCache.hud) return false;
-  seasonCache.dial = $('seasonDial');
-  seasonCache.ico = $('seasonIco');
-  seasonCache.wx = $('seasonWx');
-  seasonCache.year = $('seasonYear');
-  seasonCache.prog = seasonCache.dial?.querySelector('.s-ring .prog') || null;
-  seasonCache.tip = $('seasonTip');
-  seasonCache.tipSeason = $('tipSeason');
-  seasonCache.tipWeather = $('tipWeather');
-  seasonCache.tipEta = $('tipEta');
-  if (seasonCache.dial) {
-    seasonCache.dial.addEventListener('pointerdown', (ev) => {
-      ev.stopPropagation();
-      haptic('light');
-    });
-    seasonCache.dial.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      seasonCache.dial.blur?.();
-      sfx.click();
-      toggleSeasonTip();
-    });
-  }
-  return true;
-}
-
-function formatDuration(sec) {
-  const s = Math.max(0, Math.round(sec));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  if (m <= 0) return `${r} sn`;
-  return r > 0 ? `${m} dk ${r} sn` : `${m} dk`;
-}
-
-function formatClimateEta(cl) {
-  const dur = Math.max(4, cl.dur || 60);
-  const rem = Math.max(0, cl.timeLeft ?? 0);
-  const nextName = SEASON_META[cl.nextSeason]?.name || 'Sonraki';
-  if (cl.season === 'winter') {
-    const snowPct = Math.round(Math.max(0, Math.min(1, cl.snow || 0)) * 100);
-    return `Bahara ${formatDuration(rem)} · Kar %${snowPct}`;
-  }
-  const idx = cl.seasonIdx ?? 0;
-  const toWinter = Math.max(0, (2 - idx) * dur + rem);
-  if (idx === 2) return `Kışa ${formatDuration(rem)}`;
-  return `${nextName}: ${rem}s · Kışa ${formatDuration(toWinter)}`;
-}
-
-function renderSeasonTip(cl) {
-  if (!cl || !seasonCache.tip) return;
-  const meta = SEASON_META[cl.season] || SEASON_META.spring;
-  const titleTxt = `Yıl ${cl.year} · ${meta.name}`;
-  if (seasonCache.tipSeasonTxt !== titleTxt) {
-    seasonCache.tipSeasonTxt = titleTxt;
-    seasonCache.tipSeason.textContent = titleTxt;
-  }
-  const wxTxt = WEATHER_LABEL[cl.weather] || 'Açık';
-  if (seasonCache.tipWeatherTxt !== wxTxt) {
-    seasonCache.tipWeatherTxt = wxTxt;
-    seasonCache.tipWeather.textContent = wxTxt;
-  }
-  const etaTxt = formatClimateEta(cl);
-  if (seasonCache.tipEtaTxt !== etaTxt) {
-    seasonCache.tipEtaTxt = etaTxt;
-    seasonCache.tipEta.textContent = etaTxt;
-  }
-}
-
-function closeSeasonTip() {
-  if (!tipOpen) return;
-  tipOpen = false;
-  if (tipTimer) { clearTimeout(tipTimer); tipTimer = null; }
-  seasonCache.tip?.classList.remove('on');
-}
-
-function toggleSeasonTip() {
-  if (!ensureSeasonEls() || !seasonCache.tip) return;
-  if (tipOpen) {
-    closeSeasonTip();
-    return;
-  }
-  tipOpen = true;
-  if (lastClimate) renderSeasonTip(lastClimate);
-  seasonCache.tip.classList.add('on');
-  if (tipTimer) clearTimeout(tipTimer);
-  tipTimer = setTimeout(closeSeasonTip, 2800);
-}
-
-function updateSeasonHud(cl) {
-  if (!cl) return;
-  lastClimate = cl;
-  if (store.gpuWeather) store.gpuWeather.setClimate(cl);
-  else if (weatherOverlay) weatherOverlay.setClimate(cl);
-  if (!ensureSeasonEls()) return;
-
-  const meta = SEASON_META[cl.season] || SEASON_META.spring;
-  const cls = 's-' + cl.season;
-  if (seasonCache.cls !== cls) {
-    if (seasonCache.cls) seasonCache.hud.classList.remove(seasonCache.cls);
-    seasonCache.hud.classList.add(cls);
-    seasonCache.cls = cls;
-  }
-  if (lastSeasonKey !== cl.season) {
-    seasonCache.ico.innerHTML = meta.svg;
-    seasonCache.dial?.setAttribute('aria-label', `Yıl ${cl.year} ${meta.name}`);
-    if (lastSeasonKey !== null) {
-      sfx.seasonChange(cl.season);
-      banner(meta.announce, meta.color, true);
-    }
-    lastSeasonKey = cl.season;
-  }
-
-  // Aktif hava durumu mikro rozeti (güneşli/esinti temiz kalır, yağmur/fırtına/kar/tipi ikon gösterir)
-  const wxKey = WEATHER_SVG[cl.weather] ? cl.weather : '';
-  if (seasonCache.wx && seasonCache.wxKey !== wxKey) {
-    seasonCache.wxKey = wxKey;
-    seasonCache.wx.innerHTML = wxKey ? WEATHER_SVG[wxKey] : '';
-    seasonCache.wx.classList.toggle('on', !!wxKey);
-  }
-
-  // Türkçe Cinzel fallback tuzağını önlemek için doğrudan büyük ASCII harfle yaz
-  const yearTxt = `YIL ${cl.year}`;
-  if (seasonCache.yearTxt !== yearTxt) {
-    seasonCache.yearTxt = yearTxt;
-    seasonCache.year.textContent = yearTxt;
-  }
-
-  // SVG halka dirty-check: yalnız tam sayı yüzdesi (%0..%100) değiştiğinde attribute güncelle!
-  if (seasonCache.prog) {
-    const pct = Math.round(Math.max(0, Math.min(1, cl.prog)) * 100);
-    if (seasonCache.progPct !== pct) {
-      seasonCache.progPct = pct;
-      seasonCache.prog.setAttribute('stroke-dashoffset', String(pct));
-    }
-  }
-
-  if (tipOpen) renderSeasonTip(cl);
-}
-
-window.addEventListener('pointerdown', unlockAudio, { passive: true, once: true });
-
-store.manifest = await fetch('assets/manifest.json').then((r) => r.json());
-store.sfx = sfx;
-
-// Uzun telefonlarda (19.5:9 / 20:9) sağ-sol köprüleri kırpmadan tam ekran dolduran dinamik tuval boyutu
-const appRect = app.getBoundingClientRect();
-const viewAspect = appRect.width > 0 ? appRect.height / appRect.width : 16 / 9;
-const GAME_W = 720;
-const GAME_H = Math.round(GAME_W * Math.max(1.5, Math.min(2.35, viewAspect)));
-
-window.game = new Phaser.Game({
-  type: Phaser.AUTO,
-  parent: 'game',
-  backgroundColor: '#070d14',
-  scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH, width: GAME_W, height: GAME_H },
-  render: {
-    antialias: !IS_MOBILE,
-    mipmapFilter: IS_MOBILE ? 'LINEAR' : 'LINEAR_MIPMAP_LINEAR',
-    powerPreference: IS_MOBILE ? 'default' : 'high-performance',
-  },
-  input: { activePointers: 3 },
-  scene: [GameScene],
-});
-window.game.events.once('ready', () => {
-  // WebGL olmayan nadir tarayıcılarda yedek Canvas2D hava katmanını başlat
-  if (window.game.renderer?.type !== Phaser.WEBGL && weatherCanvasEl && !weatherOverlay) {
-    weatherCanvasEl.style.display = '';
-    weatherOverlay = new WeatherOverlay(weatherCanvasEl, frostVignetteEl);
-    if (lastClimate) weatherOverlay.setClimate(lastClimate);
-  }
-});
-
-// Bariyer kutuları: dokununca seçilir, haritada basılı tutup sürükleyince o bariyer uzar
+let _lastSeasonSvg = '';
 const KINDS = ['wood', 'stone', 'archer', 'fire', 'double', 'catapult'];
-const PLACE = [0, 1, 3, 6, 10, 15, 21];
-const CAMPS = [[11, 'knight', 14], [12, 'archer', 10], [13, 'mine', 6], [14, 'cook', 6], [15, 'scout', 8]];
-const COST = { ...Object.fromEntries(PLACE.map((c, i) => [i, c])), 11: 14, 12: 10, 13: 6, 14: 6, 15: 8 };
-const boxes = [];
-function costTag(n) {
-  const t = document.createElement('span');
-  t.className = 'cost';
-  t.textContent = n;
-  return t;
-}
-
-// Tek şeritli Northgard üst kaynak çubuğu: altın, erzak, ordu + 3 turluk maç skoru pimleri.
-// Sabit ch genişliği sayesinde sayılar büyüyüp küçülürken ikonlar milim kaymaz.
-const hud = {};
-const scoreCache = { mePips: null, enPips: null, key: '' };
-function setupHud() {
-  const I = store.manifest.icons;
-  for (const [id, icon] of [['rGold', I.coin], ['rFood', I.food], ['rArmy', I.helmet]]) {
-    const el = $(id);
-    el.querySelector('i').style.backgroundImage = `url(${icon})`;
-    hud[id] = {
-      el,
-      b: el.querySelector('b'),
-      rate: el.querySelector('.rate'),
-      v: null,
-      text: '',
-      rateText: '',
-      low: false,
-      full: false,
-    };
-  }
-  const sc = $('rScore');
-  if (sc) {
-    scoreCache.mePips = sc.querySelectorAll('.pips.me .pip');
-    scoreCache.enPips = sc.querySelectorAll('.pips.en .pip');
-    scoreCache.key = '';
-  }
-}
-function updateScorePips(wins, me) {
-  if (!wins || !scoreCache.mePips || !me) return;
-  const en = me === 'red' ? 'blue' : 'red';
-  const mw = wins[me] || 0;
-  const ew = wins[en] || 0;
-  const k = `${mw}_${ew}`;
-  if (scoreCache.key === k) return;
-  scoreCache.key = k;
-  for (let i = 0; i < scoreCache.mePips.length; i++) scoreCache.mePips[i].classList.toggle('on', i < mw);
-  for (let i = 0; i < scoreCache.enPips.length; i++) scoreCache.enPips[i].classList.toggle('on', i < ew);
-}
-function setRes(id, v, text, opts = {}) {
-  const h = hud[id];
-  if (!h) return;
-  if (h.v !== null && v !== h.v) {
-    const dir = v > h.v ? 'up' : 'down';
-    h.el.classList.remove('up', 'down');
-    requestAnimationFrame(() => h.el.classList.add(dir));
-  }
-  h.v = v;
-  if (h.text !== text) {
-    h.text = text;
-    h.b.textContent = text;
-  }
-  if (h.rate) {
-    const rt = opts.rate > 0 ? `+${opts.rate}` : '';
-    if (h.rateText !== rt) {
-      h.rateText = rt;
-      h.rate.textContent = rt;
-      h.rate.classList.toggle('on', opts.rate > 0);
-    }
-  }
-  const isLow = !!opts.low;
-  if (h.low !== isLow) {
-    h.low = isLow;
-    h.el.classList.toggle('low', isLow);
-  }
-  const isFull = !!opts.full;
-  if (h.full !== isFull) {
-    h.full = isFull;
-    h.el.classList.toggle('full', isFull);
-  }
-}
-// Yapı kartları: altta üç kategori madalyonu (Kışla / Hizmet / Savunma). Dokununca kartlar haritanın üzerinde
-// kutusuz bir yelpaze olarak açılır. Karta dokun = seç (deste kapanır, madalyon kalkıp parlar; haritada basılı tutup
-// yerleştir). Parlayan madalyona tekrar dokun = seçimi bırak.
-const CARD = {
-  11: { name: 'Atlı Kışlası', info: '7 sn · 3 yemek', r: 'e' },
-  12: { name: 'Okçu Kampı', info: '5 sn · 2 yemek', r: 'r' },
-  13: { name: 'Maden', info: '+1 altın / 2.5 sn', r: 'c' },
-  14: { name: 'Aşçı Kampı', info: '+1 yemek / 2 sn', r: 'c' },
-  15: { name: 'Gözcü', info: 'Bulutları açar', r: 'r' },
-  1: { name: 'Ahşap Duvar', info: 'Engel · 150 can', r: 'c' },
-  2: { name: 'Taş Duvar', info: 'Engel · 420 can', r: 'c' },
-  3: { name: 'Okçu Kulesi', info: 'Menzil 4.2', r: 'r' },
-  4: { name: 'Ateş Kulesi', info: 'Yakar · menzil 4.5', r: 'r' },
-  5: { name: 'Çifte Kule', info: 'Çift atış · menzil 5', r: 'e' },
-  6: { name: 'Mancınık', info: 'Alan hasarı · menzil 7.5', r: 'l' },
+const CAMP_KIND_MAP = { 11: 'knight', 12: 'archer', 13: 'mine', 14: 'cook', 15: 'scout', 16: 'lumber', 17: 'outpost' };
+const CARD_META = {
+  11: { name: 'Atlı Kışla', r: 'e' },
+  12: { name: 'Okçu Kampı', r: 'r' },
+  16: { name: 'Oduncu', r: 'c' },
+  13: { name: 'Maden', r: 'c' },
+  14: { name: 'Aşçı', r: 'c' },
+  15: { name: 'İzci', r: 'r' },
+  17: { name: 'Karakol', r: 'l' },
+  1:  { name: 'Ahşap Duvar', r: 'c' },
+  2:  { name: 'Taş Duvar', r: 'c' },
+  3:  { name: 'Okçu Kulesi', r: 'r' },
+  4:  { name: 'Ateş Kulesi', r: 'r' },
+  5:  { name: 'Çifte Kule', r: 'e' },
+  6:  { name: 'Mancınık', r: 'l' },
 };
 const CATS = [
   { id: 'army', name: 'Kışla', tiers: [11, 12] },
-  { id: 'eco', name: 'Hizmet', tiers: [13, 14, 15] },
+  { id: 'eco', name: 'Hizmet', tiers: [16, 13, 14, 15, 17] },
   { id: 'def', name: 'Savunma', tiers: [1, 2, 3, 4, 5, 6] },
 ];
-let openCat = null;
-// Kart görseli: art/world/cards.py'nin stüdyo portresi (manifest.cards); yoksa oyundaki sprite'a düşer.
-function cardKey(tier, team) {
-  if (tier >= 11) return `camp_${CAMPS.find((c) => c[0] === tier)[1]}_${team}`;
-  if (tier <= 2) return `wall_${KINDS[tier - 1]}`;
-  return `tower_${KINDS[tier - 1]}_${team}`;
-}
-function cardArt(tier, team) {
-  const M = store.manifest;
-  const card = M.cards?.[cardKey(tier, team)];
-  if (card) return { bg: `url(${card.file})`, wall: false };
-  const B = M.barriers;
-  if (tier >= 11) return { bg: `url(${M.sprites[M.camps[CAMPS.find((c) => c[0] === tier)[1]][team]].file})`, wall: false };
-  const kind = KINDS[tier - 1];
-  if (tier <= 2) return { bg: `url(${M.sprites[B.walls[kind].post].file}), url(${M.sprites[B.walls[kind].arms.px].file})`, wall: true };
-  return { bg: `url(${M.sprites[B.towers[kind][team]].file})`, wall: false };
-}
-function setTool(t) {
-  store.tool = t;
-  for (const b of boxes) b.classList.toggle('sel', +b.dataset.tier === t);
-  const pal = $('palette');
-  for (const c of pal.querySelectorAll('.cat')) {
-    const has = CATS.find((k) => k.id === c.dataset.cat).tiers.includes(t);
-    c.classList.toggle('has', has);
-    c.querySelector('.pick').style.backgroundImage = has ? cardArt(t, store.myTeam).bg : '';
-    c.querySelector('.pick').classList.toggle('wall', has && t <= 2);
+
+export function toolCost(code) {
+  if (code >= 11) {
+    const c = store.config?.camps?.[code];
+    return c ? { gold: c.gold, wood: c.wood } : { gold: 20, wood: 20 };
   }
+  const tiers = store.config?.tiers;
+  if (!tiers) return { gold: 4, wood: 4 };
+  let gold = 0, wood = 0;
+  for (let i = 1; i <= code; i++) {
+    if (tiers[i]) { gold += tiers[i].gold; wood += tiers[i].wood; }
+  }
+  return { gold, wood };
 }
+
+function getOrMakeToken() {
+  try {
+    let t = localStorage.getItem(TOKEN_KEY);
+    if (!t) {
+      t = 'tk_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+      localStorage.setItem(TOKEN_KEY, t);
+    }
+    return t;
+  } catch { return 'tk_' + Math.random().toString(36).slice(2, 12); }
+}
+function getSavedNick() {
+  try { return localStorage.getItem(NICK_KEY) || ''; } catch { return ''; }
+}
+function haptic(style = 'light') {
+  try { window.ReactNativeWebView?.postMessage(JSON.stringify({ type: 'haptic', style })); } catch {}
+}
+store.haptic = haptic;
+
+let toastTimer = null;
+function showToast(msg) {
+  const el = $('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('on'), 1800);
+}
+store.onToast = showToast;
+
+const cardEls = [];
+let openCat = null;
+
+function cardArt(tier, team = 'blue') {
+  const M = store.manifest;
+  if (!M) return { bg: '', wall: false };
+  if (tier === 16) {
+    const f = M.blitz_structures?.c_lumber?.file || 'assets/props/c_lumber.webp';
+    return { bg: `url('${f}')`, wall: false };
+  }
+  if (tier === 17) {
+    const f = M.blitz_structures?.outpost_frontier?.file || 'assets/props/outpost_frontier.webp';
+    return { bg: `url('${f}')`, wall: false };
+  }
+  if (tier === 15) {
+    const f = M.blitz_structures?.scout_tower_2?.file || 'assets/props/scout_tower_2.webp';
+    return { bg: `url('${f}')`, wall: false };
+  }
+  if (tier >= 11) {
+    const ck = `camp_${CAMP_KIND_MAP[tier]}_${team}`;
+    const card = M.cards?.[ck];
+    if (card?.file) return { bg: `url('${card.file}')`, wall: false };
+    const sp = M.camps?.[CAMP_KIND_MAP[tier]]?.[team];
+    return { bg: sp && M.sprites?.[sp]?.file ? `url('${M.sprites[sp].file}')` : '', wall: false };
+  }
+  const kind = KINDS[tier - 1];
+  const ck = tier <= 2 ? `wall_${kind}` : `tower_${kind}_${team}`;
+  const card = M.cards?.[ck];
+  if (card?.file) return { bg: `url('${card.file}')`, wall: false };
+  const B = M.barriers;
+  if (tier <= 2 && B?.walls?.[kind]) {
+    return {
+      bg: `url('${M.sprites[B.walls[kind].post].file}'), url('${M.sprites[B.walls[kind].arms.px].file}')`,
+      wall: true,
+    };
+  }
+  const tk = B?.towers?.[kind]?.[team];
+  return { bg: tk && M.sprites?.[tk]?.file ? `url('${M.sprites[tk].file}')` : '', wall: false };
+}
+
+function setTool(t) {
+  store.tool = Number(t) || 0;
+  for (const el of cardEls) el.classList.toggle('sel', Number(el.dataset.tier) === store.tool);
+  const pal = $('palette');
+  if (pal) {
+    for (const c of pal.querySelectorAll('.cat')) {
+      const cat = CATS.find((k) => k.id === c.dataset.cat);
+      const has = !!cat && cat.tiers.includes(store.tool);
+      c.classList.toggle('has', has);
+      const pick = c.querySelector('.pick');
+      if (pick) {
+        const art = has ? cardArt(store.tool, 'blue') : { bg: '', wall: false };
+        pick.style.backgroundImage = art.bg;
+        pick.classList.toggle('wall', has && art.wall);
+      }
+    }
+  }
+  if (store.tool > 0) {
+    const me = store.players[store.myPlayerId];
+    if (store.scene && store.scene.cameras.main.zoom < 0.34 && me) {
+      store.scene.zoomToZone(me.homeZoneId, store.scene.tacticalZoom, 480);
+    }
+  }
+  store.scene?.onToolChanged?.(store.tool);
+}
+store.setTool = setTool;
+
 function openTray(id) {
   openCat = openCat === id ? null : id;
   const pal = $('palette');
+  if (!pal) return;
   pal.classList.toggle('open', !!openCat);
   app.classList.toggle('tray', !!openCat);
   for (const c of pal.querySelectorAll('.cat')) c.classList.toggle('act', c.dataset.cat === openCat);
-  for (const t of pal.querySelectorAll('.tray .hand')) t.classList.toggle('on', t.dataset.cat === openCat);
+  for (const h of pal.querySelectorAll('.tray .hand')) h.classList.toggle('on', h.dataset.cat === openCat);
 }
 store.closeTray = () => {
-  closeSeasonTip();
   if (openCat) openTray(openCat);
 };
-function buildPalette(team) {
+
+function buildPalette() {
   const pal = $('palette');
+  if (!pal || !store.manifest) return;
   pal.innerHTML = '';
-  boxes.length = 0;
+  cardEls.length = 0;
   const stop = (el) => el.addEventListener('pointerdown', (ev) => ev.stopPropagation());
 
   const tray = document.createElement('div');
@@ -423,238 +186,381 @@ function buildPalette(team) {
     hand.style.setProperty('--n', total);
 
     cat.tiers.forEach((tier, i) => {
-      const c = CARD[tier];
-      const art = cardArt(tier, team);
+      const meta = CARD_META[tier];
+      const art = cardArt(tier, 'blue');
+      const cost = toolCost(tier);
       const el = document.createElement('button');
-      el.className = `card r-${c.r}`;
-      el.dataset.tier = tier;
-      // yelpaze açısı için merkezden uzaklık (--mid)
-      const mid = i - (total - 1) / 2;
-      el.style.setProperty('--i', i);
-      el.style.setProperty('--mid', mid);
-      // açıklama metni yok; yapı görseli kart çerçevesinden dışarı taşar
+      el.type = 'button';
+      el.className = `card r-${meta.r}`;
+      el.dataset.tier = String(tier);
+      el.style.setProperty('--i', String(i));
+      el.style.setProperty('--mid', String(i - (total - 1) / 2));
       el.innerHTML = `
         <div class="plate"><div class="bg"></div></div>
         <div class="art${art.wall ? ' wall' : ''}"></div>
-        <div class="name">${c.name}</div>
-        <div class="gem"><b>${COST[tier]}</b></div>
+        <div class="name">${meta.name}</div>
+        <div class="gem"><b>${cost.gold}</b></div>
+        <div class="wcost">${cost.wood}O</div>
         <div class="lim"></div>`;
       el.querySelector('.art').style.backgroundImage = art.bg;
+      el._gemB = el.querySelector('.gem b');
+      el._wcost = el.querySelector('.wcost');
       el._limEl = el.querySelector('.lim');
-      el._poor = false;
-      el._full = false;
-      el._limTxt = '';
 
       el.addEventListener('pointerdown', () => haptic('light'));
       el.addEventListener('click', () => {
+        unlockAudio();
         el.blur?.();
         if (el.classList.contains('poor')) {
           haptic('heavy');
-          sfx.deny();
+          sfx.deny?.();
           el.classList.remove('deny');
           void el.offsetWidth;
           el.classList.add('deny');
           return;
         }
         haptic('medium');
-        sfx.click();
+        sfx.click?.();
         setTool(store.tool === tier ? 0 : tier);
         if (store.tool) openTray(openCat);
       });
-      boxes.push(el);
+      cardEls.push(el);
       hand.appendChild(el);
     });
     tray.appendChild(hand);
 
     const b = document.createElement('button');
+    b.type = 'button';
     b.className = 'cat c-' + cat.id;
     b.dataset.cat = cat.id;
-    const art = cardArt(cat.tiers[cat.id === 'def' ? 2 : 0], team);
-    b.innerHTML = `<div class="medal"><div class="art"></div><div class="pick"></div><div class="ring"></div></div><div class="label">${cat.name}</div>`;
+    const repTier = cat.id === 'def' ? 3 : cat.id === 'eco' ? 13 : 11;
+    const art = cardArt(repTier, 'blue');
+    b.innerHTML = `<div class="medal"><div class="art"></div><div class="pick"></div></div><div class="label">${cat.name}</div>`;
     b.querySelector('.art').style.backgroundImage = art.bg;
     b.addEventListener('pointerdown', () => haptic('light'));
     b.addEventListener('click', () => {
+      unlockAudio();
       b.blur?.();
       const hasSelected = cat.tiers.includes(store.tool);
       if (hasSelected && !openCat) {
-        sfx.click();
+        sfx.click?.();
         setTool(0);
         return;
       }
-      if (openCat !== cat.id) sfx.cardOpen();
-      else sfx.click();
+      if (openCat !== cat.id) sfx.cardOpen?.();
+      else sfx.click?.();
       openTray(cat.id);
     });
     stop(b);
     dock.appendChild(b);
   }
   pal.append(tray, dock);
+  refreshCardStates();
 }
 
-const socket = io(SERVER_URL);
-const urlRoom = new URLSearchParams(location.search).get('room');
+function refreshCardStates() {
+  const me = store.players[store.myPlayerId];
+  const zid = store.selectedZoneId ?? me?.homeZoneId;
+  for (const el of cardEls) {
+    const tier = Number(el.dataset.tier);
+    const cost = toolCost(tier);
+    if (el._gemB) el._gemB.textContent = String(cost.gold);
+    if (el._wcost) el._wcost.textContent = `${cost.wood}O`;
+    if (!me) continue;
 
-// Expo / React Native WebView yerel dokunsal titreşim köprüsü (tarayıcıda sessizce atlanır)
-function haptic(style = 'light') {
-  try {
-    window.ReactNativeWebView?.postMessage(JSON.stringify({ type: 'haptic', style }));
-  } catch {}
+    let full = false;
+    if (tier >= 11 && tier !== 17 && zid !== undefined && zid !== null) {
+      const cfg = store.config?.camps?.[tier];
+      const maxP = cfg?.maxPerZone || 2;
+      const have = store.structures.filter((s) => s.ownerId === me.id && s.zoneId === zid && s.code === tier).length;
+      full = have >= maxP;
+      if (el._limEl) el._limEl.textContent = `${have}/${maxP}`;
+    } else if (el._limEl) {
+      el._limEl.textContent = '';
+    }
+    const poor = me.gold < cost.gold || me.wood < cost.wood || full;
+    el.classList.toggle('poor', poor);
+    el.classList.toggle('full', full);
+  }
 }
-// Android geri tuşu (Expo WebView): önce açık ipucu/tepsiyi, sonra seçili aracı/birlikleri kapatır
+
 window.__handleMobileBack = () => {
-  if (tipOpen) {
-    closeSeasonTip();
-    haptic('light');
-    return true;
-  }
-  if (openCat) {
-    store.closeTray?.();
-    haptic('light');
-    return true;
-  }
-  if (store.tool) {
-    setTool(0);
-    haptic('light');
-    return true;
-  }
-  const sc = window.game?.scene?.getScene?.('game');
-  if (sc && sc.sel && sc.sel.size > 0) {
-    sc.clearSel();
-    haptic('light');
-    return true;
-  }
+  if (openCat) { store.closeTray(); return true; }
+  if (store.tool) { setTool(0); return true; }
   return false;
 };
 
-store.haptic = haptic;
-store.tap = () => {
-  haptic('light');
-  socket.emit('action', { type: 'tap' });
-};
-store.send = (a) => {
-  if (a?.type === 'attack') {
-    haptic('heavy');
-    sfx.attack();
-  } else if (a?.type === 'camp' || a?.type === 'build') {
-    haptic('medium');
-    sfx.build();
-  } else if (a?.type === 'upgrade') {
-    haptic('medium');
-    sfx.upgrade();
-  }
-  socket.emit('action', a);
-};
+async function boot() {
+  try {
+    const res = await fetch('assets/manifest.json');
+    if (res.ok) store.manifest = await res.json();
+  } catch {}
+  try {
+    const cRes = await fetch(store.manifest?.continent3d || 'assets/continent/meta.json');
+    if (cRes.ok) store.continent3d = await cRes.json();
+  } catch {}
+  buildPalette();
 
-// Ekran ortasında kısa duyuru
-function banner(text, color, small) {
-  const b = $('banner');
-  b.classList.toggle('small', !!small);
-  b.textContent = text;
-  b.style.setProperty('--c', color);
-  b.classList.remove('on');
-  void b.offsetWidth;
-  b.classList.add('on');
-}
-store.banner = banner;
-store.setDivider = (on) => $('split').classList.toggle('on', on);
+  const profile = getSavedProfile();
+  const maxDpr = IS_MOBILE ? (profile === 'eco' ? 1.0 : 1.5) : Math.min(2, window.devicePixelRatio || 1);
+  const w = Math.max(320, app.clientWidth || window.innerWidth);
+  const h = Math.max(480, app.clientHeight || window.innerHeight);
 
-// Otomatik eşleşme: ?room= varsa o odaya, yoksa bekleyen bir rakibe
-socket.on('connect', () => {
-  const code = store.roomCode || urlRoom;
-  if (code) socket.emit('room:join', { code }, (res) => (res?.ok ? enterRoom(res) : socket.emit('quick', {}, enterRoom)));
-  else socket.emit('quick', {}, enterRoom);
-});
+  window.game = new Phaser.Game({
+    type: Phaser.AUTO,
+    parent: 'game',
+    backgroundColor: '#0b1622',
+    scale: { mode: Phaser.Scale.RESIZE, width: w, height: h },
+    render: { antialias: true, powerPreference: 'high-performance', resolution: maxDpr },
+    scene: [BlitzScene],
+  });
 
-function enterRoom(res) {
-  if (!res?.ok) return;
-  store.myTeam = res.team;
-  store.config = res.config;
-  store.roomCode = res.code;
-  history.replaceState(null, '', `?room=${res.code}`);
-  app.style.setProperty('--me', TEAM_CSS[res.team]);
-  app.style.setProperty('--en', TEAM_CSS[res.team === 'red' ? 'blue' : 'red']);
-  buildPalette(res.team);
-  setupHud();
-  ensureSeasonEls();
+  const syncCanvasSize = () => {
+    const cw = Math.max(320, app.clientWidth);
+    const ch = Math.max(400, app.clientHeight);
+    window.game?.scale?.resize(cw, ch);
+  };
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(syncCanvasSize).observe(app);
+  window.addEventListener('resize', syncCanvasSize);
+
+  setupUiHandlers();
+  connectServer();
 }
 
-let lastPhase = null;
-const domCache = { timerCls: '', timerScale: '', building: null };
-const timerEl = $('timer');
-const timerFillEl = $('timerFill');
-const paletteEl = $('palette');
-const hudEl = $('hud');
-socket.on('state', (s) => {
-  store.state = s;
-  store.seq++;
-  store.shots.push(...s.shots);
+let socket = null;
+function connectServer() {
+  socket = io(SERVER_URL);
+  const urlInvite = new URLSearchParams(location.search).get('invite');
+  const nickInput = $('nickInput');
+  const savedNick = getSavedNick();
+  if (nickInput && savedNick) nickInput.value = savedNick;
 
-  // Süre çubuğu yalnız süreli aşamada (yalnız değişince DOM'a yaz!)
-  const timed = (s.phase === 'prep' || s.phase === 'battle') && s.phaseDur > 0;
-  const tCls = timed ? s.phase : '';
-  if (domCache.timerCls !== tCls) {
-    domCache.timerCls = tCls;
-    timerEl.className = tCls;
-  }
-  const tScale = timed ? (s.timeLeft / s.phaseDur).toFixed(3) : '0';
-  if (domCache.timerScale !== tScale) {
-    domCache.timerScale = tScale;
-    timerFillEl.style.transform = `scaleX(${tScale})`;
-  }
-  if (s.climate) updateSeasonHud(s.climate);
+  socket.on('connect', () => {
+    socket.emit('auth', { token: getOrMakeToken(), nickname: (nickInput?.value || savedNick || '').trim(), inviteCode: urlInvite || null }, (res) => {
+      if (!res?.ok) return showToast(res?.error || 'Bağlantı hatası');
+      applyContinentInit(res, !!res.reconnected);
+    });
+  });
 
-  const building = s.phase === 'prep' || s.phase === 'waiting';
-  if (domCache.building !== building) {
-    domCache.building = building;
-    paletteEl.classList.toggle('on', building);
-    hudEl.classList.toggle('battle', !building);
+  socket.on('continent:init', (payload) => applyContinentInit(payload, false));
+  socket.on('continent:reconnect', (payload) => applyContinentInit(payload, true));
+  socket.on('continent:slotUpdated', (ev) => {
+    if (ev.continentId !== store.continentId) return;
+    store.slots[ev.slotIndex] = ev.player.id;
+    store.players[ev.player.id] = ev.player;
+    if (ev.zoneOwners) store.zoneOwners = ev.zoneOwners;
+    updateLandingMeta();
+    store.scene?.syncState();
+  });
+
+  socket.on('continent:state', (st) => {
+    if (st.continentId !== store.continentId) return;
+    store.lastSrvTs = st.srvTs || Date.now();
+    store.lastDtMs = st.dtMs || 500;
+    store.status = st.status; store.elapsed = st.elapsed; store.timeLeft = st.timeLeft; store.peaceLeft = st.peaceLeft;
+    store.season = st.season; store.seasonProgress = st.seasonProgress; store.lakesFrozen = st.lakesFrozen;
+    store.stormRing = st.stormRing; store.leaderId = st.leaderId; store.slots = st.slots;
+    store.zoneOwners = st.zoneOwners; store.contestedZones = st.contestedZones || [];
+    store.players = st.players || {}; store.structures = st.structures || []; store.regiments = st.regiments || [];
+    updateLandingMeta();
+    if (store.mode === 'playing') updateGameHud();
+    store.scene?.syncState();
+  });
+
+  socket.on('continent:ended', (ev) => {
+    if (ev.continentId !== store.continentId) return;
+    store.mode = 'ended'; setTool(0); store.closeTray(); showEndModal(ev);
+  });
+}
+
+function applyContinentInit(data, isReconnect) {
+  store.profile = data.profile || store.profile;
+  store.continentId = data.continentId; store.inviteCode = data.inviteCode;
+  store.continent = data.continent; store.config = data.config;
+  store.slots = data.slots || new Array(8).fill(null);
+  store.zoneOwners = data.zoneOwners || []; store.contestedZones = data.contestedZones || [];
+  store.players = data.players || {}; store.season = data.season || 'spring';
+  store.elapsed = data.elapsed || 0; store.matchDur = data.matchDur || 720;
+  store.lakesFrozen = !!data.lakesFrozen; store.leaderId = data.leaderId || null;
+
+  if (store.profile) {
+    const nickInput = $('nickInput');
+    if (nickInput && !nickInput.value) nickInput.value = store.profile.nickname;
+    $('landTrophies').textContent = String(store.profile.trophies ?? 0);
   }
-  // Yekpare Northgard üst kaynak çubuğu (+maden/aşçı gelir göstergesi + kapasite şeritleri)
-  const me = store.myTeam;
-  const mine = s.build?.[me] || [];
-  const gold = s.points?.[me] ?? 0;
-  const food = s.food?.[me] ?? 0;
-  const army = building || s.phase === 'split' ? s.base[me].length : s.units.filter((u) => u[1] === (me === 'red' ? 0 : 1)).length;
-  const mines = mine.filter((e) => e[2] === 13).length;
-  const cooks = mine.filter((e) => e[2] === 14).length;
-  setRes('rGold', gold, String(gold), { rate: mines });
-  setRes('rFood', food, String(food), { low: building && food <= 4, rate: cooks });
-  setRes('rArmy', army, String(army), { full: army >= 20 });
-  updateScorePips(s.wins, me);
-  if (!building && store.tool) setTool(0);
-  if (!building) store.closeTray();
-  const pts = gold;
-  for (let i = 0; i < boxes.length; i++) {
-    const b = boxes[i];
-    const t = +b.dataset.tier;
-    const have = t >= 11 ? mine.filter((e) => e[2] === t).length : 0;
-    const full = t >= 11 && have >= 2;
-    const poor = pts < COST[t] || full;
-    if (b._poor !== poor) { b._poor = poor; b.classList.toggle('poor', poor); }
-    if (b._full !== full) { b._full = full; b.classList.toggle('full', full); }
-    if (t >= 11) {
-      const limTxt = `${have}/2`;
-      if (b._limTxt !== limTxt) {
-        b._limTxt = limTxt;
-        b._limEl.textContent = limTxt;
-      }
-    }
+  $('landInviteCode').textContent = store.inviteCode || '----';
+  $('endModal')?.classList.add('hidden');
+  setTool(0); store.closeTray();
+  refreshCardStates();
+
+  if (data.myPlayerId) {
+    store.myPlayerId = data.myPlayerId;
+    enterPlayingMode(store.players[data.myPlayerId]?.homeZoneId, !isReconnect);
+  } else {
+    store.myPlayerId = null; store.mode = 'landing';
+    app.classList.remove('mode-playing'); app.classList.add('mode-landing');
+    $('gameHud')?.setAttribute('aria-hidden', 'true');
   }
 
-
-
-  if (s.phase !== lastPhase) {
-    if (s.phase === 'split' && s.attacker) {
-      const mine = s.attacker === store.myTeam;
-      banner(mine ? 'SALDIRIYA GEÇTİN!' : 'RAKİP SALDIRIYOR!', TEAM_CSS[s.attacker]);
-    } else if (s.phase === 'prep' && (lastPhase === 'waiting' || lastPhase === null) && s.round === 1) banner('SAVAŞ BAŞLIYOR', '#f3d48a');
-    lastPhase = s.phase;
-    app.classList.remove('glow');
-    const w = s.phase === 'result' ? s.roundWinner : s.phase === 'over' ? s.matchWinner : null;
-    if (w && w !== 'draw') {
-      app.style.setProperty('--glow', TEAM_CSS[w]);
-      void app.offsetWidth;
-      app.classList.add('glow');
-    }
+  updateLandingMeta();
+  store.scene?.loadContinent(store.continent);
+  store.scene?.syncState();
+  if (data.myPlayerId && store.players[data.myPlayerId]) {
+    store.scene?.zoomToZone(store.players[data.myPlayerId].homeZoneId, null, isReconnect ? 350 : 1050);
   }
-});
+}
+
+function enterPlayingMode(homeZoneId, cinematic = true) {
+  store.mode = 'playing';
+  app.classList.remove('mode-landing'); app.classList.add('mode-playing');
+  $('gameHud')?.setAttribute('aria-hidden', 'false');
+  if (homeZoneId !== undefined && homeZoneId !== null) {
+    store.selectedZoneId = homeZoneId;
+    if (cinematic) store.scene?.zoomToZone(homeZoneId, null, 1050);
+  }
+  updateGameHud();
+}
+
+function updateLandingMeta() {
+  const filled = (store.slots || []).filter((s) => s !== null).length;
+  const meta = $('landContinentMeta');
+  if (meta) meta.textContent = `${filled}/8 Kıyı`;
+}
+
+function formatClock(sec) {
+  const s = Math.max(0, Math.ceil(sec));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function updateGameHud() {
+  const me = store.players[store.myPlayerId];
+  if (!me) return;
+  const setRes = (id, val, rate) => {
+    const el = $(id);
+    if (!el) return;
+    el.querySelector('.val').textContent = String(val ?? 0);
+    const rEl = el.querySelector('.rate');
+    if (rEl && rate !== undefined) rEl.textContent = `+${rate}`;
+  };
+  setRes('rGold', me.gold, me.rates?.gold ?? 0);
+  setRes('rFood', me.food, me.rates?.food ?? 0);
+  setRes('rWood', me.wood, me.rates?.wood ?? 0);
+
+  const armyEl = $('rArmy');
+  if (armyEl) { armyEl.querySelector('.val').textContent = String(me.army ?? 0); armyEl.querySelector('.cap').textContent = `/${me.armyCap ?? 20}`; }
+
+  const ownedCount = store.zoneOwners.filter((o) => o === me.id).length;
+  const maxZones = store.config?.maxZonesByCastle?.[me.castleLvl] || 2;
+  const zEl = $('rZones');
+  if (zEl) { zEl.querySelector('.val').textContent = String(ownedCount); zEl.querySelector('.cap').textContent = `/${maxZones}`; }
+
+  const sorted = Object.values(store.players).sort((a, b) => (b.score || 0) - (a.score || 0));
+  const rankEl = $('rRank');
+  if (rankEl) rankEl.querySelector('.val').textContent = `#${Math.max(1, sorted.findIndex((p) => p.id === me.id) + 1)}`;
+
+  const topBar = $('topBar');
+  if (topBar) topBar.className = `s-${store.season}`;
+  if (_lastSeasonSvg !== store.season) {
+    _lastSeasonSvg = store.season;
+    const emb = $('seasonEmblem');
+    if (emb) emb.innerHTML = SEASON_SVGS[store.season] || SEASON_SVGS.spring;
+  }
+  $('seasonName').textContent = SEASON_LABELS[store.season] || 'İlkbahar';
+  $('matchClock').textContent = formatClock(store.timeLeft ?? 720);
+
+  const reg = store.regiments.find((r) => r.ownerId === me.id);
+  if (reg) store.selectedRegimentId = reg.id;
+
+  refreshCardStates();
+}
+
+function showEndModal(ev) {
+  const modal = $('endModal');
+  if (!modal) return;
+  modal.classList.remove('hidden');
+  const myRw = ev.rewardsByPlayer?.[store.myPlayerId];
+  $('endTitle').textContent = myRw?.rank === 1 ? 'ZAFER! KITA FATİHİ' : `KITA BİTTİ · #${myRw?.rank || '-'}`;
+  const chestKey = myRw?.chestRarity ? `chest_${String(myRw.chestRarity).toLowerCase()}` : 'chest_gold';
+  const chestImg = `assets/ui/${['chest_wood','chest_silver','chest_gold','chest_royal'].includes(chestKey) ? chestKey : 'chest_gold'}.webp`;
+  $('endRewardRow').innerHTML = myRw
+    ? `<span class="end-rw-chip"><img src="assets/ui/ui_gold.webp" alt=""> ${myRw.trophyDelta >= 0 ? '+' : ''}${myRw.trophyDelta} Kupa</span><span class="end-rw-chip"><img src="assets/ui/ui_gold.webp" alt=""> +${myRw.goldDelta} Altın</span>${myRw.chestRarity ? `<span class="end-rw-chip"><img src="${chestImg}" alt=""> ${myRw.chestRarity.toUpperCase()}</span>` : ''}`
+    : '';
+  $('endStandings').innerHTML = (ev.standings || [])
+    .map((s, i) => `<div class="st-row"><span><b>#${i + 1}</b> <span style="color:${s.color}">●</span> ${s.nickname}</span><span>${s.score} puan · ${s.zones} bölge</span></div>`)
+    .join('');
+}
+
+function setupUiHandlers() {
+  const nickInput = $('nickInput');
+  nickInput?.addEventListener('change', () => {
+    const val = nickInput.value.trim().slice(0, 18);
+    try { localStorage.setItem(NICK_KEY, val); } catch {}
+    if (socket?.connected && store.mode === 'landing') socket.emit('auth', { token: getOrMakeToken(), nickname: val });
+  });
+
+  $('btnCopyInvite')?.addEventListener('click', () => {
+    const code = store.inviteCode || '';
+    navigator.clipboard?.writeText(`${location.origin}/?invite=${code}`).catch(() => {});
+    showToast(`Kod kopyalandı: ${code}`);
+  });
+
+  store.claimSlot = (slotIndex, quick = false) => {
+    unlockAudio();
+    if (!socket?.connected) return;
+    socket.emit('continent:claimSlot', { slotIndex, quick }, (res) => {
+      if (res?.error) return showToast(res.error);
+      sfx.build?.();
+      if (res.init) applyContinentInit(res.init, !!res.reconnected);
+    });
+  };
+
+  store.buildBatch = (tier, cells) => {
+    unlockAudio();
+    socket?.emit('continent:buildBatch', { tier, cells }, (res) => {
+      if (res?.error) { sfx.deny?.(); return showToast(res.error); }
+      sfx.build?.();
+    });
+  };
+
+  store.buildCamp = (code, gx, gy) => {
+    unlockAudio();
+    socket?.emit('continent:buildCamp', { code, gx, gy }, (res) => {
+      if (res?.error) { sfx.deny?.(); return showToast(res.error); }
+      sfx.build?.();
+      setTool(0);
+    });
+  };
+
+  store.upgradeCell = (gx, gy) => {
+    unlockAudio();
+    socket?.emit('continent:upgradeCell', { gx, gy }, (res) => {
+      if (res?.error) { sfx.deny?.(); return showToast(res.error); }
+      sfx.upgrade?.();
+    });
+  };
+
+  store.removeCell = (gx, gy) => {
+    unlockAudio();
+    socket?.emit('continent:removeCell', { gx, gy }, (res) => {
+      if (res?.error) { sfx.deny?.(); return showToast(res.error); }
+      sfx.click?.();
+    });
+  };
+
+  store.moveRegiment = (wx, wy) => {
+    socket?.emit('continent:moveRegiment', { regimentId: store.selectedRegimentId, wx, wy }, (res) => {
+      if (res?.error) showToast(res.error);
+    });
+  };
+
+  $('btnQuickDrop')?.addEventListener('click', () => { haptic('medium'); store.claimSlot(null, true); });
+  $('btnNewContinent')?.addEventListener('click', () => {
+    haptic('light');
+    socket?.emit('continent:newContinent', {});
+  });
+  $('btnPlayAgain')?.addEventListener('click', () => socket?.emit('continent:newContinent', {}));
+  $('seasonBadge')?.addEventListener('click', () => { haptic('light'); setTool(0); store.closeTray(); store.scene?.toggleWorldZoom(); });
+  window.addEventListener('contextmenu', (e) => { if (store.tool) { e.preventDefault(); setTool(0); } });
+}
+
+boot();

@@ -45,13 +45,20 @@ function estimateSafeInsets() {
   const { width, height } = Dimensions.get('window');
   const tall = Math.max(width, height) / Math.max(1, Math.min(width, height)) > 1.85;
   if (Platform.OS === 'android') {
-    // Durum çubuğu gizli olduğundan kamera deliği için yalnız kompakt üst pay bırak
-    const top = Math.min(20, Math.max(8, Math.round((RNStatusBar.currentHeight || 16) * 0.55)));
-    const bottom = tall ? 14 : 8;
-    return { top, bottom };
+    const sb = Math.round(RNStatusBar.currentHeight || 16);
+    return {
+      top: Math.min(24, Math.max(8, Math.round(sb * 0.6))),
+      bottom: tall ? 14 : 8,
+      left: 8,
+      right: 8,
+    };
   }
-  // iOS: StatusBar gizli + env(safe-area-inset-top) çentiği kendi yönetir; ekstra fazla boşluk itme!
-  return { top: tall ? 14 : 6, bottom: tall ? 16 : 8 };
+  return {
+    top: tall ? 18 : 6,
+    bottom: tall ? 18 : 8,
+    left: 8,
+    right: 8,
+  };
 }
 
 export default function App() {
@@ -72,6 +79,8 @@ export default function App() {
         if (root) {
           root.style.setProperty('--safe-top', '${insets.top}px');
           root.style.setProperty('--safe-bottom', '${insets.bottom}px');
+          root.style.setProperty('--safe-left', '${insets.left}px');
+          root.style.setProperty('--safe-right', '${insets.right}px');
         }
       })();
       true;

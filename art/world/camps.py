@@ -121,6 +121,17 @@ def ground_pad(mb, r, color=(0.45, 0.36, 0.24), rng=None):
     # Koyu nemli avlu toprağı: hem çayırda hem kış karında yumuşak doğal geçiş sağlar
     pad_col = (color[0] * 0.72, color[1] * 0.70, color[2] * 0.66)
     mb.add(verts, faces, pad_col, 'ground_pad', smooth=True)
+    # Avlu zemininde yosunlu yassı taş döşemeler (cobblestones — düz bej zemin yerine gerçek orta çağ taş avlusu!)
+    for i in range(18):
+        a = (i * 2.39996) + rng.uniform(-0.18, 0.18)
+        d = r * math.sqrt((i + 0.5) / 22.0) * 0.74
+        px, py = math.cos(a) * d, math.sin(a) * d
+        rw, rh = rng.uniform(0.065, 0.115), rng.uniform(0.055, 0.098)
+        ang = rng.uniform(0, math.pi)
+        ax = Vector((math.cos(ang), math.sin(ang), 0)) * rw
+        ay = Vector((-math.sin(ang), math.cos(ang), 0)) * rh
+        g = rng.uniform(0.42, 0.58)
+        mb.obox(Vector((px, py, 0.006)), ax, ay, Vector((0, 0, 0.007)), (g, g * 0.96, g * 0.90), 'rock')
     # Avlu kenarında organik dağınık küçük çakıl taşları (iç yarıçapta kalır, beyaz halka çizmez)
     for i in range(10):
         a = (i / 10.0) * 6.283 + rng.uniform(-0.24, 0.24)
@@ -548,20 +559,33 @@ CAMPS = [('knight', camp_knight), ('archer', camp_archer), ('mine', camp_mine), 
 
 def render_camps(man):
     man.setdefault('sprites', {})
-    out = {}
+    out = dict(man.get('camps', {}))
+    only = [a.split('=', 1)[1].split(',') for a in ARGS if a.startswith('--only=')]
+    pick = set(only[0]) if only else None
+    import time as _ctime
     for kind, builder in CAMPS:
-        entry = {}
+        entry = dict(out.get(kind, {}))
         for team in ('red', 'blue'):
             name = f'c_{kind}_{team}'
+            if pick and name not in pick:
+                continue
+            path = os.path.join(OUT, 'sprites', name + '.png')
+            sig = f'camp_v2:{QUALITY}:{name}'
+            if not pick and 'checkpoint_skip' in globals() and checkpoint_skip(name, sig, path) and name in man['sprites']:
+                print(f'[RESUME SKIP] {name}.png ({QUALITY})')
+                entry[team] = name
+                continue
+            t0 = _ctime.time()
             coll = new_coll(name)
             mb = MB()
             meta = builder(mb, team, random.Random(17))
             mb.build(name, coll, bevel=0.006)
-            path = os.path.join(OUT, 'sprites', name + '.png')
             info = render_view(path, [coll], (0, 0, 0), k=2.0, emit_normal=True)
             info['file'] = rel(path)
             man['sprites'][name] = info
             drop_coll(coll)
+            if 'checkpoint_record' in globals():
+                checkpoint_record(name, sig, info['w'], info['h'], sc.cycles.samples, _ctime.time() - t0, path)
             entry[team] = name
             for k2, p in meta.items():
                 if k2 == 'torches':

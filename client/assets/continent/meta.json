@@ -1,0 +1,363 @@
+{
+ "seed": 254052,
+ "worldW": 3100,
+ "worldH": 2000,
+ "worldScale": 5.0,
+ "seasons": {
+  "spring": {
+   "overview": "assets/continent/spring_overview.webp",
+   "fullW": 7680,
+   "fullH": 4954,
+   "cols": 4,
+   "rows": 3,
+   "transparent": true,
+   "tiles": [
+    {
+     "r": 0,
+     "c": 0,
+     "file": "assets/continent/spring_r0_c0.webp",
+     "x": 0,
+     "y": 0,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "file": "assets/continent/spring_r0_c1.webp",
+     "x": 1920,
+     "y": 0,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "file": "assets/continent/spring_r0_c2.webp",
+     "x": 3840,
+     "y": 0,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "file": "assets/continent/spring_r0_c3.webp",
+     "x": 5760,
+     "y": 0,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "file": "assets/continent/spring_r1_c0.webp",
+     "x": 0,
+     "y": 1651,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "file": "assets/continent/spring_r1_c1.webp",
+     "x": 1920,
+     "y": 1651,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "file": "assets/continent/spring_r1_c2.webp",
+     "x": 3840,
+     "y": 1651,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "file": "assets/continent/spring_r1_c3.webp",
+     "x": 5760,
+     "y": 1651,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "file": "assets/continent/spring_r2_c0.webp",
+     "x": 0,
+     "y": 3302,
+     "w": 1920,
+     "h": 1652
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "file": "assets/continent/spring_r2_c1.webp",
+     "x": 1920,
+     "y": 3302,
+     "w": 1920,
+     "h": 1652
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "file": "assets/continent/spring_r2_c2.webp",
+     "x": 3840,
+     "y": 3302,
+     "w": 1920,
+     "h": 1652
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "file": "assets/continent/spring_r2_c3.webp",
+     "x": 5760,
+     "y": 3302,
+     "w": 1920,
+     "h": 1652
+    }
+   ]
+  },
+  "autumn": {
+   "overview": "assets/continent/autumn_overview.webp",
+   "fullW": 7680,
+   "fullH": 4954,
+   "cols": 4,
+   "rows": 3,
+   "transparent": true,
+   "tiles": [
+    {
+     "r": 0,
+     "c": 0,
+     "file": "assets/continent/autumn_r0_c0.webp",
+     "x": 0,
+     "y": 0,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "file": "assets/continent/autumn_r0_c1.webp",
+     "x": 1920,
+     "y": 0,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "file": "assets/continent/autumn_r0_c2.webp",
+     "x": 3840,
+     "y": 0,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "file": "assets/continent/autumn_r0_c3.webp",
+     "x": 5760,
+     "y": 0,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "file": "assets/continent/autumn_r1_c0.webp",
+     "x": 0,
+     "y": 1651,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "file": "assets/continent/autumn_r1_c1.webp",
+     "x": 1920,
+     "y": 1651,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "file": "assets/continent/autumn_r1_c2.webp",
+     "x": 3840,
+     "y": 1651,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "file": "assets/continent/autumn_r1_c3.webp",
+     "x": 5760,
+     "y": 1651,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "file": "assets/continent/autumn_r2_c0.webp",
+     "x": 0,
+     "y": 3302,
+     "w": 1920,
+     "h": 1652
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "file": "assets/continent/autumn_r2_c1.webp",
+     "x": 1920,
+     "y": 3302,
+     "w": 1920,
+     "h": 1652
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "file": "assets/continent/autumn_r2_c2.webp",
+     "x": 3840,
+     "y": 3302,
+     "w": 1920,
+     "h": 1652
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "file": "assets/continent/autumn_r2_c3.webp",
+     "x": 5760,
+     "y": 3302,
+     "w": 1920,
+     "h": 1652
+    }
+   ]
+  },
+  "winter": {
+   "overview": "assets/continent/winter_overview.webp",
+   "fullW": 7680,
+   "fullH": 4954,
+   "cols": 4,
+   "rows": 3,
+   "transparent": true,
+   "tiles": [
+    {
+     "r": 0,
+     "c": 0,
+     "file": "assets/continent/winter_r0_c0.webp",
+     "x": 0,
+     "y": 0,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "file": "assets/continent/winter_r0_c1.webp",
+     "x": 1920,
+     "y": 0,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "file": "assets/continent/winter_r0_c2.webp",
+     "x": 3840,
+     "y": 0,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "file": "assets/continent/winter_r0_c3.webp",
+     "x": 5760,
+     "y": 0,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "file": "assets/continent/winter_r1_c0.webp",
+     "x": 0,
+     "y": 1651,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "file": "assets/continent/winter_r1_c1.webp",
+     "x": 1920,
+     "y": 1651,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "file": "assets/continent/winter_r1_c2.webp",
+     "x": 3840,
+     "y": 1651,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "file": "assets/continent/winter_r1_c3.webp",
+     "x": 5760,
+     "y": 1651,
+     "w": 1920,
+     "h": 1651
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "file": "assets/continent/winter_r2_c0.webp",
+     "x": 0,
+     "y": 3302,
+     "w": 1920,
+     "h": 1652
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "file": "assets/continent/winter_r2_c1.webp",
+     "x": 1920,
+     "y": 3302,
+     "w": 1920,
+     "h": 1652
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "file": "assets/continent/winter_r2_c2.webp",
+     "x": 3840,
+     "y": 3302,
+     "w": 1920,
+     "h": 1652
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "file": "assets/continent/winter_r2_c3.webp",
+     "x": 5760,
+     "y": 3302,
+     "w": 1920,
+     "h": 1652
+    }
+   ]
+  }
+ },
+ "transparent": true
+}

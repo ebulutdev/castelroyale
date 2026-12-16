@@ -114,10 +114,10 @@ def h_idle2(P, f, n, st):
         P.add('shR', x=0.22 * max(0.0, grip))
     cape_sway(P, back=0.08 + 0.05 * abs(look), side=-0.10 * look)
 
-# ---------------------------------------------------------------- yürüyüş mekaniği (ters kinematik)
+# ---------------------------------------------------------------- yürüyüş mekaniği (ters kinematik — akıcı & ağırlıklı adımlar)
 HEEL, TOE = 0.055, 0.11
-WALK = {'S': 0.44, 'duty': 0.6, 'lift': 0.06, 'strike': 0.25, 'push': -0.65, 'load': 0.1, 'roll': 0.15, 'n': 16, 'fps': 34}
-RUN = {'S': 0.34, 'duty': 0.36, 'lift': 0.16, 'strike': 0.08, 'push': -0.9, 'load': 0.06, 'roll': 0.12, 'n': 12, 'fps': 30}
+WALK = {'S': 0.46, 'duty': 0.60, 'lift': 0.075, 'strike': 0.28, 'push': -0.68, 'load': 0.10, 'roll': 0.15, 'n': 16, 'fps': 32}
+RUN = {'S': 0.36, 'duty': 0.36, 'lift': 0.175, 'strike': 0.10, 'push': -0.92, 'load': 0.06, 'roll': 0.12, 'n': 14, 'fps': 32}
 
 def gait_speed(G):
     return G['S'] / G['duty'] * G['fps'] / G['n']
@@ -214,12 +214,17 @@ def gait(P, t, G, st, lean, arm_amp=1.0, run=False):
         cape_sway(P, back=0.14 + 0.07 * math.sin(2 * ph - 1.0), side=0.07 * math.sin(ph - 0.8))
 
 def h_walk(P, f, n, st):
-    gait(P, f / n, WALK, st, lean=-0.07)
+    gait(P, f / n, WALK, st, lean=-0.09, arm_amp=1.12)
 
 def h_run(P, f, n, st):
-    gait(P, f / n, RUN, st, lean=-0.26, arm_amp=1.5, run=True)
-    P.add('elR', x=0.55)
-    P.add('elL', x=0.35 if st != 'sword' else 0.0)
+    gait(P, f / n, RUN, st, lean=-0.30, arm_amp=1.62, run=True)
+    P.add('elR', x=0.60)
+    if st == 'sword':
+        # Hücumda kalkanı göğüs önüne siper alır, kılıcı atılıma hazır tutar
+        P.add('shL', x=0.18, y=0.22)
+        P.add('elL', x=0.24)
+    else:
+        P.add('elL', x=0.38)
 
 def h_attack(P, f, n, st):
     if st == 'bow':
