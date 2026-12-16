@@ -1,0 +1,376 @@
+// Kule İttifakı — Modüler Asker Mekaniği, Savaş Matematiği & Akış Fiziği Motoru
+// • MECHANICS_CONFIG : Tek doğruluk kaynağı (istemciye config.mechanics olarak iletilir)
+// • CombatMath       : Anti-sınıf hasar formülleri + Faz 4 kart uzmanlık modifiers kancası
+// • ZoneSovereigntyAI: 4 durumlu Voronoi Bölge Egemenliği (R_bölge ≈ 150) karar motoru
+// • SteeringAndCrowd : 12-yuvalı kuşatma halkası, kuyruk teslimiyeti ve fizik-sonrası net hareket denetimi
+
+const MECHANICS_CONFIG = {
+  REGION_RADIUS: 150,
+  DEFENSIVE_LEASH: 60,
+  TRANSIT_CORRIDOR_R: 42,
+  TRANSIT_MAX_DETOUR: 48,
+  PROVOKED_WINDOW_SEC: 2.0,
+  HOME_ALARM_WINDOW_SEC: 5.0,
+  ANTI_KITE_SEC: 2.8,
+  QUEUE_YIELD_DIST: 52,
+  QUEUE_YIELD_TICKS: 4,
+  MIN_DISP_RATIO: 0.18,
+
+  ARMY_CAP_BY_CASTLE: [0, 18, 24, 31, 38, 44],
+  BARRACKS_ARMY_BONUS: [0, 2, 3, 3, 4, 5],
+  MAX_ARMY_CAP: 48,
+
+  UNIT_RANGES: {
+    paladin:    { range: 25, aggro: 78,  rad: 7.6, speed: 46 },
+    soldier:    { range: 22, aggro: 82,  rad: 6.5, speed: 56 },
+    knight:     { range: 26, aggro: 96,  rad: 8.6, speed: 96 },
+    archer:     { range: 96, aggro: 112, rad: 6.0, speed: 60 },
+    wolf:       { range: 22, aggro: 130, rad: 7.0, speed: 80 },
+    wolf_alpha: { range: 24, aggro: 145, rad: 8.4, speed: 84 },
+  },
+
+  TOWER_RANGES: {
+    archer:   130, // code 3
+    fire:     135, // code 4
+    double:   142, // code 5
+    castle:   150, // code 99
+    catapult: 174, // code 6
+  },
+};
+
+// ============================================================================
+// 1. CombatMath — Modüler Hasar, Anti-Sınıf & Uzmanlık (modifiers) Kancası
+// ============================================================================
+const CombatMath = {
+  computeUnitDamage(attacker, target, rawDmg, { isRanged = false, charged = false, targetShield = false, modifiers = null } = {}) {
+    let dmg = Number(rawDmg) || 1;
+    const ak = attacker?.kind || '';
+    const tk = target?.kind || '';
+
+    // Kıdem (vetLvl) ve gelecek kart uzmanlık çarpanı
+    if (attacker && attacker.dmgMult && attacker.dmgMult !== 1) dmg *= attacker.dmgMult;
+    if (modifiers?.dmgMult) dmg *= modifiers.dmgMult;
+
+    // Anti-sınıf bonusları
+    if (ak === 'knight') {
+      if (charged) {
+        const baseCharge = modifiers?.chargeMult || 1.55;
+        dmg *= (tk === 'soldier' ? Math.min(baseCharge, 1.2) : baseCharge);
+      }
+      if (tk === 'archer') dmg *= 1.35;
+    } else if (ak === 'archer') {
+      if (tk === 'wolf' || tk === 'wolf_alpha' || tk === 'knight') dmg *= 1.25;
+    }
+
+    // Savunma azaltmaları
+    if (isRanged) {
+      if (tk === 'paladin') dmg *= 0.70;         // Şövalye: -%30 ok/kule hasarı
+      if (tk === 'soldier' && targetShield) dmg *= 0.85; // Kılıçlı Kalkan Duvarı: -%15
+      if (target?.stance === 'defensive') dmg *= 0.85;   // Mevzi Tut: -%15 menzilli hasar
+    }
+
+    if (modifiers?.armorPen && tk === 'paladin') dmg *= (1 + modifiers.armorPen);
+    return Math.max(1, Math.round(dmg));
+  },
+
+  computeStructDamage(attacker, struct, rawDmg, { modifiers = null } = {}) {
+    let dmg = Number(rawDmg) || 1;
+    const ak = attacker?.kind || '';
+    if (attacker && attacker.dmgMult && attacker.dmgMult !== 1) dmg *= attacker.dmgMult;
+    if (modifiers?.structDmgMult) dmg *= modifiers.structDmgMult;
+    if (ak === 'paladin') dmg *= 1.35;      // Şövalye: +%35 kuşatma hasarı
+    else if (ak === 'archer') dmg *= 0.65;  // Okçu: -%35 yapı hasarı
+    return Math.max(1, Math.round(dmg));
+  },
+
+  computeArmyCap(castleLvl, structures = []) {
+    const base = MECHANICS_CONFIG.ARMY_CAP_BY_CASTLE[Math.max(1, Math.min(5, castleLvl || 1))] || 18;
+    let bonus = 0;
+    for (const st of structures) {
+      if (!st || st.hp <= 0) continue;
+      if (st.code === 11 || st.code === 12) {
+        const lv = Math.max(1, Math.min(5, st.level || 1));
+        bonus += MECHANICS_CONFIG.BARRACKS_ARMY_BONUS[lv] || 2;
+      }
+    }
+    return Math.min(MECHANICS_CONFIG.MAX_ARMY_CAP, base + bonus);
+  },
+};
+
+// ============================================================================
+// 2. ZoneSovereigntyAI — 4 Durumlu Voronoi Bölge Egemenliği Karar Motoru
+// ============================================================================
+function getUnitAggroRadius(u, st) {
+  if (!st) return 82;
+  if (st.ranged || u.kind === 'archer') return st.aggro; // Okçuda aggressive x1.15 YOK!
+  return u.stance === 'aggressive' ? Math.round(st.aggro * 1.15) : st.aggro;
+}
+
+function isUnitInTransit(u) {
+  return Boolean(
+    u &&
+    u.moveOrder &&
+    u.assignedZoneId !== null &&
+    u.assignedZoneId !== undefined &&
+    u.assignedZoneId >= 0 &&
+    u.zoneId !== u.assignedZoneId
+  );
+}
+
+function isZoneUnderHomeAlarm(u, elapsed, zoneAlarmUntil, zoneOwners) {
+  if (!u || !zoneAlarmUntil || !zoneOwners) return false;
+  const az = u.assignedZoneId;
+  if (az === null || az === undefined || az < 0) return false;
+  if (zoneOwners[az] !== u.ownerId) return false;
+  const until = zoneAlarmUntil.get(`${u.ownerId}:${az}`) || 0;
+  return until > elapsed;
+}
+
+function canAcquireEnemyUnit(u, other, st, { elapsed, homeAlarm, zoneOwners }) {
+  if (!u || !other || !st) return false;
+  const d = Math.hypot(other.wx - u.wx, other.wy - u.wy);
+  const assignedZid = (u.assignedZoneId !== null && u.assignedZoneId !== undefined && u.assignedZoneId >= 0)
+    ? u.assignedZoneId
+    : u.zoneId;
+  const inTransit = isUnitInTransit(u);
+
+  if (inTransit) {
+    const isProvoker = (u.provokedUntil || 0) > elapsed && u.lastAttackerId === other.id;
+    if (d <= MECHANICS_CONFIG.TRANSIT_CORRIDOR_R) return true;
+    if (isProvoker && d <= MECHANICS_CONFIG.TRANSIT_MAX_DETOUR) return true;
+    return false;
+  }
+
+  // Menzilli Atış İstisnası ("Atış Serbest, Sınır Geçişi Yasak")
+  if (st.ranged && d <= st.range) return true;
+
+  // Yürümeyi gerektiren hedef mutlaka assignedZoneId içinde olmalı
+  if (assignedZid >= 0 && other.zoneId !== assignedZid) return false;
+
+  if (u.stance === 'defensive') {
+    if (homeAlarm && other.zoneId === assignedZid) return true;
+    const distFromAnchor = Math.hypot(other.wx - u.anchorWx, other.wy - u.anchorWy);
+    if (distFromAnchor > MECHANICS_CONFIG.DEFENSIVE_LEASH + st.range) return false;
+  }
+
+  const aggroR = getUnitAggroRadius(u, st);
+  const isHostileAssignedZone = assignedZid >= 0 && zoneOwners && zoneOwners[assignedZid] !== u.ownerId;
+  const effectiveR = (u.stance === 'aggressive' && isHostileAssignedZone && u.zoneId === assignedZid)
+    ? Math.max(aggroR, MECHANICS_CONFIG.REGION_RADIUS * 1.35)
+    : aggroR;
+
+  return d <= effectiveR;
+}
+
+function canChaseEnemyUnit(u, target, st, d, { homeAlarm }) {
+  if (!u || !target || !st) return false;
+  const assignedZid = (u.assignedZoneId !== null && u.assignedZoneId !== undefined && u.assignedZoneId >= 0)
+    ? u.assignedZoneId
+    : u.zoneId;
+  const inTransit = isUnitInTransit(u);
+
+  if (!st.ranged && (u.chaseNoHitTime || 0) >= MECHANICS_CONFIG.ANTI_KITE_SEC) return false;
+  if (inTransit) return d <= MECHANICS_CONFIG.TRANSIT_MAX_DETOUR;
+  if (assignedZid >= 0 && target.zoneId !== assignedZid) return false;
+  if (u.stance === 'defensive' && !homeAlarm) {
+    if (Math.hypot(u.wx - u.anchorWx, u.wy - u.anchorWy) > MECHANICS_CONFIG.DEFENSIVE_LEASH) return false;
+  }
+  return true;
+}
+
+function canAutoTargetStructure(u, st, sp, unitSt, { homeAlarm }) {
+  if (!u || !st || !sp || !unitSt) return false;
+  if (isUnitInTransit(u)) return false;
+  const assignedZid = (u.assignedZoneId !== null && u.assignedZoneId !== undefined && u.assignedZoneId >= 0)
+    ? u.assignedZoneId
+    : u.zoneId;
+  if (assignedZid < 0 || st.zoneId !== assignedZid) return false;
+  if (u.stance === 'defensive' && !homeAlarm) {
+    if (Math.hypot(sp.lx - u.anchorWx, sp.ly - u.anchorWy) > MECHANICS_CONFIG.DEFENSIVE_LEASH + unitSt.range) return false;
+  }
+  return true;
+}
+
+function canAutoTargetDen(u, den, unitSt, { homeAlarm }) {
+  if (!u || !den || !unitSt) return false;
+  if (isUnitInTransit(u)) return false;
+  const assignedZid = (u.assignedZoneId !== null && u.assignedZoneId !== undefined && u.assignedZoneId >= 0)
+    ? u.assignedZoneId
+    : u.zoneId;
+  if (assignedZid < 0 || den.zoneId !== assignedZid) return false;
+  if (u.stance === 'defensive' && !homeAlarm) {
+    if (Math.hypot(den.denWx - u.anchorWx, den.denWy - u.anchorWy) > MECHANICS_CONFIG.DEFENSIVE_LEASH + unitSt.range) return false;
+  }
+  return true;
+}
+
+function canStepIntoZone(u, nextZoneId) {
+  if (!u || u.ownerId === 'wild') return true;
+  if (u.moveOrder || u.forceMove) return true;
+  const assignedZid = u.assignedZoneId;
+  if (assignedZid === null || assignedZid === undefined || assignedZid < 0) return true;
+  if (u.zoneId !== assignedZid) return true;
+  return nextZoneId === assignedZid;
+}
+
+function updateAntiKite(u, target, st, targetSt, dt, landedHit) {
+  if (!u || !st || st.ranged) {
+    if (u) u.chaseNoHitTime = 0;
+    return false;
+  }
+  if (!target || landedHit) {
+    u.chaseNoHitTime = 0;
+    u._chaseTargetId = target ? target.id : null;
+    return false;
+  }
+  if (u._chaseTargetId !== target.id) {
+    u._chaseTargetId = target.id;
+    u.chaseNoHitTime = 0;
+    return false;
+  }
+  const mySpd = st.speed || 56;
+  const tgtSpd = targetSt?.speed || 56;
+  if (tgtSpd > mySpd) u.chaseNoHitTime = (u.chaseNoHitTime || 0) + dt;
+  else u.chaseNoHitTime = Math.max(0, (u.chaseNoHitTime || 0) - dt * 0.5);
+  return u.chaseNoHitTime >= MECHANICS_CONFIG.ANTI_KITE_SEC;
+}
+
+const ZoneSovereigntyAI = {
+  getUnitAggroRadius,
+  isUnitInTransit,
+  isZoneUnderHomeAlarm,
+  canAcquireEnemyUnit,
+  canChaseEnemyUnit,
+  canAutoTargetStructure,
+  canAutoTargetDen,
+  canStepIntoZone,
+  updateAntiKite,
+};
+
+// ============================================================================
+// 3. SteeringAndCrowd — Kuşatma Halkası, Kuyruk Teslimiyeti & Net Hareket Denetimi
+// ============================================================================
+const SteeringAndCrowd = {
+  /**
+   * Katı bina / kurt ini merkezi yerine dışındaki 12 açısal kuşatma yuvasından
+   * (standoffR = exR + unitRange * 0.78) geçilebilir en yakın yuvayı döndürür.
+   */
+  computeStandoffSlot(unit, centerX, centerY, exR, unitRange, nav, lakesFrozen, teamId) {
+    const standoffR = exR + Math.max(10, unitRange * 0.78);
+    const tIdx = nav._teamIdx(teamId);
+    const baseIdx = unit.id % 12;
+    let best = null;
+    let bestScore = Infinity;
+
+    for (let k = 0; k < 12; k++) {
+      const idx = (baseIdx + k) % 12;
+      const ang = (idx / 12) * Math.PI * 2;
+      const sx = centerX + Math.cos(ang) * standoffR;
+      const sy = centerY + Math.sin(ang) * standoffR;
+      const c = nav.toCell(sx, sy);
+      const cost = nav._cellCost(c.idx, tIdx, lakesFrozen, false, false, -1, -1);
+      if (cost <= 0) continue;
+      // Birime yakın + kendi id yuvasına hafif tercih (tüm ordu aynı noktaya yığılmasın)
+      const d = Math.hypot(sx - unit.wx, sy - unit.wy) + (k === 0 ? -6 : 0);
+      if (d < bestScore) {
+        bestScore = d;
+        best = { wx: sx, wy: sy };
+      }
+    }
+    if (best) return best;
+    const near = nav.findNearestWalkable(centerX, centerY, lakesFrozen, teamId, 10);
+    return { wx: near.wx, wy: near.wy };
+  },
+
+  /** Tick başında (tüm hareket, ayrıştırma ve bina itmeleri ÖNCESİ) gerçek pozisyonu kaydet */
+  beginMotionTick(unitsMap) {
+    for (const u of unitsMap.values()) {
+      u._preWx = u.wx;
+      u._preWy = u.wy;
+    }
+  },
+
+  /**
+   * Hareket + Separation + _resolveStructurePush TAMAMEN BİTTİKTEN SONRA net yer değiştirmeyi ölçer:
+   * • netDisp < speed * dt * 0.18 => Moonwalk engeli: state = 'idle', runTime = 0, stuckTicks++
+   * • stuckTicks >= 3 => u.path = null (yeni rota)
+   * • Kuyruk Teslimiyeti (Queue Yielding): hedefe 52 birim içindeyken 4 tick ilerleyemeyen arka saf durur
+   */
+  finalizeMotionTick(unitsMap, unitStatsMap, dt) {
+    for (const u of unitsMap.values()) {
+      if (u.hp <= 0 || u._preWx === undefined) continue;
+      const st = unitStatsMap[u.kind] || unitStatsMap.soldier;
+      const netDisp = Math.hypot(u.wx - u._preWx, u.wy - u._preWy);
+
+      if (u.state === 'walk' || u.state === 'run') {
+        const minDisp = st.speed * dt * MECHANICS_CONFIG.MIN_DISP_RATIO;
+        if (netDisp < minDisp) {
+          u.state = 'idle';
+          u.runTime = 0;
+          u.stuckTicks = (u.stuckTicks || 0) + 1;
+          if (u.stuckTicks >= 3) {
+            u.path = null;
+            u.pathIdx = 0;
+          }
+          // Kuyruk Teslimiyeti: Hedefe 52 birimden yakınken kalabalıkta takılan arka sıra itmeyi bırakır
+          if (u.ownerId !== 'wild' && u.moveOrder && !u.forceMove && u.stuckTicks >= MECHANICS_CONFIG.QUEUE_YIELD_TICKS) {
+            const dGoal = Math.hypot((u.targetWx || u.wx) - u.wx, (u.targetWy || u.wy) - u.wy);
+            if (dGoal <= MECHANICS_CONFIG.QUEUE_YIELD_DIST) {
+              u.moveOrder = false;
+              u.path = null;
+              u.pathIdx = 0;
+              u.stuckTicks = 0;
+            }
+          }
+        } else {
+          u.stuckTicks = 0;
+          if (u.kind === 'knight' && u.state === 'run') {
+            u.runTime = Math.min(3, (u.runTime || 0) + dt);
+          }
+        }
+        // 1-saniyelik salınım (oscillation) kilidi: kalabalıkta sağa-sola titreyip net <4 birim ilerleyeni yakala!
+        u._oscTimer = (u._oscTimer || 0) + dt;
+        if (u._oscWx === undefined) { u._oscWx = u.wx; u._oscWy = u.wy; }
+        if (u._oscTimer >= 1.0) {
+          const oscDisp = Math.hypot(u.wx - u._oscWx, u.wy - u._oscWy);
+          u._oscTimer = 0;
+          u._oscWx = u.wx;
+          u._oscWy = u.wy;
+          if (oscDisp < 4.0) {
+            u.state = 'idle';
+            u.runTime = 0;
+            u.path = null;
+            u.pathIdx = 0;
+            if (u.ownerId !== 'wild' && u.moveOrder && !u.forceMove) {
+              const dGoal = Math.hypot((u.targetWx || u.wx) - u.wx, (u.targetWy || u.wy) - u.wy);
+              if (dGoal <= MECHANICS_CONFIG.QUEUE_YIELD_DIST + 16) u.moveOrder = false;
+            }
+          }
+        }
+      } else {
+        u.stuckTicks = 0;
+        u._oscTimer = 0;
+        u._oscWx = u.wx;
+        u._oscWy = u.wy;
+        if (u.kind === 'knight') u.runTime = 0;
+      }
+    }
+  },
+};
+
+module.exports = {
+  MECHANICS_CONFIG,
+  COMBAT_MATH: MECHANICS_CONFIG,
+  CombatMath,
+  ZoneSovereigntyAI,
+  SteeringAndCrowd,
+  getUnitAggroRadius,
+  isUnitInTransit,
+  isZoneUnderHomeAlarm,
+  canAcquireEnemyUnit,
+  canChaseEnemyUnit,
+  canAutoTargetStructure,
+  canAutoTargetDen,
+  canStepIntoZone,
+  updateAntiKite,
+};

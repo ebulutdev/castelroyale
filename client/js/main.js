@@ -38,17 +38,17 @@ const CARD_META = {
 const UNIT_KIND_LIST = ['all', 'soldier', 'archer', 'knight', 'paladin'];
 const ROMAN_SQ = { 1: 'I', 2: 'II', 3: 'III' };
 
-// Emojisiz 1.75px fırçalanmış altın/fildişi (#ebd5a7) vektör ikon seti
+// Kalın dolgulu ortaçağ vektör ve 3B oyun ikon seti
 const UI_SVGS = {
-  box: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M3 6.5V3h3.5M11.5 3H15v3.5M15 11.5V15h-3.5M6.5 15H3v-3.5"/></svg>',
-  recycle: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 4.2L9 2.5l2.8 1.7M14.2 8.2l1.3 3-2.3 2.3M3.8 8.2l-1.3 3 2.3 2.3M5.8 14.2h6.4"/></svg>',
-  swords: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 3.5L7 11M11.8 3.5h2.7v2.7M5.2 9.2l3.6 3.6M3.5 14.5l3-3"/></svg>',
-  shield: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M9 2.4l5.4 2.1v4.4c0 3.5-2.3 5.9-5.4 7.1-3.1-1.2-5.4-3.6-5.4-7.1V4.5L9 2.4z"/></svg>',
-  bow: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M5.5 3.2c4.8 1.6 6.7 5.2 5.2 11.6M5.5 3.2L11 14.8M3.2 9h11.3M12.2 6.8L14.6 9l-2.4 2.2"/></svg>',
-  horse: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 14.5v-4.2l3.2-4.8 3.3-2 3 2.5-1.8 2.6-2.7-.4-1.5 2.4h4.5v3.9"/></svg>',
-  crown: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M3 13.5h12L16 6l-3.6 2.8L9 4.2 5.6 8.8 2 6l1 7.5z"/></svg>',
-  upgrade: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14.5V4M4.8 8.2L9 4l4.2 4.2"/></svg>',
-  pennant: '<svg class="ui-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5v13M4.5 3.4h9.8l-2.3 3.2 2.3 3.2H4.5"/></svg>',
+  box: '<svg class="ui-svg-bold" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M3.5 7.5V3.5h4M12.5 3.5h4v4M16.5 12.5v4h-4M7.5 16.5h-4v-4"/><circle cx="10" cy="10" r="2" fill="currentColor" stroke="none"/></svg>',
+  recycle: '<img src="assets/icons/hammer.png" alt="" class="ui-ico-img">',
+  swords: '<img src="assets/icons/swords.png" alt="" class="ui-ico-img">',
+  shield: '<svg class="ui-svg-fill" viewBox="0 0 18 18" fill="currentColor"><path d="M9 2L14.6 4.2v4.6c0 3.7-2.4 6.2-5.6 7.4-3.2-1.2-5.6-3.7-5.6-7.4V4.2L9 2zm0 2.3L5.4 5.7v3.1c0 2.5 1.5 4.3 3.6 5.2 2.1-.9 3.6-2.7 3.6-5.2V5.7L9 4.3z"/></svg>',
+  bow: '<svg class="ui-svg-fill" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5.5 3.2c4.8 1.6 6.7 5.2 5.2 11.6M5.5 3.2L11 14.8M3.2 9h11.3M12 6.6L14.6 9 12 11.4"/></svg>',
+  horse: '<svg class="ui-svg-fill" viewBox="0 0 18 18" fill="currentColor"><path d="M4.2 15v-4.5l3.2-5 3.5-2.2 3.4 2.7-2 3-2.6-.3-1.4 2.2H13V15H4.2z"/></svg>',
+  crown: '<svg class="ui-svg-fill" viewBox="0 0 18 18" fill="currentColor"><path d="M2.5 14h13l1-7.8-3.7 3L9 3.8 5.2 9.2l-3.7-3 1 7.8z"/></svg>',
+  upgrade: '<img src="assets/icons/up.png" alt="" class="ui-ico-img">',
+  pennant: '<svg class="ui-svg-fill" viewBox="0 0 18 18" fill="currentColor"><path d="M4 2.5h2v13H4v-13zm2.8 1H15l-2.3 3.4L15 10.3H6.8V3.5z"/></svg>',
 };
 
 const UNIT_KIND_META = {
@@ -65,17 +65,20 @@ const CATS = [
 ];
 
 export function toolCost(code) {
+  if (code === 17) {
+    const me = store.players?.[store.myPlayerId];
+    const k = me?.outpostCount || 0;
+    const owned = (store.zoneOwners || []).filter((o) => o === store.myPlayerId).length;
+    const maxZ = store.config?.maxZonesByCastle?.[me?.castleLvl || 1] || 3;
+    const mult = owned >= maxZ ? 2 : 1;
+    return { gold: 0, food: (45 + 30 * k) * mult, wood: (40 + 25 * k) * mult };
+  }
   if (code >= 11) {
     const c = store.config?.camps?.[code];
-    return c ? { gold: c.gold, wood: c.wood } : { gold: 20, wood: 20 };
+    return c ? { gold: c.gold || 0, food: c.food || 0, wood: c.wood || 0 } : { gold: 35, food: 0, wood: 35 };
   }
-  const tiers = store.config?.tiers;
-  if (!tiers) return { gold: 4, wood: 4 };
-  let gold = 0, wood = 0;
-  for (let i = 1; i <= code; i++) {
-    if (tiers[i]) { gold += tiers[i].gold; wood += tiers[i].wood; }
-  }
-  return { gold, wood };
+  const t = store.config?.tiers?.[code];
+  return t ? { gold: t.gold || 0, food: 0, wood: t.wood || 0 } : { gold: 6, food: 0, wood: 10 };
 }
 
 function getOrMakeToken() {
@@ -252,11 +255,11 @@ function buildPalette() {
         ${meta.role ? `<div class="role">${meta.role}</div>` : ''}
         <div class="name">${meta.name}</div>
         <div class="gem"><b>${cost.gold}</b></div>
-        <div class="wcost">${cost.wood}O</div>
+        <div class="wcost"><img src="assets/ui/ui_wood.webp" alt=""><span>${cost.wood}</span></div>
         <div class="lim"></div>`;
       el.querySelector('.art').style.backgroundImage = art.bg;
       el._gemB = el.querySelector('.gem b');
-      el._wcost = el.querySelector('.wcost');
+      el._wcost = el.querySelector('.wcost span');
       el._limEl = el.querySelector('.lim');
 
       el.addEventListener('pointerdown', () => haptic('light'));
@@ -319,8 +322,8 @@ function refreshCardStates() {
   for (const el of cardEls) {
     const tier = Number(el.dataset.tier);
     const cost = toolCost(tier);
-    if (el._gemB) el._gemB.textContent = String(cost.gold);
-    if (el._wcost) el._wcost.textContent = `${cost.wood}O`;
+    if (el._gemB) el._gemB.textContent = String(tier === 17 ? (cost.food || 0) : (cost.gold || 0));
+    if (el._wcost) el._wcost.textContent = String(cost.wood || 0);
     if (!me) continue;
 
     let fullHere = false;
@@ -460,7 +463,6 @@ function buildWarbandRail() {
     if (store.tool) setTool(0);
     const next = store.selectMode === 'box' ? 'pan' : 'box';
     setSelectMode(next);
-    if (next === 'box') showToast('Kutu çek: Asker ve Yapı seç (bırakınca harita serbest)');
   });
   setSelectMode(store.selectMode);
 
@@ -593,7 +595,7 @@ function setRallyMode(on) {
     if (store.tool) setTool(0);
     if (store.selectMode === 'box') setSelectMode('pan');
     sfx.click?.();
-    showToast('Toplanma Sancağı için kendi toprağındaki açık bir çayıra dokun');
+    showToast('Toplanma yeri seç');
   }
   refreshDemolishUi();
 }
@@ -606,7 +608,7 @@ function setSelectMode(mode) {
   const lbl = $('selModeLbl');
   if (btn) btn.classList.toggle('on', store.selectMode === 'box');
   if (ico) ico.innerHTML = UI_SVGS.box;
-  if (lbl) lbl.textContent = store.selectMode === 'box' ? 'KUTU ÇEK' : 'SEÇ';
+  if (lbl) lbl.textContent = 'SEÇ';
 }
 store.setSelectMode = setSelectMode;
 
@@ -618,45 +620,146 @@ function myUnits() {
 
 function structLabel(st) {
   if (!st) return 'Yapı';
-  if (st.code === 99) return `Ana Kale Sv.${st.level || 1}`;
-  if (st.code === 15) return `İzci Kulesi Sv.${st.level || 1}`;
-  if (st.code === 11 || st.code === 12) {
-    const base = store.config?.camps?.[st.code]?.label || CARD_META[st.code]?.name || 'Kışla';
-    return `${base} Sv.${st.level || 1}`;
+  if (st.code === 99) return `Ana Kale Sv.${st.level || 1}/5`;
+  if (st.code >= 11) {
+    const base = store.config?.camps?.[st.code]?.label || CARD_META[st.code]?.name || 'Kamp';
+    return `${base} Sv.${st.level || 1}/5`;
   }
-  if (st.code >= 11) return store.config?.camps?.[st.code]?.label || CARD_META[st.code]?.name || 'Kamp';
   return store.config?.tiers?.[st.code]?.label || CARD_META[st.code]?.name || 'Savunma';
+}
+
+function getStructPreviewUrl(code, level = 1) {
+  const lv = Math.min(5, Math.max(1, level || 1));
+  if (code === 99) return `assets/sprites/tower_blue_${lv}.png`;
+  if (code === 11) return lv >= 2 ? `assets/sprites/c_knight_blue_lv${lv}.png` : 'assets/sprites/c_knight_blue.png';
+  if (code === 12) return lv >= 2 ? `assets/sprites/c_archer_blue_lv${lv}.png` : 'assets/sprites/c_archer_blue.png';
+  if (code === 13) return lv >= 2 ? `assets/sprites/c_mine_blue_lv${lv}.png` : 'assets/sprites/c_mine_blue.png';
+  if (code === 14) return lv >= 2 ? `assets/sprites/c_cook_blue_lv${lv}.png` : 'assets/sprites/c_cook_blue.png';
+  if (code === 15) return `assets/props/scout_tower_${lv}.webp`;
+  if (code === 16) return lv >= 2 ? `assets/props/c_lumber_lv${lv}.webp` : 'assets/props/c_lumber.webp';
+  if (code === 17) return lv >= 2 ? `assets/props/outpost_frontier_lv${lv}.webp` : 'assets/props/outpost_frontier.webp';
+  const tierMap = {
+    1: 'assets/sprites/b_wood_post.png',
+    2: 'assets/sprites/b_stone_post.png',
+    3: 'assets/sprites/b_archer_blue.png',
+    4: 'assets/sprites/b_fire_blue.png',
+    5: 'assets/sprites/b_double_blue.png',
+    6: 'assets/sprites/b_catapult_blue.png',
+  };
+  return tierMap[code] || '';
+}
+
+function getStructDiffBadges(st) {
+  if (!st) return [];
+  const econ = store.config?.economy;
+  const lv = Math.max(1, st.level || 1);
+  const badges = [];
+  if (st.code === 99 && lv < 5) {
+    const z0 = store.config?.maxZonesByCastle?.[lv];
+    const z1 = store.config?.maxZonesByCastle?.[lv + 1];
+    if (z0 && z1) badges.push(`Bölge ${z0} → ${z1}`);
+    const cap0 = econ?.CASTLE_STORAGE_CAP?.[lv];
+    const cap1 = econ?.CASTLE_STORAGE_CAP?.[lv + 1];
+    if (cap0 && cap1) badges.push(`Depo ${cap0} → ${cap1}`);
+    const a0 = econ?.ARMY_CAP_BY_CASTLE?.[lv];
+    const a1 = econ?.ARMY_CAP_BY_CASTLE?.[lv + 1];
+    if (a0 && a1) badges.push(`Ordu ${a0} → ${a1}`);
+  } else if ((st.code === 13 || st.code === 14 || st.code === 16) && lv < 5) {
+    const rates = econ?.ECON_BUILDINGS?.rates?.[st.code];
+    if (rates) badges.push(`Üretim +${rates[lv].toFixed(2)} → +${rates[lv + 1].toFixed(2)}/sn`);
+    if (st.code === 14) {
+      const h0 = econ?.ECON_BUILDINGS?.hearth?.[lv];
+      const h1 = econ?.ECON_BUILDINGS?.hearth?.[lv + 1];
+      if (h0 && h1) badges.push(`Ocak ${h0} → ${h1}`);
+    }
+    badges.push(`Can +${Math.round((st.maxHp || 240) * 0.25)}`);
+  } else if (st.code === 17 && lv < 5) {
+    const hp0 = econ?.OUTPOST_CONFIG?.hp?.[lv];
+    const hp1 = econ?.OUTPOST_CONFIG?.hp?.[lv + 1];
+    if (hp0 && hp1) badges.push(`Can ${hp0} → ${hp1}`);
+    badges.push(`Bölge Bonusu +%${lv * 5} → +%${(lv + 1) * 5}`);
+    if (lv === 1) badges.push('Savunma Oku Açılır');
+  } else if ((st.code === 11 || st.code === 12) && lv < 5) {
+    badges.push('Eğitim Hızı +%12');
+    badges.push('Kıdem +%3.5');
+    badges.push('Ordu +1');
+  } else if (st.code === 15 && lv < 5) {
+    const r0 = econ?.SCOUT_RANGE_KM?.[lv];
+    const r1 = econ?.SCOUT_RANGE_KM?.[lv + 1];
+    if (r0 !== undefined && r1 !== undefined) badges.push(`Menzil ${r0} → ${r1 >= 90 ? 'Tüm Kıta' : r1 + ' km'}`);
+  } else if (st.code >= 1 && st.code <= 5) {
+    const cur = store.config?.tiers?.[st.code];
+    const nxt = store.config?.tiers?.[st.code + 1];
+    if (cur && nxt) {
+      if (nxt.hp > cur.hp) badges.push(`Can ${cur.hp} → ${nxt.hp}`);
+      if (nxt.dmg && nxt.dmg !== cur.dmg) badges.push(`Hasar ${cur.dmg || 0} → ${nxt.dmg}`);
+      if (nxt.range && nxt.range !== cur.range) badges.push(`Menzil ${cur.range || 0} → ${nxt.range}`);
+    }
+  }
+  return badges;
 }
 
 function structUpgradeInfo(st) {
   if (!st) return null;
+  const me = store.players?.[store.myPlayerId];
+  const cLv = me?.castleLvl || 1;
+  const maxSubLv = Math.min(5, cLv + 1);
+  const econ = store.config?.economy;
+  const lv = Math.max(1, st.level || 1);
+
   if (st.code === 99) {
-    const lv = st.level || 1;
     if (lv >= 5) return null;
     const cost = store.config?.castleUpgradeCost?.[lv + 1];
-    return cost ? { label: `Kale Sv.${lv + 1}`, gold: cost.gold, wood: cost.wood } : null;
+    return cost ? { label: `Kale Sv.${lv + 1}`, gold: cost.gold, food: 0, wood: cost.wood } : null;
+  }
+  if (st.code === 13 || st.code === 14 || st.code === 16) {
+    if (lv >= 5) return null;
+    const cost = econ?.ECON_BUILDINGS?.upgradeCost?.[lv + 1];
+    const rates = econ?.ECON_BUILDINGS?.rates?.[st.code];
+    if (!cost) return null;
+    const gain = rates ? `+${rates[lv].toFixed(2)}→+${rates[lv + 1].toFixed(2)}/sn` : '';
+    return {
+      label: `Sv.${lv + 1}${gain ? ` (${gain})` : ''}`,
+      gold: cost.gold, food: 0, wood: cost.wood,
+      lockedByCastle: (lv + 1) > maxSubLv, reqCastle: lv,
+    };
+  }
+  if (st.code === 17) {
+    if (lv >= 5) return null;
+    const cost = econ?.OUTPOST_CONFIG?.upgradeCost?.[lv + 1];
+    if (!cost) return null;
+    return {
+      label: `Sv.${lv + 1} · +%${(lv + 1) * 5}`,
+      gold: 0, food: cost.food, wood: cost.wood,
+      lockedByCastle: (lv + 1) > maxSubLv, reqCastle: lv,
+    };
   }
   if (st.code === 11 || st.code === 12) {
-    const lv = Math.max(1, st.level || 1);
     const upg = store.config?.barracksUpgrades?.[st.code];
     if (!upg || lv >= (upg.maxLevel || 5)) return null;
     const cost = upg.cost?.[lv + 1];
     if (!cost) return null;
-    const capGain = (upg.armyCap?.[lv + 1] || 0) - (upg.armyCap?.[lv] || 0);
-    const batchN = upg.batch?.[lv + 1] || 1;
-    const tag = batchN > 1 ? `Sv.${lv + 1} · +${capGain}Kap · ×${batchN}` : `Sv.${lv + 1} · +${capGain}Kap`;
-    return { label: tag, gold: cost.gold, wood: cost.wood };
+    return {
+      label: `Sv.${lv + 1}`,
+      gold: cost.gold || 0, food: cost.food || 0, wood: cost.wood || 0,
+      lockedByCastle: (lv + 1) > maxSubLv, reqCastle: lv,
+    };
   }
   if (st.code === 15) {
-    const lv = st.level || 1;
     if (lv >= 5) return null;
     const cfg = store.config?.camps?.[15];
     if (!cfg) return null;
-    return { label: `Sv.${lv + 1}`, gold: Math.round(cfg.gold * (lv + 1) * 1.1), wood: Math.round(cfg.wood * (lv + 1) * 1.1) };
+    return {
+      label: `Sv.${lv + 1}`,
+      gold: Math.round(cfg.gold * (lv + 1) * 1.1), food: 0, wood: Math.round(cfg.wood * (lv + 1) * 1.1),
+      lockedByCastle: (lv + 1) > maxSubLv, reqCastle: lv,
+    };
   }
   if (st.code >= 1 && st.code <= 5) {
     const next = store.config?.tiers?.[st.code + 1];
-    return next ? { label: next.label, gold: next.gold, wood: next.wood } : null;
+    if (!next) return null;
+    const reqC = next.reqCastle || 1;
+    return { label: next.label, gold: next.gold, food: 0, wood: next.wood, lockedByCastle: cLv < reqC, reqCastle: reqC };
   }
   return null;
 }
@@ -766,44 +869,89 @@ function refreshDemolishUi() {
   if (!isCastle && store.rallyPlacementMode) store.rallyPlacementMode = false;
   const upg = single ? structUpgradeInfo(single) : null;
 
+  const evoEl = $('dmEvoPreview');
+  if (evoEl) {
+    if (single && upg) {
+      const isTierTower = single.code >= 1 && single.code <= 5;
+      const curLv = Math.max(1, single.level || 1);
+      const curUrl = getStructPreviewUrl(single.code, curLv);
+      const nxtUrl = isTierTower ? getStructPreviewUrl(single.code + 1, 1) : getStructPreviewUrl(single.code, curLv + 1);
+      const curTag = isTierTower ? (store.config?.tiers?.[single.code]?.label || '') : `Sv.${curLv}`;
+      const nxtTag = isTierTower ? (store.config?.tiers?.[single.code + 1]?.label || '') : `Sv.${curLv + 1}`;
+      const me = store.players?.[myId];
+      const clanCol = me?.color || '#4ca4ff';
+      const diffs = getStructDiffBadges(single);
+      evoEl.style.setProperty('--clan-color', clanCol);
+      evoEl.innerHTML = `
+        <div class="dm-evo-pair">
+          <div class="dm-evo-card cur">
+            <span class="dm-evo-flag"></span>
+            <img src="${curUrl}" alt="${curTag}" loading="lazy">
+            <span class="dm-evo-lvl">${curTag}</span>
+          </div>
+          <span class="dm-evo-arrow" aria-hidden="true">➔</span>
+          <div class="dm-evo-card next">
+            <span class="dm-evo-flag"></span>
+            <img src="${nxtUrl}" alt="${nxtTag}" loading="lazy">
+            <span class="dm-evo-lvl">${nxtTag}</span>
+          </div>
+        </div>
+        ${diffs.length ? `<div class="dm-evo-stats">${diffs.map((d) => `<span class="dm-evo-pill">${d}</span>`).join('')}</div>` : ''}
+      `;
+      evoEl.classList.remove('hidden');
+    } else {
+      evoEl.classList.add('hidden');
+      evoEl.innerHTML = '';
+    }
+  }
+
   if (upgBtn) {
     upgBtn.classList.toggle('hidden', !upg);
-    if (upg) upgBtn.innerHTML = `${UI_SVGS.upgrade}<span>${upg.label} (${upg.gold}A·${upg.wood}O)</span>`;
+    if (upg) {
+      const costHtml = [];
+      if (upg.gold) costHtml.push(`<img src="assets/ui/ui_gold.webp" alt="" class="uc-res-ico">${upg.gold}`);
+      if (upg.food) costHtml.push(`<img src="assets/ui/ui_food.webp" alt="" class="uc-res-ico">${upg.food}`);
+      if (upg.wood) costHtml.push(`<img src="assets/ui/ui_wood.webp" alt="" class="uc-res-ico">${upg.wood}`);
+      upgBtn.disabled = !!upg.lockedByCastle;
+      upgBtn.innerHTML = upg.lockedByCastle
+        ? `${UI_SVGS.upgrade}<span>Kale Sv.${upg.reqCastle} Gerekli</span>`
+        : `${UI_SVGS.upgrade}<span>${upg.label}</span><span class="uc-cost-row">${costHtml.join(' ')}</span>`;
+    }
   }
   if (rallyBtn) {
     rallyBtn.classList.toggle('hidden', !isCastle);
     rallyBtn.classList.toggle('on', !!store.rallyPlacementMode);
-    rallyBtn.innerHTML = `${UI_SVGS.pennant}<span>${store.rallyPlacementMode ? 'Çayıra Dokun…' : 'Toplanma Sancağı'}</span>`;
+    rallyBtn.innerHTML = `${UI_SVGS.pennant}<span>${store.rallyPlacementMode ? 'Yer Seç…' : 'Sancak Taşı'}</span>`;
   }
 
   if (sumEl) {
     if (single) {
-      sumEl.innerHTML = `${isCastle ? UI_SVGS.crown : UI_SVGS.recycle}<span>${structLabel(single)}${removableN ? ` · %50: +${refundG}A +${refundW}O` : ''}</span>`;
+      sumEl.innerHTML = `${isCastle ? UI_SVGS.crown : UI_SVGS.recycle}<span>${structLabel(single)}${removableN ? ` · +${refundG} Altın, +${refundW} Odun` : ''}</span>`;
     } else if (n > 1) {
-      sumEl.innerHTML = `${UI_SVGS.recycle}<span>${n} Yapı · %50 İade: +${refundG}A · +${refundW}O</span>`;
+      sumEl.innerHTML = `${UI_SVGS.recycle}<span>${n} Yapı · +${refundG} Altın, +${refundW} Odun</span>`;
     } else {
-      sumEl.innerHTML = `${UI_SVGS.recycle}<span>Geri Dönüşüm (%50 İade)</span>`;
+      sumEl.innerHTML = `${UI_SVGS.recycle}<span>Yapı Yıkımı · %50 İade</span>`;
     }
   }
   if (hintEl) {
     if (isCastle) {
       hintEl.textContent = store.rallyPlacementMode
-        ? 'Kendi toprağındaki açık bir çayıra dokun → Kraliyet Toplanma Meydanı oraya taşınır'
-        : 'Toplanma Sancağını taşımak için butona bas (veya masaüstünde çayıra sağ tıkla)';
+        ? 'Toprağında bir nokta seç'
+        : 'Toplanma sancağını taşı veya kaleyi yükselt';
     } else if (single && (single.code === 11 || single.code === 12)) {
-      hintEl.textContent = 'Yükselttikçe ordu kapasitesi, eğitim hızı ve çıkan asker sayısı artar (Sv.3: ×2 · Sv.5: ×3)';
+      hintEl.textContent = 'Yükselttikçe eğitim hızı ve ordu sınırı artar';
     } else {
       hintEl.textContent = n > 0
-        ? 'Kaydır: Harita · Yapıya tıkla: Ekle/Çıkar'
-        : 'Yapılara tıkla veya kutu çekerek seç';
+        ? 'Seçili yapıları yık veya yükselt'
+        : 'Yıkılacak yapıyı seç';
     }
   }
   if (btn) {
     btn.classList.toggle('hidden', single && removableN === 0);
     btn.disabled = removableN === 0;
     btn.innerHTML = removableN > 0
-      ? `${UI_SVGS.recycle}<span>Kaldır (+${refundG}A · +${refundW}O)</span>`
-      : `${UI_SVGS.recycle}<span>Kaldır</span>`;
+      ? `${UI_SVGS.recycle}<span>Yık · +${refundG} / +${refundW}</span>`
+      : `${UI_SVGS.recycle}<span>Yık</span>`;
   }
   const clrBtn = document.querySelector('#demolishBar [data-dm="clear"]');
   if (clrBtn) clrBtn.classList.toggle('hidden', n <= 1 && !store.demolishMode);
@@ -847,7 +995,7 @@ function toggleSelectByKind(kind) {
 
 function selectSquad(sq) {
   const mine = myUnits().filter((u) => u.sq === sq);
-  if (!mine.length) return showToast(`Bölük ${ROMAN_SQ[sq] || sq} boş (birlik seçip ${ROMAN_SQ[sq] || sq} rozetine basılı tut)`);
+  if (!mine.length) return showToast(`Bölük ${ROMAN_SQ[sq] || sq} boş`);
   if (store.demolishMode) setDemolishMode(false);
   if (store.rallyPlacementMode) setRallyMode(false);
   if (store.tool) setTool(0);
@@ -1155,16 +1303,24 @@ function formatClock(sec) {
 function updateGameHud() {
   const me = store.players[store.myPlayerId];
   if (!me) return;
-  const setRes = (id, val, rate) => {
+  const sCap = me.storageCap || 600;
+  const setRes = (id, val, rate, label) => {
     const el = $(id);
     if (!el) return;
-    el.querySelector('.val').textContent = String(val ?? 0);
+    const num = val ?? 0;
+    el.querySelector('.val').textContent = String(num);
     const rEl = el.querySelector('.rate');
-    if (rEl && rate !== undefined) rEl.textContent = `+${rate}`;
+    if (rEl && rate !== undefined) {
+      rEl.textContent = `${rate >= 0 ? '+' : ''}${rate}`;
+      rEl.classList.toggle('neg', rate < 0);
+    }
+    const isFull = num >= sCap * 0.95;
+    el.classList.toggle('cap-full', isFull);
+    el.title = isFull ? `${label} deposu dolu (${num}/${sCap}) — Ana Kaleyi yükselt` : `${label} (${num}/${sCap})`;
   };
-  setRes('rGold', me.gold, me.rates?.gold ?? 0);
-  setRes('rFood', me.food, me.rates?.food ?? 0);
-  setRes('rWood', me.wood, me.rates?.wood ?? 0);
+  setRes('rGold', me.gold, me.rates?.gold ?? 0, 'Altın');
+  setRes('rFood', me.food, me.rates?.food ?? 0, 'Yemek');
+  setRes('rWood', me.wood, me.rates?.wood ?? 0, 'Odun');
 
   const armyEl = $('rArmy');
   if (armyEl) { armyEl.querySelector('.val').textContent = String(me.army ?? 0); armyEl.querySelector('.cap').textContent = `/${me.armyCap ?? 24}`; }
@@ -1226,19 +1382,29 @@ function updateGameHud() {
   refreshCardStates();
 }
 
+const CHEST_LABELS = { wood: 'Ahşap Sandık', silver: 'Gümüş Sandık', gold: 'Altın Sandık', royal: 'Kraliyet Sandığı' };
+const TROPHY_SVG = '<svg class="trophy-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M5 3h10v2h2.5a.5.5 0 0 1 .5.5V7c0 2.1-1.4 3.8-3.4 4.2A4.9 4.9 0 0 1 11 13.9V16h3v2H6v-2h3v-2.1a4.9 4.9 0 0 1-3.6-2.7C3.4 10.8 2 9.1 2 7V5.5a.5.5 0 0 1 .5-.5H5V3zm-1.5 3.5V7c0 1.2.7 2.2 1.8 2.6-.2-.7-.3-1.4-.3-2.1V6.5H3.5zm13 0H15v1c0 .7-.1 1.4-.3 2.1 1.1-.4 1.8-1.4 1.8-2.6v-.5z"/></svg>';
+
 function showEndModal(ev) {
   const modal = $('endModal');
   if (!modal) return;
   modal.classList.remove('hidden');
   const myRw = ev.rewardsByPlayer?.[store.myPlayerId];
   $('endTitle').textContent = myRw?.rank === 1 ? 'ZAFER! KITA FATİHİ' : `KITA BİTTİ · #${myRw?.rank || '-'}`;
-  const chestKey = myRw?.chestRarity ? `chest_${String(myRw.chestRarity).toLowerCase()}` : 'chest_gold';
+  const rawRarity = String(myRw?.chestRarity || 'gold').toLowerCase();
+  const chestKey = `chest_${rawRarity}`;
   const chestImg = `assets/ui/${['chest_wood','chest_silver','chest_gold','chest_royal'].includes(chestKey) ? chestKey : 'chest_gold'}.webp`;
+  const chestArt = modal.querySelector('.end-chest-art');
+  if (chestArt) chestArt.src = chestImg;
+  const chestLabel = CHEST_LABELS[rawRarity] || 'Sandık';
   $('endRewardRow').innerHTML = myRw
-    ? `<span class="end-rw-chip"><img src="assets/ui/ui_gold.webp" alt=""> ${myRw.trophyDelta >= 0 ? '+' : ''}${myRw.trophyDelta} Kupa</span><span class="end-rw-chip"><img src="assets/ui/ui_gold.webp" alt=""> +${myRw.goldDelta} Altın</span>${myRw.chestRarity ? `<span class="end-rw-chip"><img src="${chestImg}" alt=""> ${myRw.chestRarity.toUpperCase()}</span>` : ''}`
+    ? `<span class="end-rw-chip">${TROPHY_SVG} ${myRw.trophyDelta >= 0 ? '+' : ''}${myRw.trophyDelta} Kupa</span><span class="end-rw-chip"><img src="assets/ui/ui_gold.webp" alt=""> +${myRw.goldDelta} Altın</span>${myRw.chestRarity ? `<span class="end-rw-chip"><img src="${chestImg}" alt=""> ${chestLabel}</span>` : ''}`
     : '';
   $('endStandings').innerHTML = (ev.standings || [])
-    .map((s, i) => `<div class="st-row"><span><b>#${i + 1}</b> <span style="color:${s.color}">●</span> ${s.nickname}</span><span>${s.score} puan · ${s.zones} bölge</span></div>`)
+    .map((s, i) => {
+      const isMe = s.id === store.myPlayerId || s.playerId === store.myPlayerId;
+      return `<div class="st-row${isMe ? ' me' : ''}"><span class="st-left"><b class="st-rank">#${i + 1}</b><span class="st-dot" style="background:${s.color}"></span><span>${s.nickname}</span></span><span class="st-meta">${s.score} puan · ${s.zones} bölge</span></div>`;
+    })
     .join('');
 }
 
@@ -1279,7 +1445,7 @@ function setupUiHandlers() {
     socket?.emit('continent:buildCamp', { code, gx, gy }, (res) => {
       if (res?.error) { sfx.deny?.(); return showToast(res.error); }
       sfx.build?.();
-      if (res?.label && res?.role) showToast(`${res.label} kuruldu (${res.role})`);
+      if (res?.label) showToast(`${res.label} kuruldu`);
       setTool(0);
     });
   };
@@ -1298,7 +1464,7 @@ function setupUiHandlers() {
     socket?.emit('continent:removeCell', { gx, gy }, (res) => {
       if (res?.error) { sfx.deny?.(); return showToast(res.error); }
       sfx.click?.();
-      showToast(`Kaldırıldı (%50 İade: +${res.refundG ?? 0}A · +${res.refundW ?? 0}O)`);
+      showToast(`Yıkıldı · +${res.refundG ?? 0} Altın, +${res.refundW ?? 0} Odun`);
     });
   };
 
@@ -1312,7 +1478,7 @@ function setupUiHandlers() {
       store.selectedStructIds.clear();
       refreshDemolishUi();
       store.scene?.onBatchRemoved?.(res.removedItems || [], res.refundG || 0, res.refundW || 0);
-      showToast(`${res.removed} yapı geri dönüştürüldü (+${res.refundG}A · +${res.refundW}O)`);
+      showToast(`${res.removed} yapı yıkıldı · +${res.refundG} / +${res.refundW}`);
     });
   };
 
@@ -1339,9 +1505,9 @@ function setupUiHandlers() {
     if (!unitIds.length) return;
     socket?.emit('continent:setStance', { unitIds, stance }, (res) => {
       if (res?.error) return showToast(res.error);
-      const lbl = stance === 'defensive' ? 'Mevzi Tut (Mevziyi korur, -%15 ok hasarı)'
-        : stance === 'retreat' ? 'Acil Geri Çekilme (+%12 hız)'
-        : 'Hücum (1.15× algılama)';
+      const lbl = stance === 'defensive' ? 'Mevzi Tutuldu'
+        : stance === 'retreat' ? 'Geri Çekilin!'
+        : 'Hücum Emri!';
       if (stance === 'retreat') sfx.order?.();
       else sfx.select?.();
       showToast(lbl);
@@ -1360,7 +1526,7 @@ function setupUiHandlers() {
         me.rallyFx = res.rallyFx;
         me.rallyFy = res.rallyFy;
       }
-      showToast('Kraliyet Toplanma Sancağı taşındı');
+      showToast('Toplanma sancağı taşındı');
     });
   };
 
@@ -1374,7 +1540,7 @@ function setupUiHandlers() {
       if (Number.isFinite(res?.cx) && Number.isFinite(res?.cy)) {
         store.scene?.spawnFormationPreview?.(res.cx * 5, res.cy * 5, res.fx || 0, res.fy || 1, { tight: true, dur: 0.90 });
       }
-      showToast('Tabur 3-hat saf düzenine hizalandı');
+      showToast('Saf düzeni alındı');
     });
   };
 
@@ -1431,7 +1597,6 @@ function setupUiHandlers() {
       if (store.rallyPlacementMode) setRallyMode(false);
       if (store.tool) setTool(0);
       setSelectMode(store.selectMode === 'box' ? 'pan' : 'box');
-      showToast(store.selectMode === 'box' ? 'Kutu çiz (asker + yapı)' : 'Serbest Harita Kaydırma');
     } else if (k === 'q' || (k === 'a' && (e.ctrlKey || e.metaKey))) {
       e.preventDefault();
       selectAllMyUnits();

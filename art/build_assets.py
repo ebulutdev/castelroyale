@@ -32,7 +32,7 @@ RENDER_PROFILES = {
 TARGETS = [a for a in ARGS if not a.startswith('--')] or ['all']
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 OUT = os.path.join(ROOT, 'client', 'assets')
-TMP = os.path.join(ROOT, 'art', '_tmp')
+TMP = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.join(ROOT, 'art'), 'Temp', 'kule_ittifaki_art_tmp')
 os.makedirs(os.path.join(OUT, 'sprites'), exist_ok=True)
 os.makedirs(os.path.join(OUT, 'icons'), exist_ok=True)
 os.makedirs(TMP, exist_ok=True)
@@ -1215,7 +1215,7 @@ def assemble(grid, out_path, fw, fh, cols):
 
 # ================================================================ modüller
 # Dünya bölümleri art/world/*.py, birlikler art/units/*.py içinde; hepsi bu ad alanında yüklenir (ortak sc/MAT/MB).
-WORLD_PARTS = ['ground', 'decor', 'barriers', 'towers', 'camps', 'icons', 'cards', 'clouds', 'ui', 'flames', 'snow_fx', 'studio_rig', 'biomes', 'props', 'blitz_structures', 'continent']
+WORLD_PARTS = ['arch_kit', 'ground', 'decor', 'barriers', 'towers', 'camps', 'icons', 'cards', 'clouds', 'ui', 'flames', 'snow_fx', 'studio_rig', 'biomes', 'props', 'blitz_structures', 'continent']
 _ART = os.path.dirname(os.path.abspath(__file__))
 for _part in WORLD_PARTS:
     _p = os.path.join(_ART, 'world', _part + '.py')

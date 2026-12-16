@@ -249,15 +249,20 @@ function pointInPolygon(x, y, poly) {
 }
 
 function cellCost(code) {
+  if (code === 17) {
+    const me = store.players?.[store.myPlayerId];
+    const k = me?.outpostCount || 0;
+    const owned = (store.zoneOwners || []).filter((o) => o === store.myPlayerId).length;
+    const maxZ = store.config?.maxZonesByCastle?.[me?.castleLvl || 1] || 3;
+    const mult = owned >= maxZ ? 2 : 1;
+    return { gold: 0, food: (45 + 30 * k) * mult, wood: (40 + 25 * k) * mult };
+  }
   if (code >= 11) {
     const c = store.config?.camps?.[code];
-    return c ? { gold: c.gold, wood: c.wood } : { gold: 20, wood: 20 };
+    return c ? { gold: c.gold || 0, food: c.food || 0, wood: c.wood || 0 } : { gold: 35, food: 0, wood: 35 };
   }
-  const tiers = store.config?.tiers;
-  if (!tiers) return { gold: 4, wood: 4 };
-  let gold = 0, wood = 0;
-  for (let i = 1; i <= code; i++) if (tiers[i]) { gold += tiers[i].gold; wood += tiers[i].wood; }
-  return { gold, wood };
+  const t = store.config?.tiers?.[code];
+  return t ? { gold: t.gold || 0, food: 0, wood: t.wood || 0, reqCastle: t.reqCastle || 1 } : { gold: 6, food: 0, wood: 10, reqCastle: 1 };
 }
 
 export class BlitzScene extends Phaser.Scene {
@@ -271,10 +276,16 @@ export class BlitzScene extends Phaser.Scene {
     this.oceanCausticsTile = null;
     this.sunWashImg = null;
     this.overviewImg = null;
+    this.overviewBlendImg = null;
     this.hiResTiles = [];       // [{ img, minX, minY, maxX, maxY, season }]
+    this.hiResBlendTiles = [];  // [{ img, minX, minY, maxX, maxY, season }]
     this.loadedSeasons = new Set();
     this.loadingSeasons = new Set();
     this.activeMapSeason = 'spring';
+    this.blendMapSeason = null;
+    this._seasonBlendTarget = 0;
+    this._seasonBlendVisual = 0;
+    this._winterFactorVisual = 0;
 
     this.waterFxGfx = null;
     this.cloudShadows = [];
@@ -386,7 +397,11 @@ export class BlitzScene extends Phaser.Scene {
 
     // 3) Yeni Blender 5.3 Blitz Yapıları & 16 Kare Animasyonlu Odak Objeleri
     const BS = M.blitz_structures || {};
-    for (const k of ['c_lumber', 'outpost_frontier', 'wolf_den', 'wolf_den_ruined', 'scout_tower_1', 'scout_tower_2', 'scout_tower_3', 'scout_tower_4', 'scout_tower_5']) {
+    for (const k of [
+      'c_lumber', 'c_lumber_lv2', 'c_lumber_lv3', 'c_lumber_lv4', 'c_lumber_lv5',
+      'outpost_frontier', 'outpost_frontier_lv2', 'outpost_frontier_lv3', 'outpost_frontier_lv4', 'outpost_frontier_lv5',
+      'wolf_den', 'wolf_den_ruined', 'scout_tower_1', 'scout_tower_2', 'scout_tower_3', 'scout_tower_4', 'scout_tower_5',
+    ]) {
       if (BS[k]?.file) this.load.image(`bs_${k}`, BS[k].file);
     }
     const P3 = M.props3d || {};
@@ -402,6 +417,10 @@ export class BlitzScene extends Phaser.Scene {
       'tower_red_1', 'tower_red_2', 'tower_red_3', 'tower_red_4', 'tower_red_5',
       'c_mine_blue', 'c_mine_red', 'c_cook_blue', 'c_cook_red',
       'c_knight_blue', 'c_knight_red', 'c_archer_blue', 'c_archer_red',
+      'c_knight_blue_lv2', 'c_knight_blue_lv3', 'c_knight_blue_lv4', 'c_knight_blue_lv5',
+      'c_archer_blue_lv2', 'c_archer_blue_lv3', 'c_archer_blue_lv4', 'c_archer_blue_lv5',
+      'c_mine_blue_lv2', 'c_mine_blue_lv3', 'c_mine_blue_lv4', 'c_mine_blue_lv5',
+      'c_cook_blue_lv2', 'c_cook_blue_lv3', 'c_cook_blue_lv4', 'c_cook_blue_lv5',
       'c_scout_blue', 'c_scout_red',
       'b_wood_post', 'b_wood_px', 'b_wood_nx', 'b_wood_py', 'b_wood_ny',
       'b_stone_post', 'b_stone_px', 'b_stone_nx', 'b_stone_py', 'b_stone_ny',
@@ -452,10 +471,11 @@ export class BlitzScene extends Phaser.Scene {
         .setBlendMode(Phaser.BlendModes.SCREEN).setAlpha(0.16);
     }
 
-    // 2) Şeffaf Okyanuslu 8K 3D Blender Cycles kıta ana görseli
+    // 2) Şeffaf Okyanuslu 8K 3D Blender Cycles kıta ana görseli + Çift Katmanlı Yumuşak Mevsim Çapraz Geçişi
     const initOv = this._resolveOverviewKey('spring');
     if (initOv) {
       this.overviewImg = this.add.image(0, 0, initOv).setOrigin(0, 0).setDisplaySize(this.tacticalW, this.tacticalH).setDepth(2);
+      this.overviewBlendImg = this.add.image(0, 0, initOv).setOrigin(0, 0).setDisplaySize(this.tacticalW, this.tacticalH).setDepth(2.5).setAlpha(0).setVisible(false);
     }
 
     // Canlı kıyı köpüğü & iç göl parıltısı katmanı
@@ -548,9 +568,46 @@ export class BlitzScene extends Phaser.Scene {
     const c3d = store.continent3d?.seasons;
     if (!c3d) return 'spring';
     if (c3d[season]) return season;
+    if (season === 'frost' && c3d.autumn) return 'autumn';
     if (season === 'summer' && c3d.spring) return 'spring';
     if (c3d.spring) return 'spring';
     return Object.keys(c3d)[0] || 'spring';
+  }
+
+  /** Sunucu (season, seasonProgress) bilgisinden 5 duraklı (spring -> summer -> autumn -> frost -> winter) ultra-yumuşak çapraz geçiş hesaplar */
+  _computeSoftSeasonState() {
+    const s = store.season || 'spring';
+    const p = Phaser.Math.Clamp(Number(store.seasonProgress) || 0, 0, 1);
+    const smooth = (t) => {
+      const x = Phaser.Math.Clamp(t, 0, 1);
+      return x * x * (3 - 2 * x);
+    };
+    let from = 'spring', to = 'summer', blend = 0, winterFactor = 0, preload = 'summer';
+    if (s === 'spring') {
+      from = 'spring'; to = 'summer'; preload = 'summer';
+      blend = p > 0.45 ? smooth((p - 0.45) / 0.55) : 0;
+      winterFactor = 0;
+    } else if (s === 'summer') {
+      from = 'summer'; to = 'autumn'; preload = 'autumn';
+      blend = p > 0.45 ? smooth((p - 0.45) / 0.55) : 0;
+      winterFactor = 0;
+    } else if (s === 'autumn') {
+      from = 'autumn'; to = 'frost'; preload = 'frost';
+      blend = p > 0.42 ? smooth((p - 0.42) / 0.58) : 0;
+      winterFactor = blend * 0.38;
+    } else {
+      // Kış: önce 'frost' (yumuşak erken kırağı) ile başlar, ilk %65 boyunca (~117 sn!) yumuşakça 'winter' karına erir!
+      from = 'frost'; to = 'winter'; preload = 'winter';
+      blend = p < 0.65 ? smooth(p / 0.65) : 1;
+      winterFactor = 0.38 + blend * 0.62;
+    }
+    return {
+      from: this._resolveMapSeason(from),
+      to: this._resolveMapSeason(to),
+      preload: this._resolveMapSeason(preload),
+      blend,
+      winterFactor,
+    };
   }
 
   _resolveOverviewKey(season) {
@@ -559,12 +616,11 @@ export class BlitzScene extends Phaser.Scene {
     return this.textures.exists(k) ? k : null;
   }
 
-  _ensureSeasonTiles(season) {
-    const ms = this._resolveMapSeason(season);
+  _preloadSeasonTiles(ms, onReady = null) {
     const sMeta = store.continent3d?.seasons?.[ms];
     if (!sMeta?.tiles?.length) return;
     if (this.loadedSeasons.has(ms)) {
-      this._activateSeasonTiles(ms);
+      if (onReady) onReady(ms);
       return;
     }
     if (this.loadingSeasons.has(ms)) return;
@@ -581,17 +637,24 @@ export class BlitzScene extends Phaser.Scene {
     if (queued === 0) {
       this.loadingSeasons.delete(ms);
       this.loadedSeasons.add(ms);
-      this._activateSeasonTiles(ms);
+      if (onReady) onReady(ms);
       return;
     }
     this.load.once('complete', () => {
       this.loadingSeasons.delete(ms);
       this.loadedSeasons.add(ms);
-      if (this._resolveMapSeason(store.season || 'spring') === ms) {
-        this._activateSeasonTiles(ms);
-      }
+      if (onReady) onReady(ms);
     });
     this.load.start();
+  }
+
+  _ensureSeasonTiles(season) {
+    const ms = this._resolveMapSeason(season);
+    this._preloadSeasonTiles(ms, (readyMs) => {
+      const st = this._computeSoftSeasonState();
+      if (st.from === readyMs) this._activateSeasonTiles(readyMs);
+      if (st.to === readyMs && st.blend > 0.005) this._activateBlendSeasonTiles(readyMs);
+    });
   }
 
   _activateSeasonTiles(ms) {
@@ -614,11 +677,87 @@ export class BlitzScene extends Phaser.Scene {
       const wy = (t.y / sMeta.fullH) * this.tacticalH;
       const ww = (t.w / sMeta.fullW) * this.tacticalW;
       const wh = (t.h / sMeta.fullH) * this.tacticalH;
-      // 1.5px mikro örtüşme: zoom geçişlerinde alt-piksel beyaz dikiş riskini sıfırlar!
       const img = this.add.image(wx, wy, key).setOrigin(0, 0).setDisplaySize(ww + 1.5, wh + 1.5).setDepth(3);
       this.hiResTiles.push({ img, minX: wx, minY: wy, maxX: wx + ww, maxY: wy + wh, season: ms });
     }
     this._updateLodVisibility();
+  }
+
+  _activateBlendSeasonTiles(ms) {
+    if (this.blendMapSeason === ms && this.hiResBlendTiles.length > 0) return;
+    const sMeta = store.continent3d?.seasons?.[ms];
+    if (!sMeta?.tiles?.length) return;
+    this.blendMapSeason = ms;
+
+    const ovKey = `cont3d_ov_${ms}`;
+    if (this.overviewBlendImg && this.textures.exists(ovKey)) {
+      this.overviewBlendImg.setTexture(ovKey).setDisplaySize(this.tacticalW, this.tacticalH);
+    }
+
+    for (const t of this.hiResBlendTiles) t.img.destroy();
+    this.hiResBlendTiles = [];
+
+    const a = this._seasonBlendVisual || 0;
+    for (const t of sMeta.tiles) {
+      const key = `cont3d_${ms}_r${t.r}_c${t.c}`;
+      if (!this.textures.exists(key)) continue;
+      const wx = (t.x / sMeta.fullW) * this.tacticalW;
+      const wy = (t.y / sMeta.fullH) * this.tacticalH;
+      const ww = (t.w / sMeta.fullW) * this.tacticalW;
+      const wh = (t.h / sMeta.fullH) * this.tacticalH;
+      const img = this.add.image(wx, wy, key).setOrigin(0, 0).setDisplaySize(ww + 1.5, wh + 1.5).setDepth(3.5).setAlpha(a);
+      this.hiResBlendTiles.push({ img, minX: wx, minY: wy, maxX: wx + ww, maxY: wy + wh, season: ms });
+    }
+    this._updateLodVisibility();
+  }
+
+  _syncSoftSeasonLayers(dtSec = 0.016) {
+    const st = this._computeSoftSeasonState();
+    // Bir sonraki mevsimi erken arka planda sessizce hazırla (0 takılma)
+    if (st.preload && !this.loadedSeasons.has(st.preload)) {
+      this._preloadSeasonTiles(st.preload);
+    }
+    if (st.from !== this.activeMapSeason) {
+      if (this.loadedSeasons.has(st.from)) {
+        this._activateSeasonTiles(st.from);
+        this._seasonBlendVisual = st.blend;
+      } else {
+        this._ensureSeasonTiles(st.from);
+      }
+    }
+    const wantBlend = st.to !== st.from && st.blend > 0.002;
+    this._seasonBlendTarget = wantBlend ? st.blend : 0;
+    // Ultra yumuşak süzülme (ani sıçrama imkânsız)
+    const rate = Math.min(1, dtSec * 0.45);
+    this._seasonBlendVisual += (this._seasonBlendTarget - this._seasonBlendVisual) * rate;
+    if (Math.abs(this._seasonBlendTarget - this._seasonBlendVisual) < 0.001) this._seasonBlendVisual = this._seasonBlendTarget;
+    this._winterFactorVisual += (st.winterFactor - this._winterFactorVisual) * Math.min(1, dtSec * 0.35);
+
+    const a = Phaser.Math.Clamp(this._seasonBlendVisual, 0, 1);
+    if (wantBlend && st.to !== this.blendMapSeason) {
+      if (this.loadedSeasons.has(st.to)) {
+        this._activateBlendSeasonTiles(st.to);
+      } else {
+        this._preloadSeasonTiles(st.to, (readyMs) => {
+          if (this._computeSoftSeasonState().to === readyMs) this._activateBlendSeasonTiles(readyMs);
+        });
+      }
+    }
+    if (this.overviewBlendImg) {
+      const ovKey = `cont3d_ov_${st.to}`;
+      if (wantBlend && a > 0.002 && this.textures.exists(ovKey)) {
+        if (this.overviewBlendImg.texture.key !== ovKey) {
+          this.overviewBlendImg.setTexture(ovKey).setDisplaySize(this.tacticalW, this.tacticalH);
+        }
+        this.overviewBlendImg.setVisible(true).setAlpha(a);
+      } else {
+        this.overviewBlendImg.setVisible(false).setAlpha(0);
+      }
+    }
+    for (let i = 0; i < this.hiResBlendTiles.length; i++) {
+      const bt = this.hiResBlendTiles[i];
+      if (bt.img && bt.img.active) bt.img.setAlpha(a);
+    }
   }
 
   toGridF(wx, wy) {
@@ -769,7 +908,9 @@ export class BlitzScene extends Phaser.Scene {
     const vh = Math.max(400, this.scale.height);
     const invZ = 1 / z;
     const tSec = time * 0.001;
-    const isWinter = (store.season === 'winter');
+    // Yumuşak çift katmanlı mevsim çapraz geçişini her karede pürüzsüzce güncelle!
+    this._syncSoftSeasonLayers(dtSec);
+    const wf = Phaser.Math.Clamp(this._winterFactorVisual || 0, 0, 1);
 
     // 1) Sonsuz 2 katmanlı 4D okyanus — kamera zoom'undan bağımsız %100 viewport kaplar!
     const ts = Phaser.Math.Clamp(z * 2.85, 0.28, 1.85);
@@ -783,7 +924,10 @@ export class BlitzScene extends Phaser.Scene {
         .setTileScale(ts, ts);
       this.oceanDeepTile.tilePositionX = (worldCx * z) / ts + tSec * 14;
       this.oceanDeepTile.tilePositionY = (worldCy * z) / ts + tSec * 7;
-      this.oceanDeepTile.setTint(isWinter ? 0xaec8dc : 0xffffff);
+      const rO = Math.round(255 - wf * (255 - 174));
+      const gO = Math.round(255 - wf * (255 - 200));
+      const bO = Math.round(255 - wf * (255 - 220));
+      this.oceanDeepTile.setTint((rO << 16) | (gO << 8) | bO);
     }
     if (this.oceanCausticsTile) {
       this.oceanCausticsTile
@@ -791,7 +935,7 @@ export class BlitzScene extends Phaser.Scene {
         .setSize(vw + 16, vh + 16)
         .setScale(invZ)
         .setTileScale(ts * 0.92, ts * 0.92)
-        .setAlpha(isWinter ? 0.06 : 0.14 + 0.03 * Math.sin(tSec * 0.9));
+        .setAlpha(Phaser.Math.Linear(0.14 + 0.03 * Math.sin(tSec * 0.9), 0.06, wf));
       this.oceanCausticsTile.tilePositionX = (worldCx * z) / (ts * 0.92) - tSec * 19;
       this.oceanCausticsTile.tilePositionY = (worldCy * z) / (ts * 0.92) + tSec * 12;
     }
@@ -800,7 +944,7 @@ export class BlitzScene extends Phaser.Scene {
         .setPosition(vw / 2, vh / 2)
         .setDisplaySize(vw + 12, vh + 12)
         .setScale(invZ * ((vw + 12) / 256), invZ * ((vh + 12) / 256))
-        .setAlpha(isWinter ? 0.20 : 0.48);
+        .setAlpha(Phaser.Math.Linear(0.48, 0.22, wf));
     }
 
     // 2) Derin okyanus kabartma kıyı gölgesi + zarif kıyı dalgası & canlı iç göl parıltısı
@@ -809,7 +953,7 @@ export class BlitzScene extends Phaser.Scene {
       wg.clear();
       // Kıyı altına hafif güneydoğu derinlik gölgesi (adayı denizden kabartmalı şekilde ayırır!)
       const shW = Phaser.Math.Clamp(22 * (1 / Math.max(0.035, z)), 18, 95);
-      wg.lineStyle(shW, 0x030a12, isWinter ? 0.14 : 0.22);
+      wg.lineStyle(shW, 0x030a12, Phaser.Math.Linear(0.22, 0.14, wf));
       for (let i = 0; i < this._coastEdgePaths.length; i++) {
         const path = this._coastEdgePaths[i];
         wg.beginPath();
@@ -819,11 +963,11 @@ export class BlitzScene extends Phaser.Scene {
         }
         wg.strokePath();
       }
-      // Sert sticker parıltısı yerine ince, nefes alan yarı-saydam kıyı köpüğü fısıltısı
+      // Sert sticker parıltısı yerine ince, nefes alan yarı-saydam kıyı köpüğü fısıltısı (%42 yumuşatılmış)
       const surfWave = 0.5 + 0.5 * Math.sin(tSec * 1.45);
-      const surfAlpha = isWinter ? 0.05 : (0.055 + surfWave * 0.075);
-      const surfWidth = isWinter ? 10 : (10 + surfWave * 8);
-      wg.lineStyle(surfWidth, isWinter ? 0xdbeeff : 0xcaf3fa, surfAlpha);
+      const surfAlpha = Phaser.Math.Linear(0.030 + surfWave * 0.042, 0.028, wf);
+      const surfWidth = Phaser.Math.Linear(8 + surfWave * 6, 8, wf);
+      wg.lineStyle(surfWidth, wf > 0.55 ? 0xcce2f2 : 0xaedce8, surfAlpha);
       for (let i = 0; i < this._coastEdgePaths.length; i++) {
         const path = this._coastEdgePaths[i];
         wg.beginPath();
@@ -836,19 +980,20 @@ export class BlitzScene extends Phaser.Scene {
       // İç göller: İlkbahar/Yaz/Sonbahar canlı parıltı + genişleyen su halkaları; Kış donmuş buz parıltısı
       for (let i = 0; i < this._lakeCenters.length; i++) {
         const lk = this._lakeCenters[i];
-        if (!isWinter) {
+        if (wf < 0.72) {
           const rp1 = (tSec * 0.34 + lk.phase) % 1.0;
           const rp2 = (tSec * 0.34 + lk.phase + 0.5) % 1.0;
-          wg.lineStyle(8, 0xd8f8ff, (1 - rp1) * 0.36);
+          const openA = 1 - wf / 0.72;
+          wg.lineStyle(8, 0xd8f8ff, (1 - rp1) * 0.36 * openA);
           wg.strokeEllipse(lk.wx, lk.wy, 50 + rp1 * 210, 30 + rp1 * 125);
-          wg.lineStyle(6, 0xb8ecff, (1 - rp2) * 0.28);
+          wg.lineStyle(6, 0xb8ecff, (1 - rp2) * 0.28 * openA);
           wg.strokeEllipse(lk.wx + 38, lk.wy - 22, 36 + rp2 * 165, 22 + rp2 * 96);
-          // Güneş su parıltısı
           const gl = 0.5 + 0.5 * Math.sin(tSec * 2.4 + lk.phase * 2);
-          wg.fillStyle(0xe8fbff, 0.18 + gl * 0.22);
+          wg.fillStyle(0xe8fbff, (0.18 + gl * 0.22) * openA);
           wg.fillEllipse(lk.wx - 24, lk.wy - 14, 48 + gl * 22, 16);
-        } else {
-          wg.fillStyle(0xdcf0ff, 0.16);
+        }
+        if (wf > 0.35) {
+          wg.fillStyle(0xdcf0ff, ((wf - 0.35) / 0.65) * 0.16);
           wg.fillEllipse(lk.wx, lk.wy, 210, 130);
         }
       }
@@ -875,10 +1020,14 @@ export class BlitzScene extends Phaser.Scene {
       const showAtmoDust = z >= 0.14;
       const pCount = (!showAtmoDust || profile === 'eco') ? 0 : profile === 'balanced' ? 14 : this.atmoParticles.length;
       const season = store.season || 'spring';
-      const pCol = season === 'winter' ? 0xf0f8ff : season === 'autumn' ? 0xe07834 : 0xfff2c2;
-      const pAlpha = season === 'winter' ? 0.55 : season === 'autumn' ? 0.48 : 0.34;
+      const isSnowing = wf > 0.28;
+      const pCol = isSnowing ? 0xf0f8ff : season === 'autumn' ? 0xe07834 : 0xfff2c2;
+      const pAlpha = isSnowing
+        ? Phaser.Math.Linear(0.16, 0.46, (wf - 0.28) / 0.72)
+        : (season === 'autumn' ? 0.42 : 0.30);
+      const effCount = isSnowing ? Math.max(3, Math.round(pCount * (0.25 + 0.75 * wf))) : pCount;
 
-      for (let i = 0; i < pCount; i++) {
+      for (let i = 0; i < effCount; i++) {
         const pt = this.atmoParticles[i];
         pt.rx = (pt.rx + pt.vx * dtSec) % 1.0;
         pt.ry = (pt.ry + pt.vy * dtSec) % 1.0;
@@ -886,7 +1035,7 @@ export class BlitzScene extends Phaser.Scene {
         const py = view.y + pt.ry * view.height + Math.sin(tSec * 1.8 + pt.phase) * (8 * invZ);
         const r = pt.size * invZ;
         ag.fillStyle(pCol, pAlpha);
-        if (season === 'autumn') ag.fillEllipse(px, py, r * 2.2, r * 1.2);
+        if (!isSnowing && season === 'autumn') ag.fillEllipse(px, py, r * 2.2, r * 1.2);
         else ag.fillCircle(px, py, r);
       }
 
@@ -975,14 +1124,7 @@ export class BlitzScene extends Phaser.Scene {
 
   syncState() {
     if (!store.continent) return;
-    const wantMs = this._resolveMapSeason(store.season || 'spring');
-    if (wantMs !== this.activeMapSeason) {
-      const ovKey = `cont3d_ov_${wantMs}`;
-      if (this.overviewImg && this.textures.exists(ovKey)) {
-        this.overviewImg.setTexture(ovKey).setDisplaySize(this.tacticalW, this.tacticalH);
-      }
-      this._ensureSeasonTiles(wantMs);
-    }
+    this._syncSoftSeasonLayers(0.05);
     this.redrawBorders(false);
     this._syncSlotLabels();
     this._syncStructures();
@@ -1148,6 +1290,54 @@ export class BlitzScene extends Phaser.Scene {
     return obj;
   }
 
+  _checkUpgradePop(structId, lv, img, gx, gy) {
+    if (!structId || !img) return;
+    if (!this._structLvMap) this._structLvMap = new Map();
+    const prev = this._structLvMap.get(structId);
+    this._structLvMap.set(structId, lv);
+    if (prev === undefined || lv <= prev) return;
+    // Yükseltme dönüşüm efekti: yumuşak scale pop + altın ışık halesi + kıvılcım partikülleri!
+    const tx = img.scaleX, ty = img.scaleY;
+    img.setScale(tx * 0.84, ty * 0.84);
+    this.tweens.add({
+      targets: img,
+      scaleX: tx * 1.07,
+      scaleY: ty * 1.07,
+      duration: 160,
+      ease: 'Back.easeOut',
+      yoyo: false,
+      onComplete: () => {
+        if (img.scene) this.tweens.add({ targets: img, scaleX: tx, scaleY: ty, duration: 150, ease: 'Sine.easeInOut' });
+      },
+    });
+    const p = iso(gx, gy);
+    const ring = this.add.circle(p.x, p.y - 6, 18, 0xf6c95e, 0.22).setStrokeStyle(3, 0xffe48f, 0.95).setDepth(img.depth + 5);
+    this.tweens.add({
+      targets: ring,
+      scaleX: 3.1,
+      scaleY: 2.0,
+      alpha: 0,
+      duration: 520,
+      ease: 'Cubic.easeOut',
+      onComplete: () => ring.destroy(),
+    });
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + Math.random() * 0.35;
+      const dist = 26 + Math.random() * 30;
+      const sp = this.add.circle(p.x, p.y - 14, 3.2, i % 2 ? 0xffe89c : 0xf5b83d, 0.95).setDepth(img.depth + 6);
+      this.tweens.add({
+        targets: sp,
+        x: p.x + Math.cos(ang) * dist,
+        y: p.y - 26 - Math.random() * 28 + Math.sin(ang) * dist * 0.5,
+        alpha: 0,
+        scale: 0.2,
+        duration: 480 + Math.random() * 180,
+        ease: 'Quad.easeOut',
+        onComplete: () => sp.destroy(),
+      });
+    }
+  }
+
   _placeIsoSprite(name, gx, gy, depth, alpha = 1, tint = null) {
     const M = store.manifest?.sprites;
     const s = M?.[name];
@@ -1176,10 +1366,12 @@ export class BlitzScene extends Phaser.Scene {
       const useTeamColor = tint === null && alpha >= 0.99 && !!c.ownerId && c.ownerId !== 'wild';
 
       if (c.code === 99) {
-        const tk = `tower_${c.team}_${Math.min(5, Math.max(1, c.level || 1))}`;
+        const cLv = Math.min(5, Math.max(1, c.level || 1));
+        const tk = `tower_${c.team}_${cLv}`;
         const img = this._placeIsoSprite(tk, gx, gy, d + 2, alpha, tint);
         if (img) {
           if (useTeamColor) this._applyTeamShader(img, c.ownerId);
+          this._checkUpgradePop(c.structId, cLv, img, gx, gy);
           objs.push(img);
           if (collectHits) hits.push({ img, gx, gy, structId: c.structId });
         }
@@ -1188,23 +1380,35 @@ export class BlitzScene extends Phaser.Scene {
 
       if (isCamp(c.code)) {
         const kind = CAMP_KIND[c.code];
-        if (c.code === 16 && this.textures.exists('bs_c_lumber')) {
+        const lv = Math.min(5, Math.max(1, c.level || 1));
+        const lumberKey = lv >= 2 && this.textures.exists(`bs_c_lumber_lv${lv}`) ? `bs_c_lumber_lv${lv}` : 'bs_c_lumber';
+        const outpostKey = lv >= 2 && this.textures.exists(`bs_outpost_frontier_lv${lv}`) ? `bs_outpost_frontier_lv${lv}` : 'bs_outpost_frontier';
+
+        if (c.code === 16 && this.textures.exists(lumberKey)) {
           const p = iso(gx, gy);
-          const img = this.add.image(p.x, p.y + 8, 'bs_c_lumber').setOrigin(0.5, 0.68).setScale(0.32).setDepth(d + 2).setAlpha(alpha);
+          const baseSc = lv >= 5 ? 0.30 : lv >= 4 ? 0.31 : 0.32;
+          const img = this.add.image(p.x, p.y + 8, lumberKey).setOrigin(0.5, 0.68).setScale(baseSc * (1 + (lv - 1) * 0.025)).setDepth(d + 2).setAlpha(alpha);
           if (tint !== null) img.setTint(tint);
+          else if (useTeamColor) this._applyTeamShader(img, c.ownerId);
+          this._checkUpgradePop(c.structId, lv, img, gx, gy);
           objs.push(img);
           if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
-        } else if (c.code === 17 && this.textures.exists('bs_outpost_frontier')) {
+        } else if (c.code === 17 && this.textures.exists(outpostKey)) {
           const p = iso(gx, gy);
-          const img = this.add.image(p.x, p.y + 8, 'bs_outpost_frontier').setOrigin(0.5, 0.68).setScale(0.32).setDepth(d + 2).setAlpha(alpha);
+          const baseSc = lv >= 5 ? 0.31 : lv >= 4 ? 0.315 : 0.32;
+          const img = this.add.image(p.x, p.y + 8, outpostKey).setOrigin(0.5, 0.68).setScale(baseSc * (1 + (lv - 1) * 0.025)).setDepth(d + 2).setAlpha(alpha);
           if (tint !== null) img.setTint(tint);
+          else if (useTeamColor) this._applyTeamShader(img, c.ownerId);
+          this._checkUpgradePop(c.structId, lv, img, gx, gy);
           objs.push(img);
           if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
-        } else if (c.code === 15 && this.textures.exists(`bs_scout_tower_${Math.min(5, Math.max(1, c.level || 1))}`)) {
+        } else if (c.code === 15 && this.textures.exists(`bs_scout_tower_${lv}`)) {
           const p = iso(gx, gy);
-          const sk = `bs_scout_tower_${Math.min(5, Math.max(1, c.level || 1))}`;
-          const img = this.add.image(p.x, p.y + 8, sk).setOrigin(0.5, 0.72).setScale(0.33).setDepth(d + 2).setAlpha(alpha);
+          const sk = `bs_scout_tower_${lv}`;
+          const img = this.add.image(p.x, p.y + 8, sk).setOrigin(0.5, 0.72).setScale(0.33 * (1 + (lv - 1) * 0.025)).setDepth(d + 2).setAlpha(alpha);
           if (tint !== null) img.setTint(tint);
+          else if (useTeamColor) this._applyTeamShader(img, c.ownerId);
+          this._checkUpgradePop(c.structId, lv, img, gx, gy);
           objs.push(img);
           if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
         } else if (c.code === 16) {
@@ -1240,9 +1444,13 @@ export class BlitzScene extends Phaser.Scene {
           objs.push(cont);
           if (collectHits) hits.push({ img: cont, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
         } else if (C?.[kind]?.[c.team]) {
-          const img = this._placeIsoSprite(C[kind][c.team], gx, gy, d + 2, alpha, tint);
+          const tieredKey = lv >= 2 && this.textures.exists(`c_${kind}_blue_lv${lv}`)
+            ? `c_${kind}_blue_lv${lv}`
+            : C[kind][c.team];
+          const img = this._placeIsoSprite(tieredKey, gx, gy, d + 2, alpha, tint);
           if (img) {
             if (useTeamColor) this._applyTeamShader(img, c.ownerId);
+            this._checkUpgradePop(c.structId, lv, img, gx, gy);
             objs.push(img);
             if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
           }
@@ -1330,11 +1538,15 @@ export class BlitzScene extends Phaser.Scene {
       const p = isCamp(st.code) ? iso(st.gx + 0.5, st.gy + 0.5) : iso(st.gx, st.gy);
       const baseD = 1000 + ((isCamp(st.code) ? st.gx + st.gy + 1 : st.gx + st.gy) * 10);
 
-      if ((st.code === 99 || st.code === 4) && this.textures.exists('torch_glow')) {
-        const pts = st.code === 99 ? [[-48, -28], [46, -24], [0, -108]] : [[0, -68]];
+      if ((st.code === 99 || st.code === 4 || (isCamp(st.code) && (st.level || 1) >= 3)) && this.textures.exists('torch_glow')) {
+        const sLv = st.level || 1;
+        const pts = st.code === 99
+          ? (sLv >= 4 ? [[-52, -30], [50, -26], [-32, -88], [32, -88], [0, -124]] : [[-48, -28], [46, -24], [0, -108]])
+          : st.code === 4 ? [[0, -68]]
+          : (sLv >= 5 ? [[-26, -34], [26, -34]] : [[0, -48]]);
         for (const [tx, ty] of pts) {
           const tg = this.add.image(p.x + tx, p.y + ty, 'torch_glow')
-            .setBlendMode(Phaser.BlendModes.ADD).setScale(st.code === 99 ? 1.12 : 0.82).setAlpha(0.72).setDepth(baseD + 4);
+            .setBlendMode(Phaser.BlendModes.ADD).setScale(st.code === 99 ? 1.15 : 0.78).setAlpha(0.72).setDepth(baseD + 4);
           this.structObjs.push(tg);
           this.torchGlows.push({ spr: tg, baseScale: tg.scale, phase: Math.random() * 10 });
         }
@@ -1355,17 +1567,18 @@ export class BlitzScene extends Phaser.Scene {
         }
       }
 
-      // Yükseltilmiş Kışlalar (Sv.2..Sv.5) ve İzci Kuleleri üzerinde zarif seviye rozeti
-      if ((st.code === 11 || st.code === 12 || st.code === 15) && (st.level || 1) >= 2) {
-        const bCont = this.add.container(p.x, p.y - 84).setDepth(baseD + 12);
+      // Yükseltilmiş tüm yapılar (Kale, Kışlalar, Maden/Aşçı/Oduncu, İzci, Karakol · Sv.2..Sv.5) üzerinde zarif seviye rozeti
+      if ((st.code === 99 || isCamp(st.code)) && (st.level || 1) >= 2) {
+        const yOff = st.code === 99 ? -128 - (st.level - 1) * 10 : -84;
+        const bCont = this.add.container(p.x, p.y + yOff).setDepth(baseD + 12);
         const bg = this.add.graphics();
         const kCol = this._ownerColorInt(st.ownerId);
-        bg.fillStyle(0x09111a, 0.90).fillRoundedRect(-21, -10, 42, 20, 4);
-        bg.fillStyle(kCol, 0.96).fillRoundedRect(-19, -8, 4, 16, 2);
-        bg.lineStyle(1.4, 0xe5c168, 0.92).strokeRoundedRect(-21, -10, 42, 20, 4);
+        bg.fillStyle(0x09111a, 0.90).fillRoundedRect(-22, -10, 44, 20, 4);
+        bg.fillStyle(kCol, 0.96).fillRoundedRect(-20, -8, 4, 16, 2);
+        bg.lineStyle(1.5, st.level >= 5 ? 0xffe082 : 0xe5c168, 0.95).strokeRoundedRect(-22, -10, 44, 20, 4);
         const txt = this.add.text(3, 0, `Sv.${st.level}`, {
-          fontFamily: 'Manrope, -apple-system, sans-serif', fontSize: '12px', fontStyle: '800',
-          color: '#fef0c7',
+          fontFamily: "'Alegreya Sans', system-ui, sans-serif", fontSize: '12.5px', fontStyle: '800',
+          color: st.level >= 5 ? '#ffe896' : '#fef0c7',
         }).setOrigin(0.5, 0.5);
         bCont.add([bg, txt]);
         this.structBadges.push(bCont);
@@ -1407,13 +1620,16 @@ export class BlitzScene extends Phaser.Scene {
       const zid = this.hitTestZone(p.x, p.y);
       const inMine = zid >= 0 && store.zoneOwners[zid] === store.myPlayerId;
       const blockedTerrain = inMine && this._isTerrainBlocked(p.x, p.y);
+      const reqCastle = cost.reqCastle || 1;
+      const castleOk = (me.castleLvl || 1) >= reqCastle;
       const afford = remG >= cost.gold && remW >= cost.wood;
-      const good = inMine && !blockedTerrain && afford;
+      const good = inMine && !blockedTerrain && castleOk && afford;
       if (good) {
         remG -= cost.gold; remW -= cost.wood; validList.push([gx, gy]);
       } else {
         if (!inMine) lastReason = 'Kendi toprağına kur';
         else if (blockedTerrain) lastReason = 'Dağ/Göl üstü';
+        else if (!castleOk) lastReason = `Kale Sv.${reqCastle} gerekli`;
         else if (!afford) lastReason = 'Kaynak yetersiz';
       }
       all.set(k, { code: tier, team: 'blue', ownerId: store.myPlayerId });
@@ -1458,7 +1674,9 @@ export class BlitzScene extends Phaser.Scene {
     const me = store.players[store.myPlayerId];
     if (!me) return { ok: false, reason: 'Bağlantı yok' };
     const cost = cellCost(code);
-    if (me.gold < cost.gold || me.wood < cost.wood) return { ok: false, reason: 'Kaynak yetersiz' };
+    if (me.gold < (cost.gold || 0) || me.wood < (cost.wood || 0) || me.food < (cost.food || 0)) {
+      return { ok: false, reason: 'Kaynak yetersiz' };
+    }
     const cells = campCells(ax, ay);
     if (cells.some(([cx, cy]) => this.allOcc.has(ckey(cx, cy)))) return { ok: false, reason: 'Alan dolu' };
 
@@ -1471,8 +1689,8 @@ export class BlitzScene extends Phaser.Scene {
 
     if (code === 17) {
       const owned = store.zoneOwners.filter((o) => o === me.id).length;
-      const maxZ = store.config?.maxZonesByCastle?.[me.castleLvl] || 2;
-      if (owned >= maxZ) return { ok: false, reason: 'Kale seviyesi yetersiz' };
+      const maxZ = store.config?.maxZonesByCastle?.[me.castleLvl] || 3;
+      if (owned >= maxZ + 1) return { ok: false, reason: 'Kale seviyesi yetersiz' };
       if (store.zoneOwners[cz] !== null) return { ok: false, reason: 'Tarafsız bölge seç' };
       const z = store.continent.zones[cz];
       if (z.isSpawn && store.peaceLeft > 0) return { ok: false, reason: 'Barış süresinde kapalı' };
@@ -2357,6 +2575,11 @@ export class BlitzScene extends Phaser.Scene {
     const useHiRes = z >= 0.12;
     for (const t of this.hiResTiles) {
       const vis = useHiRes && t.maxX >= view.x && t.minX <= view.right && t.maxY >= view.y && t.minY <= view.bottom;
+      if (t.img.visible !== vis) t.img.setVisible(vis);
+    }
+    const showBlend = useHiRes && (this._seasonBlendVisual || 0) > 0.002;
+    for (const t of this.hiResBlendTiles) {
+      const vis = showBlend && t.maxX >= view.x && t.minX <= view.right && t.maxY >= view.y && t.minY <= view.bottom;
       if (t.img.visible !== vis) t.img.setVisible(vis);
     }
 

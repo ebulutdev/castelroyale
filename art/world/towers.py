@@ -189,9 +189,17 @@ def build_tower(coll, team, level, state='intact'):
     SH = 1.0
     o = 0.1
 
-    # Kaide ve taş gövde
-    mb.box(X - hw - 0.1, Y - hw - 0.1, -0.02, X + hw + 0.1, Y + hw + 0.1, 0.22, (0.5, 0.48, 0.45), 'rock')
-    mb.box(X - hw, Y - hw, 0.2, X + hw, Y + hw, Hs, (0.68, 0.62, 0.52), "stone")
+    # Eğimli taş istinat temeli (battered foundation — dik kutu yerine %14 eğimli kesme taş kaide!)
+    battered_base(mb, X, Y, hw + 0.04, hw + 0.04, -0.02, 0.24, (0.48, 0.45, 0.41), flare=0.14, mat='rock')
+    mb.box(X - hw, Y - hw, 0.22, X + hw, Y + hw, Hs, (0.64, 0.59, 0.50), "stone")
+    # Sv.3+ taş avlu döşemesi
+    if level >= 3:
+        for sx in (-1, 0, 1):
+            for sy in (-1, 0, 1):
+                if sx == 0 and sy == 0:
+                    continue
+                px, py = X + sx * (hw + 0.34), Y + sy * (hw + 0.34)
+                mb.box(px - 0.14, py - 0.14, 0.0, px + 0.14, py + 0.14, 0.018, warm_stone_col(rng, (0.52, 0.49, 0.44), 0.08), 'rock')
     # Köşe taşları
     z, i = 0.22, 0
     while z < Hs - 0.02:
@@ -267,21 +275,16 @@ def build_tower(coll, team, level, state='intact'):
         lantern_pts.append(lp)
         torch_pts.append(lp + Vector((0, 0.01, 0.02)))
 
-    # Avlu girişi yanında dövme demir ateş çanağı (Northgard sıcaklık kontrastı)
+    # Avlu girişi yanında dövme demir ateş çanağı (Sv.4+ ikili ateş çanağı!)
     if state != 'ruined':
-        bp_l = iron_brazier(mb, (X - 0.68, fy + 0.30, 0.0), scale=0.92)
-        torch_pts.append(bp_l)
+        brazier_xs = (-0.68, 0.68) if level >= 4 else (-0.68,)
+        for bi, bsx in enumerate(brazier_xs):
+            bp_l = iron_brazier(mb, (X + bsx, fy + 0.30, 0.0), scale=0.92)
+            torch_pts.append(bp_l)
+            add_warm_point_light(coll, f'brazier_{bi}', bp_l + Vector((0, 0.04, 0.08)), energy=10.0)
         # Yan duvar (+X) meşale kolu
         tp_x = wall_torch_sconce(mb, (X + hw, Y + 0.42, Hs - 0.34), (1, 0, 0))
         torch_pts.append(tp_x)
-        Lb = bpy.data.lights.new('brazier_l', 'POINT')
-        Lb.energy = 10.0
-        Lb.color = (1.0, 0.48, 0.14)
-        Lb.shadow_soft_size = 0.09
-        lbo = bpy.data.objects.new('brazier_l', Lb)
-        lbo.location = bp_l + Vector((0, 0.04, 0.08))
-        coll.objects.link(lbo)
-        lbo.parent = MIRROR
 
     # Taş duvar üzerinde rölyef yontma kaya blokları + demir perçinli köşe köşebentleri
     for z_band in (0.48, Hs - 0.14):
@@ -480,6 +483,31 @@ def build_tower(coll, team, level, state='intact'):
         mb.cyl(fp, fp + Vector((0, 0, 0.7)), 0.016, 0.012, 8, (0.3, 0.2, 0.1), 'wood')
         mb.add([fp + Vector((0, 0, 0.68)), fp + Vector((0.4, -0.25, 0.6)), fp + Vector((0, 0, 0.45))], [(0, 1, 2)], (0.85, 0.65, 0.22), 'cloth')
 
+    # Sv.2: Kalkanlı ahşap siper balkonu (kapı üstü çıkma galeri)
+    if level == 2:
+        mb.box(X - 0.56, Y + hw, Hs - 0.08, X + 0.56, Y + hw + 0.28, Hs + 0.04, (0.36, 0.23, 0.12), 'woodh')
+        mb.box(X - 0.58, Y + hw + 0.24, Hs + 0.04, X + 0.58, Y + hw + 0.30, Hs + 0.34, (0.42, 0.27, 0.14), 'wood')
+        for sx in (-0.34, 0.0, 0.34):
+            nordic_shield(mb, (X + sx, Y + hw + 0.31, Hs + 0.19), (1, 0, 0), (0, 1, 0), 0.12, tc)
+
+    # Sv.3..5: Konsollu Taş Köşe Burçları (crenellated_turret: kiremit halkalı çatı + sıcak mazgal + altın alem!)
+    if level == 3:
+        # Sv.3: Tek büyük yan taş burç (arka-sol)
+        crenellated_turret(mb, X - hw - 0.10, Y + hw - 0.10, 0.36, 0.32, 0.0, Hs + 0.92, 0.68, tc, rng, gold_finial=False, coll=coll)
+    elif level == 4:
+        # Sv.4: Çift karşılıklı taş burç (ön-sol & arka-sağ)
+        crenellated_turret(mb, X - hw - 0.10, Y + hw - 0.10, 0.36, 0.32, 0.0, Hs + 1.38, 0.72, tc, rng, gold_finial=True, coll=coll)
+        crenellated_turret(mb, X + hw + 0.10, Y - hw + 0.10, 0.36, 0.32, 0.0, Hs + 1.38, 0.72, tc, rng, gold_finial=True, coll=coll)
+    elif level >= 5:
+        # Sv.5: 4 Köşe Burçlu Kraliyet Hisarı!
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                crenellated_turret(mb, X + sx * (hw + 0.12), Y + sy * (hw + 0.12), 0.35, 0.31, 0.0, Hs + 1.62, 0.78, tc, rng, gold_finial=True, coll=coll)
+        # Kraliyet taç/ejderha tepe alemi
+        crown_z = zE + rh + 0.18
+        mb.cyl((X, Y, zE + rh), (X, Y, crown_z + 0.32), 0.032, 0.018, 8, (0.88, 0.68, 0.22), 'gold')
+        mb.sphere((X, Y, crown_z + 0.34), 0.085, (1, 1, 1.3), (0.94, 0.74, 0.24), 'gold', 10, 6)
+
     fires = damage_layer(mb, state, X, Y, hw + 0.004, Hs, rng)
     ob = mb.build(f'tower_{team}_{level}_{state}', coll, bevel=0.01)
     anchor = (X, Y, 0)
@@ -512,7 +540,7 @@ def render_towers(man):
             t0 = _ttime.time()
             coll = new_coll(name)
             meta = build_tower(coll, team, level)
-            info = render_view(path, [coll], (7.0, 7.0, 0), k=2.0, emit_normal=True)
+            info = render_view(path, [coll], (7.0, 7.0, 0), k=2.0, pad=14, emit_normal=True)
             info['file'] = rel(path)
             man['sprites'][name] = info
             entry = dict(sprite=name, **meta, states={'intact': {'sprite': name, 'below': 1.0, 'fires': []}})
@@ -524,7 +552,7 @@ def render_towers(man):
                 coll = new_coll(sname)
                 dmeta = build_tower(coll, team, level, state)
                 spath = os.path.join(OUT, 'sprites', sname + '.png')
-                sinfo = render_view(spath, [coll], (7.0, 7.0, 0), k=2.0, emit_normal=True)
+                sinfo = render_view(spath, [coll], (7.0, 7.0, 0), k=2.0, pad=14, emit_normal=True)
                 sinfo['file'] = rel(spath)
                 man['sprites'][sname] = sinfo
                 entry['states'][state] = {'sprite': sname, 'below': below, 'fires': dmeta['fires']}

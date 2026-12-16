@@ -52,11 +52,11 @@ def _min_seg_dist_np(px, py, segs, max_pad=260.0):
 
 
 def _load_continent_geo():
-    geo_path = os.path.join(TMP, 'continent_geo.json')
-    if not os.path.exists(geo_path):
-        raise FileNotFoundError(f'Kıta geometrisi bulunamadı: {geo_path}')
-    with open(geo_path, 'r', encoding='utf-8') as fh:
-        return json.load(fh)
+    for cand in (os.path.join(TMP, 'continent_geo.json'), os.path.join(ROOT, 'art', '_tmp', 'continent_geo.json')):
+        if os.path.exists(cand):
+            with open(cand, 'r', encoding='utf-8') as fh:
+                return json.load(fh)
+    raise FileNotFoundError('Kıta geometrisi bulunamadı (continent_geo.json)')
 
 
 def _make_continent_ground_mat(season='spring'):
@@ -99,7 +99,24 @@ def _make_continent_ground_mat(season='spring'):
         sun_patch.node.clamp = True
         warm_grass = mix_color(nt, n_turf, (0.44, 0.24, 0.042), (0.60, 0.36, 0.068))
         col = mix_color(nt, sun_patch, col, warm_grass)
-    elif season != 'winter':
+    elif season == 'summer':
+        sun_patch = maprange(nt, n_med, -0.16, 0.74)
+        sun_patch.node.clamp = True
+        warm_grass = mix_color(nt, n_turf, (0.20, 0.32, 0.042), (0.34, 0.40, 0.058))
+        col = mix_color(nt, sun_patch, col, warm_grass)
+    elif season == 'frost':
+        # Erken kırağı: yalnızca soğuk/rüzgarlı yamalara ince gümüşi kırağı serpilir, çayır alttan nefes alır!
+        frost_patch = maprange(nt, n_macro, 0.38, 0.76)
+        frost_patch.node.clamp = True
+        frost_c = mix_color(nt, n_turf, (0.44, 0.50, 0.56), (0.62, 0.68, 0.74))
+        col = mix_color(nt, frost_patch, col, frost_c)
+    elif season == 'winter':
+        # Yumuşatılmış kuzey kışı: kör edici bembeyaz yerine yama yama soft kar + alttan doğal tundra dokusu
+        snow_patch = maprange(nt, n_macro, 0.22, 0.72)
+        snow_patch.node.clamp = True
+        soft_snow = mix_color(nt, n_turf, (0.56, 0.63, 0.72), (0.72, 0.78, 0.85))
+        col = mix_color(nt, snow_patch, col, soft_snow)
+    else:
         sun_patch = maprange(nt, n_med, -0.22, 0.68)
         sun_patch.node.clamp = True
         warm_grass = mix_color(nt, n_turf, (0.14, 0.28, 0.036), (0.24, 0.36, 0.056))
@@ -175,10 +192,10 @@ def _make_continent_ground_mat(season='spring'):
     col = mul_color(nt, col, ao_col)
 
     if season == 'winter':
-        bsdf_set(bs, **{'Coat Weight': 0.30, 'Coat Roughness': 0.24})
+        bsdf_set(bs, **{'Coat Weight': 0.14, 'Coat Roughness': 0.36})
 
     Lk.new(col, bs.inputs['Base Color'])
-    bsdf_set(bs, **{'Roughness': 0.68 if season == 'winter' else 0.88, 'Specular IOR Level': 0.20})
+    bsdf_set(bs, **{'Roughness': 0.78 if season == 'winter' else 0.88, 'Specular IOR Level': 0.18})
 
     # KRİTİK: MaskA.Alpha = ada şeffaflık maskesi (deniz tabanı kıyıdan uzaklaşınca 0.0'a pürüzsüzce erir!)
     Lk.new(vc_msk.outputs['Alpha'], bs.inputs['Alpha'])
@@ -508,8 +525,18 @@ def _build_continent_scene(coll, geo, season='spring'):
 
     if season == 'winter':
         BIO_COL = {
-            'plains': (0.64, 0.72, 0.82), 'forest': (0.48, 0.58, 0.70), 'fertile': (0.70, 0.78, 0.88),
-            'lake_fish': (0.58, 0.68, 0.78), 'mine': (0.44, 0.51, 0.60), 'rune': (0.52, 0.60, 0.72), 'goblin': (0.38, 0.44, 0.50),
+            'plains': (0.46, 0.53, 0.61), 'forest': (0.34, 0.42, 0.50), 'fertile': (0.52, 0.59, 0.67),
+            'lake_fish': (0.42, 0.50, 0.58), 'mine': (0.32, 0.38, 0.45), 'rune': (0.38, 0.46, 0.55), 'goblin': (0.28, 0.33, 0.39),
+        }
+    elif season == 'frost':
+        BIO_COL = {
+            'plains': (0.28, 0.29, 0.23), 'forest': (0.19, 0.22, 0.19), 'fertile': (0.34, 0.33, 0.26),
+            'lake_fish': (0.24, 0.26, 0.24), 'mine': (0.23, 0.24, 0.24), 'rune': (0.25, 0.27, 0.28), 'goblin': (0.20, 0.20, 0.18),
+        }
+    elif season == 'summer':
+        BIO_COL = {
+            'plains': (0.118, 0.248, 0.036), 'forest': (0.068, 0.182, 0.030), 'fertile': (0.215, 0.292, 0.044),
+            'lake_fish': (0.092, 0.218, 0.038), 'mine': (0.115, 0.198, 0.046), 'rune': (0.105, 0.195, 0.054), 'goblin': (0.112, 0.156, 0.038),
         }
     elif season == 'autumn':
         BIO_COL = {
@@ -967,7 +994,7 @@ def render_continent(man):
     })
 
     for s_name in pick:
-        if s_name not in ('spring', 'summer', 'autumn', 'winter'):
+        if s_name not in ('spring', 'summer', 'autumn', 'frost', 'winter'):
             continue
         meta['seasons'][s_name] = _render_continent_season(
             geo, season=s_name, out_dir=out_dir, full_w=full_w, full_h=full_h, cols=cols, rows=rows, samples=samples

@@ -838,12 +838,12 @@ export class ClimateController {
     if (seasonChanged) this.syncGroundTextures();
   }
 
-  /** Kare güncellemesi: iklim değerlerini pürüzsüzleştirir, histerezisli pipeline anahtarını ve meşale titreşimini yönetir. */
+  /** Kare güncellemesi: iklim değerlerini ultra-yumuşak süzerek histerezisli pipeline anahtarını ve meşale titreşimini yönetir. */
   update(timeMs, dt) {
-    const k = Math.min(1, dt * 4.5);
+    const k = Math.min(1, dt * 0.55);
     if (this._tBlend !== undefined) {
       if (this._tBlend < this.blend - 0.5) this.blend = this._tBlend;
-      else this.blend += (this._tBlend - this.blend) * Math.min(1, dt * 8);
+      else this.blend += (this._tBlend - this.blend) * Math.min(1, dt * 0.65);
     }
     if (this._tSnow !== undefined) this.snow += (this._tSnow - this.snow) * k;
     if (this._tThaw !== undefined) this.thaw += (this._tThaw - this.thaw) * k;

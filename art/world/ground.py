@@ -437,13 +437,21 @@ SEASON_SPECS = {
         'rough': 0.82, 'dirt_rough': 0.34, 'bump': 0.52, 'crack': 0.0, 'snow_coat': 0.0,
         'sun_col': (1.0, 0.76, 0.48), 'sun_energy': 4.4, 'bg_strength': 0.60, 'sun_pitch_off': -0.16,
     },
+    'frost': {
+        'soil_a': (0.28, 0.29, 0.25), 'soil_b': (0.50, 0.54, 0.56),
+        'dirt_a': (0.16, 0.16, 0.16), 'dirt_b': (0.28, 0.30, 0.32), 'dirt_c': (0.11, 0.11, 0.12),
+        'hill_a': (0.24, 0.27, 0.29), 'hill_b': (0.48, 0.53, 0.58),
+        'grass_lo': (0.28, 0.28, 0.24), 'grass_hi': (0.54, 0.58, 0.62), 'grass_base': (0.14, 0.15, 0.14),
+        'rough': 0.76, 'dirt_rough': 0.48, 'bump': 0.48, 'crack': 0.0, 'snow_coat': 0.10,
+        'sun_col': (0.94, 0.90, 0.84), 'sun_energy': 4.2, 'bg_strength': 0.72, 'sun_pitch_off': -0.14,
+    },
     'winter': {
-        'soil_a': (0.54, 0.64, 0.78), 'soil_b': (0.86, 0.91, 0.98),
-        'dirt_a': (0.24, 0.28, 0.34), 'dirt_b': (0.48, 0.56, 0.68), 'dirt_c': (0.18, 0.21, 0.27),
-        'hill_a': (0.50, 0.60, 0.74), 'hill_b': (0.88, 0.93, 0.99),
-        'grass_lo': (0.44, 0.54, 0.66), 'grass_hi': (0.82, 0.88, 0.96), 'grass_base': (0.26, 0.32, 0.42),
-        'rough': 0.58, 'dirt_rough': 0.44, 'bump': 0.42, 'crack': 0.0, 'snow_coat': 0.36,
-        'sun_col': (0.84, 0.92, 1.0), 'sun_energy': 4.0, 'bg_strength': 0.86, 'sun_pitch_off': -0.12,
+        'soil_a': (0.48, 0.56, 0.66), 'soil_b': (0.74, 0.80, 0.88),
+        'dirt_a': (0.22, 0.25, 0.30), 'dirt_b': (0.42, 0.49, 0.58), 'dirt_c': (0.16, 0.19, 0.24),
+        'hill_a': (0.44, 0.53, 0.64), 'hill_b': (0.74, 0.81, 0.90),
+        'grass_lo': (0.40, 0.48, 0.58), 'grass_hi': (0.70, 0.76, 0.84), 'grass_base': (0.22, 0.27, 0.35),
+        'rough': 0.68, 'dirt_rough': 0.46, 'bump': 0.44, 'crack': 0.0, 'snow_coat': 0.22,
+        'sun_col': (0.88, 0.93, 1.0), 'sun_energy': 4.1, 'bg_strength': 0.80, 'sun_pitch_off': -0.12,
     },
 }
 

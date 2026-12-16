@@ -559,49 +559,49 @@
    "ts": 1797394937
   },
   "tower_blue_1": {
-   "sig": "tower_v2:ultra:tower_blue_1",
-   "w": 861,
-   "h": 622,
-   "samples": 1024,
-   "elapsed_s": 116.16,
+   "sig": "tower_v2:high:tower_blue_1",
+   "w": 873,
+   "h": 634,
+   "samples": 64,
+   "elapsed_s": 5.19,
    "file": "assets/sprites/tower_blue_1.png",
-   "ts": 1797395053
+   "ts": 1797452115
   },
   "tower_blue_2": {
-   "sig": "tower_v2:ultra:tower_blue_2",
-   "w": 887,
-   "h": 645,
-   "samples": 1024,
-   "elapsed_s": 124.51,
+   "sig": "tower_v2:high:tower_blue_2",
+   "w": 899,
+   "h": 657,
+   "samples": 64,
+   "elapsed_s": 4.78,
    "file": "assets/sprites/tower_blue_2.png",
-   "ts": 1797395177
+   "ts": 1797452119
   },
   "tower_blue_3": {
-   "sig": "tower_v2:ultra:tower_blue_3",
-   "w": 913,
-   "h": 668,
-   "samples": 1024,
-   "elapsed_s": 133.32,
+   "sig": "tower_v2:high:tower_blue_3",
+   "w": 927,
+   "h": 698,
+   "samples": 64,
+   "elapsed_s": 7.44,
    "file": "assets/sprites/tower_blue_3.png",
-   "ts": 1797395311
+   "ts": 1797452127
   },
   "tower_blue_4": {
-   "sig": "tower_v2:ultra:tower_blue_4",
-   "w": 1056,
-   "h": 795,
-   "samples": 1024,
-   "elapsed_s": 182.18,
+   "sig": "tower_v2:high:tower_blue_4",
+   "w": 1070,
+   "h": 824,
+   "samples": 64,
+   "elapsed_s": 7.08,
    "file": "assets/sprites/tower_blue_4.png",
-   "ts": 1797395493
+   "ts": 1797452134
   },
   "tower_blue_5": {
-   "sig": "tower_v2:ultra:tower_blue_5",
-   "w": 1125,
-   "h": 872,
-   "samples": 1024,
-   "elapsed_s": 302.32,
+   "sig": "tower_v2:high:tower_blue_5",
+   "w": 1140,
+   "h": 902,
+   "samples": 64,
+   "elapsed_s": 8.12,
    "file": "assets/sprites/tower_blue_5.png",
-   "ts": 1797395795
+   "ts": 1797452142
   },
   "b_wood_post": {
    "sig": "barrier_v2:ultra:b_wood_post",
@@ -881,6 +881,222 @@
    "elapsed_s": 191.24,
    "file": "assets/sprites/unit_wolf_alpha.webp",
    "ts": 1797420374
+  },
+  "outpost_frontier_lv3": {
+   "sig": "high:512:2048:False:False",
+   "w": 512,
+   "h": 512,
+   "samples": 64,
+   "elapsed_s": 0.64,
+   "file": "assets/props/outpost_frontier_lv3.webp",
+   "ts": 1797452171
+  },
+  "outpost_frontier_lv5": {
+   "sig": "high:640:2048:False:False",
+   "w": 640,
+   "h": 640,
+   "samples": 64,
+   "elapsed_s": 1.01,
+   "file": "assets/props/outpost_frontier_lv5.webp",
+   "ts": 1797452173
+  },
+  "c_lumber_lv3": {
+   "sig": "high:512:2048:False:False",
+   "w": 512,
+   "h": 512,
+   "samples": 64,
+   "elapsed_s": 0.69,
+   "file": "assets/props/c_lumber_lv3.webp",
+   "ts": 1797452174
+  },
+  "c_lumber_lv5": {
+   "sig": "high:640:2048:False:False",
+   "w": 640,
+   "h": 640,
+   "samples": 64,
+   "elapsed_s": 1.02,
+   "file": "assets/props/c_lumber_lv5.webp",
+   "ts": 1797452176
+  },
+  "c_knight_blue_lv2": {
+   "sig": "camp_lv_v3:high:c_knight_blue_lv2",
+   "w": 410,
+   "h": 385,
+   "samples": 64,
+   "elapsed_s": 1.23,
+   "file": "assets/sprites/c_knight_blue_lv2.png",
+   "ts": 1797452158
+  },
+  "c_knight_blue_lv3": {
+   "sig": "camp_lv_v3:high:c_knight_blue_lv3",
+   "w": 432,
+   "h": 400,
+   "samples": 64,
+   "elapsed_s": 0.52,
+   "file": "assets/sprites/c_knight_blue_lv3.png",
+   "ts": 1797452159
+  },
+  "c_knight_blue_lv4": {
+   "sig": "camp_lv_v3:high:c_knight_blue_lv4",
+   "w": 452,
+   "h": 479,
+   "samples": 64,
+   "elapsed_s": 0.63,
+   "file": "assets/sprites/c_knight_blue_lv4.png",
+   "ts": 1797452159
+  },
+  "c_knight_blue_lv5": {
+   "sig": "camp_lv_v3:high:c_knight_blue_lv5",
+   "w": 597,
+   "h": 495,
+   "samples": 64,
+   "elapsed_s": 0.84,
+   "file": "assets/sprites/c_knight_blue_lv5.png",
+   "ts": 1797452160
+  },
+  "c_archer_blue_lv2": {
+   "sig": "camp_lv_v3:high:c_archer_blue_lv2",
+   "w": 415,
+   "h": 353,
+   "samples": 64,
+   "elapsed_s": 0.46,
+   "file": "assets/sprites/c_archer_blue_lv2.png",
+   "ts": 1797452160
+  },
+  "c_archer_blue_lv3": {
+   "sig": "camp_lv_v3:high:c_archer_blue_lv3",
+   "w": 446,
+   "h": 428,
+   "samples": 64,
+   "elapsed_s": 0.53,
+   "file": "assets/sprites/c_archer_blue_lv3.png",
+   "ts": 1797452161
+  },
+  "c_archer_blue_lv4": {
+   "sig": "camp_lv_v3:high:c_archer_blue_lv4",
+   "w": 453,
+   "h": 490,
+   "samples": 64,
+   "elapsed_s": 0.62,
+   "file": "assets/sprites/c_archer_blue_lv4.png",
+   "ts": 1797452162
+  },
+  "c_archer_blue_lv5": {
+   "sig": "camp_lv_v3:high:c_archer_blue_lv5",
+   "w": 544,
+   "h": 548,
+   "samples": 64,
+   "elapsed_s": 0.78,
+   "file": "assets/sprites/c_archer_blue_lv5.png",
+   "ts": 1797452162
+  },
+  "c_mine_blue_lv2": {
+   "sig": "camp_lv_v3:high:c_mine_blue_lv2",
+   "w": 368,
+   "h": 365,
+   "samples": 64,
+   "elapsed_s": 0.41,
+   "file": "assets/sprites/c_mine_blue_lv2.png",
+   "ts": 1797452163
+  },
+  "c_mine_blue_lv3": {
+   "sig": "camp_lv_v3:high:c_mine_blue_lv3",
+   "w": 380,
+   "h": 375,
+   "samples": 64,
+   "elapsed_s": 0.44,
+   "file": "assets/sprites/c_mine_blue_lv3.png",
+   "ts": 1797452163
+  },
+  "c_mine_blue_lv4": {
+   "sig": "camp_lv_v3:high:c_mine_blue_lv4",
+   "w": 415,
+   "h": 384,
+   "samples": 64,
+   "elapsed_s": 0.5,
+   "file": "assets/sprites/c_mine_blue_lv4.png",
+   "ts": 1797452164
+  },
+  "c_mine_blue_lv5": {
+   "sig": "camp_lv_v3:high:c_mine_blue_lv5",
+   "w": 599,
+   "h": 399,
+   "samples": 64,
+   "elapsed_s": 0.72,
+   "file": "assets/sprites/c_mine_blue_lv5.png",
+   "ts": 1797452164
+  },
+  "c_cook_blue_lv2": {
+   "sig": "camp_lv_v3:high:c_cook_blue_lv2",
+   "w": 399,
+   "h": 399,
+   "samples": 64,
+   "elapsed_s": 0.52,
+   "file": "assets/sprites/c_cook_blue_lv2.png",
+   "ts": 1797452165
+  },
+  "c_cook_blue_lv3": {
+   "sig": "camp_lv_v3:high:c_cook_blue_lv3",
+   "w": 418,
+   "h": 426,
+   "samples": 64,
+   "elapsed_s": 0.54,
+   "file": "assets/sprites/c_cook_blue_lv3.png",
+   "ts": 1797452166
+  },
+  "c_cook_blue_lv4": {
+   "sig": "camp_lv_v3:high:c_cook_blue_lv4",
+   "w": 450,
+   "h": 453,
+   "samples": 64,
+   "elapsed_s": 0.6,
+   "file": "assets/sprites/c_cook_blue_lv4.png",
+   "ts": 1797452166
+  },
+  "c_cook_blue_lv5": {
+   "sig": "camp_lv_v3:high:c_cook_blue_lv5",
+   "w": 489,
+   "h": 480,
+   "samples": 64,
+   "elapsed_s": 0.71,
+   "file": "assets/sprites/c_cook_blue_lv5.png",
+   "ts": 1797452167
+  },
+  "outpost_frontier_lv2": {
+   "sig": "high:512:2048:False:False",
+   "w": 512,
+   "h": 512,
+   "samples": 64,
+   "elapsed_s": 1.4,
+   "file": "assets/props/outpost_frontier_lv2.webp",
+   "ts": 1797452170
+  },
+  "outpost_frontier_lv4": {
+   "sig": "high:576:2048:False:False",
+   "w": 576,
+   "h": 576,
+   "samples": 64,
+   "elapsed_s": 0.83,
+   "file": "assets/props/outpost_frontier_lv4.webp",
+   "ts": 1797452172
+  },
+  "c_lumber_lv2": {
+   "sig": "high:512:2048:False:False",
+   "w": 512,
+   "h": 512,
+   "samples": 64,
+   "elapsed_s": 0.74,
+   "file": "assets/props/c_lumber_lv2.webp",
+   "ts": 1797452173
+  },
+  "c_lumber_lv4": {
+   "sig": "high:576:2048:False:False",
+   "w": 576,
+   "h": 576,
+   "samples": 64,
+   "elapsed_s": 0.85,
+   "file": "assets/props/c_lumber_lv4.webp",
+   "ts": 1797452175
   }
  }
 }

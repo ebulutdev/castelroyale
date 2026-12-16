@@ -67,7 +67,9 @@ class NavGrid {
     this.size = this.cols * this.rows;
 
     this.terrain = new Uint8Array(this.size);
+    this.staticClearance = new Uint8Array(this.size); // Dağ/su 1-hücre kenar yumuşak maliyeti
     this.dyn = new Uint8Array(this.size);
+    this.dynClearance = new Uint8Array(this.size);    // Katı bina 1-hücre kenar yumuşak maliyeti
     this.wallTeam = new Uint16Array(this.size); // 0 = yok, >=1 = takım kimlik indeksi
     this.teamIds = new Map();
     this.nextTeamIdx = 1;
@@ -244,6 +246,25 @@ class NavGrid {
         }
       }
     }
+
+    // 7) Dağ / okyanus / su kenarlarına 1 hücrelik yumuşak clearance halkası (+14 A* maliyeti)
+    this.staticClearance.fill(0);
+    for (let cy = 1; cy < this.rows - 1; cy++) {
+      for (let cx = 1; cx < this.cols - 1; cx++) {
+        const idx = cy * this.cols + cx;
+        const tf = this.terrain[idx];
+        if (tf & (FLAG_MOUNTAIN | FLAG_OCEAN | FLAG_LAKE | FLAG_RIVER)) continue;
+        let nearObs = false;
+        for (let d = 0; d < 8; d++) {
+          const ntf = this.terrain[(cy + DIRS[d][1]) * this.cols + (cx + DIRS[d][0])];
+          if ((ntf & (FLAG_MOUNTAIN | FLAG_OCEAN)) || ((ntf & (FLAG_LAKE | FLAG_RIVER)) && !(ntf & FLAG_BRIDGE))) {
+            nearObs = true;
+            break;
+          }
+        }
+        if (nearObs) this.staticClearance[idx] = 1;
+      }
+    }
   }
 
   markDirty() {
@@ -255,6 +276,7 @@ class NavGrid {
     if (!this.structDirty) return;
     this.structDirty = false;
     this.dyn.fill(0);
+    this.dynClearance.fill(0);
     this.wallTeam.fill(0);
 
     const stampDisk = (lx, ly, r, flag, teamIdx = 0) => {
@@ -300,6 +322,19 @@ class NavGrid {
     for (const den of wolfDens || []) {
       stampDisk(den.denWx, den.denWy, den.destroyed ? 16 : 20, SFLAG_SOLID, 0);
     }
+
+    // Katı binaların 1-hücre komşuluğuna yumuşak clearance halkası (+14 A* maliyeti)
+    for (let cy = 1; cy < this.rows - 1; cy++) {
+      for (let cx = 1; cx < this.cols - 1; cx++) {
+        const idx = cy * this.cols + cx;
+        if (this.dyn[idx] & SFLAG_SOLID) {
+          for (let d = 0; d < 8; d++) {
+            const nIdx = (cy + DIRS[d][1]) * this.cols + (cx + DIRS[d][0]);
+            if (!(this.dyn[nIdx] & SFLAG_SOLID)) this.dynClearance[nIdx] = 1;
+          }
+        }
+      }
+    }
   }
 
   /** Yalnızca statik arazi (okyanus, dağ, donmamış göl/nehir) engeli mi? */
@@ -320,14 +355,18 @@ class NavGrid {
     if (idx === startIdx || idx === goalIdx) return 1.0;
 
     const df = this.dyn[idx];
-    if (!df) return 1.0;
+    if (!df) {
+      // Dağ/su/bina kenarına 1 hücre yakınlıkta yumuşak +14 maliyet: rotalar kaya köşesini sıyırmaz!
+      return (this.staticClearance[idx] || this.dynClearance[idx]) ? 15.0 : 1.0;
+    }
     if (df & SFLAG_SOLID) return 0;
 
     // Duvar (Ahşap veya Taş)
     const wTeam = this.wallTeam[idx];
     if (wTeam === myTeamIdx && myTeamIdx !== 0) {
-      // KENDİ / MÜTTEFİK DUVARI: KESİNLİKLE GEÇİLMEZ — ordu kapı/boşluktan dolanır!
-      return 0;
+      // AKILLI DOST DUVARI: Açık kapı (cost=1) her zaman tercih edilir, ama 4 tarafı kapalı surda
+      // dost askerler +10 maliyetli kapı geçişiyle ASLA içeride hapis kalmaz!
+      return 10.0;
     }
     if (!allowBreach) return 0;
     if (isWild) {
@@ -343,8 +382,14 @@ class NavGrid {
   /** Verilen noktaya en yakın geçilebilir hücreyi (spiral taramayla) bulur */
   findNearestWalkable(lx, ly, lakesFrozen = false, teamId = null, maxRings = 16) {
     const tIdx = this._teamIdx(teamId);
+    const isOpenCell = (idx) => {
+      const tf = this.terrain[idx];
+      if (tf & (FLAG_OCEAN | FLAG_MOUNTAIN)) return false;
+      if (!lakesFrozen && (tf & (FLAG_LAKE | FLAG_RIVER)) && !(tf & FLAG_BRIDGE)) return false;
+      return this.dyn[idx] === 0;
+    };
     const c0 = this.toCell(lx, ly);
-    if (this._cellCost(c0.idx, tIdx, lakesFrozen, false, false, -1, -1) === 1.0) {
+    if (isOpenCell(c0.idx)) {
       return { wx: lx, wy: ly, cx: c0.cx, cy: c0.cy, idx: c0.idx };
     }
     let best = null, bestD2 = Infinity;
@@ -355,7 +400,7 @@ class NavGrid {
           const cx = c0.cx + dx, cy = c0.cy + dy;
           if (cx < 0 || cx >= this.cols || cy < 0 || cy >= this.rows) continue;
           const idx = cy * this.cols + cx;
-          if (this._cellCost(idx, tIdx, lakesFrozen, false, false, -1, -1) === 1.0) {
+          if (isOpenCell(idx)) {
             const p = this.cellCenter(cx, cy);
             const d2 = (p.wx - lx) ** 2 + (p.wy - ly) ** 2;
             if (d2 < bestD2) { bestD2 = d2; best = { wx: p.wx, wy: p.wy, cx, cy, idx }; }
@@ -391,13 +436,32 @@ class NavGrid {
         // Çapraz geçerken her iki kardinal komşu da açık olmalı (duvar/dağ köşesini kesme!)
         const idxA = y0 * this.cols + (x0 + sx);
         const idxB = (y0 + sy) * this.cols + x0;
-        if (this._cellCost(idxA, myTeamIdx, lakesFrozen, false, false, -1, -1) !== 1.0) return false;
-        if (this._cellCost(idxB, myTeamIdx, lakesFrozen, false, false, -1, -1) !== 1.0) return false;
+        if (this.dyn[idxA] !== 0 || this.dyn[idxB] !== 0) return false;
+        const tfA = this.terrain[idxA], tfB = this.terrain[idxB];
+        if (tfA & (FLAG_OCEAN | FLAG_MOUNTAIN)) return false;
+        if (tfB & (FLAG_OCEAN | FLAG_MOUNTAIN)) return false;
+        if (!lakesFrozen && (((tfA & (FLAG_LAKE | FLAG_RIVER)) && !(tfA & FLAG_BRIDGE)) || ((tfB & (FLAG_LAKE | FLAG_RIVER)) && !(tfB & FLAG_BRIDGE)))) return false;
       }
       if (stepX) { err -= dy; x0 += sx; }
       if (stepY) { err += dx; y0 += sy; }
     }
     return true;
+  }
+
+  /** Yarıçap duyarlı geniş görüş hattı: merkez ışın + ±radius*0.8 dik iki omuz ışını kontrolü! */
+  hasWideClearLine(x0, y0, x1, y1, radius = 7, myTeamIdx = 0, lakesFrozen = false) {
+    const c0 = this.toCell(x0, y0);
+    const c1 = this.toCell(x1, y1);
+    if (!this.hasClearLine(c0.cx, c0.cy, c1.cx, c1.cy, myTeamIdx, lakesFrozen)) return false;
+    const dx = x1 - x0, dy = y1 - y0;
+    const d = Math.hypot(dx, dy);
+    if (d < 4 || radius <= 0) return true;
+    const off = radius * 0.8;
+    const px = (-dy / d) * off, py = (dx / d) * off;
+    const l0 = this.toCell(x0 + px, y0 + py), l1 = this.toCell(x1 + px, y1 + py);
+    if (!this.hasClearLine(l0.cx, l0.cy, l1.cx, l1.cy, myTeamIdx, lakesFrozen)) return false;
+    const r0 = this.toCell(x0 - px, y0 - py), r1 = this.toCell(x1 - px, y1 - py);
+    return this.hasClearLine(r0.cx, r0.cy, r1.cx, r1.cy, myTeamIdx, lakesFrozen);
   }
 
   /** A* En Kısa Yol + String-Pulling Yumuşatma. Döndürdüğü dizi: [{ wx, wy }, ...] */
