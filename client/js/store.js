@@ -68,6 +68,7 @@ export const store = {
   upgradeCastle: () => {},
   setStance: () => {},
   setRallyPoint: () => {},
+  buyBanner: () => {},
   reformUnits: () => {},
   setRallyMode: () => {},
   setTool: () => {},

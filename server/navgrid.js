@@ -67,6 +67,8 @@ class NavGrid {
     this.size = this.cols * this.rows;
 
     this.terrain = new Uint8Array(this.size);
+    this.cellZone = new Int16Array(this.size);
+    this.cellZone.fill(-1);
     this.staticClearance = new Uint8Array(this.size); // Dağ/su 1-hücre kenar yumuşak maliyeti
     this.dyn = new Uint8Array(this.size);
     this.dynClearance = new Uint8Array(this.size);    // Katı bina 1-hücre kenar yumuşak maliyeti
@@ -166,6 +168,7 @@ class NavGrid {
         const lx = (cx + 0.5) * CELL;
         const idx = cy * this.cols + cx;
         const zid = this.zoneAtLogical(cont, lx, ly);
+        this.cellZone[idx] = zid;
         if (zid < 0) {
           this.terrain[idx] = FLAG_OCEAN;
           continue;
@@ -346,6 +349,14 @@ class NavGrid {
     return false;
   }
 
+  /** Kışta buz tutmuş göl/nehir yüzeyi mi? (köprü hariç) — "donma bölgesi" */
+  isFrozenWater(lx, ly, lakesFrozen = false) {
+    if (!lakesFrozen) return false;
+    const { idx } = this.toCell(lx, ly);
+    const tf = this.terrain[idx];
+    return !!((tf & (FLAG_LAKE | FLAG_RIVER)) && !(tf & FLAG_BRIDGE) && !(tf & (FLAG_OCEAN | FLAG_MOUNTAIN)));
+  }
+
   /** Hücre geçiş maliyeti: 0 = geçilemez, 1 = açık zemin, >1 = yüksek maliyetli düşman duvarı (gedik açma) */
   _cellCost(idx, myTeamIdx, lakesFrozen, allowBreach, isWild, goalIdx, startIdx) {
     const tf = this.terrain[idx];
@@ -375,8 +386,9 @@ class NavGrid {
       if (df & SFLAG_WOOD_WALL) return 18.0;
       return 0;
     }
-    // Düşman askeri: açık kapı/boşluk varsa orayı tercih eder (cost=1), kapalıysa duvarı kırar (cost=22)!
-    return (df & SFLAG_STONE_WALL) ? 26.0 : 18.0;
+    // Düşman askeri: yakınlarda açık kapı/boşluk varsa kesinlikle orayı tercih eder (cost=1),
+    // sur tamamen kapalıysa en zayıf noktadan gedik açar (Ahşap Duvar: 65, Taş Duvar: 130)!
+    return (df & SFLAG_STONE_WALL) ? 130.0 : 65.0;
   }
 
   /** Verilen noktaya en yakın geçilebilir hücreyi (spiral taramayla) bulur */
@@ -412,8 +424,8 @@ class NavGrid {
     return { wx: lx, wy: ly, cx: c0.cx, cy: c0.cy, idx: c0.idx };
   }
 
-  /** İki hücre arasında %100 engelsiz (duvarsız, dağsız, gölsüz, binasız) düz görüş hattı var mı? */
-  hasClearLine(cx0, cy0, cx1, cy1, myTeamIdx, lakesFrozen) {
+  /** İki hücre arasında %100 engelsiz (duvarsız, dağsız, gölsüz, binasız ve düşman bölgesinden geçmeyen) düz görüş hattı var mı? */
+  hasClearLine(cx0, cy0, cx1, cy1, myTeamIdx, lakesFrozen, avoidZones = null) {
     let x0 = cx0, y0 = cy0;
     const dx = Math.abs(cx1 - x0), dy = Math.abs(cy1 - y0);
     const sx = x0 < cx1 ? 1 : -1, sy = y0 < cy1 ? 1 : -1;
@@ -427,6 +439,10 @@ class NavGrid {
         if (tf & (FLAG_OCEAN | FLAG_MOUNTAIN)) return false;
         if (!lakesFrozen && (tf & (FLAG_LAKE | FLAG_RIVER)) && !(tf & FLAG_BRIDGE)) return false;
         if (this.dyn[idx] !== 0) return false;
+        if (avoidZones) {
+          const cz = this.cellZone[idx];
+          if (cz >= 0 && avoidZones[cz]) return false;
+        }
       }
       if (x0 === cx1 && y0 === cy1) return true;
       const e2 = err * 2;
@@ -448,20 +464,29 @@ class NavGrid {
     return true;
   }
 
+  /** Verilen mantıksal koordinat hücresinde düşmana ait bir duvar (Ahşap/Taş) var mı? */
+  isHostileWallAt(lx, ly, myTeamIdx = 0) {
+    const { idx } = this.toCell(lx, ly);
+    const df = this.dyn[idx];
+    if (!(df & (SFLAG_WOOD_WALL | SFLAG_STONE_WALL))) return false;
+    const wt = this.wallTeam[idx];
+    return !(wt && wt === myTeamIdx);
+  }
+
   /** Yarıçap duyarlı geniş görüş hattı: merkez ışın + ±radius*0.8 dik iki omuz ışını kontrolü! */
-  hasWideClearLine(x0, y0, x1, y1, radius = 7, myTeamIdx = 0, lakesFrozen = false) {
+  hasWideClearLine(x0, y0, x1, y1, radius = 7, myTeamIdx = 0, lakesFrozen = false, avoidZones = null) {
     const c0 = this.toCell(x0, y0);
     const c1 = this.toCell(x1, y1);
-    if (!this.hasClearLine(c0.cx, c0.cy, c1.cx, c1.cy, myTeamIdx, lakesFrozen)) return false;
+    if (!this.hasClearLine(c0.cx, c0.cy, c1.cx, c1.cy, myTeamIdx, lakesFrozen, avoidZones)) return false;
     const dx = x1 - x0, dy = y1 - y0;
     const d = Math.hypot(dx, dy);
     if (d < 4 || radius <= 0) return true;
     const off = radius * 0.8;
     const px = (-dy / d) * off, py = (dx / d) * off;
     const l0 = this.toCell(x0 + px, y0 + py), l1 = this.toCell(x1 + px, y1 + py);
-    if (!this.hasClearLine(l0.cx, l0.cy, l1.cx, l1.cy, myTeamIdx, lakesFrozen)) return false;
+    if (!this.hasClearLine(l0.cx, l0.cy, l1.cx, l1.cy, myTeamIdx, lakesFrozen, avoidZones)) return false;
     const r0 = this.toCell(x0 - px, y0 - py), r1 = this.toCell(x1 - px, y1 - py);
-    return this.hasClearLine(r0.cx, r0.cy, r1.cx, r1.cy, myTeamIdx, lakesFrozen);
+    return this.hasClearLine(r0.cx, r0.cy, r1.cx, r1.cy, myTeamIdx, lakesFrozen, avoidZones);
   }
 
   /** A* En Kısa Yol + String-Pulling Yumuşatma. Döndürdüğü dizi: [{ wx, wy }, ...] */
@@ -471,6 +496,7 @@ class NavGrid {
     allowBreach = true,
     isWild = false,
     maxExpansions = 3800,
+    avoidZones = null,
   } = {}) {
     const myTeamIdx = this._teamIdx(teamId);
     const sc = this.toCell(startWx, startWy);
@@ -486,8 +512,8 @@ class NavGrid {
 
     if (sc.idx === gc.idx) return [{ wx: goalWx, wy: goalWy }];
 
-    // O(D) Hızlı Düz Hat Kontrolü: arada engel yoksa A* çalıştırmadan doğrudan git!
-    if (this.hasClearLine(sc.cx, sc.cy, gc.cx, gc.cy, myTeamIdx, lakesFrozen)) {
+    // O(D) Hızlı Geniş Düz Hat Kontrolü: omuz payıyla arada engel ve düşman bölgesi yoksa doğrudan git!
+    if (this.hasWideClearLine(startWx, startWy, goalWx, goalWy, 5.8, myTeamIdx, lakesFrozen, avoidZones)) {
       return [{ wx: goalWx, wy: goalWy }];
     }
 
@@ -578,8 +604,13 @@ class NavGrid {
         const nIdx = ny * cols + nx;
         if (closed[nIdx] === curStamp) continue;
 
-        const cCost = this._cellCost(nIdx, myTeamIdx, lakesFrozen, allowBreach, isWild, gc.idx, sc.idx);
+        let cCost = this._cellCost(nIdx, myTeamIdx, lakesFrozen, allowBreach, isWild, gc.idx, sc.idx);
         if (cCost <= 0) continue;
+        // Düşman bölgesinden kestirme geçip ölmeyi önle: kendi güvenli karasından dolanmayı tercih et!
+        if (avoidZones) {
+          const nz = this.cellZone[nIdx];
+          if (nz >= 0 && avoidZones[nz]) cCost += 18;
+        }
 
         // Çapraz köşe kesmeyi önle (duvar/dağ köşesinden sızma sıfır!)
         if (dir[0] !== 0 && dir[1] !== 0) {
@@ -612,13 +643,19 @@ class NavGrid {
     rawCells.reverse();
     if (rawCells.length <= 1) return [{ wx: goalWx, wy: goalWy }];
 
-    // Line-of-Sight String Pulling (Yol Yumuşatma — akıcı doğal köşeler!)
+    // Line-of-Sight String Pulling (Omuz paylı geniş görüş kontrolü: kapı ve sur köşelerine sürtünmez!)
     const smooth = [];
     let anchor = 0;
     while (anchor < rawCells.length - 1) {
+      const aPt = anchor === 0
+        ? { wx: startWx, wy: startWy }
+        : this.cellCenter(rawCells[anchor].cx, rawCells[anchor].cy);
       let far = rawCells.length - 1;
       while (far > anchor + 1) {
-        if (this.hasClearLine(rawCells[anchor].cx, rawCells[anchor].cy, rawCells[far].cx, rawCells[far].cy, myTeamIdx, lakesFrozen)) {
+        const fPt = (far === rawCells.length - 1 && found)
+          ? { wx: goalWx, wy: goalWy }
+          : this.cellCenter(rawCells[far].cx, rawCells[far].cy);
+        if (this.hasWideClearLine(aPt.wx, aPt.wy, fPt.wx, fPt.wy, 5.8, myTeamIdx, lakesFrozen, avoidZones)) {
           break;
         }
         far--;

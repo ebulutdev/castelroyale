@@ -212,25 +212,98 @@ function dirToFace(dx, dy) {
 const ARMS = { px: [1, 0, 0.3], nx: [-1, 0, -0.3], py: [0, 1, 0.3], ny: [0, -1, -0.3] };
 const TIER_KIND = [null, 'wood', 'stone', 'archer', 'fire', 'double', 'catapult'];
 const CAMP_KIND = { 11: 'knight', 12: 'archer', 13: 'mine', 14: 'cook', 15: 'scout', 16: 'lumber', 17: 'outpost' };
-const isCamp = (c) => c >= 11 && c < 90;
+const isCamp = (c) => c >= 11 && c <= 17;
 const campCells = (x, y) => [[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]];
 const ckey = (x, y) => `${x},${y}`;
 
-function lineOrRect(a, b) {
+/** 4-bağlantılı Bresenham ızgara çizgisi (çapraz boşluk bırakmaz) */
+function gridLine4(a, b) {
   const out = [];
-  const add = (x, y) => { if (!out.some(([u, v]) => u === x && v === y)) out.push([x, y]); };
-  const sx = Math.sign(b.x - a.x);
-  const sy = Math.sign(b.y - a.y);
-  if (!sx || !sy) {
-    const n = Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y));
-    for (let i = 0; i <= n; i++) add(a.x + sx * i, a.y + sy * i);
-    return out;
+  let x0 = a.x, y0 = a.y;
+  const x1 = b.x, y1 = b.y;
+  out.push([x0, y0]);
+  if (x0 === x1 && y0 === y1) return out;
+  const dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+  const sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+  let err = dx - dy;
+  let guard = 0;
+  while ((x0 !== x1 || y0 !== y1) && guard++ < 200) {
+    const e2 = err * 2;
+    const stepX = e2 > -dy;
+    const stepY = e2 < dx;
+    if (stepX && stepY) {
+      // Çapraz adımda 4-bağlantılı köprü hücresi ekle (önce büyük eksen)
+      if (dx >= dy) { x0 += sx; err -= dy; out.push([x0, y0]); y0 += sy; err += dx; out.push([x0, y0]); }
+      else { y0 += sy; err += dx; out.push([x0, y0]); x0 += sx; err -= dy; out.push([x0, y0]); }
+    } else if (stepX) {
+      x0 += sx; err -= dy; out.push([x0, y0]);
+    } else if (stepY) {
+      y0 += sy; err += dx; out.push([x0, y0]);
+    }
   }
-  for (let x = a.x; x !== b.x + sx; x += sx) add(x, a.y);
-  for (let y = a.y; y !== b.y + sy; y += sy) add(b.x, y);
-  for (let x = b.x; x !== a.x - sx; x -= sx) add(x, b.y);
-  for (let y = b.y; y !== a.y - sy; y -= sy) add(a.x, y);
   return out;
+}
+
+/** Tek geçişli L-köşe budaması: 4-bağlantılı duvarda oluşan gereksiz 2×2 merdiven topaklarını temizler */
+function pruneWallLumps(cells) {
+  if (!cells || cells.length <= 2) return cells ? cells.slice() : [];
+  // Önce ardışık tekrarları kaldır
+  const dedup = [];
+  const seen = new Set();
+  for (const [x, y] of cells) {
+    const k = `${x},${y}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    dedup.push([x, y]);
+  }
+  if (dedup.length <= 2) return dedup;
+  const out = [dedup[0]];
+  for (let i = 1; i < dedup.length - 1; i++) {
+    const prev = out[out.length - 1];
+    const next = dedup[i + 1];
+    // prev ile next zaten 4-komşuysa (|dx|+|dy| === 1), aradaki dedup[i] gereksiz 2×2 şişkinliğidir -> buda!
+    if (Math.abs(prev[0] - next[0]) + Math.abs(prev[1] - next[1]) === 1) continue;
+    out.push(dedup[i]);
+  }
+  out.push(dedup[dedup.length - 1]);
+  return out;
+}
+
+/** Kule sürüklemesinde (tier 3..6) Voronoi köşelerine öncelikli + 3 hücre aralıklı burç seçimi */
+function selectTowerBastions(cells, cornerKeys = null, spacing = 3) {
+  if (!cells || cells.length <= 1) return cells ? cells.slice() : [];
+  const pickedIdx = new Set([0]);
+  // 1) Öncelik: Voronoi sınır köşelerine en yakın burç hücreleri (en az 2 adım aralıklı)
+  if (cornerKeys && cornerKeys.size > 0) {
+    let lastCorner = 0;
+    for (let i = 1; i < cells.length; i++) {
+      if (cornerKeys.has(`${cells[i][0]},${cells[i][1]}`) && i - lastCorner >= 2) {
+        pickedIdx.add(i);
+        lastCorner = i;
+      }
+    }
+  }
+  // 2) Kalan boşlukları 3 hücre aralıkla simetrik doldur
+  const anchors = [...pickedIdx].sort((a, b) => a - b);
+  if (anchors[anchors.length - 1] !== cells.length - 1 && (cells.length - 1 - anchors[anchors.length - 1]) >= 2) {
+    anchors.push(cells.length - 1);
+    pickedIdx.add(cells.length - 1);
+  }
+  for (let a = 0; a < anchors.length - 1; a++) {
+    const s = anchors[a], e = anchors[a + 1];
+    const span = e - s;
+    if (span >= spacing + 2) {
+      const count = Math.max(1, Math.round(span / spacing) - 1);
+      for (let k = 1; k <= count; k++) {
+        pickedIdx.add(Math.round(s + (span * k) / (count + 1)));
+      }
+    }
+  }
+  return [...pickedIdx].sort((a, b) => a - b).map((i) => cells[i]);
+}
+
+function lineOrRect(a, b) {
+  return pruneWallLumps(gridLine4(a, b));
 }
 
 function hexToInt(hex) {
@@ -249,13 +322,16 @@ function pointInPolygon(x, y, poly) {
 }
 
 function cellCost(code) {
+  if (code === 18) {
+    const bc = store.config?.bannerCost || { gold: 40, food: 0, wood: 30 };
+    return { gold: bc.gold || 40, food: bc.food || 0, wood: bc.wood || 30 };
+  }
   if (code === 17) {
     const me = store.players?.[store.myPlayerId];
-    const k = me?.outpostCount || 0;
-    const owned = (store.zoneOwners || []).filter((o) => o === store.myPlayerId).length;
-    const maxZ = store.config?.maxZonesByCastle?.[me?.castleLvl || 1] || 3;
-    const mult = owned >= maxZ ? 2 : 1;
-    return { gold: 0, food: (45 + 30 * k) * mult, wood: (40 + 25 * k) * mult };
+    const k = typeof me?.outpostCount === 'number'
+      ? me.outpostCount
+      : (store.structures || []).filter((s) => s.ownerId === store.myPlayerId && s.code === 17 && s.hp > 0).length;
+    return { gold: 0, food: Math.min(165, 45 + 20 * k), wood: Math.min(130, 40 + 15 * k) };
   }
   if (code >= 11) {
     const c = store.config?.camps?.[code];
@@ -338,6 +414,7 @@ export class BlitzScene extends Phaser.Scene {
     this.ripples = [];
     this.ghostSlots = [];
     this.ghostArcs = [];
+    this.focusTargetFx = null;
     this.formAim = null;
     this.squadBadges = [];
     this.bursts = [];
@@ -1195,7 +1272,9 @@ export class BlitzScene extends Phaser.Scene {
         let col = 0xe5c168;
         if (isOutpost) {
           const activeDen = (store.wolfDens || []).some((d) => d.z === zi && !d.dead);
-          valid = owner === null && !activeDen && z.neighbors.some((n) => store.zoneOwners[n] === myId)
+          const myTeam = store.players?.[myId]?.teamId;
+          const hostileHere = (store.units || []).some((u) => u.z === zi && u.o !== myId && (u.o === 'wild' || store.players?.[u.o]?.teamId !== myTeam));
+          valid = owner === null && !activeDen && !hostileHere && z.neighbors.some((n) => store.zoneOwners[n] === myId)
             && !(z.isSpawn && store.peaceLeft > 0);
           col = 0x5eead4;
         }
@@ -1460,10 +1539,12 @@ export class BlitzScene extends Phaser.Scene {
 
       const mat = c.code === 1 ? 'wood' : 'stone';
       const wallDef = B?.walls?.[mat];
+      let armCount = 0;
       if (wallDef) {
         for (const [arm, [dx, dy, dd]] of Object.entries(ARMS)) {
           const nb = cellsMap.get(ckey(gx + dx, gy + dy));
           if (nb && nb.ownerId === c.ownerId && nb.code >= 1 && nb.code <= 6) {
+            armCount++;
             const armImg = this._placeIsoSprite(wallDef.arms[arm], gx, gy, d + dd * 10, alpha, tint);
             if (armImg) objs.push(armImg);
           }
@@ -1473,6 +1554,20 @@ export class BlitzScene extends Phaser.Scene {
         const post = this._placeIsoSprite(wallDef.post, gx, gy, d, alpha, tint);
         if (post) { objs.push(post); if (collectHits) hits.push({ img: post, gx, gy, structId: c.structId }); }
       } else {
+        // Duvar kollarını içine alan izometrik sekizgen taş burç soketi (duvar-kule boşluksuz birleşim!)
+        if (armCount > 0) {
+          const p = iso(gx, gy);
+          const sg = this.add.graphics().setDepth(d + 0.5).setAlpha(alpha * 0.92);
+          const rx = 28, ry = 28 * ISO_ELLIPSE;
+          const oct = [];
+          for (let oi = 0; oi < 8; oi++) {
+            const ang = (oi / 8) * Math.PI * 2 + Math.PI / 8;
+            oct.push({ x: p.x + Math.cos(ang) * rx, y: p.y + 4 + Math.sin(ang) * ry });
+          }
+          sg.fillStyle(0x27313d, 0.78).fillPoints(oct, true);
+          sg.lineStyle(1.8, 0x9aa8b8, 0.72).strokePoints(oct, true);
+          objs.push(sg);
+        }
         const tDef = B?.towers?.[TIER_KIND[c.code]];
         const tk = tDef?.[c.team];
         if (tk) {
@@ -1600,7 +1695,244 @@ export class BlitzScene extends Phaser.Scene {
     this.ghostCostText?.setVisible(false);
   }
 
-  _drawWallGhost(cells, tier) {
+  /** Oyuncunun YALNIZ dış imparatorluk kara sınırlarını (ownerA === myId && ownerB !== myId) iç ofsetli zincirlere ayırır */
+  _getOuterBorderChains(myId) {
+    const c = store.continent;
+    if (!c || !myId) return [];
+    const sig = `${myId}|${(store.zoneOwners || []).join(',')}`;
+    if (this._outerBorderCache?.sig === sig) return this._outerBorderCache.chains;
+
+    const rawSegs = [];
+    const INSET_WORLD = 52; // ~1.05 ızgara hücresi bölge içine çek (taşma = 0!)
+    const PROBE_WORLD = 38;
+
+    for (let zi = 0; zi < c.zones.length; zi++) {
+      if (store.zoneOwners[zi] !== myId) continue;
+      const hasAnchor = (store.structures || []).some((s) => s.ownerId === myId && s.zoneId === zi && (s.code === 99 || s.code === 17) && s.hp > 0);
+      if (!hasAnchor) continue;
+      const z = c.zones[zi];
+      const poly = z.poly || [];
+      if (poly.length < 3) continue;
+      const zcx = z.cx * WORLD_SCALE, zcy = z.cy * WORLD_SCALE;
+
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i], b = poly[(i + 1) % poly.length];
+        const ax = a[0] * WORLD_SCALE, ay = a[1] * WORLD_SCALE;
+        const bx = b[0] * WORLD_SCALE, by = b[1] * WORLD_SCALE;
+        const dx = bx - ax, dy = by - ay;
+        const len = Math.hypot(dx, dy);
+        if (len < 12) continue;
+        // Kenarın dış normalini bul (bölge merkezinden uzağa bakan yön)
+        let nx = -dy / len, ny = dx / len;
+        const mx = (ax + bx) * 0.5, my = (ay + by) * 0.5;
+        if ((mx - zcx) * nx + (my - zcy) * ny < 0) { nx = -nx; ny = -ny; }
+        // Dış taraftaki komşu bölgeyi yokla: yalnız KARA ve BANA AİT OLMAYAN dış sınırlar!
+        const nbZid = this.hitTestZone(mx + nx * PROBE_WORLD, my + ny * PROBE_WORLD);
+        if (nbZid < 0 || store.zoneOwners[nbZid] === myId) continue;
+
+        // Köşeleri bölge içine doğru ofsetle
+        rawSegs.push({
+          ax: ax - nx * INSET_WORLD, ay: ay - ny * INSET_WORLD,
+          bx: bx - nx * INSET_WORLD, by: by - ny * INSET_WORLD,
+          rawA: `${Math.round(a[0])},${Math.round(a[1])}`,
+          rawB: `${Math.round(b[0])},${Math.round(b[1])}`,
+          len,
+        });
+      }
+    }
+
+    // Paylaşılan Voronoi köşelerinden sürekli dış sınır zincirleri ör
+    const used = new Uint8Array(rawSegs.length);
+    const chains = [];
+    const CLOSE_R2 = 130 * 130;
+
+    for (let i = 0; i < rawSegs.length; i++) {
+      if (used[i]) continue;
+      used[i] = 1;
+      const s0 = rawSegs[i];
+      const pts = [
+        { x: s0.ax, y: s0.ay, isCorner: true, key: s0.rawA },
+        { x: s0.bx, y: s0.by, isCorner: true, key: s0.rawB },
+      ];
+      // İleri ekle
+      let grew = true;
+      while (grew) {
+        grew = false;
+        const tail = pts[pts.length - 1];
+        for (let j = 0; j < rawSegs.length; j++) {
+          if (used[j]) continue;
+          const sg = rawSegs[j];
+          const matchA = sg.rawA === tail.key || ((sg.ax - tail.x) ** 2 + (sg.ay - tail.y) ** 2 < CLOSE_R2);
+          const matchB = sg.rawB === tail.key || ((sg.bx - tail.x) ** 2 + (sg.by - tail.y) ** 2 < CLOSE_R2);
+          if (matchA) {
+            used[j] = 1;
+            tail.x = (tail.x + sg.ax) * 0.5; tail.y = (tail.y + sg.ay) * 0.5;
+            pts.push({ x: sg.bx, y: sg.by, isCorner: true, key: sg.rawB });
+            grew = true; break;
+          } else if (matchB) {
+            used[j] = 1;
+            tail.x = (tail.x + sg.bx) * 0.5; tail.y = (tail.y + sg.by) * 0.5;
+            pts.push({ x: sg.ax, y: sg.ay, isCorner: true, key: sg.rawA });
+            grew = true; break;
+          }
+        }
+      }
+      // Geri ekle
+      grew = true;
+      while (grew) {
+        grew = false;
+        const head = pts[0];
+        for (let j = 0; j < rawSegs.length; j++) {
+          if (used[j]) continue;
+          const sg = rawSegs[j];
+          const matchB = sg.rawB === head.key || ((sg.bx - head.x) ** 2 + (sg.by - head.y) ** 2 < CLOSE_R2);
+          const matchA = sg.rawA === head.key || ((sg.ax - head.x) ** 2 + (sg.ay - head.y) ** 2 < CLOSE_R2);
+          if (matchB) {
+            used[j] = 1;
+            head.x = (head.x + sg.bx) * 0.5; head.y = (head.y + sg.by) * 0.5;
+            pts.unshift({ x: sg.ax, y: sg.ay, isCorner: true, key: sg.rawA });
+            grew = true; break;
+          } else if (matchA) {
+            used[j] = 1;
+            head.x = (head.x + sg.ax) * 0.5; head.y = (head.y + sg.ay) * 0.5;
+            pts.unshift({ x: sg.bx, y: sg.by, isCorner: true, key: sg.rawB });
+            grew = true; break;
+          }
+        }
+      }
+
+      const cumLen = [0];
+      for (let k = 1; k < pts.length; k++) {
+        cumLen.push(cumLen[k - 1] + Math.hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y));
+      }
+      const totalLen = cumLen[cumLen.length - 1];
+      const closed = pts.length >= 3 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 130;
+      if (totalLen > 10) chains.push({ pts, cumLen, totalLen, closed });
+    }
+
+    this._outerBorderCache = { sig, chains };
+    return chains;
+  }
+
+  /** Verilen dünya noktasını dış sınır zincirlerine en yakın noktaya izdüşürür */
+  _projectToBorderChains(wx, wy, chains, preferChainIdx = -1) {
+    let best = null;
+    for (let ci = 0; ci < chains.length; ci++) {
+      if (preferChainIdx >= 0 && ci !== preferChainIdx) continue;
+      const ch = chains[ci];
+      for (let k = 0; k < ch.pts.length - 1; k++) {
+        const a = ch.pts[k], b = ch.pts[k + 1];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy;
+        if (l2 < 1) continue;
+        const t = Phaser.Math.Clamp(((wx - a.x) * dx + (wy - a.y) * dy) / l2, 0, 1);
+        const px = a.x + dx * t, py = a.y + dy * t;
+        const dist = Math.hypot(wx - px, wy - py);
+        if (!best || dist < best.dist) {
+          best = { chainIdx: ci, s: ch.cumLen[k] + Math.sqrt(l2) * t, dist, x: px, y: py };
+        }
+      }
+    }
+    return best;
+  }
+
+  /** Zincir üstünde belirli bir yay uzunluğundaki (s) dünya noktasını örnekler */
+  _sampleChainAt(ch, s) {
+    const cs = Phaser.Math.Clamp(s, 0, ch.totalLen);
+    for (let k = 0; k < ch.cumLen.length - 1; k++) {
+      const s0 = ch.cumLen[k], s1 = ch.cumLen[k + 1];
+      if (cs <= s1 || k === ch.cumLen.length - 2) {
+        const t = s1 > s0 ? (cs - s0) / (s1 - s0) : 0;
+        const a = ch.pts[k], b = ch.pts[k + 1];
+        return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      }
+    }
+    return ch.pts[ch.pts.length - 1];
+  }
+
+  /** Sınır mıknatısı (<=1.8 hücre yapış, >2.8 hücre serbest bırak) + L-budama + kule 3-hücre burç seçimi */
+  _buildSmartWallCells(edit, endWorld) {
+    const SNAP_IN = 1.8 * TW2;   // ~86 px
+    const SNAP_OUT = 2.8 * TW2;  // ~134 px
+    const chains = edit.chains || [];
+    const endCell = this.toGrid(endWorld.x, endWorld.y);
+
+    // Histerezisli sınır yapışma kontrolü
+    if (edit.snapped && edit.chainIdx >= 0 && chains[edit.chainIdx]) {
+      const pr = this._projectToBorderChains(endWorld.x, endWorld.y, chains, edit.chainIdx);
+      if (!pr || pr.dist > SNAP_OUT) {
+        edit.snapped = false;
+      } else {
+        edit.s1 = pr.s;
+      }
+    } else if (!edit.snapped && chains.length > 0 && edit.startProj && edit.startProj.dist <= SNAP_IN) {
+      const pr = this._projectToBorderChains(endWorld.x, endWorld.y, chains, edit.startProj.chainIdx);
+      if (pr && pr.dist <= SNAP_IN) {
+        edit.snapped = true;
+        edit.chainIdx = pr.chainIdx;
+        edit.s0 = edit.startProj.s;
+        edit.s1 = pr.s;
+      }
+    }
+
+    let rawCells = [];
+    const cornerKeys = new Set();
+    const cornerPts = [];
+    const guidePts = [];
+
+    if (edit.snapped && edit.chainIdx >= 0 && chains[edit.chainIdx]) {
+      const ch = chains[edit.chainIdx];
+      const s0 = edit.s0, s1 = edit.s1;
+      const dir = s1 >= s0 ? 1 : -1;
+      const dist = Math.abs(s1 - s0);
+      const steps = Math.max(1, Math.ceil(dist / 26));
+      let prevCell = null;
+      for (let i = 0; i <= steps; i++) {
+        const s = s0 + (s1 - s0) * (i / steps);
+        const pt = this._sampleChainAt(ch, s);
+        guidePts.push(pt);
+        const c = this.toGrid(pt.x, pt.y);
+        if (!prevCell) {
+          rawCells.push([c.x, c.y]);
+        } else if (c.x !== prevCell.x || c.y !== prevCell.y) {
+          const bridge = gridLine4(prevCell, c);
+          for (let b = 1; b < bridge.length; b++) rawCells.push(bridge[b]);
+        }
+        prevCell = c;
+      }
+      rawCells = pruneWallLumps(rawCells);
+
+      // Yay üzerindeki Voronoi sınır köşelerini işaretle (0.62 pirinç burç halkası + kule burç önceliği)
+      const sMin = Math.min(s0, s1), sMax = Math.max(s0, s1);
+      for (let k = 0; k < ch.pts.length; k++) {
+        const cs = ch.cumLen[k];
+        if (cs >= sMin - 18 && cs <= sMax + 18) {
+          const p = ch.pts[k];
+          cornerPts.push({ x: p.x, y: p.y });
+          const cc = this.toGrid(p.x, p.y);
+          cornerKeys.add(`${cc.x},${cc.y}`);
+        }
+      }
+    } else {
+      rawCells = pruneWallLumps(gridLine4(edit.start, endCell));
+    }
+
+    // Kule sürükleme (tier 3..6): tek tık -> tek hücre; sürükleme -> köşe burçları + 3 hücre aralık!
+    const isTower = edit.tier >= 3 && edit.tier <= 6;
+    const finalCells = (isTower && rawCells.length > 1)
+      ? selectTowerBastions(rawCells, cornerKeys, 3)
+      : rawCells;
+
+    return {
+      cells: finalCells,
+      snapped: !!edit.snapped,
+      guidePts,
+      cornerPts,
+      ptrWorld: endWorld,
+    };
+  }
+
+  _drawWallGhost(cells, tier, meta = null) {
     this._clearGhost();
     const me = store.players[store.myPlayerId];
     if (!me) return [];
@@ -1615,10 +1947,13 @@ export class BlitzScene extends Phaser.Scene {
 
     for (const [gx, gy] of cells) {
       const k = ckey(gx, gy);
-      if (this.allOcc.has(k)) { lastReason = 'Alan dolu'; continue; }
+      const exOcc = this.allOcc.get(k);
+      const canUpgradeOwnWall = !!(exOcc && tier >= 3 && exOcc.ownerId === store.myPlayerId && exOcc.code >= 1 && exOcc.code <= 2);
+      if (exOcc && !canUpgradeOwnWall) { lastReason = 'Alan dolu'; continue; }
       const p = iso(gx, gy);
       const zid = this.hitTestZone(p.x, p.y);
-      const inMine = zid >= 0 && store.zoneOwners[zid] === store.myPlayerId;
+      const hasAnchor = zid >= 0 && (store.structures || []).some((s) => s.ownerId === store.myPlayerId && s.zoneId === zid && (s.code === 99 || s.code === 17) && s.hp > 0);
+      const inMine = zid >= 0 && store.zoneOwners[zid] === store.myPlayerId && hasAnchor;
       const blockedTerrain = inMine && this._isTerrainBlocked(p.x, p.y);
       const reqCastle = cost.reqCastle || 1;
       const castleOk = (me.castleLvl || 1) >= reqCastle;
@@ -1639,10 +1974,64 @@ export class BlitzScene extends Phaser.Scene {
     const camZoom = Math.max(0.10, this.cameras.main?.zoom || 0.5);
     const strokeW = Math.max(2.2, 1.5 / camZoom);
     const dg = this.add.graphics().setDepth(4990);
+
+    // 1) Dış sınır mıknatısı kılavuz hattı + 0.62 izometrik pirinç burç halkaları (sıfır ◆ elmas!)
+    if (meta?.snapped && meta.guidePts?.length >= 2) {
+      dg.lineStyle(Math.max(2.4, 2.0 / camZoom), 0xe5c168, 0.72);
+      dg.beginPath();
+      for (let i = 0; i < meta.guidePts.length; i++) {
+        const pt = meta.guidePts[i];
+        if (i === 0) dg.moveTo(pt.x, pt.y);
+        else dg.lineTo(pt.x, pt.y);
+      }
+      dg.strokePath();
+      for (const cp of meta.cornerPts || []) {
+        dg.fillStyle(0xe5c168, 0.16).fillEllipse(cp.x, cp.y, 26, 26 * ISO_ELLIPSE);
+        dg.lineStyle(Math.max(1.8, 1.4 / camZoom), 0xf6d580, 0.92).strokeEllipse(cp.x, cp.y, 26, 26 * ISO_ELLIPSE);
+        dg.lineStyle(Math.max(1.2, 1.0 / camZoom), 0xfff0c2, 0.85).strokeEllipse(cp.x, cp.y, 10, 10 * ISO_ELLIPSE);
+      }
+    }
+
+    // 2) Çoklu kule menzili (tier 3..6): çok hafif iç dolgu (alpha: 0.05) + çakışmasız dış kesikli altın yay!
+    if (tier >= 3 && tier <= 6 && validList.length > 0) {
+      const rKey = TIER_KIND[tier];
+      const baseR = (store.config?.mechanics?.TOWER_RANGES?.[rKey] || (tier === 6 ? 174 : 135)) * WORLD_SCALE;
+      const centers = validList.map(([gx, gy]) => iso(gx, gy));
+      for (const ct of centers) {
+        dg.fillStyle(0xe5c168, 0.05).fillEllipse(ct.x, ct.y, baseR * 2, baseR * 2 * ISO_ELLIPSE);
+      }
+      const segs = 40;
+      const dashW = Math.max(1.8, 1.5 / camZoom);
+      dg.lineStyle(dashW, 0xf2cf78, 0.62);
+      for (let ci = 0; ci < centers.length; ci++) {
+        const ct = centers[ci];
+        for (let s = 0; s < segs; s += 2) {
+          const a0 = (s / segs) * Math.PI * 2;
+          const a1 = ((s + 1.15) / segs) * Math.PI * 2;
+          const am = (a0 + a1) * 0.5;
+          const mx = ct.x + Math.cos(am) * baseR;
+          const my = ct.y + Math.sin(am) * baseR * ISO_ELLIPSE;
+          // Başka bir önizleme kulesinin menzilinin içindeyse çizme -> temiz birleşik dış yay!
+          let insideOther = false;
+          for (let oj = 0; oj < centers.length; oj++) {
+            if (oj === ci) continue;
+            const oc = centers[oj];
+            const dx = (mx - oc.x) / baseR;
+            const dy = (my - oc.y) / (baseR * ISO_ELLIPSE);
+            if (dx * dx + dy * dy < 0.96) { insideOther = true; break; }
+          }
+          if (insideOther) continue;
+          const x0 = ct.x + Math.cos(a0) * baseR, y0 = ct.y + Math.sin(a0) * baseR * ISO_ELLIPSE;
+          const x1 = ct.x + Math.cos(a1) * baseR, y1 = ct.y + Math.sin(a1) * baseR * ISO_ELLIPSE;
+          dg.lineBetween(x0, y0, x1, y1);
+        }
+      }
+    }
+
     for (const k of okSet) {
       const [x, y] = k.split(',').map(Number);
       const pts = [[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]].map(([u, v]) => iso(u, v));
-      dg.fillStyle(0x5eead4, 0.30).fillPoints(pts, true);
+      dg.fillStyle(0x5eead4, 0.28).fillPoints(pts, true);
       dg.lineStyle(strokeW, 0x5eead4, 0.85).strokePoints(pts, true);
     }
     for (const k of badSet) {
@@ -1661,10 +2050,13 @@ export class BlitzScene extends Phaser.Scene {
       const lp = iso(last[0], last[1]);
       const n = validList.length;
       const lblSc = Phaser.Math.Clamp(0.55 / camZoom, 0.9, 3.0);
+      // Mobilde başparmağın altında kalmaması için pointer'ın 60px üstünde yüzer!
+      const anchorX = (IS_MOBILE && meta?.ptrWorld) ? meta.ptrWorld.x : lp.x;
+      const anchorY = (IS_MOBILE && meta?.ptrWorld) ? (meta.ptrWorld.y - 60 / camZoom) : (lp.y - 78 * Math.min(2.0, lblSc));
       this.ghostCostText.setScale(lblSc)
         .setText(n > 0 ? `${n}× · ${n * cost.gold}A ${n * cost.wood}O` : lastReason)
         .setColor(n > 0 ? '#a7f3d0' : '#fca5a5')
-        .setPosition(lp.x, lp.y - 78 * Math.min(2.0, lblSc))
+        .setPosition(anchorX, anchorY)
         .setVisible(true);
     }
     return validList;
@@ -1688,23 +2080,27 @@ export class BlitzScene extends Phaser.Scene {
     }
 
     if (code === 17) {
-      const owned = store.zoneOwners.filter((o) => o === me.id).length;
-      const maxZ = store.config?.maxZonesByCastle?.[me.castleLvl] || 3;
-      if (owned >= maxZ + 1) return { ok: false, reason: 'Kale seviyesi yetersiz' };
       if (store.zoneOwners[cz] !== null) return { ok: false, reason: 'Tarafsız bölge seç' };
+      if (!cells.every(([cx, cy]) => this.zoneAtGrid(cx, cy) === cz)) {
+        return { ok: false, reason: 'Tamamı hedef bölgede olmalı' };
+      }
       const z = store.continent.zones[cz];
       if (z.isSpawn && store.peaceLeft > 0) return { ok: false, reason: 'Barış süresinde kapalı' };
       if (!z.neighbors.some((n) => store.zoneOwners[n] === me.id)) return { ok: false, reason: 'Sınır komşusu olmalı' };
       if ((store.wolfDens || []).some((d) => d.z === cz && !d.dead)) return { ok: false, reason: 'Önce Kurt İnini yık' };
-      if ((store.units || []).some((u) => u.o === 'wild' && u.z === cz)) return { ok: false, reason: 'Önce kurtları temizle' };
+      const myTeam = me.teamId;
+      if ((store.units || []).some((u) => u.z === cz && u.o !== me.id && (u.o === 'wild' || store.players?.[u.o]?.teamId !== myTeam))) {
+        return { ok: false, reason: 'Önce düşmanları temizle' };
+      }
       return { ok: true, reason: '' };
     }
 
     const allMine = cells.every(([cx, cy]) => {
       const zid = this.zoneAtGrid(cx, cy);
-      return zid >= 0 && store.zoneOwners[zid] === me.id;
+      if (zid < 0 || store.zoneOwners[zid] !== me.id) return false;
+      return (store.structures || []).some((s) => s.ownerId === me.id && s.zoneId === zid && (s.code === 99 || s.code === 17) && s.hp > 0);
     });
-    if (!allMine) return { ok: false, reason: 'Kendi toprağına kur' };
+    if (!allMine) return { ok: false, reason: 'Kendi Kale/Karakol bölgene kur' };
 
     if (code === 11 || code === 12) {
       const maxB = store.config?.maxBarracksPerZone || 2;
@@ -1742,13 +2138,57 @@ export class BlitzScene extends Phaser.Scene {
       const cp = iso(ax + 0.5, ay + 0.5);
       const c = cellCost(code);
       const lblSc = Phaser.Math.Clamp(0.55 / camZoom, 0.9, 3.0);
+      const costStr = code === 17 ? `${c.food}Y · ${c.wood}O` : `${c.gold}A · ${c.wood}O`;
       this.ghostCostText.setScale(lblSc)
-        .setText(good ? `${c.gold}A · ${c.wood}O` : (res.reason || 'Uygun değil'))
+        .setText(good ? costStr : (res.reason || 'Uygun değil'))
         .setColor(good ? '#a7f3d0' : '#fca5a5')
         .setPosition(cp.x, cp.y - 108 * Math.min(1.9, lblSc))
         .setVisible(true);
     }
     this._lastCampReason = res.reason || '';
+    return good;
+  }
+
+  _drawBannerGhost(wx, wy) {
+    this._clearGhost();
+    const me = store.players?.[store.myPlayerId];
+    if (!me) return false;
+    const c = cellCost(18);
+    const zid = this.hitTestZone(wx, wy);
+    const hasAnchor = zid >= 0 && (store.structures || []).some((s) => s.ownerId === me.id && s.zoneId === zid && (s.code === 99 || s.code === 17) && s.hp > 0);
+    const inMine = zid >= 0 && store.zoneOwners[zid] === me.id && hasAnchor;
+    const blocked = this._isTerrainBlocked(wx, wy);
+    const afford = me.gold >= (c.gold || 0) && me.wood >= (c.wood || 0);
+    const lx = wx / WORLD_SCALE, ly = wy / WORLD_SCALE;
+    let tooClose = Number.isFinite(me.rallyWx) && Math.hypot(lx - me.rallyWx, ly - me.rallyWy) < 28;
+    if (!tooClose && Array.isArray(me.banners)) {
+      tooClose = me.banners.some((b) => Math.hypot(lx - b.wx, ly - b.wy) < 28);
+    }
+    const good = inMine && !blocked && afford && !tooClose;
+    const reason = !inMine ? 'Kendi toprağına dik'
+      : blocked ? 'Kara üstüne dik'
+      : tooClose ? 'Burada zaten sancak var'
+      : !afford ? 'Kaynak yetersiz' : '';
+
+    const healR = (store.config?.mechanics?.RALLY_HEAL_RADIUS || 85) * WORLD_SCALE;
+    const col = good ? 0x22c55e : 0xef4444;
+    const g = this.add.graphics().setDepth(4990);
+    g.fillStyle(col, 0.14).fillEllipse(wx, wy, healR * 2, healR * 2 * ISO_ELLIPSE);
+    g.lineStyle(2.4, col, 0.88).strokeEllipse(wx, wy, healR * 2, healR * 2 * ISO_ELLIPSE);
+    g.lineStyle(3.0, 0xf2d68a, 0.95).lineBetween(wx, wy, wx, wy - 44);
+    g.fillStyle(col, 0.92).fillTriangle(wx + 1, wy - 42, wx + 24, wy - 34, wx + 1, wy - 26);
+    this.ghostObjs.push(g);
+
+    if (this.ghostCostText) {
+      const camZoom = Math.max(0.10, this.cameras.main?.zoom || 0.5);
+      const lblSc = Phaser.Math.Clamp(0.55 / camZoom, 0.9, 3.0);
+      this.ghostCostText.setScale(lblSc)
+        .setText(good ? `${c.gold}A · ${c.wood}O` : reason)
+        .setColor(good ? '#a7f3d0' : '#fca5a5')
+        .setPosition(wx, wy - 76 * Math.min(1.9, lblSc))
+        .setVisible(true);
+    }
+    this._lastCampReason = reason;
     return good;
   }
 
@@ -1809,6 +2249,12 @@ export class BlitzScene extends Phaser.Scene {
     if (store.mode !== 'playing' || this.cameras.main.zoom < MIN_BUILD_ZOOM) return false;
     const w = tool ? this._editWorldPt(p) : this.cameras.main.getWorldPoint(p.x, p.y);
 
+    if (tool === 18) {
+      const ok = this._drawBannerGhost(w.x, w.y);
+      this.edit = { mode: 'banner', wx: w.x, wy: w.y, ok };
+      return true;
+    }
+
     if (isCamp(tool)) {
       const a = this.campAnchor(w.x, w.y);
       this.edit = { mode: 'camp', code: tool, at: a, ok: false };
@@ -1829,7 +2275,9 @@ export class BlitzScene extends Phaser.Scene {
     }
 
     const c = this.toGrid(w.x, w.y);
-    if (this.ownOcc.has(ckey(c.x, c.y))) {
+    const exOwn = this.ownOcc.get(ckey(c.x, c.y));
+    const canStartOnOwnWall = !!(exOwn && tool >= 3 && tool <= 6 && exOwn.code >= 1 && exOwn.code <= 2);
+    if (exOwn && !canStartOnOwnWall) {
       this.tetherG.clear().setVisible(false);
       return false;
     }
@@ -1838,9 +2286,20 @@ export class BlitzScene extends Phaser.Scene {
       this.tetherG.clear().setVisible(false);
       return false;
     }
-    this.edit = { mode: 'draw', tier: tool, start: c, end: c, cells: [] };
+    const chains = this._getOuterBorderChains(store.myPlayerId);
+    const startProj = this._projectToBorderChains(w.x, w.y, chains);
+    const snapped = !!(startProj && startProj.dist <= 1.8 * TW2);
+    this.edit = {
+      mode: 'draw', tier: tool, start: c, end: c, cells: [],
+      chains, startProj, snapped,
+      chainIdx: snapped ? startProj.chainIdx : -1,
+      s0: snapped ? startProj.s : 0,
+      s1: snapped ? startProj.s : 0,
+      lastEndKey: `${c.x},${c.y}|${snapped ? 1 : 0}`,
+    };
     this.showGrid(true);
-    this.edit.cells = this._drawWallGhost(lineOrRect(c, c), tool);
+    const built = this._buildSmartWallCells(this.edit, w);
+    this.edit.cells = this._drawWallGhost(built.cells, tool, built);
     if (this.cameras.main.zoom < 0.22) this._redrawGrid();
     return true;
   }
@@ -1855,6 +2314,11 @@ export class BlitzScene extends Phaser.Scene {
       if (!back || back.x !== e.cell.x || back.y !== e.cell.y) this.cancelEdit();
       return;
     }
+    if (e.mode === 'banner') {
+      e.wx = w.x; e.wy = w.y;
+      e.ok = this._drawBannerGhost(w.x, w.y);
+      return;
+    }
     if (e.mode === 'camp') {
       const a = this.campAnchor(w.x, w.y);
       if (a.x === e.at.x && a.y === e.at.y) return;
@@ -1865,9 +2329,12 @@ export class BlitzScene extends Phaser.Scene {
       return;
     }
     const c = this.toGrid(w.x, w.y);
-    if (c.x === e.end.x && c.y === e.end.y) return;
+    const built = this._buildSmartWallCells(e, w);
+    const endKey = `${c.x},${c.y}|${built.snapped ? 1 : 0}|${built.cells.length}`;
+    if (endKey === e.lastEndKey) return;
+    e.lastEndKey = endKey;
     e.end = c;
-    e.cells = this._drawWallGhost(lineOrRect(e.start, c), e.tier);
+    e.cells = this._drawWallGhost(built.cells, e.tier, built);
     if (this.cameras.main.zoom < 0.22) this._redrawGrid();
     store.haptic?.('light');
   }
@@ -1882,6 +2349,12 @@ export class BlitzScene extends Phaser.Scene {
         const q = iso(gx, gy);
         this.spawnBurst(q.x, q.y - 10, 0xd8b47c, 4);
       }
+    } else if (e.mode === 'banner' && e.ok) {
+      store.buyBanner(e.wx / WORLD_SCALE, e.wy / WORLD_SCALE);
+      this.spawnBurst(e.wx, e.wy - 22, 0x4ade80, 12);
+    } else if (e.mode === 'banner' && !e.ok && this._lastCampReason) {
+      sfx.deny?.();
+      store.onToast(this._lastCampReason);
     } else if (e.mode === 'camp' && e.ok) {
       store.buildCamp(e.code, e.at.x, e.at.y);
       this.cameras.main.shake(90, 0.0020);
@@ -2276,6 +2749,9 @@ export class BlitzScene extends Phaser.Scene {
           stance: u.st || 'a',
           winterSick: !!u.wk,
           vetLvl: u.vl || 1,
+          hs: u.hs || 0,
+          hpShown: u.hp,
+          healFlashUntil: 0,
           hitFlashUntil: 0,
           combatUntil: (u.s === 'attack' || u.s === 'hurt') ? this.time.now + 1600 : 0,
           fx: u.fx || 0, fy: u.fy || 1,
@@ -2290,6 +2766,9 @@ export class BlitzScene extends Phaser.Scene {
         if (u.hp < rec.hp) {
           rec.hitFlashUntil = now + 135;
           rec.combatUntil = now + 2400;
+        } else if (u.hp > rec.hp) {
+          // Can YÜKSELDİ -> bar yeşile döner (şifa animasyonu 1.2 sn sürer)
+          rec.healFlashUntil = now + 1200;
         } else if (u.s === 'attack' || u.s === 'hurt') {
           rec.combatUntil = now + 1500;
         }
@@ -2305,6 +2784,7 @@ export class BlitzScene extends Phaser.Scene {
         rec.stance = u.st || 'a';
         rec.winterSick = !!u.wk;
         rec.vetLvl = u.vl || 1;
+        rec.hs = u.hs || 0;
         if (Math.hypot(u.fx || 0, u.fy || 0) > 0.05) { rec.fx = u.fx; rec.fy = u.fy; }
       }
     }
@@ -2437,6 +2917,17 @@ export class BlitzScene extends Phaser.Scene {
           this.spawnBurst(wx, wy - 26, 0xd8b47c, 16);
           this.cameras.main.shake(120, 0.0025);
         }
+      } else if (ev.type === 'upgradeDone') {
+        const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
+        if (inView(wx, wy)) {
+          this.spawnBurst(wx, wy - 26, 0xf2cf78, 14);
+          this.spawnRipple(wx, wy, 0xf5d482);
+        }
+        if (ev.ownerId === store.myPlayerId) {
+          const lbl = ev.toLv ? `Sv.${ev.toLv} Hazır!` : 'Yükseltildi!';
+          this._spawnFloatText(wx, wy - 76, lbl, '#fde68a');
+          (sfx.upgrade || sfx.build)?.();
+        }
       }
     }
   }
@@ -2472,9 +2963,11 @@ export class BlitzScene extends Phaser.Scene {
     this.slashes = [];
     this.ghostSlots = [];
     this.ghostArcs = [];
+    this.focusTargetFx = null;
     this.formAim = null;
     for (const sb of this.squadBadges || []) sb.cont.setVisible(false);
     for (const am of this.armyMarkers || []) am.cont.setVisible(false);
+    for (const ub of this.upgradeBadges || []) ub.cont.setVisible(false);
     this._armyMarkerHits = [];
     this.torchGlows = [];
     this.allOcc.clear();
@@ -2714,15 +3207,57 @@ export class BlitzScene extends Phaser.Scene {
     }
   }
 
-  // ---- RTS Birlik Seçimi, SS Tarzı Kutu Seçim ve Hedef/Saldırı Yardımcıları ----
+  // ---- RTS Birlik Seçimi, SS Tarzı Kutu Seçim ve 3B Gövde Duyarlı Hedef/Saldırı Yardımcıları ----
+  _scoreHostileUnitAt(wx, wy) {
+    const cam = this.cameras.main;
+    const hitR = Math.max(32, 26 / Math.max(0.25, cam.zoom));
+    let best = null, bestScore = 1.0;
+    for (const u of this.unitSprites.values()) {
+      if (!u.spr.visible || u.ownerId === store.myPlayerId) continue;
+      const d = Math.hypot(wx - u.curX, wy - (u.curY - u.h * 0.42));
+      const sc = d / hitR;
+      if (sc <= bestScore) { bestScore = sc; best = u; }
+    }
+    return best ? { u: best, score: bestScore } : null;
+  }
+
+  _scoreHostileStructAt(wx, wy) {
+    const myId = store.myPlayerId;
+    let best = null, bestScore = 1.0;
+    for (const st of store.structures || []) {
+      if (!st || st.hp <= 0 || st.ownerId === myId) continue;
+      const sp = isCamp(st.code) ? iso(st.gx + 0.5, st.gy + 0.5) : iso(st.gx, st.gy);
+      const baseR = st.code === 99 ? 116 : isCamp(st.code) ? 74 : 46;
+      const visualH = st.code === 99 ? 185 : isCamp(st.code) ? 114 : st.code >= 3 ? 132 : 74;
+      const halfW = st.code === 99 ? 88 : isCamp(st.code) ? 58 : 38;
+      const halfH = visualH * 0.55;
+      const colCenterY = sp.y - visualH * 0.45;
+
+      const baseScore = Math.hypot((wx - sp.x) / baseR, (wy - sp.y) / (baseR * ISO_ELLIPSE));
+      // 3B dikey kule/kale gövde sütunu içinde doğrudan tıklamaya ×0.85 öncelik ver (öndeki asker çalmasın!)
+      const inCol = Math.abs(wx - sp.x) <= halfW && Math.abs(wy - colCenterY) <= halfH;
+      const colRaw = Math.hypot((wx - sp.x) / halfW, (wy - colCenterY) / halfH);
+      const colScore = inCol ? colRaw * 0.85 : colRaw;
+      const sc = Math.min(baseScore, colScore);
+      if (sc <= bestScore) {
+        bestScore = sc;
+        best = {
+          rec: { gx: st.gx, gy: st.gy, code: st.code, structId: st.id, ownerId: st.ownerId, zoneId: st.zoneId },
+          sp, visualH, baseR, score: sc,
+        };
+      }
+    }
+    return best;
+  }
+
   _pickUnitAt(wx, wy, filter = 'any') {
+    if (filter === 'hostile') return this._scoreHostileUnitAt(wx, wy)?.u || null;
     const cam = this.cameras.main;
     const hitR = Math.max(32, 26 / Math.max(0.25, cam.zoom));
     let best = null, bestD = hitR;
     for (const u of this.unitSprites.values()) {
       if (!u.spr.visible) continue;
       if (filter === 'own' && u.ownerId !== store.myPlayerId) continue;
-      if (filter === 'hostile' && u.ownerId === store.myPlayerId) continue;
       const d = Math.hypot(wx - u.curX, wy - (u.curY - u.h * 0.42));
       if (d < bestD) { bestD = d; best = u; }
     }
@@ -2730,6 +3265,8 @@ export class BlitzScene extends Phaser.Scene {
   }
 
   _pickHostileStructAt(wx, wy) {
+    const scored = this._scoreHostileStructAt(wx, wy);
+    if (scored) return scored.rec;
     const c = this.toGrid(wx, wy);
     const direct = this.allOcc.get(ckey(c.x, c.y));
     if (direct && direct.ownerId !== store.myPlayerId) return direct;
@@ -3056,37 +3593,75 @@ export class BlitzScene extends Phaser.Scene {
     const hasCustomFacing = fx !== null && fy !== null && Math.hypot(fx, fy) > 0.1;
 
     if (!hasCustomFacing) {
-      // 1) Düşman birliğe veya yabani kurda doğrudan tıklama -> Saldır! (Uzak kıta görünümünde stratejik ordu sancağı da hedeflenir!)
-      const hostileU = this._pickUnitAt(wx, wy, 'hostile');
-      if (hostileU) {
+      const camZoom = this.cameras.main?.zoom || 0.5;
+      const fireUnitLock = (hostileU) => {
         this.ghostSlots = [];
         this.ghostArcs = [];
+        this.focusTargetFx = {
+          kind: 'unit', id: hostileU.id, wx: hostileU.curX, wy: hostileU.curY,
+          r: 26, topOff: (hostileU.h || 54) + 18, t: 0, dur: 1.45,
+        };
         this.spawnRipple(hostileU.curX, hostileU.curY, 0xff4d42);
         this.spawnBurst(hostileU.curX, hostileU.curY - 18, 0xff6b58, 7);
         store.commandUnits({ unitIds, targetUnitId: hostileU.id });
         store.haptic?.('medium');
         return true;
-      }
-      const hostileMarker = this._pickArmyMarkerAt(wx, wy, 'hostile');
-      if (hostileMarker && hostileMarker.unitIds.length > 0) {
+      };
+      const fireStructLock = (stHit) => {
+        const rec = stHit.rec || stHit;
+        const sp = stHit.sp || (isCamp(rec.code) ? iso(rec.gx + 0.5, rec.gy + 0.5) : iso(rec.gx, rec.gy));
+        const baseR = stHit.baseR || (rec.code === 99 ? 98 : isCamp(rec.code) ? 66 : 44);
+        const topOff = (stHit.visualH || (rec.code === 99 ? 175 : isCamp(rec.code) ? 105 : 122)) + 14;
         this.ghostSlots = [];
         this.ghostArcs = [];
-        this.spawnRipple(hostileMarker.cx, hostileMarker.cy, 0xff4d42);
-        store.commandUnits({ unitIds, targetUnitId: hostileMarker.unitIds[0] });
+        this.focusTargetFx = {
+          kind: 'struct', id: rec.structId, wx: sp.x, wy: sp.y,
+          r: Math.min(92, baseR * 0.86), topOff, t: 0, dur: 1.55,
+        };
+        this.spawnRipple(sp.x, sp.y, 0xff4d42);
+        this.spawnBurst(sp.x, sp.y - topOff * 0.45, 0xff6b58, 8);
+        store.commandUnits({ unitIds, targetStructId: rec.structId });
         store.haptic?.('medium');
         return true;
+      };
+
+      // İNCE DETAY #4: Taktik zoomda (camZoom >= 0.22) 3B kule/yapı vs birim skorlaması bölük rozetinden (_pickArmyMarkerAt) ÖNCE çalışır!
+      if (camZoom < 0.22) {
+        const hostileMarker = this._pickArmyMarkerAt(wx, wy, 'hostile');
+        if (hostileMarker && hostileMarker.unitIds.length > 0) {
+          this.ghostSlots = [];
+          this.ghostArcs = [];
+          this.focusTargetFx = { kind: 'point', id: 0, wx: hostileMarker.cx, wy: hostileMarker.cy, r: 44, topOff: 58, t: 0, dur: 1.4 };
+          this.spawnRipple(hostileMarker.cx, hostileMarker.cy, 0xff4d42);
+          store.commandUnits({ unitIds, targetUnitId: hostileMarker.unitIds[0] });
+          store.haptic?.('medium');
+          return true;
+        }
       }
 
-      // 2) Düşman yapıya tıklama -> Kuşat / Yık!
-      const hostileSt = this._pickHostileStructAt(wx, wy);
-      if (hostileSt) {
-        this.ghostSlots = [];
-        this.ghostArcs = [];
-        const sp = isCamp(hostileSt.code) ? iso(hostileSt.gx + 0.5, hostileSt.gy + 0.5) : iso(hostileSt.gx, hostileSt.gy);
-        this.spawnRipple(sp.x, sp.y, 0xff4d42);
-        store.commandUnits({ unitIds, targetStructId: hostileSt.structId });
-        store.haptic?.('medium');
-        return true;
+      const unitCand = this._scoreHostileUnitAt(wx, wy);
+      const structCand = this._scoreHostileStructAt(wx, wy);
+      if (structCand && (!unitCand || structCand.score <= unitCand.score)) {
+        return fireStructLock(structCand);
+      }
+      if (unitCand) {
+        return fireUnitLock(unitCand.u);
+      }
+      const fallbackSt = this._pickHostileStructAt(wx, wy);
+      if (fallbackSt) {
+        return fireStructLock({ rec: fallbackSt });
+      }
+
+      if (camZoom >= 0.22) {
+        const hostileMarker = this._pickArmyMarkerAt(wx, wy, 'hostile');
+        if (hostileMarker && hostileMarker.unitIds.length > 0) {
+          this.ghostSlots = [];
+          this.ghostArcs = [];
+          this.spawnRipple(hostileMarker.cx, hostileMarker.cy, 0xff4d42);
+          store.commandUnits({ unitIds, targetUnitId: hostileMarker.unitIds[0] });
+          store.haptic?.('medium');
+          return true;
+        }
       }
 
       // 2.5) Aktif Kurt İnine tıklama -> İni Kuşat & Yık!
@@ -3095,6 +3670,7 @@ export class BlitzScene extends Phaser.Scene {
         this.ghostSlots = [];
         this.ghostArcs = [];
         const dx = activeDen.wx * WORLD_SCALE, dy = activeDen.wy * WORLD_SCALE;
+        this.focusTargetFx = { kind: 'den', id: activeDen.z, wx: dx, wy: dy, r: 58, topOff: 96, t: 0, dur: 1.55 };
         this.spawnRipple(dx, dy, 0xf97316);
         this.spawnBurst(dx, dy - 22, 0xfdba74, 8);
         store.commandUnits({ unitIds, targetDenZoneId: activeDen.z });
@@ -3102,6 +3678,8 @@ export class BlitzScene extends Phaser.Scene {
         return true;
       }
     }
+
+    this.focusTargetFx = null;
 
     // 3) Haritada bir noktaya tıklama / cephe sürükleme -> Yönlü V-Okları & Cephe Yayı (900 ms) + Yürüyüş!
     const zid = this.hitTestZone(wx, wy);
@@ -3351,7 +3929,10 @@ export class BlitzScene extends Phaser.Scene {
         const zid = this.hitTestZone(wp.x, wp.y);
         if (zid !== this.hoverZoneId) { this.hoverZoneId = zid; this.redrawBorders(false); }
         if (store.mode === 'playing' && store.tool > 0 && cam.zoom >= MIN_BUILD_ZOOM) {
-          if (isCamp(store.tool)) {
+          if (store.tool === 18) {
+            this.hoverCell = { x: Math.round(wp.x), y: Math.round(wp.y), t: 18 };
+            this._drawBannerGhost(wp.x, wp.y);
+          } else if (isCamp(store.tool)) {
             const a = this.campAnchor(wp.x, wp.y);
             if (!this.hoverCell || this.hoverCell.x !== a.x || this.hoverCell.y !== a.y || this.hoverCell.t !== store.tool) {
               this.hoverCell = { x: a.x, y: a.y, t: store.tool };
@@ -3626,7 +4207,8 @@ export class BlitzScene extends Phaser.Scene {
       if (this.gridVisible) this._redrawGrid();
       if (!IS_MOBILE && store.tool > 0 && this.hoverCell && !this.edit) {
         if (this.cameras.main.zoom >= MIN_BUILD_ZOOM) {
-          if (isCamp(store.tool)) this._drawCampGhost(this.hoverCell.x, this.hoverCell.y, store.tool);
+          if (store.tool === 18) this._drawBannerGhost(this.hoverCell.x, this.hoverCell.y);
+          else if (isCamp(store.tool)) this._drawCampGhost(this.hoverCell.x, this.hoverCell.y, store.tool);
           else this._drawWallGhost([[this.hoverCell.x, this.hoverCell.y]], store.tool);
         } else {
           this._clearGhost();
@@ -3755,42 +4337,75 @@ export class BlitzScene extends Phaser.Scene {
         }
       }
 
-      // Sıfır gürültülü 24×3.5 px mikro can çubuğu: tam canlı & sağlıklı birimlerde GİZLİ; hasarlı, çatışmada veya kış zehirlenmesinde AÇIK!
+      // Sıfır gürültülü 24×3.5 px mikro can çubuğu:
+      // - Sancak şifası / can yükselirken YEŞİL (animasyonlu artış)
+      // - Donma / kış açlığında can azalırken KIRMIZI (animasyonlu azalış)
+      if (!Number.isFinite(u.hpShown)) u.hpShown = u.hp;
+      u.hpShown += (u.hp - u.hpShown) * Math.min(1, dtSec * 8);
+      if (Math.abs(u.hp - u.hpShown) < 0.2) u.hpShown = u.hp;
+
       const damaged = u.hp < u.mhp;
       const inCombat = u.state === 'attack' || u.state === 'hurt' || time < (u.combatUntil || 0);
       const isSick = !!u.winterSick;
+      if (u.hs === 2 || isSick) u.healFlashUntil = 0;
+      const isFreezing = (u.hs === 2 || isSick) && u.hp > 0;
+      const isHealing = !isFreezing && (u.hs === 1 || time < (u.healFlashUntil || 0)) && u.hp > 0;
       const isAlpha = u.kind === 'wolf_alpha';
-      if (isSick && uig && camZoom >= 0.16) {
-        // Kış açlığı & zehirlenme: yeşil-buzul nabız halkası ve yükselen toksik damlacıklar
+      if (isHealing && uig && camZoom >= 0.16) {
+        // Sancak şifası (kara): yumuşak yeşil nabız halkası ve yükselen şifa parçacıkları
+        const hpulse = 0.5 + 0.5 * Math.sin(time * 0.008 + u.id);
+        uig.lineStyle(1.8, 0x22c55e, 0.34 + hpulse * 0.32).strokeEllipse(u.curX, u.curY + 2, 32, 32 * ISO_ELLIPSE);
+        const rise = ((time * 0.036 + u.id * 19) % 26);
+        const px = u.curX + Math.sin(time * 0.007 + u.id) * 6.5;
+        const py = u.curY - 12 - rise;
+        const pa = (1 - rise / 26) * 0.88;
+        uig.lineStyle(1.8, 0x4ade80, pa);
+        uig.lineBetween(px - 3, py, px + 3, py);
+        uig.lineBetween(px, py - 3, px, py + 3);
+      } else if (isFreezing && uig && camZoom >= 0.16) {
+        // Donma / kış açlığı: kırmızı nabız halkası ve soğuk düşüş parçacıkları
         const sp = 0.5 + 0.5 * Math.sin(time * 0.009 + u.id);
-        uig.lineStyle(2.0, 0x84cc16, 0.42 + sp * 0.36).strokeEllipse(u.curX, u.curY + 2, 34, 34 * ISO_ELLIPSE);
-        const rise = ((time * 0.032 + u.id * 17) % 24);
-        uig.fillStyle(0xa3e635, (1 - rise / 24) * 0.82).fillCircle(u.curX + Math.sin(time * 0.008 + u.id) * 6, u.curY - 14 - rise, 2.8);
+        uig.lineStyle(2.0, 0xef4444, 0.44 + sp * 0.36).strokeEllipse(u.curX, u.curY + 2, 34, 34 * ISO_ELLIPSE);
+        const fall = ((time * 0.030 + u.id * 17) % 22);
+        uig.fillStyle(0xf87171, (1 - fall / 22) * 0.84).fillCircle(u.curX + Math.sin(time * 0.008 + u.id) * 6, u.curY - 30 + fall, 2.7);
       }
       if (uig && camZoom >= 0.20) {
         const invZ = Phaser.Math.Clamp(1 / camZoom, 0.85, 2.15);
-        if (damaged || inCombat || isSick) {
+        if (damaged || inCombat || isHealing || isFreezing) {
           const bw = (isAlpha ? 28 : 24) * invZ;
           const bh = 3.5 * invZ;
           const pad = 1.15 * invZ;
           const bx = u.curX - bw * 0.5;
           const by = u.curY - u.h - (isAlpha ? 15 : 11);
-          const frac = Phaser.Math.Clamp(u.hp / Math.max(1, u.mhp), 0, 1);
+          const fracTarget = Phaser.Math.Clamp(u.hp / Math.max(1, u.mhp), 0, 1);
+          const fracShown = Phaser.Math.Clamp(u.hpShown / Math.max(1, u.mhp), 0, 1);
           const flashing = time < (u.hitFlashUntil || 0);
           const col = flashing
             ? 0xffffff
-            : isSick ? 0x84cc16
+            : isHealing ? 0x22c55e
+            : isFreezing ? 0xef4444
             : isAlpha ? 0xf97316
             : u.ownerId === 'wild' ? 0xf59e0b
             : (u.ownerColor || this._ownerColorInt(u.ownerId));
+          const borderCol = isHealing ? 0x4ade80 : isFreezing ? 0xfca5a5 : isAlpha ? 0xfcd34d : 0x243447;
           uig.fillStyle(0x070d14, 0.92).fillRect(bx - pad, by - pad, bw + pad * 2, bh + pad * 2);
-          uig.lineStyle(0.9 * invZ, isSick ? 0x22d3ee : isAlpha ? 0xfcd34d : 0x243447, 0.88).strokeRect(bx - pad, by - pad, bw + pad * 2, bh + pad * 2);
-          uig.fillStyle(col, 0.98).fillRect(bx, by, bw * frac, bh);
+          uig.lineStyle(0.9 * invZ, borderCol, 0.92).strokeRect(bx - pad, by - pad, bw + pad * 2, bh + pad * 2);
+          if (isHealing && fracTarget > fracShown) {
+            // Yükselen yeşil şifa önizleme şeridi
+            uig.fillStyle(0x86efac, 0.55).fillRect(bx, by, bw * fracTarget, bh);
+            uig.fillStyle(col, 0.98).fillRect(bx, by, bw * fracShown, bh);
+          } else if (isFreezing && fracShown > fracTarget) {
+            // Azalan kırmızı donma izi
+            uig.fillStyle(0x7f1d1d, 0.80).fillRect(bx, by, bw * fracShown, bh);
+            uig.fillStyle(col, 0.98).fillRect(bx, by, bw * fracTarget, bh);
+          } else {
+            uig.fillStyle(col, 0.98).fillRect(bx, by, bw * fracShown, bh);
+          }
         }
         if (isAlpha) {
           // Alfa Kurt küçük altın taç nişanı (tam candayken bar olmadan yalnız zarif nişan görünür)
           const cx = u.curX;
-          const cy = u.curY - u.h - ((damaged || inCombat) ? 19 : 10);
+          const cy = u.curY - u.h - ((damaged || inCombat || isHealing || isFreezing) ? 19 : 10);
           uig.fillStyle(0x070d14, 0.75);
           uig.fillTriangle(cx, cy - 8.5, cx - 6.5, cy + 1.5, cx + 6.5, cy + 1.5);
           uig.fillStyle(0xfcd34d, 0.96);
@@ -3803,6 +4418,7 @@ export class BlitzScene extends Phaser.Scene {
 
     this._updateSquadBadges(camZoom);
     this._updateStrategicArmyMarkers(camZoom, time);
+    this._updateUpgradeBadges(camZoom, time);
     if (uig && store.mode === 'playing' && camZoom >= 0.16) {
       this._drawRallyPennant(uig, time, camZoom);
     }
@@ -3832,8 +4448,45 @@ export class BlitzScene extends Phaser.Scene {
       }
     }
 
-    // ---- Efektler: oklar, ateş okları, mancınık taşları, kılıç/pençe izleri, dalgalar, cesetler ----
+    // ---- Efektler: oklar, ateş okları, mancınık taşları, kılıç/pençe izleri, dalgalar, odak nişangâhı, cesetler ----
     this.fxGfx.clear();
+
+    if (this.focusTargetFx) {
+      const f = this.focusTargetFx;
+      f.t += dtSec;
+      if (f.t >= f.dur) {
+        this.focusTargetFx = null;
+      } else {
+        if (f.kind === 'unit') {
+          const liveU = this.unitSprites.get(f.id);
+          if (liveU && liveU.spr.visible) { f.wx = liveU.curX; f.wy = liveU.curY; }
+        }
+        const fade = Math.min(1, (1 - f.t / f.dur) * 1.6);
+        const pulse = 0.5 + 0.5 * Math.sin(f.t * 14);
+        const invZ = Phaser.Math.Clamp(1 / camZoom, 0.9, 2.3);
+        const rw = (f.r + pulse * 6) * 2;
+        const rh = rw * ISO_ELLIPSE;
+        this.fxGfx.fillStyle(0xff4d42, 0.10 * fade).fillEllipse(f.wx, f.wy + 2, rw, rh);
+        this.fxGfx.lineStyle(2.4 * invZ, 0xff4d42, 0.92 * fade).strokeEllipse(f.wx, f.wy + 2, rw, rh);
+        this.fxGfx.lineStyle(1.5 * invZ, 0xfcd34d, 0.85 * fade).strokeEllipse(f.wx, f.wy + 2, rw * 0.64, rh * 0.64);
+        // Tepeden inen keskin odak V-oku (sıfır ◆ elmas, sıfır emoji!)
+        const bob = Math.sin(f.t * 12) * 5;
+        const tipY = f.wy - f.topOff + bob;
+        const aw = 9 * invZ, ah = 10 * invZ;
+        this.fxGfx.lineStyle(3.2 * invZ, 0x070d14, 0.65 * fade);
+        this.fxGfx.beginPath();
+        this.fxGfx.moveTo(f.wx - aw, tipY - ah);
+        this.fxGfx.lineTo(f.wx, tipY);
+        this.fxGfx.lineTo(f.wx + aw, tipY - ah);
+        this.fxGfx.strokePath();
+        this.fxGfx.lineStyle(2.2 * invZ, 0xff6b58, 0.96 * fade);
+        this.fxGfx.beginPath();
+        this.fxGfx.moveTo(f.wx - aw, tipY - ah);
+        this.fxGfx.lineTo(f.wx, tipY);
+        this.fxGfx.lineTo(f.wx + aw, tipY - ah);
+        this.fxGfx.strokePath();
+      }
+    }
 
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
@@ -4143,6 +4796,15 @@ export class BlitzScene extends Phaser.Scene {
     const activePulse = store.rallyPlacementMode || castleSelected;
     const pulse = 0.5 + 0.5 * Math.sin(time * 0.005);
 
+    // Sancak şifa / donma alanı halkası (karada geniş yeşil şifa halesi, buzda kırmızı soğuk uyarısı)
+    const healRadWorld = (store.config?.mechanics?.RALLY_HEAL_RADIUS || 85) * WORLD_SCALE;
+    const isIce = me.rallyTerrain === 'ice';
+    const auraCol = isIce ? 0xef4444 : 0x22c55e;
+    const auraAlpha = activePulse ? (0.09 + pulse * 0.05) : (0.045 + pulse * 0.025);
+    const strokeAlpha = activePulse ? (0.48 + pulse * 0.22) : (0.24 + pulse * 0.12);
+    g.fillStyle(auraCol, auraAlpha).fillEllipse(rx, ry, healRadWorld * 2, healRadWorld * 2 * ISO_ELLIPSE);
+    g.lineStyle(1.8, auraCol, strokeAlpha).strokeEllipse(rx, ry, healRadWorld * 2, healRadWorld * 2 * ISO_ELLIPSE);
+
     if (activePulse) {
       const aw = 68 + pulse * 14;
       g.fillStyle(0xe5c168, 0.10 + pulse * 0.08).fillEllipse(rx, ry, aw, aw * ISO_ELLIPSE);
@@ -4185,6 +4847,105 @@ export class BlitzScene extends Phaser.Scene {
     // Altın mızrak başlığı
     g.fillStyle(0xfff0be, 0.98);
     g.fillTriangle(rx, ry - poleH - 7, rx - 3.4, ry - poleH + 1, rx + 3.4, ry - poleH + 1);
+
+    // Satın alınmış ek Şifa Sancakları (birden fazla bölgede şifa alanı!)
+    const banners = Array.isArray(me.banners) ? me.banners : [];
+    for (let i = 0; i < banners.length; i++) {
+      const b = banners[i];
+      if (!Number.isFinite(b.wx) || !Number.isFinite(b.wy)) continue;
+      const bx = b.wx * WORLD_SCALE;
+      const by = b.wy * WORLD_SCALE;
+      const bIce = b.terrain === 'ice';
+      const bAura = bIce ? 0xef4444 : 0x22c55e;
+      g.fillStyle(bAura, 0.045 + pulse * 0.025).fillEllipse(bx, by, healRadWorld * 2, healRadWorld * 2 * ISO_ELLIPSE);
+      g.lineStyle(1.7, bAura, 0.26 + pulse * 0.14).strokeEllipse(bx, by, healRadWorld * 2, healRadWorld * 2 * ISO_ELLIPSE);
+      const bbw = 26, bbh = bbw * ISO_ELLIPSE;
+      g.fillStyle(0x09111a, 0.44).fillEllipse(bx, by + 1.5, bbw + 3, bbh + 2);
+      g.fillStyle(0x22c55e, 0.22).fillEllipse(bx, by, bbw, bbh);
+      g.lineStyle(1.8, 0x4ade80, 0.90).strokeEllipse(bx, by, bbw, bbh);
+      const bPole = 38;
+      const bWave = Math.sin(time * 0.005 + i * 1.7) * 2.8;
+      g.lineStyle(3.4, 0x070d14, 0.65).lineBetween(bx + 1, by + 1, bx + 1, by - bPole + 1);
+      g.lineStyle(2.1, 0xd8b46c, 0.96).lineBetween(bx, by, bx, by - bPole);
+      const bTop = by - bPole + 2;
+      const bPts = [
+        { x: bx + 1, y: bTop },
+        { x: bx + 22, y: bTop + 3 + bWave * 0.7 },
+        { x: bx + 17, y: bTop + 7.5 + bWave * 0.5 },
+        { x: bx + 22, y: bTop + 12 + bWave },
+        { x: bx + 1, y: bTop + 13.5 },
+      ];
+      g.fillStyle(0x070d14, 0.42).fillPoints(bPts.map((pt) => ({ x: pt.x + 1.2, y: pt.y + 1.5 })), true);
+      g.fillStyle(kCol, 0.94).fillPoints(bPts, true);
+      g.lineStyle(1.2, 0x86efac, 0.94).strokePoints(bPts, true);
+      g.fillStyle(0x86efac, 0.98).fillTriangle(bx, by - bPole - 6, bx - 3, by - bPole + 1, bx + 3, by - bPole + 1);
+    }
+  }
+
+  /** Yükseltilmekte olan dost yapıların üzerinde kalan süre (N sn) ve ilerleme çubuğu rozeti */
+  _updateUpgradeBadges(camZoom, time) {
+    if (!this.upgradeBadges) this.upgradeBadges = [];
+    if (store.mode !== 'playing' || camZoom < 0.16) {
+      for (const ub of this.upgradeBadges) ub.cont.setVisible(false);
+      return;
+    }
+    const list = [];
+    for (const st of store.structures || []) {
+      if (st.ownerId === store.myPlayerId && st.ug && st.hp > 0) list.push(st);
+    }
+    if (!list.length) {
+      for (const ub of this.upgradeBadges) ub.cont.setVisible(false);
+      return;
+    }
+
+    const nowPerf = performance.now();
+    const ts = Math.max(0.1, store.timeScale || 1);
+    const badgeScale = Phaser.Math.Clamp(0.92 / Math.max(0.24, camZoom), 0.95, 2.2);
+    const maxSlots = Math.min(12, list.length);
+
+    while (this.upgradeBadges.length < maxSlots) {
+      const bg = this.add.graphics();
+      const txt = this.add.text(0, -3.5, '', {
+        fontFamily: 'Manrope, -apple-system, sans-serif',
+        fontSize: '11px',
+        fontStyle: '800',
+        color: '#fde68a',
+      }).setOrigin(0.5);
+      const cont = this.add.container(0, 0, [bg, txt]).setDepth(8895).setVisible(false);
+      this.upgradeBadges.push({ cont, bg, txt });
+    }
+
+    for (let i = 0; i < this.upgradeBadges.length; i++) {
+      const ub = this.upgradeBadges[i];
+      if (i >= maxSlots) {
+        ub.cont.setVisible(false);
+        continue;
+      }
+      const st = list[i];
+      const left = typeof st.ugEnd === 'number'
+        ? Math.max(0, (st.ugEnd - nowPerf) / 1000)
+        : Math.max(0, Number(st.ug[1]) || 0);
+      const total = Math.max(1, Number(st.ug[2]) || 1) / ts;
+      const frac = Phaser.Math.Clamp(1 - left / total, 0, 1);
+      const secText = `${Math.ceil(left)} sn`;
+      if (ub.txt.text !== secText) ub.txt.setText(secText);
+
+      const p = isCamp(st.code) ? iso(st.gx + 0.5, st.gy + 0.5) : iso(st.gx, st.gy);
+      const yOff = st.code === 99 ? 164 : isCamp(st.code) ? 114 : 98;
+      const w = 56, h = 22;
+
+      ub.bg.clear();
+      ub.bg.fillStyle(0x050a10, 0.58).fillRoundedRect(-w / 2 + 1, -h / 2 + 1.8, w, h, 5);
+      ub.bg.fillStyle(0x0c1622, 0.94).fillRoundedRect(-w / 2, -h / 2, w, h, 5);
+      ub.bg.lineStyle(1.3, 0xe5c168, 0.90).strokeRoundedRect(-w / 2, -h / 2, w, h, 5);
+      // Alt ilerleme çubuğu
+      const barW = w - 10, barH = 3.5;
+      const bx = -barW / 2, by = h / 2 - 5.5;
+      ub.bg.fillStyle(0x1e293b, 0.95).fillRoundedRect(bx, by, barW, barH, 1.5);
+      ub.bg.fillStyle(0xf5c85c, 0.98).fillRoundedRect(bx, by, Math.max(2, barW * frac), barH, 1.5);
+
+      ub.cont.setPosition(p.x, p.y - yOff).setScale(badgeScale).setVisible(true);
+    }
   }
 
   /** Bölük (I, II, III) ve toplu seçili tabur ağırlık merkezi üzerinde yüzen Hanedan Sancak Rozetleri */

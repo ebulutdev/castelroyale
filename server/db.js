@@ -8,22 +8,14 @@ const { DatabaseSync } = require('node:sqlite');
 
 const DEFAULT_DB_PATH = path.join(__dirname, '..', 'data', 'kule.db');
 const KINGDOM_COLORS = [
-  '#2e86de', // Kuzey Kobaltı (Mavi)
-  '#e03c3c', // Kızıl Yakut (Kırmızı)
-  '#27ae60', // Zümrüt Orman (Yeşil)
-  '#e6a119', // Kehribar Altını (Altın Sarısı)
-  '#8e44ad', // Hanedan Moru (Mor)
-  '#0ea5b7', // Fiyort Turkuazı (Turkuaz)
-  '#e66822', // Dövme Bakır (Turuncu)
-  '#d63d7f', // Bordo Sancak (Fuşya/Bordo)
-  '#4d8f3b', // Yosun Çam
-  '#3e6b9e', // Buzul Çelik
-  '#a67c37', // Tunç Başak
-  '#6658a6', // Gece Çivit
-  '#388c7a', // Yeşim Kıyı
-  '#9e4b34', // Kiremit Kızılı
-  '#8a9bb0', // Gümüş Kurt
-  '#6b7f96', // Demir Fırtına
+  '#2e86de', // 1. Kuzey Kobaltı (Parlak Mavi)
+  '#e03c3c', // 2. Kızıl Yakut (Parlak Kırmızı)
+  '#27ae60', // 3. Zümrüt Orman (Parlak Yeşil)
+  '#f1c40f', // 4. Kraliyet Altını (Parlak Sarı)
+  '#9b59b6', // 5. Hanedan Moru (Parlak Mor)
+  '#00bcd4', // 6. Fiyort Turkuazı (Parlak Camgöbeği)
+  '#ff7f24', // 7. Dövme Bakır (Parlak Turuncu)
+  '#e84393', // 8. Bordo Sancak (Parlak Fuşya)
 ];
 
 const STARTER_CARDS = [

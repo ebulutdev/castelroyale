@@ -6,7 +6,8 @@
 //     - Altın + Yemek : Kışla (11/12) Yükseltmeleri + Canlı Ordu Lojistik İaşesi (Upkeep)
 
 const MAX_BUILDING_LEVEL = 5;
-const MAX_ARMY_CAP = 48;
+const MAX_ARMY_CAP = null; // Sınır yok: kurulan ve yükseltilen her kışla ordu kapasitesini artırır
+const BANNER_COST = { gold: 40, food: 0, wood: 30 };
 
 const START_RESOURCES = { gold: 120, food: 100, wood: 120 };
 
@@ -82,7 +83,7 @@ const BARRACKS_ECONOMY = {
     { gold: 230, food: 220 },
   ],
   statMult: [1, 1.00, 1.035, 1.07, 1.105, 1.14], // En fazla +%14 (kartopu yok)
-  armyCapBonus: [0, 2, 3, 3, 4, 5],
+  armyCapBonus: [0, 4, 6, 9, 12, 16],
   batch: [0, 1, 1, 1, 2, 2],
   trainSec: {
     11: [0, 11.0, 9.7, 8.5, 7.5, 6.6],
@@ -100,6 +101,35 @@ const TOWER_TIER_COSTS = {
   5: { gold: 65, wood: 65,  reqCastle: 2 }, // Çifte Kule
   6: { gold: 95, wood: 110, reqCastle: 3 }, // Mancınık
 };
+
+// ============================================================================
+// Yükseltme Süreleri (saniye) — tüm yapılar için TEK merkez
+// • UPGRADE_BASE_DUR : yapı türüne göre HEDEF seviyeye çıkış süresi (taban değer)
+// • UPGRADE_TIME_SCALE: "bir tık kısalt" ayarı (0.8 = tüm süreler %20 daha kısa). Tek yerden oynanır!
+// ============================================================================
+const UPGRADE_TIME_SCALE = 0.8;
+const UPGRADE_BASE_DUR = {
+  castle:   [0, 0, 10, 14, 18, 22],   // Ana Kale  Sv.2..5
+  econ:     [0, 0, 6, 9, 12, 15],     // Maden / Aşçı / Oduncu Sv.2..5
+  barracks: [0, 0, 6, 9, 12, 15],     // Atlı Kışlası / Okçu Kampı Sv.2..5
+  outpost:  [0, 0, 5, 8, 11, 14],     // Sınır Karakolu Sv.2..5
+  scout:    [0, 0, 4, 6, 8, 10],      // İzci Kulesi Sv.2..5
+  tier:     [0, 0, 2, 3, 4, 5, 6],    // Duvar/Kule evrimi: hedef kademe 2..6
+};
+
+/** Taban süreyi ölçekler; en az 2 sn (sayaç görünür kalsın), tam saniyeye yuvarlanır. */
+function scaleUpgradeDur(baseSec) {
+  if (!baseSec || baseSec <= 0) return 0;
+  return Math.max(2, Math.round(baseSec * UPGRADE_TIME_SCALE));
+}
+
+/** İstemciye giden hazır (ölçeklenmiş) süre tablosu */
+function buildUpgradeDurTable() {
+  const out = {};
+  for (const [k, arr] of Object.entries(UPGRADE_BASE_DUR)) out[k] = arr.map((v) => scaleUpgradeDur(v));
+  return out;
+}
+const UPGRADE_DUR = buildUpgradeDurTable();
 
 function getCastleInfo(castleLvl) {
   const lv = Math.max(1, Math.min(MAX_BUILDING_LEVEL, Math.floor(castleLvl) || 1));
@@ -120,18 +150,16 @@ function getMaxSideBuildingLevel(castleLvl) {
 
 /**
  * Sınır Karakolu (17) kurulum bedeli (Yemek + Odun).
- * Mevcut karakol sayısına (k) göre ölçeklenir; kale limitinin +1 üstü (overextension) 2x bedellidir.
+ * Bölge/karakol üst sınırı YOKTUR (3'ten fazla istenen kadar temiz bölgeye karakol kurulabilir).
+ * Bedel karakol sayısına göre yumuşak artar ve tavan yapar; istemciyle %100 aynı formüldür.
  */
-function getOutpostBuildCost(existingOutpostCount, ownedZoneCount, castleLvl) {
-  const maxZones = getMaxZones(castleLvl);
-  const k = Math.max(0, existingOutpostCount);
-  const overextended = ownedZoneCount >= maxZones;
-  const mult = overextended ? 2 : 1;
+function getOutpostBuildCost(existingOutpostCount) {
+  const k = Math.max(0, Number(existingOutpostCount) || 0);
   return {
-    food: (45 + 30 * k) * mult,
-    wood: (40 + 25 * k) * mult,
-    overextended,
-    hardMaxZones: maxZones + 1,
+    food: Math.min(165, 45 + 20 * k),
+    wood: Math.min(130, 40 + 15 * k),
+    overextended: false,
+    hardMaxZones: 99,
   };
 }
 
@@ -248,7 +276,7 @@ function getStructureUpgradeSpec(st, castleLvl) {
   if (st.code === 99) {
     if (curLv >= MAX_BUILDING_LEVEL) return null;
     const info = CASTLE_LEVELS[nextLv];
-    return { nextLv, gold: info.cost.gold, wood: info.cost.wood, food: 0, dur: info.dur, reqCastle: curLv };
+    return { nextLv, gold: info.cost.gold, wood: info.cost.wood, food: 0, dur: UPGRADE_DUR.castle[nextLv], reqCastle: curLv };
   }
 
   const capLv = getMaxSideBuildingLevel(castleLvl);
@@ -259,7 +287,7 @@ function getStructureUpgradeSpec(st, castleLvl) {
     const curR = ECON_BUILDINGS.rates[st.code][curLv];
     const nextR = ECON_BUILDINGS.rates[st.code][nextLv];
     return {
-      nextLv, gold: c.gold, wood: c.wood, food: 0, dur: c.dur,
+      nextLv, gold: c.gold, wood: c.wood, food: 0, dur: UPGRADE_DUR.econ[nextLv],
       lockedByCastle: nextLv > capLv,
       reqCastle: Math.max(1, nextLv - 1),
       gainText: `+${curR.toFixed(2)}→+${nextR.toFixed(2)}/sn`,
@@ -268,7 +296,7 @@ function getStructureUpgradeSpec(st, castleLvl) {
   if (st.code === 17) {
     const c = OUTPOST_CONFIG.upgradeCost[nextLv];
     return {
-      nextLv, gold: 0, wood: c.wood, food: c.food, dur: 0,
+      nextLv, gold: 0, wood: c.wood, food: c.food, dur: UPGRADE_DUR.outpost[nextLv],
       lockedByCastle: nextLv > capLv,
       reqCastle: Math.max(1, nextLv - 1),
       gainText: `Ok ${OUTPOST_CONFIG.arrowDmg[nextLv]} · +%${nextLv * 5} verim`,
@@ -277,7 +305,7 @@ function getStructureUpgradeSpec(st, castleLvl) {
   if (st.code === 11 || st.code === 12) {
     const c = BARRACKS_ECONOMY.upgradeCost[nextLv];
     return {
-      nextLv, gold: c.gold, wood: 0, food: c.food, dur: 0,
+      nextLv, gold: c.gold, wood: 0, food: c.food, dur: UPGRADE_DUR.barracks[nextLv],
       lockedByCastle: nextLv > capLv,
       reqCastle: Math.max(1, nextLv - 1),
       gainText: `Eğitim ${BARRACKS_ECONOMY.trainSec[st.code][nextLv]}s`,
@@ -288,7 +316,7 @@ function getStructureUpgradeSpec(st, castleLvl) {
       nextLv,
       gold: Math.round(28 * nextLv * 1.1),
       wood: Math.round(24 * nextLv * 1.1),
-      food: 0, dur: 0,
+      food: 0, dur: UPGRADE_DUR.scout[nextLv],
       lockedByCastle: nextLv > capLv,
       reqCastle: Math.max(1, nextLv - 1),
       gainText: `${SCOUT_RANGE_KM[nextLv]} km görüş`,
@@ -300,6 +328,7 @@ function getStructureUpgradeSpec(st, castleLvl) {
 const ECONOMY_CONFIG = {
   MAX_BUILDING_LEVEL,
   MAX_ARMY_CAP,
+  BANNER_COST,
   START_RESOURCES,
   CASTLE_LEVELS,
   ECON_BUILDINGS,
@@ -310,10 +339,15 @@ const ECONOMY_CONFIG = {
   BARRACKS_ECONOMY,
   SCOUT_RANGE_KM,
   TOWER_TIER_COSTS,
+  UPGRADE_TIME_SCALE,
+  UPGRADE_DUR,
 };
 
 module.exports = {
   ECONOMY_CONFIG,
+  BANNER_COST,
+  UPGRADE_DUR,
+  scaleUpgradeDur,
   getCastleInfo,
   getStorageCap,
   getMaxZones,

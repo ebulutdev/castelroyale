@@ -1002,14 +1002,31 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .uc-btn img { width: 15px; height: 15px; object-fit: contain; }
+.uc-btn > * { pointer-events: none; }
 .uc-btn:hover { border-color: var(--norse-brass-hi); color: #fff5d6; }
 .uc-btn.gold {
   background: linear-gradient(180deg, #745824, #453312);
   border-color: #ebc56b; color: #fff3cb;
 }
 .uc-btn.gold:disabled { opacity: 0.55; filter: grayscale(0.4); cursor: default; }
+.uc-btn.gold.poor { opacity: 0.68; filter: saturate(0.55); }
 .uc-cost-row { display: inline-flex; align-items: center; gap: 3px; margin-left: 3px; font-weight: 800; color: #ffe8a6; }
 .uc-res-ico { width: 13px; height: 13px; object-fit: contain; }
+.uc-dur { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; padding-left: 6px; border-left: 1px solid rgba(255, 232, 166, 0.35); font-weight: 800; color: #cfe7ff; }
+.uc-dur .uc-clock, .uc-btn .uc-clock { width: 13px; height: 13px; flex: 0 0 13px; }
+
+/* Yükseltme sürerken: ilerleme dolgulu, geri sayımlı buton */
+.uc-btn.gold.upgrading {
+  position: relative; overflow: hidden; opacity: 1; filter: none; cursor: default;
+  background: linear-gradient(90deg, rgba(94, 234, 212, 0.55) 0, rgba(94, 234, 212, 0.55) var(--upg-p, 0%), rgba(35, 27, 12, 0.92) var(--upg-p, 0%), rgba(35, 27, 12, 0.92) 100%);
+  border-color: #8fe9d8; color: #effffb;
+}
+.uc-btn.gold.upgrading:disabled { opacity: 1; filter: none; }
+.uc-timer {
+  margin-left: 4px; padding: 1px 7px; border-radius: 4px; min-width: 38px; text-align: center;
+  background: rgba(7, 13, 20, 0.78); color: #9ff3e2; font-weight: 800; letter-spacing: 0.2px;
+  font-variant-numeric: tabular-nums;
+}
 .uc-btn.brass {
   background: linear-gradient(180deg, #3c5269, #223040);
   border-color: #dfb966; color: #f8e8c0;
@@ -1040,6 +1057,11 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 #palette .card.sel .plate { filter: drop-shadow(0 0 14px rgba(242, 207, 120, .72)) drop-shadow(0 10px 16px rgba(6, 14, 24, 0.56)); }
 #palette .card.poor .plate, #palette .card.poor .art, #palette .card.poor .name { filter: grayscale(.85) brightness(.62); }
 #palette .card.poor .gem b { color: #ff8570; }
+#palette .card .gem.food-gem {
+  background: radial-gradient(circle at 35% 30%, #65a30d, #365314 78%) !important;
+  border-color: #bef264 !important;
+}
+#palette .card .gem.food-gem b { color: #f7fee7; }
 #palette .card.full::after {
   content: 'MAX'; position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%) rotate(-10deg);
   padding: 2px 8px; border-radius: 6px; background: #142030; border: 1.5px solid #f07a64;

@@ -12,13 +12,18 @@ const MECHANICS_CONFIG = {
   PROVOKED_WINDOW_SEC: 2.0,
   HOME_ALARM_WINDOW_SEC: 5.0,
   ANTI_KITE_SEC: 2.8,
+  MANUAL_ANTI_KITE_SEC: 5.5,
+  MANUAL_KITE_ENGAGE_DIST: 135,
+  MANUAL_CHASE_MAX_DIST: 380,
+  MANUAL_UNIT_REPATH_SHIFT: 32,
+  MANUAL_UNIT_REPATH_CD: 0.6,
   QUEUE_YIELD_DIST: 52,
   QUEUE_YIELD_TICKS: 4,
   MIN_DISP_RATIO: 0.18,
 
   ARMY_CAP_BY_CASTLE: [0, 18, 24, 31, 38, 44],
-  BARRACKS_ARMY_BONUS: [0, 2, 3, 3, 4, 5],
-  MAX_ARMY_CAP: 48,
+  BARRACKS_ARMY_BONUS: [0, 4, 6, 9, 12, 16],
+  MAX_ARMY_CAP: null, // Üst sınır yok: her kışla ve kışla seviyesi kapasiteyi büyütür
 
   UNIT_RANGES: {
     paladin:    { range: 25, aggro: 78,  rad: 7.6, speed: 46 },
@@ -36,16 +41,66 @@ const MECHANICS_CONFIG = {
     castle:   150, // code 99
     catapult: 174, // code 6
   },
+
+  // Toplanma Sancağı & Satın Alınan Şifa Sancakları: kendi karasında ve Ana Kale bölgesinde yavaş yavaş can dolar (YEŞİL)
+  RALLY_HEAL_RADIUS: 85,          // sancak merkezinden mantıksal birim (genişletilmiş şifa alanı)
+  RALLY_HEAL_PCT_PER_SEC: 0.016,  // maksimum canın %1.6'sı / sn
+  RALLY_HEAL_COMBAT_DELAY: 1.5,   // son hasardan sonra şifa için beklenen süre (sn)
+
+  // Donmuş su (Kışta buz tutmuş göl/nehir) üstünde durmak: yavaş soğuk hasarı (KIRMIZI, düşen bar)
+  ICE_COLD_GRACE_SEC: 2.5,        // buzdan geçen birim hemen zarar görmez; 2.5 sn'den uzun kalırsa yavaşça donar
+  ICE_COLD_PCT_PER_SEC: 0.007,    // maksimum canın %0.7'si / sn (yavaşlatılmış)
+  ICE_COLD_FLOOR_PCT: 0.10,       // soğuk tek başına öldürmez: can en fazla %10'a kadar düşer
+};
+
+// Kamp (kışla) seviyesi / kıdem (vetLvl 1..5) dengesi — indeks = vetLvl
+const VET_BALANCE = {
+  // Kule & Mancınık hasarı, hedefin kamp seviyesi yükseldikçe azalır (Sv.5'te -%32)
+  TOWER_DMG_TAKEN: [1, 1.00, 0.92, 0.84, 0.76, 0.68],
+  // Mancınık (code 6) kıdemlilere ek olarak daha az hasar verir (Sv.5'te toplam -%46)
+  CATAPULT_EXTRA: [1, 1.00, 0.95, 0.90, 0.85, 0.80],
+  // Tek bir kule/mancınık vuruşu kıdemli birimin maks canının şu oranını aşamaz (güvenlik sınırı; Sv.2+)
+  TOWER_HIT_CAP_PCT: {
+    default:  [1, 1, 0.17, 0.15, 0.13, 0.12],
+    catapult: [1, 1, 0.26, 0.21, 0.18, 0.16],
+  },
+  // Okçuların yapılara karşı hasar çarpanı: Sv.1'de -%35, Sv.5'te diğer birliklerle eşit (1.0)
+  ARCHER_STRUCT_MULT: [0.65, 0.65, 0.74, 0.83, 0.92, 1.00],
 };
 
 // ============================================================================
 // 1. CombatMath — Modüler Hasar, Anti-Sınıf & Uzmanlık (modifiers) Kancası
 // ============================================================================
+const vetIdx = (u) => Math.max(1, Math.min(5, Math.floor(u?.vetLvl || 1)));
+
 const CombatMath = {
+  /** Kule/mancınık hasarını hedefin kamp seviyesine (vetLvl) göre dengeler. attacker.kind === 'tower' için. */
+  scaleTowerDamage(attacker, target, dmg) {
+    const vet = vetIdx(target);
+    let m = VET_BALANCE.TOWER_DMG_TAKEN[vet];
+    const isCatapult = attacker?.towerCode === 6;
+    if (isCatapult) m *= VET_BALANCE.CATAPULT_EXTRA[vet];
+    let out = dmg * m;
+    if (vet >= 2 && target?.maxHp) {
+      const capPct = (isCatapult ? VET_BALANCE.TOWER_HIT_CAP_PCT.catapult : VET_BALANCE.TOWER_HIT_CAP_PCT.default)[vet];
+      out = Math.min(out, target.maxHp * capPct);
+    }
+    return Math.max(1, Math.round(out));
+  },
+
   computeUnitDamage(attacker, target, rawDmg, { isRanged = false, charged = false, targetShield = false, modifiers = null } = {}) {
     let dmg = Number(rawDmg) || 1;
     const ak = attacker?.kind || '';
     const tk = target?.kind || '';
+
+    // Kule & Mancınık atışları: kamp seviyesi yükselmiş birimler daha az hasar yer
+    if (ak === 'tower') {
+      dmg = CombatMath.scaleTowerDamage(attacker, target, dmg);
+      if (isRanged && tk === 'paladin') dmg *= 0.70;
+      if (isRanged && tk === 'soldier' && targetShield) dmg *= 0.85;
+      if (isRanged && target?.stance === 'defensive') dmg *= 0.85;
+      return Math.max(1, Math.round(dmg));
+    }
 
     // Kıdem (vetLvl) ve gelecek kart uzmanlık çarpanı
     if (attacker && attacker.dmgMult && attacker.dmgMult !== 1) dmg *= attacker.dmgMult;
@@ -79,7 +134,17 @@ const CombatMath = {
     if (attacker && attacker.dmgMult && attacker.dmgMult !== 1) dmg *= attacker.dmgMult;
     if (modifiers?.structDmgMult) dmg *= modifiers.structDmgMult;
     if (ak === 'paladin') dmg *= 1.35;      // Şövalye: +%35 kuşatma hasarı
-    else if (ak === 'archer') dmg *= 0.65;  // Okçu: -%35 yapı hasarı
+    else if (ak === 'archer') dmg *= VET_BALANCE.ARCHER_STRUCT_MULT[vetIdx(attacker)]; // Okçu: Sv.1 -%35 → Sv.5 eşit (1.0)
+    return Math.max(1, Math.round(dmg));
+  },
+
+  /** Kurt İni kuşatma hasarı (yapılarla aynı eşitleme kuralı) */
+  computeDenDamage(attacker, rawDmg) {
+    let dmg = Number(rawDmg) || 1;
+    const ak = attacker?.kind || '';
+    if (attacker && attacker.dmgMult && attacker.dmgMult !== 1) dmg *= attacker.dmgMult;
+    if (ak === 'paladin') dmg *= 1.35;
+    else if (ak === 'archer') dmg *= VET_BALANCE.ARCHER_STRUCT_MULT[vetIdx(attacker)];
     return Math.max(1, Math.round(dmg));
   },
 
@@ -93,7 +158,7 @@ const CombatMath = {
         bonus += MECHANICS_CONFIG.BARRACKS_ARMY_BONUS[lv] || 2;
       }
     }
-    return Math.min(MECHANICS_CONFIG.MAX_ARMY_CAP, base + bonus);
+    return MECHANICS_CONFIG.MAX_ARMY_CAP ? Math.min(MECHANICS_CONFIG.MAX_ARMY_CAP, base + bonus) : (base + bonus);
   },
 };
 
@@ -162,14 +227,31 @@ function canAcquireEnemyUnit(u, other, st, { elapsed, homeAlarm, zoneOwners }) {
   return d <= effectiveR;
 }
 
-function canChaseEnemyUnit(u, target, st, d, { homeAlarm }) {
+function canChaseEnemyUnit(u, target, st, d, { homeAlarm, zones } = {}) {
   if (!u || !target || !st) return false;
   const assignedZid = (u.assignedZoneId !== null && u.assignedZoneId !== undefined && u.assignedZoneId >= 0)
     ? u.assignedZoneId
     : u.zoneId;
-  const inTransit = isUnitInTransit(u);
+  const isManualUnit = u.manualTarget === 'unit' && u.targetUnitId === target.id;
+  const kiteLimit = isManualUnit ? MECHANICS_CONFIG.MANUAL_ANTI_KITE_SEC : MECHANICS_CONFIG.ANTI_KITE_SEC;
 
-  if (!st.ranged && (u.chaseNoHitTime || 0) >= MECHANICS_CONFIG.ANTI_KITE_SEC) return false;
+  if (!st.ranged && (u.chaseNoHitTime || 0) >= kiteLimit) return false;
+
+  if (isManualUnit) {
+    // Manuel birim odağı: ilk yaklaşmada (inTransit) silinmez; fakat tüm harita boyu kiting tuzağına düşmez!
+    if (Number.isFinite(u.manualOriginWx) && Number.isFinite(u.manualOriginWy)) {
+      const kiteDist = Math.hypot(target.wx - u.manualOriginWx, target.wy - u.manualOriginWy);
+      if (kiteDist > MECHANICS_CONFIG.MANUAL_CHASE_MAX_DIST) return false;
+    }
+    if (assignedZid >= 0 && target.zoneId >= 0 && target.zoneId !== assignedZid) {
+      const neighbors = zones?.[assignedZid]?.neighbors;
+      const isDirectNeighbor = Array.isArray(neighbors) && neighbors.includes(target.zoneId);
+      if (!isDirectNeighbor) return false;
+    }
+    return true;
+  }
+
+  const inTransit = isUnitInTransit(u);
   if (inTransit) return d <= MECHANICS_CONFIG.TRANSIT_MAX_DETOUR;
   if (assignedZid >= 0 && target.zoneId !== assignedZid) return false;
   if (u.stance === 'defensive' && !homeAlarm) {
@@ -213,7 +295,7 @@ function canStepIntoZone(u, nextZoneId) {
   return nextZoneId === assignedZid;
 }
 
-function updateAntiKite(u, target, st, targetSt, dt, landedHit) {
+function updateAntiKite(u, target, st, targetSt, dt, landedHit, d = Infinity) {
   if (!u || !st || st.ranged) {
     if (u) u.chaseNoHitTime = 0;
     return false;
@@ -228,11 +310,17 @@ function updateAntiKite(u, target, st, targetSt, dt, landedHit) {
     u.chaseNoHitTime = 0;
     return false;
   }
+  const isManualUnit = u.manualTarget === 'unit' && u.targetUnitId === target.id;
+  const kiteLimit = isManualUnit ? MECHANICS_CONFIG.MANUAL_ANTI_KITE_SEC : MECHANICS_CONFIG.ANTI_KITE_SEC;
+  // Manuel birim odağında uzaktan ilk yaklaşma yürüyüşünde (d > 135) anti-kite sayacı dolmaz!
+  if (isManualUnit && d > MECHANICS_CONFIG.MANUAL_KITE_ENGAGE_DIST) {
+    return false;
+  }
   const mySpd = st.speed || 56;
   const tgtSpd = targetSt?.speed || 56;
   if (tgtSpd > mySpd) u.chaseNoHitTime = (u.chaseNoHitTime || 0) + dt;
   else u.chaseNoHitTime = Math.max(0, (u.chaseNoHitTime || 0) - dt * 0.5);
-  return u.chaseNoHitTime >= MECHANICS_CONFIG.ANTI_KITE_SEC;
+  return u.chaseNoHitTime >= kiteLimit;
 }
 
 const ZoneSovereigntyAI = {
@@ -313,7 +401,9 @@ const SteeringAndCrowd = {
             u.pathIdx = 0;
           }
           // Kuyruk Teslimiyeti: Hedefe 52 birimden yakınken kalabalıkta takılan arka sıra itmeyi bırakır
-          if (u.ownerId !== 'wild' && u.moveOrder && !u.forceMove && u.stuckTicks >= MECHANICS_CONFIG.QUEUE_YIELD_TICKS) {
+          // (Manuel yapı/in odağında yakın dövüşçü sıkıştığında stuckTicks >= 3 ile Body-Block Valfi devreye gireceği için teslim olmaz!)
+          const isManualSiege = u.manualTarget === 'struct' || u.manualTarget === 'den';
+          if (!isManualSiege && u.ownerId !== 'wild' && u.moveOrder && !u.forceMove && u.stuckTicks >= MECHANICS_CONFIG.QUEUE_YIELD_TICKS) {
             const dGoal = Math.hypot((u.targetWx || u.wx) - u.wx, (u.targetWy || u.wy) - u.wy);
             if (dGoal <= MECHANICS_CONFIG.QUEUE_YIELD_DIST) {
               u.moveOrder = false;
@@ -341,7 +431,10 @@ const SteeringAndCrowd = {
             u.runTime = 0;
             u.path = null;
             u.pathIdx = 0;
-            if (u.ownerId !== 'wild' && u.moveOrder && !u.forceMove) {
+            const isManualSiege = u.manualTarget === 'struct' || u.manualTarget === 'den';
+            if (isManualSiege) {
+              u.stuckTicks = Math.max(u.stuckTicks || 0, 3);
+            } else if (u.ownerId !== 'wild' && u.moveOrder && !u.forceMove) {
               const dGoal = Math.hypot((u.targetWx || u.wx) - u.wx, (u.targetWy || u.wy) - u.wy);
               if (dGoal <= MECHANICS_CONFIG.QUEUE_YIELD_DIST + 16) u.moveOrder = false;
             }
@@ -360,6 +453,7 @@ const SteeringAndCrowd = {
 
 module.exports = {
   MECHANICS_CONFIG,
+  VET_BALANCE,
   COMBAT_MATH: MECHANICS_CONFIG,
   CombatMath,
   ZoneSovereigntyAI,
