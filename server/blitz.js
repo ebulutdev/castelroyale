@@ -5085,7 +5085,9 @@ class BlitzContinent {
       stormRing: this.stormRing, leaderId: this.leaderId, continent: this.continent,
       slots: this.slots, zoneOwners: this.zoneOwners, contestedZones: [...this.contestedZones],
       players, units: this._serializeUnits(), wolfDens: this._serializeWolfDens(),
-      mountains: this.nav?.mountains || [],
+      mountains: this.nav?.terrainGrid ? [] : (this.nav?.mountains || []),
+      // Blender'dan piksel-doğru dağ/göl ızgarası (istemci inşa önizlemesi sunucuyla birebir aynı engeli görür)
+      terrainGrid: this.nav?.terrainGrid?.raw || null,
       myPlayerId: viewerPlayerId,
       config: {
         tiers: TIERS,

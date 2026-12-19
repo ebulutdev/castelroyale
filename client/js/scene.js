@@ -10,6 +10,8 @@ import { PowerManager } from './perf.js';
 import { UnitArt } from './unitfx.js';
 import { iso, setProj, TW2, TH2 } from './iso.js';
 import { sfx } from './sfx.js';
+import { ContinentTileStreamer } from './mapTiles.js';
+import { DayNight } from './daynight.js';
 
 export const WORLD_SCALE = 5;
 const ISO_ELLIPSE = 0.62;
@@ -353,10 +355,11 @@ export class BlitzScene extends Phaser.Scene {
     this.sunWashImg = null;
     this.overviewImg = null;
     this.overviewBlendImg = null;
-    this.hiResTiles = [];       // [{ img, minX, minY, maxX, maxY, season }]
-    this.hiResBlendTiles = [];  // [{ img, minX, minY, maxX, maxY, season }]
-    this.loadedSeasons = new Set();
-    this.loadingSeasons = new Set();
+    this.overviewNightImg = null;
+    this.dayNight = null;
+    this.tileStreamer = null;   // kıta karo akışı (mapTiles.js): yalnız görünen karolar GPU'da
+    this.blendMapSeason = null;
+    this._lastFromSeason = null;
     this.activeMapSeason = 'spring';
     this.blendMapSeason = null;
     this._seasonBlendTarget = 0;
@@ -459,7 +462,14 @@ export class BlitzScene extends Phaser.Scene {
     const c3d = store.continent3d;
     if (c3d?.seasons) {
       for (const [sName, sMeta] of Object.entries(c3d.seasons)) {
-        if (sMeta?.overview) this.load.image(`cont3d_ov_${sName}`, sMeta.overview);
+        // Küçük (2048) overview her mevsim için hemen yüklenir; masaüstünde 4096 olan akışla sonradan gelir
+        const ovUrl = sMeta?.overviewSmall || sMeta?.overview;
+        if (ovUrl) this.load.image(`cont3d_ov_${sName}`, ovUrl);
+      }
+      // Ay ışıklı gece render'ları ('<mevsim>_n'): küçük overview'ları da hazır olsun
+      for (const [sName, sMeta] of Object.entries(c3d.nights || {})) {
+        const ovUrl = sMeta?.overviewSmall || sMeta?.overview;
+        if (ovUrl) this.load.image(`cont3d_ov_${sName}_n`, ovUrl);
       }
     }
 
@@ -553,7 +563,14 @@ export class BlitzScene extends Phaser.Scene {
     if (initOv) {
       this.overviewImg = this.add.image(0, 0, initOv).setOrigin(0, 0).setDisplaySize(this.tacticalW, this.tacticalH).setDepth(2);
       this.overviewBlendImg = this.add.image(0, 0, initOv).setOrigin(0, 0).setDisplaySize(this.tacticalW, this.tacticalH).setDepth(2.5).setAlpha(0).setVisible(false);
+      this.overviewNightImg = this.add.image(0, 0, initOv).setOrigin(0, 0).setDisplaySize(this.tacticalW, this.tacticalH).setDepth(2.7).setAlpha(0).setVisible(false);
     }
+    this.tileStreamer = new ContinentTileStreamer(this);
+    this.dayNight = new DayNight(this);
+    this.events.once('shutdown', () => {
+      this.tileStreamer?.destroy(); this.tileStreamer = null;
+      this.dayNight?.destroy(); this.dayNight = null;
+    });
 
     // Canlı kıyı köpüğü & iç göl parıltısı katmanı
     this.waterFxGfx = this.add.graphics().setDepth(8);
@@ -633,8 +650,6 @@ export class BlitzScene extends Phaser.Scene {
     this._bindInputs();
     this._bindResize();
 
-    // 8K yüksek çözünürlüklü 4×3 karoları hemen arka planda yükle
-    this._ensureSeasonTiles('spring');
 
     if (store.continent) this.loadContinent(store.continent);
     this.syncState();
@@ -693,148 +708,61 @@ export class BlitzScene extends Phaser.Scene {
     return this.textures.exists(k) ? k : null;
   }
 
-  _preloadSeasonTiles(ms, onReady = null) {
-    const sMeta = store.continent3d?.seasons?.[ms];
-    if (!sMeta?.tiles?.length) return;
-    if (this.loadedSeasons.has(ms)) {
-      if (onReady) onReady(ms);
-      return;
-    }
-    if (this.loadingSeasons.has(ms)) return;
-    this.loadingSeasons.add(ms);
-
-    let queued = 0;
-    for (const t of sMeta.tiles) {
-      const key = `cont3d_${ms}_r${t.r}_c${t.c}`;
-      if (!this.textures.exists(key)) {
-        this.load.image(key, t.file);
-        queued++;
-      }
-    }
-    if (queued === 0) {
-      this.loadingSeasons.delete(ms);
-      this.loadedSeasons.add(ms);
-      if (onReady) onReady(ms);
-      return;
-    }
-    this.load.once('complete', () => {
-      this.loadingSeasons.delete(ms);
-      this.loadedSeasons.add(ms);
-      if (onReady) onReady(ms);
-    });
-    this.load.start();
-  }
-
-  _ensureSeasonTiles(season) {
-    const ms = this._resolveMapSeason(season);
-    this._preloadSeasonTiles(ms, (readyMs) => {
-      const st = this._computeSoftSeasonState();
-      if (st.from === readyMs) this._activateSeasonTiles(readyMs);
-      if (st.to === readyMs && st.blend > 0.005) this._activateBlendSeasonTiles(readyMs);
-    });
-  }
-
-  _activateSeasonTiles(ms) {
-    const sMeta = store.continent3d?.seasons?.[ms];
-    if (!sMeta?.tiles?.length) return;
-    this.activeMapSeason = ms;
-
-    const ovKey = `cont3d_ov_${ms}`;
-    if (this.overviewImg && this.textures.exists(ovKey)) {
-      this.overviewImg.setTexture(ovKey).setDisplaySize(this.tacticalW, this.tacticalH);
-    }
-
-    for (const t of this.hiResTiles) t.img.destroy();
-    this.hiResTiles = [];
-
-    for (const t of sMeta.tiles) {
-      const key = `cont3d_${ms}_r${t.r}_c${t.c}`;
-      if (!this.textures.exists(key)) continue;
-      const wx = (t.x / sMeta.fullW) * this.tacticalW;
-      const wy = (t.y / sMeta.fullH) * this.tacticalH;
-      const ww = (t.w / sMeta.fullW) * this.tacticalW;
-      const wh = (t.h / sMeta.fullH) * this.tacticalH;
-      const img = this.add.image(wx, wy, key).setOrigin(0, 0).setDisplaySize(ww + 1.5, wh + 1.5).setDepth(3);
-      this.hiResTiles.push({ img, minX: wx, minY: wy, maxX: wx + ww, maxY: wy + wh, season: ms });
-    }
-    this._updateLodVisibility();
-  }
-
-  _activateBlendSeasonTiles(ms) {
-    if (this.blendMapSeason === ms && this.hiResBlendTiles.length > 0) return;
-    const sMeta = store.continent3d?.seasons?.[ms];
-    if (!sMeta?.tiles?.length) return;
-    this.blendMapSeason = ms;
-
-    const ovKey = `cont3d_ov_${ms}`;
-    if (this.overviewBlendImg && this.textures.exists(ovKey)) {
-      this.overviewBlendImg.setTexture(ovKey).setDisplaySize(this.tacticalW, this.tacticalH);
-    }
-
-    for (const t of this.hiResBlendTiles) t.img.destroy();
-    this.hiResBlendTiles = [];
-
-    const a = this._seasonBlendVisual || 0;
-    for (const t of sMeta.tiles) {
-      const key = `cont3d_${ms}_r${t.r}_c${t.c}`;
-      if (!this.textures.exists(key)) continue;
-      const wx = (t.x / sMeta.fullW) * this.tacticalW;
-      const wy = (t.y / sMeta.fullH) * this.tacticalH;
-      const ww = (t.w / sMeta.fullW) * this.tacticalW;
-      const wh = (t.h / sMeta.fullH) * this.tacticalH;
-      const img = this.add.image(wx, wy, key).setOrigin(0, 0).setDisplaySize(ww + 1.5, wh + 1.5).setDepth(3.5).setAlpha(a);
-      this.hiResBlendTiles.push({ img, minX: wx, minY: wy, maxX: wx + ww, maxY: wy + wh, season: ms });
-    }
-    this._updateLodVisibility();
-  }
-
-  _syncSoftSeasonLayers(dtSec = 0.016) {
+  _syncSoftSeasonLayers(dtSec = 0.016, fromState = false) {
     const st = this._computeSoftSeasonState();
-    // Bir sonraki mevsimi erken arka planda sessizce hazırla (0 takılma)
-    if (st.preload && !this.loadedSeasons.has(st.preload)) {
-      this._preloadSeasonTiles(st.preload);
+    // Mevsim sınırı geçildiğinde (ör. yaz → sonbahar) geçiş alfası yeni duruma anında oturur (geri sıçrama yok)
+    if (st.from !== this._lastFromSeason) {
+      this._lastFromSeason = st.from;
+      this._seasonBlendVisual = st.blend;
     }
-    if (st.from !== this.activeMapSeason) {
-      if (this.loadedSeasons.has(st.from)) {
-        this._activateSeasonTiles(st.from);
-        this._seasonBlendVisual = st.blend;
-      } else {
-        this._ensureSeasonTiles(st.from);
-      }
-    }
+    this.activeMapSeason = st.from;
     const wantBlend = st.to !== st.from && st.blend > 0.002;
     this._seasonBlendTarget = wantBlend ? st.blend : 0;
     // Ultra yumuşak süzülme (ani sıçrama imkânsız)
-    const rate = Math.min(1, dtSec * 0.45);
+    // Yalnız kare döngüsü süzülmeyi ilerletir; sunucu mesajları (≈10 Hz) ek adım atmaz → geçişte sarsıntı yok
+    const rate = fromState ? 0 : Math.min(1, dtSec * 0.45);
     this._seasonBlendVisual += (this._seasonBlendTarget - this._seasonBlendVisual) * rate;
     if (Math.abs(this._seasonBlendTarget - this._seasonBlendVisual) < 0.001) this._seasonBlendVisual = this._seasonBlendTarget;
-    this._winterFactorVisual += (st.winterFactor - this._winterFactorVisual) * Math.min(1, dtSec * 0.35);
+    if (!fromState) this._winterFactorVisual += (st.winterFactor - this._winterFactorVisual) * Math.min(1, dtSec * 0.35);
 
     const a = Phaser.Math.Clamp(this._seasonBlendVisual, 0, 1);
-    if (wantBlend && st.to !== this.blendMapSeason) {
-      if (this.loadedSeasons.has(st.to)) {
-        this._activateBlendSeasonTiles(st.to);
-      } else {
-        this._preloadSeasonTiles(st.to, (readyMs) => {
-          if (this._computeSoftSeasonState().to === readyMs) this._activateBlendSeasonTiles(readyMs);
-        });
-      }
+    const blendOn = wantBlend && a > 0.002;
+    this.blendMapSeason = blendOn ? st.to : null;
+    const ts = this.tileStreamer;
+    const ovKeyOf = (season) => (ts ? ts.overviewKey(season) : this._resolveOverviewKey(season));
+
+    if (this.overviewImg) {
+      const k = ovKeyOf(st.from);
+      if (k && this.overviewImg.texture.key !== k) this.overviewImg.setTexture(k).setDisplaySize(this.tacticalW, this.tacticalH);
     }
     if (this.overviewBlendImg) {
-      const ovKey = `cont3d_ov_${st.to}`;
-      if (wantBlend && a > 0.002 && this.textures.exists(ovKey)) {
-        if (this.overviewBlendImg.texture.key !== ovKey) {
-          this.overviewBlendImg.setTexture(ovKey).setDisplaySize(this.tacticalW, this.tacticalH);
-        }
+      const k = blendOn ? ovKeyOf(st.to) : null;
+      if (k) {
+        if (this.overviewBlendImg.texture.key !== k) this.overviewBlendImg.setTexture(k).setDisplaySize(this.tacticalW, this.tacticalH);
         this.overviewBlendImg.setVisible(true).setAlpha(a);
       } else {
         this.overviewBlendImg.setVisible(false).setAlpha(0);
       }
     }
-    for (let i = 0; i < this.hiResBlendTiles.length; i++) {
-      const bt = this.hiResBlendTiles[i];
-      if (bt.img && bt.img.active) bt.img.setAlpha(a);
+    // Gece / gündüz: gece katmanı, mevsim geçişinde baskın olan mevsimin ay ışıklı render'ı
+    const dn = this.dayNight;
+    // Sunucu mesajından gelen çağrı gece süzülmesini ilerletmez (yalnız kare döngüsü ilerletir → sabit hız)
+    const nA = dn ? (fromState ? dn.night : dn.step(dtSec)) : 0;
+    const nSeason = blendOn && a > 0.5 ? st.to : st.from;
+    this.nightMapSeason = nSeason;
+    const nKey = dn && nA > 0.002 && dn.hasNightTiles(nSeason) ? `${nSeason}_n` : null;
+    this._nightKey = nKey;
+    this._nightA = nA;
+    if (this.overviewNightImg) {
+      const k = nKey ? ovKeyOf(nKey) : null;
+      if (k) {
+        if (this.overviewNightImg.texture.key !== k) this.overviewNightImg.setTexture(k).setDisplaySize(this.tacticalW, this.tacticalH);
+        this.overviewNightImg.setVisible(true).setAlpha(nA);
+      } else if (this.overviewNightImg.visible) {
+        this.overviewNightImg.setVisible(false).setAlpha(0);
+      }
     }
+    ts?.update(st.from, blendOn ? st.to : null, a, nKey, nA);
   }
 
   toGridF(wx, wy) {
@@ -1201,7 +1129,7 @@ export class BlitzScene extends Phaser.Scene {
 
   syncState() {
     if (!store.continent) return;
-    this._syncSoftSeasonLayers(0.05);
+    this._syncSoftSeasonLayers(0.05, true);
     this.redrawBorders(false);
     this._syncSlotLabels();
     this._syncStructures();
@@ -1229,6 +1157,24 @@ export class BlitzScene extends Phaser.Scene {
     if (!c) return false;
     const lx = wx / WORLD_SCALE;
     const ly = wy / WORLD_SCALE;
+    // Sunucunun Blender ızgarası (dağ + göl) varsa birebir onu kullan
+    const tg = store.terrainGrid;
+    if (tg?.mountain) {
+      if (!store._terrainGridDec) {
+        const unpack = (b64) => {
+          const bin = atob(b64);
+          const out = new Uint8Array(tg.cols * tg.rows);
+          for (let i = 0; i < out.length; i++) out[i] = (bin.charCodeAt(i >> 3) >> (7 - (i & 7))) & 1;
+          return out;
+        };
+        store._terrainGridDec = { m: unpack(tg.mountain), l: unpack(tg.lake) };
+      }
+      const cx = Math.max(0, Math.min(tg.cols - 1, Math.floor(lx / tg.cell)));
+      const cy = Math.max(0, Math.min(tg.rows - 1, Math.floor(ly / tg.cell)));
+      const i = cy * tg.cols + cx;
+      if (store._terrainGridDec.m[i]) return true;
+      return !!store._terrainGridDec.l[i];   // inşa: göl her mevsim engel (sunucu ile aynı)
+    }
     for (const m of store.mountains || []) {
       const dx = lx - m.lx, dy = ly - m.ly;
       const r = (m.r || 26) * 0.94;
@@ -1583,25 +1529,25 @@ export class BlitzScene extends Phaser.Scene {
     return { objs, hits };
   }
 
+  /**
+   * Artımlı yapı eşitlemesi: yalnız DEĞİŞEN yapıların (ve duvar bağlantısı için ±1 komşu hücrelerin) görselleri
+   * yeniden kurulur. Eskiden herhangi bir bina değişince tüm haritadaki yapılar, rozet yazıları ve işçiler
+   * baştan oluşturuluyordu (8 krallık sürekli inşa ederken 5–10 ms'lik kare takılmaları).
+   */
   _syncStructures() {
     const structs = store.structures || [];
     const sig = structs.map((s) => `${s.id}:${s.code}:${s.level}:${s.gx},${s.gy}:${s.ownerId}:${store.players?.[s.ownerId]?.color || ''}`).join('|');
     if (sig === this._lastStructSig) return;
     this._lastStructSig = sig;
+    if (!this._cellObjs) this._cellObjs = new Map();   // hücre anahtarı -> { sig, objs, hits }
+    if (!this._structRec) this._structRec = new Map(); // yapı id -> { sig, objs, torch, workers, badges }
 
-    for (const o of this.structObjs) o.destroy();
-    this.structObjs = [];
-    for (const b of this.structBadges) b.destroy();
-    this.structBadges = [];
-    for (const w of this.structWorkers) w.destroy();
-    this.structWorkers = [];
-    this.torchGlows = [];
     this.allOcc.clear();
     this.ownOcc.clear();
-    this.ownHits = [];
 
     const cellsMap = new Map();
     const myId = store.myPlayerId;
+    const liveIds = new Set();
 
     for (const st of structs) {
       const isMe = st.ownerId === myId;
@@ -1630,6 +1576,15 @@ export class BlitzScene extends Phaser.Scene {
         cellsMap.set(k, { code: st.code, team, ownerId: st.ownerId, level: st.level, structId: st.id, color: owner?.color });
       }
 
+      // Yapıya bağlı ek görseller (meşale, işçi, seviye rozeti): yalnız bu yapının imzası değişirse yeniden kur
+      liveIds.add(st.id);
+      const ssig = `${st.code}:${st.level}:${st.gx},${st.gy}:${st.ownerId}:${owner?.color || ''}:${team}`;
+      const prevEx = this._structRec.get(st.id);
+      if (prevEx && prevEx.sig === ssig) continue;
+      if (prevEx) this._destroyStructExtras(prevEx);
+      const ex = { sig: ssig, objs: [], torch: [], workers: [], badges: [] };
+      this._structRec.set(st.id, ex);
+
       const p = isCamp(st.code) ? iso(st.gx + 0.5, st.gy + 0.5) : iso(st.gx, st.gy);
       const baseD = 1000 + ((isCamp(st.code) ? st.gx + st.gy + 1 : st.gx + st.gy) * 10);
 
@@ -1642,8 +1597,8 @@ export class BlitzScene extends Phaser.Scene {
         for (const [tx, ty] of pts) {
           const tg = this.add.image(p.x + tx, p.y + ty, 'torch_glow')
             .setBlendMode(Phaser.BlendModes.ADD).setScale(st.code === 99 ? 1.15 : 0.78).setAlpha(0.72).setDepth(baseD + 4);
-          this.structObjs.push(tg);
-          this.torchGlows.push({ spr: tg, baseScale: tg.scale, phase: Math.random() * 10 });
+          ex.objs.push(tg);
+          ex.torch.push({ spr: tg, baseScale: tg.scale, phase: Math.random() * 10 });
         }
       }
 
@@ -1658,7 +1613,7 @@ export class BlitzScene extends Phaser.Scene {
           else if (st.code === 16) worker.setTint(0xe8d0a8);
           const animKey = UnitArt.key(uKey, 'work', 'front') || UnitArt.key(uKey, 'idle', 'front');
           if (animKey) worker.play(animKey);
-          this.structWorkers.push(worker);
+          ex.workers.push(worker);
         }
       }
 
@@ -1666,27 +1621,83 @@ export class BlitzScene extends Phaser.Scene {
       if ((st.code === 99 || isCamp(st.code)) && (st.level || 1) >= 2) {
         const yOff = st.code === 99 ? -128 - (st.level - 1) * 10 : -84;
         const bCont = this.add.container(p.x, p.y + yOff).setDepth(baseD + 12);
-        const bg = this.add.graphics();
         const kCol = this._ownerColorInt(st.ownerId);
-        bg.fillStyle(0x09111a, 0.90).fillRoundedRect(-22, -10, 44, 20, 4);
-        bg.fillStyle(kCol, 0.96).fillRoundedRect(-20, -8, 4, 16, 2);
-        bg.lineStyle(1.5, st.level >= 5 ? 0xffe082 : 0xe5c168, 0.95).strokeRoundedRect(-22, -10, 44, 20, 4);
+        // Rozet zemini bir kez dokuya pişirilir (Graphics her karede yeniden üçgenlenmez → kare başı ~0.2 ms/rozet kazanç)
+        const bKey = `sbadge_${kCol.toString(16)}_${st.level >= 5 ? 'g' : 'n'}`;
+        if (!this.textures.exists(bKey)) {
+          const bgG = this.make.graphics({ x: 0, y: 0 }, false);
+          bgG.fillStyle(0x09111a, 0.90).fillRoundedRect(2, 2, 44, 20, 4);
+          bgG.fillStyle(kCol, 0.96).fillRoundedRect(4, 4, 4, 16, 2);
+          bgG.lineStyle(1.5, st.level >= 5 ? 0xffe082 : 0xe5c168, 0.95).strokeRoundedRect(2, 2, 44, 20, 4);
+          bgG.generateTexture(bKey, 48, 24);
+          bgG.destroy();
+        }
+        const bg = this.add.image(0, 0, bKey);
         const txt = this.add.text(3, 0, `Sv.${st.level}`, {
           fontFamily: "'Alegreya Sans', system-ui, sans-serif", fontSize: '12.5px', fontStyle: '800',
           color: st.level >= 5 ? '#ffe896' : '#fef0c7',
         }).setOrigin(0.5, 0.5);
         bCont.add([bg, txt]);
-        this.structBadges.push(bCont);
+        ex.badges.push(bCont);
       }
     }
+    for (const [id, ex] of this._structRec) {
+      if (!liveIds.has(id)) { this._destroyStructExtras(ex); this._structRec.delete(id); }
+    }
 
-    const res = this._composeStructures(cellsMap, { depthBase: 1000, alpha: 1, collectHits: true });
-    this.structObjs.push(...res.objs);
-    this.allHits = res.hits;
-    this.ownHits = res.hits.filter((h) => !!this.ownOcc.get(ckey(h.gx, h.gy)));
+    // Hücre görselleri: değişen hücreler + ±1 komşuları (duvar bağlantı parçaları komşuya bakar)
+    const cellSig = (c) => `${c.code}:${c.team}:${c.ownerId}:${c.level}:${c.structId}:${c.color || ''}`;
+    const dirty = new Set();
+    const markAround = (k) => {
+      const [gx, gy] = k.split(',').map(Number);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        const nk = ckey(gx + dx, gy + dy);
+        if (cellsMap.has(nk) || this._cellObjs.has(nk)) dirty.add(nk);
+      }
+      dirty.add(k);
+    };
+    for (const [k, c] of cellsMap) {
+      const prev = this._cellObjs.get(k);
+      if (!prev || prev.sig !== cellSig(c)) markAround(k);
+    }
+    for (const k of this._cellObjs.keys()) if (!cellsMap.has(k)) markAround(k);
+
+    for (const k of dirty) {
+      const prev = this._cellObjs.get(k);
+      if (prev) { for (const o of prev.objs) o.destroy(); this._cellObjs.delete(k); }
+      const c = cellsMap.get(k);
+      if (!c) continue;
+      const res = this._composeStructures(cellsMap, { onlyKeys: new Set([k]), depthBase: 1000, alpha: 1, collectHits: true });
+      this._cellObjs.set(k, { sig: cellSig(c), objs: res.objs, hits: res.hits });
+    }
+
+    // Düz listeler (görünürlük ayıklaması, isabet testi, meşale titreşimi) kayıtlardan yeniden toplanır
+    const objs = [], badges = [], workers = [], torch = [], hits = [];
+    for (const ex of this._structRec.values()) {
+      for (const o of ex.objs) objs.push(o);
+      for (const b of ex.badges) badges.push(b);
+      for (const w of ex.workers) workers.push(w);
+      for (const t of ex.torch) torch.push(t);
+    }
+    for (const ce of this._cellObjs.values()) {
+      for (const o of ce.objs) objs.push(o);
+      for (const h of ce.hits) hits.push(h);
+    }
+    this.structObjs = objs;
+    this.structBadges = badges;
+    this.structWorkers = workers;
+    this.torchGlows = torch;
+    this.allHits = hits;
+    this.ownHits = hits.filter((h) => !!this.ownOcc.get(ckey(h.gx, h.gy)));
     this._cellsCache = cellsMap;
     if (this.gridVisible) this._redrawGrid();
     this.syncDemolishVisuals();
+  }
+
+  _destroyStructExtras(ex) {
+    for (const o of ex.objs) o.destroy();
+    for (const w of ex.workers) w.destroy();
+    for (const b of ex.badges) b.destroy();
   }
 
   _clearGhost() {
@@ -2943,6 +2954,8 @@ export class BlitzScene extends Phaser.Scene {
   _clearDynamicSprites() {
     for (const o of this.structObjs) o.destroy();
     this.structObjs = [];
+    this._cellObjs = new Map();
+    this._structRec = new Map();
     for (const b of this.structBadges) b.destroy();
     this.structBadges = [];
     for (const w of this.structWorkers) w.destroy();
@@ -3065,15 +3078,10 @@ export class BlitzScene extends Phaser.Scene {
     const z = cam.zoom;
     const view = cam.worldView;
 
-    const useHiRes = z >= 0.12;
-    for (const t of this.hiResTiles) {
-      const vis = useHiRes && t.maxX >= view.x && t.minX <= view.right && t.maxY >= view.y && t.minY <= view.bottom;
-      if (t.img.visible !== vis) t.img.setVisible(vis);
-    }
-    const showBlend = useHiRes && (this._seasonBlendVisual || 0) > 0.002;
-    for (const t of this.hiResBlendTiles) {
-      const vis = showBlend && t.maxX >= view.x && t.minX <= view.right && t.maxY >= view.y && t.minY <= view.bottom;
-      if (t.img.visible !== vis) t.img.setVisible(vis);
+    // Kıta karoları: görünen bölge + zoom seviyesine göre (overview / mid / hi) akış
+    if (this.tileStreamer && this.activeMapSeason) {
+      this.tileStreamer.update(this.activeMapSeason, this.blendMapSeason, Phaser.Math.Clamp(this._seasonBlendVisual || 0, 0, 1),
+        this._nightKey || null, this._nightA || 0);
     }
 
     if (this.tacticalBorderGfx) this.tacticalBorderGfx.setAlpha(1).setVisible(true);
@@ -3200,6 +3208,11 @@ export class BlitzScene extends Phaser.Scene {
     this.ripples.push({ wx, wy, color, t: 0, dur: 0.48 });
   }
   spawnBurst(wx, wy, color = 0xd8b47c, count = 8) {
+    // Ekran dışındaki kıvılcımlar hiç üretilmez; mobilde ve kalabalık savaşta parçacık sayısı sınırlı
+    const v = this.cameras.main.worldView;
+    if (wx < v.x - 200 || wx > v.right + 200 || wy < v.y - 200 || wy > v.bottom + 200) return;
+    if (this.bursts.length > (IS_MOBILE ? 90 : 260)) return;
+    if (IS_MOBILE) count = Math.ceil(count / 2);
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = 35 + Math.random() * 85;
@@ -4278,7 +4291,8 @@ export class BlitzScene extends Phaser.Scene {
       const tg = this.torchGlows[i];
       if (!tg.spr?.visible) continue;
       const flick = 0.88 + 0.14 * Math.sin(t + tg.phase) + 0.06 * Math.sin(t * 2.7 + tg.phase);
-      tg.spr.setScale(tg.baseScale * flick).setAlpha(0.68 * flick);
+      const nb = this._torchNightBoost || 0;   // gece meşale alevleri daha parlak ve geniş
+      tg.spr.setScale(tg.baseScale * flick * (1 + 0.25 * nb)).setAlpha(Math.min(1, 0.68 * flick * (1 + 0.45 * nb)));
     }
 
     // ---- Bireysel birliklerin 120 Hz uyumlu üstel interpolasyonu, 8-yön animasyonu ve can çubukları ----
@@ -4450,6 +4464,12 @@ export class BlitzScene extends Phaser.Scene {
 
     // ---- Efektler: oklar, ateş okları, mancınık taşları, kılıç/pençe izleri, dalgalar, odak nişangâhı, cesetler ----
     this.fxGfx.clear();
+    // Performans: tüm haritadaki savaş efektleri güncellenir ama YALNIZ ekranda görünenler çizilir
+    // (eskiden 8 krallığın harita genelindeki tüm ok/kıvılcım/iz çizimleri her karede ~11 bin komut, ~10 ms).
+    const fxView = this.cameras.main.worldView;
+    const fxPad = 160;
+    const fxSmall = this.cameras.main.zoom >= (IS_MOBILE ? 0.24 : 0.18);  // çok uzakta piksel altı kalan küçük efektleri çizme
+    const fxIn = (x, y) => x > fxView.x - fxPad && x < fxView.right + fxPad && y > fxView.y - fxPad && y < fxView.bottom + fxPad;
 
     if (this.focusTargetFx) {
       const f = this.focusTargetFx;
@@ -4499,7 +4519,9 @@ export class BlitzScene extends Phaser.Scene {
       const py = pr.y0 + (pr.y1 - pr.y0) * pPrev - Math.sin(pPrev * Math.PI) * pr.arc;
       const ang = Math.atan2(y - py, x - px);
 
-      if (pr.kind === 'rock') {
+      if (!fxSmall || !fxIn(x, y)) {
+        // görünmüyor: yalnız ilerlet
+      } else if (pr.kind === 'rock') {
         this.fxGfx.fillStyle(0x3a3d42, 0.95).fillCircle(x, y, 10);
         this.fxGfx.lineStyle(2.5, 0x8f969e, 0.8).strokeCircle(x, y, 10);
       } else {
@@ -4510,7 +4532,8 @@ export class BlitzScene extends Phaser.Scene {
         this.fxGfx.lineBetween(px, py, tx, ty);
         // Ok gövdesi + ucu
         this.fxGfx.lineStyle(3.2, 0x6b4423, 0.96).lineBetween(tx, ty, x, y);
-        this.fxGfx.fillStyle(pr.kind === 'fire' ? 0xffaa28 : 0xe5eef8, 1).fillCircle(x, y, pr.kind === 'fire' ? 5.5 : 3.5);
+        const tr = pr.kind === 'fire' ? 5.0 : 3.0;
+        this.fxGfx.fillStyle(pr.kind === 'fire' ? 0xffaa28 : 0xe5eef8, 1).fillRect(x - tr, y - tr, tr * 2, tr * 2);
       }
 
       if (pr.t >= pr.dur) {
@@ -4523,6 +4546,7 @@ export class BlitzScene extends Phaser.Scene {
       const sl = this.slashes[i];
       sl.t += dtSec;
       if (sl.t >= sl.dur) { this.slashes.splice(i, 1); continue; }
+      if (!fxSmall || !fxIn(sl.x, sl.y)) continue;
       const p = sl.t / sl.dur;
       const a = 1 - p;
       const r = 18 + p * 20;
@@ -4582,6 +4606,7 @@ export class BlitzScene extends Phaser.Scene {
       if (rp.t >= rp.dur) { this.ripples.splice(i, 1); continue; }
       const p = rp.t / rp.dur;
       const w = 28 + p * 96;
+      if (!fxIn(rp.wx, rp.wy)) continue;
       this.fxGfx.lineStyle(3.6 * (1 - p), rp.color, (1 - p) * 0.88);
       this.fxGfx.strokeEllipse(rp.wx, rp.wy, w, w * ISO_ELLIPSE);
     }
@@ -4591,8 +4616,11 @@ export class BlitzScene extends Phaser.Scene {
       if (b.t >= b.dur) { this.bursts.splice(i, 1); continue; }
       b.x += b.vx * dtSec; b.y += b.vy * dtSec; b.vy += 240 * dtSec;
       const a = 1 - b.t / b.dur;
+      if (!fxSmall || !fxIn(b.x, b.y)) continue;
+      // Kıvılcım: daire yerine kare (daire her karede çok üçgene bölünür; bu boyutta fark görünmez)
+      const br = b.r * a;
       this.fxGfx.fillStyle(b.col, a);
-      this.fxGfx.fillCircle(b.x, b.y, b.r * a);
+      this.fxGfx.fillRect(b.x - br, b.y - br, br * 2, br * 2);
     }
 
     for (let i = this.corpses.length - 1; i >= 0; i--) {
@@ -4719,6 +4747,9 @@ export class BlitzScene extends Phaser.Scene {
         this.pulseGfx.strokeEllipse(al.x, al.y, dAlert, dAlert * ISO_ELLIPSE);
       }
     }
+
+    // Gece/gündüz sahne tonu, meşale ışık havuzları ve atlı meşaleleri (birlik konumları güncellendikten sonra)
+    this.dayNight?.update(time, dtSec, this.nightMapSeason || this.activeMapSeason);
   }
 
   /** Yönlü izometrik mevzi elipsi + bakış açısını gösteren V-oku (chevron) */

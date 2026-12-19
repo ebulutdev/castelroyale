@@ -31,20 +31,41 @@ const DIRS = [
 ];
 
 let _cachedObstacles254052 = null;
+let _cachedGrid254052 = undefined;
+function _readObstacleFile(seed) {
+  const p = path.join(__dirname, `terrain_obstacles_${Number(seed)}.json`);
+  try {
+    if (fs.existsSync(p)) return JSON.parse(fs.readFileSync(p, 'utf8'));
+  } catch {}
+  return null;
+}
 function loadObstaclesForSeed(seed) {
   if (Number(seed) === 254052) {
     if (_cachedObstacles254052 !== null) return _cachedObstacles254052;
-    const p = path.join(__dirname, 'terrain_obstacles_254052.json');
-    try {
-      if (fs.existsSync(p)) {
-        const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
-        _cachedObstacles254052 = Array.isArray(raw.mountains) ? raw.mountains : [];
-        return _cachedObstacles254052;
-      }
-    } catch {}
-    _cachedObstacles254052 = [];
+    const raw = _readObstacleFile(seed);
+    _cachedObstacles254052 = Array.isArray(raw?.mountains) ? raw.mountains : [];
+    return _cachedObstacles254052;
   }
   return null;
+}
+
+/** Blender'ın (art/world/continent.py) ürettiği piksel-doğru dağ/göl ızgarası (render'da dağ görünen her hücre) */
+function loadTerrainGridForSeed(seed) {
+  if (Number(seed) !== 254052) return null;
+  if (_cachedGrid254052 !== undefined) return _cachedGrid254052;
+  const raw = _readObstacleFile(seed);
+  const g = raw?.grid;
+  _cachedGrid254052 = null;
+  if (g && g.encoding === 'base64-packbits-rowmajor' && Number(g.cell) === CELL) {
+    const unpack = (b64) => {
+      const bytes = Buffer.from(b64, 'base64');
+      const out = new Uint8Array(g.cols * g.rows);
+      for (let i = 0; i < out.length; i++) out[i] = (bytes[i >> 3] >> (7 - (i & 7))) & 1;
+      return out;
+    };
+    _cachedGrid254052 = { cols: g.cols, rows: g.rows, mountain: unpack(g.mountain), lake: unpack(g.lake), raw: g };
+  }
+  return _cachedGrid254052;
 }
 
 function pointSegDist2(px, py, ax, ay, bx, by) {
@@ -137,6 +158,8 @@ class NavGrid {
     }
 
     // 3) 3B Dağlar ve Maden Kayalıkları (seed 254052 için Blender'dan birebir çıkarılmış liste + genel fallback)
+    const tGrid = loadTerrainGridForSeed(cont.seed);
+    this.terrainGrid = tGrid && tGrid.cols === this.cols && tGrid.rows === this.rows ? tGrid : null;
     const bakedMtns = loadObstaclesForSeed(cont.seed);
     if (bakedMtns && bakedMtns.length > 0) {
       this.mountains = bakedMtns;
@@ -175,8 +198,12 @@ class NavGrid {
         }
         let flags = 0;
 
-        // Göl havzası testi (art/world/continent.py ile birebir rad + kıyı şev payı + Z=-0.85m izometrik projeksiyon eşlemesi!)
-        for (let i = 0; i < this.lakes.length; i++) {
+        // Göl havzası: Blender ızgarası varsa birebir (organik göl kıyısı), yoksa analitik formül
+        if (this.terrainGrid) {
+          if (this.terrainGrid.lake[idx]) flags |= FLAG_LAKE;
+          if (this.terrainGrid.mountain[idx]) flags |= FLAG_MOUNTAIN;
+        }
+        for (let i = 0; !this.terrainGrid && i < this.lakes.length; i++) {
           const lz = this.lakes[i];
           const dxM = (lx - lz.cx) * L_TO_M;
           const dyM = (ly - lz.cy) * L_TO_M;
@@ -208,7 +235,8 @@ class NavGrid {
 
     // 5) 3B Dağ tabanlarını damgala (ana yolların / spawn merkezlerinin üstünü kapatmadan)
     const spawnZones = zones.filter((z) => z.isSpawn);
-    for (const m of this.mountains) {
+    // Blender ızgarası varsa sıradağlar zaten piksel-doğru damgalandı (eski daire listesi kullanılmaz)
+    for (const m of (this.terrainGrid ? [] : this.mountains)) {
       // Başlangıç kale meydanını bozma
       if (spawnZones.some((sz) => (m.lx - sz.cx) ** 2 + (m.ly - sz.cy) ** 2 < 88 * 88)) continue;
       // Bir köprünün tam üstünü tıkama
@@ -249,6 +277,9 @@ class NavGrid {
         }
       }
     }
+
+    // 6b) Ulaşılabilirlik güvencesi: sıradağ halkası hiçbir bölgeyi tamamen kapatmasın.
+    if (this.terrainGrid) this._ensureZonesReachable();
 
     // 7) Dağ / okyanus / su kenarlarına 1 hücrelik yumuşak clearance halkası (+14 A* maliyeti)
     this.staticClearance.fill(0);
@@ -337,6 +368,76 @@ class NavGrid {
           }
         }
       }
+    }
+  }
+
+  /** Dağ ızgarası bir bölgeyi diğerlerinden koparırsa, en ince dağ şeridinden bir geçit açar (tekrarlı) */
+  _ensureZonesReachable() {
+    const cols = this.cols, rows = this.rows;
+    const walk = (i) => !(this.terrain[i] & (FLAG_OCEAN | FLAG_MOUNTAIN)) &&
+      (!(this.terrain[i] & (FLAG_LAKE | FLAG_RIVER)) || (this.terrain[i] & FLAG_BRIDGE));
+    const zones = this.continent.zones || [];
+    for (let pass = 0; pass < 12; pass++) {
+      // Bağlı bileşen etiketleri (4-komşu)
+      const lab = new Int32Array(this.size).fill(-1);
+      const sizes = [];
+      const q = new Int32Array(this.size);
+      for (let s0 = 0; s0 < this.size; s0++) {
+        if (lab[s0] !== -1 || !walk(s0)) continue;
+        const id = sizes.length;
+        let h = 0, t = 0;
+        q[t++] = s0; lab[s0] = id;
+        while (h < t) {
+          const i = q[h++];
+          const x = i % cols, y = (i / cols) | 0;
+          if (x > 0 && lab[i - 1] === -1 && walk(i - 1)) { lab[i - 1] = id; q[t++] = i - 1; }
+          if (x < cols - 1 && lab[i + 1] === -1 && walk(i + 1)) { lab[i + 1] = id; q[t++] = i + 1; }
+          if (y > 0 && lab[i - cols] === -1 && walk(i - cols)) { lab[i - cols] = id; q[t++] = i - cols; }
+          if (y < rows - 1 && lab[i + cols] === -1 && walk(i + cols)) { lab[i + cols] = id; q[t++] = i + cols; }
+        }
+        sizes.push(t);
+      }
+      if (!sizes.length) return;
+      let main = 0;
+      for (let k = 1; k < sizes.length; k++) if (sizes[k] > sizes[main]) main = k;
+      // Ana bileşende olmayan bölge merkezi var mı?
+      let cut = null;
+      for (const z of zones) {
+        if (z.biome === 'lake_fish') continue;
+        const { idx } = this.toCell(z.cx, z.cy);
+        if (!walk(idx) || lab[idx] === main) continue;
+        cut = lab[idx];
+        break;
+      }
+      if (cut === null) return;
+      // Kopuk bileşenden ana bileşene, yalnız dağ hücrelerinden geçen en kısa yolu bul (BFS) ve 3 hücre genişlikte aç
+      const prev = new Int32Array(this.size).fill(-2);
+      let h = 0, t = 0;
+      for (let i = 0; i < this.size; i++) if (lab[i] === cut) { prev[i] = -1; q[t++] = i; }
+      let hit = -1;
+      while (h < t && hit < 0) {
+        const i = q[h++];
+        const x = i % cols, y = (i / cols) | 0;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+          const j = ny * cols + nx;
+          if (prev[j] !== -2) continue;
+          if (lab[j] === main) { prev[j] = i; hit = j; break; }
+          if (!(this.terrain[j] & FLAG_MOUNTAIN) || (this.terrain[j] & FLAG_OCEAN)) continue;
+          prev[j] = i; q[t++] = j;
+        }
+      }
+      if (hit < 0) return;
+      for (let i = prev[hit]; i >= 0 && prev[i] !== -1; i = prev[i]) {
+        const x = i % cols, y = (i / cols) | 0;
+        for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+          const xx = x + ox, yy = y + oy;
+          if (xx < 0 || yy < 0 || xx >= cols || yy >= rows) continue;
+          this.terrain[yy * cols + xx] &= ~FLAG_MOUNTAIN;
+        }
+      }
+      this.passesCarved = (this.passesCarved || 0) + 1;
     }
   }
 

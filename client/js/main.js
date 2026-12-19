@@ -1336,6 +1336,8 @@ function applyContinentInit(data, isReconnect) {
   store.players = data.players || {}; store.season = data.season || 'spring';
   store.units = data.units || []; store.wolfDens = data.wolfDens || [];
   store.mountains = data.mountains || [];
+  store.terrainGrid = data.terrainGrid || null;
+  store._terrainGridDec = null;
   store.timeScale = data.timeScale || 1;
   store.elapsed = data.elapsed || 0; store.matchDur = data.matchDur || 720;
   store.lakesFrozen = !!data.lakesFrozen; store.leaderId = data.leaderId || null;
