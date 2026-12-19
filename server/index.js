@@ -6,6 +6,7 @@ const path = require('path');
 const { Server } = require('socket.io');
 const { createDb } = require('./db');
 const { BlitzManager, BLITZ_CONFIG } = require('./blitz');
+const { LobbyManager, LOBBY_CFG } = require('./lobby');
 
 const app = express();
 app.use(express.static(path.join(__dirname, '..', 'client')));
@@ -14,9 +15,10 @@ const dbStore = createDb();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' } });
 const manager = new BlitzManager(io, dbStore);
+const lobbies = new LobbyManager(io, manager);
 
-app.get('/api/continents', (_req, res) => {
-  res.json({ continents: manager.listOpenSummary(), timeScale: BLITZ_CONFIG.timeScale });
+app.get('/api/lobbies', (_req, res) => {
+  res.json({ lobbies: lobbies.publicList(), timeScale: BLITZ_CONFIG.timeScale });
 });
 
 io.on('connection', (socket) => {
@@ -29,22 +31,69 @@ io.on('connection', (socket) => {
     if (active) {
       const { continent, player } = active;
       continent.attachSocket(player, socket);
+      const lobR = lobbies.current(profile.token);
+      if (lobR) lobbies.join(profile, socket, { lobbyId: lobR.id }); // salon üyeliğini yeni socket'e taşı
       const init = continent.getInitPayload(player.id);
       socket.emit('continent:reconnect', { profile, ...init });
       return ack?.({ ok: true, reconnected: true, profile, ...init });
     }
 
-    const continent = manager.findOrCreateOpenContinent({
-      inviteCode: payload?.inviteCode,
-      league: profile.league,
-    });
-    socket.join(continent.roomName);
-    socket.data.continentId = continent.id;
-    socket.data.inviteCode = payload?.inviteCode || null;
+    // Salonda ya da yer seçimindeydi → odaya geri al
+    const lob = lobbies.current(profile.token);
+    if (lob) {
+      const r = lobbies.join(profile, socket, { lobbyId: lob.id });
+      if (r.ok && lob.state === 'deploy' && lob.continent) {
+        socket.emit('continent:init', { profile, lobbyId: lob.id, deploy: true, ...lob.continent.getInitPayload(null) });
+      }
+      if (r.ok) return ack?.({ ok: true, profile, lobby: r.lobby });
+    }
 
-    const init = continent.getInitPayload(null);
-    socket.emit('continent:init', { profile, ...init });
-    ack?.({ ok: true, reconnected: false, profile, ...init });
+    // Ana ekran: kimse otomatik kıtaya konmaz; arka plan için vitrin kıtası gösterilir
+    const show = manager.getShowcase();
+    socket.data.continentId = null;
+    socket.data.pendingInvite = payload?.inviteCode ? String(payload.inviteCode).slice(0, 8) : null;
+    const init = show.getInitPayload(null);
+    socket.emit('continent:init', { profile, showcase: true, ...init });
+    ack?.({ ok: true, reconnected: false, profile, showcase: true });
+  });
+
+  // ---------------- Sunucu (lobi) olayları ----------------
+  const lobbyGuard = (fn) => (payload, ack) => {
+    const profile = socket.data.profile;
+    if (!profile) return ack?.({ error: 'Önce giriş yapmalısın.' });
+    if (!lobbies.allow(profile.token)) return ack?.({ error: 'Çok hızlı işlem yapıyorsun, biraz bekle.' });
+    try {
+      const r = fn(profile, (payload && typeof payload === 'object') ? payload : {});
+      ack?.(r || { ok: true });
+    } catch (e) {
+      console.error('[lobby]', e);
+      ack?.({ error: 'Sunucu hatası.' });
+    }
+  };
+  const inLobby = (profile) => lobbies.current(profile.token);
+
+  socket.on('lobby:subscribeList', lobbyGuard(() => {
+    socket.join('lobby:browser');
+    return { ok: true, list: lobbies.publicList(), durations: LOBBY_CFG.durations, deploySecs: LOBBY_CFG.deploySecs };
+  }));
+  socket.on('lobby:unsubscribeList', lobbyGuard(() => { socket.leave('lobby:browser'); return { ok: true }; }));
+  socket.on('lobby:create', lobbyGuard((profile, p) => lobbies.create(profile, socket, p)));
+  socket.on('lobby:join', lobbyGuard((profile, p) => lobbies.join(profile, socket, {
+    lobbyId: typeof p.lobbyId === 'string' ? p.lobbyId.slice(0, 24) : null,
+    inviteCode: typeof p.inviteCode === 'string' ? p.inviteCode.slice(0, 8) : null,
+  })));
+  socket.on('lobby:quickPlay', lobbyGuard((profile) => lobbies.quickPlay(profile, socket)));
+  socket.on('lobby:leave', lobbyGuard((profile) => lobbies.leaveCurrent(profile.token, socket)));
+  socket.on('lobby:ready', lobbyGuard((profile, p) => inLobby(profile)?.setReady(profile.token, !!p.ready) || { error: 'Bir sunucuda değilsin.' }));
+  socket.on('lobby:kick', lobbyGuard((profile, p) => inLobby(profile)?.kick(profile.token, String(p.memberId || '')) || { error: 'Bir sunucuda değilsin.' }));
+  socket.on('lobby:updateSettings', lobbyGuard((profile, p) => inLobby(profile)?.updateSettings(profile.token, p) || { error: 'Bir sunucuda değilsin.' }));
+  socket.on('lobby:pickSlot', lobbyGuard((profile, p) => inLobby(profile)?.pickSlot(profile.token, p.slotIndex, !!p.lock) || { error: 'Bir sunucuda değilsin.' }));
+  socket.on('lobby:lockSlot', lobbyGuard((profile) => inLobby(profile)?.lockSlot(profile.token) || { error: 'Bir sunucuda değilsin.' }));
+  socket.on('lobby:returnToLobby', lobbyGuard((profile) => inLobby(profile)?.returnToLobby(profile.token) || { error: 'Bir sunucuda değilsin.' }));
+  socket.on('lobby:activity', () => {
+    const profile = socket.data.profile;
+    const l = profile && lobbies.current(profile.token);
+    if (l && l.hostToken === profile.token) l.touchHost();
   });
 
   socket.on('continent:claimSlot', (payload, ack) => {
@@ -167,7 +216,9 @@ io.on('connection', (socket) => {
     ack?.(continent.claimEarlyReward(pid));
   });
 
+  // Eski akış (lobi öncesi): yalnız lobiye bağlı olmayan oyuncular için korunur
   socket.on('continent:newContinent', (_payload, ack) => {
+    if (socket.data.profile && lobbies.current(socket.data.profile.token)) return ack?.({ error: 'Önce sunucudan ayrılmalısın.' });
     const profile = socket.data.profile;
     if (!profile) return ack?.({ error: 'Profil bulunamadı.' });
     if (socket.data.continentId) {
@@ -184,6 +235,8 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
+    const token = socket.data.profile?.token;
+    if (token && lobbies.onDisconnect(token, socket.id)) return; // lobi, kıtadaki kopmayı da yönetir
     const continent = manager.continents.get(socket.data.continentId);
     const pid = socket.data.playerId;
     if (continent && pid) continent.handleDisconnect(pid);

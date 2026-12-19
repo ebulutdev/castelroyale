@@ -1,0 +1,698 @@
+// Kule İttifakı — Sunucu (Lobi) sistemi
+// Oda durum makinesi: lobby → countdown → deploy → running → ended → (Salona Dön) lobby
+// • Yetki kararlarının hepsi sunucuda verilir (sahip, atma, ayar).
+// • Zamanlayıcılar adlandırılmış olarak tutulur; durum değişiminde ve oda silinirken hepsi temizlenir (sızıntı yok).
+// • Node tek iş parçacıklıdır: socket olayları sırayla işlenir. Kıyı ayırma (pickSlot) kontrolü ve ataması
+//   aynı senkron fonksiyonda ve arada await olmadan yapılır, bu yüzden iki oyuncu aynı kıyıyı alamaz.
+const crypto = require('crypto');
+
+const LOBBY_CFG = {
+  maxLobbies: 200,
+  maxSlots: 8,
+  minPlayersNoBots: 2,
+  countdownMs: 3000,
+  memberGraceMs: 60_000,
+  hostGraceMs: 30_000,
+  hostAfkWarnMs: 60_000,
+  hostAfkTransferMs: 90_000,
+  emptyLobbyTtlMs: 60_000,
+  endedTtlMs: 5 * 60_000,
+  listThrottleMs: 1500,
+  systemAutoStartMs: 30_000,
+  deployEarlyLockMs: 3000,
+  deployEarlyPickMs: 10_000,
+  durations: {
+    short: { matchDur: 480, tempo: 1.35, label: 'Kısa · 8 dk' },
+    standard: { matchDur: 720, tempo: 1.0, label: 'Standart · 12 dk' },
+    long: { matchDur: 1080, tempo: 0.85, label: 'Uzun · 18 dk' },
+  },
+  deploySecs: [30, 45, 60],
+  rateWindowMs: 5000,
+  rateMax: 30,
+};
+
+const CODE_CHARS = 'ABCDEFGHJKLMNPRSTUVYZ23456789';
+const randCode = () => Array.from({ length: 5 }, () => CODE_CHARS[crypto.randomInt(CODE_CHARS.length)]).join('');
+const cleanText = (s, max) => String(s ?? '').replace(/[\u0000-\u001f\u007f<>"`\\]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+class Lobby {
+  constructor({ manager, hostProfile = null, settings = {}, system = false }) {
+    this.manager = manager;
+    this.id = `l_${crypto.randomBytes(5).toString('hex')}`;
+    this.inviteCode = manager._uniqueInviteCode();
+    this.system = !!system;
+    this.state = 'lobby';
+    this.endsAt = 0;
+    this.autoStartAt = this.system ? Date.now() + LOBBY_CFG.systemAutoStartMs : 0;
+    this.createdAt = Date.now();
+    this.members = new Map(); // token -> member
+    this.banned = new Set();
+    this.hostToken = this.system ? null : hostProfile?.token || null;
+    this.settings = this._sanitizeSettings(settings, hostProfile?.nickname);
+    this.continent = null;
+    this.slotPicks = new Array(LOBBY_CFG.maxSlots).fill(null); // slotIndex -> token
+    this.matchNo = 0;
+    this._timers = new Map();
+    this._hostIdleSince = Date.now();
+    this._afkSince = null;
+    this._afkWarned = false;
+    if (this.system) this._setTimer('system', LOBBY_CFG.systemAutoStartMs, () => this._systemStart());
+  }
+
+  // ---------- ayarlar
+  _sanitizeSettings(s = {}, hostNick = 'Lord') {
+    const duration = LOBBY_CFG.durations[s.duration] ? s.duration : 'standard';
+    const maxPlayers = Math.max(2, Math.min(LOBBY_CFG.maxSlots, Math.floor(Number(s.maxPlayers) || LOBBY_CFG.maxSlots)));
+    const dsec = Number(s.deploySec);
+    const deploySec = LOBBY_CFG.deploySecs.includes(dsec) ? dsec : (maxPlayers > 4 ? 45 : 30);
+    return {
+      name: cleanText(s.name, 24) || (this.system ? 'Hızlı Sefer' : `${cleanText(hostNick, 16) || 'Lord'}'un Sunucusu`),
+      maxPlayers,
+      duration,
+      deploySec,
+      visibility: s.visibility === 'private' && !this.system ? 'private' : 'public',
+      botFill: this.system ? true : s.botFill !== false,
+    };
+  }
+
+  // ---------- zamanlayıcılar (adlandırılmış)
+  _setTimer(name, ms, fn) {
+    this._clearTimer(name);
+    const t = setTimeout(() => { this._timers.delete(name); fn(); }, ms);
+    t.unref?.();
+    this._timers.set(name, t);
+  }
+  _clearTimer(name) {
+    const t = this._timers.get(name);
+    if (t) clearTimeout(t);
+    this._timers.delete(name);
+  }
+  _clearAllTimers() {
+    for (const t of this._timers.values()) clearTimeout(t);
+    this._timers.clear();
+    for (const m of this.members.values()) { clearTimeout(m._graceT); m._graceT = null; }
+  }
+
+  // ---------- üyelik
+  join(profile, socket) {
+    const existing = this.members.get(profile.token);
+    if (existing) {
+      existing.socketId = socket.id;
+      existing.connected = true;
+      clearTimeout(existing._graceT); existing._graceT = null;
+      if (profile.token === this.hostToken) this.touchHost();
+      this.changed();
+      return { ok: true, rejoined: true };
+    }
+    if (this.banned.has(profile.token)) return { error: 'Bu sunucudan atıldın.' };
+    if (this.state !== 'lobby') return { error: 'Sefer başladı, bu sunucuya artık katılınamaz.' };
+    if (this.members.size >= this.settings.maxPlayers) return { error: 'Sunucu dolu.' };
+    this.members.set(profile.token, {
+      token: profile.token,
+      memberId: crypto.randomBytes(4).toString('hex'),
+      nickname: cleanText(profile.nickname, 18) || 'Lord',
+      color: profile.color_hex || null,
+      trophies: profile.trophies || 0,
+      ready: false, locked: false, slotIndex: null,
+      socketId: socket.id, connected: true, inResults: false,
+      joinedAt: Date.now(), _graceT: null,
+    });
+    this._clearTimer('empty');
+    if (!this.system && !this.hostToken) { this.hostToken = profile.token; this.touchHost(); }
+    this.changed();
+    return { ok: true };
+  }
+
+  leave(token, reason = 'left') {
+    const m = this.members.get(token);
+    if (!m) return;
+    clearTimeout(m._graceT);
+    this.members.delete(token);
+    if (this.state === 'deploy') {
+      if (m.slotIndex !== null && this.slotPicks[m.slotIndex] === token) this.slotPicks[m.slotIndex] = null;
+      this._maybeShortenDeploy();
+    }
+    if (this.state === 'running' && this.continent) {
+      const pid = this.continent.tokenToPlayerId.get(token);
+      if (pid) this.continent.handleLeave(pid);
+    }
+    if (this.state === 'countdown') this._abortCountdown();
+    if (token === this.hostToken) this._transferHost(reason);
+    if (!this.members.size) {
+      this._setTimer('empty', LOBBY_CFG.emptyLobbyTtlMs, () => { if (!this.members.size) this.manager.remove(this); });
+    }
+    this._evaluateStart();
+    this.changed();
+  }
+
+  onDisconnect(token, socketId = null) {
+    const m = this.members.get(token);
+    if (!m) return;
+    if (socketId && m.socketId && m.socketId !== socketId) return; // eski sekme kapandı, yenisi bağlı
+    m.connected = false;
+    m.socketId = null;
+    if (this.state === 'lobby' || this.state === 'countdown') {
+      m.ready = false;
+      if (this.state === 'countdown') this._abortCountdown();
+      const grace = token === this.hostToken ? LOBBY_CFG.hostGraceMs : LOBBY_CFG.memberGraceMs;
+      m._graceT = setTimeout(() => {
+        m._graceT = null;
+        if (this.members.get(token) !== m || m.connected) return;
+        if (token === this.hostToken && this.members.size > 1) this._transferHost('disconnect');
+        if (this.state === 'lobby') this.leave(token, 'timeout');
+        else this.changed();
+      }, grace);
+      m._graceT.unref?.();
+    }
+    if (this.state === 'running' && this.continent) {
+      const pid = this.continent.tokenToPlayerId.get(token);
+      if (pid) this.continent.handleDisconnect(pid);
+    }
+    this.changed();
+  }
+
+  kick(byToken, memberId) {
+    if (this.system) return { error: 'Hızlı Sefer odalarında oyuncu atılamaz.' };
+    if (byToken !== this.hostToken) return { error: 'Yalnız sunucu sahibi oyuncu atabilir.' };
+    if (this.state !== 'lobby') return { error: 'Sefer başladıktan sonra oyuncu atılamaz.' };
+    const target = [...this.members.values()].find((m) => m.memberId === memberId);
+    if (!target || target.token === byToken) return { error: 'Geçersiz oyuncu.' };
+    this.banned.add(target.token);
+    const sid = target.socketId;
+    this.leave(target.token, 'kicked');
+    this.manager._afterKick(target.token, sid, this);
+    return { ok: true };
+  }
+
+  _transferHost(reason) {
+    if (this.system) return;
+    const old = this.hostToken;
+    const next = [...this.members.values()]
+      .filter((m) => m.token !== old && m.connected)
+      .sort((a, b) => (Number(b.ready) - Number(a.ready)) || (a.joinedAt - b.joinedAt))[0];
+    this.hostToken = next ? next.token : (this.members.has(old) ? old : null);
+    if (!next) return;
+    this.touchHost();
+    const why = reason === 'afk' ? 'eski sahip hareketsiz kaldı' : reason === 'disconnect' ? 'eski sahibin bağlantısı koptu' : 'eski sahip ayrıldı';
+    this.manager.toast(this, `${next.nickname} artık sunucu sahibi (${why}).`);
+  }
+
+  // ---------- hazır / ayar
+  setReady(token, ready) {
+    const m = this.members.get(token);
+    if (!m) return { error: 'Bu sunucuda değilsin.' };
+    if (this.state !== 'lobby' && this.state !== 'countdown') return { error: 'Şu an hazır verilemez.' };
+    m.ready = !!ready;
+    m.inResults = false;
+    if (token === this.hostToken) this.touchHost();
+    if (!m.ready && this.state === 'countdown') this._abortCountdown();
+    this._evaluateStart();
+    this.changed();
+    return { ok: true, ready: m.ready };
+  }
+
+  updateSettings(token, patch = {}) {
+    if (this.system) return { error: 'Hızlı Sefer ayarları değiştirilemez.' };
+    if (token !== this.hostToken) return { error: 'Yalnız sunucu sahibi ayarları değiştirebilir.' };
+    if (this.state !== 'lobby') return { error: 'Sefer başladıktan sonra ayarlar değişmez.' };
+    const next = this._sanitizeSettings({ ...this.settings, ...patch }, this.members.get(token)?.nickname);
+    if (next.maxPlayers < this.members.size) return { error: 'Oyuncu sınırı içerideki oyuncu sayısından az olamaz.' };
+    const rulesChanged = ['duration', 'deploySec', 'botFill', 'maxPlayers'].some((k) => next[k] !== this.settings[k]);
+    this.settings = next;
+    if (rulesChanged) {
+      for (const m of this.members.values()) m.ready = false;
+      this.manager.toast(this, 'Sunucu kuralları değişti, hazır onayları sıfırlandı.');
+    }
+    this.touchHost();
+    this.changed();
+    return { ok: true };
+  }
+
+  touchHost() {
+    this._hostIdleSince = Date.now();
+    if (this._afkWarned) { this._afkWarned = false; this.changed(); }
+  }
+
+  /** Herkes hazırken sahip uzun süre hareketsiz kalırsa uyarır, sonra sahipliği devreder. LobbyManager saniyede bir çağırır. */
+  tickAfk(now) {
+    if (this.system || this.state !== 'lobby' || !this.hostToken) { this._afkSince = null; return; }
+    const host = this.members.get(this.hostToken);
+    const others = [...this.members.values()].filter((m) => m.token !== this.hostToken);
+    const waitingOnHost = !!host && !host.ready && others.length > 0 && others.every((m) => m.ready && m.connected);
+    if (!waitingOnHost) { this._afkSince = null; this._afkWarned = false; return; }
+    if (this._afkSince === null) this._afkSince = now;
+    const idle = now - Math.max(this._afkSince, this._hostIdleSince);
+    if (idle >= LOBBY_CFG.hostAfkTransferMs) {
+      this._afkSince = null;
+      this._afkWarned = false;
+      this._transferHost('afk');
+      this.changed();
+    } else if (idle >= LOBBY_CFG.hostAfkWarnMs && !this._afkWarned) {
+      this._afkWarned = true;
+      this.manager.toast(this, 'Herkes hazır! Sunucu sahibi 30 sn içinde hazır vermezse sahiplik devredilecek.');
+      this.changed();
+    }
+  }
+
+  // ---------- başlatma
+  _minPlayers() { return this.settings.botFill ? 1 : LOBBY_CFG.minPlayersNoBots; }
+
+  _evaluateStart() {
+    if (this.state !== 'lobby') return;
+    if (this.system && Date.now() < this.autoStartAt) return; // sistem odası ilk 30 sn'de başkalarını bekler
+    const ms = [...this.members.values()];
+    if (ms.length < this._minPlayers() || !ms.every((m) => m.ready && m.connected)) return;
+    this.state = 'countdown';
+    this.endsAt = Date.now() + LOBBY_CFG.countdownMs;
+    this._setTimer('countdown', LOBBY_CFG.countdownMs, () => this._enterDeploy());
+  }
+
+  _abortCountdown() {
+    if (this.state !== 'countdown') return;
+    this._clearTimer('countdown');
+    this.state = 'lobby';
+    this.endsAt = 0;
+  }
+
+  _systemStart() {
+    if (this.state !== 'lobby') return;
+    if (!this.members.size) return;
+    for (const m of this.members.values()) if (m.connected) m.ready = true;
+    // bağlantısı kopuk olan beklenmez
+    for (const m of [...this.members.values()]) if (!m.connected) this.leave(m.token, 'timeout');
+    this._evaluateStart();
+    this.changed();
+  }
+
+  _enterDeploy() {
+    if (this.state !== 'countdown') return;
+    const dur = LOBBY_CFG.durations[this.settings.duration];
+    this.continent = this.manager.blitz.createContinent({
+      league: 1,
+      lobbyId: this.id,
+      opts: { matchDur: dur.matchDur, tempo: dur.tempo, botFill: this.settings.botFill },
+      onEnded: () => this.onMatchEnded(),
+    });
+    this.continent.status = 'deploy';
+    this.matchNo += 1;
+    this.slotPicks.fill(null);
+    for (const m of this.members.values()) { m.slotIndex = null; m.locked = false; m.inResults = false; }
+    this.state = 'deploy';
+    const ms = this.settings.deploySec * 1000;
+    this.endsAt = Date.now() + ms;
+    this._setTimer('deploy', ms, () => this._finishDeploy());
+    this.manager._enterContinentRoom(this);
+    this.changed();
+  }
+
+  pickSlot(token, slotIndex, lock = false) {
+    if (this.state !== 'deploy') return { error: 'Yer seçimi aktif değil.' };
+    const m = this.members.get(token);
+    const i = Number(slotIndex);
+    if (!m) return { error: 'Bu sunucuda değilsin.' };
+    if (!Number.isInteger(i) || i < 0 || i >= LOBBY_CFG.maxSlots) return { error: 'Geçersiz kıyı.' };
+    if (m.locked) return { error: 'Kıyın kilitli.' };
+    const holder = this.slotPicks[i];
+    if (holder && holder !== token) return { error: 'Bu kıyı başka bir lord tarafından alındı.' };
+    if (m.slotIndex !== null && m.slotIndex !== i && this.slotPicks[m.slotIndex] === token) this.slotPicks[m.slotIndex] = null;
+    this.slotPicks[i] = token;
+    m.slotIndex = i;
+    if (lock) m.locked = true;
+    this._maybeShortenDeploy();
+    this.changed();
+    return { ok: true, slotIndex: i, locked: m.locked };
+  }
+
+  lockSlot(token) {
+    const m = this.members.get(token);
+    if (!m || this.state !== 'deploy') return { error: 'Yer seçimi aktif değil.' };
+    if (m.slotIndex === null) return { error: 'Önce bir kıyı seç.' };
+    m.locked = true;
+    this._maybeShortenDeploy();
+    this.changed();
+    return { ok: true, slotIndex: m.slotIndex, locked: true };
+  }
+
+  _maybeShortenDeploy() {
+    if (this.state !== 'deploy') return;
+    const active = [...this.members.values()].filter((m) => m.connected);
+    if (!active.length) return;
+    const allLocked = active.every((m) => m.locked);
+    const allPicked = active.every((m) => m.slotIndex !== null);
+    const target = allLocked ? LOBBY_CFG.deployEarlyLockMs : allPicked ? LOBBY_CFG.deployEarlyPickMs : null;
+    if (target === null) return;
+    const newEnd = Date.now() + target;
+    if (newEnd >= this.endsAt) return; // yalnız kısaltır
+    this.endsAt = newEnd;
+    this._setTimer('deploy', target, () => this._finishDeploy());
+  }
+
+  _finishDeploy() {
+    if (this.state !== 'deploy' || !this.continent) return;
+    this._clearTimer('deploy');
+    const assignments = [];
+    for (const m of this.members.values()) {
+      if (m.slotIndex === null) {
+        const auto = this.continent.pickFarthestFreeSlot(this.slotPicks);
+        if (auto < 0) continue;
+        this.slotPicks[auto] = m.token;
+        m.slotIndex = auto;
+        m.autoAssigned = true;
+      }
+      m.locked = true;
+      assignments.push({ token: m.token, nickname: m.nickname, color: m.color, slotIndex: m.slotIndex });
+    }
+    const res = this.continent.startFromLobby(assignments);
+    if (res?.error) { console.error('[lobby] startFromLobby', res.error); return; }
+    this.state = 'running';
+    this.endsAt = 0;
+    this.manager._attachPlayers(this);
+    this.changed();
+  }
+
+  // ---------- maç sonu / salona dönüş
+  onMatchEnded() {
+    if (this.state !== 'running') return;
+    this.state = 'ended';
+    this.endsAt = 0;
+    for (const m of this.members.values()) { m.ready = false; m.inResults = true; m.locked = false; }
+    this._setTimer('ended', LOBBY_CFG.endedTtlMs, () => { if (this.state === 'ended') this.manager.remove(this); });
+    this.changed();
+  }
+
+  returnToLobby(token) {
+    const m = this.members.get(token);
+    if (!m) return { error: 'Bu sunucuda değilsin.' };
+    if (this.state === 'ended') {
+      this._clearTimer('ended');
+      this.manager._disposeContinent(this);
+      this.state = 'lobby';
+      this.slotPicks.fill(null);
+      for (const o of this.members.values()) { o.slotIndex = null; o.locked = false; o.ready = false; }
+      if (this.system) {
+        this.autoStartAt = Date.now() + LOBBY_CFG.systemAutoStartMs;
+        this._setTimer('system', LOBBY_CFG.systemAutoStartMs, () => this._systemStart());
+      }
+      if (!this.system && !this.members.get(this.hostToken)?.connected) this._transferHost('disconnect');
+      this.touchHost();
+    } else if (this.state !== 'lobby') {
+      return { error: 'Sunucu henüz salona dönmeye hazır değil.' };
+    }
+    m.inResults = false;
+    m.ready = false;
+    this.changed();
+    return { ok: true };
+  }
+
+  changed() { this.manager._onLobbyChanged(this); }
+
+  // ---------- serileştirme
+  summary() {
+    const host = this.members.get(this.hostToken);
+    return {
+      id: this.id,
+      name: this.settings.name,
+      system: this.system,
+      host: host ? host.nickname : (this.system ? 'Hızlı Sefer' : '-'),
+      players: this.members.size,
+      maxPlayers: this.settings.maxPlayers,
+      duration: this.settings.duration,
+      durationLabel: LOBBY_CFG.durations[this.settings.duration].label,
+      botFill: this.settings.botFill,
+      locked: this.settings.visibility === 'private',
+      state: this.state,
+      season: this.continent?.season || 'spring',
+    };
+  }
+
+  snapshot(viewerToken) {
+    const now = Date.now();
+    return {
+      ...this.summary(),
+      inviteCode: this.inviteCode,
+      settings: { ...this.settings },
+      endsAt: this.endsAt,
+      autoStartAt: this.state === 'lobby' ? this.autoStartAt : 0,
+      serverNow: now,
+      matchNo: this.matchNo,
+      continentId: this.continent?.id || null,
+      afkWarning: this._afkWarned,
+      youAreHost: !!viewerToken && viewerToken === this.hostToken,
+      you: this.members.get(viewerToken)?.memberId || null,
+      members: [...this.members.values()]
+        .sort((a, b) => a.joinedAt - b.joinedAt)
+        .map((m) => ({
+          id: m.memberId,
+          nickname: m.nickname,
+          color: m.color,
+          trophies: m.trophies,
+          ready: m.ready,
+          locked: m.locked,
+          slotIndex: m.slotIndex,
+          connected: m.connected,
+          inResults: m.inResults,
+          isHost: m.token === this.hostToken,
+          isYou: m.token === viewerToken,
+        })),
+      slotPicks: this.slotPicks.map((t) => (t ? this.members.get(t)?.memberId || null : null)),
+    };
+  }
+
+  destroy() {
+    this._clearAllTimers();
+    this.manager._disposeContinent(this);
+  }
+}
+
+class LobbyManager {
+  /** @param io socket.io Server · @param blitz BlitzManager */
+  constructor(io, blitz) {
+    this.io = io;
+    this.blitz = blitz;
+    this.lobbies = new Map();
+    this.byInvite = new Map();
+    this.byToken = new Map();
+    this._listDirty = false;
+    this._lastListSig = '';
+    this._rate = new Map();
+    this._listTimer = setInterval(() => this._flushList(), LOBBY_CFG.listThrottleMs);
+    this._afkTimer = setInterval(() => {
+      const n = Date.now();
+      for (const l of this.lobbies.values()) l.tickAfk(n);
+    }, 1000);
+    this._listTimer.unref?.();
+    this._afkTimer.unref?.();
+  }
+
+  shutdown() {
+    clearInterval(this._listTimer);
+    clearInterval(this._afkTimer);
+    for (const l of [...this.lobbies.values()]) this.remove(l);
+  }
+
+  _uniqueInviteCode() {
+    let c = randCode();
+    while (this.byInvite.has(c)) c = randCode();
+    return c;
+  }
+
+  /** Basit hız sınırı: 5 sn'de en fazla 30 lobi olayı (sahte/bot istemcinin sunucuyu boğmasını önler) */
+  allow(token) {
+    const now = Date.now();
+    const r = this._rate.get(token) || { t: now, n: 0 };
+    if (now - r.t > LOBBY_CFG.rateWindowMs) { r.t = now; r.n = 0; }
+    r.n += 1;
+    this._rate.set(token, r);
+    if (this._rate.size > 5000) this._rate.clear();
+    return r.n <= LOBBY_CFG.rateMax;
+  }
+
+  current(token) {
+    const id = this.byToken.get(token);
+    return (id && this.lobbies.get(id)) || null;
+  }
+
+  _register(l) {
+    this.lobbies.set(l.id, l);
+    this.byInvite.set(l.inviteCode, l.id);
+    this._listDirty = true;
+  }
+
+  create(profile, socket, settings = {}) {
+    if (this.lobbies.size >= LOBBY_CFG.maxLobbies) return { error: 'Şu an çok fazla sunucu var, biraz sonra yeniden dene.' };
+    const cur = this.current(profile.token);
+    if (cur && cur.state !== 'lobby' && cur.state !== 'ended') return { error: 'Önce bulunduğun seferden ayrılmalısın.' };
+    const l = new Lobby({ manager: this, hostProfile: profile, settings });
+    this._register(l);
+    return this.join(profile, socket, { lobbyId: l.id });
+  }
+
+  join(profile, socket, { lobbyId = null, inviteCode = null } = {}) {
+    let id = lobbyId;
+    if (!id && inviteCode) id = this.byInvite.get(String(inviteCode).trim().toUpperCase());
+    const l = id ? this.lobbies.get(id) : null;
+    if (!l) return { error: 'Sunucu bulunamadı. Kod yanlış ya da sunucu kapanmış olabilir.' };
+    const prevId = this.byToken.get(profile.token);
+    if (prevId && prevId !== l.id) {
+      const prev = this.lobbies.get(prevId);
+      if (prev && (prev.state === 'countdown' || prev.state === 'deploy')) return { error: 'Başlamak üzere olan bir seferdesin.' };
+      this.leaveCurrent(profile.token, socket);
+    }
+    const r = l.join(profile, socket);
+    if (r.error) {
+      if (!l.members.size && !l.system) this.remove(l);
+      return r;
+    }
+    this.byToken.set(profile.token, l.id);
+    socket.join(`lobby:${l.id}`);
+    socket.data.lobbyId = l.id;
+    // Sefer zaten sürüyorsa (yeniden bağlanma) kıta odasına da kat
+    if ((l.state === 'deploy' || l.state === 'running' || l.state === 'ended') && l.continent) {
+      socket.join(l.continent.roomName);
+      socket.data.continentId = l.continent.id;
+    }
+    return { ok: true, lobby: l.snapshot(profile.token) };
+  }
+
+  /** Hızlı Sefer: uygun açık odaya katıl + otomatik hazır. Yoksa botlu sistem odası (30 sn sonra kendiliğinden başlar). */
+  quickPlay(profile, socket) {
+    const cur = this.current(profile.token);
+    if (cur && (cur.state === 'countdown' || cur.state === 'deploy' || cur.state === 'running')) {
+      return { error: 'Zaten bir seferdesin.' };
+    }
+    const open = [...this.lobbies.values()]
+      .filter((l) => l.state === 'lobby'
+        && l.settings.visibility === 'public'
+        && !l.banned.has(profile.token)
+        && l.members.size < l.settings.maxPlayers)
+      .sort((a, b) => (Number(b.system) - Number(a.system)) || (b.members.size - a.members.size) || (a.createdAt - b.createdAt));
+    let l = open[0];
+    if (!l) {
+      if (this.lobbies.size >= LOBBY_CFG.maxLobbies) return { error: 'Şu an çok fazla sunucu var, biraz sonra yeniden dene.' };
+      l = new Lobby({ manager: this, system: true, settings: { maxPlayers: 8 } });
+      this._register(l);
+    }
+    const r = this.join(profile, socket, { lobbyId: l.id });
+    if (r.error) return r;
+    l.setReady(profile.token, true);
+    return { ok: true, quick: true, lobby: l.snapshot(profile.token) };
+  }
+
+  leaveCurrent(token, socket = null) {
+    const l = this.current(token);
+    this.byToken.delete(token);
+    if (!l) return { ok: true };
+    if (socket) {
+      socket.leave(`lobby:${l.id}`);
+      if (l.continent) socket.leave(l.continent.roomName);
+      socket.data.lobbyId = null;
+      socket.data.continentId = null;
+      socket.data.playerId = null;
+    }
+    l.leave(token, 'left');
+    return { ok: true };
+  }
+
+  onDisconnect(token, socketId) {
+    const l = this.current(token);
+    if (!l) return false;
+    l.onDisconnect(token, socketId);
+    return true;
+  }
+
+  publicList() {
+    return [...this.lobbies.values()]
+      .filter((l) => l.settings.visibility === 'public' && (l.state === 'lobby' || l.state === 'countdown') && l.members.size > 0)
+      .sort((a, b) => (Number(b.system) - Number(a.system)) || (b.members.size - a.members.size) || (b.createdAt - a.createdAt))
+      .slice(0, 100)
+      .map((l) => l.summary());
+  }
+
+  _onLobbyChanged(l) {
+    this._listDirty = true;
+    for (const m of l.members.values()) {
+      if (m.socketId) this.io.to(m.socketId).emit('lobby:state', l.snapshot(m.token));
+    }
+  }
+
+  _flushList() {
+    if (!this._listDirty) return;
+    this._listDirty = false;
+    const list = this.publicList();
+    const sig = JSON.stringify(list);
+    if (sig === this._lastListSig) return;
+    this._lastListSig = sig;
+    this.io.to('lobby:browser').emit('lobby:list', list);
+  }
+
+  toast(l, text) {
+    this.io.to(`lobby:${l.id}`).emit('lobby:toast', { text });
+  }
+
+  _afterKick(token, socketId, l) {
+    this.byToken.delete(token);
+    const s = socketId ? this.io.sockets?.sockets?.get(socketId) : null;
+    if (s) { s.leave(`lobby:${l.id}`); s.data.lobbyId = null; }
+    if (socketId) this.io.to(socketId).emit('lobby:kicked', { lobbyName: l.settings.name });
+  }
+
+  _sockets(l) {
+    const out = [];
+    for (const m of l.members.values()) {
+      const s = m.socketId ? this.io.sockets?.sockets?.get(m.socketId) : null;
+      out.push([m, s || null]);
+    }
+    return out;
+  }
+
+  _enterContinentRoom(l) {
+    const c = l.continent;
+    for (const [m, s] of this._sockets(l)) {
+      if (!s) continue;
+      s.join(c.roomName);
+      s.data.continentId = c.id;
+      s.data.playerId = null;
+      s.emit('continent:init', { profile: s.data.profile, lobbyId: l.id, deploy: true, ...c.getInitPayload(null) });
+    }
+  }
+
+  _attachPlayers(l) {
+    const c = l.continent;
+    for (const [m, s] of this._sockets(l)) {
+      const pid = c.tokenToPlayerId.get(m.token);
+      const p = pid && c.players.get(pid);
+      if (!p) continue;
+      if (s && m.connected) {
+        c.attachSocket(p, s);
+        s.emit('continent:init', { profile: s.data.profile, lobbyId: l.id, ...c.getInitPayload(p.id) });
+      } else {
+        p.connected = false;
+        p.disconnectedAt = Date.now();
+        p.graceAiActive = true;
+      }
+    }
+  }
+
+  _disposeContinent(l) {
+    const c = l.continent;
+    if (!c) return;
+    for (const [, s] of this._sockets(l)) {
+      if (!s) continue;
+      s.leave(c.roomName);
+      if (s.data.continentId === c.id) { s.data.continentId = null; s.data.playerId = null; }
+    }
+    this.blitz.disposeContinent(c);
+    l.continent = null;
+  }
+
+  remove(l) {
+    if (!this.lobbies.has(l.id)) return;
+    l.destroy();
+    this.lobbies.delete(l.id);
+    if (this.byInvite.get(l.inviteCode) === l.id) this.byInvite.delete(l.inviteCode);
+    for (const t of l.members.keys()) if (this.byToken.get(t) === l.id) this.byToken.delete(t);
+    this._listDirty = true;
+  }
+}
+
+module.exports = { LobbyManager, Lobby, LOBBY_CFG };

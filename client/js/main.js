@@ -4,6 +4,7 @@ import { BlitzScene } from './scene.js';
 import { store, IS_MOBILE } from './store.js';
 import { getSavedProfile } from './perf.js';
 import { sfx, unlockAudio } from './sfx.js';
+import { LobbyUi } from './lobbyUi.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -1274,11 +1275,34 @@ function connectServer() {
   const savedNick = getSavedNick();
   if (nickInput && savedNick) nickInput.value = savedNick;
 
+  let inviteUsed = false;
   socket.on('connect', () => {
     socket.emit('auth', { token: getOrMakeToken(), nickname: (nickInput?.value || savedNick || '').trim(), inviteCode: urlInvite || null }, (res) => {
       if (!res?.ok) return showToast(res?.error || 'Bağlantı hatası');
-      applyContinentInit(res, !!res.reconnected);
+      if (res.profile) store.profile = res.profile;
+      if (res.continent) applyContinentInit(res, !!res.reconnected); // yeniden bağlanma: maç verisi ack ile de gelir
+      LobbyUi.onAuth(res);
+      if (!res.lobby && urlInvite && !inviteUsed && !res.reconnected) {
+        inviteUsed = true;
+        history.replaceState(null, '', location.pathname);
+        LobbyUi.joinByCode(urlInvite);
+      }
     });
+  });
+
+  LobbyUi.init({
+    getSocket: () => socket,
+    store,
+    showToast,
+    haptic,
+    sfx,
+    // Ana ekrana dönüş: vitrin kıtasını yeniden iste (auth, lobide olmayan oyuncuya vitrin gönderir)
+    onGoHome: () => {
+      document.getElementById('endModal')?.classList.add('hidden');
+      socket.emit('auth', { token: getOrMakeToken(), nickname: (nickInput?.value || getSavedNick() || '').trim() }, () => {});
+    },
+    // Esc ile oyun içi bir seçim/araç iptal edildiyse menü açılmaz
+    consumeGameEscape: () => performance.now() - (store._escConsumedAt || 0) < 80,
   });
 
   socket.on('continent:init', (payload) => applyContinentInit(payload, false));
@@ -1322,6 +1346,7 @@ function connectServer() {
 
   socket.on('continent:ended', (ev) => {
     if (ev.continentId !== store.continentId) return;
+    if (!store.myPlayerId) return; // yer seçimi/izleyici: sonuç kartı yalnız oyunculara
     store.mode = 'ended'; setTool(0); setDemolishMode(false); store.selectedUnitIds.clear(); refreshSelectionUi(); store.closeTray(); showEndModal(ev);
   });
 }
@@ -1349,7 +1374,6 @@ function applyContinentInit(data, isReconnect) {
     if (nickInput && !nickInput.value) nickInput.value = store.profile.nickname;
     $('landTrophies').textContent = String(store.profile.trophies ?? 0);
   }
-  $('landInviteCode').textContent = store.inviteCode || '----';
   $('endModal')?.classList.add('hidden');
   setTool(0); store.closeTray();
   refreshCardStates();
@@ -1359,6 +1383,7 @@ function applyContinentInit(data, isReconnect) {
     enterPlayingMode(store.players[data.myPlayerId]?.homeZoneId, !isReconnect);
   } else {
     store.myPlayerId = null; store.mode = 'landing';
+    store.showcase = !!data.showcase;
     app.classList.remove('mode-playing'); app.classList.add('mode-landing');
     $('gameHud')?.setAttribute('aria-hidden', 'true');
   }
@@ -1512,15 +1537,14 @@ function setupUiHandlers() {
     if (socket?.connected && store.mode === 'landing') socket.emit('auth', { token: getOrMakeToken(), nickname: val });
   });
 
-  $('btnCopyInvite')?.addEventListener('click', () => {
-    const code = store.inviteCode || '';
-    navigator.clipboard?.writeText(`${location.origin}/?invite=${code}`).catch(() => {});
-    showToast(`Kod kopyalandı: ${code}`);
-  });
+  $('btnCopyInvite')?.addEventListener('click', () => { haptic('light'); LobbyUi.joinByCode(''); });
 
   store.claimSlot = (slotIndex, quick = false) => {
     unlockAudio();
     if (!socket?.connected) return;
+    // Yer seçimindeyse kıyı ayır; ana ekrandaysa (vitrin) önce sunucu seçilmeli
+    if (LobbyUi.pickSlot(slotIndex)) return;
+    if (store.showcase || store.lobby) { showToast('Önce bir sunucuya katıl.'); LobbyUi.openBrowser(); return; }
     socket.emit('continent:claimSlot', { slotIndex, quick }, (res) => {
       if (res?.error) return showToast(res.error);
       sfx.build?.();
@@ -1699,12 +1723,14 @@ function setupUiHandlers() {
     store.commandUnits({ unitIds: [...store.selectedUnitIds], wx, wy });
   };
 
-  $('btnQuickDrop')?.addEventListener('click', () => { haptic('medium'); store.claimSlot(null, true); });
-  $('btnNewContinent')?.addEventListener('click', () => {
-    haptic('light');
-    socket?.emit('continent:newContinent', {});
+  $('btnQuickDrop')?.addEventListener('click', () => { haptic('medium'); unlockAudio(); LobbyUi.openBrowser(); });
+  $('btnQuickPlay')?.addEventListener('click', () => { unlockAudio(); LobbyUi.quickPlay(); });
+  $('btnPlayAgain')?.addEventListener('click', () => {
+    haptic('medium');
+    if (LobbyUi.inLobby) LobbyUi.returnToLobby().then((r) => { if (!r.error) $('endModal')?.classList.add('hidden'); });
+    else { $('endModal')?.classList.add('hidden'); LobbyUi.openBrowser(); }
   });
-  $('btnPlayAgain')?.addEventListener('click', () => socket?.emit('continent:newContinent', {}));
+  $('btnEndHome')?.addEventListener('click', () => { haptic('light'); LobbyUi.leave(); });
   $('seasonBadge')?.addEventListener('click', () => { haptic('light'); setTool(0); store.closeTray(); store.scene?.toggleWorldZoom(); });
 
   window.addEventListener('contextmenu', (e) => {
@@ -1720,6 +1746,8 @@ function setupUiHandlers() {
     if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
     const k = e.key.toLowerCase();
     if (k === 'escape') {
+      const busy = store.rallyPlacementMode || store.selectMode === 'box' || store.demolishMode || store.selectedStructIds.size > 0 || store.tool || store.selectedUnitIds.size > 0;
+      if (busy) store._escConsumedAt = performance.now();
       if (store.rallyPlacementMode) setRallyMode(false);
       else if (store.selectMode === 'box') setSelectMode('pan');
       else if (store.demolishMode || store.selectedStructIds.size > 0) setDemolishMode(false);

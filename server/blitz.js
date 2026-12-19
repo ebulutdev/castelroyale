@@ -432,8 +432,22 @@ function makeInviteCode() {
 }
 
 class BlitzContinent {
-  constructor({ id, seed, inviteCode, league = 1, timeScale = BLITZ_CONFIG.timeScale, io, dbStore, onArchive }) {
+  constructor({ id, seed, inviteCode, league = 1, timeScale = BLITZ_CONFIG.timeScale, io, dbStore, onArchive, lobbyId = null, opts = {}, onEnded = null }) {
     this.id = id;
+    this.lobbyId = lobbyId;
+    this.onEnded = onEnded;
+    // Oda başına süre/tempo ayarı (lobi): mevsim ve barış süreleri maç süresine oranlı ölçeklenir.
+    // tempo yalnız oyuncu ilerlemesine (üretim, inşa/yükseltme, eğitim) uygulanır; savaş/hareket hızı değişmez.
+    const matchDur = Math.max(120, Number(opts.matchDur) || BLITZ_CONFIG.matchDur);
+    const k = matchDur / BLITZ_CONFIG.matchDur;
+    this.cfg = {
+      matchDur,
+      peaceDur: Math.round(BLITZ_CONFIG.peaceDur * k),
+      seasonDurs: SEASON_DURS.map((d) => d * k),
+      botFillDelay: BLITZ_CONFIG.botFillDelay,
+      tempo: Math.max(0.5, Math.min(2, Number(opts.tempo) || 1)),
+      botFill: opts.botFill !== false,
+    };
     this.seed = seed;
     this.inviteCode = inviteCode;
     this.league = league;
@@ -1155,7 +1169,7 @@ class BlitzContinent {
 
   canAcceptNewPlayer() {
     if (this.status === 'ended') return false;
-    if (this.elapsed >= BLITZ_CONFIG.peaceDur) return false;
+    if (this.elapsed >= this.cfg.peaceDur) return false;
     return this.slots.some((s) => {
       if (s === null) return true;
       const p = this.players.get(s);
@@ -1335,6 +1349,8 @@ class BlitzContinent {
 
   claimSlot({ socket, profile, slotIndex = null, quick = false, friendToken = null }) {
     if (this.status === 'ended') return { error: 'Bu kıta tamamlandı.' };
+    // Lobiye bağlı kıtalara (ve vitrin kıtasına) yalnız lobi akışıyla girilir
+    if (this.lobbyId || this.status === 'deploy') return { error: 'Bu kıtaya sunucu salonundan katılmalısın.' };
     const existingId = this.tokenToPlayerId.get(profile.token);
     if (existingId && this.players.has(existingId)) {
       const existing = this.players.get(existingId);
@@ -1351,7 +1367,7 @@ class BlitzContinent {
       const occId = this.slots[idx];
       if (occId !== null) {
         const occP = this.players.get(occId);
-        if (occP && occP.isBot && this.elapsed < BLITZ_CONFIG.peaceDur) {
+        if (occP && occP.isBot && this.elapsed < this.cfg.peaceDur) {
           this._removePlayerEntity(occId);
         } else {
           return { error: 'Bu kıyı az önce doldu, başka bir boş kıyı seç.' };
@@ -1390,7 +1406,7 @@ class BlitzContinent {
       if (this.slots[i] === null) empty.push(i);
       else if (this.players.get(this.slots[i])?.isBot) botSlots.push(i);
     }
-    const pool = empty.length ? empty : (this.elapsed < BLITZ_CONFIG.peaceDur ? botSlots : []);
+    const pool = empty.length ? empty : (this.elapsed < this.cfg.peaceDur ? botSlots : []);
     if (!pool.length) return -1;
     let pick = pool[0];
     if (friendToken && this.tokenToPlayerId.has(friendToken)) {
@@ -1538,7 +1554,7 @@ class BlitzContinent {
           return { error: 'Dağ veya göl üstüne karakol kurulamaz!' };
         }
       }
-      if (z.isSpawn && this.elapsed < BLITZ_CONFIG.peaceDur) return { error: 'Boş kıyı yuvaları ilk 60 sn korumalı.' };
+      if (z.isSpawn && this.elapsed < this.cfg.peaceDur) return { error: `Boş kıyı yuvaları ilk ${this.cfg.peaceDur} sn korumalı.` };
       const existingOutposts = p.structures.filter((s) => s.code === 17 && s.hp > 0).length;
       const opCost = getOutpostBuildCost(existingOutposts);
       const touchesMine = z.neighbors.some((nid) => this.zoneOwners[nid] === p.id);
@@ -1671,10 +1687,11 @@ class BlitzContinent {
 
   /** Yükseltmeyi başlatır: kaynak zaten düşüldü; yapı sayaç dolana kadar mevcut seviyesiyle çalışmaya devam eder */
   _beginUpgrade(p, st, { toLv = null, toCode = null, dur = 2, cost = null }) {
+    const effDur = (Number(dur) || 0) / this.cfg.tempo;
     st.upg = {
       toLv, toCode,
-      dur,
-      until: this.elapsed + dur,
+      dur: effDur,
+      until: this.elapsed + effDur,
       cost: cost || { gold: 0, wood: 0, food: 0 },
     };
     if (st.code === 99) p.castleUpgradingUntil = st.upg.until;
@@ -2669,21 +2686,22 @@ class BlitzContinent {
   }
 
   _tick() {
-    if (this.status === 'ended') return;
+    if (this.status === 'ended' || this.status === 'deploy') return;
     const dt = (BLITZ_CONFIG.tickMs / 1000) * this.timeScale;
     this.tickCount++;
 
     if (this.status === 'running') {
       this.elapsed += dt;
-      if (!this.botsSpawned && this.elapsed >= BLITZ_CONFIG.botFillDelay) this._fillRemainingWithBots();
+      if (this.cfg.botFill && !this.botsSpawned && this.elapsed >= this.cfg.botFillDelay) this._fillRemainingWithBots();
 
       // Asimetrik mevsim süreleri: İlkbahar 210s · Yaz 210s · Sonbahar 200s · Kış 100s (kış daha kısa!)
       let accSeason = 0;
       let seasonIdx = SEASONS.length - 1;
       let seasonProg = 1;
-      for (let si = 0; si < SEASON_DURS.length; si++) {
-        const sd = SEASON_DURS[si];
-        if (this.elapsed < accSeason + sd || si === SEASON_DURS.length - 1) {
+      const sDurs = this.cfg.seasonDurs;
+      for (let si = 0; si < sDurs.length; si++) {
+        const sd = sDurs[si];
+        if (this.elapsed < accSeason + sd || si === sDurs.length - 1) {
           seasonIdx = si;
           seasonProg = Math.max(0, Math.min(1, (this.elapsed - accSeason) / sd));
           break;
@@ -2717,9 +2735,12 @@ class BlitzContinent {
 
         const rates = this._computeRates(p);
         const cap = getStorageCap(p.castleLvl);
-        p.gold = Math.min(cap, Math.max(0, p.gold + rates.gold * dt));
-        p.food = Math.min(cap, Math.max(0, p.food + rates.food * dt));
-        p.wood = Math.min(cap, Math.max(0, p.wood + rates.wood * dt));
+        // Tempo: kısa maçta pozitif gelir hızlanır; net negatif (aç ordu) akış ölçeklenmez
+        const tg = this.cfg.tempo;
+        const tr = (v) => (v > 0 ? v * tg : v);
+        p.gold = Math.min(cap, Math.max(0, p.gold + tr(rates.gold) * dt));
+        p.food = Math.min(cap, Math.max(0, p.food + tr(rates.food) * dt));
+        p.wood = Math.min(cap, Math.max(0, p.wood + tr(rates.wood) * dt));
         p.starving = p.food <= 0.1;
 
         this._tickWinterSurvival(p, dt);
@@ -2735,7 +2756,7 @@ class BlitzContinent {
           // Ana Kale: Kılıçlı Kalkanlı Asker + periyodik Ağır Şövalye (temel üretim bir tık yavaşlatıldı; Kale Sv. ile hızlanır!)
           if (st.code === 99) {
             const soldierSec = 7.4 / (1 + (st.level - 1) * 0.22);
-            st._trainAcc = (st._trainAcc || 0) + (dt * trainSpeedMult) / soldierSec;
+            st._trainAcc = (st._trainAcc || 0) + (dt * trainSpeedMult * this.cfg.tempo) / soldierSec;
             if (st._trainAcc >= 1) {
               if (p.food >= UNIT_STATS.soldier.food && p.army < p.armyCap) {
                 st._trainAcc -= 1;
@@ -2837,7 +2858,7 @@ class BlitzContinent {
         this.leaderId = topId;
       }
 
-      if (this.elapsed >= BLITZ_CONFIG.matchDur) {
+      if (this.elapsed >= this.cfg.matchDur) {
         this._finishMatch();
         return;
       }
@@ -2954,7 +2975,7 @@ class BlitzContinent {
 
   _tickWolfDens(dt) {
     const hungerRate = this.season === 'winter' ? 1.85 : this.season === 'summer' ? 0.85 : 1.20;
-    const peaceActive = this.elapsed < BLITZ_CONFIG.peaceDur;
+    const peaceActive = this.elapsed < this.cfg.peaceDur;
 
     for (const den of this.wolfDens) {
       if (den.howlCd > 0) den.howlCd = Math.max(0, den.howlCd - dt);
@@ -4892,7 +4913,7 @@ class BlitzContinent {
       for (const nid of z.neighbors || []) {
         if (this.zoneOwners[nid] !== null || borderNeutrals.has(nid)) continue;
         const nz = this.continent.zones[nid];
-        if (!nz || (nz.isSpawn && this.elapsed < BLITZ_CONFIG.peaceDur)) continue;
+        if (!nz || (nz.isSpawn && this.elapsed < this.cfg.peaceDur)) continue;
         const hasDen = this.wolfDens.some((d) => d.zoneId === nid && !d.destroyed);
         const hasWild = [...this.units.values()].some((u) => u.ownerId === 'wild' && u.zoneId === nid && u.hp > 0);
         const bioVal = nz.biome === 'rune' ? 44 : nz.biome === 'mine' ? 36 : nz.biome === 'forest' ? 30 : (nz.biome === 'fertile' || nz.biome === 'lake_fish') ? 28 : 22;
@@ -4937,7 +4958,7 @@ class BlitzContinent {
     // =========================================================================
     const raidStep = myUnits.length >= 28 ? 3.2 : 2.0;
     p._botRaidCd = Math.max(0, (p._botRaidCd ?? 10) - raidStep);
-    if (!intruder && this.elapsed >= BLITZ_CONFIG.peaceDur && p._botRaidCd <= 0 && myUnits.length >= 9) {
+    if (!intruder && this.elapsed >= this.cfg.peaceDur && p._botRaidCd <= 0 && myUnits.length >= 9) {
       // Komşu düşman bölgelerini veya zayıf rakipleri tara
       let bestTarget = null, bestVal = -Infinity;
       for (const zid of ownedZones) {
@@ -5000,7 +5021,8 @@ class BlitzContinent {
       p.rewardClaimed = true;
       rewardsByPlayer[p.id] = { rank: i + 1, ...rw, profile: res.profile };
     }
-    this.io.to(this.roomName).emit('continent:ended', { continentId: this.id, standings, rewardsByPlayer });
+    this.io.to(this.roomName).emit('continent:ended', { continentId: this.id, standings, rewardsByPlayer, lobbyId: this.lobbyId });
+    try { this.onEnded?.(this); } catch (e) { console.error('[blitz] onEnded', e); }
   }
 
   _publicPlayerSummary(p) {
@@ -5079,8 +5101,8 @@ class BlitzContinent {
     for (const p of this.players.values()) players[p.id] = this._publicPlayerSummary(p);
     return {
       continentId: this.id, inviteCode: this.inviteCode, league: this.league, timeScale: this.timeScale,
-      status: this.status, elapsed: Number(this.elapsed.toFixed(2)), matchDur: BLITZ_CONFIG.matchDur,
-      seasonDur: BLITZ_CONFIG.seasonDur, peaceDur: BLITZ_CONFIG.peaceDur, season: this.season,
+      status: this.status, elapsed: Number(this.elapsed.toFixed(2)), matchDur: this.cfg.matchDur,
+      seasonDur: BLITZ_CONFIG.seasonDur, peaceDur: this.cfg.peaceDur, tempo: this.cfg.tempo, lobbyId: this.lobbyId, season: this.season,
       seasonProgress: Number(this.seasonProgress.toFixed(3)), lakesFrozen: this.lakesFrozen,
       stormRing: this.stormRing, leaderId: this.leaderId, continent: this.continent,
       slots: this.slots, zoneOwners: this.zoneOwners, contestedZones: [...this.contestedZones],
@@ -5148,8 +5170,8 @@ class BlitzContinent {
     this.io.to(this.roomName).emit('continent:state', {
       continentId: this.id, srvTs, dtMs, status: this.status,
       elapsed: Number(this.elapsed.toFixed(2)),
-      timeLeft: Math.max(0, Number((BLITZ_CONFIG.matchDur - this.elapsed).toFixed(1))),
-      peaceLeft: Math.max(0, Number((BLITZ_CONFIG.peaceDur - this.elapsed).toFixed(1))),
+      timeLeft: Math.max(0, Number((this.cfg.matchDur - this.elapsed).toFixed(1))),
+      peaceLeft: Math.max(0, Number((this.cfg.peaceDur - this.elapsed).toFixed(1))),
       season: this.season, seasonProgress: Number(this.seasonProgress.toFixed(3)),
       lakesFrozen: this.lakesFrozen, stormRing: this.stormRing, leaderId: this.leaderId,
       slots: this.slots, zoneOwners: this.zoneOwners, contestedZones: [...this.contestedZones],
@@ -5157,7 +5179,75 @@ class BlitzContinent {
     });
   }
 
-  destroy() { clearInterval(this._timer); }
+  /**
+   * Lobi yer seçimi bitince TÜM krallıkları aynı anda kurar; saat sıfırdan başlar (herkes eşit).
+   * assignments: [{ token, nickname, color, slotIndex }]
+   */
+  startFromLobby(assignments) {
+    if (this.status !== 'deploy') return { error: 'Kıta yer seçimi durumunda değil.' };
+    const created = [];
+    for (const a of assignments) {
+      const idx = Number(a.slotIndex);
+      if (!Number.isInteger(idx) || idx < 0 || idx > 7 || this.slots[idx] !== null) continue;
+      const existing = this.tokenToPlayerId.get(a.token);
+      if (existing && this.players.has(existing)) continue;
+      const p = this._createPlayerEntity({
+        id: `p_${String(a.token).slice(0, 10)}`, token: a.token, nickname: a.nickname,
+        color: a.color, isBot: false, slotIndex: idx,
+      });
+      p.connected = false; p.socketId = null; // socket'ler lobi tarafından attachSocket ile bağlanır
+      created.push(p);
+    }
+    this.status = 'running';
+    this.elapsed = 0;
+    if (this.cfg.botFill) this._fillRemainingWithBots();
+    else this.botsSpawned = true;
+    this.hasBurst = true;
+    return { ok: true, players: created };
+  }
+
+  /** _pickAutoSlot'un yan etkisiz hali: verilen rezervasyonlara (slotIndex -> doluysa truthy) göre rakiplere en uzak boş kıyı */
+  pickFarthestFreeSlot(picks) {
+    const free = [];
+    const taken = [];
+    for (let i = 0; i < 8; i++) {
+      if (picks[i] || this.slots[i] !== null) taken.push(this.continent.spawnZoneIds[i]);
+      else free.push(i);
+    }
+    if (!free.length) return -1;
+    if (!taken.length) return free[Math.floor(Math.random() * free.length)];
+    let best = free[0];
+    let bestD = -1;
+    for (const s of free) {
+      const sz = this.continent.spawnZoneIds[s];
+      let minD = Infinity;
+      for (const oz of taken) minD = Math.min(minD, distanceKm(this.continent, sz, oz));
+      if (minD > bestD) { bestD = minD; best = s; }
+    }
+    return best;
+  }
+
+  /** Maçtan bilinçli ayrılma: krallık yok olmaz, bot (graceAi) yönetir; aynı token ile dönülebilir */
+  handleLeave(playerId) {
+    const p = this.players.get(playerId);
+    if (!p || p.isBot || this.status === 'ended') return;
+    p.connected = false;
+    p.socketId = null;
+    p.disconnectedAt = Date.now();
+    p.graceAiActive = true;
+    p.leftByChoice = true;
+  }
+
+  destroy() {
+    clearInterval(this._timer);
+    this._timer = null;
+    this.status = 'ended';
+    this.units.clear();
+    this.players.clear();
+    this.tokenToPlayerId.clear();
+    this.cellOcc.clear();
+    this.pendingEvents.length = 0;
+  }
 }
 
 class BlitzManager {
@@ -5168,15 +5258,34 @@ class BlitzManager {
     this.byInvite = new Map();
   }
 
-  createContinent({ league = 1, seed = null } = {}) {
+  createContinent({ league = 1, seed = null, lobbyId = null, opts = {}, onEnded = null } = {}) {
     const id = `c_${crypto.randomBytes(4).toString('hex')}`;
     const finalSeed = seed ?? 254052;
     let inviteCode = makeInviteCode();
     while (this.byInvite.has(inviteCode)) inviteCode = makeInviteCode();
-    const c = new BlitzContinent({ id, seed: finalSeed, inviteCode, league, io: this.io, dbStore: this.dbStore });
+    const c = new BlitzContinent({
+      id, seed: finalSeed, inviteCode, league, io: this.io, dbStore: this.dbStore, lobbyId, opts,
+      onEnded: (cc) => { try { onEnded?.(cc); } finally { this._scheduleDispose(cc); } },
+    });
     this.continents.set(id, c);
     this.byInvite.set(inviteCode, id);
     return c;
+  }
+
+  /** Biten kıtayı bellekten tamamen kaldırır (timer + Map'ler). Lobiye bağlı kıtalar lobi tarafından da erken silinebilir. */
+  disposeContinent(c) {
+    if (!c) return;
+    clearTimeout(c._disposeTimer);
+    c.destroy();
+    if (this.continents.get(c.id) === c) this.continents.delete(c.id);
+    if (this.byInvite.get(c.inviteCode) === c.id) this.byInvite.delete(c.inviteCode);
+  }
+
+  _scheduleDispose(c) {
+    // Sonuç ekranındaki oyuncular için 10 dk tutulur, sonra sızıntı olmasın diye silinir
+    clearTimeout(c._disposeTimer);
+    c._disposeTimer = setTimeout(() => this.disposeContinent(c), 10 * 60_000);
+    c._disposeTimer.unref?.();
   }
 
   findActiveMatchForToken(token) {
@@ -5185,10 +5294,20 @@ class BlitzManager {
       const pid = c.tokenToPlayerId.get(token);
       if (pid) {
         const p = c.players.get(pid);
-        if (p && !p.eliminatedAt) return { continent: c, player: p };
+        if (p && !p.eliminatedAt && !p.leftByChoice) return { continent: c, player: p };
       }
     }
     return null;
+  }
+
+  /** Ana ekran arka planı için tek, hiç ilerlemeyen vitrin kıtası (kimse katılamaz) */
+  getShowcase() {
+    if (this._showcase && this.continents.get(this._showcase.id) === this._showcase) return this._showcase;
+    const c = this.createContinent({ lobbyId: '__showcase' });
+    c.status = 'deploy';
+    clearInterval(c._timer);
+    this._showcase = c;
+    return c;
   }
 
   findOrCreateOpenContinent({ inviteCode = null, league = 1 } = {}) {
@@ -5197,7 +5316,7 @@ class BlitzManager {
       const cid = this.byInvite.get(code);
       if (cid) { const c = this.continents.get(cid); if (c && c.status !== 'ended') return c; }
     }
-    for (const c of this.continents.values()) if (c.canAcceptNewPlayer() && c.league === league) return c;
+    for (const c of this.continents.values()) if (!c.lobbyId && c.canAcceptNewPlayer() && c.league === league) return c;
     return this.createContinent({ league });
   }
 }

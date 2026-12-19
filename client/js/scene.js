@@ -4654,6 +4654,32 @@ export class BlitzScene extends Phaser.Scene {
         const cx = z.cx * WORLD_SCALE;
         const cy = z.cy * WORLD_SCALE;
         const isHover = this.hoverZoneId === z.id;
+        // Lobi yer seçimi: ayrılmış kıyı, ayıran lordun krallık renginde sancak-mühür olarak görünür
+        const pick = store.deployPicks?.[s];
+        if (pick) {
+          const col = Phaser.Display.Color.HexStringToColor(pick.color || '#b39a73').color;
+          const rr = (pick.mine ? 19 : 16) * px;
+          if (pick.mine) {
+            g.fillStyle(0xffe08a, 0.18 + pulse * 0.14);
+            g.fillCircle(cx, cy, rr + (4 + pulse * 5) * px);
+          }
+          g.fillStyle(0x040910, 0.5);
+          g.fillCircle(cx + 1.6 * px, cy + 2.6 * px, rr);
+          g.fillStyle(col, 0.95);
+          g.fillCircle(cx, cy, rr);
+          g.lineStyle((pick.mine ? 3 : 2) * px, pick.mine ? 0xfff0be : 0x2b1d10, 0.95);
+          g.strokeCircle(cx, cy, rr);
+          if (pick.locked) {
+            g.lineStyle(2.6 * px, 0xffffff, 0.95);
+            g.beginPath();
+            g.moveTo(cx - 6 * px, cy + 0.5 * px); g.lineTo(cx - 1.5 * px, cy + 5 * px); g.lineTo(cx + 7 * px, cy - 5 * px);
+            g.strokePath();
+          } else {
+            g.fillStyle(0xffffff, 0.85);
+            g.fillCircle(cx, cy, 3.2 * px);
+          }
+          continue;
+        }
         const r = (isHover ? 16.5 : 15) * px; // ~30–33 px çap
 
         // 1) Yavaş nefes alan sıcak kehribar-altın halka (0xd9a441)

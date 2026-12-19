@@ -9,6 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Alegreya+SC:wght@700;800&family=Alegreya+Sans:wght@600;700;800&family=Alegreya:wght@700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="lobby.css">
 </head>
 <body>
 <div id="app" class="mode-landing">
@@ -38,17 +39,15 @@
       <div class="land-brand">
         <h1 class="brand-title">KULE İTTİFAKI</h1>
         <div class="brand-ribbon">
-          <span id="landContinentMeta">0/8 Kıyı</span>
-          <span class="br-dot" aria-hidden="true">·</span>
-          <span>Kıyı Seç veya Sefere Çık</span>
+                    <span>Sunucu Seç veya Hızlı Sefere Çık</span>
         </div>
       </div>
 
       <!-- Sağ Üst: Pakt Davet Rozeti -->
       <div class="land-corner land-right">
-        <button id="btnCopyInvite" type="button" class="hud-plate-box pact-btn" title="Pakt davet kodunu kopyala">
-          <span class="pact-lbl">PAKT</span>
-          <b id="landInviteCode">----</b>
+        <button id="btnCopyInvite" type="button" class="hud-plate-box pact-btn" title="Davet koduyla sunucuya katıl">
+          <span class="pact-lbl">KOD</span>
+          <b id="landInviteCode">KATIL</b>
           <svg class="copy-ico" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="7" y="7" width="9" height="10" rx="1.2" stroke="currentColor" stroke-width="2"/><path d="M4 13V4.5A1.5 1.5 0 0 1 5.5 3H13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
         </button>
       </div>
@@ -59,14 +58,15 @@
       <div class="land-actions">
         <button id="btnQuickDrop" type="button" class="cta-war">
           <img src="assets/ui/btn_horn.webp" alt="" class="cta-horn">
-          <span class="cta-war-txt">SEFERE ÇIK</span>
+          <span class="cta-war-txt">SUNUCU SEÇ</span>
         </button>
-        <button id="btnNewContinent" type="button" class="medal-btn land-refresh" title="Yeni kıta" aria-label="Yeni kıta">
-          <svg class="ui-svg-bold" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M16.2 10a6.2 6.2 0 1 1-1.6-4.2M16.4 3.4v3.4H13"/></svg>
-        </button>
+        <button id="btnQuickPlay" type="button" class="cta-quick" title="Uygun bir sunucuya hemen katıl ya da botlarla başla">Hızlı Sefer</button>
       </div>
     </div>
   </div>
+
+  <!-- SUNUCU (LOBİ) KATMANI: parşömen ekranlar (lobbyUi.js) -->
+  <div id="serverUi" aria-live="polite"></div>
 
   <!-- OYUN İÇİ: YÜZEN 3 FİZİKSEL PLAKA + 3B MADALYONLAR -->
   <div id="gameHud" aria-hidden="true">
@@ -252,10 +252,13 @@
       <div class="norse-rule"></div>
       <div id="endRewardRow" class="end-rewards"></div>
       <div id="endStandings" class="end-standings"></div>
-      <button id="btnPlayAgain" type="button" class="cta-war end-cta">
-        <img src="assets/ui/btn_horn.webp" alt="" class="cta-horn">
-        <span class="cta-war-txt">YENİ KITAYA GEÇ</span>
-      </button>
+      <div class="end-actions">
+        <button id="btnPlayAgain" type="button" class="cta-war end-cta">
+          <img src="assets/ui/btn_horn.webp" alt="" class="cta-horn">
+          <span class="cta-war-txt">SALONA DÖN</span>
+        </button>
+        <button id="btnEndHome" type="button" class="hidden">Sunucudan ayrıl, ana ekrana dön</button>
+      </div>
     </div>
   </div>
 </div>
