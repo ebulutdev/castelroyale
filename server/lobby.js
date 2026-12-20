@@ -20,13 +20,13 @@ const LOBBY_CFG = {
   listThrottleMs: 1500,
   systemAutoStartMs: 30_000,
   deployEarlyLockMs: 3000,
-  deployEarlyPickMs: 10_000,
+  deployEarlyPickMs: 4000,
   durations: {
     short: { matchDur: 480, tempo: 1.35, label: 'Kısa · 8 dk' },
     standard: { matchDur: 720, tempo: 1.0, label: 'Standart · 12 dk' },
     long: { matchDur: 1080, tempo: 0.85, label: 'Uzun · 18 dk' },
   },
-  deploySecs: [30, 45, 60],
+  deploySec: 10,               // yer seçme süresi her maçta sabit (arayüzde ayar yok)
   rateWindowMs: 5000,
   rateMax: 30,
 };
@@ -63,13 +63,11 @@ class Lobby {
   _sanitizeSettings(s = {}, hostNick = 'Lord') {
     const duration = LOBBY_CFG.durations[s.duration] ? s.duration : 'standard';
     const maxPlayers = Math.max(2, Math.min(LOBBY_CFG.maxSlots, Math.floor(Number(s.maxPlayers) || LOBBY_CFG.maxSlots)));
-    const dsec = Number(s.deploySec);
-    const deploySec = LOBBY_CFG.deploySecs.includes(dsec) ? dsec : (maxPlayers > 4 ? 45 : 30);
     return {
       name: cleanText(s.name, 24) || (this.system ? 'Hızlı Sefer' : `${cleanText(hostNick, 16) || 'Lord'}'un Sunucusu`),
       maxPlayers,
       duration,
-      deploySec,
+      deploySec: LOBBY_CFG.deploySec,
       visibility: s.visibility === 'private' && !this.system ? 'private' : 'public',
       botFill: this.system ? true : s.botFill !== false,
     };
@@ -217,7 +215,7 @@ class Lobby {
     if (this.state !== 'lobby') return { error: 'Sefer başladıktan sonra ayarlar değişmez.' };
     const next = this._sanitizeSettings({ ...this.settings, ...patch }, this.members.get(token)?.nickname);
     if (next.maxPlayers < this.members.size) return { error: 'Oyuncu sınırı içerideki oyuncu sayısından az olamaz.' };
-    const rulesChanged = ['duration', 'deploySec', 'botFill', 'maxPlayers'].some((k) => next[k] !== this.settings[k]);
+    const rulesChanged = ['duration', 'botFill', 'maxPlayers'].some((k) => next[k] !== this.settings[k]);
     this.settings = next;
     if (rulesChanged) {
       for (const m of this.members.values()) m.ready = false;

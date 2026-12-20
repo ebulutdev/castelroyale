@@ -217,13 +217,13 @@
    "ts": 1797371999
   },
   "outpost_frontier": {
-   "sig": "ultra:512:2048:False:False",
-   "w": 2048,
-   "h": 2048,
-   "samples": 1280,
-   "elapsed_s": 102.76,
+   "sig": "final:640:2048:False:False",
+   "w": 640,
+   "h": 640,
+   "samples": 160,
+   "elapsed_s": 2.53,
    "file": "assets/props/outpost_frontier.webp",
-   "ts": 1797372102
+   "ts": 1797726987
   },
   "scout_tower_1": {
    "sig": "ultra:512:2048:False:False",
@@ -883,22 +883,22 @@
    "ts": 1797420374
   },
   "outpost_frontier_lv3": {
-   "sig": "high:512:2048:False:False",
-   "w": 512,
-   "h": 512,
-   "samples": 64,
-   "elapsed_s": 0.64,
+   "sig": "final:704:2048:False:False",
+   "w": 704,
+   "h": 704,
+   "samples": 160,
+   "elapsed_s": 2.21,
    "file": "assets/props/outpost_frontier_lv3.webp",
-   "ts": 1797452171
+   "ts": 1797726991
   },
   "outpost_frontier_lv5": {
-   "sig": "high:640:2048:False:False",
-   "w": 640,
-   "h": 640,
-   "samples": 64,
-   "elapsed_s": 1.01,
+   "sig": "final:832:2560:False:False",
+   "w": 832,
+   "h": 832,
+   "samples": 160,
+   "elapsed_s": 3.44,
    "file": "assets/props/outpost_frontier_lv5.webp",
-   "ts": 1797452173
+   "ts": 1797726997
   },
   "c_lumber_lv3": {
    "sig": "high:512:2048:False:False",
@@ -1063,22 +1063,22 @@
    "ts": 1797452167
   },
   "outpost_frontier_lv2": {
-   "sig": "high:512:2048:False:False",
-   "w": 512,
-   "h": 512,
-   "samples": 64,
-   "elapsed_s": 1.4,
+   "sig": "final:640:2048:False:False",
+   "w": 640,
+   "h": 640,
+   "samples": 160,
+   "elapsed_s": 1.85,
    "file": "assets/props/outpost_frontier_lv2.webp",
-   "ts": 1797452170
+   "ts": 1797726989
   },
   "outpost_frontier_lv4": {
-   "sig": "high:576:2048:False:False",
-   "w": 576,
-   "h": 576,
-   "samples": 64,
-   "elapsed_s": 0.83,
+   "sig": "final:768:2048:False:False",
+   "w": 768,
+   "h": 768,
+   "samples": 160,
+   "elapsed_s": 2.84,
    "file": "assets/props/outpost_frontier_lv4.webp",
-   "ts": 1797452172
+   "ts": 1797726994
   },
   "c_lumber_lv2": {
    "sig": "high:512:2048:False:False",

@@ -39,7 +39,13 @@ io.on('connection', (socket) => {
     }
 
     // Salonda ya da yer seçimindeydi → odaya geri al
-    const lob = lobbies.current(profile.token);
+    let lob = lobbies.current(profile.token);
+    // Salon savaşta ama bu oyuncunun maçta yeri kalmamış (krallığı yıkıldı / seferden ayrıldı):
+    // üyeliği bırak ki boş, haritasız bir ekranda kalmasın; ana ekrana düşer.
+    if (lob && lob.state === 'running') {
+      try { lobbies.leaveCurrent(profile.token); } catch (e) { console.error('[lobby] stale leave', e); }
+      lob = null;
+    }
     if (lob) {
       const r = lobbies.join(profile, socket, { lobbyId: lob.id });
       if (r.ok && lob.state === 'deploy' && lob.continent) {
@@ -74,7 +80,7 @@ io.on('connection', (socket) => {
 
   socket.on('lobby:subscribeList', lobbyGuard(() => {
     socket.join('lobby:browser');
-    return { ok: true, list: lobbies.publicList(), durations: LOBBY_CFG.durations, deploySecs: LOBBY_CFG.deploySecs };
+    return { ok: true, list: lobbies.publicList(), durations: LOBBY_CFG.durations, deploySec: LOBBY_CFG.deploySec };
   }));
   socket.on('lobby:unsubscribeList', lobbyGuard(() => { socket.leave('lobby:browser'); return { ok: true }; }));
   socket.on('lobby:create', lobbyGuard((profile, p) => lobbies.create(profile, socket, p)));

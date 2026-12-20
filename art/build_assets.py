@@ -1215,7 +1215,7 @@ def assemble(grid, out_path, fw, fh, cols):
 
 # ================================================================ modüller
 # Dünya bölümleri art/world/*.py, birlikler art/units/*.py içinde; hepsi bu ad alanında yüklenir (ortak sc/MAT/MB).
-WORLD_PARTS = ['arch_kit', 'ground', 'decor', 'barriers', 'towers', 'camps', 'icons', 'cards', 'clouds', 'ui', 'flames', 'snow_fx', 'studio_rig', 'biomes', 'props', 'blitz_structures', 'continent']
+WORLD_PARTS = ['arch_kit', 'ground', 'decor', 'barriers', 'towers', 'camps', 'icons', 'cards', 'clouds', 'ui', 'flames', 'torch', 'snow_fx', 'studio_rig', 'biomes', 'props', 'blitz_structures', 'continent']
 _ART = os.path.dirname(os.path.abspath(__file__))
 for _part in WORLD_PARTS:
     _p = os.path.join(_ART, 'world', _part + '.py')
@@ -1298,6 +1298,14 @@ def main():
         render_blitz_structures(man)
     if 'continent' in TARGETS:
         render_continent(man)
+    if 'torchkit' in TARGETS:
+        render_profile('flames')
+        render_torch_kit(man)
+        render_profile('world')
+        _flush()
+    if 'handtrack' in TARGETS:
+        hand_track(man)
+        _flush()
     with open(mpath, 'w') as fh:
         json.dump(man, fh, indent=1)
     print('DONE', mpath)

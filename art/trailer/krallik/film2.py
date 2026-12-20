@@ -409,7 +409,7 @@ g = Y.G(44)
 for i in range(190):
     an, q = g.r.uniform(0, TAU), 3.1 * g.r.uniform(0, 1) ** .6
     s_ = g.r.uniform(.10, .34) * (1.25 if q < 1.2 else 1)
-    g.box((math.cos(an) * q, math.sin(an) * q, .85 * (1 - (q / 3.3) ** 2) - s_ * .45), (s_, s_ * g.r.uniform(.55, .95), s_ * g.r.uniform(.4, .7)), 'coal' if i % 3 == 0 else 'stone', R=A.eul(*g.r.uniform(-.55, .55, 2), g.r.uniform(0, 3)), taper=g.r.uniform(.6, 1.), off=i)
+    g.box((math.cos(an) * q, math.sin(an) * q, .85 * (1 - (q / 3.3) ** 2) - s_ * .45), (s_, s_ * g.r.uniform(.55, .95), s_ * g.r.uniform(.4, .7)), 'stone', R=A.eul(*g.r.uniform(-.55, .55, 2), g.r.uniform(0, 3)), taper=g.r.uniform(.6, 1.), off=i)
 kz = float(H(*KOM)[0])
 moloz = obj(ML.build_mesh('moloz', g.done(), m_yp), 'savas', (*KOM, kz), KOMA, color=KC[0])
 KB, sb_ = A.human('knight'), A.human('banner')               # tam zırhlı şövalye; kılıcı yerine sancak direği
@@ -814,11 +814,22 @@ kom = lambda x, y, z: P3(0, -24 + x, 90 + y, z)
 for x_, y_, s_ in ((-6.0, 1.5, .62), (5.2, 4.0, .58), (8.5, -2.0, .55), (-8, -5, .6)):         # komutanın çevresinde yanan enkaz
     fires.append([kom(x_, y_, .05), s_, TA + .6 + .3 * abs(x_), 1e9])
 # ---- tek plan: (film sn, konum, bakış, objektif) → sık örneklenir, Gauss ile yumuşatılır
+def yon(k, x, y, z, a, dz, uz=60):
+    # Konum + yatay açıyla bakış (krallık yerelinde, derece)
+    return P3(k, x, y, z), P3(k, x + uz * math.cos(math.radians(a)), y + uz * math.sin(math.radians(a)), z - dz)
+
+
+def yuksel(t, fi, d, z):
+    # Final: komutanın çevresinde ağır ağır dönen dikey yükseliş
+    c_, s_ = math.cos(math.radians(fi)), math.sin(math.radians(fi))
+    return t, kom(-2 - d * c_, 3 - d * s_, z), kom(-2, 3, 0), 20
+
+
 KY = [
     (-1., P3(1, -16, 141.9, 1.55), P3(1, -22.5, 138.8, 1.95), 36), (0., P3(1, -17.2, 141.9, 1.55), P3(1, -24, 138.8, 1.95), 36),
     (5., P3(1, -29, 142.2, 1.6), P3(1, -36.5, 138.6, 2.2), 33), (8., P3(1, -42, 143.4, 1.8), P3(1, -54, 138.5, 3.2), 27),
     (11., P3(2, 30, 142.4, 3.2), P3(2, 18, 131, 2.8), 23), (12.6, P3(2, 18.5, 127, 9), P3(2, 14, 82, 12), 20), (14., P3(2, 14.9, 99, 20), P3(2, 14.5, 52, 18), 19),
-    (15.3, P3(2, 16, 68, 32), P3(2, 40, 18, 25), 19), (16.5, P3(2, 34, 51, 45), P3(2, 90, 80, 26), 18), (17.7, P3(2, 55, 64, 51), P3(2, 35, 215, 2), 17.5),
+    (15.2, *yon(2, 16, 69, 32, -42, 9), 19), (16.4, *yon(2, 33, 53, 44, 6, 22), 18), (17.6, *yon(2, 54, 64, 50, 55, 26), 17.5),
     (18.9, P3(2, 66, 92, 42), P3(1, 10, 190, 2), 17.5), (19.8, P3(1, -44, 106, 24), P3(1, 10, 108, 8), 18.5), (20.7, P3(1, -22, 102.2, 9.5), P3(1, 24, 101, 8), 19),
     (21.5, P3(1, 0, 102, 7.4), P3(1, 36, 93, 7), 20), (22.2, P3(1, 12, 101.5, 7.2), P3(1, 37, 91, 8.5), 20)]
 
@@ -840,20 +851,19 @@ def _ball(t):
 
 for t in np.arange(23.0, 25.21, .1):
     KY.append((t, *_ball(t)))
-KY += [(25.7, P3(0, -44, 98, 9.5), P3(0, -24, 72, 8.6), 21), (27.0, P3(0, -35, 100.5, 8.2), P3(0, -24, 72, 7.6), 21), (28.4, P3(0, -22, 102, 8.2), P3(0, -24, 73, 6.2), 21)]
+KY += [(25.7, P3(0, -44, 98, 9.5), P3(0, -24, 72, 8.6), 21), (26.9, P3(0, -37, 100.5, 8.6), P3(0, -24, 72, 7.6), 21)]
 g_ = v3(*HOT, gz(HOT))
-v_ = P3(0, -14, 112, 0) - g_
+v_ = g_ - P3(0, -24, 80, 0)          # dövüşün kaleye bakan değil, öbür yanı: kamera geri geri açılır, dönmez
 a0 = math.atan2(v_[1], v_[0])
 orb = lambda a, r, z: v3(g_[0] + math.cos(a) * r, g_[1] + math.sin(a) * r, gz((g_[0] + math.cos(a) * r, g_[1] + math.sin(a) * r)) + z)
-KY.append((29.7, lerp(P3(0, -18, 108, 10), orb(a0, 30, 10), .45), lerp(P3(0, -24, 90, 4), g_ + v3(0, 0, 1), .55), 20))
-for t in np.arange(30.8, 35.31, .1):
-    u = (t - 30.8) / 4.5
-    KY.append((t, orb(a0 + TAU * (u * .75 + .25 * s5(0, 1, u)), 15.5 - 3.0 * math.sin(math.pi * u), 5.2 - 1.6 * math.sin(math.pi * u)), g_ + v3(0, 0, 1.3), 21))
-KY += [(36.5, lerp(orb(a0, 15, 8), kom(13, 24, 8), .62), kom(0, 4, 2.0), 22), (37.5, kom(12, 9, 5.6), kom(0, 0, 2.4), 24), (38.5, kom(7.6, -1.6, 3.5), kom(0, 0, 2.5), 27),
-       (39.8, kom(3.6, -5.2, 2.9), kom(-.8, 1.5, 2.75), 26), (41.4, kom(2.0, -5.1, 2.7), kom(-.9, 2.5, 2.8), 26), (43.2, kom(1.0, -4.3, 2.6), kom(-.8, 3.0, 2.85), 26),
-       (44.3, kom(2.4, -4.6, 3.2), kom(-4, 2.0, 3.4), 27), (45.7, kom(7.5, -3.0, 5.6), kom(-30, -7, 8.5), 23), (47.0, kom(15, 3, 11.5), kom(-30, -5, 5.5), 22),
-       (48.2, kom(18, 11, 15), kom(-18, -1, 1.5), 21.5), (49.8, kom(18, 16, 22), kom(-8, 2, 0), 21), (51.2, kom(14, 8, 40), kom(-4, 8, 0), 20), (52.6, kom(9, -4, 68), kom(-2, 20, 0), 19),
-       (54., kom(5, -17, 98), kom(0, 34, 0), 18), (55.4, kom(2, -28, 128), kom(0, 46, 0), 18)]
+KY.append((28.2, lerp(P3(0, -35, 103, 13), orb(a0, 16, 14), .42), lerp(P3(0, -24, 74, 5), g_ + v3(0, 0, 1), .35), 20.5))
+for t in np.arange(29.6, 34.91, .1):
+    u = (t - 29.6) / 5.3
+    KY.append((t, orb(a0 + TAU * (u * .9 + .1 * s5(0, 1, u)), 15.5 - 2.5 * math.sin(math.pi * u), 7.4 - 2.0 * math.sin(math.pi * u)), g_ + v3(0, 0, 1.3), 21))
+KY += [(36.0, lerp(orb(a0, 15, 9), kom(13, 15, 7), .55), lerp(g_, kom(0, 0, 2), .75), 21.5), (37.1, kom(12.5, 13, 6.6), kom(0, 0, 2.3), 23), (38.0, kom(10.5, 3.5, 4.6), kom(0, 0, 2.5), 25), (38.8, kom(7.0, -2.4, 3.5), kom(-.2, .4, 2.6), 26.5),
+       (39.8, kom(3.6, -5.2, 2.9), kom(-.8, 1.5, 2.75), 26), (41.4, kom(2.0, -5.1, 2.7), kom(-.9, 2.5, 2.8), 26), (42.7, kom(1.1, -4.5, 2.6), kom(-.8, 3.0, 2.85), 26),
+       (43.6, kom(2.2, -4.4, 3.0), kom(-4.2, 2.6, 3.2), 25.5), (44.6, kom(5.0, -3.8, 4.3), kom(-13, -.5, 5.2), 24), (45.8, kom(9.5, -1.5, 7.2), kom(-27, -6, 7.2), 22.5), (47.0, kom(15, 3, 11.5), kom(-30, -5, 5.5), 22),
+       (48.2, kom(18, 11, 15), kom(-18, -1, 1.5), 21.5), yuksel(49.8, 205, 29, 22), yuksel(51.2, 194, 29, 28), yuksel(52.6, 183, 33, 38), yuksel(54., 172, 38, 49), yuksel(55.4, 162, 43, 60)]
 KY.sort(key=lambda k: k[0])
 kt = np.array([k[0] for k in KY])
 kv = np.array([np.r_[k[1], k[2], k[3]] for k in KY])
@@ -888,12 +898,21 @@ def _gs(a, sg):
 
 
 CP = _gs(_pchip(kt, kv, tt_), .26)
+d_ = CP[:, 3:6] - CP[:, :3]
+n_ = np.linalg.norm(d_, axis=1)
+ya_ = np.unwrap(np.arctan2(d_[:, 1], d_[:, 0]))
+pi_ = np.arcsin(d_[:, 2] / n_)
+ys_ = _gs(np.stack([ya_, pi_], 1), .55)
+w_ = np.clip(np.minimum((tt_ - 13.6) / 1.2, (21.0 - tt_) / .9), 0, 1) + np.clip(np.minimum((tt_ - 42.6) / .8, (46.8 - tt_) / .8), 0, 1) * .8
+w_ = (w_ * w_ * (3 - 2 * w_))
+ya_, pi_ = ya_ + (ys_[:, 0] - ya_) * w_, pi_ + (ys_[:, 1] - pi_) * w_
+CP[:, 3:6] = CP[:, :3] + n_[:, None] * np.stack([np.cos(pi_) * np.cos(ya_), np.cos(pi_) * np.sin(ya_), np.sin(pi_)], 1)
 vel_ = np.gradient(CP[:, :3], dt_, axis=0)
 acc_ = np.gradient(vel_, dt_, axis=0)
 fw_ = CP[:, 3:6] - CP[:, :3]
 rt_ = np.stack([fw_[:, 1], -fw_[:, 0], 0 * fw_[:, 0]], 1)
 rt_ /= np.linalg.norm(rt_, axis=1)[:, None] + 1e-6
-BANK = _gs(np.clip(-(acc_ * rt_).sum(1) / 9.8 * .40, -.22, .22)[:, None], .40)[:, 0] * np.interp(tt_, [10, 12, 49, 50.5], [0, 1, 1, 0])
+BANK = _gs(np.clip(-(acc_ * rt_).sum(1) / 9.8 * .40, -.22, .22)[:, None], .40)[:, 0] * np.interp(tt_, [10, 12, 20, 21.5, 49, 50.5], [0, .45, .45, 1, 1, 0])
 SH = [(TA, .55), (TB, .22), (Z.SAVAS, .35), (S(Z.INTIKAM), .4)]
 
 
@@ -937,7 +956,12 @@ if 'yol' in OPT:                                        # kamera yolunun binalar
             ok, hp, _, _, ob, _ = sc.ray_cast(dg_, p, d, distance=8)
             if ok and (hp - p).length < best[0]:
                 best = ((hp - p).length, ob.name)
-        print(f'YOL {t:5.1f} hız {v:5.1f} z {p.z:6.1f} en yakın {best[0]:5.1f} {best[1]}')
+        q0, q1 = camera(t)[1], camera(t + 1 / 30)[1]
+        om_ = math.degrees((q0.conjugated() @ q1).angle) * 30
+        om_ = min(om_, abs(360 * 30 - om_))
+        print(f'YOL {t:5.1f} dönüş {om_:5.1f} hız {v:5.1f} z {p.z:6.1f} en yakın {best[0]:5.1f} {best[1]}')
+    if OPT['yol'] == '2':
+        sys.exit()
 
 
 cam = bpy.data.objects.new('Kamera', bpy.data.cameras.new('Kamera'))
@@ -1075,7 +1099,7 @@ c.caustics_reflective = c.caustics_refractive = False
 r.resolution_x, r.resolution_y, r.resolution_percentage = Z.W, Z.H, int(OPT.get('scale', 100))
 r.fps = Z.FPS
 r.use_motion_blur, r.motion_blur_shutter = 'noblur' not in OPT, .5
-r.use_persistent_data = True
+r.use_persistent_data = False          # True iken bazı askerlerin rengi bozuluyor (siyah/mor)
 r.image_settings.file_format, r.image_settings.compression = 'PNG', 25
 sc.view_settings.view_transform, sc.view_settings.look = 'AgX', 'AgX - Medium High Contrast'
 cam.data.dof.use_dof = True
@@ -1230,11 +1254,14 @@ def setup(fr):
     Rh, Th = A.hand(P_)
     z_ = Rh[:, 1]
     a_ = WA - KOMA
+    d_ = (math.atan2(R[1], R[0]) - WA + math.pi / 2) % math.pi - math.pi / 2       # finalde rüzgâr döner: sancak kameraya yüzünü verir
+    a_ += d_ * .92 * float(ss(47.5, 51., t))
     x_ = np.array((math.cos(a_), math.sin(a_), 0.))
     x_ = x_ - z_ * (x_ @ z_)
     x_ /= np.linalg.norm(x_)
+    fs_ = 1.25 + 1.15 * float(ss(48.5, 52., t))          # kamera uzaklaşırken sancak seçilir kalsın
     M_ = np.eye(4)
-    M_[:3, 0], M_[:3, 1], M_[:3, 2], M_[:3, 3] = x_ * 1.25, np.cross(z_, x_) * 1.25, z_ * 1.25, Th + z_ * 2.66
+    M_[:3, 0], M_[:3, 1], M_[:3, 2], M_[:3, 3] = x_ * fs_, np.cross(z_, x_) * fs_, z_ * fs_, Th + z_ * 2.66
     kom_f.data = KF[int(WSP[0] * FN) % FN]
     kom_f.matrix_local = Matrix(M_.tolist())
     moloz.hide_render = kom_o.hide_render = kom_f.hide_render = t < 31.2

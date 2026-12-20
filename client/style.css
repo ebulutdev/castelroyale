@@ -1363,3 +1363,11 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   .dm-evo-arrow { font-size: 13px; }
   .dm-evo-pill { font-size: 9.5px; padding: 1px 5px; }
 }
+
+/* Bölük I/II/III düğmeleri kaldırıldı (birlik türü filtreleri yeterli) */
+#wbSquads { display: none !important; }
+/* Son seviyedeki yapı: yükseltme yuvası kilitli rozet olarak kalır */
+#btnDmUpgrade.maxed { filter: saturate(.35) brightness(.9); cursor: default; }
+/* İki adımlı yıkım: kurulu durumda nabız atan kırmızı */
+#btnDmConfirm.armed { animation: dmArmed .6s ease-in-out infinite alternate; }
+@keyframes dmArmed { to { filter: brightness(1.35); box-shadow: 0 0 0 2px #ffd2a0, 0 0 14px rgba(255, 80, 40, .7); } }

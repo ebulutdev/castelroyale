@@ -9,9 +9,10 @@ import { store, IS_MOBILE } from './store.js';
 import { PowerManager } from './perf.js';
 import { UnitArt } from './unitfx.js';
 import { iso, setProj, TW2, TH2 } from './iso.js';
-import { sfx } from './sfx.js';
+import { sfx, battleSound, setSoundscape } from './sfx.js';
 import { ContinentTileStreamer } from './mapTiles.js';
 import { DayNight } from './daynight.js';
+import { zoneLimitMessage, zoneLimitShort } from './buildLimits.js';
 
 export const WORLD_SCALE = 5;
 const ISO_ELLIPSE = 0.62;
@@ -33,6 +34,7 @@ const TEAM_COLOR_FS = [
   'varying float outTexId;',
   'varying float outTintEffect;',
   'varying vec4 outTint;',
+  'uniform vec3 uNightMul;',
   'vec3 rgb2hsv(vec3 c) {',
   '  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);',
   '  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));',
@@ -59,7 +61,7 @@ const TEAM_COLOR_FS = [
   '  vec3 src = texture.rgb / a;',
   '  vec3 teamRgb = outTint.bgr;',
   '  if (outTintEffect == 1.0) {',
-  '    vec3 filled = mix(src, teamRgb, a);',
+  '    vec3 filled = mix(src, teamRgb, a) * uNightMul;',
   '    gl_FragColor = vec4(filled * (a * outTint.a), a * outTint.a);',
   '    return;',
   '  }',
@@ -74,7 +76,7 @@ const TEAM_COLOR_FS = [
   '  float newSat = clamp(hsv.y * clamp(tHsv.y / 0.66, 0.35, 1.35), 0.0, 1.0);',
   '  float newVal = clamp(hsv.z * mix(0.84, 1.18, tHsv.z), 0.0, 1.0);',
   '  vec3 recolored = hsv2rgb(vec3(tHsv.x, newSat, newVal));',
-  '  vec3 finalRgb = mix(src, recolored, mask);',
+  '  vec3 finalRgb = mix(src, recolored, mask) * uNightMul;',
   '  float outA = a * outTint.a;',
   '  gl_FragColor = vec4(finalRgb * outA, outA);',
   '}',
@@ -86,6 +88,13 @@ function createTeamColorPipeline(game) {
   class TeamColorPipeline extends Multi {
     constructor(g) {
       super({ game: g, name: 'TeamColor', fragShader: TEAM_COLOR_FS });
+      // Gece: birlik/bina sprite'ları gündüz ışığında render edildi; zemin ise ay ışıklı gece render'ı.
+      // Bu çarpan onları zeminle aynı ay ışığı seviyesine indirir (karanlıkta "parlayan asker" olmaz).
+      this.nightMul = [1, 1, 1];
+    }
+    onPreRender() {
+      super.onPreRender?.();
+      this.set3f('uNightMul', this.nightMul[0], this.nightMul[1], this.nightMul[2]);
     }
   }
   return new TeamColorPipeline(game);
@@ -213,10 +222,20 @@ function dirToFace(dx, dy) {
 
 const ARMS = { px: [1, 0, 0.3], nx: [-1, 0, -0.3], py: [0, 1, 0.3], ny: [0, -1, -0.3] };
 const TIER_KIND = [null, 'wood', 'stone', 'archer', 'fire', 'double', 'catapult'];
+// Savunma kulesi meşale yuvaları (yapı hücresi noktasına göre dünya px): korkuluk / mazgal köşeleri.
+// b_<kule>_* sprite'ları üzerinde ölçüldü (kaynak px / k=2).
+const TOWER_TORCH_MOUNTS = {
+  archer: [[-40, -92], [41, -92]],
+  fire: [[-40, -67], [40, -70]],
+  double: [[-44, -114], [41, -114]],
+  catapult: [[-46, -91], [44, -88]],
+};
 const CAMP_KIND = { 11: 'knight', 12: 'archer', 13: 'mine', 14: 'cook', 15: 'scout', 16: 'lumber', 17: 'outpost' };
 const isCamp = (c) => c >= 11 && c <= 17;
 const campCells = (x, y) => [[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]];
 const ckey = (x, y) => `${x},${y}`;
+// Karakolu yıkılmış (tarafsız) bölgede kalan yapıları boyamak için sahte sahip kimliği
+const NEUTRAL_OWNER = '__neutral__';
 
 /** 4-bağlantılı Bresenham ızgara çizgisi (çapraz boşluk bırakmaz) */
 function gridLine4(a, b) {
@@ -481,6 +500,10 @@ export class BlitzScene extends Phaser.Scene {
     this.load.image('ocean_deep', B4.ocean_deep?.file || 'assets/biomes/ocean_deep.webp');
     this.load.image('ocean_caustics', B4.ocean_caustics?.file || 'assets/biomes/ocean_caustics.webp');
     this.load.image('ice_frozen', B4.ice_frozen?.file || 'assets/biomes/ice_frozen.webp');
+    // Blender: elde tutulan meşale (20 kare, kendi alev ışığıyla) + atlının kare kare el izi
+    const FX = store.manifest?.fx || {};
+    if (FX.torch_held?.atlas && FX.torch_held?.json) this.load.atlas('torch_held', FX.torch_held.atlas, FX.torch_held.json);
+    if (FX.knight_hand) this.load.json('knight_hand', FX.knight_hand);
 
     // 3) Yeni Blender 5.3 Blitz Yapıları & 16 Kare Animasyonlu Odak Objeleri
     const BS = M.blitz_structures || {};
@@ -563,7 +586,9 @@ export class BlitzScene extends Phaser.Scene {
     if (initOv) {
       this.overviewImg = this.add.image(0, 0, initOv).setOrigin(0, 0).setDisplaySize(this.tacticalW, this.tacticalH).setDepth(2);
       this.overviewBlendImg = this.add.image(0, 0, initOv).setOrigin(0, 0).setDisplaySize(this.tacticalW, this.tacticalH).setDepth(2.5).setAlpha(0).setVisible(false);
-      this.overviewNightImg = this.add.image(0, 0, initOv).setOrigin(0, 0).setDisplaySize(this.tacticalW, this.tacticalH).setDepth(2.7).setAlpha(0).setVisible(false);
+      // Gece genel bakışı gündüz karolarının (3..3.6) ÜSTÜNDE, gece karolarının (3.7) altında: gece karosu henüz
+      // yüklenmemiş bölgede gündüz karosu parlak sızmasın diye yedek gece zemini olarak örter (bkz. _ovNightCover)
+      this.overviewNightImg = this.add.image(0, 0, initOv).setOrigin(0, 0).setDisplaySize(this.tacticalW, this.tacticalH).setDepth(3.65).setAlpha(0).setVisible(false);
     }
     this.tileStreamer = new ContinentTileStreamer(this);
     this.dayNight = new DayNight(this);
@@ -710,24 +735,46 @@ export class BlitzScene extends Phaser.Scene {
 
   _syncSoftSeasonLayers(dtSec = 0.016, fromState = false) {
     const st = this._computeSoftSeasonState();
-    // Mevsim sınırı geçildiğinde (ör. yaz → sonbahar) geçiş alfası yeni duruma anında oturur (geri sıçrama yok)
+    // Mevsim sınırı geçildiğinde (ör. yaz → sonbahar) süzülen geçiş alfası hedefin biraz gerisinde kalmış olabilir
+    // (ör. 0.99): eski mevsim ekranda hâlâ %1 görünüyordu ve tek karede kayboluyordu. Bunun yerine eski mevsim
+    // kalan payıyla (1 − alfa) geçiş katmanına taşınır ve aynı süzülme hızıyla söner → sınırda sıçrama yok.
     if (st.from !== this._lastFromSeason) {
+      const prevFrom = this._lastFromSeason;
+      const prevTo = this._lastToSeason;
+      const prevA = Phaser.Math.Clamp(this._seasonBlendVisual || 0, 0, 1);
       this._lastFromSeason = st.from;
-      this._seasonBlendVisual = st.blend;
+      if (prevFrom && prevFrom !== st.from && prevTo === st.from && prevA < 0.998) {
+        this._seasonCarry = { season: prevFrom, a: 1 - prevA };
+        this._seasonBlendVisual = 0;   // yeni geçiş, taşınan katman sönünce 0'dan yumuşakça başlar
+      } else {
+        this._seasonCarry = null;
+        this._seasonBlendVisual = st.blend;
+      }
     }
+    this._lastToSeason = st.to;
     this.activeMapSeason = st.from;
     const wantBlend = st.to !== st.from && st.blend > 0.002;
     this._seasonBlendTarget = wantBlend ? st.blend : 0;
     // Ultra yumuşak süzülme (ani sıçrama imkânsız)
     // Yalnız kare döngüsü süzülmeyi ilerletir; sunucu mesajları (≈10 Hz) ek adım atmaz → geçişte sarsıntı yok
     const rate = fromState ? 0 : Math.min(1, dtSec * 0.45);
-    this._seasonBlendVisual += (this._seasonBlendTarget - this._seasonBlendVisual) * rate;
-    if (Math.abs(this._seasonBlendTarget - this._seasonBlendVisual) < 0.001) this._seasonBlendVisual = this._seasonBlendTarget;
+    const carry = this._seasonCarry;
+    if (carry) {
+      // Taşınan eski mevsim sönerken yeni geçiş 0'da bekler (geçiş katmanı tek; iki mevsim aynı anda gösterilemez)
+      carry.a -= carry.a * rate;
+      if (carry.a < 0.002) this._seasonCarry = null;
+    } else {
+      this._seasonBlendVisual += (this._seasonBlendTarget - this._seasonBlendVisual) * rate;
+      if (Math.abs(this._seasonBlendTarget - this._seasonBlendVisual) < 0.001) this._seasonBlendVisual = this._seasonBlendTarget;
+    }
     if (!fromState) this._winterFactorVisual += (st.winterFactor - this._winterFactorVisual) * Math.min(1, dtSec * 0.35);
 
-    const a = Phaser.Math.Clamp(this._seasonBlendVisual, 0, 1);
-    const blendOn = wantBlend && a > 0.002;
-    this.blendMapSeason = blendOn ? st.to : null;
+    const live = this._seasonCarry;
+    const a = live ? live.a : Phaser.Math.Clamp(this._seasonBlendVisual, 0, 1);
+    const blendSeason = live ? live.season : st.to;
+    const blendOn = live ? true : (wantBlend && a > 0.002);
+    this.blendMapSeason = blendOn ? blendSeason : null;
+    this._blendLayerA = blendOn ? a : 0;
     const ts = this.tileStreamer;
     const ovKeyOf = (season) => (ts ? ts.overviewKey(season) : this._resolveOverviewKey(season));
 
@@ -736,7 +783,7 @@ export class BlitzScene extends Phaser.Scene {
       if (k && this.overviewImg.texture.key !== k) this.overviewImg.setTexture(k).setDisplaySize(this.tacticalW, this.tacticalH);
     }
     if (this.overviewBlendImg) {
-      const k = blendOn ? ovKeyOf(st.to) : null;
+      const k = blendOn ? ovKeyOf(blendSeason) : null;
       if (k) {
         if (this.overviewBlendImg.texture.key !== k) this.overviewBlendImg.setTexture(k).setDisplaySize(this.tacticalW, this.tacticalH);
         this.overviewBlendImg.setVisible(true).setAlpha(a);
@@ -748,21 +795,36 @@ export class BlitzScene extends Phaser.Scene {
     const dn = this.dayNight;
     // Sunucu mesajından gelen çağrı gece süzülmesini ilerletmez (yalnız kare döngüsü ilerletir → sabit hız)
     const nA = dn ? (fromState ? dn.night : dn.step(dtSec)) : 0;
-    const nSeason = blendOn && a > 0.5 ? st.to : st.from;
+    // Gece sürerken gece karosu mevsimi kilitli kalır: gece ortasında '<mevsim>_n' anahtarı aniden
+    // değişirse (geçiş alfası 0.5'i aşınca / mevsim sınırı) tüm zemin tek karede başka renge sıçrıyordu.
+    // Yalnız gece neredeyse bittiğinde (ya da hiç başlamamışken) baskın mevsime geçilir.
+    const nWant = blendOn && !live && a > 0.5 ? st.to : st.from;
+    const nSeason = (this._nightSeasonLatch && nA > 0.02) ? this._nightSeasonLatch : nWant;
+    this._nightSeasonLatch = nSeason;
     this.nightMapSeason = nSeason;
     const nKey = dn && nA > 0.002 && dn.hasNightTiles(nSeason) ? `${nSeason}_n` : null;
     this._nightKey = nKey;
     this._nightA = nA;
+    // Gece karoları görünümü tamamen kaplamıyorsa (zoom/pan ile yeni karo yükleniyor ya da overview seviyesi)
+    // gece genel bakışı gündüz karolarını örter; hepsi hazır olunca ~0.3 sn'de çekilir. Eskiden genel bakış
+    // gündüz karolarının ALTINDAYDI: gece zoom yapınca yeni bölgede gündüz karosu parlayıp sonra kararıyordu.
+    const coverT = ts?._nightReady ? 0 : 1;
+    // Örtü ANINDA gelir (eksik bölgede tek kare bile gündüz sızmasın), yalnız çekilirken yumuşar
+    if (this._ovNightCover === undefined || coverT > this._ovNightCover) this._ovNightCover = coverT;
+    else if (!fromState) {
+      this._ovNightCover += (coverT - this._ovNightCover) * (1 - Math.exp(-dtSec / 0.3));
+      if (Math.abs(coverT - this._ovNightCover) < 0.002) this._ovNightCover = coverT;
+    }
     if (this.overviewNightImg) {
       const k = nKey ? ovKeyOf(nKey) : null;
       if (k) {
         if (this.overviewNightImg.texture.key !== k) this.overviewNightImg.setTexture(k).setDisplaySize(this.tacticalW, this.tacticalH);
-        this.overviewNightImg.setVisible(true).setAlpha(nA);
+        this.overviewNightImg.setVisible(true).setAlpha(nA * this._ovNightCover);
       } else if (this.overviewNightImg.visible) {
         this.overviewNightImg.setVisible(false).setAlpha(0);
       }
     }
-    ts?.update(st.from, blendOn ? st.to : null, a, nKey, nA);
+    ts?.update(st.from, blendOn ? blendSeason : null, a, nKey, nA);
   }
 
   toGridF(wx, wy) {
@@ -819,6 +881,77 @@ export class BlitzScene extends Phaser.Scene {
       this.textures.addCanvas('cloud_shadow_soft', c);
     }
 
+    // 1b) Gece sis bulutları: alan-bükülmeli fBm gürültüsünden yumuşak, tüylü kenarlı sis kütleleri (3 çeşit).
+    //     Yoğun gövde koyu arduvaz-lacivert, üst kenarlar ay ışığıyla hafif aydınlanır → hacimli ama beyaza yanmaz.
+    //     Ayrıca gece kenar karartması (vinyet): ekran kenarlarını derin laciverte indirir, ortayı açık bırakır.
+    for (let v = 0; v < 3; v++) {
+      const key = 'night_fog_' + v;
+      if (this.textures.exists(key)) continue;
+      const W = 512, H = 288;
+      const c = document.createElement('canvas');
+      c.width = W; c.height = H;
+      const ctx = c.getContext('2d');
+      const img = ctx.createImageData(W, H);
+      // Tohumlu değer gürültüsü
+      const G = 64, grid = new Float32Array(G * G);
+      let seed = 9001 + v * 7919;
+      for (let k = 0; k < grid.length; k++) { seed = (seed * 16807) % 2147483647; grid[k] = seed / 2147483647; }
+      const vn = (x, y) => {
+        const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+        const u = xf * xf * (3 - 2 * xf), w = yf * yf * (3 - 2 * yf);
+        const g = (a, b) => grid[((b & (G - 1)) * G) + (a & (G - 1))];
+        const a0 = g(xi, yi) + (g(xi + 1, yi) - g(xi, yi)) * u;
+        const a1 = g(xi, yi + 1) + (g(xi + 1, yi + 1) - g(xi, yi + 1)) * u;
+        return a0 + (a1 - a0) * w;
+      };
+      const fbm = (x, y) => { let s = 0, a = 0.5, f = 1; for (let o = 0; o < 5; o++) { s += a * vn(x * f, y * f); f *= 2.03; a *= 0.5; } return s; };
+      const dens = new Float32Array(W * H);
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const nx = x / W, ny = y / H;
+          // Alan bükme: tüylü, akışkan sis kıvrımları
+          const wx = fbm(nx * 3 + 11 + v, ny * 3) * 1.6, wy = fbm(nx * 3 + 4, ny * 3 + 7 + v) * 1.6;
+          const n = fbm(nx * 4.2 + wx, ny * 4.2 + wy);
+          // Yumuşak elips maske (alt kenar biraz daha düz → bulut tabanı)
+          const dx = (nx - 0.5) / 0.48, dy = (ny - 0.54) / (ny > 0.54 ? 0.40 : 0.46);
+          const m = Math.max(0, 1 - (dx * dx + dy * dy));
+          dens[y * W + x] = Math.max(0, (n - 0.30) * 2.1) * Math.pow(m, 0.85);
+        }
+      }
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const k = y * W + x, d = dens[k];
+          const t = Math.min(1, d);
+          const a = t * t * (3 - 2 * t);
+          // Üst kenar ay ışığı: yukarıdaki yoğunluk düşükse kenar aydınlanır
+          const up = y > 10 ? dens[k - 10 * W] : 0;
+          const rim = Math.max(0, Math.min(1, (d - up) * 2.4)) * (1 - t * 0.5);
+          const off = k * 4;
+          // Ay ışığında sis: koyu denizin üstünde okunması için denizden açık, soğuk gri-mavi (gövde koyu, kenar aydınlık)
+          img.data[off] = 62 + rim * 96 + (1 - t) * 22;
+          img.data[off + 1] = 74 + rim * 100 + (1 - t) * 24;
+          img.data[off + 2] = 102 + rim * 104 + (1 - t) * 26;
+          img.data[off + 3] = Math.round(a * 235);
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      this.textures.addCanvas(key, c);
+    }
+    if (!this.textures.exists('night_vignette')) {
+      const S = 256;
+      const c = document.createElement('canvas');
+      c.width = S; c.height = S;
+      const ctx = c.getContext('2d');
+      const g = ctx.createRadialGradient(S / 2, S / 2, S * 0.18, S / 2, S / 2, S * 0.72);
+      g.addColorStop(0, 'rgba(4, 7, 18, 0)');
+      g.addColorStop(0.45, 'rgba(4, 7, 18, 0.10)');
+      g.addColorStop(0.75, 'rgba(4, 7, 18, 0.42)');
+      g.addColorStop(1, 'rgba(3, 5, 14, 0.80)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, S, S);
+      this.textures.addCanvas('night_vignette', c);
+    }
+
     // 2) Sağ-üstten sol-alta sıcak kuzey altın saat güneş yıkaması
     if (!this.textures.exists('warm_sun_wash')) {
       const c = document.createElement('canvas');
@@ -848,6 +981,35 @@ export class BlitzScene extends Phaser.Scene {
         .setScale(7.5 + (i % 3) * 2.4, 5.2 + (i % 2) * 1.8);
       this.cloudShadows.push({ spr, vx: 36 + i * 11, vy: 12 + (i % 2) * 6 });
     }
+
+    // Gece sis halkası: adanın çevresindeki denizde, kıyıyı saran bir halka hâlinde süzülen sis bulutları
+    // (+ karanın üstünde birkaç ince tül). Işık haritasının (4880) üstünde, meşale alevlerinin (4890) altında.
+    // Gece çökerken dışarıdan kıyıya doğru toplanır; şafakta genişleyip dağılarak yumuşakça açılır.
+    this.nightClouds = [];
+    if (this.textures.exists('night_fog_0')) {
+      const baseSc = (this.tacticalW * 0.34) / 512;
+      let seed = 4242;
+      const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+      const RING = 18, INNER = 5;
+      for (let i = 0; i < RING + INNER; i++) {
+        const inner = i >= RING;
+        const spr = this.add.image(0, 0, 'night_fog_' + (i % 3))
+          .setDepth(inner ? 4881 : 4882 + rnd() * 0.5).setAlpha(0).setVisible(false)
+          .setFlipX(rnd() < 0.5);
+        this.nightClouds.push({
+          spr, inner,
+          th: inner ? rnd() * Math.PI * 2 : (i / RING) * Math.PI * 2 + (rnd() - 0.5) * 0.25,
+          rr: inner ? 0.08 + rnd() * 0.24 : 0.41 + rnd() * 0.11,        // elips yarıçap oranı (halka kıyıyı sarar)
+          w: inner ? 0.26 + rnd() * 0.12 : 0.72 + rnd() * 0.28,        // görünürlük ağırlığı
+          sc: baseSc * (inner ? 1.25 + rnd() * 0.5 : 0.85 + rnd() * 0.55),
+          om: (0.0035 + rnd() * 0.003) * (inner ? 0.6 : 1),            // yörünge hızı (rad/sn)
+          ph: rnd() * Math.PI * 2,
+        });
+      }
+    }
+    this.nightVignette = this.textures.exists('night_vignette')
+      ? this.add.image(0, 0, 'night_vignette').setOrigin(0.5, 0.5).setScrollFactor(0).setDepth(4884).setAlpha(0).setVisible(false)
+      : null;
 
     // Sıcak güneş aydınlatması (ekran kilitli, kamera zoom'una göre ters ölçekli)
     const vw = Math.max(320, this.scale.width);
@@ -916,6 +1078,7 @@ export class BlitzScene extends Phaser.Scene {
     // Yumuşak çift katmanlı mevsim çapraz geçişini her karede pürüzsüzce güncelle!
     this._syncSoftSeasonLayers(dtSec);
     const wf = Phaser.Math.Clamp(this._winterFactorVisual || 0, 0, 1);
+    const nightN = Phaser.Math.Clamp(this.dayNight?.night || 0, 0, 1);
 
     // 1) Sonsuz 2 katmanlı 4D okyanus — kamera zoom'undan bağımsız %100 viewport kaplar!
     const ts = Phaser.Math.Clamp(z * 2.85, 0.28, 1.85);
@@ -929,9 +1092,11 @@ export class BlitzScene extends Phaser.Scene {
         .setTileScale(ts, ts);
       this.oceanDeepTile.tilePositionX = (worldCx * z) / ts + tSec * 14;
       this.oceanDeepTile.tilePositionY = (worldCy * z) / ts + tSec * 7;
-      const rO = Math.round(255 - wf * (255 - 174));
-      const gO = Math.round(255 - wf * (255 - 200));
-      const bO = Math.round(255 - wf * (255 - 220));
+      // Gece: kara gece karosuna geçip karardığı oranda deniz de kararır (aynı sprite gece çarpanı)
+      const nm = this.dayNight?.spriteMul || [1, 1, 1];
+      const rO = Math.round((255 - wf * (255 - 174)) * nm[0]);
+      const gO = Math.round((255 - wf * (255 - 200)) * nm[1]);
+      const bO = Math.round((255 - wf * (255 - 220)) * nm[2]);
       this.oceanDeepTile.setTint((rO << 16) | (gO << 8) | bO);
     }
     if (this.oceanCausticsTile) {
@@ -940,7 +1105,7 @@ export class BlitzScene extends Phaser.Scene {
         .setSize(vw + 16, vh + 16)
         .setScale(invZ)
         .setTileScale(ts * 0.92, ts * 0.92)
-        .setAlpha(Phaser.Math.Linear(0.14 + 0.03 * Math.sin(tSec * 0.9), 0.06, wf));
+        .setAlpha(Phaser.Math.Linear(0.14 + 0.03 * Math.sin(tSec * 0.9), 0.06, wf) * (1 - 0.75 * nightN));
       this.oceanCausticsTile.tilePositionX = (worldCx * z) / (ts * 0.92) - tSec * 19;
       this.oceanCausticsTile.tilePositionY = (worldCy * z) / (ts * 0.92) + tSec * 12;
     }
@@ -949,7 +1114,7 @@ export class BlitzScene extends Phaser.Scene {
         .setPosition(vw / 2, vh / 2)
         .setDisplaySize(vw + 12, vh + 12)
         .setScale(invZ * ((vw + 12) / 256), invZ * ((vh + 12) / 256))
-        .setAlpha(Phaser.Math.Linear(0.48, 0.22, wf));
+        .setAlpha(Phaser.Math.Linear(0.48, 0.22, wf) * (1 - nightN));   // gece güneş yıkaması yok
     }
 
     // 2) Derin okyanus kabartma kıyı gölgesi + zarif kıyı dalgası & canlı iç göl parıltısı
@@ -970,7 +1135,7 @@ export class BlitzScene extends Phaser.Scene {
       }
       // Sert sticker parıltısı yerine ince, nefes alan yarı-saydam kıyı köpüğü fısıltısı (%42 yumuşatılmış)
       const surfWave = 0.5 + 0.5 * Math.sin(tSec * 1.45);
-      const surfAlpha = Phaser.Math.Linear(0.030 + surfWave * 0.042, 0.028, wf);
+      const surfAlpha = Phaser.Math.Linear(0.030 + surfWave * 0.042, 0.028, wf) * (1 - 0.6 * nightN);
       const surfWidth = Phaser.Math.Linear(8 + surfWave * 6, 8, wf);
       wg.lineStyle(surfWidth, wf > 0.55 ? 0xcce2f2 : 0xaedce8, surfAlpha);
       for (let i = 0; i < this._coastEdgePaths.length; i++) {
@@ -988,7 +1153,7 @@ export class BlitzScene extends Phaser.Scene {
         if (wf < 0.72) {
           const rp1 = (tSec * 0.34 + lk.phase) % 1.0;
           const rp2 = (tSec * 0.34 + lk.phase + 0.5) % 1.0;
-          const openA = 1 - wf / 0.72;
+          const openA = (1 - wf / 0.72) * (1 - 0.65 * nightN);   // gece göl parıltısı söner
           wg.lineStyle(8, 0xd8f8ff, (1 - rp1) * 0.36 * openA);
           wg.strokeEllipse(lk.wx, lk.wy, 50 + rp1 * 210, 30 + rp1 * 125);
           wg.lineStyle(6, 0xb8ecff, (1 - rp2) * 0.28 * openA);
@@ -1009,12 +1174,47 @@ export class BlitzScene extends Phaser.Scene {
     const showClouds = profile !== 'eco';
     for (let i = 0; i < this.cloudShadows.length; i++) {
       const cs = this.cloudShadows[i];
-      cs.spr.setVisible(showClouds);
+      // Güneş yokken gölge de yok: gece bulut gölgeleri yerini kara bulutlara bırakır
+      if (cs.a0 === undefined) cs.a0 = cs.spr.alpha;
+      cs.spr.setAlpha(cs.a0 * (1 - nightN));
+      cs.spr.setVisible(showClouds && nightN < 0.98);
       if (!showClouds) continue;
       cs.spr.x += cs.vx * dtSec;
       cs.spr.y += cs.vy * dtSec;
       if (cs.spr.x > this.tacticalW + 2200) cs.spr.x = -2200;
       if (cs.spr.y > this.tacticalH + 1600) cs.spr.y = -1600;
+    }
+
+    // 3b) Gece sis halkası. nA: gecenin yumuşatılmış oranı; open = 1 - nA ile bulutlar dışarı doğru genişleyip
+    //     büyüyerek incelir (şafakta "açılma"), gece çökerken aynı yoldan kıyıya toplanır. Zoom yaklaştıkça
+    //     sürekli incelir (oyunu kapatmaz). Her bulut kendi fazında hafifçe nefes alır ve döner.
+    if (this.nightClouds?.length) {
+      const nA = nightN * nightN * (3 - 2 * nightN);
+      const open = 1 - nA;
+      const zf = 1 - 0.65 * Phaser.Math.Clamp((z - 0.10) / 0.45, 0, 1);
+      const cxW = this.tacticalW / 2, cyW = this.tacticalH / 2;
+      for (let i = 0; i < this.nightClouds.length; i++) {
+        const nc = this.nightClouds[i];
+        nc.th += nc.om * dtSec;
+        const breath = 0.88 + 0.12 * Math.sin(tSec * 0.21 + nc.ph);
+        const a = 0.62 * nc.w * nA * zf * breath;
+        const vis = showClouds && a > 0.004;
+        if (nc.spr.visible !== vis) nc.spr.setVisible(vis);
+        if (!vis) continue;
+        const r = nc.rr * (1 + (nc.inner ? 0.6 : 0.32) * open) + 0.012 * Math.sin(tSec * 0.13 + nc.ph);
+        nc.spr.setPosition(cxW + Math.cos(nc.th) * this.tacticalW * r, cyW + Math.sin(nc.th) * this.tacticalH * r);
+        const sc = nc.sc * (1 + 0.45 * open) * (0.97 + 0.03 * Math.sin(tSec * 0.17 + nc.ph * 1.7));
+        nc.spr.setScale(sc, sc * 0.82).setRotation(0.06 * Math.sin(tSec * 0.05 + nc.ph)).setAlpha(a);
+      }
+    }
+    if (this.nightVignette) {
+      const vA = 0.85 * nightN * nightN * (3 - 2 * nightN);
+      const on = vA > 0.004;
+      if (this.nightVignette.visible !== on) this.nightVignette.setVisible(on);
+      if (on) {
+        this.nightVignette.setPosition(vw / 2, vh / 2)
+          .setScale(invZ * ((vw + 24) / 256), invZ * ((vh + 24) / 256)).setAlpha(vA);
+      }
     }
 
     // 4) Mevsim partikülleri (YALNIZCA yakın taktik görünümde — uzak okyanusta beyaz benek YOK!) & 3 süzülen martı
@@ -1044,8 +1244,8 @@ export class BlitzScene extends Phaser.Scene {
         else ag.fillCircle(px, py, r);
       }
 
-      // Deniz üzerinde yavaşça süzülen 3 zarif martı silüeti
-      if (profile !== 'eco') {
+      // Deniz üzerinde yavaşça süzülen 3 zarif martı silüeti (gece martı yok)
+      if (profile !== 'eco' && nightN < 0.5) {
         const wingS = Phaser.Math.Clamp(9 * invZ, 5, 110);
         ag.lineStyle(Math.max(1.5 * invZ, 1.5), 0xf6f9fc, 0.72);
         for (let i = 0; i < this.seabirds.length; i++) {
@@ -1300,9 +1500,17 @@ export class BlitzScene extends Phaser.Scene {
     }
   }
 
+  /** Uzun sancaklı karakolun mızrak ucunun zeminden ekran yüksekliği (rozet / can çubuğu sancağın üstüne oturur) */
+  _outpostTopY(lv) {
+    const L = Math.min(5, Math.max(1, lv || 1));
+    const poleH = [3.90, 4.20, 4.55, 4.85, 5.20][L - 1];
+    return (poleH + 0.62) * 21.3 * 1.3 * (1 + (L - 1) * 0.025);
+  }
+
   /** Tüm oyuncuların gördüğü ortak kanonik krallık rengi (0xRRGGBB) */
   _ownerColorInt(ownerId) {
     if (!ownerId || ownerId === 'wild') return 0xd97706;
+    if (ownerId === NEUTRAL_OWNER) return 0x8c8a82; // tarafsız bölgede sahipsiz kalan yapı: soluk gri
     const p = store.players?.[ownerId];
     if (p?.color) return hexToInt(p.color);
     return ownerId === store.myPlayerId ? 0x2e86de : 0xe03c3c;
@@ -1389,13 +1597,14 @@ export class BlitzScene extends Phaser.Scene {
       const d = depthBase + (gx + gy) * 10;
 
       const useTeamColor = tint === null && alpha >= 0.99 && !!c.ownerId && c.ownerId !== 'wild';
+      const shadeOwner = c.neutral ? NEUTRAL_OWNER : c.ownerId;
 
       if (c.code === 99) {
         const cLv = Math.min(5, Math.max(1, c.level || 1));
         const tk = `tower_${c.team}_${cLv}`;
         const img = this._placeIsoSprite(tk, gx, gy, d + 2, alpha, tint);
         if (img) {
-          if (useTeamColor) this._applyTeamShader(img, c.ownerId);
+          if (useTeamColor) this._applyTeamShader(img, shadeOwner);
           this._checkUpgradePop(c.structId, cLv, img, gx, gy);
           objs.push(img);
           if (collectHits) hits.push({ img, gx, gy, structId: c.structId });
@@ -1414,16 +1623,25 @@ export class BlitzScene extends Phaser.Scene {
           const baseSc = lv >= 5 ? 0.30 : lv >= 4 ? 0.31 : 0.32;
           const img = this.add.image(p.x, p.y + 8, lumberKey).setOrigin(0.5, 0.68).setScale(baseSc * (1 + (lv - 1) * 0.025)).setDepth(d + 2).setAlpha(alpha);
           if (tint !== null) img.setTint(tint);
-          else if (useTeamColor) this._applyTeamShader(img, c.ownerId);
+          else if (useTeamColor) this._applyTeamShader(img, shadeOwner);
           this._checkUpgradePop(c.structId, lv, img, gx, gy);
           objs.push(img);
           if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
         } else if (c.code === 17 && this.textures.exists(outpostKey)) {
           const p = iso(gx, gy);
-          const baseSc = lv >= 5 ? 0.31 : lv >= 4 ? 0.315 : 0.32;
-          const img = this.add.image(p.x, p.y + 8, outpostKey).setOrigin(0.5, 0.68).setScale(baseSc * (1 + (lv - 1) * 0.025)).setDepth(d + 2).setAlpha(alpha);
+          // Uzun sancaklı render: görsel kare ve sancak boyu kademeye göre değişir; manifestteki zemin çapası (ax/ay)
+          // ve ölçek (k) kullanılır → kaide her kademede 2×2 kampın tam ortasına, aynı dünya ölçeğinde oturur.
+          const om = store.manifest?.blitz_structures?.[outpostKey.slice(3)];
+          let img;
+          if (om?.k && Number.isFinite(om.ax) && Number.isFinite(om.ay)) {
+            const sc = (0.32 * 1.3845 * 1.3) * (1 + (lv - 1) * 0.025) / om.k; // eski karakoldan %30 iri: sancak uzaktan okunur
+            img = this.add.image(p.x, p.y, outpostKey).setOrigin(om.ax / om.w, om.ay / om.h).setScale(sc).setDepth(d + 2).setAlpha(alpha);
+          } else {
+            const baseSc = lv >= 5 ? 0.31 : lv >= 4 ? 0.315 : 0.32;
+            img = this.add.image(p.x, p.y + 8, outpostKey).setOrigin(0.5, 0.68).setScale(baseSc * (1 + (lv - 1) * 0.025)).setDepth(d + 2).setAlpha(alpha);
+          }
           if (tint !== null) img.setTint(tint);
-          else if (useTeamColor) this._applyTeamShader(img, c.ownerId);
+          else if (useTeamColor) this._applyTeamShader(img, shadeOwner);
           this._checkUpgradePop(c.structId, lv, img, gx, gy);
           objs.push(img);
           if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
@@ -1432,7 +1650,7 @@ export class BlitzScene extends Phaser.Scene {
           const sk = `bs_scout_tower_${lv}`;
           const img = this.add.image(p.x, p.y + 8, sk).setOrigin(0.5, 0.72).setScale(0.33 * (1 + (lv - 1) * 0.025)).setDepth(d + 2).setAlpha(alpha);
           if (tint !== null) img.setTint(tint);
-          else if (useTeamColor) this._applyTeamShader(img, c.ownerId);
+          else if (useTeamColor) this._applyTeamShader(img, shadeOwner);
           this._checkUpgradePop(c.structId, lv, img, gx, gy);
           objs.push(img);
           if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
@@ -1463,7 +1681,7 @@ export class BlitzScene extends Phaser.Scene {
           if (this.textures.exists(bKey)) {
             const ban = this.add.image(0, -34, bKey).setOrigin(0.5, 0.72).setScale(0.54);
             if (tint !== null) ban.setTint(tint);
-            else if (useTeamColor) this._applyTeamShader(ban, c.ownerId);
+            else if (useTeamColor) this._applyTeamShader(ban, shadeOwner);
             cont.add(ban);
           }
           objs.push(cont);
@@ -1474,7 +1692,7 @@ export class BlitzScene extends Phaser.Scene {
             : C[kind][c.team];
           const img = this._placeIsoSprite(tieredKey, gx, gy, d + 2, alpha, tint);
           if (img) {
-            if (useTeamColor) this._applyTeamShader(img, c.ownerId);
+            if (useTeamColor) this._applyTeamShader(img, shadeOwner);
             this._checkUpgradePop(c.structId, lv, img, gx, gy);
             objs.push(img);
             if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
@@ -1519,7 +1737,7 @@ export class BlitzScene extends Phaser.Scene {
         if (tk) {
           const img = this._placeIsoSprite(tk, gx, gy, d + 1, alpha, tint);
           if (img) {
-            if (useTeamColor) this._applyTeamShader(img, c.ownerId);
+            if (useTeamColor) this._applyTeamShader(img, shadeOwner);
             objs.push(img);
             if (collectHits) hits.push({ img, gx, gy, structId: c.structId });
           }
@@ -1536,7 +1754,14 @@ export class BlitzScene extends Phaser.Scene {
    */
   _syncStructures() {
     const structs = store.structures || [];
-    const sig = structs.map((s) => `${s.id}:${s.code}:${s.level}:${s.gx},${s.gy}:${s.ownerId}:${store.players?.[s.ownerId]?.color || ''}`).join('|');
+    // Kendini onaran karakollar (sunucu sh=1): şifa parıltısı her karede bu kümeye bakar
+    const sh = new Set();
+    for (const s of structs) if (s.sh) sh.add(s.id);
+    this._outpostSelfHeal = sh;
+    const zo = store.zoneOwners || [];
+    // Bölge sahipliği de imzada: karakol yıkılınca o bölgedeki yapılar anında tarafsız görünüme geçer
+    const isNeutral = (s) => s.code !== 99 && s.zoneId >= 0 && zo.length > 0 && zo[s.zoneId] !== s.ownerId;
+    const sig = structs.map((s) => `${s.id}:${s.code}:${s.level}:${s.gx},${s.gy}:${s.ownerId}:${store.players?.[s.ownerId]?.color || ''}:${isNeutral(s) ? 'n' : ''}`).join('|');
     if (sig === this._lastStructSig) return;
     this._lastStructSig = sig;
     if (!this._cellObjs) this._cellObjs = new Map();   // hücre anahtarı -> { sig, objs, hits }
@@ -1553,6 +1778,7 @@ export class BlitzScene extends Phaser.Scene {
       const isMe = st.ownerId === myId;
       const team = this.hasTeamShader ? 'blue' : (isMe ? 'blue' : 'red');
       const owner = store.players[st.ownerId];
+      const neutral = isNeutral(st);
       const rec = { gx: st.gx, gy: st.gy, code: st.code, level: st.level, structId: st.id, ownerId: st.ownerId, zoneId: st.zoneId };
 
       if (st.code === 99) {
@@ -1561,24 +1787,24 @@ export class BlitzScene extends Phaser.Scene {
           this.allOcc.set(k, rec);
           if (isMe) this.ownOcc.set(k, rec);
         }
-        cellsMap.set(ckey(st.gx, st.gy), { code: 99, team, ownerId: st.ownerId, level: st.level, structId: st.id, color: owner?.color });
+        cellsMap.set(ckey(st.gx, st.gy), { code: 99, team, ownerId: st.ownerId, level: st.level, structId: st.id, color: owner?.color, neutral });
       } else if (isCamp(st.code)) {
         for (const [cx, cy] of campCells(st.gx, st.gy)) {
           const k = ckey(cx, cy);
           this.allOcc.set(k, rec);
           if (isMe) this.ownOcc.set(k, rec);
         }
-        cellsMap.set(ckey(st.gx + 0.5, st.gy + 0.5), { code: st.code, team, ownerId: st.ownerId, level: st.level, structId: st.id, color: owner?.color });
+        cellsMap.set(ckey(st.gx + 0.5, st.gy + 0.5), { code: st.code, team, ownerId: st.ownerId, level: st.level, structId: st.id, color: owner?.color, neutral });
       } else {
         const k = ckey(st.gx, st.gy);
         this.allOcc.set(k, rec);
         if (isMe) this.ownOcc.set(k, rec);
-        cellsMap.set(k, { code: st.code, team, ownerId: st.ownerId, level: st.level, structId: st.id, color: owner?.color });
+        cellsMap.set(k, { code: st.code, team, ownerId: st.ownerId, level: st.level, structId: st.id, color: owner?.color, neutral });
       }
 
       // Yapıya bağlı ek görseller (meşale, işçi, seviye rozeti): yalnız bu yapının imzası değişirse yeniden kur
       liveIds.add(st.id);
-      const ssig = `${st.code}:${st.level}:${st.gx},${st.gy}:${st.ownerId}:${owner?.color || ''}:${team}`;
+      const ssig = `${st.code}:${st.level}:${st.gx},${st.gy}:${st.ownerId}:${owner?.color || ''}:${team}:${neutral ? 'n' : ''}`;
       const prevEx = this._structRec.get(st.id);
       if (prevEx && prevEx.sig === ssig) continue;
       if (prevEx) this._destroyStructExtras(prevEx);
@@ -1588,11 +1814,38 @@ export class BlitzScene extends Phaser.Scene {
       const p = isCamp(st.code) ? iso(st.gx + 0.5, st.gy + 0.5) : iso(st.gx, st.gy);
       const baseD = 1000 + ((isCamp(st.code) ? st.gx + st.gy + 1 : st.gx + st.gy) * 10);
 
-      if ((st.code === 99 || st.code === 4 || (isCamp(st.code) && (st.level || 1) >= 3)) && this.textures.exists('torch_glow')) {
+      // Savunma kuleleri: korkuluk köşelerine oturan gerçek meşale (sap + demir kafes + canlı alev) + küçük sıcak hale.
+      // Işık havuzu kule başına TEK kaynak olarak kulenin dibine düşer (daynight.js, kümelenir; beyaza yanmaz).
+      const towerKind = st.code >= 3 && st.code <= 6 ? TIER_KIND[st.code] : null;
+      const thM = store.manifest?.fx?.torch_held;
+      const useHeld = !!thM && this.textures.exists('torch_held');
+      if (towerKind && TOWER_TORCH_MOUNTS[towerKind] && (useHeld || this.textures.exists('dn_torch'))) {
+        TOWER_TORCH_MOUNTS[towerKind].forEach(([tx, ty], ti) => {
+          // Blender meşalesi: korkuluk köşesine tutamağından oturur (ölçek: 1/k → yapılarla aynı metre/piksel)
+          const torch = useHeld
+            ? this.add.image(p.x + tx, p.y + ty + 8, 'torch_held', `t_${(ti * 7) % 20}`)
+              .setOrigin(thM.ax / thM.fw, thM.ay / thM.fh).setScale(1 / thM.k).setDepth(baseD + 4.2)
+            : this.add.image(p.x + tx, p.y + ty, 'dn_torch', ti % 6).setOrigin(0.5, 0.96).setScale(0.48).setDepth(baseD + 4.2);
+          const flameDy = useHeld ? (thM.ay - thM.flameY) / thM.k - 8 : 96 * 0.48 * 0.50;
+          const glow = this.textures.exists('torch_glow')
+            ? this.add.image(p.x + tx, p.y + ty - flameDy, 'torch_glow')
+              .setBlendMode(Phaser.BlendModes.ADD).setScale(0.30).setAlpha(0.35).setDepth(baseD + 4.3)
+            : null;
+          ex.objs.push(torch);
+          if (glow) ex.objs.push(glow);
+          ex.torch.push({
+            spr: glow || torch, torch, baseScale: 0.30, phase: Math.random() * 10, small: true,
+            frame0: ti * 3,
+            pool: ti === 0 ? { x: p.x, y: p.y + 6, r: 560 } : null,
+            top: { x: p.x + tx, y: p.y + ty - 8 },
+          });
+        });
+      }
+
+      if ((st.code === 99 || (isCamp(st.code) && st.code !== 17 && (st.level || 1) >= 3)) && this.textures.exists('torch_glow')) {
         const sLv = st.level || 1;
         const pts = st.code === 99
           ? (sLv >= 4 ? [[-52, -30], [50, -26], [-32, -88], [32, -88], [0, -124]] : [[-48, -28], [46, -24], [0, -108]])
-          : st.code === 4 ? [[0, -68]]
           : (sLv >= 5 ? [[-26, -34], [26, -34]] : [[0, -48]]);
         for (const [tx, ty] of pts) {
           const tg = this.add.image(p.x + tx, p.y + ty, 'torch_glow')
@@ -1602,7 +1855,22 @@ export class BlitzScene extends Phaser.Scene {
         }
       }
 
-      if ((st.code === 13 || st.code === 14 || st.code === 16) && store.manifest?.units) {
+      // Sınır Karakolu = şifa sancağı: halka yerine sıcak altın ışık. Zeminde yumuşak ışık havuzu + güneş armasında
+      // nefes alır gibi parıltı; karakol kendini onarırken (sh) ikisi de belirgin biçimde güçlenir.
+      if (st.code === 17 && !neutral && this.textures.exists('torch_glow')) {
+        const lvS = 1 + ((st.level || 1) - 1) * 0.025;
+        const embZ = [3.14, 3.40, 3.70, 3.98, 4.25][Math.min(5, Math.max(1, st.level || 1)) - 1];
+        const pool = this.add.image(p.x, p.y + 2, 'torch_glow')
+          .setBlendMode(Phaser.BlendModes.ADD).setScale(2.8 * lvS, 1.4 * lvS).setAlpha(0.3).setDepth(baseD - 1);
+        const emb = this.add.image(p.x, p.y - embZ * 21.3 * 1.3 * lvS, 'torch_glow')
+          .setBlendMode(Phaser.BlendModes.ADD).setScale(0.95 * lvS).setAlpha(0.35).setDepth(baseD + 4);
+        ex.objs.push(pool, emb);
+        const ph = Math.random() * 10;
+        ex.torch.push({ spr: pool, baseScaleX: pool.scaleX, baseScaleY: pool.scaleY, phase: ph, heal: 'pool', structId: st.id });
+        ex.torch.push({ spr: emb, baseScale: emb.scale, phase: ph, heal: 'emb', structId: st.id });
+      }
+
+      if (!neutral && (st.code === 13 || st.code === 14 || st.code === 16) && store.manifest?.units) { // tarafsız bölgede işçi çalışmaz
         const uKey = `${st.code === 14 ? 'cook' : 'miner'}_${team}`;
         const um = store.manifest.units[uKey];
         if (um && this.textures.exists('u_' + uKey)) {
@@ -1619,9 +1887,9 @@ export class BlitzScene extends Phaser.Scene {
 
       // Yükseltilmiş tüm yapılar (Kale, Kışlalar, Maden/Aşçı/Oduncu, İzci, Karakol · Sv.2..Sv.5) üzerinde zarif seviye rozeti
       if ((st.code === 99 || isCamp(st.code)) && (st.level || 1) >= 2) {
-        const yOff = st.code === 99 ? -128 - (st.level - 1) * 10 : -84;
+        const yOff = st.code === 99 ? -128 - (st.level - 1) * 10 : st.code === 17 ? -this._outpostTopY(st.level) - 6 : -84;
         const bCont = this.add.container(p.x, p.y + yOff).setDepth(baseD + 12);
-        const kCol = this._ownerColorInt(st.ownerId);
+        const kCol = this._ownerColorInt(neutral ? NEUTRAL_OWNER : st.ownerId);
         // Rozet zemini bir kez dokuya pişirilir (Graphics her karede yeniden üçgenlenmez → kare başı ~0.2 ms/rozet kazanç)
         const bKey = `sbadge_${kCol.toString(16)}_${st.level >= 5 ? 'g' : 'n'}`;
         if (!this.textures.exists(bKey)) {
@@ -1646,7 +1914,7 @@ export class BlitzScene extends Phaser.Scene {
     }
 
     // Hücre görselleri: değişen hücreler + ±1 komşuları (duvar bağlantı parçaları komşuya bakar)
-    const cellSig = (c) => `${c.code}:${c.team}:${c.ownerId}:${c.level}:${c.structId}:${c.color || ''}`;
+    const cellSig = (c) => `${c.code}:${c.team}:${c.ownerId}:${c.level}:${c.structId}:${c.color || ''}:${c.neutral ? 'n' : ''}`;
     const dirty = new Set();
     const markAround = (k) => {
       const [gx, gy] = k.split(',').map(Number);
@@ -2113,14 +2381,9 @@ export class BlitzScene extends Phaser.Scene {
     });
     if (!allMine) return { ok: false, reason: 'Kendi Kale/Karakol bölgene kur' };
 
-    if (code === 11 || code === 12) {
-      const maxB = store.config?.maxBarracksPerZone || 2;
-      const haveB = store.structures.filter((s) => s.ownerId === me.id && s.zoneId === cz && (s.code === 11 || s.code === 12)).length;
-      if (haveB >= maxB) return { ok: false, reason: `Bölgede maks ${maxB} kışla (Yükselt!)` };
-    }
-    const maxP = store.config?.camps?.[code]?.maxPerZone || 2;
-    const have = store.structures.filter((s) => s.ownerId === me.id && s.zoneId === cz && s.code === code).length;
-    if (have >= maxP) return { ok: false, reason: `Bu bölgede limit dolu (${have}/${maxP})` };
+    // Kale bölgesi: eski sınırlar · Karakol bölgesi: her türden Karakol Sv. kadar (tıklayınca açıklayıcı uyarı)
+    const limMsg = zoneLimitMessage(me.id, cz, code);
+    if (limMsg) return { ok: false, reason: zoneLimitShort(me.id, cz, code) || 'Sınır dolu', detail: limMsg };
     return { ok: true, reason: '' };
   }
 
@@ -2156,7 +2419,7 @@ export class BlitzScene extends Phaser.Scene {
         .setPosition(cp.x, cp.y - 108 * Math.min(1.9, lblSc))
         .setVisible(true);
     }
-    this._lastCampReason = res.reason || '';
+    this._lastCampReason = res.detail || res.reason || '';
     return good;
   }
 
@@ -2181,11 +2444,13 @@ export class BlitzScene extends Phaser.Scene {
       : tooClose ? 'Burada zaten sancak var'
       : !afford ? 'Kaynak yetersiz' : '';
 
-    const healR = (store.config?.mechanics?.RALLY_HEAL_RADIUS || 85) * WORLD_SCALE;
-    const col = good ? 0x22c55e : 0xef4444;
+    // Şifa bölgenin tamamında geçerli: önizlemede yarıçap halkası yok, yalnız sıcak ışık havuzu (geçersizse kırmızı)
+    const col = good ? 0xe5c168 : 0xef4444;
     const g = this.add.graphics().setDepth(4990);
-    g.fillStyle(col, 0.14).fillEllipse(wx, wy, healR * 2, healR * 2 * ISO_ELLIPSE);
-    g.lineStyle(2.4, col, 0.88).strokeEllipse(wx, wy, healR * 2, healR * 2 * ISO_ELLIPSE);
+    for (let li = 0; li < 3; li++) {
+      const rr = 26 + li * 12;
+      g.fillStyle(good ? 0xffc46b : 0xef4444, 0.09 - li * 0.025).fillEllipse(wx, wy, rr * 2, rr * 2 * ISO_ELLIPSE);
+    }
     g.lineStyle(3.0, 0xf2d68a, 0.95).lineBetween(wx, wy, wx, wy - 44);
     g.fillStyle(col, 0.92).fillTriangle(wx + 1, wy - 42, wx + 24, wy - 34, wx + 1, wy - 26);
     this.ghostObjs.push(g);
@@ -2297,6 +2562,16 @@ export class BlitzScene extends Phaser.Scene {
       this.tetherG.clear().setVisible(false);
       return false;
     }
+    // Karakol bölgesinde bu kule türünün sınırı doluysa çizime başlamadan nedenini söyle
+    if (tool >= 3 && tool <= 6) {
+      const limMsg = zoneLimitMessage(store.myPlayerId, zid, tool);
+      if (limMsg) {
+        this.tetherG.clear().setVisible(false);
+        sfx.deny?.();
+        store.onToast(limMsg, { dur: 3600 });
+        return false;
+      }
+    }
     const chains = this._getOuterBorderChains(store.myPlayerId);
     const startProj = this._projectToBorderChains(w.x, w.y, chains);
     const snapped = !!(startProj && startProj.dist <= 1.8 * TW2);
@@ -2373,7 +2648,7 @@ export class BlitzScene extends Phaser.Scene {
       this.spawnBurst(q.x, q.y - 24, 0xffe49c, 12);
     } else if (e.mode === 'camp' && !e.ok && this._lastCampReason) {
       sfx.deny?.();
-      store.onToast(this._lastCampReason);
+      store.onToast(this._lastCampReason, { dur: this._lastCampReason.length > 60 ? 3600 : 1800 });
     } else if (e.mode === 'remove') {
       store.removeCell(e.cell.x, e.cell.y);
       const q = iso(e.cell.x, e.cell.y);
@@ -2709,6 +2984,27 @@ export class BlitzScene extends Phaser.Scene {
     });
   }
 
+  /** Deniz sesi için: kamera kıyıya ne kadar yakın (0 = iç kara, 1 = kıyı ekranın ortasında). ~2 Hz'de hesaplanır. */
+  _coastNearness(time) {
+    if (this._coastNearT && time - this._coastNearT < 500) return this._coastNearV || 0;
+    this._coastNearT = time;
+    const v = this.cameras.main.worldView;
+    const cx = v.centerX, cy = v.centerY;
+    let best = Infinity;
+    for (const path of this._coastEdgePaths || []) {
+      for (let i = 0; i < path.length; i += 3) {
+        const d = (path[i][0] - cx) ** 2 + (path[i][1] - cy) ** 2;
+        if (d < best) best = d;
+      }
+    }
+    if (!Number.isFinite(best)) return (this._coastNearV = 0);
+    const r = Math.max(v.width, v.height) * 0.5;
+    // kıyı görüş alanındaysa güçlü, bir ekran ötesine kadar yumuşakça azalır
+    const near = Math.max(0, Math.min(1, 1.25 - Math.sqrt(best) / (r * 1.6)));
+    this._coastNearV = near * near * (3 - 2 * near);
+    return this._coastNearV;
+  }
+
   _playSfxThrottled(name, minMs = 140) {
     const now = this.time.now;
     if (now - (this._lastSfxTs[name] || 0) < minMs) return;
@@ -2823,6 +3119,13 @@ export class BlitzScene extends Phaser.Scene {
     const cam = this.cameras.main;
     const view = cam.worldView;
     const inView = (wx, wy) => wx >= view.x - 240 && wx <= view.right + 240 && wy >= view.y - 240 && wy <= view.bottom + 240;
+    // Ses yakınlığı: ekran merkezine yakın 1, ekran kenarında ~0.35, ekran dışında 0 (duyulmaz)
+    const near = (wx, wy) => {
+      const dx = Math.abs(wx - view.centerX) / (view.width * 0.5 + 1);
+      const dy = Math.abs(wy - view.centerY) / (view.height * 0.5 + 1);
+      const d = Math.max(dx, dy);
+      return d > 1.15 ? 0 : Math.max(0.3, 1 - 0.6 * d);
+    };
 
     for (const ev of events) {
       if (ev.type === 'proj') {
@@ -2832,7 +3135,7 @@ export class BlitzScene extends Phaser.Scene {
         const dur = Phaser.Math.Clamp(dist / (ev.kind === 'rock' ? 950 : 1850), 0.18, 0.52);
         const arc = Math.min(ev.kind === 'rock' ? 220 : 135, dist * (ev.kind === 'rock' ? 0.34 : 0.20));
         this.projectiles.push({ kind: ev.kind || 'arrow', x0, y0, x1, y1, arc, t: 0, dur });
-        if (inView(x0, y0) || inView(x1, y1)) this._playSfxThrottled('bow', 170);
+        if (ev.kind !== 'rock') battleSound('arrow', Math.max(near(x0, y0), near(x1, y1) * 0.8));
       } else if (ev.type === 'melee') {
         const x0 = ev.x0 * WORLD_SCALE, y0 = ev.y0 * WORLD_SCALE - 24;
         const x1 = ev.x1 * WORLD_SCALE, y1 = ev.y1 * WORLD_SCALE - 24;
@@ -2841,7 +3144,8 @@ export class BlitzScene extends Phaser.Scene {
         this.slashes.push({ x: (x0 + x1) * 0.5, y: (y0 + y1) * 0.5, ang, isWolf, t: 0, dur: 0.22 });
         if (inView(x1, y1)) {
           this.spawnBurst(x1, y1, isWolf ? 0xd93838 : 0xffe4a0, isWolf ? 5 : 4);
-          this._playSfxThrottled(isWolf ? 'wolfBite' : 'sword', 180);
+          if (isWolf) this._playSfxThrottled('wolfBite', 180);
+          else battleSound('melee', near(x1, y1));
         }
       } else if (ev.type === 'death') {
         const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
@@ -3080,7 +3384,7 @@ export class BlitzScene extends Phaser.Scene {
 
     // Kıta karoları: görünen bölge + zoom seviyesine göre (overview / mid / hi) akış
     if (this.tileStreamer && this.activeMapSeason) {
-      this.tileStreamer.update(this.activeMapSeason, this.blendMapSeason, Phaser.Math.Clamp(this._seasonBlendVisual || 0, 0, 1),
+      this.tileStreamer.update(this.activeMapSeason, this.blendMapSeason, Phaser.Math.Clamp(this._blendLayerA || 0, 0, 1),
         this._nightKey || null, this._nightA || 0);
     }
 
@@ -4232,6 +4536,16 @@ export class BlitzScene extends Phaser.Scene {
 
   update(time, delta) {
     const dtSec = Math.min(0.05, delta / 1000);
+    if (store.mode === 'playing' || store.mode === 'landing') {
+      setSoundscape({
+        season: store.season || 'spring',
+        progress: Number(store.seasonProgress) || 0,
+        night: this.dayNight?.night || 0,
+        zoom: this.cameras.main.zoom,
+        inMatch: store.mode === 'playing',
+        coast: this._coastNearness(time),
+      });
+    }
     this._syncOceanAndAtmosphere(time, dtSec);
 
     // WASD / Ok tuşlarıyla akıcı kamera hareketi
@@ -4292,7 +4606,30 @@ export class BlitzScene extends Phaser.Scene {
       if (!tg.spr?.visible) continue;
       const flick = 0.88 + 0.14 * Math.sin(t + tg.phase) + 0.06 * Math.sin(t * 2.7 + tg.phase);
       const nb = this._torchNightBoost || 0;   // gece meşale alevleri daha parlak ve geniş
-      tg.spr.setScale(tg.baseScale * flick * (1 + 0.25 * nb)).setAlpha(Math.min(1, 0.68 * flick * (1 + 0.45 * nb)));
+      if (tg.heal) {
+        // Şifa sancağı: yavaş "nefes" (≈3.5 sn), kendini onarırken daha hızlı ve parlak
+        const healing = this._outpostSelfHeal?.has(tg.structId);
+        const br = 0.5 + 0.5 * Math.sin(time * (healing ? 0.0042 : 0.0018) + tg.phase);
+        const boost = healing ? 1.0 : 0.0;
+        if (tg.heal === 'pool') {
+          const k = 1 + 0.06 * br + 0.18 * boost;
+          tg.spr.setScale(tg.baseScaleX * k, tg.baseScaleY * k).setAlpha(Math.min(0.55, (0.18 + 0.08 * br) * (1 + 0.25 * nb) + 0.14 * boost * br));
+        } else {
+          tg.spr.setScale(tg.baseScale * (0.9 + 0.15 * br + 0.3 * boost)).setAlpha(Math.min(0.85, 0.26 + 0.16 * br + 0.3 * boost));
+        }
+        continue;
+      }
+      if (tg.small) {
+        // Kule meşalesi: alev kareleri döner, hale gündüz çok hafif, gece belirgin (ama küçük)
+        if (tg.torch?.visible) {
+          if (tg.torch.texture.key === 'torch_held') tg.torch.setFrame(`t_${Math.floor(time * 0.02 + tg.frame0 * 3 + tg.phase * 2) % 20}`);
+          else tg.torch.setFrame(Math.floor(time * 0.011 + tg.frame0 + tg.phase) % 6);
+        }
+        tg.spr.setScale(tg.baseScale * flick * (1 + 0.35 * nb)).setAlpha(Math.min(0.85, (0.22 + 0.42 * nb) * flick));
+        continue;
+      }
+      // Gece hale büyümez/parlamaz: alttaki ışık havuzu aydınlatır; ADD hale yalnız alevin çevresinde küçük sıcak nokta
+      tg.spr.setScale(tg.baseScale * flick * (1 - 0.35 * nb)).setAlpha(Math.min(0.7, 0.62 * flick * (1 - 0.3 * nb)));
     }
 
     // ---- Bireysel birliklerin 120 Hz uyumlu üstel interpolasyonu, 8-yön animasyonu ve can çubukları ----
@@ -4366,16 +4703,16 @@ export class BlitzScene extends Phaser.Scene {
       const isHealing = !isFreezing && (u.hs === 1 || time < (u.healFlashUntil || 0)) && u.hp > 0;
       const isAlpha = u.kind === 'wolf_alpha';
       if (isHealing && uig && camZoom >= 0.16) {
-        // Sancak şifası (kara): yumuşak yeşil nabız halkası ve yükselen şifa parçacıkları
-        const hpulse = 0.5 + 0.5 * Math.sin(time * 0.008 + u.id);
-        uig.lineStyle(1.8, 0x22c55e, 0.34 + hpulse * 0.32).strokeEllipse(u.curX, u.curY + 2, 32, 32 * ISO_ELLIPSE);
-        const rise = ((time * 0.036 + u.id * 19) % 26);
-        const px = u.curX + Math.sin(time * 0.007 + u.id) * 6.5;
-        const py = u.curY - 12 - rise;
-        const pa = (1 - rise / 26) * 0.88;
-        uig.lineStyle(1.8, 0x4ade80, pa);
-        uig.lineBetween(px - 3, py, px + 3, py);
-        uig.lineBetween(px, py - 3, px, py + 3);
+        // Sancak şifası (kara): halka yok — askerin üstünden süzülen 2 sıcak altın ışık zerresi (sancağın ışığı)
+        for (let k = 0; k < 2; k++) {
+          const ph = u.id * 19 + k * 13;
+          const rise = ((time * 0.03 + ph) % 28);
+          const px = u.curX + Math.sin(time * 0.006 + ph) * 7;
+          const py = u.curY - 8 - rise;
+          const pa = Math.sin((rise / 28) * Math.PI) * 0.85;
+          uig.fillStyle(0xffd27a, pa * 0.35).fillCircle(px, py, 3.2);
+          uig.fillStyle(0xfff3c4, pa).fillCircle(px, py, 1.4);
+        }
       } else if (isFreezing && uig && camZoom >= 0.16) {
         // Donma / kış açlığı: kırmızı nabız halkası ve soğuk düşüş parçacıkları
         const sp = 0.5 + 0.5 * Math.sin(time * 0.009 + u.id);
@@ -4445,9 +4782,10 @@ export class BlitzScene extends Phaser.Scene {
         const bw = st.code === 99 ? 90 : isCamp(st.code) ? 62 : 44;
         const bh = 7;
         const bx = p.x - bw * 0.5;
-        const by = p.y - (st.code === 99 ? 142 : 96);
+        const by = p.y - (st.code === 99 ? 142 : st.code === 17 ? this._outpostTopY(st.level) + (st.level >= 2 ? 26 : 8) : 96);
         const frac = Phaser.Math.Clamp(st.hp / Math.max(1, st.maxHp), 0, 1);
-        const col = this._ownerColorInt(st.ownerId);
+        // Kendini onaran karakol: can çubuğu sıcak altın nabızla parlar
+        const col = st.sh ? (Math.sin(time * 0.01) > 0 ? 0xffd27a : 0xf5b84a) : this._ownerColorInt(st.ownerId);
         uig.fillStyle(0x070d14, 0.85).fillRect(bx - 2, by - 2, bw + 4, bh + 4);
         uig.fillStyle(col, 0.95).fillRect(bx, by, bw * frac, bh);
       }
@@ -4853,14 +5191,22 @@ export class BlitzScene extends Phaser.Scene {
     const activePulse = store.rallyPlacementMode || castleSelected;
     const pulse = 0.5 + 0.5 * Math.sin(time * 0.005);
 
-    // Sancak şifa / donma alanı halkası (karada geniş yeşil şifa halesi, buzda kırmızı soğuk uyarısı)
+    // Şifa artık halka ile değil, sancağın bölgesinin tamamında geçerli ve sancak/karakolun sıcak ışığıyla hissettirilir.
+    // Yalnız buz üstünde kırmızı soğuk uyarısı kalır (tehlike bilgisi).
     const healRadWorld = (store.config?.mechanics?.RALLY_HEAL_RADIUS || 85) * WORLD_SCALE;
     const isIce = me.rallyTerrain === 'ice';
-    const auraCol = isIce ? 0xef4444 : 0x22c55e;
-    const auraAlpha = activePulse ? (0.09 + pulse * 0.05) : (0.045 + pulse * 0.025);
-    const strokeAlpha = activePulse ? (0.48 + pulse * 0.22) : (0.24 + pulse * 0.12);
-    g.fillStyle(auraCol, auraAlpha).fillEllipse(rx, ry, healRadWorld * 2, healRadWorld * 2 * ISO_ELLIPSE);
-    g.lineStyle(1.8, auraCol, strokeAlpha).strokeEllipse(rx, ry, healRadWorld * 2, healRadWorld * 2 * ISO_ELLIPSE);
+    if (isIce) {
+      const auraAlpha = activePulse ? (0.09 + pulse * 0.05) : (0.045 + pulse * 0.025);
+      const strokeAlpha = activePulse ? (0.48 + pulse * 0.22) : (0.24 + pulse * 0.12);
+      g.fillStyle(0xef4444, auraAlpha).fillEllipse(rx, ry, healRadWorld * 2, healRadWorld * 2 * ISO_ELLIPSE);
+      g.lineStyle(1.8, 0xef4444, strokeAlpha).strokeEllipse(rx, ry, healRadWorld * 2, healRadWorld * 2 * ISO_ELLIPSE);
+    } else {
+      // Sıcak altın ışık havuzu (katmanlı, kenarsız; halka çizgisi yok)
+      for (let li = 0; li < 3; li++) {
+        const rr = (30 + li * 14) * (1 + 0.05 * pulse);
+        g.fillStyle(0xffc46b, (0.07 - li * 0.02) * (0.8 + 0.4 * pulse)).fillEllipse(rx, ry, rr * 2, rr * 2 * ISO_ELLIPSE);
+      }
+    }
 
     if (activePulse) {
       const aw = 68 + pulse * 14;
@@ -4913,13 +5259,20 @@ export class BlitzScene extends Phaser.Scene {
       const bx = b.wx * WORLD_SCALE;
       const by = b.wy * WORLD_SCALE;
       const bIce = b.terrain === 'ice';
-      const bAura = bIce ? 0xef4444 : 0x22c55e;
-      g.fillStyle(bAura, 0.045 + pulse * 0.025).fillEllipse(bx, by, healRadWorld * 2, healRadWorld * 2 * ISO_ELLIPSE);
-      g.lineStyle(1.7, bAura, 0.26 + pulse * 0.14).strokeEllipse(bx, by, healRadWorld * 2, healRadWorld * 2 * ISO_ELLIPSE);
+      if (bIce) {
+        g.fillStyle(0xef4444, 0.045 + pulse * 0.025).fillEllipse(bx, by, healRadWorld * 2, healRadWorld * 2 * ISO_ELLIPSE);
+        g.lineStyle(1.7, 0xef4444, 0.26 + pulse * 0.14).strokeEllipse(bx, by, healRadWorld * 2, healRadWorld * 2 * ISO_ELLIPSE);
+      } else {
+        const bp = 0.5 + 0.5 * Math.sin(time * 0.0018 + i * 1.3);
+        for (let li = 0; li < 3; li++) {
+          const rr = (24 + li * 12) * (1 + 0.05 * bp);
+          g.fillStyle(0xffc46b, (0.07 - li * 0.02) * (0.8 + 0.4 * bp)).fillEllipse(bx, by, rr * 2, rr * 2 * ISO_ELLIPSE);
+        }
+      }
       const bbw = 26, bbh = bbw * ISO_ELLIPSE;
       g.fillStyle(0x09111a, 0.44).fillEllipse(bx, by + 1.5, bbw + 3, bbh + 2);
-      g.fillStyle(0x22c55e, 0.22).fillEllipse(bx, by, bbw, bbh);
-      g.lineStyle(1.8, 0x4ade80, 0.90).strokeEllipse(bx, by, bbw, bbh);
+      g.fillStyle(0xe5c168, 0.20).fillEllipse(bx, by, bbw, bbh);
+      g.lineStyle(1.8, 0xe5c168, 0.90).strokeEllipse(bx, by, bbw, bbh);
       const bPole = 38;
       const bWave = Math.sin(time * 0.005 + i * 1.7) * 2.8;
       g.lineStyle(3.4, 0x070d14, 0.65).lineBetween(bx + 1, by + 1, bx + 1, by - bPole + 1);
@@ -4934,8 +5287,8 @@ export class BlitzScene extends Phaser.Scene {
       ];
       g.fillStyle(0x070d14, 0.42).fillPoints(bPts.map((pt) => ({ x: pt.x + 1.2, y: pt.y + 1.5 })), true);
       g.fillStyle(kCol, 0.94).fillPoints(bPts, true);
-      g.lineStyle(1.2, 0x86efac, 0.94).strokePoints(bPts, true);
-      g.fillStyle(0x86efac, 0.98).fillTriangle(bx, by - bPole - 6, bx - 3, by - bPole + 1, bx + 3, by - bPole + 1);
+      g.lineStyle(1.2, 0xf2d68a, 0.94).strokePoints(bPts, true);
+      g.fillStyle(0xfff0be, 0.98).fillTriangle(bx, by - bPole - 6, bx - 3, by - bPole + 1, bx + 3, by - bPole + 1);
     }
   }
 
@@ -4988,7 +5341,7 @@ export class BlitzScene extends Phaser.Scene {
       if (ub.txt.text !== secText) ub.txt.setText(secText);
 
       const p = isCamp(st.code) ? iso(st.gx + 0.5, st.gy + 0.5) : iso(st.gx, st.gy);
-      const yOff = st.code === 99 ? 164 : isCamp(st.code) ? 114 : 98;
+      const yOff = st.code === 99 ? 164 : st.code === 17 ? this._outpostTopY(st.level) + 40 : isCamp(st.code) ? 114 : 98;
       const w = 56, h = 22;
 
       ub.bg.clear();
@@ -5008,10 +5361,9 @@ export class BlitzScene extends Phaser.Scene {
   /** Bölük (I, II, III) ve toplu seçili tabur ağırlık merkezi üzerinde yüzen Hanedan Sancak Rozetleri */
   _updateSquadBadges(camZoom) {
     if (!this.squadBadges?.length) return;
-    if (store.mode !== 'playing' || camZoom < 0.20) {
-      for (const sb of this.squadBadges) sb.cont.setVisible(false);
-      return;
-    }
+    // Bölük düğmeleri kaldırıldı: haritadaki I/II/III rozetleri de gösterilmez
+    for (const sb of this.squadBadges) sb.cont.setVisible(false);
+    if (this.squadBadges) return;
 
     const me = store.players?.[store.myPlayerId];
     const kCol = parseInt(String(me?.color || '#3b82f6').replace('#', ''), 16) || 0x3b82f6;

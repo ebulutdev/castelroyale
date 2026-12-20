@@ -91,6 +91,7 @@ class NavGrid {
     this.cellZone = new Int16Array(this.size);
     this.cellZone.fill(-1);
     this.staticClearance = new Uint8Array(this.size); // Dağ/su 1-hücre kenar yumuşak maliyeti
+    this.staticDist = new Uint8Array(this.size);      // En yakın statik engele Chebyshev hücre mesafesi (0 = engel, 8 = açık ova)
     this.dyn = new Uint8Array(this.size);
     this.dynClearance = new Uint8Array(this.size);    // Katı bina 1-hücre kenar yumuşak maliyeti
     this.wallTeam = new Uint16Array(this.size); // 0 = yok, >=1 = takım kimlik indeksi
@@ -278,6 +279,9 @@ class NavGrid {
       }
     }
 
+    // 6a) Görsel uyum: kalın sırtların çimenli etek (omuz) katmanını yürünebilir yap
+    if (this.terrainGrid) this._relaxMountainRim();
+
     // 6b) Ulaşılabilirlik güvencesi: sıradağ halkası hiçbir bölgeyi tamamen kapatmasın.
     if (this.terrainGrid) this._ensureZonesReachable();
 
@@ -299,6 +303,112 @@ class NavGrid {
         if (nearObs) this.staticClearance[idx] = 1;
       }
     }
+
+    // 8) Geçit genişliği alanı (dar boğaz tespiti: kalabalık itişmesi burada yumuşar)
+    this._bakeStaticDist();
+  }
+
+  _isStaticBlockedIdx(idx, lakesFrozen = false) {
+    const tf = this.terrain[idx];
+    if (tf & (FLAG_OCEAN | FLAG_MOUNTAIN)) return true;
+    return !lakesFrozen && !!(tf & (FLAG_LAKE | FLAG_RIVER)) && !(tf & FLAG_BRIDGE);
+  }
+
+  /** Çok kaynaklı BFS: her hücrenin en yakın dağ/su/okyanus hücresine Chebyshev mesafesi (8'de kesilir) */
+  _bakeStaticDist() {
+    const cols = this.cols, rows = this.rows, dist = this.staticDist;
+    const q = new Int32Array(this.size);
+    let h = 0, t = 0;
+    for (let i = 0; i < this.size; i++) {
+      if (this._isStaticBlockedIdx(i)) { dist[i] = 0; q[t++] = i; } else dist[i] = 8;
+    }
+    while (h < t) {
+      const i = q[h++];
+      const nd = dist[i] + 1;
+      if (nd >= 8) continue;
+      const x = i % cols, y = (i / cols) | 0;
+      for (let d = 0; d < 8; d++) {
+        const nx = x + DIRS[d][0], ny = y + DIRS[d][1];
+        if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+        const j = ny * cols + nx;
+        if (dist[j] > nd) { dist[j] = nd; q[t++] = j; }
+      }
+    }
+  }
+
+  /** Noktadaki geçit genişliği (hücre): en yakın statik engele mesafe. ≤2 → dar geçit / dağ eteği */
+  clearanceAt(lx, ly) {
+    return this.staticDist[this.toCell(lx, ly).idx];
+  }
+
+  /**
+   * Blender maskesi dağın çimenli eteğini (mtn > 0.45 m omuz) da engel sayıyor; ekranda düz çayır görünen bu
+   * dış katmanda askerler "görünmez duvara" çarpıyordu. Yalnız KALIN sırtların (içinde ≥3 hücre derinlik, yani ≥5 hücre kalınlık olan)
+   * dış 1 hücrelik katmanı açılır: geriye en az 3 hücre kalınlık kaldığından sırttan sızıntı / yeni geçit açılmaz.
+   */
+  _relaxMountainRim() {
+    const cols = this.cols, rows = this.rows;
+    const isM = (i) => (this.terrain[i] & FLAG_MOUNTAIN) !== 0;
+    // Dağ içi Chebyshev derinliği (sınır hücresi = 1)
+    const depth = new Uint8Array(this.size);
+    const q = new Int32Array(this.size);
+    let h = 0, t = 0;
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const i = y * cols + x;
+        if (!isM(i)) continue;
+        let edge = x === 0 || y === 0 || x === cols - 1 || y === rows - 1;
+        for (let d = 0; !edge && d < 8; d++) {
+          if (!isM((y + DIRS[d][1]) * cols + (x + DIRS[d][0]))) edge = true;
+        }
+        if (edge) { depth[i] = 1; q[t++] = i; }
+      }
+    }
+    while (h < t) {
+      const i = q[h++];
+      const x = i % cols, y = (i / cols) | 0;
+      for (let d = 0; d < 8; d++) {
+        const nx = x + DIRS[d][0], ny = y + DIRS[d][1];
+        if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+        const j = ny * cols + nx;
+        if (isM(j) && depth[j] === 0) { depth[j] = depth[i] + 1; q[t++] = j; }
+      }
+    }
+    const open = [];
+    for (let y = 1; y < rows - 1; y++) {
+      for (let x = 1; x < cols - 1; x++) {
+        const i = y * cols + x;
+        if (depth[i] !== 1) continue;
+        let thick = false;
+        for (let oy = -2; oy <= 2 && !thick; oy++) {
+          for (let ox = -2; ox <= 2; ox++) {
+            const xx = x + ox, yy = y + oy;
+            if (xx < 0 || yy < 0 || xx >= cols || yy >= rows) continue;
+            if (depth[yy * cols + xx] >= 3) { thick = true; break; }
+          }
+        }
+        if (thick) open.push(i);
+      }
+    }
+    // Basit-nokta testi (canlı): hücreyi açmak iki ayrı boş bölgeyi yerelde birleştiriyorsa (ince duvar/kavşak) açma.
+    // A* çapraz köşe kesmediği için boş alan 4-komşulukla bağlıdır.
+    const free = (i) => !this._isStaticBlockedIdx(i);
+    let opened = 0;
+    for (const i of open) {
+      const n = free(i - cols), e = free(i + 1), s = free(i + cols), w = free(i - 1);
+      const ne = free(i - cols + 1), se = free(i + cols + 1), sw = free(i + cols - 1), nw = free(i - cols - 1);
+      const edges = [n, e, s, w];
+      const links = [n && e && ne, e && s && se, s && w && sw, w && n && nw]; // k ↔ k+1 köşe bağı
+      const cnt = edges.filter(Boolean).length;
+      if (cnt === 0) continue;
+      let linked = 0;
+      for (let k = 0; k < 4; k++) if (links[k]) linked++;
+      const comps = cnt === 4 ? Math.max(1, cnt - linked) : cnt - linked;
+      if (comps > 1) continue;
+      this.terrain[i] &= ~FLAG_MOUNTAIN;
+      opened++;
+    }
+    this.rimCellsOpened = opened;
   }
 
   markDirty() {
@@ -469,7 +579,10 @@ class NavGrid {
     const df = this.dyn[idx];
     if (!df) {
       // Dağ/su/bina kenarına 1 hücre yakınlıkta yumuşak +14 maliyet: rotalar kaya köşesini sıyırmaz!
-      return (this.staticClearance[idx] || this.dynClearance[idx]) ? 15.0 : 1.0;
+      // Dağ/su kenarı yalnız hafif cezalı (2.2): dar dağ geçidi tamamen kenar hücresidir; eski ×15 maliyet
+      // geçidi "kapalı" gösterip birlikleri dağın öbür kolundan uzun tura gönderiyordu.
+      if (this.dynClearance[idx]) return 6.0;
+      return this.staticClearance[idx] ? 2.2 : 1.0;
     }
     if (df & SFLAG_SOLID) return 0;
 
@@ -523,6 +636,37 @@ class NavGrid {
       if (best) return best;
     }
     return { wx: lx, wy: ly, cx: c0.cx, cy: c0.cy, idx: c0.idx };
+  }
+
+  /**
+   * Dağın / gölün üstüne tıklanan hedefi iptal etmeden en yakın yürünebilir etek hücresine yuvarlar.
+   * (fromX, fromY) verilirse (grubun konumu) önce tıklamadan gruba doğru ilerleyen ışında ilk açık hücre
+   * denenir: böylece sırtın grubun olduğu yakasına iner, dağın arkasına dolaştırmaz.
+   */
+  nearestWalkablePoint(lx, ly, lakesFrozen = false, teamId = null, fromX = null, fromY = null) {
+    const c0 = this.toCell(lx, ly);
+    if (!this._isStaticBlockedIdx(c0.idx, lakesFrozen) && this.dyn[c0.idx] === 0) return { wx: lx, wy: ly, snapped: false };
+    const near = this.findNearestWalkable(lx, ly, lakesFrozen, teamId, 24);
+    const dNear = Math.hypot(near.wx - lx, near.wy - ly);
+    if (Number.isFinite(fromX) && Number.isFinite(fromY)) {
+      const dx = fromX - lx, dy = fromY - ly;
+      const len = Math.hypot(dx, dy);
+      if (len > 1) {
+        const stepL = CELL * 0.5;
+        for (let t = stepL; t <= Math.min(len, 260); t += stepL) {
+          const px = lx + (dx / len) * t, py = ly + (dy / len) * t;
+          const c = this.toCell(px, py);
+          if (this._isStaticBlockedIdx(c.idx, lakesFrozen) || this.dyn[c.idx] !== 0) continue;
+          // Grubun yakası makul yakınsa onu seç (sırtın öbür eteği çok daha yakın olsa bile)
+          if (t <= dNear + 60) {
+            const cc = this.cellCenter(c.cx, c.cy);
+            return { wx: cc.wx, wy: cc.wy, snapped: true };
+          }
+          break;
+        }
+      }
+    }
+    return { wx: near.wx, wy: near.wy, snapped: true };
   }
 
   /** İki hücre arasında %100 engelsiz (duvarsız, dağsız, gölsüz, binasız ve düşman bölgesinden geçmeyen) düz görüş hattı var mı? */
@@ -596,7 +740,7 @@ class NavGrid {
     lakesFrozen = false,
     allowBreach = true,
     isWild = false,
-    maxExpansions = 3800,
+    maxExpansions = 16000,
     avoidZones = null,
   } = {}) {
     const myTeamIdx = this._teamIdx(teamId);

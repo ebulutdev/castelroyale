@@ -3999,6 +3999,19 @@
    "json": "assets/fx/snow_atlas.json",
    "w": 512,
    "h": 384
+  },
+  "knight_hand": "assets/sprites/knight_hand.json",
+  "torch_held": {
+   "atlas": "assets/fx/torch_held.webp",
+   "json": "assets/fx/torch_held.json",
+   "fw": 64,
+   "fh": 136,
+   "frames": 20,
+   "fps": 20,
+   "ax": 32.0,
+   "ay": 108.8,
+   "k": 2.6,
+   "flameY": 38.2
   }
  },
  "continent3d": "assets/continent/meta.json",
@@ -4134,8 +4147,12 @@
   "outpost_frontier": {
    "file": "assets/props/outpost_frontier.webp",
    "normal": "assets/props/outpost_frontier_n.webp",
-   "w": 512,
-   "h": 512
+   "nfmt": 2,
+   "w": 640,
+   "h": 640,
+   "ax": 172.28,
+   "ay": 447.47,
+   "k": 1.5566
   },
   "scout_tower_1": {
    "file": "assets/props/scout_tower_1.webp",
@@ -4267,21 +4284,21 @@
    "file": "assets/props/outpost_frontier_lv3.webp",
    "normal": "assets/props/outpost_frontier_lv3_n.webp",
    "nfmt": 2,
-   "w": 512,
-   "h": 512,
-   "ax": 185.7,
-   "ay": 318.33,
-   "k": 1.3845
+   "w": 704,
+   "h": 704,
+   "ax": 202.48,
+   "ay": 480.66,
+   "k": 1.4332
   },
   "outpost_frontier_lv5": {
    "file": "assets/props/outpost_frontier_lv5.webp",
    "normal": "assets/props/outpost_frontier_lv5_n.webp",
    "nfmt": 2,
-   "w": 640,
-   "h": 640,
-   "ax": 217.94,
-   "ay": 413.85,
-   "k": 1.3821
+   "w": 832,
+   "h": 832,
+   "ax": 253.72,
+   "ay": 561.4,
+   "k": 1.4435
   },
   "c_lumber_lv3": {
    "file": "assets/props/c_lumber_lv3.webp",
@@ -4307,21 +4324,21 @@
    "file": "assets/props/outpost_frontier_lv2.webp",
    "normal": "assets/props/outpost_frontier_lv2_n.webp",
    "nfmt": 2,
-   "w": 512,
-   "h": 512,
-   "ax": 185.46,
-   "ay": 315.49,
-   "k": 1.4786
+   "w": 640,
+   "h": 640,
+   "ax": 179.1,
+   "ay": 441.38,
+   "k": 1.4241
   },
   "outpost_frontier_lv4": {
    "file": "assets/props/outpost_frontier_lv4.webp",
    "normal": "assets/props/outpost_frontier_lv4_n.webp",
    "nfmt": 2,
-   "w": 576,
-   "h": 576,
-   "ax": 211.27,
-   "ay": 384.66,
-   "k": 1.4757
+   "w": 768,
+   "h": 768,
+   "ax": 221.97,
+   "ay": 522.74,
+   "k": 1.4659
   },
   "c_lumber_lv2": {
    "file": "assets/props/c_lumber_lv2.webp",

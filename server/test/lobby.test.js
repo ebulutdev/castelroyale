@@ -95,7 +95,7 @@ test('Hızlı Sefer: oda yoksa sistem odası kurar, otomatik hazır, 30 sn sonra
   assert.ok(l.kick(A.profile.token, l.members.get(B.profile.token).memberId).error);
   await wait(200);
   assert.strictEqual(l.state, 'deploy');
-  await wait(LOBBY_CFG.deploySecs[0] * 0 + 10);
+  await wait(10);
   l._finishDeploy(); // süre dolmuş gibi: seçmeyenlere otomatik kıyı
   assert.strictEqual(l.state, 'running');
   const sa = l.members.get(A.profile.token).slotIndex; const sb = l.members.get(B.profile.token).slotIndex;

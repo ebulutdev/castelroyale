@@ -370,6 +370,23 @@ export class ContinentTileStreamer {
       shownKeys.add(sk);
       let spr = this.sprites.get(sk);
       if (!spr || !spr.active) {
+        // Aynı doku başka katman kimliğiyle zaten ekrandaysa (mevsim sınırında taban 'b' ↔ geçiş 'x' yer değiştirir)
+        // sprite'ı yeni kimliğe taşı: yeniden oluşturup 0'dan belirtmek tüm karoları bir an saydamlaştırıp
+        // alttaki bulanık overview'u gösteriyordu (sınırda yanıp sönme).
+        for (const olid of ['b', 'x', 'n']) {
+          if (olid === lid) continue;
+          const osk = `${olid}|${key}`;
+          const ospr = this.sprites.get(osk);
+          if (!ospr || !ospr.active || shownKeys.has(osk)) continue;
+          this.sprites.delete(osk);
+          this.sprites.set(sk, ospr);
+          if (this._shownAt.has(osk)) { this._shownAt.set(sk, this._shownAt.get(osk)); this._shownAt.delete(osk); }
+          if (this._fading.delete(osk)) this._fading.add(sk);
+          spr = ospr;
+          break;
+        }
+      }
+      if (!spr || !spr.active) {
         if (!S.textures.exists(key)) continue;
         spr = S.add.image(dx, dy, key).setOrigin(0, 0);
         this.sprites.set(sk, spr);

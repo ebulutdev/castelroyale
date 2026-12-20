@@ -5,6 +5,7 @@ import { store, IS_MOBILE } from './store.js';
 import { getSavedProfile } from './perf.js';
 import { sfx, unlockAudio } from './sfx.js';
 import { LobbyUi } from './lobbyUi.js';
+import { zoneTypeLimit, zoneLimitMessage } from './buildLimits.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -281,8 +282,12 @@ function buildPalette() {
           el.classList.remove('deny');
           void el.offsetWidth;
           el.classList.add('deny');
+          // Bina sınırı yüzünden kapalıysa nedenini ve nasıl açılacağını söyle
+          if (el._fullEverywhere && el._limMsg) showToast(el._limMsg, { dur: 3600 });
           return;
         }
+        // Odaktaki bölgede sınır dolu: araç yine seçilir (başka bölgeye kurulabilir) ama uyarı verilir
+        if (el.classList.contains('full') && el._limMsg && store.tool !== tier) showToast(el._limMsg, { dur: 3600 });
         haptic('medium');
         sfx.click?.();
         setTool(store.tool === tier ? 0 : tier);
@@ -337,24 +342,19 @@ function refreshCardStates() {
 
     let fullHere = false;
     let fullEverywhere = false;
-    if ((tier === 11 || tier === 12) && zid !== undefined && zid !== null) {
-      // Her alınan bölgede Atlı + Okçu TOPLAM en fazla 2 kışla!
-      const maxB = store.config?.maxBarracksPerZone || 2;
-      const haveB = store.structures.filter((s) => s.ownerId === me.id && s.zoneId === zid && (s.code === 11 || s.code === 12)).length;
-      fullHere = haveB >= maxB;
-      fullEverywhere = myZoneIds.length > 0 && myZoneIds.every((oz) =>
-        store.structures.filter((s) => s.ownerId === me.id && s.zoneId === oz && (s.code === 11 || s.code === 12)).length >= maxB
-      );
-      if (el._limEl) el._limEl.textContent = `${haveB}/${maxB}`;
-    } else if (tier >= 11 && tier !== 17 && tier !== 18 && zid !== undefined && zid !== null) {
-      const cfg = store.config?.camps?.[tier];
-      const maxP = cfg?.maxPerZone || 2;
-      const have = store.structures.filter((s) => s.ownerId === me.id && s.zoneId === zid && s.code === tier).length;
-      fullHere = have >= maxP;
-      fullEverywhere = myZoneIds.length > 0 && myZoneIds.every((oz) =>
-        store.structures.filter((s) => s.ownerId === me.id && s.zoneId === oz && s.code === tier).length >= maxP
-      );
-      if (el._limEl) el._limEl.textContent = `${have}/${maxP}`;
+    if (((tier >= 11 && tier <= 16) || (tier >= 3 && tier <= 6)) && zid !== undefined && zid !== null) {
+      // Kale bölgesi eski sınırlar; Karakol bölgesinde her yapı türünden Karakol Sv. kadar (Sv.1 → 1 … Sv.5 → 5)
+      const lim = zoneTypeLimit(me.id, zid, tier);
+      fullHere = !!zoneLimitMessage(me.id, zid, tier);
+      el._limMsg = fullHere ? zoneLimitMessage(me.id, zid, tier) : '';
+      fullEverywhere = myZoneIds.length > 0 && myZoneIds.every((oz) => {
+        const l = zoneTypeLimit(me.id, oz, tier);
+        // Sınırsız bölge (kule için kale bölgesi) ya da Kale/Karakolu olmayan bölge "dolu" sayılmaz/sayılır
+        const anchored = (store.structures || []).some((s) => s.ownerId === me.id && s.zoneId === oz && (s.code === 99 || s.code === 17) && s.hp > 0);
+        if (!anchored) return true;
+        return !!l && !!zoneLimitMessage(me.id, oz, tier);
+      });
+      if (el._limEl) el._limEl.textContent = lim ? `${lim.have}/${lim.max}` : '';
     } else if (tier === 17) {
       // Sınır Karakolu üst sınırı kaldırıldı: temiz olan her komşu bölgeye kurulabilir
       fullHere = false;
@@ -373,6 +373,8 @@ function refreshCardStates() {
     const poor = me.gold < (cost.gold || 0) || me.food < (cost.food || 0) || me.wood < (cost.wood || 0) || locked || fullEverywhere;
     el.classList.toggle('poor', poor);
     el.classList.toggle('full', fullHere);
+    el._fullEverywhere = fullEverywhere;
+    if (!fullHere) el._limMsg = '';
   }
 }
 store.refreshCardStates = refreshCardStates;
@@ -502,12 +504,26 @@ function buildWarbandRail() {
     b.blur?.();
     const act = b.dataset.dm;
     if (act === 'confirm') {
+      // Yanlışlıkla yıkıma karşı: yükseltmeden hemen sonra (aynı yere hızlı tıklama) yık çalışmaz,
+      // ve yıkım iki adımlıdır — ilk dokunuş "Emin misin?" diye kurar, 3 sn içinde ikinci dokunuş yıkar.
+      if (performance.now() - (store._lastUpgradeTapAt || 0) < 1200) return;
+      if (!(store._demolishArmedUntil > performance.now())) {
+        store._demolishArmedUntil = performance.now() + 3000;
+        b.classList.add('armed');
+        refreshDemolishUi();
+        setTimeout(() => { if (!(store._demolishArmedUntil > performance.now())) { b.classList.remove('armed'); refreshDemolishUi(); } }, 3050);
+        return;
+      }
+      store._demolishArmedUntil = 0;
+      b.classList.remove('armed');
       const remIds = [...store.selectedStructIds].filter((id) => {
         const s = (store.structures || []).find((x) => x.id === id && x.ownerId === store.myPlayerId);
         return s && s.code !== 99 && s.code !== 17;
       });
       if (remIds.length > 0) store.removeBatch(remIds);
     } else if (act === 'upgrade') {
+      store._lastUpgradeTapAt = performance.now();
+      store._demolishArmedUntil = 0;
       if (store.selectedStructIds.size === 1) {
         const id = [...store.selectedStructIds][0];
         const s = (store.structures || []).find((x) => x.id === id && x.ownerId === store.myPlayerId);
@@ -961,7 +977,16 @@ function refreshDemolishUi() {
 
   if (upgBtn) {
     const inProgress = !!(single && single.ug);
-    upgBtn.classList.toggle('hidden', !upg && !inProgress);
+    // Son seviyede buton gizlenmez: "Son Seviye" olarak kilitli durur. Böylece Yık butonu
+    // yükseltme butonunun yerine kaymaz (hızlı yükseltirken yanlışlıkla yıkım olmaz).
+    const maxed = !!single && !upg && !inProgress && single.code !== 17;
+    upgBtn.classList.toggle('hidden', !upg && !inProgress && !maxed);
+    upgBtn.classList.toggle('maxed', maxed);
+    if (maxed) {
+      upgBtn.disabled = true;
+      upgBtn.style.removeProperty('--upg-p');
+      setHtmlIfChanged(upgBtn, `${UI_SVGS.crown}<span>Son Seviye</span>`);
+    }
     upgBtn.classList.toggle('upgrading', inProgress);
     if (inProgress) {
       // Yükseltme sürüyor: buton devre dışı, geri sayım + ilerleme dolgusu gösterilir (DOM sabit kalır!)
@@ -982,7 +1007,7 @@ function refreshDemolishUi() {
         const secStr = `${Math.ceil(left)} sn`;
         if (timerEl && timerEl.textContent !== secStr) timerEl.textContent = secStr;
       }
-    } else if (upg) {
+    } else if (upg && !maxed) {
       const costHtml = [];
       if (upg.gold) costHtml.push(`<img src="assets/ui/ui_gold.webp" alt="" class="uc-res-ico">${upg.gold}`);
       if (upg.food) costHtml.push(`<img src="assets/ui/ui_food.webp" alt="" class="uc-res-ico">${upg.food}`);
@@ -1033,7 +1058,11 @@ function refreshDemolishUi() {
   if (btn) {
     btn.classList.toggle('hidden', single && removableN === 0);
     btn.disabled = removableN === 0;
-    const btnHtml = removableN > 0
+    const armed = store._demolishArmedUntil > performance.now();
+    btn.classList.toggle('armed', armed);
+    const btnHtml = armed
+      ? `${UI_SVGS.recycle}<span>Emin misin? Yık</span>`
+      : removableN > 0
       ? `${UI_SVGS.recycle}<span>Yık · +${refundG} / +${refundW}</span>`
       : `${UI_SVGS.recycle}<span>Yık</span>`;
     setHtmlIfChanged(btn, btnHtml);
@@ -1555,15 +1584,17 @@ function setupUiHandlers() {
   store.buildBatch = (tier, cells) => {
     unlockAudio();
     socket?.emit('continent:buildBatch', { tier, cells }, (res) => {
-      if (res?.error) { sfx.deny?.(); return showToast(res.error); }
+      if (res?.error) { sfx.deny?.(); return showToast(res.error, { dur: res.limit ? 3600 : 1800 }); }
       sfx.build?.();
+      // Sürüklenen kulelerin bir kısmı karakol seviyesi sınırına takıldıysa nedenini göster
+      if (res?.warning) showToast(res.warning, { dur: 3600 });
     });
   };
 
   store.buildCamp = (code, gx, gy) => {
     unlockAudio();
     socket?.emit('continent:buildCamp', { code, gx, gy }, (res) => {
-      if (res?.error) { sfx.deny?.(); return showToast(res.error); }
+      if (res?.error) { sfx.deny?.(); return showToast(res.error, { dur: res.limit ? 3600 : 1800 }); }
       sfx.build?.();
       if (res?.label) showToast(`${res.label} kuruldu`);
       setTool(0);

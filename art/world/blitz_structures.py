@@ -93,101 +93,198 @@ def _build_castle_keep(coll, tier=1, phase=0.0, seed=501):
     enable_micro_displacement(ob, MAT.get('rock'))
 
 
+def _war_banner(mb, coll, top, width, length, tc, phase, rng, tag, emblem_glow=True):
+    """Kameraya dönük büyük hanedan sancağı (gonfalon): çapraz direkten sarkan, kıvrımlı, kırlangıç kuyruklu kumaş
+    + altın kenar şeridi + altın güneş arması + uçlarda püsküller. Kamera (+x,+y)'den baktığı için kumaş normali (1,1,0)."""
+    n = Vector((1.0, 1.0, 0.0)).normalized()     # kameraya doğru
+    u = Vector((1.0, -1.0, 0.0)).normalized()    # ekran yatayı
+    zv = Vector((0.0, 0.0, 1.0))
+    T = Vector(top)
+    gold = (0.92, 0.70, 0.24)
+    nu, nv = 12, 18
+    tail = 0.24
+
+    def wave(sx, t):
+        # Asılı kumaş: dikey kıvrımlar + rüzgârla uca doğru artan dalga
+        # Yalnız öne doğru kabaran kıvrımlar (direğin arkasına hiç geçmez)
+        return (0.045 * (0.5 + 0.5 * math.sin(sx * math.pi * 3.0 + phase * math.pi * 2.0)) * (0.3 + t)
+                + 0.03 * (0.5 + 0.5 * math.sin(t * math.pi * 2.2 + sx * 1.7 + phase * math.pi * 2.0)) * t)
+
+    def pt(sx, t):
+        lc = length * (1.0 - tail * (1.0 - abs(2.0 * sx - 1.0)))
+        return T + u * ((sx - 0.5) * width) - zv * (t * lc) + n * wave(sx, t)
+
+    verts, faces = [], []
+    for i in range(nu + 1):
+        for j in range(nv + 1):
+            verts.append(pt(i / nu, j / nv))
+    for i in range(nu):
+        for j in range(nv):
+            a0 = i * (nv + 1) + j
+            faces.append((a0, a0 + nv + 1, a0 + nv + 2, a0 + 1))
+    mb.add(verts, faces, tc['cloth'], 'cloth', smooth=True)
+    # Arka yüz (ince kalınlık hissi, ters yönlü)
+    back = [v - n * 0.012 for v in verts]
+    mb.add(back, [f[::-1] for f in faces], tuple(c * 0.8 for c in tc['cloth']), 'cloth', smooth=True)
+
+    # Altın kenar şeritleri (iki yan + üst)
+    for sx in (0.02, 0.98):
+        for j in range(nv):
+            p0, p1 = pt(sx, j / nv), pt(sx, (j + 1) / nv)
+            mb.cyl(p0 + n * 0.008, p1 + n * 0.008, 0.016, 0.016, 5, gold, 'gold', caps=False)
+    mb.cyl(pt(0.0, 0.0) + n * 0.01, pt(1.0, 0.0) + n * 0.01, 0.028, 0.028, 6, gold, 'gold')
+    # Kuyruk uçlarındaki altın püsküller
+    for sx in (0.0, 1.0):
+        q = pt(sx, 1.0)
+        mb.sphere((q.x, q.y, q.z - 0.04), 0.035, (1, 1, 1.5), gold, 'gold', 8, 5)
+    # Güneş arması: altın disk + 8 ışın (iyileştiren sıcak ışık hissi)
+    c = pt(0.5, 0.32) + n * 0.02
+    r = width * 0.2
+    mb.cyl(c - n * 0.01, c + n * 0.015, r, r, 18, gold, 'gold')
+    mb.cyl(c + n * 0.012, c + n * 0.028, r * 0.55, r * 0.55, 16, (1.0, 0.86, 0.48), 'gold')
+    for k in range(8):
+        ang = k * math.pi / 4.0
+        d = u * math.cos(ang) + zv * math.sin(ang)
+        p0 = c + d * (r * 1.08) + n * 0.004
+        p1 = c + d * (r * (1.55 if k % 2 == 0 else 1.32)) + n * 0.004
+        mb.cyl(p0, p1, 0.018, 0.004, 5, gold, 'gold')
+    if emblem_glow:
+        # Armanın önünde yumuşak altın ışık: sancak "şifa saçıyor" gibi parlar
+        add_warm_point_light(coll, f'{tag}_emb', tuple(c + n * 0.35), energy=3.5, color=(1.0, 0.80, 0.42), radius=0.25)
+
+
+def _sacred_brazier(mb, coll, x, y, z, phase, tag, energy=10.0, scale=1.0):
+    """Taş ayaklı demir mangal + canlı alev + sıcak ışık (karakolun şifa ocağı)."""
+    s = scale
+    mb.cyl((x, y, z), (x, y, z + 0.30 * s), 0.07 * s, 0.05 * s, 8, (0.40, 0.38, 0.35), 'rock')
+    mb.lathe([(0.05 * s, 0.0), (0.15 * s, 0.07 * s), (0.17 * s, 0.13 * s)], (x, y, z + 0.30 * s), 12, (0.16, 0.15, 0.15), 'metal', cap_bottom=True)
+    fl = 0.9 + 0.15 * math.sin(phase * math.pi * 2.0)
+    mb.sphere((x, y, z + 0.47 * s), 0.10 * s * fl, (1.0, 1.0, 1.6), (1.0, 0.58, 0.14), 'lamp', 10, 6)
+    mb.sphere((x, y, z + 0.60 * s), 0.05 * s * fl, (1.0, 1.0, 1.8), (1.0, 0.80, 0.35), 'lamp', 8, 5)
+    add_warm_point_light(coll, tag, (x, y, z + 0.62 * s), energy=energy, color=(1.0, 0.62, 0.22), radius=0.12)
+
+
 def _build_outpost(coll, phase=0.0, tier=1, seed=510):
+    """Sınır Karakolu = toprağı sahiplenen uzun hanedan SANCAĞI. Her kademede sancak büyür, kaide tahkim edilir;
+    altın güneş arması ve sıcak mangal ışığı karakolun bölgesine şifa saçtığını hissettirir."""
     rng = random.Random(seed + tier)
     mb = MB()
     tc = TEAM['blue']
-    wood = (0.34, 0.22, 0.12)
-    stone = (0.54, 0.51, 0.46)
-    roof_c = tc['roof']
-    gold = (0.88, 0.68, 0.22)
-    wave = math.sin(phase * math.pi * 2.0) * 0.10
+    wood = (0.30, 0.19, 0.10)
+    dark_wood = (0.22, 0.14, 0.08)
+    stone = (0.56, 0.53, 0.48)
+    gold = (0.90, 0.69, 0.23)
+    iron = (0.17, 0.16, 0.16)
+    t = max(1, min(5, tier))
 
-    if tier <= 1:
-        # Sv.1: Taş kaide + ahşap gözetleme platformu + sancak + meşale
-        battered_base(mb, 0.0, 0.0, 0.72, 0.72, 0.0, 0.42, (0.48, 0.45, 0.41))
-        for sx in (-0.52, 0.52):
-            for sy in (-0.52, 0.52):
-                mb.box(sx - 0.06, sy - 0.06, 0.40, sx + 0.06, sy + 0.06, 1.32, wood, 'wood')
-        mb.box(-0.62, -0.62, 1.22, 0.62, 0.62, 1.32, (0.42, 0.28, 0.15), 'woodh')
-        _shingled_roof(mb, 0.0, 0.0, 1.65, 0.66, 0.66, 0.52, roof_c, rng)
-        mb.cyl((0.0, 0.0, 2.10), (0.0, 0.0, 2.85), 0.024, 0.016, 6, wood, 'wood')
-        mb.obox((0.26, wave * 0.5, 2.62), (0.26, wave, 0), (0, 0.02, 0), (0, 0, 0.15), tc['cloth'], 'cloth')
-        _add_torch_flame(mb, 0.68, 0.68, 0.85, phase)
-    elif tier == 2:
-        # Sv.2: Kazıklı taş siper + ahşap gözetleme kulesi + kalkanlı balkon + meşale
-        battered_base(mb, 0.0, 0.0, 0.80, 0.80, 0.0, 0.54, (0.48, 0.45, 0.41))
-        mb.box(-0.62, -0.62, 0.52, 0.62, 0.62, 1.28, (0.58, 0.54, 0.48), 'stone')
-        stone_quoins_box(mb, 0.0, 0.0, 0.62, 0.62, 0.52, 1.28, rng)
-        # Ahşap siperlik balkonu + kazıklar
-        mb.box(-0.74, -0.74, 1.26, 0.74, 0.74, 1.56, (0.40, 0.26, 0.13), 'wood')
-        nordic_shield(mb, (0.0, 0.75, 1.42), (1, 0, 0), (0, 1, 0), 0.14, tc)
-        for k in range(8):
-            a = k * (math.pi * 2 / 8.0) + 0.3
-            px, py = math.cos(a) * 0.94, math.sin(a) * 0.94
-            mb.cyl((px, py, 0.0), (px * 1.05, py * 1.05, 0.58), 0.048, 0.012, 6, wood, 'wood')
-        _shingled_roof(mb, 0.0, 0.0, 1.56, 0.78, 0.78, 0.56, roof_c, rng)
-        mb.cyl((0.0, 0.0, 2.08), (0.0, 0.0, 2.95), 0.024, 0.016, 6, wood, 'wood')
-        mb.obox((0.28, wave * 0.5, 2.70), (0.28, wave, 0), (0, 0.02, 0), (0, 0, 0.16), tc['cloth'], 'cloth')
-        _add_torch_flame(mb, -0.50, 0.76, 0.88, phase)
-        _add_torch_flame(mb, 0.50, 0.76, 0.88, phase + 0.5)
-        add_warm_point_light(coll, 'op2_l', (0.0, 0.86, 0.92), energy=7.0)
-    elif tier == 3:
-        # Sv.3: Tahkimatlı Taş Burç Karakolu (mazgallar, kilit taşları, ışıklı mazgal, ikili meşale!)
-        battered_base(mb, 0.0, 0.0, 0.86, 0.86, 0.0, 0.34, (0.46, 0.43, 0.39))
-        mb.box(-0.74, -0.74, 0.32, 0.74, 0.74, 1.55, stone, 'stone')
-        stone_quoins_box(mb, 0.0, 0.0, 0.74, 0.74, 0.32, 1.55, rng)
-        for sx in (-0.70, 0.0, 0.70):
-            for sy in (-0.70, 0.70):
-                mb.box(sx - 0.13, sy - 0.10, 1.55, sx + 0.13, sy + 0.10, 1.80, stone, 'rock')
-        mb.box(-0.22, 0.72, 0.32, 0.22, 0.80, 0.88, wood, 'wood')
-        mb.box(-0.14, 0.72, 1.05, 0.14, 0.79, 1.32, (1.0, 0.64, 0.20), 'lamp')
-        add_warm_point_light(coll, 'op3_l', (0.0, 0.92, 1.18), energy=8.0)
-        _shingled_roof(mb, 0.0, 0.0, 1.76, 0.80, 0.80, 0.62, roof_c, rng)
-        mb.cyl((0.0, 0.0, 2.34), (0.0, 0.0, 3.15), 0.026, 0.018, 6, wood, 'wood')
-        mb.sphere((0.0, 0.0, 3.18), 0.05, (1, 1, 1.2), gold, 'gold', 8, 5)
-        mb.obox((0.30, wave * 0.5, 2.88), (0.30, wave, 0), (0, 0.02, 0), (0, 0, 0.18), tc['cloth'], 'cloth')
-        _add_torch_flame(mb, -0.52, 0.82, 0.92, phase)
-        _add_torch_flame(mb, 0.52, 0.82, 0.92, phase + 0.5)
-    elif tier == 4:
-        # Sv.4: Burçlu Taş Karakol (tek yan konsollu burç + mazgallı gövde + ikili ateş çanağı!)
-        battered_base(mb, 0.0, 0.0, 0.92, 0.92, 0.0, 0.36, (0.46, 0.43, 0.39))
-        mb.box(-0.78, -0.78, 0.34, 0.78, 0.78, 1.72, stone, 'stone')
-        stone_quoins_box(mb, 0.0, 0.0, 0.78, 0.78, 0.34, 1.72, rng)
-        crenellated_turret(mb, -0.82, -0.72, 0.32, 0.28, 0.0, 2.15, 0.62, tc, rng, gold_finial=True, coll=coll)
-        mb.box(-0.24, 0.76, 0.34, 0.24, 0.86, 0.94, wood, 'wood')
-        for wx in (-0.42, 0.42):
-            mb.box(wx - 0.09, 0.76, 1.18, wx + 0.09, 0.83, 1.44, (1.0, 0.66, 0.22), 'lamp')
-        add_warm_point_light(coll, 'op4_l', (0.0, 0.96, 1.26), energy=9.0)
-        _shingled_roof(mb, 0.0, 0.0, 1.72, 0.84, 0.84, 0.68, roof_c, rng)
-        mb.cyl((0.0, 0.0, 2.36), (0.0, 0.0, 3.28), 0.026, 0.018, 6, wood, 'wood')
-        mb.sphere((0.0, 0.0, 3.32), 0.055, (1, 1, 1.2), gold, 'gold', 8, 5)
-        mb.obox((0.32, wave * 0.5, 3.00), (0.32, wave, 0), (0, 0.02, 0), (0, 0, 0.19), tc['cloth'], 'cloth')
-        _add_torch_flame(mb, -0.54, 0.88, 0.98, phase)
-        _add_torch_flame(mb, 0.54, 0.88, 0.98, phase + 0.5)
+    # Sancak ölçüleri kademeyle büyür
+    pole_h = (3.90, 4.20, 4.55, 4.85, 5.20)[t - 1]
+    ban_w = (1.10, 1.18, 1.26, 1.34, 1.44)[t - 1]
+    ban_l = (2.00, 2.12, 2.26, 2.40, 2.58)[t - 1]
+
+    # --- Kaide ---
+    if t == 1:
+        # Toprak höyük + ahşap kazık çit + taş direk yuvası
+        mb.lathe([(0.98, 0.0), (0.86, 0.10), (0.55, 0.18), (0.0, 0.20)], (0, 0, 0), 20, (0.36, 0.29, 0.20), 'rock', smooth=True)
+        for k in range(14):
+            a = k * (math.pi * 2 / 14) + 0.2
+            if 0.45 < (a % (math.pi * 2)) < 1.1:
+                continue   # kameraya bakan geçit açıklığı
+            px, py = math.cos(a) * 0.84, math.sin(a) * 0.84
+            h = 0.48 + rng.uniform(-0.05, 0.06)
+            mb.cyl((px, py, 0.05), (px, py, h), 0.05, 0.05, 6, jit(wood, rng, 0.1), 'wood')
+            mb.cyl((px, py, h), (px, py, h + 0.10), 0.05, 0.0, 6, jit(wood, rng, 0.1), 'wood')
+        base_top = 0.20
+        mb.cyl((0, 0, 0.12), (0, 0, 0.42), 0.20, 0.16, 10, stone, 'rock')
+        z_pole0 = 0.42
+    elif t == 2:
+        battered_base(mb, 0.0, 0.0, 0.70, 0.70, 0.0, 0.34, (0.48, 0.45, 0.41))
+        for k in range(12):
+            a = k * (math.pi * 2 / 12) + 0.25
+            if 0.45 < (a % (math.pi * 2)) < 1.1:
+                continue
+            px, py = math.cos(a) * 0.96, math.sin(a) * 0.96
+            mb.cyl((px, py, 0.0), (px * 1.06, py * 1.06, 0.62), 0.05, 0.012, 6, jit(wood, rng, 0.1), 'wood')
+        mb.cyl((0, 0, 0.34), (0, 0, 0.62), 0.22, 0.18, 10, stone, 'rock')
+        z_pole0 = 0.62
     else:
-        # Sv.5: Kraliyet Sınır Hisarı (çift konsollu kiremitli taş burç + altın alemler + üçlü meşale!)
-        battered_base(mb, 0.0, 0.0, 0.98, 0.98, 0.0, 0.38, (0.45, 0.42, 0.38))
-        mb.box(-0.82, -0.82, 0.36, 0.82, 0.82, 1.85, stone, 'stone')
-        stone_quoins_box(mb, 0.0, 0.0, 0.82, 0.82, 0.36, 1.85, rng)
-        for sx in (-0.86, 0.86):
-            crenellated_turret(mb, sx, -0.76, 0.32, 0.28, 0.0, 2.25, 0.66, tc, rng, gold_finial=True, coll=coll)
-        mb.box(-0.26, 0.80, 0.36, 0.26, 0.90, 0.98, wood, 'wood')
-        for rz in (0.50, 0.76):
-            mb.box(-0.27, 0.88, rz, 0.27, 0.92, rz + 0.04, (0.18, 0.17, 0.17), 'metal')
-        for wx in (-0.44, 0.44):
-            mb.box(wx - 0.10, 0.80, 1.24, wx + 0.10, 0.87, 1.52, (1.0, 0.68, 0.22), 'lamp')
-        add_warm_point_light(coll, 'op5_l', (0.0, 1.00, 1.34), energy=11.0)
-        _shingled_roof(mb, 0.0, 0.0, 1.85, 0.88, 0.88, 0.72, roof_c, rng)
-        mb.cyl((0.0, 0.0, 2.52), (0.0, 0.0, 3.45), 0.028, 0.020, 6, wood, 'wood')
-        mb.sphere((0.0, 0.0, 3.49), 0.06, (1, 1, 1.3), gold, 'gold', 8, 5)
-        mb.obox((0.34, wave * 0.5, 3.16), (0.34, wave, 0), (0, 0.02, 0), (0, 0, 0.20), tc['cloth'], 'cloth')
-        _add_torch_flame(mb, -0.56, 0.92, 1.02, phase)
-        _add_torch_flame(mb, 0.56, 0.92, 1.02, phase + 0.5)
-        _add_torch_flame(mb, 0.0, 0.92, 1.72, phase + 0.25)
+        # Sv.3-5: Mazgallı taş sancak burcu (platform + basamaklı kaide)
+        hw = (0.80, 0.86, 0.92)[t - 3]
+        hz = (0.62, 0.72, 0.82)[t - 3]
+        battered_base(mb, 0.0, 0.0, hw, hw, 0.0, 0.30, (0.46, 0.43, 0.39))
+        mb.box(-hw * 0.92, -hw * 0.92, 0.30, hw * 0.92, hw * 0.92, hz, stone, 'stone')
+        stone_quoins_box(mb, 0.0, 0.0, hw * 0.92, hw * 0.92, 0.30, hz, rng)
+        # Mazgallar (ön iki yüzde açık bırakılan orta boşluk)
+        e = hw * 0.92
+        for i in range(-2, 3):
+            f = i / 2.0 * (e - 0.12)
+            for (cx, cy) in ((f, -e), (f, e), (-e, f), (e, f)):
+                mb.box(cx - 0.09, cy - 0.09, hz, cx + 0.09, cy + 0.09, hz + 0.20, jit(stone, rng, 0.05), 'rock')
+        # Ön basamaklar
+        for st_i in range(3):
+            z1 = 0.30 + (st_i + 1) * (hz - 0.30) / 3.0
+            off = e + 0.32 - st_i * 0.11
+            mb.box(-0.24, e - 0.02, 0.0, 0.24, off, z1, jit((0.50, 0.47, 0.43), rng, 0.04), 'rock')
+        # Kemerli kapı ışığı
+        mb.box(e - 0.01, -0.16, 0.30, e + 0.03, 0.16, 0.56, dark_wood, 'wood')
+        mb.box(e + 0.01, -0.10, 0.60, e + 0.04, 0.10, 0.74, (1.0, 0.66, 0.22), 'lamp')
+        mb.cyl((0, 0, hz), (0, 0, hz + 0.30), 0.24, 0.20, 12, stone, 'rock')
+        z_pole0 = hz + 0.30
+        if t >= 4:
+            sides = [(-e, -e)] if t == 4 else [(-e, -e), (e, -e), (-e, e)]
+            for (cx, cy) in sides:
+                crenellated_turret(mb, cx, cy, 0.30, 0.26, 0.0, hz + 0.75, 0.55, tc, rng, gold_finial=True, coll=coll)
 
-    name = 'outpost_frontier' if tier <= 1 else f'outpost_frontier_lv{tier}'
-    ob = mb.build(name, coll, bevel=0.008)
+    # --- Sancak direği ---
+    top_z = pole_h
+    mb.cyl((0, 0, z_pole0 - 0.05), (0, 0, top_z + 0.10), 0.065, 0.05, 10, dark_wood, 'wood')
+    for bz in (z_pole0 + 0.25, (z_pole0 + top_z) * 0.5, top_z - 0.35):
+        mb.cyl((0, 0, bz - 0.03), (0, 0, bz + 0.03), 0.074, 0.074, 10, iron, 'metal')
+    # Altın mızrak başı
+    mb.sphere((0, 0, top_z + 0.14), 0.06, (1, 1, 1), gold, 'gold', 10, 6)
+    mb.cyl((0, 0, top_z + 0.18), (0, 0, top_z + 0.48), 0.05, 0.0, 8, gold, 'gold')
+    # Çapraz direk (kameraya paralel) + uç topuzları
+    u = Vector((1.0, -1.0, 0.0)).normalized()
+    cb_z = top_z - 0.08
+    half = ban_w * 0.5 + 0.10
+    p0 = Vector((0, 0, cb_z)) - u * half
+    p1 = Vector((0, 0, cb_z)) + u * half
+    mb.cyl(p0, p1, 0.035, 0.035, 8, dark_wood, 'wood')
+    for q in (p0, p1):
+        mb.sphere(tuple(q), 0.05, (1, 1, 1), gold, 'gold', 8, 5)
+    # Sancak kumaşı (direğin hemen önünde asılı)
+    n = Vector((1.0, 1.0, 0.0)).normalized()
+    _war_banner(mb, coll, tuple(Vector((0, 0, cb_z - 0.04)) + n * 0.16), ban_w, ban_l, tc, phase, rng, f'op{t}')
+    # Kademeyle artan yan flamalar (köşe direkleri)
+    if t >= 2:
+        corners = [(-0.70, 0.70), (0.70, -0.70)] if t < 5 else [(-0.80, 0.80), (0.80, -0.80), (0.80, 0.80)]
+        for (px, py) in corners:
+            zb = 0.30 if t == 2 else (0.62, 0.72, 0.82)[t - 3] + 0.18
+            ph = 1.15 + 0.08 * t
+            mb.cyl((px, py, zb), (px, py, zb + ph), 0.025, 0.02, 6, dark_wood, 'wood')
+            mb.cyl((px, py, zb + ph), (px, py, zb + ph + 0.12), 0.024, 0.0, 6, gold, 'gold')
+            w = 0.05 * math.sin(phase * math.pi * 2.0 + px)
+            tip = Vector((px, py, zb + ph - 0.16)) + u * 0.42 + n * w
+            mb.add([(px, py, zb + ph - 0.02), tuple(tip), (px, py, zb + ph - 0.30)], [(0, 1, 2)], tc['cloth'], 'cloth')
+            mb.add([(px, py, zb + ph - 0.02), (px, py, zb + ph - 0.30), tuple(tip)], [(0, 1, 2)], tc['cloth'], 'cloth')
+
+    # --- Şifa ocakları: sancağın dibinde sıcak mangallar ---
+    if t == 1:
+        _sacred_brazier(mb, coll, 0.52, 0.52, 0.10, phase, 'op1_br', energy=7.0, scale=0.85)
+    elif t == 2:
+        _sacred_brazier(mb, coll, 0.48, 0.18, 0.34, phase, 'op2_br', energy=8.0, scale=0.8)
+        _sacred_brazier(mb, coll, 0.18, 0.48, 0.34, phase + 0.5, 'op2_br2', energy=8.0, scale=0.8)
+    else:
+        e = (0.80, 0.86, 0.92)[t - 3] * 0.92
+        hz = (0.62, 0.72, 0.82)[t - 3]
+        _sacred_brazier(mb, coll, e - 0.18, 0.40, hz, phase, f'op{t}_br', energy=9.0 + t, scale=0.8)
+        _sacred_brazier(mb, coll, 0.40, e - 0.18, hz, phase + 0.5, f'op{t}_br2', energy=9.0 + t, scale=0.8)
+        if t == 5:
+            _add_torch_flame(mb, e + 0.06, 0.32, 0.70, phase)
+            _add_torch_flame(mb, e + 0.06, -0.32, 0.70, phase + 0.25)
+
+    name = 'outpost_frontier' if t <= 1 else f'outpost_frontier_lv{t}'
+    ob = mb.build(name, coll, bevel=0.006)
     enable_micro_displacement(ob, MAT.get('rock'))
 
 
@@ -795,11 +892,11 @@ def render_blitz_structures(man):
         ('castle_keep_1', lambda c: _build_castle_keep(c, 1), 512, 2048, False),
         ('castle_keep_3', lambda c: _build_castle_keep(c, 3), 512, 2048, False),
         ('castle_keep_5', lambda c: _build_castle_keep(c, 5), 768, 2560, False),
-        ('outpost_frontier', lambda c: _build_outpost(c, 0.0, 1), 512, 2048, False),
-        ('outpost_frontier_lv2', lambda c: _build_outpost(c, 0.0, 2), 512, 2048, False),
-        ('outpost_frontier_lv3', lambda c: _build_outpost(c, 0.0, 3), 512, 2048, False),
-        ('outpost_frontier_lv4', lambda c: _build_outpost(c, 0.0, 4), 576, 2048, False),
-        ('outpost_frontier_lv5', lambda c: _build_outpost(c, 0.0, 5), 640, 2048, False),
+        ('outpost_frontier', lambda c: _build_outpost(c, 0.0, 1), 640, 2048, False),
+        ('outpost_frontier_lv2', lambda c: _build_outpost(c, 0.0, 2), 640, 2048, False),
+        ('outpost_frontier_lv3', lambda c: _build_outpost(c, 0.0, 3), 704, 2048, False),
+        ('outpost_frontier_lv4', lambda c: _build_outpost(c, 0.0, 4), 768, 2048, False),
+        ('outpost_frontier_lv5', lambda c: _build_outpost(c, 0.0, 5), 832, 2560, False),
         ('scout_tower_1', lambda c: _build_scout_tower(c, 1), 512, 2048, False),
         ('scout_tower_2', lambda c: _build_scout_tower(c, 2), 512, 2048, False),
         ('scout_tower_3', lambda c: _build_scout_tower(c, 3), 512, 2048, False),

@@ -35,11 +35,12 @@ const MECHANICS_CONFIG = {
   },
 
   TOWER_RANGES: {
-    archer:   130, // code 3
-    fire:     135, // code 4
-    double:   142, // code 5
-    castle:   150, // code 99
-    catapult: 174, // code 6
+    // Bir kademe kısaltıldı (−12): önceki 130 / 135 / 142 / 150 / 174
+    archer:   118, // code 3
+    fire:     123, // code 4
+    double:   130, // code 5
+    castle:   138, // code 99
+    catapult: 162, // code 6
   },
 
   // Toplanma Sancağı & Satın Alınan Şifa Sancakları: kendi karasında ve Ana Kale bölgesinde yavaş yavaş can dolar (YEŞİL)
@@ -191,7 +192,7 @@ function isZoneUnderHomeAlarm(u, elapsed, zoneAlarmUntil, zoneOwners) {
   return until > elapsed;
 }
 
-function canAcquireEnemyUnit(u, other, st, { elapsed, homeAlarm, zoneOwners }) {
+function canAcquireEnemyUnit(u, other, st, { elapsed, homeAlarm, zoneBattle, zoneOwners }) {
   if (!u || !other || !st) return false;
   const d = Math.hypot(other.wx - u.wx, other.wy - u.wy);
   const assignedZid = (u.assignedZoneId !== null && u.assignedZoneId !== undefined && u.assignedZoneId >= 0)
@@ -211,6 +212,9 @@ function canAcquireEnemyUnit(u, other, st, { elapsed, homeAlarm, zoneOwners }) {
 
   // Yürümeyi gerektiren hedef mutlaka assignedZoneId içinde olmalı
   if (assignedZid >= 0 && other.zoneId !== assignedZid) return false;
+
+  // Bölgede savaş sürüyor: aynı bölgedeki her düşman meşru hedef (boş boş bekleme yok)
+  if (zoneBattle && other.zoneId === assignedZid) return true;
 
   if (u.stance === 'defensive') {
     if (homeAlarm && other.zoneId === assignedZid) return true;
@@ -252,7 +256,12 @@ function canChaseEnemyUnit(u, target, st, d, { homeAlarm, zones } = {}) {
   }
 
   const inTransit = isUnitInTransit(u);
-  if (inTransit) return d <= MECHANICS_CONFIG.TRANSIT_MAX_DETOUR;
+  if (inTransit) {
+    // Yoldaki birlik kovalamak için rotasındaki (bulunduğu / gittiği) bölgeler dışına sapmaz:
+    // sınır ötesindeki devriye tüm orduyu komşu bölgeye çekemez.
+    if (target.zoneId >= 0 && target.zoneId !== u.zoneId && target.zoneId !== assignedZid) return false;
+    return d <= MECHANICS_CONFIG.TRANSIT_MAX_DETOUR;
+  }
   if (assignedZid >= 0 && target.zoneId !== assignedZid) return false;
   if (u.stance === 'defensive' && !homeAlarm) {
     if (Math.hypot(u.wx - u.anchorWx, u.wy - u.anchorWy) > MECHANICS_CONFIG.DEFENSIVE_LEASH) return false;
@@ -288,11 +297,12 @@ function canAutoTargetDen(u, den, unitSt, { homeAlarm }) {
 
 function canStepIntoZone(u, nextZoneId) {
   if (!u || u.ownerId === 'wild') return true;
-  if (u.moveOrder || u.forceMove) return true;
+  // Oyuncu emri (yürüme, zorla yürüme, elle hedef) varsa sınır serbest
+  if (u.moveOrder || u.forceMove || u.manualTarget) return true;
+  if (nextZoneId === u.zoneId) return true;
+  // Emirsiz birlik kendi bölgesinden çıkıp başka bölgede savaşmaz; yalnız atandığı bölgeye geri dönebilir
   const assignedZid = u.assignedZoneId;
-  if (assignedZid === null || assignedZid === undefined || assignedZid < 0) return true;
-  if (u.zoneId !== assignedZid) return true;
-  return nextZoneId === assignedZid;
+  return assignedZid !== null && assignedZid !== undefined && assignedZid >= 0 && nextZoneId === assignedZid;
 }
 
 function updateAntiKite(u, target, st, targetSt, dt, landedHit, d = Infinity) {
