@@ -10,6 +10,36 @@ CONT_SEED_DEFAULT = 254052
 CONT_FULL_W, CONT_FULL_H = 15360, 9912
 CONT_TILE_PAD = 2  # karo kenarı taşma payı (px): WebGL bilinear örneklemede dikiş çizgisi oluşmaz
 
+# Oyuncu sayısına göre harita yerleşimleri (server/worldgen.js MAP_LAYOUTS ile aynı karo ızgaraları).
+# m8 = mevcut harita (varsayılan; çıktısı ve dosya adları değişmez). Diğerleri `--layout=m6` ile:
+#   geo  : art/_tmp/continent_geo_<id>.json  (node scripts/dump_continent_geo.js --players n)
+#   çıktı: client/assets/continent_<id>/      engel: server/terrain_obstacles_<id>_<seed>.json
+# hi karo hep 1920×1652 (final) → piksel yoğunluğu 8 kişilikle aynı (~4.955 px/birim); mid tam bölünür.
+CONT_LAYOUTS = {
+    'm8': dict(hi=(8, 6), mid=(4, 3)),
+    'm6': dict(hi=(7, 5), mid=(5, 5)),
+    'm3': dict(hi=(5, 4), mid=(3, 2)),
+    'm2': dict(hi=(4, 3), mid=(2, 3)),
+}
+CONT_TILE_W, CONT_TILE_H = 1920, 1652
+
+
+def _cont_layout_id():
+    for a in ARGS:
+        if a.startswith('--layout='):
+            lid = a.split('=', 1)[1].strip()
+            if lid not in CONT_LAYOUTS:
+                raise ValueError(f'bilinmeyen harita yerleşimi: {lid} (seçenekler: {", ".join(CONT_LAYOUTS)})')
+            return lid
+    return 'm8'
+
+
+def _cont_area_k(geo):
+    """Mutlak saçılım sayıları (çim, yaprak) için alan oranı; m8'de tam 1.0 (çıktı değişmez)."""
+    if geo.get('mapId', 'm8') == 'm8':
+        return 1.0
+    return (float(geo['worldW']) * float(geo['worldH'])) / (3100.0 * 2000.0)
+
 # Mevsim görünüm tablosu: ışık, kar/kırağı, çim boyu ve renkleri, çiçek, yaprak döküntüsü.
 #   sun_elev       : güneş yükselimi (derece; düşük = uzun kabartma gölgesi)
 #   world_col/str  : gökyüzü dolgu rengi ve gücü (gölgelerin rengi buradan gelir)
@@ -195,12 +225,16 @@ def _lanczos_chunked(arr, tw, th):
     return out
 
 
-def _load_continent_geo():
-    for cand in (os.path.join(TMP, 'continent_geo.json'), os.path.join(ROOT, 'art', '_tmp', 'continent_geo.json')):
+def _load_continent_geo(layout_id='m8'):
+    name = 'continent_geo.json' if layout_id == 'm8' else f'continent_geo_{layout_id}.json'
+    for cand in (os.path.join(TMP, name), os.path.join(ROOT, 'art', '_tmp', name)):
         if os.path.exists(cand):
             with open(cand, 'r', encoding='utf-8') as fh:
-                return json.load(fh)
-    raise FileNotFoundError('Kıta geometrisi bulunamadı (continent_geo.json)')
+                geo = json.load(fh)
+            if layout_id != 'm8' and geo.get('mapId') != layout_id:
+                raise ValueError(f'{cand} başka bir haritaya ait: {geo.get("mapId")} != {layout_id}')
+            return geo
+    raise FileNotFoundError(f'Kıta geometrisi bulunamadı ({name}); önce: node scripts/dump_continent_geo.js')
 
 
 def _mulc(nt, a, rgb):
@@ -923,8 +957,10 @@ def _export_nav_obstacles(geo, gx, gy, z_arr, mtn_final, lake_depth, water_z):
     mtn = close3(mtn)
     lake = close3(lake)
     enc = lambda g: base64.b64encode(np.packbits(g.ravel()).tobytes()).decode('ascii')
-    out_p = os.path.join(ROOT, 'server', f"terrain_obstacles_{int(geo['seed'])}.json")
-    data = json.load(open(out_p, encoding='utf-8')) if os.path.exists(out_p) else {'seed': int(geo['seed'])}
+    map_id = geo.get('mapId', 'm8')
+    fname = f"terrain_obstacles_{int(geo['seed'])}.json" if map_id == 'm8' else f"terrain_obstacles_{map_id}_{int(geo['seed'])}.json"
+    out_p = os.path.join(ROOT, 'server', fname)
+    data = json.load(open(out_p, encoding='utf-8')) if os.path.exists(out_p) else {'seed': int(geo['seed']), 'mapId': map_id}
     data['grid'] = {'cell': CELLN, 'cols': cols, 'rows': rows, 'encoding': 'base64-packbits-rowmajor',
                     'mountain': enc(mtn), 'lake': enc(lake)}
     with open(out_p, 'w', encoding='utf-8') as fh:
@@ -954,6 +990,10 @@ def _build_continent_scene(coll, geo, season='spring'):
     # Sık arazi ızgarası (~0.17 m hücre): sıradağ sırtları ve yamaçlar keskin, 15360 px'te ~11 px/hücre
     nu = 700 if FAST else 1400
     nw = 625 if FAST else 1250
+    if geo.get('mapId', 'm8') != 'm8':
+        # Küçük haritalarda hücre boyu (~0.17 m) aynı kalsın: ızgara dünya boyutuyla orantılı
+        nu = max(64, int(round(nu * world_w / 3100.0)))
+        nw = max(64, int(round(nw * world_h / 2000.0)))
     us = np.linspace(-(half_u + pad_u), half_u + pad_u, nu + 1, dtype=np.float32)
     ws = np.linspace(-(half_w + pad_w), half_w + pad_w, nw + 1, dtype=np.float32)
     uu, ww = np.meshgrid(us, ws, indexing='ij')
@@ -1342,7 +1382,7 @@ def _build_continent_scene(coll, geo, season='spring'):
     dens = land_ok.astype(np.float32) * (0.30 + 0.70 * patch)
     dens *= np.clip(1.0 - mtn_final / 1.5, 0.06, 1.0) * np.clip(1.3 - slope * 0.9, 0.08, 1.0)
     dens *= np.clip(1.0 - (z_arr - look['snow_line']) / 0.5, 0.0, 1.0) if season != 'winter' else np.clip(1.0 - z_arr / 0.6, 0.15, 1.0)
-    n_cl = int(look['grass_n'] * (0.25 if FAST else 1.0))
+    n_cl = int(look['grass_n'] * (0.25 if FAST else 1.0) * _cont_area_k(geo))
     n_blades = 0
     if dens.sum() > 0 and n_cl > 0:
         p_d = dens.astype(np.float64)
@@ -1561,7 +1601,7 @@ def _build_continent_scene(coll, geo, season='spring'):
                             np.full((n_l, 3), 0.3, np.float32), scatter_gn)
 
     # Sonbahar: sararmış yaprak halısı çayıra da yayılır (rüzgârla toplanmış küme küme lekeler)
-    n_field = int(look.get('litter_field', 0) * (0.25 if FAST else 1.0))
+    n_field = int(look.get('litter_field', 0) * (0.25 if FAST else 1.0) * _cont_area_k(geo))
     if litter_ids and n_field > 0:
         heap = np.clip(((0.5 + 0.5 * _fbm(gx * 0.23 + 5.1, gy * 0.23 - 2.7, 3, seed=seed_i + 77)) - 0.38) * 2.6, 0.0, 1.0)
         lf = land_ok.astype(np.float64) * heap * np.clip(1.0 - mtn_final / 1.0, 0.0, 1.0)
@@ -1578,7 +1618,7 @@ def _build_continent_scene(coll, geo, season='spring'):
                             np.full((n_field, 3), 0.3, np.float32), scatter_gn)
 
     # Sonbahar: göl yüzeyinde yüzen sarı yapraklar (kıyıya ve rüzgâr altı koylara doğru yoğunlaşır)
-    n_ll = int(look.get('lake_leaves', 0) * (0.25 if FAST else 1.0))
+    n_ll = int(look.get('lake_leaves', 0) * (0.25 if FAST else 1.0) * _cont_area_k(geo))
     if litter_ids and n_ll > 0:
         drift = 0.5 + 0.5 * _fbm(gx * 0.5 - 9.3, gy * 0.5 + 4.4, 3, seed=seed_i + 91)
         on_lake = (lake_depth > 0.12).astype(np.float64)
@@ -1614,7 +1654,7 @@ def _build_continent_scene(coll, geo, season='spring'):
     return (gc_x, gc_y, 0.0), half_u, half_v
 
 
-def _export_cont_tiles(top_down, cols, rows, prefix, out_dir, quality=92):
+def _export_cont_tiles(top_down, cols, rows, prefix, out_dir, quality=92, url_dir='assets/continent'):
     """Üst→alt düzenli tam görüntüyü cols×rows karoya keser. Her karo CONT_TILE_PAD px komşu taşma payı içerir
     (istemci çekirdek dikdörtgeni birebir yerleştirir, taşma komşunun altında kalır → bilinear dikiş yok).
     Tamamen şeffaf (açık okyanus) karolar kaydedilmez: 'empty' işaretlenir, istemci hiç yüklemez."""
@@ -1635,7 +1675,7 @@ def _export_cont_tiles(top_down, cols, rows, prefix, out_dir, quality=92):
             else:
                 fname = f'{prefix}_r{r}_c{c_i}.webp'
                 save_rgba_webp(np.ascontiguousarray(sub[::-1]), os.path.join(out_dir, fname), quality=quality, mode='RGBA')
-                ent['file'] = f'assets/continent/{fname}'
+                ent['file'] = f'{url_dir}/{fname}'
             tiles.append(ent)
     return tiles
 
@@ -1648,7 +1688,7 @@ NIGHT_LOOK = dict(moon_elev=58.0, moon_col=(0.60, 0.70, 1.0), moon_energy_mul=0.
 
 
 def _render_continent_season(geo, season='spring', out_dir=None, full_w=CONT_FULL_W, full_h=CONT_FULL_H, samples=128,
-                             night=False):
+                             night=False, layout_id='m8', url_dir='assets/continent'):
     """Şeffaf okyanuslu (RGBA) tek kare render → 3 seviye çıktı (aynı pikselden, ton farkı yok):
        hi 8×6 karo (tam çözünürlük), mid 4×3 karo (2× kutu küçültme), overview 4096 + mobil 2048.
        night=True: aynı sahne ay ışığında ('{season}_n_*' dosyaları)."""
@@ -1704,6 +1744,17 @@ def _render_continent_season(geo, season='spring', out_dir=None, full_w=CONT_FUL
         cam.data.clip_start = 1.0
         cam.data.clip_end = 1500.0
         cam.data.ortho_scale = max(2.0 * half_u, 2.0 * half_v)
+        old_pa = (sc.render.pixel_aspect_x, sc.render.pixel_aspect_y)
+        if layout_id != 'm8':
+            # Karo ızgarasının piksel oranı (ör. 13440/8260) dünya oranından (2710/1670) ~%0.3 sapar. Kare pikselde
+            # kadraj dikeyde birkaç birim taşar/eksik kalır ve istemci (tacticalW/fullW, tacticalH/fullH ayrı ölçek)
+            # kıyıyı ~10–25 px kaydırır. Piksel oranı ile kadraj tam olarak dünya W×H'yi kaplar.
+            want = half_u / half_v
+            have = float(full_w) / float(full_h)
+            if want >= have:
+                sc.render.pixel_aspect_x, sc.render.pixel_aspect_y = want / have, 1.0
+            else:
+                sc.render.pixel_aspect_x, sc.render.pixel_aspect_y = 1.0, have / want
         cam.rotation_euler = Matrix((RB, U, D)).transposed().to_euler()
         cam.location = Vector(B(anchor)) + D * 360.0
 
@@ -1742,6 +1793,8 @@ def _render_continent_season(geo, season='spring', out_dir=None, full_w=CONT_FUL
         bpy.ops.render.render(write_still=True)
     finally:
         cam.data.clip_start, cam.data.clip_end = old_clip
+        if layout_id != 'm8':
+            sc.render.pixel_aspect_x, sc.render.pixel_aspect_y = old_pa
         c.samples = old_samples
         c.adaptive_threshold = old_thresh
         sc.render.film_transparent = old_trans
@@ -1768,10 +1821,12 @@ def _render_continent_season(geo, season='spring', out_dir=None, full_w=CONT_FUL
     if a_m.mean() < 0.2 or lum < (0.004 if night else 0.02):
         raise RuntimeError(f'[continent] {pre} render bozuk görünüyor (kara oranı={a_m.mean():.2f}, ort. parlaklık={lum:.4f}); karolar yazılmadı')
 
-    hi_tiles = _export_cont_tiles(top_down, 8, 6, f'{pre}', out_dir)
+    lay = CONT_LAYOUTS[layout_id]
+    (hc, hr), (mc, mr) = lay['hi'], lay['mid']
+    hi_tiles = _export_cont_tiles(top_down, hc, hr, f'{pre}', out_dir, url_dir=url_dir)
     mid = _box_down2(top_down)
     del arr, top_down
-    mid_tiles = _export_cont_tiles(mid, 4, 3, f'{pre}_m', out_dir)
+    mid_tiles = _export_cont_tiles(mid, mc, mr, f'{pre}_m', out_dir, url_dir=url_dir)
     Hm, Wm = mid.shape[:2]
 
     ov_w = 4096
@@ -1787,24 +1842,29 @@ def _render_continent_season(geo, season='spring', out_dir=None, full_w=CONT_FUL
     if os.path.exists(tmp_png):
         os.remove(tmp_png)
     n_hi = sum(1 for t in hi_tiles if not t.get('empty'))
-    print(f'[continent 3D RGBA] {pre} tamamlandı -> {n_hi}/48 hi karo, 12 mid karo, {ov_name} + {ovs_name}')
+    print(f'[continent 3D RGBA] {pre} tamamlandı -> {n_hi}/{hc * hr} hi karo, {mc * mr} mid karo, {ov_name} + {ovs_name}')
     return {
-        'overview': f'assets/continent/{ov_name}', 'overviewSmall': f'assets/continent/{ovs_name}',
-        'fullW': W, 'fullH': H, 'cols': 8, 'rows': 6, 'pad': CONT_TILE_PAD, 'transparent': True, 'tiles': hi_tiles,
-        'mid': {'fullW': Wm, 'fullH': Hm, 'cols': 4, 'rows': 3, 'tiles': mid_tiles},
+        'overview': f'{url_dir}/{ov_name}', 'overviewSmall': f'{url_dir}/{ovs_name}',
+        'fullW': W, 'fullH': H, 'cols': hc, 'rows': hr, 'pad': CONT_TILE_PAD, 'transparent': True, 'tiles': hi_tiles,
+        'mid': {'fullW': Wm, 'fullH': Hm, 'cols': mc, 'rows': mr, 'tiles': mid_tiles},
     }
 
 
 def render_continent(man):
-    geo = _load_continent_geo()
-    out_dir = os.path.join(OUT, 'continent')
+    layout_id = _cont_layout_id()
+    geo = _load_continent_geo(layout_id)
+    dir_name = 'continent' if layout_id == 'm8' else f'continent_{layout_id}'
+    url_dir = f'assets/{dir_name}'
+    out_dir = os.path.join(OUT, dir_name)
     os.makedirs(out_dir, exist_ok=True)
 
     only = [a.split('=', 1)[1].split(',') for a in ARGS if a.startswith('--only=')]
     pick = only[0] if only else ['spring', 'summer', 'autumn', 'frost', 'winter']
     # Draft: yarı çözünürlük (piksel sayısının 1/4'ü), aynı karo düzeni → oyunda hızlı kontrol
-    full_w = CONT_FULL_W // 2 if FAST else CONT_FULL_W
-    full_h = CONT_FULL_H // 2 if FAST else CONT_FULL_H
+    hc, hr = CONT_LAYOUTS[layout_id]['hi']
+    full_w0, full_h0 = (CONT_FULL_W, CONT_FULL_H) if layout_id == 'm8' else (hc * CONT_TILE_W, hr * CONT_TILE_H)
+    full_w = full_w0 // 2 if FAST else full_w0
+    full_h = full_h0 // 2 if FAST else full_h0
     samples = 32 if FAST else 128
 
     meta_path = os.path.join(out_dir, 'meta.json')
@@ -1817,6 +1877,9 @@ def render_continent(man):
         'transparent': True,
         'seasons': dict(meta.get('seasons', {})),
     })
+    if layout_id != 'm8':
+        meta['mapId'] = layout_id
+        meta['players'] = geo.get('players')
 
     if '--nav-only' in ARGS:
         # Yalnız sunucu engel ızgarasını üret (render yok, ~1 dk)
@@ -1836,13 +1899,15 @@ def render_continent(man):
         if s_name not in SEASON_LOOK:
             continue
         res = _render_continent_season(
-            geo, season=s_name, out_dir=out_dir, full_w=full_w, full_h=full_h, samples=samples, night=night
+            geo, season=s_name, out_dir=out_dir, full_w=full_w, full_h=full_h, samples=samples, night=night,
+            layout_id=layout_id, url_dir=url_dir,
         )
         # Her mevsimden sonra diskteki güncel meta'yı yeniden oku ve yalnız bu kaydı yaz:
         # ayrı işlemlerle (gündüz / gece) sırayla render edilse de meta.json hep tutarlı kalır
         cur = json.load(open(meta_path, encoding='utf-8')) if os.path.exists(meta_path) else {}
-        for k in ('seed', 'worldW', 'worldH', 'worldScale', 'transparent'):
-            cur[k] = meta[k]
+        for k in ('seed', 'worldW', 'worldH', 'worldScale', 'transparent', 'mapId', 'players'):
+            if k in meta:
+                cur[k] = meta[k]
         sect = 'nights' if night else 'seasons'
         cur.setdefault(sect, {})[s_name] = res
         meta = cur
@@ -1851,5 +1916,8 @@ def render_continent(man):
 
     with open(meta_path, 'w', encoding='utf-8') as fh:
         json.dump(meta, fh, indent=1)
-    man['continent3d'] = 'assets/continent/meta.json'
+    if layout_id == 'm8':
+        man['continent3d'] = 'assets/continent/meta.json'
+    else:
+        man.setdefault('continentMaps', {})[layout_id] = f'{url_dir}/meta.json'
     print('[continent 3D RGBA] meta.json yazıldı:', meta_path)

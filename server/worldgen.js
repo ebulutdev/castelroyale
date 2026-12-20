@@ -13,12 +13,65 @@
 const WORLD_W = 3100;
 const WORLD_H = 2000;
 const PX_PER_KM = 200;
-const CX = WORLD_W / 2;
-const CY = WORLD_H / 2;
-const RX = 1130;
-const RY = 720;
-const LAND_COUNT = 44;
-const SPAWN_ZONE_IDS = [0, 2, 4, 6, 8, 10, 12, 14];
+
+/**
+ * rx/ry/ghost küçük haritalar için ayarlıdır: daha az kıyı noktasıyla Voronoi hücreleri farklı şekillendiği için
+ * düz √(n/8) küçültme kıyı bölgelerini yarıya indiriyordu; bu değerler bölge alanlarını 8 kişiliğe yaklaştırır
+ * (scripts/pick_map_seed.js raporlar).
+ * Oyuncu sayısına göre harita yerleşimleri. 8 = mevcut (dokunulmaz) harita; diğerleri aynı halka mantığının
+ * alan-orantılı (alan ∝ oyuncu) küçültülmüş hâlleri. Dünya boyutları 10'un katı (navgrid CELL=10) ve Blender
+ * karo ızgarasına (hi 1920×1652 karo, ≈4.955 px/birim) oturur; mid ızgara yarı çözünürlükte tam bölünür.
+ */
+const MAP_LAYOUTS = {
+  8: {
+    players: 8, mapId: 'm8', seed: 254052, worldW: 3100, worldH: 2000, rx: 1130, ry: 720,
+    coast: 16, mid: 18, coreInner: 8, coreCenter: 2, ocean: 24, wolfDenCap: 11,
+    tiles: { cols: 8, rows: 6 }, midTiles: { cols: 4, rows: 3 },
+  },
+  6: {
+    players: 6, mapId: 'm6', seed: 2666, worldW: 2710, worldH: 1670, rx: 914, ry: 526, radials: { ghost: 1.42 },
+    coast: 12, mid: 14, coreInner: 6, coreCenter: 2, ocean: 24, wolfDenCap: 8,
+    tiles: { cols: 7, rows: 5 }, midTiles: { cols: 5, rows: 5 },
+  },
+  3: {
+    players: 3, mapId: 'm3', seed: 961, worldW: 1940, worldH: 1330, rx: 654, ry: 419, radials: { ghost: 1.48 },
+    coast: 6, mid: 7, coreInner: 3, coreCenter: 1, ocean: 24, wolfDenCap: 4,
+    tiles: { cols: 5, rows: 4 }, midTiles: { cols: 3, rows: 2 },
+  },
+  2: {
+    players: 2, mapId: 'm2', seed: 3053, worldW: 1550, worldH: 1000, rx: 523, ry: 315, radials: { ghost: 1.48 },
+    coast: 4, mid: 5, coreInner: 2, coreCenter: 1, ocean: 24, wolfDenCap: 3,
+    tiles: { cols: 4, rows: 3 }, midTiles: { cols: 2, rows: 3 },
+  },
+};
+const MAP_SIZES = [2, 3, 6, 8];
+
+function getLayout(players) {
+  return MAP_LAYOUTS[Number(players)] || MAP_LAYOUTS[8];
+}
+
+// Aktif yerleşimin değerleri (generateContinent senkron çalışır; başında _useLayout ile ayarlanır).
+let W = WORLD_W;
+let H = WORLD_H;
+let CX = WORLD_W / 2;
+let CY = WORLD_H / 2;
+let RX = 1130;
+let RY = 720;
+let LAND_COUNT = 44;
+let SPAWN_ZONE_IDS = [0, 2, 4, 6, 8, 10, 12, 14];
+let LAYOUT = MAP_LAYOUTS[8];
+
+function _useLayout(L) {
+  LAYOUT = L;
+  W = L.worldW;
+  H = L.worldH;
+  CX = W / 2;
+  CY = H / 2;
+  RX = L.rx;
+  RY = L.ry;
+  LAND_COUNT = L.coast + L.mid + L.coreInner + L.coreCenter;
+  SPAWN_ZONE_IDS = Array.from({ length: L.players }, (_, i) => i * 2);
+}
 
 const BIOME_ICON = {
   plains: 'castle',
@@ -170,12 +223,16 @@ function buildInitialSites(rng) {
   const ph3 = rng() * Math.PI * 2;
   const sites = [];
 
-  // 1) Dış Kıyı Halkası (16 nokta: çiftler = 8 başlangıç kıyısı, tekler = 8 tampon)
-  for (let i = 0; i < 16; i++) {
-    const baseTheta = ph0 + (i / 16) * Math.PI * 2;
+  const L = LAYOUT;
+  const R = { coastSpawn: 0.90, coastBuf: 0.87, mid: 0.56, core: 0.275, ghost: 1.24, ...(L.radials || {}) };
+  const nCoast = L.coast, nMid = L.mid, nCore = L.coreInner, nCenter = L.coreCenter, nOcean = L.ocean;
+
+  // 1) Dış Kıyı Halkası (8 kişilik: 16 nokta; çiftler = başlangıç kıyıları, tekler = tamponlar)
+  for (let i = 0; i < nCoast; i++) {
+    const baseTheta = ph0 + (i / nCoast) * Math.PI * 2;
     const theta = baseTheta + (rng() - 0.5) * 0.055;
     const cm = coastMod(theta, ph1, ph2, ph3);
-    const radial = (i % 2 === 0 ? 0.90 : 0.87) + (rng() - 0.5) * 0.04;
+    const radial = (i % 2 === 0 ? R.coastSpawn : R.coastBuf) + (rng() - 0.5) * 0.04;
     const rx = RX * radial * cm;
     const ry = RY * radial * cm;
     sites.push({
@@ -188,39 +245,43 @@ function buildInitialSites(rng) {
     });
   }
 
-  // 2) Orta Halka (18 nokta)
-  const midOff = ph0 + Math.PI / 18;
-  for (let i = 0; i < 18; i++) {
-    const theta = midOff + (i / 18) * Math.PI * 2 + (rng() - 0.5) * 0.07;
+  // 2) Orta Halka (8 kişilik: 18 nokta)
+  const midOff = ph0 + Math.PI / nMid;
+  for (let i = 0; i < nMid; i++) {
+    const theta = midOff + (i / nMid) * Math.PI * 2 + (rng() - 0.5) * 0.07;
     const cm = 1.0 + (coastMod(theta, ph1, ph2, ph3) - 1.0) * 0.55;
-    const radial = 0.56 + (rng() - 0.5) * 0.055;
+    const radial = R.mid + (rng() - 0.5) * 0.055;
     const x = CX + Math.cos(theta) * RX * radial * cm;
     const y = CY + Math.sin(theta) * RY * radial * cm;
-    sites.push({ id: 16 + i, ring: 'mid', baseX: x, baseY: y, x, y });
+    sites.push({ id: nCoast + i, ring: 'mid', baseX: x, baseY: y, x, y });
   }
 
-  // 3) Merkez Halkası (8 iç halka + 2 merkez çekirdek = 10 nokta)
-  const coreOff = ph0 + Math.PI / 8;
-  for (let i = 0; i < 8; i++) {
-    const theta = coreOff + (i / 8) * Math.PI * 2 + (rng() - 0.5) * 0.09;
-    const radial = 0.275 + (rng() - 0.5) * 0.035;
+  // 3) Merkez Halkası (8 kişilik: 8 iç halka + 2 merkez çekirdek = 10 nokta)
+  const coreBase = nCoast + nMid;
+  const coreOff = ph0 + Math.PI / nCore;
+  for (let i = 0; i < nCore; i++) {
+    const theta = coreOff + (i / nCore) * Math.PI * 2 + (rng() - 0.5) * 0.09;
+    const radial = R.core + (rng() - 0.5) * 0.035;
     const x = CX + Math.cos(theta) * RX * radial;
     const y = CY + Math.sin(theta) * RY * radial;
-    sites.push({ id: 34 + i, ring: 'core', baseX: x, baseY: y, x, y });
+    sites.push({ id: coreBase + i, ring: 'core', baseX: x, baseY: y, x, y });
   }
   const coreAngle = ph0 * 0.5;
-  for (let k = 0; k < 2; k++) {
-    const a = coreAngle + k * Math.PI;
-    const x = CX + Math.cos(a) * 110 + (rng() - 0.5) * 24;
-    const y = CY + Math.sin(a) * 65 + (rng() - 0.5) * 18;
-    sites.push({ id: 42 + k, ring: 'core', baseX: x, baseY: y, x, y });
+  // Çift merkez çekirdek merkezden 110×65 ofsetli (elips oranında küçülür); tek çekirdek tam merkezde.
+  const cOffX = nCenter > 1 ? 110 * (RX / 1130) : 0;
+  const cOffY = nCenter > 1 ? 65 * (RY / 720) : 0;
+  for (let k = 0; k < nCenter; k++) {
+    const a = coreAngle + k * ((Math.PI * 2) / nCenter);
+    const x = CX + Math.cos(a) * cOffX + (rng() - 0.5) * 24;
+    const y = CY + Math.sin(a) * cOffY + (rng() - 0.5) * 18;
+    sites.push({ id: coreBase + nCore + k, ring: 'core', baseX: x, baseY: y, x, y });
   }
 
   // 4) Okyanus Hayalet Halkası (24 dış nöbetçi — kıyı poligonlarını temiz kapatır)
-  for (let i = 0; i < 24; i++) {
-    const theta = ph0 + (i / 24) * Math.PI * 2;
+  for (let i = 0; i < nOcean; i++) {
+    const theta = ph0 + (i / nOcean) * Math.PI * 2;
     const cm = coastMod(theta, ph1, ph2, ph3);
-    const radial = 1.24 * cm;
+    const radial = R.ghost * cm;
     sites.push({
       id: LAND_COUNT + i,
       ring: 'ocean',
@@ -232,12 +293,12 @@ function buildInitialSites(rng) {
   // 5) Uzak Okyanus Köşe Çapaları (tüm kıyı üçgenlerinin kapalı kalmasını garantiler)
   const far = [
     { x: -420, y: -320 },
-    { x: WORLD_W + 420, y: -320 },
-    { x: WORLD_W + 420, y: WORLD_H + 320 },
-    { x: -420, y: WORLD_H + 320 },
+    { x: W + 420, y: -320 },
+    { x: W + 420, y: H + 320 },
+    { x: -420, y: H + 320 },
   ];
   for (let i = 0; i < far.length; i++) {
-    sites.push({ id: LAND_COUNT + 24 + i, ring: 'ocean', x: far[i].x, y: far[i].y });
+    sites.push({ id: LAND_COUNT + nOcean + i, ring: 'ocean', x: far[i].x, y: far[i].y });
   }
 
   return sites;
@@ -349,7 +410,7 @@ function assignBiomes(zones, rng) {
   // 2) 8 kıyı tamponu (tek indeksler 1,3,5,7,9,11,13,15): her tampon iki başlangıç kıyısına birden komşudur!
   //    Dönüşümlü forest / fertile-lake_fish vererek her başlangıca ilk iki zorunlu kaynağı otomatik sağla.
   const foodChoices = ['fertile', 'lake_fish'];
-  for (let k = 0; k < 8; k++) {
+  for (let k = 0; k < SPAWN_ZONE_IDS.length; k++) {
     const bufId = k * 2 + 1;
     assigned[bufId] = k % 2 === 0 ? 'forest' : foodChoices[Math.floor(rng() * foodChoices.length)];
   }
@@ -495,7 +556,9 @@ function assignRiversAndRoads(zones, edges, rng) {
  * Deterministik 44 bölgeli organik Voronoi kıta üretir.
  * @param {number} seed
  */
-function generateContinent(seed = 184920) {
+function generateContinent(seed = 184920, players = 8) {
+  const L = getLayout(players);
+  _useLayout(L);
   const cleanSeed = (Number(seed) >>> 0) || 184920;
   const rng = mulberry32(cleanSeed);
   const sites = buildInitialSites(rng);
@@ -606,13 +669,15 @@ function generateContinent(seed = 184920) {
 
   return {
     seed: cleanSeed,
-    worldW: WORLD_W,
-    worldH: WORLD_H,
+    worldW: W,
+    worldH: H,
     pxPerKm: PX_PER_KM,
     spawnZoneIds: SPAWN_ZONE_IDS.slice(),
     zones,
     edges,
     roads,
+    players: L.players,
+    mapId: L.mapId,
   };
 }
 
@@ -628,8 +693,11 @@ module.exports = {
   WORLD_W,
   WORLD_H,
   PX_PER_KM,
-  LAND_COUNT,
-  SPAWN_ZONE_IDS,
+  LAND_COUNT: 44,
+  SPAWN_ZONE_IDS: [0, 2, 4, 6, 8, 10, 12, 14],
+  MAP_LAYOUTS,
+  MAP_SIZES,
+  getLayout,
   mulberry32,
   generateContinent,
   distanceKm,

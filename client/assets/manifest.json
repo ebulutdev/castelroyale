@@ -4494,5 +4494,10 @@
    "ay": 83.29,
    "k": 0.9746
   }
+ },
+ "continentMaps": {
+  "m6": "assets/continent_m6/meta.json",
+  "m3": "assets/continent_m3/meta.json",
+  "m2": "assets/continent_m2/meta.json"
  }
 }

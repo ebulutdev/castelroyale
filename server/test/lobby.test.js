@@ -64,7 +64,8 @@ test('kur → katıl → hazır → yer seç/kilitle → erken başla → bitir 
   assert.strictEqual(l.state, 'running');
   const c = l.continent;
   assert.strictEqual(c.status, 'running');
-  assert.strictEqual(c.players.size, 8, '2 oyuncu + 6 bot');
+  assert.strictEqual(c.players.size, 6, 'eski maxPlayers:4 → 6 kişilik harita: 2 oyuncu + 4 bot');
+  assert.strictEqual(c.continent.mapId, 'm6');
   assert.strictEqual(c.slots[3], c.tokenToPlayerId.get(A.profile.token));
   assert.ok(A.last('continent:init')?.myPlayerId);
   // maç sonu

@@ -5,10 +5,11 @@
 // • Node tek iş parçacıklıdır: socket olayları sırayla işlenir. Kıyı ayırma (pickSlot) kontrolü ve ataması
 //   aynı senkron fonksiyonda ve arada await olmadan yapılır, bu yüzden iki oyuncu aynı kıyıyı alamaz.
 const crypto = require('crypto');
+const { MAP_SIZES } = require('./worldgen');
 
 const LOBBY_CFG = {
   maxLobbies: 200,
-  maxSlots: 8,
+  maxSlots: 8,                 // en büyük harita (8 kişilik); odanın kendi yuva sayısı settings.mapSize
   minPlayersNoBots: 2,
   countdownMs: 3000,
   memberGraceMs: 60_000,
@@ -50,7 +51,7 @@ class Lobby {
     this.hostToken = this.system ? null : hostProfile?.token || null;
     this.settings = this._sanitizeSettings(settings, hostProfile?.nickname);
     this.continent = null;
-    this.slotPicks = new Array(LOBBY_CFG.maxSlots).fill(null); // slotIndex -> token
+    this.slotPicks = new Array(this.settings.mapSize).fill(null); // slotIndex -> token
     this.matchNo = 0;
     this._timers = new Map();
     this._hostIdleSince = Date.now();
@@ -62,10 +63,16 @@ class Lobby {
   // ---------- ayarlar
   _sanitizeSettings(s = {}, hostNick = 'Lord') {
     const duration = LOBBY_CFG.durations[s.duration] ? s.duration : 'standard';
-    const maxPlayers = Math.max(2, Math.min(LOBBY_CFG.maxSlots, Math.floor(Number(s.maxPlayers) || LOBBY_CFG.maxSlots)));
+    // Oda tipi = harita: 2 / 3 / 6 / 8 kişilik. Eski istemciler yalnız maxPlayers gönderir → onu karşılayan en küçük harita.
+    let mapSize = Number(s.mapSize);
+    if (!MAP_SIZES.includes(mapSize)) {
+      const want = Math.max(2, Math.min(LOBBY_CFG.maxSlots, Math.floor(Number(s.maxPlayers) || LOBBY_CFG.maxSlots)));
+      mapSize = MAP_SIZES.find((n) => n >= want) || LOBBY_CFG.maxSlots;
+    }
     return {
       name: cleanText(s.name, 24) || (this.system ? 'Hızlı Sefer' : `${cleanText(hostNick, 16) || 'Lord'}'un Sunucusu`),
-      maxPlayers,
+      mapSize,
+      maxPlayers: mapSize,
       duration,
       deploySec: LOBBY_CFG.deploySec,
       visibility: s.visibility === 'private' && !this.system ? 'private' : 'public',
@@ -215,8 +222,15 @@ class Lobby {
     if (this.state !== 'lobby') return { error: 'Sefer başladıktan sonra ayarlar değişmez.' };
     const next = this._sanitizeSettings({ ...this.settings, ...patch }, this.members.get(token)?.nickname);
     if (next.maxPlayers < this.members.size) return { error: 'Oyuncu sınırı içerideki oyuncu sayısından az olamaz.' };
-    const rulesChanged = ['duration', 'botFill', 'maxPlayers'].some((k) => next[k] !== this.settings[k]);
+    const rulesChanged = ['duration', 'botFill', 'mapSize'].some((k) => next[k] !== this.settings[k]);
+    const mapChanged = next.mapSize !== this.settings.mapSize;
     this.settings = next;
+    if (mapChanged) {
+      // Yuva dizisi yeni haritanın kale sayısına göre; harita küçüldüyse sınır dışı kalan seçimler sıfırlanır
+      // (ayar yalnız 'lobby' durumunda değişir; yer seçimi deploy'da baştan yapılır).
+      this.slotPicks = new Array(next.mapSize).fill(null);
+      for (const m of this.members.values()) if (m.slotIndex !== null && m.slotIndex >= next.mapSize) m.slotIndex = null;
+    }
     if (rulesChanged) {
       for (const m of this.members.values()) m.ready = false;
       this.manager.toast(this, 'Sunucu kuralları değişti, hazır onayları sıfırlandı.');
@@ -288,12 +302,13 @@ class Lobby {
     this.continent = this.manager.blitz.createContinent({
       league: 1,
       lobbyId: this.id,
+      players: this.settings.mapSize,
       opts: { matchDur: dur.matchDur, tempo: dur.tempo, botFill: this.settings.botFill },
       onEnded: () => this.onMatchEnded(),
     });
     this.continent.status = 'deploy';
     this.matchNo += 1;
-    this.slotPicks.fill(null);
+    this.slotPicks = new Array(this.continent.maxSlots).fill(null);
     for (const m of this.members.values()) { m.slotIndex = null; m.locked = false; m.inResults = false; }
     this.state = 'deploy';
     const ms = this.settings.deploySec * 1000;
@@ -308,7 +323,7 @@ class Lobby {
     const m = this.members.get(token);
     const i = Number(slotIndex);
     if (!m) return { error: 'Bu sunucuda değilsin.' };
-    if (!Number.isInteger(i) || i < 0 || i >= LOBBY_CFG.maxSlots) return { error: 'Geçersiz kıyı.' };
+    if (!Number.isInteger(i) || i < 0 || i >= this.slotPicks.length) return { error: 'Geçersiz kıyı.' };
     if (m.locked) return { error: 'Kıyın kilitli.' };
     const holder = this.slotPicks[i];
     if (holder && holder !== token) return { error: 'Bu kıyı başka bir lord tarafından alındı.' };
@@ -414,6 +429,7 @@ class Lobby {
       host: host ? host.nickname : (this.system ? 'Hızlı Sefer' : '-'),
       players: this.members.size,
       maxPlayers: this.settings.maxPlayers,
+      mapSize: this.settings.mapSize,
       duration: this.settings.duration,
       durationLabel: LOBBY_CFG.durations[this.settings.duration].label,
       botFill: this.settings.botFill,
@@ -567,7 +583,7 @@ class LobbyManager {
     let l = open[0];
     if (!l) {
       if (this.lobbies.size >= LOBBY_CFG.maxLobbies) return { error: 'Şu an çok fazla sunucu var, biraz sonra yeniden dene.' };
-      l = new Lobby({ manager: this, system: true, settings: { maxPlayers: 8 } });
+      l = new Lobby({ manager: this, system: true, settings: { mapSize: 8 } });
       this._register(l);
     }
     const r = this.join(profile, socket, { lobbyId: l.id });

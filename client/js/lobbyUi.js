@@ -148,7 +148,7 @@ const BrowserScreen = {
         return;
       }
       for (const l of rows) {
-        const pips = h('span', { class: 'srv-pips', title: `${l.players}/${l.maxPlayers} lord` },
+        const pips = h('span', { class: 'srv-pips', title: `${l.mapSize || l.maxPlayers} kişilik harita · ${l.players}/${l.maxPlayers} lord` },
           ...Array.from({ length: l.maxPlayers }, (_, i) => h('i', { class: i < l.players ? 'on' : '' })));
         listEl.append(h('div', { role: 'listitem', class: `srv-row${l.system ? ' system' : ''}`, ondblclick: () => joinSel(l.id) },
           h('span', { class: 'srv-r-main' },
@@ -196,6 +196,9 @@ const BrowserScreen = {
  */
 function rulePlaques(initial, { editable = true, onChange } = {}) {
   const s = { ...initial };
+  // Oda tipi = harita: 2 / 3 / 6 / 8 kişilik (her birinin kendi oranlı haritası var)
+  const MAP_SIZES = [2, 3, 6, 8];
+  if (!MAP_SIZES.includes(s.mapSize)) s.mapSize = MAP_SIZES.find((n) => n >= (s.maxPlayers || 8)) || 8;
   const wrap = h('div', { class: `plaques${editable ? '' : ' readonly'}` });
   const fire = () => { onChange?.({ ...s }); paint(); };
   const plaque = (ico, cls, onclick, title) => {
@@ -204,9 +207,13 @@ function rulePlaques(initial, { editable = true, onChange } = {}) {
     return { el, val };
   };
   const dur = plaque('time', 'pl-dur', () => { const i = DURATIONS.findIndex((d) => d.key === s.duration); s.duration = DURATIONS[(i + 1) % DURATIONS.length].key; fire(); }, 'Maç süresi');
-  const lords = plaque('lords', 'pl-lords', null, 'En fazla lord');
+  const lords = plaque('lords', 'pl-lords', null, 'Oda tipi: kaç kişilik harita');
   if (editable) {
-    const step = (d) => h('button', { type: 'button', class: 'pl-step', 'aria-label': d < 0 ? 'Azalt' : 'Artır', onclick: (e) => { e.stopPropagation(); s.maxPlayers = Math.max(2, Math.min(8, s.maxPlayers + d)); fire(); } }, d < 0 ? '−' : '+');
+    const step = (d) => h('button', { type: 'button', class: 'pl-step', 'aria-label': d < 0 ? 'Daha küçük harita' : 'Daha büyük harita', onclick: (e) => {
+      e.stopPropagation();
+      const i = Math.max(0, Math.min(MAP_SIZES.length - 1, MAP_SIZES.indexOf(s.mapSize) + d));
+      s.mapSize = MAP_SIZES[i]; s.maxPlayers = s.mapSize; fire();
+    } }, d < 0 ? '−' : '+');
     lords.el.prepend(step(-1)); lords.el.append(step(1));
   }
   const bots = plaque('bot', 'pl-bot', () => { s.botFill = !s.botFill; fire(); }, 'Boş kıyıları botlar doldurur');
@@ -214,7 +221,7 @@ function rulePlaques(initial, { editable = true, onChange } = {}) {
   function paint() {
     const d = DURATIONS.find((x) => x.key === s.duration) || DURATIONS[1];
     dur.val.textContent = d.label; dur.el.title = d.title;
-    lords.val.textContent = String(s.maxPlayers);
+    lords.val.textContent = `${s.mapSize} kişilik`;
     bots.val.textContent = s.botFill ? 'Bot' : 'Botsuz';
     bots.el.classList.toggle('off', !s.botFill);
     vis.val.textContent = s.visibility === 'private' ? 'Davetli' : 'Açık';
@@ -229,7 +236,7 @@ const CreateScreen = {
   type: 'create',
   create() {
     const nick = ctx.store.profile?.nickname || 'Lord';
-    const s = { name: `${nick}'un Sunucusu`.slice(0, 24), duration: 'standard', maxPlayers: 8, botFill: true, visibility: 'public' };
+    const s = { name: `${nick}'un Sunucusu`.slice(0, 24), duration: 'standard', mapSize: 8, maxPlayers: 8, botFill: true, visibility: 'public' };
     const { el, body } = panel('SUNUCU KUR', { cls: 'create-panel narrow', onBack: () => Router.pop() });
     const name = h('input', { class: 'ink-input title-input', maxlength: '24', value: s.name, 'aria-label': 'Sunucu adı', oninput: (e) => { s.name = e.target.value; } });
     const submit = inkBtn('KUR', { cls: 'war wide', hint: { pointer: 'Enter', gamepad: 'Ⓐ' }, onclick: async () => {

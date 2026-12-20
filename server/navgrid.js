@@ -30,42 +30,53 @@ const DIRS = [
   [1, 1, SQRT2], [1, -1, SQRT2], [-1, 1, SQRT2], [-1, -1, SQRT2],
 ];
 
-let _cachedObstacles254052 = null;
-let _cachedGrid254052 = undefined;
-function _readObstacleFile(seed) {
-  const p = path.join(__dirname, `terrain_obstacles_${Number(seed)}.json`);
+// Blender engel dosyaları: 8 kişilik harita (seed 254052) mevcut adıyla `terrain_obstacles_254052.json`;
+// diğer haritalar `terrain_obstacles_<mapId>_<seed>.json` (aynı seed farklı oyuncu sayısında farklı kıta üretir).
+const _obstacleCache = new Map(); // dosya adı -> { mountains, grid }
+function _obstacleFileName(seed, mapId = 'm8') {
+  return !mapId || mapId === 'm8' ? `terrain_obstacles_${Number(seed)}.json` : `terrain_obstacles_${mapId}_${Number(seed)}.json`;
+}
+function _readObstacleFile(seed, mapId) {
+  const p = path.join(__dirname, _obstacleFileName(seed, mapId));
   try {
     if (fs.existsSync(p)) return JSON.parse(fs.readFileSync(p, 'utf8'));
   } catch {}
   return null;
 }
-function loadObstaclesForSeed(seed) {
-  if (Number(seed) === 254052) {
-    if (_cachedObstacles254052 !== null) return _cachedObstacles254052;
-    const raw = _readObstacleFile(seed);
-    _cachedObstacles254052 = Array.isArray(raw?.mountains) ? raw.mountains : [];
-    return _cachedObstacles254052;
+function _obstacleEntry(seed, mapId) {
+  const key = _obstacleFileName(seed, mapId);
+  if (_obstacleCache.has(key)) return _obstacleCache.get(key);
+  const raw = _readObstacleFile(seed, mapId);
+  let entry = null;
+  if (raw) {
+    entry = { mountains: Array.isArray(raw.mountains) ? raw.mountains : [], grid: null };
+    const g = raw.grid;
+    if (g && g.encoding === 'base64-packbits-rowmajor' && Number(g.cell) === CELL) {
+      const unpack = (b64) => {
+        const bytes = Buffer.from(b64, 'base64');
+        const out = new Uint8Array(g.cols * g.rows);
+        for (let i = 0; i < out.length; i++) out[i] = (bytes[i >> 3] >> (7 - (i & 7))) & 1;
+        return out;
+      };
+      entry.grid = { cols: g.cols, rows: g.rows, mountain: unpack(g.mountain), lake: unpack(g.lake), raw: g };
+    }
   }
-  return null;
+  if (!entry) {
+    // Çökme yok: Voronoi kenarlarından türetilen dağ/göl yedeğiyle çalışılır (render ile birebir örtüşmez)
+    console.warn(`[navgrid] ${key} bulunamadı; Blender engel ızgarası yerine yedek (Voronoi) engeller kullanılıyor.`);
+  }
+  _obstacleCache.set(key, entry);
+  return entry;
+}
+function loadObstaclesForSeed(seed, mapId = 'm8') {
+  const e = _obstacleEntry(seed, mapId);
+  return e ? e.mountains : null;
 }
 
 /** Blender'ın (art/world/continent.py) ürettiği piksel-doğru dağ/göl ızgarası (render'da dağ görünen her hücre) */
-function loadTerrainGridForSeed(seed) {
-  if (Number(seed) !== 254052) return null;
-  if (_cachedGrid254052 !== undefined) return _cachedGrid254052;
-  const raw = _readObstacleFile(seed);
-  const g = raw?.grid;
-  _cachedGrid254052 = null;
-  if (g && g.encoding === 'base64-packbits-rowmajor' && Number(g.cell) === CELL) {
-    const unpack = (b64) => {
-      const bytes = Buffer.from(b64, 'base64');
-      const out = new Uint8Array(g.cols * g.rows);
-      for (let i = 0; i < out.length; i++) out[i] = (bytes[i >> 3] >> (7 - (i & 7))) & 1;
-      return out;
-    };
-    _cachedGrid254052 = { cols: g.cols, rows: g.rows, mountain: unpack(g.mountain), lake: unpack(g.lake), raw: g };
-  }
-  return _cachedGrid254052;
+function loadTerrainGridForSeed(seed, mapId = 'm8') {
+  const e = _obstacleEntry(seed, mapId);
+  return e ? e.grid : null;
 }
 
 function pointSegDist2(px, py, ax, ay, bx, by) {
@@ -159,9 +170,9 @@ class NavGrid {
     }
 
     // 3) 3B Dağlar ve Maden Kayalıkları (seed 254052 için Blender'dan birebir çıkarılmış liste + genel fallback)
-    const tGrid = loadTerrainGridForSeed(cont.seed);
+    const tGrid = loadTerrainGridForSeed(cont.seed, cont.mapId);
     this.terrainGrid = tGrid && tGrid.cols === this.cols && tGrid.rows === this.rows ? tGrid : null;
-    const bakedMtns = loadObstaclesForSeed(cont.seed);
+    const bakedMtns = loadObstaclesForSeed(cont.seed, cont.mapId);
     if (bakedMtns && bakedMtns.length > 0) {
       this.mountains = bakedMtns;
     } else {

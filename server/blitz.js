@@ -6,7 +6,7 @@
 // • Savunma kuleleri, ok/ateş/mancınık atışları, yapı yıkımı ve bölge fethi
 
 const crypto = require('crypto');
-const { generateContinent, distanceKm } = require('./worldgen');
+const { generateContinent, distanceKm, getLayout } = require('./worldgen');
 const { NavGrid } = require('./navgrid');
 const { KINGDOM_COLORS } = require('./db');
 const {
@@ -434,7 +434,7 @@ function makeInviteCode() {
 }
 
 class BlitzContinent {
-  constructor({ id, seed, inviteCode, league = 1, timeScale = BLITZ_CONFIG.timeScale, io, dbStore, onArchive, lobbyId = null, opts = {}, onEnded = null }) {
+  constructor({ id, seed, inviteCode, league = 1, timeScale = BLITZ_CONFIG.timeScale, io, dbStore, onArchive, lobbyId = null, opts = {}, onEnded = null, players = 8 }) {
     this.id = id;
     this.lobbyId = lobbyId;
     this.onEnded = onEnded;
@@ -458,10 +458,13 @@ class BlitzContinent {
     this.dbStore = dbStore;
     this.onArchive = onArchive;
 
-    this.continent = generateContinent(seed);
+    this.continent = generateContinent(seed, players);
+    this.layout = getLayout(this.continent.players);
     this.roomName = `continent:${id}`;
 
-    this.slots = new Array(8).fill(null);
+    // Kıyı yuvası sayısı = haritanın oyuncu sayısı (2/3/6/8)
+    this.maxSlots = this.continent.spawnZoneIds.length;
+    this.slots = new Array(this.maxSlots).fill(null);
     this.zoneOwners = new Array(this.continent.zones.length).fill(null);
     this.contestedZones = new Set();
 
@@ -530,7 +533,7 @@ class BlitzContinent {
       .filter((z) => !z.isSpawn && !chosen.has(z.id) && ['forest', 'goblin', 'plains', 'mine'].includes(z.biome))
       .sort((a, b) => (a.biome === 'goblin' ? -1 : b.biome === 'goblin' ? 1 : a.id - b.id));
     for (const z of wildPool) {
-      if (chosen.size >= 11) break;
+      if (chosen.size >= this.layout.wolfDenCap) break;
       chosen.add(z.id);
     }
 
@@ -1138,7 +1141,7 @@ class BlitzContinent {
   _findBestPlazaCenter(p, halfDepth = 16) {
     const z = this.continent.zones[p.homeZoneId];
     const castle = p.structures.find((s) => s.code === 99);
-    const base = castle ? structLogicalCenter(castle) : { lx: z ? z.cx : 1550, ly: z ? z.cy : 1000 };
+    const base = castle ? structLogicalCenter(castle) : { lx: z ? z.cx : this.continent.worldW / 2, ly: z ? z.cy : this.continent.worldH / 2 };
     const frontAng = this._getZoneFrontAngle(p.homeZoneId);
 
     const baseDist = Math.max(54, Math.round(35 + halfDepth));
@@ -1507,7 +1510,7 @@ class BlitzContinent {
       chosenSlot = this._pickAutoSlot(friendToken);
     } else {
       const idx = Number(slotIndex);
-      if (!Number.isInteger(idx) || idx < 0 || idx >= 8) return { error: 'Geçersiz kıyı yuvası.' };
+      if (!Number.isInteger(idx) || idx < 0 || idx >= this.maxSlots) return { error: 'Geçersiz kıyı yuvası.' };
       const occId = this.slots[idx];
       if (occId !== null) {
         const occP = this.players.get(occId);
@@ -1546,7 +1549,7 @@ class BlitzContinent {
   _pickAutoSlot(friendToken) {
     const empty = [];
     const botSlots = [];
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < this.maxSlots; i++) {
       if (this.slots[i] === null) empty.push(i);
       else if (this.players.get(this.slots[i])?.isBot) botSlots.push(i);
     }
@@ -1562,7 +1565,7 @@ class BlitzContinent {
       }
     } else {
       const occupiedZones = [];
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < this.maxSlots; i++) {
         const pid = this.slots[i];
         if (pid !== null && !this.players.get(pid)?.isBot) occupiedZones.push(this.continent.spawnZoneIds[i]);
       }
@@ -2486,7 +2489,7 @@ class BlitzContinent {
       }
       const z = this.continent.zones[p.homeZoneId];
       const usePlaza = (!bestBase || bestBase.code === 99) && Number.isFinite(p.rallyWx);
-      const basePt = bestBase ? structLogicalCenter(bestBase) : { lx: z ? z.cx : 1550, ly: z ? z.cy : 1000 };
+      const basePt = bestBase ? structLogicalCenter(bestBase) : { lx: z ? z.cx : this.continent.worldW / 2, ly: z ? z.cy : this.continent.worldH / 2 };
       const frontAng = this._getZoneFrontAngle(bestBase ? bestBase.zoneId : p.homeZoneId);
       const rCx = usePlaza ? p.rallyWx : (basePt.lx + Math.cos(frontAng) * 52);
       const rCy = usePlaza ? p.rallyWy : (basePt.ly + Math.sin(frontAng) * 52);
@@ -5043,7 +5046,7 @@ class BlitzContinent {
 
   _fillRemainingWithBots() {
     this.botsSpawned = true;
-    for (let s = 0; s < 8; s++) {
+    for (let s = 0; s < this.maxSlots; s++) {
       if (this.slots[s] !== null) continue;
       const bot = this._createPlayerEntity({
         id: `bot_${this.id.slice(0, 6)}_${s}`,
@@ -5749,7 +5752,7 @@ class BlitzContinent {
     const created = [];
     for (const a of assignments) {
       const idx = Number(a.slotIndex);
-      if (!Number.isInteger(idx) || idx < 0 || idx > 7 || this.slots[idx] !== null) continue;
+      if (!Number.isInteger(idx) || idx < 0 || idx >= this.maxSlots || this.slots[idx] !== null) continue;
       const existing = this.tokenToPlayerId.get(a.token);
       if (existing && this.players.has(existing)) continue;
       const p = this._createPlayerEntity({
@@ -5771,7 +5774,7 @@ class BlitzContinent {
   pickFarthestFreeSlot(picks) {
     const free = [];
     const taken = [];
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < this.maxSlots; i++) {
       if (picks[i] || this.slots[i] !== null) taken.push(this.continent.spawnZoneIds[i]);
       else free.push(i);
     }
@@ -5819,13 +5822,14 @@ class BlitzManager {
     this.byInvite = new Map();
   }
 
-  createContinent({ league = 1, seed = null, lobbyId = null, opts = {}, onEnded = null } = {}) {
+  createContinent({ league = 1, seed = null, lobbyId = null, opts = {}, onEnded = null, players = 8 } = {}) {
     const id = `c_${crypto.randomBytes(4).toString('hex')}`;
-    const finalSeed = seed ?? 254052;
+    const layout = getLayout(players);
+    const finalSeed = seed ?? layout.seed; // 8 kişilik: 254052 (değişmedi)
     let inviteCode = makeInviteCode();
     while (this.byInvite.has(inviteCode)) inviteCode = makeInviteCode();
     const c = new BlitzContinent({
-      id, seed: finalSeed, inviteCode, league, io: this.io, dbStore: this.dbStore, lobbyId, opts,
+      id, seed: finalSeed, inviteCode, league, io: this.io, dbStore: this.dbStore, lobbyId, opts, players: layout.players,
       onEnded: (cc) => { try { onEnded?.(cc); } finally { this._scheduleDispose(cc); } },
     });
     this.continents.set(id, c);

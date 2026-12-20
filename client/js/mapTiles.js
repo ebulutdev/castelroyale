@@ -7,7 +7,7 @@
 // • Karolar CONT_TILE_PAD px taşma payıyla gelir: çekirdek dikdörtgen birebir yerleşir, taşma komşunun
 //   altında kalır → WebGL bilinear örneklemede karo dikişi görünmez.
 
-import { store, IS_MOBILE } from './store.js';
+import { store, IS_MOBILE, mapKey } from './store.js';
 
 const MARGIN = 0.18;           // görünüm çevresinde önden yüklenen pay (görünüm boyutunun oranı)
 const SWITCH = 1.15;           // alt seviye bu oranın üstünde büyütülüyorsa bir üst seviyeye geç
@@ -18,10 +18,17 @@ const easeFade = (t) => { const x = Math.min(1, Math.max(0, t)); return x * x * 
 export class ContinentTileStreamer {
   constructor(scene) {
     this.scene = scene;
+    // Akış tek bir haritaya bağlıdır; harita değişince sahne bu nesneyi yok edip yenisini kurar
+    this.mapId = store.mapId;
+    this.meta = store.continent3d;
+    this._ovLPrefix = mapKey('cont3d_ovL_', this.mapId);
     this.entries = new Map();   // texKey -> { state, url, img, lastUsed, prio }
     this.sprites = new Map();   // `${layer}|${texKey}` -> Phaser.Image
     this.maxConcurrent = IS_MOBILE ? 3 : 5;
     this.budget = IS_MOBILE ? 14 : 40;          // aynı anda GPU'da tutulan en fazla karo dokusu
+    // Tam çözünürlüklü (hi) karo ayrı sınır: 1920×1652 RGBA ≈ 12.7 MB VRAM. Ekranda gereken karo asla atılmaz;
+    // sınır yalnız görünümden çıkmış olanları LRU ile erken bırakır (mobil WebView VRAM'i şişmesin).
+    this.hiBudget = IS_MOBILE ? 8 : 28;
     this.useBigOverview = !IS_MOBILE;
     this.active = 0;
     this.needed = new Set();
@@ -76,7 +83,7 @@ export class ContinentTileStreamer {
   /** 'spring' → gündüz, 'spring_n' → aynı mevsimin ay ışıklı gece render'ı (meta.nights) */
   seasonMeta(season) {
     if (!season) return null;
-    const c3d = store.continent3d;
+    const c3d = this.meta;
     if (season.endsWith('_n')) return c3d?.nights?.[season.slice(0, -2)] || null;
     return c3d?.seasons?.[season] || null;
   }
@@ -85,9 +92,9 @@ export class ContinentTileStreamer {
   overviewKey(season) {
     const sm = this.seasonMeta(season);
     if (!sm) return null;
-    const small = `cont3d_ov_${season}`;
+    const small = mapKey(`cont3d_ov_${season}`, this.mapId);
     if (this.useBigOverview && sm.overviewSmall && sm.overview) {
-      const big = `cont3d_ovL_${season}`;
+      const big = `${this._ovLPrefix}${season}`;
       const e = this.entries.get(big);
       if (e?.state === 'ready' && this.scene.textures.exists(big)) {
         e.lastUsed = performance.now();
@@ -121,8 +128,24 @@ export class ContinentTileStreamer {
     };
   }
 
+  /** hi karo → örtüştüğü mid karolar (mevsim meta'sı başına bir kez hesaplanır) */
+  _midParents(lv) {
+    this._parentCache = this._parentCache || new WeakMap();
+    let m = this._parentCache.get(lv.hi.tiles);
+    if (m) return m;
+    m = new Map();
+    const f = lv.mid.fullW / lv.hi.fullW;
+    const g = lv.mid.fullH / lv.hi.fullH;
+    for (const t of lv.hi.tiles) {
+      const x0 = t.x * f, y0 = t.y * g, x1 = (t.x + t.w) * f, y1 = (t.y + t.h) * g;
+      m.set(t, lv.mid.tiles.filter((mt) => mt.x < x1 - 0.5 && mt.x + mt.w > x0 + 0.5 && mt.y < y1 - 0.5 && mt.y + mt.h > y0 + 0.5));
+    }
+    this._parentCache.set(lv.hi.tiles, m);
+    return m;
+  }
+
   _texKey(season, level, t) {
-    return `ct_${season}_${level.name}_${t.r}_${t.c}`;
+    return mapKey(`ct_${season}_${level.name}_${t.r}_${t.c}`, this.mapId);
   }
 
   _enqueue(key, url, prio) {
@@ -146,7 +169,7 @@ export class ContinentTileStreamer {
     for (const [key, e] of waiting) {
       if (this.active >= this.maxConcurrent) break;
       // Kuyrukta beklerken gereksizleşen karo hiç başlatılmaz (overview anahtarları her zaman geçerli)
-      if (!key.startsWith('cont3d_ovL_') && !this.needed.has(key)) {
+      if (!key.startsWith(this._ovLPrefix) && !this.needed.has(key)) {
         this.entries.delete(key);
         continue;
       }
@@ -197,20 +220,21 @@ export class ContinentTileStreamer {
   _evict(keepOverviews) {
     const now = performance.now();
     let resident = 0;
-    for (const [k, e] of this.entries) if (!k.startsWith('cont3d_ovL_') && (e.state === 'ready' || e.state === 'loading' || e.state === 'uploading')) resident++;
+    for (const [k, e] of this.entries) if (!k.startsWith(this._ovLPrefix) && (e.state === 'ready' || e.state === 'loading' || e.state === 'uploading')) resident++;
     // Büyük overview: yalnız etkin/geçiş mevsimleri tutulur
     for (const [k, e] of [...this.entries]) {
-      if (k.startsWith('cont3d_ovL_') && !keepOverviews.has(k) && e.state !== 'loading' && e.state !== 'uploading') {
+      if (k.startsWith(this._ovLPrefix) && !keepOverviews.has(k) && e.state !== 'loading' && e.state !== 'uploading') {
         // overviewImg hâlâ bu dokuyu gösteriyorsa önce küçük olana döndürülmüş olmalı
         const S = this.scene;
         if (S.overviewImg?.texture?.key === k || S.overviewBlendImg?.texture?.key === k) continue;
         this._drop(k);
       }
     }
+    this._evictHi(now);
     if (resident <= this.budget) return;
     const cands = [];
     for (const [k, e] of this.entries) {
-      if (k.startsWith('cont3d_ovL_') || this.needed.has(k)) continue;
+      if (k.startsWith(this._ovLPrefix) || this.needed.has(k)) continue;
       if (e.state !== 'ready') continue;
       cands.push([k, e]);
     }
@@ -219,6 +243,23 @@ export class ContinentTileStreamer {
       if (resident <= this.budget) break;
       if (now - e.lastUsed < EVICT_GRACE_MS && resident <= this.budget * 1.25) break;
       if (this._drop(k)) resident--;
+    }
+  }
+
+  _evictHi(now) {
+    let hi = 0;
+    const cands = [];
+    for (const [k, e] of this.entries) {
+      if (!k.includes('_h_') || k.startsWith(this._ovLPrefix)) continue;
+      if (e.state === 'ready' || e.state === 'loading' || e.state === 'uploading') hi++;
+      if (e.state === 'ready' && !this.needed.has(k)) cands.push([k, e]);
+    }
+    if (hi <= this.hiBudget) return;
+    cands.sort((a, b) => a[1].lastUsed - b[1].lastUsed);
+    for (const [k, e] of cands) {
+      if (hi <= this.hiBudget) break;
+      if (now - e.lastUsed < EVICT_GRACE_MS && hi <= this.hiBudget * 1.25) break;
+      if (this._drop(k)) hi--;
     }
   }
 
@@ -280,7 +321,7 @@ export class ContinentTileStreamer {
 
     let nightTiles = 0, nightReadyTiles = 0;
     layers.forEach((L, li) => {
-      if (this.useBigOverview) keepOv.add(`cont3d_ovL_${L.season}`);
+      if (this.useBigOverview) keepOv.add(`${this._ovLPrefix}${L.season}`);
       const lv = this._levels(L.season);
       if (!lv) return;
       const sm = this.seasonMeta(L.season);
@@ -322,38 +363,36 @@ export class ContinentTileStreamer {
         }
         return;
       }
-      // hi seviyesi: her mid karo 2×2 hi karoyu kapsar. Çocukların hepsi hazırsa hi gösterilir,
-      // değilse yedek olarak mid gösterilir (geçiş katmanında çift saydamlık olmaz).
+      // hi seviyesi: mid ebeveyn(ler) piksel örtüşmesiyle bulunur (mid = hi görüntüsünün 2× küçültülmüşü).
+      // 8 kişilikte (hi 8×6, mid 4×3) her mid tam 2×2 hi kapsar; küçük haritalarda (ör. m6 hi 7×5, mid 5×5)
+      // bir hi karo iki mid karoya taşabilir → her iki ebeveynin grubuna da girer.
+      // Bir ebeveynin çocuklarının hepsi hazırsa hi gösterilir, değilse yedek olarak mid gösterilir.
+      const parentsOf = this._midParents(lv);
       const byParent = new Map();
       for (const t of his) {
-        const pk = `${t.r >> 1}_${t.c >> 1}`;
-        if (!byParent.has(pk)) byParent.set(pk, []);
-        byParent.get(pk).push(want(lv.hi, t));
+        const w = want(lv.hi, t);
+        for (const mt of parentsOf.get(t) || []) {
+          if (!byParent.has(mt)) byParent.set(mt, []);
+          byParent.get(mt).push(w);
+        }
       }
-      for (const [pk, kids] of byParent) {
-        const [pr, pc] = pk.split('_').map(Number);
+      for (const [mt, kids] of byParent) {
+        const mk = !mt.empty && mt.file ? this._texKey(L.season, lv.mid, mt) : null;
+        const me = mk ? this.entries.get(mk) : null;
         if (kids.every((k) => k.e.state === 'ready')) {
           for (const k of kids) display(k.key, k.r);
           // Keskin karolar belirirken altındaki orta seviye karo da kalsın (arada bulanık overview görünmesin)
-          if (kids.some((k) => this._isFading(`${L.id}|${k.key}`))) {
-            const mt0 = lv.mid.tiles.find((t) => t.r === pr && t.c === pc);
-            const mk = mt0 && !mt0.empty && mt0.file ? this._texKey(L.season, lv.mid, mt0) : null;
-            const me = mk ? this.entries.get(mk) : null;
-            if (me?.state === 'ready') {
-              this.needed.add(mk);
-              me.lastUsed = performance.now();
-              display(mk, this._rect(lv.mid, mt0));
-            }
+          if (kids.some((k) => this._isFading(`${L.id}|${k.key}`)) && me?.state === 'ready') {
+            this.needed.add(mk);
+            me.lastUsed = performance.now();
+            display(mk, this._rect(lv.mid, mt));
           }
           continue;
         }
-        const mt = lv.mid.tiles.find((t) => t.r === pr && t.c === pc);
-        const mEnt = mt && !mt.empty && mt.file ? this.entries.get(this._texKey(L.season, lv.mid, mt)) : null;
-        if (mEnt?.state === 'ready') {
-          const r = this._rect(lv.mid, mt);
-          this.needed.add(this._texKey(L.season, lv.mid, mt));
-          mEnt.lastUsed = performance.now();
-          display(this._texKey(L.season, lv.mid, mt), r);
+        if (me?.state === 'ready') {
+          this.needed.add(mk);
+          me.lastUsed = performance.now();
+          display(mk, this._rect(lv.mid, mt));
         } else {
           for (const k of kids) if (k.e.state === 'ready') display(k.key, k.r);
         }
@@ -416,6 +455,8 @@ export class ContinentTileStreamer {
   }
 
   destroy() {
+    this._destroyed = true;
+    this._uploadQ.length = 0;
     for (const spr of this.sprites.values()) spr.destroy();
     this.sprites.clear();
     for (const [k, e] of this.entries) {

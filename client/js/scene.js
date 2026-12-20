@@ -5,7 +5,7 @@
 //   • Orijinal 1v1 İzometrik Izgara İnşa: sürükle-çiz (sıra/kare), modüler duvar kolları, 2×2 kamplar,
 //     dokun-yükselt ve 280ms uzun-bas-kaldır (%100 iade).
 
-import { store, IS_MOBILE } from './store.js';
+import { store, IS_MOBILE, mapKey } from './store.js';
 import { PowerManager } from './perf.js';
 import { UnitArt } from './unitfx.js';
 import { iso, setProj, TW2, TH2 } from './iso.js';
@@ -485,21 +485,71 @@ export class BlitzScene extends Phaser.Scene {
     this.power = null;
   }
 
+  /** Etkin haritanın küçük (2048) overview'larını yükleme kuyruğuna ekler; eklenen sayıyı döner */
+  _queueSmallOverviews(c3d, mapId) {
+    let n = 0;
+    if (!c3d?.seasons) return n;
+    for (const [sName, sMeta] of Object.entries(c3d.seasons)) {
+      // Küçük (2048) overview her mevsim için hemen yüklenir; masaüstünde 4096 olan akışla sonradan gelir
+      const ovUrl = sMeta?.overviewSmall || sMeta?.overview;
+      const key = mapKey(`cont3d_ov_${sName}`, mapId);
+      if (ovUrl && !this.textures.exists(key)) { this.load.image(key, ovUrl); n++; }
+    }
+    // Ay ışıklı gece render'ları ('<mevsim>_n'): küçük overview'ları da hazır olsun
+    for (const [sName, sMeta] of Object.entries(c3d.nights || {})) {
+      const ovUrl = sMeta?.overviewSmall || sMeta?.overview;
+      const key = mapKey(`cont3d_ov_${sName}_n`, mapId);
+      if (ovUrl && !this.textures.exists(key)) { this.load.image(key, ovUrl); n++; }
+    }
+    return n;
+  }
+
+  /**
+   * Harita (2/3/6/8 kişilik) değişimi: eski haritanın karo akışı ve tüm dokuları GPU'dan silinir, yeni haritanın
+   * küçük overview'ları yüklenip yeni akış kurulur. store.continent3d / store.mapId main.js'te önceden ayarlanır.
+   */
+  switchContinentMap(mapId, onReady = null) {
+    const prevId = this.tileStreamer?.mapId ?? this._ovMapId ?? 'm8';
+    this.tileStreamer?.destroy();
+    this.tileStreamer = null;
+    // Eski dokuları gösteren katmanları önce gizle (silinen dokuya bağlı görüntü kalmasın)
+    for (const img of [this.overviewImg, this.overviewBlendImg, this.overviewNightImg]) {
+      if (img) img.setTexture('__DEFAULT').setVisible(false).setAlpha(img === this.overviewImg ? 1 : 0);
+    }
+    if (prevId !== mapId) {
+      const pre = mapKey('', prevId);
+      for (const k of this.textures.getTextureKeys()) if (k.startsWith(pre)) this.textures.remove(k);
+    }
+    this._ovMapId = mapId;
+    const finish = () => {
+      if (this._ovMapId !== mapId) return;   // bu arada başka haritaya geçildi
+      this.tileStreamer = new ContinentTileStreamer(this);
+      const k = this._resolveOverviewKey(this.activeMapSeason || 'spring');
+      if (k) {
+        if (!this.overviewImg) {
+          this.overviewImg = this.add.image(0, 0, k).setOrigin(0, 0).setDepth(2);
+          this.overviewBlendImg = this.add.image(0, 0, k).setOrigin(0, 0).setDepth(2.5).setAlpha(0).setVisible(false);
+          this.overviewNightImg = this.add.image(0, 0, k).setOrigin(0, 0).setDepth(3.65).setAlpha(0).setVisible(false);
+        }
+        this.overviewImg.setTexture(k).setDisplaySize(this.tacticalW, this.tacticalH).setVisible(true);
+        this.overviewBlendImg.setDisplaySize(this.tacticalW, this.tacticalH);
+        this.overviewNightImg.setDisplaySize(this.tacticalW, this.tacticalH);
+      }
+      this._syncSoftSeasonLayers?.(0.016, true);
+      onReady?.();
+    };
+    if (this._queueSmallOverviews(store.continent3d, mapId) > 0) {
+      this.load.once('complete', finish);
+      this.load.start();
+    } else {
+      finish();
+    }
+  }
+
   preload() {
     // 1) 8K 3D Blender Cycles kıtasının hızlı genel bakış katmanlarını hemen yükle (<100ms!)
-    const c3d = store.continent3d;
-    if (c3d?.seasons) {
-      for (const [sName, sMeta] of Object.entries(c3d.seasons)) {
-        // Küçük (2048) overview her mevsim için hemen yüklenir; masaüstünde 4096 olan akışla sonradan gelir
-        const ovUrl = sMeta?.overviewSmall || sMeta?.overview;
-        if (ovUrl) this.load.image(`cont3d_ov_${sName}`, ovUrl);
-      }
-      // Ay ışıklı gece render'ları ('<mevsim>_n'): küçük overview'ları da hazır olsun
-      for (const [sName, sMeta] of Object.entries(c3d.nights || {})) {
-        const ovUrl = sMeta?.overviewSmall || sMeta?.overview;
-        if (ovUrl) this.load.image(`cont3d_ov_${sName}_n`, ovUrl);
-      }
-    }
+    this._ovMapId = store.mapId;
+    this._queueSmallOverviews(store.continent3d, store.mapId);
 
     const M = store.manifest;
     if (!M) return;
@@ -738,7 +788,7 @@ export class BlitzScene extends Phaser.Scene {
 
   _resolveOverviewKey(season) {
     const ms = this._resolveMapSeason(season);
-    const k = `cont3d_ov_${ms}`;
+    const k = mapKey(`cont3d_ov_${ms}`, this._ovMapId ?? store.mapId);
     return this.textures.exists(k) ? k : null;
   }
 
@@ -790,6 +840,8 @@ export class BlitzScene extends Phaser.Scene {
     if (this.overviewImg) {
       const k = ovKeyOf(st.from);
       if (k && this.overviewImg.texture.key !== k) this.overviewImg.setTexture(k).setDisplaySize(this.tacticalW, this.tacticalH);
+      // Haritanın render'ı yoksa (ör. henüz üretilmemiş) eski haritanın görüntüsü asla kalmaz: yalnız okyanus + sınırlar
+      this.overviewImg.setVisible(!!k);
     }
     if (this.overviewBlendImg) {
       const k = blendOn ? ovKeyOf(blendSeason) : null;
@@ -2924,12 +2976,13 @@ export class BlitzScene extends Phaser.Scene {
   _syncSlotLabels() {
     const c = store.continent;
     if (!c) return;
-    for (let s = 0; s < 8; s++) {
+    for (let s = 0; s < this.slotLabels.length; s++) {
       const zid = c.spawnZoneIds[s];
       const z = c.zones[zid];
       const pid = store.slots[s];
       const lbl = this.slotLabels[s];
-      if (!z || !lbl) continue;
+      if (!lbl) continue;
+      if (!z) { lbl.cont.setVisible(false); continue; }   // bu haritada olmayan yuva (2/3/6 kişilik)
 
       lbl.cont.setPosition(z.cx * WORLD_SCALE, z.cy * WORLD_SCALE + (store.mode === 'playing' ? 330 : 260));
       if (pid && store.players[pid]) {
@@ -5222,7 +5275,7 @@ export class BlitzScene extends Phaser.Scene {
       const px = 1 / zCam;
       const pulse = 0.5 + 0.5 * Math.sin(this.pulsePhase);
       const g = this.pulseGfx;
-      for (let s = 0; s < 8; s++) {
+      for (let s = 0; s < c.spawnZoneIds.length; s++) {
         if (store.slots[s] !== null) continue;
         const z = c.zones[c.spawnZoneIds[s]];
         if (!z) continue;

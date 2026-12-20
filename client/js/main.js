@@ -1276,6 +1276,8 @@ async function boot() {
     const cRes = await fetch(store.manifest?.continent3d || 'assets/continent/meta.json');
     if (cRes.ok) store.continent3d = await cRes.json();
   } catch {}
+  store.mapId = 'm8';
+  if (store.continent3d) store.continent3dByMap.m8 = store.continent3d;
   buildPalette();
   buildWarbandRail();
 
@@ -1394,12 +1396,44 @@ function connectServer() {
   });
 }
 
+// Harita (2/3/6/8 kişilik) karo meta'sı. Hızlı oda değişiminde geç gelen eski yanıt yeni haritayı ezmesin diye
+// her istek sıra numarası alır; yalnız en son istenen harita uygulanır.
+let mapLoadSeq = 0;
+async function fetchMapMeta(mapId) {
+  if (store.continent3dByMap[mapId] !== undefined) return store.continent3dByMap[mapId];
+  const url = mapId === 'm8'
+    ? (store.manifest?.continent3d || 'assets/continent/meta.json')
+    : (store.manifest?.continentMaps?.[mapId] || `assets/continent_${mapId}/meta.json`);
+  let meta = null;
+  try {
+    const r = await fetch(url);
+    if (r.ok) meta = await r.json();
+  } catch {}
+  if (meta && meta.worldW && store.continent?.mapId === mapId && meta.worldW !== store.continent.worldW) meta = null; // yanlış harita
+  store.continent3dByMap[mapId] = meta;
+  return meta;
+}
+
+function ensureContinentMap(mapId) {
+  const seq = ++mapLoadSeq;
+  if (mapId === store.mapId) return;
+  // Eski haritanın görüntüsü yeni kıtanın altında bir an bile görünmesin: meta gelene kadar render'sız (okyanus + sınırlar)
+  store.mapId = mapId;
+  store.continent3d = null;
+  store.scene?.switchContinentMap(mapId);
+  fetchMapMeta(mapId).then((meta) => {
+    if (seq !== mapLoadSeq || store.mapId !== mapId) return;   // bu arada başka harita istendi
+    store.continent3d = meta;
+    store.scene?.switchContinentMap(mapId);
+  });
+}
+
 function applyContinentInit(data, isReconnect) {
   store.profile = data.profile || store.profile;
   store.continentId = data.continentId; store.inviteCode = data.inviteCode;
   store.continent = data.continent; store.config = data.config;
   store.unitStats = data.config?.unitStats || null;
-  store.slots = data.slots || new Array(8).fill(null);
+  store.slots = data.slots || new Array(data.continent?.spawnZoneIds?.length || 8).fill(null);
   store.zoneOwners = data.zoneOwners || []; store.contestedZones = data.contestedZones || [];
   store.players = data.players || {}; store.season = data.season || 'spring';
   store.units = data.units || []; store.wolfDens = data.wolfDens || [];
@@ -1433,6 +1467,7 @@ function applyContinentInit(data, isReconnect) {
 
   updateLandingMeta();
   store.scene?.loadContinent(store.continent);
+  ensureContinentMap(store.continent?.mapId || 'm8');
   store.scene?.syncState();
   refreshSelectionUi();
   if (data.myPlayerId && store.players[data.myPlayerId]) {
