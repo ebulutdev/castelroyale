@@ -184,6 +184,8 @@ function getOutpostBuildCost(existingOutpostCount) {
  */
 function computeArmyUpkeep(units, castleLvl) {
   const free = getCastleInfo(castleLvl).freeUpkeep;
+  // Kahramanlar (u.hero) iaşe ve ücretsiz kontenjan sayımına girmez
+  if (units) units = units.filter((u) => !u.hero);
   if (!units || units.length <= free) return 0;
   // Önce ucuz (kılıçlı) birimler ücretsiz muhafız kontenjanını doldursun
   const sorted = units

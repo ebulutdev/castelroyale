@@ -1124,6 +1124,24 @@
    "elapsed_s": 18.57,
    "file": "assets/props/wolf_totem.webp",
    "ts": 1797792751
+  },
+  "unit_commander_blue": {
+   "sig": "unit_v4:final:2.00:1.30",
+   "w": 514,
+   "h": 445,
+   "samples": 288,
+   "elapsed_s": 795.73,
+   "file": "assets/sprites/unit_commander_blue.webp",
+   "ts": 1797807405
+  },
+  "unit_commander_red": {
+   "sig": "unit_v4:final:2.00:1.30",
+   "w": 514,
+   "h": 445,
+   "samples": 288,
+   "elapsed_s": 774.78,
+   "file": "assets/sprites/unit_commander_red.webp",
+   "ts": 1797808180
   }
  }
 }

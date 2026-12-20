@@ -22,7 +22,9 @@ const {
   computeHearthCap,
   computeResourceRates,
   getStructureUpgradeSpec,
+  UPKEEP_PER_UNIT,
 } = require('./economy_config');
+const Heroes = require('./heroes');
 const {
   MECHANICS_CONFIG,
   COMBAT_MATH,
@@ -394,6 +396,8 @@ const UNIT_STATS = {
   wolf_alpha: { label: 'Alfa Kurt', speed: 84, rad: 8.4, range: 24,  aggro: 152, hp: 225, dmg: 22, atkCd: 0.82, food: 0, ranged: false },
 };
 const KIND_ORDER = { paladin: 0, soldier: 1, knight: 2, archer: 3 };
+// Kahramanlar (server/heroes/): taban birimden türetilen istatistik, menzil, iaşe ve ödül satırları
+Heroes.installHeroTables({ unitStats: UNIT_STATS, unitRanges: COMBAT_MATH.UNIT_RANGES, upkeep: UPKEEP_PER_UNIT, bounty: KILL_BOUNTY });
 
 const BLITZ_CONFIG = {
   tickMs: 100,
@@ -689,7 +693,7 @@ class BlitzContinent {
 
   _countPlayerUnits(playerId) {
     let n = 0;
-    for (const u of this.units.values()) if (u.ownerId === playerId) n++;
+    for (const u of this.units.values()) if (u.ownerId === playerId && Heroes.countsTowardArmy(u)) n++;
     return n;
   }
 
@@ -1488,6 +1492,8 @@ class BlitzContinent {
       const u = this._createUnit({ ownerId: id, teamId: p.teamId, kind: s.kind, wx: initPlaza.wx, wy: initPlaza.wy, squad: s.sq, fx: initPlaza.fx, fy: initPlaza.fy });
       u.isGarrisoned = true;
     }
+    // Kahramanlar (Baş Komutan): Ana Kalede ordunun başında hazır
+    Heroes.initPlayerHeroes(this, p);
     this._rebalanceGarrison(p, { snap: true });
 
     this._recalcPlayerStats(p);
@@ -1866,6 +1872,8 @@ class BlitzContinent {
       st.level = p.castleLvl;
       st.maxHp = 1500 + (p.castleLvl - 1) * 450;
       st.hp = st.maxHp;
+      // Ana Kale gelişince kahramanlar da güçlenir
+      Heroes.onCastleLevelUp(this, p);
     } else if (isCamp(st.code)) {
       const cfg = CAMPS[st.code];
       st.level = upg.toLv;
@@ -2940,9 +2948,10 @@ class BlitzContinent {
     p.cookCount = cookCount;
     p.winterHearthCap = hearthCap;
 
+    // Kahramanlar (Baş Komutan) ocak kapasitesine sayılmaz ve kış soğuğundan etkilenmez
     const myUnits = [];
     for (const u of this.units.values()) {
-      if (u.ownerId === p.id && u.hp > 0) myUnits.push(u);
+      if (u.ownerId === p.id && u.hp > 0 && Heroes.countsTowardArmy(u)) myUnits.push(u);
     }
 
     if (this.season !== 'winter') {
@@ -3071,6 +3080,8 @@ class BlitzContinent {
 
         // Devam eden bina yükseltmelerini (kale, kışla, kamp, kule evrimi) sayaç dolunca tamamla
         this._tickUpgrades(p);
+        // Kahramanlar: ölen için yeniden doğma sayacı, süresi dolanı Ana Kaleden yeniden doğur
+        Heroes.tickPlayerHeroes(this, p);
 
         const rates = this._computeRates(p);
         const cap = getStorageCap(p.castleLvl);
@@ -5037,9 +5048,10 @@ class BlitzContinent {
   }
 
   _computeRates(p) {
+    // Kahramanlar iaşe/ocak hesabına girmez (ordu sınırına sayılmadıkları gibi)
     const pUnits = [];
     for (const u of this.units.values()) {
-      if (u.ownerId === p.id && u.hp > 0) pUnits.push(u);
+      if (u.ownerId === p.id && u.hp > 0 && Heroes.countsTowardArmy(u)) pUnits.push(u);
     }
     return computeResourceRates(p, this.continent, this.season, pUnits, this.zoneOwners);
   }
@@ -5603,6 +5615,7 @@ class BlitzContinent {
       traps: Array.isArray(p.traps) ? p.traps.map((t) => ({ id: t.id, wx: t.wx, wy: t.wy, zoneId: t.zoneId, armed: t.armed })) : [],
       outpostCount: p.structures.filter((s) => s.code === 17 && s.hp > 0).length,
       connected: p.connected, graceAiActive: p.graceAiActive, eliminated: !!p.eliminatedAt,
+      heroes: Heroes.heroSummary(this, p),
     };
   }
 
@@ -5652,6 +5665,7 @@ class BlitzContinent {
         hs: u.regenState || 0,
         vl: u.vetLvl || 1,
         z: u.zoneId,
+        ...(u.hero ? { hr: 1 } : null),
       });
     }
     return out;

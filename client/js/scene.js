@@ -104,7 +104,9 @@ function createTeamColorPipeline(game) {
   return new TeamColorPipeline(game);
 }
 
-const UNIT_LABELS = { soldier: 'Kılıçlı', archer: 'Okçu', knight: 'Atlı', paladin: 'Şövalye', wolf: 'Kurt', wolf_alpha: 'Alfa Kurt' };
+const UNIT_LABELS = { soldier: 'Kılıçlı', archer: 'Okçu', knight: 'Atlı', paladin: 'Şövalye', wolf: 'Kurt', wolf_alpha: 'Alfa Kurt', commander: 'Baş Komutan' };
+// Kahraman birlikleri (server/heroes/): haritada daha iri gölge/halka ve altın taç nişanı
+const HERO_KINDS = new Set(['commander']);
 const ROMAN_SQUAD = ['', 'I', 'II', 'III'];
 
 // Seçim kutusu HUD için fırçalanmış altın/fildişi (#ebd5a7) 1.75px inline SVG mikro ikonlar (sıfır sistem emojisi!)
@@ -3246,11 +3248,12 @@ export class BlitzScene extends Phaser.Scene {
 
       let rec = this.unitSprites.get(u.id);
       if (!rec) {
-        const isBig = u.t === 'knight' || u.t === 'wolf' || u.t === 'wolf_alpha';
-        const shadowW = u.t === 'wolf_alpha' ? 54 : isBig ? 44 : 34;
+        const isHero = HERO_KINDS.has(u.t);
+        const isBig = isHero || u.t === 'knight' || u.t === 'wolf' || u.t === 'wolf_alpha';
+        const shadowW = isHero ? 66 : u.t === 'wolf_alpha' ? 54 : isBig ? 44 : 34;
         const shadow = this.add.ellipse(tx, ty + 4, shadowW, shadowW * 0.54, 0x06100a, 0.34).setDepth(82);
         const selRing = this.add.graphics().setPosition(tx, ty + 2).setDepth(84).setVisible(false);
-        const rw = isBig ? 52 : 38, rh = rw * ISO_ELLIPSE;
+        const rw = isHero ? 72 : isBig ? 52 : 38, rh = rw * ISO_ELLIPSE;
         selRing.fillStyle(0xe5c168, 0.14).fillEllipse(0, 0, rw, rh);
         selRing.lineStyle(3.2, 0x070d14, 0.56).strokeEllipse(0, 1.2, rw + 1.5, rh + 1);
         selRing.lineStyle(2.0, 0xe5c168, 0.96).strokeEllipse(0, 0, rw, rh);
@@ -3397,6 +3400,19 @@ export class BlitzScene extends Phaser.Scene {
           if (inView(wx, wy)) {
             this.spawnBurst(wx, wy - 10, 0xf2cf78, 7);
             this._spawnFloatText(wx, wy - 54, `+1 ${UNIT_LABELS[ev.kind] || 'Asker'}`, '#a7f3d0');
+            this._playSfxThrottled('spawn', 400);
+          }
+        }
+      } else if (ev.type === 'heroSpawn' || ev.type === 'heroDown') {
+        if (ev.ownerId === store.myPlayerId) {
+          const name = UNIT_LABELS[ev.kind] || 'Kahraman';
+          if (ev.type === 'heroDown') store.onToast?.(`${name} düştü! ${ev.respawnIn || 0} sn sonra Ana Kalede yeniden doğacak`, { dur: 3600 });
+          else {
+            const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
+            if (inView(wx, wy)) {
+              this.spawnBurst(wx, wy - 14, 0xfcd34d, 14);
+              this._spawnFloatText(wx, wy - 70, name, '#fde68a');
+            }
             this._playSfxThrottled('spawn', 400);
           }
         }
@@ -4992,6 +5008,7 @@ export class BlitzScene extends Phaser.Scene {
       const isFreezing = (u.hs === 2 || isSick) && u.hp > 0;
       const isHealing = !isFreezing && (u.hs === 1 || time < (u.healFlashUntil || 0)) && u.hp > 0;
       const isAlpha = u.kind === 'wolf_alpha';
+      const isCrowned = isAlpha || HERO_KINDS.has(u.kind);   // taç nişanı + geniş bar
       if (isHealing && uig && camZoom >= 0.16) {
         // Sancak şifası (kara): halka yok — askerin üstünden süzülen 2 sıcak altın ışık zerresi (sancağın ışığı)
         for (let k = 0; k < 2; k++) {
@@ -5013,11 +5030,11 @@ export class BlitzScene extends Phaser.Scene {
       if (uig && camZoom >= 0.20) {
         const invZ = Phaser.Math.Clamp(1 / camZoom, 0.85, 2.15);
         if (damaged || inCombat || isHealing || isFreezing) {
-          const bw = (isAlpha ? 28 : 24) * invZ;
+          const bw = (isCrowned ? 28 : 24) * invZ;
           const bh = 3.5 * invZ;
           const pad = 1.15 * invZ;
           const bx = u.curX - bw * 0.5;
-          const by = u.curY - u.h - (isAlpha ? 15 : 11);
+          const by = u.curY - u.h - (isCrowned ? 15 : 11);
           const fracTarget = Phaser.Math.Clamp(u.hp / Math.max(1, u.mhp), 0, 1);
           const fracShown = Phaser.Math.Clamp(u.hpShown / Math.max(1, u.mhp), 0, 1);
           const flashing = time < (u.hitFlashUntil || 0);
@@ -5043,8 +5060,8 @@ export class BlitzScene extends Phaser.Scene {
             uig.fillStyle(col, 0.98).fillRect(bx, by, bw * fracShown, bh);
           }
         }
-        if (isAlpha) {
-          // Alfa Kurt küçük altın taç nişanı (tam candayken bar olmadan yalnız zarif nişan görünür)
+        if (isCrowned) {
+          // Alfa Kurt / kahraman küçük altın taç nişanı (tam candayken bar olmadan yalnız zarif nişan görünür)
           const cx = u.curX;
           const cy = u.curY - u.h - ((damaged || inCombat || isHealing || isFreezing) ? 19 : 10);
           uig.fillStyle(0x070d14, 0.75);
@@ -5412,8 +5429,8 @@ export class BlitzScene extends Phaser.Scene {
   /** Yönlü izometrik mevzi elipsi + bakış açısını gösteren V-oku (chevron) */
   _drawDirectionalSlot(g, gs, a, sc = 1.0) {
     const roleCol = gs.role === 'back' ? 0x9ec5e8 : gs.role === 'flank' ? 0xe89b48 : 0xe5c168;
-    const isBig = gs.kind === 'knight' || gs.kind === 'paladin';
-    const rw = (isBig ? 36 : 28) * sc;
+    const isBig = gs.kind === 'knight' || gs.kind === 'paladin' || HERO_KINDS.has(gs.kind);
+    const rw = (HERO_KINDS.has(gs.kind) ? 46 : isBig ? 36 : 28) * sc;
     const rh = rw * ISO_ELLIPSE;
     g.fillStyle(roleCol, a * 0.13).fillEllipse(gs.wx, gs.wy, rw, rh);
     g.lineStyle(2.4, 0x070d14, a * 0.45).strokeEllipse(gs.wx, gs.wy + 1, rw + 1, rh + 1);

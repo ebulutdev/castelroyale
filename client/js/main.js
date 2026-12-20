@@ -39,7 +39,7 @@ const CARD_META = {
   5:  { name: 'Çifte Kule',  role: '',            r: 'e' },
   6:  { name: 'Mancınık',    role: '',            r: 'l' },
 };
-const UNIT_KIND_LIST = ['all', 'soldier', 'archer', 'knight', 'paladin'];
+const UNIT_KIND_LIST = ['all', 'soldier', 'archer', 'knight', 'paladin', 'commander'];
 const ROMAN_SQ = { 1: 'I', 2: 'II', 3: 'III' };
 
 // Kalın dolgulu ortaçağ vektör ve 3B oyun ikon seti
@@ -62,6 +62,7 @@ const UNIT_KIND_META = {
   archer:  { label: 'Okçu',    ico: UI_SVGS.bow },
   knight:  { label: 'Atlı',    ico: UI_SVGS.horse },
   paladin: { label: 'Şövalye', ico: UI_SVGS.crown },
+  commander: { label: 'Komutan', ico: UI_SVGS.pennant },
 };
 const CATS = [
   { id: 'army', name: 'Kışla', tiers: [11, 12] },
@@ -1144,7 +1145,7 @@ function syncWarbandPortraits() {
   if (wbIconsSynced || !store.scene?.textures) return;
   const S = store.scene;
   let any = false;
-  for (const kind of ['soldier', 'archer', 'knight', 'paladin']) {
+  for (const kind of ['soldier', 'archer', 'knight', 'paladin', 'commander']) {
     const sl = wbTypeSlots[kind];
     if (!sl) continue;
     const texKey = S.textures.exists(`u_${kind}_blue`) ? `u_${kind}_blue` : (kind === 'paladin' && S.textures.exists('u_soldier_blue') ? 'u_soldier_blue' : null);
@@ -1169,8 +1170,8 @@ function refreshSelectionUi() {
     if (!aliveSet.has(id)) store.selectedUnitIds.delete(id);
   }
 
-  const byKind = { soldier: 0, archer: 0, knight: 0, paladin: 0 };
-  const selByKind = { soldier: 0, archer: 0, knight: 0, paladin: 0 };
+  const byKind = { soldier: 0, archer: 0, knight: 0, paladin: 0, commander: 0 };
+  const selByKind = { soldier: 0, archer: 0, knight: 0, paladin: 0, commander: 0 };
   const bySq = { 1: 0, 2: 0, 3: 0 };
   const selBySq = { 1: 0, 2: 0, 3: 0 };
 
@@ -1215,7 +1216,7 @@ function refreshSelectionUi() {
 
   const chipsWrap = $('tdCompChips');
   if (chipsWrap && selN > 0) {
-    const order = ['paladin', 'soldier', 'archer', 'knight'];
+    const order = ['commander', 'paladin', 'soldier', 'archer', 'knight'];
     const presentKinds = order.filter((k) => selByKind[k] > 0);
     const sig = presentKinds.map((k) => `${k}:${selByKind[k]}:${byKind[k]}`).join('|');
     if (chipsWrap.dataset.sig !== sig) {

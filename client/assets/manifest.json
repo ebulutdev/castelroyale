@@ -1450,6 +1450,218 @@
     ]
    },
    "normal": "assets/sprites/unit_wolf_alpha_n.webp"
+  },
+  "commander_blue": {
+   "atlas": "assets/sprites/unit_commander_blue.webp",
+   "json": "assets/sprites/unit_commander_blue.json",
+   "fw": 514,
+   "fh": 445,
+   "ax": 232.79,
+   "ay": 284.96,
+   "k": 1.3,
+   "anims": {
+    "idle": {
+     "start": 0,
+     "n": 8,
+     "loop": true,
+     "fps": 6
+    },
+    "walk": {
+     "start": 8,
+     "n": 16,
+     "loop": true,
+     "fps": 16
+    },
+    "run": {
+     "start": 24,
+     "n": 12,
+     "loop": true,
+     "fps": 22
+    },
+    "attack": {
+     "start": 36,
+     "n": 10,
+     "loop": true,
+     "fps": 12,
+     "hit": 5
+    },
+    "hurt": {
+     "start": 46,
+     "n": 4,
+     "loop": false,
+     "fps": 16
+    },
+    "death": {
+     "start": 50,
+     "n": 14,
+     "loop": false,
+     "fps": 12
+    },
+    "skill": {
+     "start": 64,
+     "n": 10,
+     "loop": false,
+     "fps": 12,
+     "hit": 6
+    }
+   },
+   "speed": {
+    "walk": 0.811,
+    "run": 3.759
+   },
+   "v": 3,
+   "src": {
+    "fw": 790,
+    "fh": 684,
+    "ax": 357.79,
+    "ay": 438.01,
+    "k": 2.0
+   },
+   "facings": {
+    "front": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "run",
+     "skill",
+     "walk"
+    ],
+    "back": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "run",
+     "skill",
+     "walk"
+    ],
+    "side": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "down": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "up": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ]
+   },
+   "normal": "assets/sprites/unit_commander_blue_n.webp"
+  },
+  "commander_red": {
+   "atlas": "assets/sprites/unit_commander_red.webp",
+   "json": "assets/sprites/unit_commander_red.json",
+   "fw": 514,
+   "fh": 445,
+   "ax": 232.79,
+   "ay": 284.96,
+   "k": 1.3,
+   "anims": {
+    "idle": {
+     "start": 0,
+     "n": 8,
+     "loop": true,
+     "fps": 6
+    },
+    "walk": {
+     "start": 8,
+     "n": 16,
+     "loop": true,
+     "fps": 16
+    },
+    "run": {
+     "start": 24,
+     "n": 12,
+     "loop": true,
+     "fps": 22
+    },
+    "attack": {
+     "start": 36,
+     "n": 10,
+     "loop": true,
+     "fps": 12,
+     "hit": 5
+    },
+    "hurt": {
+     "start": 46,
+     "n": 4,
+     "loop": false,
+     "fps": 16
+    },
+    "death": {
+     "start": 50,
+     "n": 14,
+     "loop": false,
+     "fps": 12
+    },
+    "skill": {
+     "start": 64,
+     "n": 10,
+     "loop": false,
+     "fps": 12,
+     "hit": 6
+    }
+   },
+   "speed": {
+    "walk": 0.811,
+    "run": 3.759
+   },
+   "v": 3,
+   "src": {
+    "fw": 790,
+    "fh": 684,
+    "ax": 357.79,
+    "ay": 438.01,
+    "k": 2.0
+   },
+   "facings": {
+    "front": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "run",
+     "skill",
+     "walk"
+    ],
+    "back": [
+     "attack",
+     "death",
+     "hurt",
+     "idle",
+     "run",
+     "skill",
+     "walk"
+    ],
+    "side": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "down": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ],
+    "up": [
+     "attack",
+     "idle",
+     "run",
+     "walk"
+    ]
+   },
+   "normal": "assets/sprites/unit_commander_red_n.webp"
   }
  },
  "sprites": {

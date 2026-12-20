@@ -86,7 +86,8 @@ export const UnitArt = {
 };
 
 // Birlik türünden silah sınıfı
-const isKnight = (kind) => kind.startsWith('knight');
+// Atlı sınıfı: Atlı ve atlı kahramanlar (Baş Komutan)
+const isKnight = (kind) => kind.startsWith('knight') || kind.startsWith('commander');
 const isSword = (kind) => kind.startsWith('soldier') || kind.startsWith('knight');
 
 // ---------------------------------------------------------------- Brain: animasyon seçici
