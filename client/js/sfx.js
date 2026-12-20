@@ -434,3 +434,15 @@ export const sfx = {
   shield: () => play('shield'),
   volley: () => play('volley'),
 };
+
+// Tarayıcılar sesi ancak bir kullanıcı hareketinden sonra açar. Yalnız belirli düğmelere bağlı kalmasın:
+// sayfadaki İLK dokunuş / tıklama / tuş (haritaya tıklama, kamera sürükleme dahil) sesi ve müziği başlatır.
+if (typeof window !== 'undefined') {
+  const firstGesture = () => {
+    unlockAudio();
+    if (ctx && ctx.state === 'running') {
+      for (const ev of ['pointerdown', 'touchend', 'keydown', 'click']) window.removeEventListener(ev, firstGesture, true);
+    }
+  };
+  for (const ev of ['pointerdown', 'touchend', 'keydown', 'click']) window.addEventListener(ev, firstGesture, true);
+}
