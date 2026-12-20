@@ -20,6 +20,21 @@ const MECHANICS_CONFIG = {
   QUEUE_YIELD_DIST: 52,
   QUEUE_YIELD_TICKS: 4,
   MIN_DISP_RATIO: 0.18,
+  // Varış histerezisi: yuvaya 3.8 içinde varılır; varmış asker ancak 11'den fazla itilirse yeniden yürür
+  // (arada yürümeden, 'idle' kalarak yavaşça yuvasına süzülür -> itiş/geri yürüyüş salınımı yok)
+  ARRIVE_R: 3.8,
+  RESETTLE_R: 11,
+  SETTLE_SPEED: 16,
+  // Temas menzili: bu mesafedeki düşman bölge/duruş/intikal kuralından bağımsız her zaman karşılık görür
+  CONTACT_PAD: 12,
+  // Saldırıya uğrayan asker (provoke) bölge sınırına bakmadan bu yarıçapta karşılık verir
+  RETALIATE_R: 120,
+  // Hedef yapışkanlığı: mevcut hedef yeni adaydan bu oranda daha kötü olmadıkça değiştirilmez
+  TARGET_STICKY: 0.72,
+  // Aynı hedefe yığılan yakın dövüşçü başına skor cezası (birim)
+  CROWD_PENALTY: 14,
+  // İntikal yolundaki birlik, aynı emirdeki dost çatışmadaysa bu yarıçaptaki düşmana yardıma koşar
+  ASSIST_R: 150,
 
   ARMY_CAP_BY_CASTLE: [0, 18, 24, 31, 38, 44],
   BARRACKS_ARMY_BONUS: [0, 4, 6, 9, 12, 16],
@@ -192,32 +207,40 @@ function isZoneUnderHomeAlarm(u, elapsed, zoneAlarmUntil, zoneOwners) {
   return until > elapsed;
 }
 
-function canAcquireEnemyUnit(u, other, st, { elapsed, homeAlarm, zoneBattle, zoneOwners }) {
+function canAcquireEnemyUnit(u, other, st, { elapsed, homeAlarm, zoneBattle, zoneOwners, assist = null }) {
   if (!u || !other || !st) return false;
   const d = Math.hypot(other.wx - u.wx, other.wy - u.wy);
   const assignedZid = (u.assignedZoneId !== null && u.assignedZoneId !== undefined && u.assignedZoneId >= 0)
     ? u.assignedZoneId
     : u.zoneId;
   const inTransit = isUnitInTransit(u);
+  const isProvoker = (u.provokedUntil || 0) > elapsed && u.lastAttackerId === other.id;
+
+  // Temas: dibindeki düşman (sınırın öbür yanında olsa bile) her zaman karşılık görür
+  if (d <= st.range + MECHANICS_CONFIG.CONTACT_PAD) return true;
 
   if (inTransit) {
-    const isProvoker = (u.provokedUntil || 0) > elapsed && u.lastAttackerId === other.id;
     if (d <= MECHANICS_CONFIG.TRANSIT_CORRIDOR_R) return true;
     if (isProvoker && d <= MECHANICS_CONFIG.TRANSIT_MAX_DETOUR) return true;
+    if (assist && d <= MECHANICS_CONFIG.ASSIST_R && Math.hypot(other.wx - assist.x, other.wy - assist.y) <= MECHANICS_CONFIG.ASSIST_R) return true;
     return false;
   }
 
   // Menzilli Atış İstisnası ("Atış Serbest, Sınır Geçişi Yasak")
   if (st.ranged && d <= st.range) return true;
 
-  // Yürümeyi gerektiren hedef mutlaka assignedZoneId içinde olmalı
-  if (assignedZid >= 0 && other.zoneId !== assignedZid) return false;
+  // Emirsiz/varmış asker kendisine vuran düşmana karşılık verir (bölge sınırında sessizce ölmez)
+  if (isProvoker && d <= Math.max(MECHANICS_CONFIG.RETALIATE_R, st.range)) return true;
+
+  // Yürümeyi gerektiren hedef asker ya bulunduğu ya da atandığı bölgede olmalı
+  const inMyZones = other.zoneId === assignedZid || (u.zoneId >= 0 && other.zoneId === u.zoneId);
+  if (assignedZid >= 0 && !inMyZones) return false;
 
   // Bölgede savaş sürüyor: aynı bölgedeki her düşman meşru hedef (boş boş bekleme yok)
-  if (zoneBattle && other.zoneId === assignedZid) return true;
+  if (zoneBattle && inMyZones) return true;
 
   if (u.stance === 'defensive') {
-    if (homeAlarm && other.zoneId === assignedZid) return true;
+    if (homeAlarm && inMyZones) return true;
     const distFromAnchor = Math.hypot(other.wx - u.anchorWx, other.wy - u.anchorWy);
     if (distFromAnchor > MECHANICS_CONFIG.DEFENSIVE_LEASH + st.range) return false;
   }
@@ -231,7 +254,7 @@ function canAcquireEnemyUnit(u, other, st, { elapsed, homeAlarm, zoneBattle, zon
   return d <= effectiveR;
 }
 
-function canChaseEnemyUnit(u, target, st, d, { homeAlarm, zones } = {}) {
+function canChaseEnemyUnit(u, target, st, d, { homeAlarm, zones, elapsed = 0, assist = null } = {}) {
   if (!u || !target || !st) return false;
   const assignedZid = (u.assignedZoneId !== null && u.assignedZoneId !== undefined && u.assignedZoneId >= 0)
     ? u.assignedZoneId
@@ -240,6 +263,8 @@ function canChaseEnemyUnit(u, target, st, d, { homeAlarm, zones } = {}) {
   const kiteLimit = isManualUnit ? MECHANICS_CONFIG.MANUAL_ANTI_KITE_SEC : MECHANICS_CONFIG.ANTI_KITE_SEC;
 
   if (!st.ranged && (u.chaseNoHitTime || 0) >= kiteLimit) return false;
+  // Temas mesafesindeki düşman her durumda takip edilir (bir adım ötedeki rakibe sırtını dönme)
+  if (d <= st.range + MECHANICS_CONFIG.CONTACT_PAD) return true;
 
   if (isManualUnit) {
     // Manuel birim odağı: ilk yaklaşmada (inTransit) silinmez; fakat tüm harita boyu kiting tuzağına düşmez!
@@ -259,10 +284,13 @@ function canChaseEnemyUnit(u, target, st, d, { homeAlarm, zones } = {}) {
   if (inTransit) {
     // Yoldaki birlik kovalamak için rotasındaki (bulunduğu / gittiği) bölgeler dışına sapmaz:
     // sınır ötesindeki devriye tüm orduyu komşu bölgeye çekemez.
+    if (assist && d <= MECHANICS_CONFIG.ASSIST_R && Math.hypot(target.wx - assist.x, target.wy - assist.y) <= MECHANICS_CONFIG.ASSIST_R) return true;
     if (target.zoneId >= 0 && target.zoneId !== u.zoneId && target.zoneId !== assignedZid) return false;
     return d <= MECHANICS_CONFIG.TRANSIT_MAX_DETOUR;
   }
-  if (assignedZid >= 0 && target.zoneId !== assignedZid) return false;
+  const isProvoker = (u.provokedUntil || 0) > elapsed && u.lastAttackerId === target.id;
+  if (isProvoker && d <= Math.max(MECHANICS_CONFIG.RETALIATE_R, st.range)) return true;
+  if (assignedZid >= 0 && target.zoneId !== assignedZid && !(u.zoneId >= 0 && target.zoneId === u.zoneId)) return false;
   if (u.stance === 'defensive' && !homeAlarm) {
     if (Math.hypot(u.wx - u.anchorWx, u.wy - u.anchorWy) > MECHANICS_CONFIG.DEFENSIVE_LEASH) return false;
   }
@@ -333,7 +361,42 @@ function updateAntiKite(u, target, st, targetSt, dt, landedHit, d = Infinity) {
   return u.chaseNoHitTime >= kiteLimit;
 }
 
+/**
+ * Stratejik hedef skoru (küçük = iyi). Saf en-yakın yerine:
+ *  • Sınıf avantajı: Atlı okçuya, Okçu atlıya/kurda, Şövalye/Kılıçlı atlıya karşı öncelikli
+ *  • Bitirici vuruş: canı az kalan düşman (ve okçuda overkill koruması dışarıda yapılır)
+ *  • Tehdit: bize/dostumuza vuran düşman öne alınır
+ *  • Yığılma cezası: aynı hedefe zaten çok yakın dövüşçü varsa diğer düşmana dağıl (kuşatma/kanat)
+ *  • Yapışkanlık: mevcut hedefe bonus (her tik hedef değiştirip titreme yok)
+ */
+function scoreEnemyTarget(u, other, st, d, { load = 0, isCurrent = false, elapsed = 0 } = {}) {
+  const ak = u.kind;
+  const tk = other.kind;
+  let mult = 1;
+  if (ak === 'knight') {
+    if (tk === 'archer') mult *= 0.55;
+    else if (tk === 'paladin') mult *= 1.25;
+  } else if (ak === 'archer') {
+    if (tk === 'knight' || tk === 'wolf' || tk === 'wolf_alpha') mult *= 0.75;
+    else if (tk === 'paladin') mult *= 1.3;
+    // Okçu: menzil içindeki hedef yürümeden vurulur -> güçlü tercih
+    if (d <= st.range) mult *= 0.6;
+  } else if (ak === 'paladin' || ak === 'soldier') {
+    if (tk === 'knight') mult *= 0.85;
+    if (tk === 'archer' && d > 60) mult *= 1.15; // arkadaki okçu için ön safı delip geçme
+  }
+  const hpFrac = other.maxHp > 0 ? Math.max(0, other.hp) / other.maxHp : 1;
+  mult *= 0.7 + 0.3 * hpFrac;
+  if ((other.provokedUntil || 0) > elapsed - 1.5 && other.engagedTargetId) mult *= 0.9; // aktif savaşan düşman
+  if (u.lastAttackerId === other.id && (u.provokedUntil || 0) > elapsed) mult *= 0.7;
+  let score = (d + 8) * mult;
+  if (!st.ranged) score += Math.max(0, load - 2) * MECHANICS_CONFIG.CROWD_PENALTY;
+  if (isCurrent) score *= MECHANICS_CONFIG.TARGET_STICKY;
+  return score;
+}
+
 const ZoneSovereigntyAI = {
+  scoreEnemyTarget,
   getUnitAggroRadius,
   isUnitInTransit,
   isZoneUnderHomeAlarm,
@@ -348,6 +411,20 @@ const ZoneSovereigntyAI = {
 // ============================================================================
 // 3. SteeringAndCrowd — Kuşatma Halkası, Kuyruk Teslimiyeti & Net Hareket Denetimi
 // ============================================================================
+/** Kalabalıkta yuvasına ulaşamayan asker durduğu yeri yeni mevzi kabul eder (dolu yuvaya sonsuz itiş yok) */
+function settleInPlace(u) {
+  u.moveOrder = false;
+  u.path = null;
+  u.pathIdx = 0;
+  u._route = null;
+  u.stuckTicks = 0;
+  u.anchorWx = u.wx; u.anchorWy = u.wy;
+  u.targetWx = u.wx; u.targetWy = u.wy;
+  u.cmdGroupId = 0;
+  u.groupSpeed = 0;
+  u.state = 'idle';
+}
+
 const SteeringAndCrowd = {
   /**
    * Katı bina / kurt ini merkezi yerine dışındaki 12 açısal kuşatma yuvasından
@@ -413,14 +490,9 @@ const SteeringAndCrowd = {
           // Kuyruk Teslimiyeti: Hedefe 52 birimden yakınken kalabalıkta takılan arka sıra itmeyi bırakır
           // (Manuel yapı/in odağında yakın dövüşçü sıkıştığında stuckTicks >= 3 ile Body-Block Valfi devreye gireceği için teslim olmaz!)
           const isManualSiege = u.manualTarget === 'struct' || u.manualTarget === 'den';
-          if (!isManualSiege && u.ownerId !== 'wild' && u.moveOrder && !u.forceMove && u.stuckTicks >= MECHANICS_CONFIG.QUEUE_YIELD_TICKS) {
+          if (!isManualSiege && u.ownerId !== 'wild' && u.moveOrder && u.stuckTicks >= MECHANICS_CONFIG.QUEUE_YIELD_TICKS) {
             const dGoal = Math.hypot((u.targetWx || u.wx) - u.wx, (u.targetWy || u.wy) - u.wy);
-            if (dGoal <= MECHANICS_CONFIG.QUEUE_YIELD_DIST) {
-              u.moveOrder = false;
-              u.path = null;
-              u.pathIdx = 0;
-              u.stuckTicks = 0;
-            }
+            if (dGoal <= MECHANICS_CONFIG.QUEUE_YIELD_DIST) settleInPlace(u);
           }
         } else {
           u.stuckTicks = 0;
@@ -444,9 +516,9 @@ const SteeringAndCrowd = {
             const isManualSiege = u.manualTarget === 'struct' || u.manualTarget === 'den';
             if (isManualSiege) {
               u.stuckTicks = Math.max(u.stuckTicks || 0, 3);
-            } else if (u.ownerId !== 'wild' && u.moveOrder && !u.forceMove) {
+            } else if (u.ownerId !== 'wild' && u.moveOrder) {
               const dGoal = Math.hypot((u.targetWx || u.wx) - u.wx, (u.targetWy || u.wy) - u.wy);
-              if (dGoal <= MECHANICS_CONFIG.QUEUE_YIELD_DIST + 16) u.moveOrder = false;
+              if (dGoal <= MECHANICS_CONFIG.QUEUE_YIELD_DIST + 16) settleInPlace(u);
             }
           }
         }
@@ -477,4 +549,6 @@ module.exports = {
   canAutoTargetDen,
   canStepIntoZone,
   updateAntiKite,
+  scoreEnemyTarget,
+  settleInPlace,
 };

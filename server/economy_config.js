@@ -8,6 +8,17 @@
 const MAX_BUILDING_LEVEL = 5;
 const MAX_ARMY_CAP = null; // Sınır yok: kurulan ve yükseltilen her kışla ordu kapasitesini artırır
 const BANNER_COST = { gold: 40, food: 0, wood: 30 };
+// Kurt Kapanı: kendi bölgene gizli çelik kapan; üstüne basan kurdu yaralar ve birkaç saniye kıstırır
+const TRAP_CONFIG = {
+  cost: { gold: 15, food: 0, wood: 20 },
+  maxPerZone: 4,
+  minGap: 14,        // iki kapan arası en az (mantıksal birim)
+  triggerR: 9,       // tetiklenme yarıçapı
+  dmg: 55,           // kurda verilen hasar (kapan tek başına öldürmez: en az 1 can bırakır)
+  holdSec: 3.0,      // kurt kıstırılma süresi
+  holdSecAlpha: 2.0, // Alfa kurt daha çabuk kurtulur
+  rearmSec: 22,      // kapan yeniden kurulma süresi
+};
 
 const START_RESOURCES = { gold: 120, food: 100, wood: 120 };
 
@@ -338,6 +349,7 @@ const ECONOMY_CONFIG = {
   MAX_BUILDING_LEVEL,
   MAX_ARMY_CAP,
   BANNER_COST,
+  TRAP_CONFIG,
   START_RESOURCES,
   CASTLE_LEVELS,
   ECON_BUILDINGS,
@@ -355,6 +367,7 @@ const ECONOMY_CONFIG = {
 module.exports = {
   ECONOMY_CONFIG,
   BANNER_COST,
+  TRAP_CONFIG,
   UPGRADE_DUR,
   scaleUpgradeDur,
   getCastleInfo,

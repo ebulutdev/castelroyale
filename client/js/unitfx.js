@@ -7,7 +7,7 @@ import { store } from './store.js';
 
 // Eksik animasyon için yedek zinciri (eski sprite sayfaları sadece walk/attack içerir)
 const FALLBACK = {
-  run: 'walk', idle2: 'idle', graze: 'idle', idle: 'walk', work: 'attack', skill: 'attack', stun: 'idle', hurt: null, death: null,
+  run: 'walk', idle2: 'idle', idle3: 'idle', trapped: 'idle', graze: 'idle', idle: 'walk', work: 'attack', skill: 'attack', stun: 'idle', hurt: null, death: null,
 };
 // Yönler: front/back çapraz (her birlikte), side/down/up ek (savaşçılarda, çekirdek animasyonlar). Eksik yön yedeğe düşer.
 const FACES = ['front', 'back', 'side', 'down', 'up'];

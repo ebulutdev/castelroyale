@@ -16,6 +16,10 @@ import { zoneLimitMessage, zoneLimitShort } from './buildLimits.js';
 
 export const WORLD_SCALE = 5;
 const ISO_ELLIPSE = 0.62;
+// Birlik sprite'ları 1/k ölçekte: dünya pikselinde metre başına PPU1 = 48·√2 (art/build_assets.py)
+const UNIT_PPU = 48 * Math.SQRT2;
+// Kurt İni sprite ölçeği (v2 modeli ağaç ve kalelerin yanında okunsun diye eski 0.46'dan büyük)
+const DEN_SCALE = 0.56;
 const FORM_ISO_Y = 0.82;
 const MIN_BUILD_ZOOM = 0.10;
 
@@ -343,6 +347,10 @@ function pointInPolygon(x, y, poly) {
 }
 
 function cellCost(code) {
+  if (code === 19) {
+    const tc = store.config?.trapCost || { gold: 15, food: 0, wood: 20 };
+    return { gold: tc.gold || 0, food: tc.food || 0, wood: tc.wood || 0 };
+  }
   if (code === 18) {
     const bc = store.config?.bannerCost || { gold: 40, food: 0, wood: 30 };
     return { gold: bc.gold || 40, food: bc.food || 0, wood: bc.wood || 30 };
@@ -422,6 +430,7 @@ export class BlitzScene extends Phaser.Scene {
 
     this.unitSprites = new Map();
     this.wolfDenSprites = new Map();
+    this.trapSprites = new Map();
     this.raidAlerts = [];
     this.unitUiGfx = null;
     this.selBoxGfx = null;
@@ -510,7 +519,7 @@ export class BlitzScene extends Phaser.Scene {
     for (const k of [
       'c_lumber', 'c_lumber_lv2', 'c_lumber_lv3', 'c_lumber_lv4', 'c_lumber_lv5',
       'outpost_frontier', 'outpost_frontier_lv2', 'outpost_frontier_lv3', 'outpost_frontier_lv4', 'outpost_frontier_lv5',
-      'wolf_den', 'wolf_den_ruined', 'scout_tower_1', 'scout_tower_2', 'scout_tower_3', 'scout_tower_4', 'scout_tower_5',
+      'wolf_den', 'wolf_den_ruined', 'wolf_trap', 'wolf_trap_sprung', 'wolf_totem', 'scout_tower_1', 'scout_tower_2', 'scout_tower_3', 'scout_tower_4', 'scout_tower_5',
     ]) {
       if (BS[k]?.file) this.load.image(`bs_${k}`, BS[k].file);
     }
@@ -1334,6 +1343,7 @@ export class BlitzScene extends Phaser.Scene {
     this._syncSlotLabels();
     this._syncStructures();
     this._syncWolfDens();
+    this._syncTraps();
     this._syncUnits();
     this._updateLodVisibility();
   }
@@ -2271,39 +2281,70 @@ export class BlitzScene extends Phaser.Scene {
       }
     }
 
-    // 2) Çoklu kule menzili (tier 3..6): çok hafif iç dolgu (alpha: 0.05) + çakışmasız dış kesikli altın yay!
+    // 2) Kule menzili (tier 3..6): kule türüne göre renkli, kenarı içten parlayan zarif halka.
+    //    Birden çok kule seçilince menziller tek bir dış hatta birleşir (başka menzilin içindeki yaylar çizilmez).
     if (tier >= 3 && tier <= 6 && validList.length > 0) {
       const rKey = TIER_KIND[tier];
       const baseR = (store.config?.mechanics?.TOWER_RANGES?.[rKey] || (tier === 6 ? 174 : 135)) * WORLD_SCALE;
       const centers = validList.map(([gx, gy]) => iso(gx, gy));
+      const RANGE_COL = { 3: [0xf2cf78, 0xfff3cf], 4: [0xf59e5b, 0xffe2c2], 5: [0xe9c46a, 0xfff6d8], 6: [0xe87d6a, 0xffd9cf] };
+      const [col, colHi] = RANGE_COL[tier] || RANGE_COL[3];
+      const px = 1 / camZoom;
+      const insideOther = (ci, x, y, k = 0.985) => {
+        for (let oj = 0; oj < centers.length; oj++) {
+          if (oj === ci) continue;
+          const dx = (x - centers[oj].x) / baseR;
+          const dy = (y - centers[oj].y) / (baseR * ISO_ELLIPSE);
+          if (dx * dx + dy * dy < k) return true;
+        }
+        return false;
+      };
+      // Halkayı tek kesintisiz yol olarak çizer; başka menzilin içine düşen kısımları atlar
+      const SEG = centers.length > 6 ? 72 : 120;  // çok kuleli sürüklemede çizim maliyetini sınırla
+      const ring = (rf, w, c, alpha, ox = 0, oy = 0) => {
+        if (alpha <= 0) return;
+        dg.lineStyle(w, c, alpha);
+        for (let ci = 0; ci < centers.length; ci++) {
+          const ct = centers[ci];
+          let open = false;
+          dg.beginPath();
+          for (let sI = 0; sI <= SEG; sI++) {
+            const a = (sI / SEG) * Math.PI * 2;
+            const ex = ct.x + Math.cos(a) * baseR, ey = ct.y + Math.sin(a) * baseR * ISO_ELLIPSE;
+            const x = ct.x + Math.cos(a) * baseR * rf + ox, y = ct.y + Math.sin(a) * baseR * rf * ISO_ELLIPSE + oy;
+            if (insideOther(ci, ex, ey)) { open = false; continue; }
+            if (!open) { dg.moveTo(x, y); open = true; } else dg.lineTo(x, y);
+          }
+          dg.strokePath();
+        }
+      };
+      // a) Çok hafif iç dolgu: merkez temiz, kenara doğru yumuşakça koyulaşan ışık (kademeli elipsler)
       for (const ct of centers) {
-        dg.fillStyle(0xe5c168, 0.05).fillEllipse(ct.x, ct.y, baseR * 2, baseR * 2 * ISO_ELLIPSE);
+        dg.fillStyle(col, 0.05).fillEllipse(ct.x, ct.y, baseR * 2, baseR * 2 * ISO_ELLIPSE);
       }
-      const segs = 40;
-      const dashW = Math.max(1.8, 1.5 / camZoom);
-      dg.lineStyle(dashW, 0xf2cf78, 0.62);
+      // b) Kenarın içe doğru parlaması (geniş, saydam bantlar)
+      ring(0.945, 18 * px, col, 0.07);
+      ring(0.972, 10 * px, col, 0.11);
+      ring(0.99, 4.5 * px, col, 0.18);
+      // c) Zemine düşen ince koyu gölge + net ana çizgi + parlak iç ışık hattı
+      ring(1.0, 3.6 * px, 0x061018, 0.30, 0, 1.4 * px);
+      ring(1.0, 2.2 * px, col, 0.92);
+      ring(0.986, 0.9 * px, colHi, 0.55);
+      // d) Pusula kadranı gibi bölüm çentikleri: 4 ana (uzun) + 12 ara (kısa)
       for (let ci = 0; ci < centers.length; ci++) {
         const ct = centers[ci];
-        for (let s = 0; s < segs; s += 2) {
-          const a0 = (s / segs) * Math.PI * 2;
-          const a1 = ((s + 1.15) / segs) * Math.PI * 2;
-          const am = (a0 + a1) * 0.5;
-          const mx = ct.x + Math.cos(am) * baseR;
-          const my = ct.y + Math.sin(am) * baseR * ISO_ELLIPSE;
-          // Başka bir önizleme kulesinin menzilinin içindeyse çizme -> temiz birleşik dış yay!
-          let insideOther = false;
-          for (let oj = 0; oj < centers.length; oj++) {
-            if (oj === ci) continue;
-            const oc = centers[oj];
-            const dx = (mx - oc.x) / baseR;
-            const dy = (my - oc.y) / (baseR * ISO_ELLIPSE);
-            if (dx * dx + dy * dy < 0.96) { insideOther = true; break; }
-          }
-          if (insideOther) continue;
-          const x0 = ct.x + Math.cos(a0) * baseR, y0 = ct.y + Math.sin(a0) * baseR * ISO_ELLIPSE;
-          const x1 = ct.x + Math.cos(a1) * baseR, y1 = ct.y + Math.sin(a1) * baseR * ISO_ELLIPSE;
-          dg.lineBetween(x0, y0, x1, y1);
+        for (let t = 0; t < 16; t++) {
+          const a = (t / 16) * Math.PI * 2 + Math.PI / 4;
+          const major = t % 4 === 0;
+          const ex = ct.x + Math.cos(a) * baseR, ey = ct.y + Math.sin(a) * baseR * ISO_ELLIPSE;
+          if (insideOther(ci, ex, ey)) continue;
+          const r0 = baseR * (major ? 0.915 : 0.955);
+          const x0 = ct.x + Math.cos(a) * r0, y0 = ct.y + Math.sin(a) * r0 * ISO_ELLIPSE;
+          dg.lineStyle((major ? 2.4 : 1.4) * px, major ? colHi : col, major ? 0.95 : 0.6).lineBetween(x0, y0, ex, ey);
+          if (major) dg.fillStyle(colHi, 0.95).fillCircle(ex, ey, 2.6 * px);
         }
+        // e) Kule tabanında küçük merkez nişanı
+        dg.lineStyle(1.4 * px, colHi, 0.7).strokeEllipse(ct.x, ct.y, 18 * px, 18 * px * ISO_ELLIPSE);
       }
     }
 
@@ -2530,6 +2571,11 @@ export class BlitzScene extends Phaser.Scene {
       this.edit = { mode: 'banner', wx: w.x, wy: w.y, ok };
       return true;
     }
+    if (tool === 19) {
+      const ok = this._drawTrapGhost(w.x, w.y);
+      this.edit = { mode: 'trap', wx: w.x, wy: w.y, ok };
+      return true;
+    }
 
     if (isCamp(tool)) {
       const a = this.campAnchor(w.x, w.y);
@@ -2605,6 +2651,11 @@ export class BlitzScene extends Phaser.Scene {
       e.ok = this._drawBannerGhost(w.x, w.y);
       return;
     }
+    if (e.mode === 'trap') {
+      e.wx = w.x; e.wy = w.y;
+      e.ok = this._drawTrapGhost(w.x, w.y);
+      return;
+    }
     if (e.mode === 'camp') {
       const a = this.campAnchor(w.x, w.y);
       if (a.x === e.at.x && a.y === e.at.y) return;
@@ -2638,6 +2689,12 @@ export class BlitzScene extends Phaser.Scene {
     } else if (e.mode === 'banner' && e.ok) {
       store.buyBanner(e.wx / WORLD_SCALE, e.wy / WORLD_SCALE);
       this.spawnBurst(e.wx, e.wy - 22, 0x4ade80, 12);
+    } else if (e.mode === 'trap' && e.ok) {
+      store.placeTrap?.(e.wx / WORLD_SCALE, e.wy / WORLD_SCALE);
+      this.spawnBurst(e.wx, e.wy - 8, 0xb8a27a, 8);
+    } else if (e.mode === 'trap' && !e.ok && this._lastCampReason) {
+      sfx.deny?.();
+      store.onToast(this._lastCampReason);
     } else if (e.mode === 'banner' && !e.ok && this._lastCampReason) {
       sfx.deny?.();
       store.onToast(this._lastCampReason);
@@ -2919,7 +2976,7 @@ export class BlitzScene extends Phaser.Scene {
       const meta = BS[wantKey];
       const ox = meta && meta.w ? meta.ax / meta.w : 0.5;
       const oy = meta && meta.h ? meta.ay / meta.h : 0.62;
-      const sc = den.dead ? 0.44 : 0.46;
+      const sc = den.dead ? DEN_SCALE * 0.96 : DEN_SCALE;
       const denTint = store.season === 'winter' ? 0xdbeafe : 0xffffff;
 
       let rec = this.wolfDenSprites.get(den.z);
@@ -2929,7 +2986,7 @@ export class BlitzScene extends Phaser.Scene {
           .setScale(sc)
           .setTint(denTint)
           .setDepth(1000 + (wy / TH2) * 10 + 1);
-        rec = { zoneId: den.z, wx, wy, key: texKey, img, dead: !!den.dead };
+        rec = { zoneId: den.z, wx, wy, key: texKey, img, dead: !!den.dead, totems: this._makeDenTotems(den.z, wx, wy) };
         this.wolfDenSprites.set(den.z, rec);
       } else {
         rec.wx = wx; rec.wy = wy;
@@ -2938,6 +2995,8 @@ export class BlitzScene extends Phaser.Scene {
           rec.key = texKey;
           rec.dead = !!den.dead;
           rec.img.setTexture(texKey).setOrigin(ox, oy).setScale(sc);
+          // Yıkılan inin sınır totemleri devrilir (gizlenir)
+          for (const t of rec.totems || []) t.setVisible(!rec.dead);
         }
       }
     }
@@ -2945,9 +3004,117 @@ export class BlitzScene extends Phaser.Scene {
     for (const [zid, rec] of this.wolfDenSprites.entries()) {
       if (!seen.has(zid)) {
         rec.img.destroy();
+        for (const t of rec.totems || []) t.destroy();
         this.wolfDenSprites.delete(zid);
       }
     }
+  }
+
+  /** Küçük kurt bölgesi sprite'ları için manifest çapası + inle aynı metre/piksel ölçeği (k tabanlı) */
+  _bsMeta(name, fallbackScale) {
+    const m = store.manifest?.blitz_structures?.[name];
+    const ox = m && m.w ? m.ax / m.w : 0.5;
+    const oy = m && m.h ? m.ay / m.h : 0.55;
+    const den = store.manifest?.blitz_structures?.wolf_den;
+    const sc = m?.k && den?.k ? (0.46 * den.k) / m.k : fallbackScale;  // birim ölçeği eski in ölçeğiyle (0.46) aynı kalır
+    return { ox, oy, sc };
+  }
+
+  /** Kurt bölgesi sınır totemleri: inin çevresinde, aynı bölgede kalan 3 sabit noktaya kafatası totemi diker */
+  _makeDenTotems(zoneId, wx, wy) {
+    if (!this.textures.exists('bs_wolf_totem')) return [];
+    const out = [];
+    const seedA = (zoneId * 2.399) % (Math.PI * 2);
+    for (let i = 0; i < 3; i++) {
+      const a = seedA + i * (Math.PI * 2 / 3);
+      for (const rr of [240, 190, 150]) {
+        const tx = wx + Math.cos(a) * rr;
+        const ty = wy + Math.sin(a) * rr * ISO_ELLIPSE;
+        if (this.hitTestZone(tx, ty) !== zoneId || this._isTerrainBlocked(tx, ty)) continue;
+        const tm = this._bsMeta('wolf_totem', 0.34);
+        const img = this.add.image(tx, ty, 'bs_wolf_totem')
+          .setOrigin(i % 2 === 1 ? 1 - tm.ox : tm.ox, tm.oy)
+          .setScale(tm.sc)
+          .setFlipX(i % 2 === 1)
+          .setDepth(1000 + (ty / TH2) * 10 + 1);
+        out.push(img);
+        break;
+      }
+    }
+    return out;
+  }
+
+  /** Oyuncunun kendi Kurt Kapanları (yalnız sahibi görür): kurulu / kapanmış sprite */
+  _syncTraps() {
+    const me = store.players?.[store.myPlayerId];
+    const traps = (store.mode === 'playing' && Array.isArray(me?.traps)) ? me.traps : [];
+    if (!this.textures.exists('bs_wolf_trap')) return;
+    const seen = new Set();
+    for (const t of traps) {
+      seen.add(t.id);
+      const wx = t.wx * WORLD_SCALE, wy = t.wy * WORLD_SCALE;
+      const key = t.armed || !this.textures.exists('bs_wolf_trap_sprung') ? 'bs_wolf_trap' : 'bs_wolf_trap_sprung';
+      let rec = this.trapSprites.get(t.id);
+      if (!rec) {
+        const tm = this._bsMeta('wolf_trap', 0.26);
+        const img = this.add.image(wx, wy, key).setOrigin(tm.ox, tm.oy).setScale(tm.sc).setDepth(1000 + (wy / TH2) * 10);
+        rec = { img, key, wx, wy };
+        this.trapSprites.set(t.id, rec);
+      } else if (rec.key !== key) {
+        rec.key = key;
+        rec.img.setTexture(key);
+      }
+      // Kurulu kapan yaprak altında yarı gizli; kapanmış kapan tam görünür
+      rec.img.setAlpha(t.armed ? 0.82 : 1.0);
+    }
+    for (const [id, rec] of this.trapSprites.entries()) {
+      if (!seen.has(id)) { rec.img.destroy(); this.trapSprites.delete(id); }
+    }
+  }
+
+  _drawTrapGhost(wx, wy) {
+    this._clearGhost();
+    const me = store.players?.[store.myPlayerId];
+    if (!me) return false;
+    const c = cellCost(19);
+    const zid = this.hitTestZone(wx, wy);
+    const inMine = zid >= 0 && store.zoneOwners[zid] === me.id;
+    const blocked = this._isTerrainBlocked(wx, wy);
+    const afford = me.gold >= (c.gold || 0) && me.wood >= (c.wood || 0);
+    const lx = wx / WORLD_SCALE, ly = wy / WORLD_SCALE;
+    const traps = Array.isArray(me.traps) ? me.traps : [];
+    const maxZ = store.config?.trapMaxPerZone || 4;
+    const full = inMine && traps.filter((t) => t.zoneId === zid).length >= maxZ;
+    const tooClose = traps.some((t) => Math.hypot(lx - t.wx, ly - t.wy) < 14);
+    const good = inMine && !blocked && afford && !full && !tooClose;
+    const reason = !inMine ? 'Kendi toprağına kur'
+      : blocked ? 'Kara üstüne kur'
+      : full ? `Bölgede en fazla ${maxZ} kapan`
+      : tooClose ? 'Burada zaten kapan var'
+      : !afford ? 'Kaynak yetersiz' : '';
+    const g = this.add.graphics().setDepth(4990);
+    const col = good ? 0xd8b47c : 0xef4444;
+    const rr = 9 * WORLD_SCALE;
+    g.fillStyle(col, 0.12).fillEllipse(wx, wy, rr * 2, rr * 2 * ISO_ELLIPSE);
+    g.lineStyle(2, col, 0.85).strokeEllipse(wx, wy, rr * 2, rr * 2 * ISO_ELLIPSE);
+    this.ghostObjs.push(g);
+    if (this.textures.exists('bs_wolf_trap')) {
+      const tm = this._bsMeta('wolf_trap', 0.26);
+      const img = this.add.image(wx, wy, 'bs_wolf_trap').setOrigin(tm.ox, tm.oy).setScale(tm.sc).setAlpha(0.75).setDepth(4991);
+      if (!good) img.setTint(0xff8080);
+      this.ghostObjs.push(img);
+    }
+    if (this.ghostCostText) {
+      const camZoom = Math.max(0.10, this.cameras.main?.zoom || 0.5);
+      const lblSc = Phaser.Math.Clamp(0.55 / camZoom, 0.9, 3.0);
+      this.ghostCostText.setScale(lblSc)
+        .setText(good ? `${c.gold}A · ${c.wood}O` : reason)
+        .setColor(good ? '#a7f3d0' : '#fca5a5')
+        .setPosition(wx, wy - 50 * Math.min(1.9, lblSc))
+        .setVisible(true);
+    }
+    this._lastCampReason = reason;
+    return good;
   }
 
   _pickWolfDenAt(wx, wy) {
@@ -3195,6 +3362,21 @@ export class BlitzScene extends Phaser.Scene {
           this._spawnFloatText(wx, wy - 62, ev.alpha ? 'Alfa Uluması!' : 'Kurt Saldırısı!', '#fdba74');
           this._playSfxThrottled(ev.alpha ? 'wolfPackHowl' : 'wolfHowl', 2400);
         }
+      } else if (ev.type === 'trapSnap') {
+        const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
+        const mine = ev.ownerId === store.myPlayerId;
+        if (mine) {
+          const rec = this.trapSprites.get(ev.trapId);
+          if (rec && this.textures.exists('bs_wolf_trap_sprung')) { rec.key = 'bs_wolf_trap_sprung'; rec.img.setTexture(rec.key).setAlpha(1); }
+        }
+        if (inView(wx, wy)) {
+          this.spawnBurst(wx, wy - 10, 0xcbd5e1, 9);
+          this.spawnBurst(wx, wy - 14, 0xb91c1c, 7);
+          this.spawnRipple(wx, wy, 0xd8b47c);
+          this._spawnFloatText(wx, wy - 52, ev.alpha ? 'Alfa Kapanda!' : 'Kapan!', '#fca5a5');
+          this._playSfxThrottled('wolfBite', 120);
+          if (mine) this.cameras.main.shake(90, 0.0016);
+        }
       } else if (ev.type === 'wolfRaid') {
         const tx = ev.x * WORLD_SCALE, ty = ev.y * WORLD_SCALE;
         const dx = ev.denWx * WORLD_SCALE, dy = ev.denWy * WORLD_SCALE;
@@ -3269,8 +3451,10 @@ export class BlitzScene extends Phaser.Scene {
       u.spr.destroy(); u.shadow.destroy(); u.selRing.destroy(); u.prevRing.destroy();
     }
     this.unitSprites.clear();
-    for (const d of this.wolfDenSprites.values()) d.img.destroy();
+    for (const d of this.wolfDenSprites.values()) { d.img.destroy(); for (const t of d.totems || []) t.destroy(); }
     this.wolfDenSprites.clear();
+    for (const t of this.trapSprites.values()) t.img.destroy();
+    this.trapSprites.clear();
     this.raidAlerts = [];
     for (const c of this.corpses) c.spr.destroy();
     this.corpses = [];
@@ -3415,6 +3599,14 @@ export class BlitzScene extends Phaser.Scene {
     for (const d of this.wolfDenSprites.values()) {
       const inView = showDens && d.wx >= view.x - 360 && d.wx <= view.right + 360 && d.wy >= view.y - 360 && d.wy <= view.bottom + 360;
       if (d.img.visible !== inView) d.img.setVisible(inView);
+      for (const t of d.totems || []) {
+        const tv = inView && !d.dead && z >= 0.11;
+        if (t.visible !== tv) t.setVisible(tv);
+      }
+    }
+    for (const t of this.trapSprites.values()) {
+      const tv = z >= 0.11 && t.wx >= view.x - 200 && t.wx <= view.right + 200 && t.wy >= view.y - 200 && t.wy <= view.bottom + 200;
+      if (t.img.visible !== tv) t.img.setVisible(tv);
     }
     for (const o of this.structObjs) {
       const inView = o.x >= view.x - 360 && o.x <= view.right + 360 && o.y >= view.y - 360 && o.y <= view.bottom + 360;
@@ -4249,6 +4441,9 @@ export class BlitzScene extends Phaser.Scene {
           if (store.tool === 18) {
             this.hoverCell = { x: Math.round(wp.x), y: Math.round(wp.y), t: 18 };
             this._drawBannerGhost(wp.x, wp.y);
+          } else if (store.tool === 19) {
+            this.hoverCell = { x: Math.round(wp.x), y: Math.round(wp.y), t: 19 };
+            this._drawTrapGhost(wp.x, wp.y);
           } else if (isCamp(store.tool)) {
             const a = this.campAnchor(wp.x, wp.y);
             if (!this.hoverCell || this.hoverCell.x !== a.x || this.hoverCell.y !== a.y || this.hoverCell.t !== store.tool) {
@@ -4525,6 +4720,7 @@ export class BlitzScene extends Phaser.Scene {
       if (!IS_MOBILE && store.tool > 0 && this.hoverCell && !this.edit) {
         if (this.cameras.main.zoom >= MIN_BUILD_ZOOM) {
           if (store.tool === 18) this._drawBannerGhost(this.hoverCell.x, this.hoverCell.y);
+          else if (store.tool === 19) this._drawTrapGhost(this.hoverCell.x, this.hoverCell.y);
           else if (isCamp(store.tool)) this._drawCampGhost(this.hoverCell.x, this.hoverCell.y, store.tool);
           else this._drawWallGhost([[this.hoverCell.x, this.hoverCell.y]], store.tool);
         } else {
@@ -4639,15 +4835,21 @@ export class BlitzScene extends Phaser.Scene {
     const camZoom = this.cameras.main.zoom;
     const pulseA = 0.78 + 0.22 * Math.sin(time * 0.006);
 
+    const dtLoco = Math.max(1e-3, dtSec);
     for (const u of this.unitSprites.values()) {
       const dx = u.targetX - u.curX, dy = u.targetY - u.curY;
       const dist = Math.hypot(dx, dy);
+      const px0 = u.curX, py0 = u.curY;
       if (dist > 1.5) {
         u.curX += dx * lerpAlpha;
         u.curY += dy * lerpAlpha;
       } else {
         u.curX = u.targetX; u.curY = u.targetY;
       }
+      // Ekrandaki gerçek yer hızı (m/sn): yatayda PPU px = 1 m, derinlikte izometrik sıkışma (sin 45°).
+      // Üstel yumuşatma: sunucu paketleri arası titreşim adım hızına yansımaz.
+      const mv = Math.hypot(u.curX - px0, (u.curY - py0) / 0.7071) / UNIT_PPU / dtLoco;
+      u.vMs = (u.vMs || 0) + (Math.min(mv, 9) - (u.vMs || 0)) * Math.min(1, dtLoco * 7);
 
       if (!u.spr.visible) continue;
 
@@ -4658,34 +4860,69 @@ export class BlitzScene extends Phaser.Scene {
       if (u.selRing.visible) u.selRing.setAlpha(pulseA);
 
       // 8 yön seçimi (hareket varsa hareket yönü, yoksa sunucu bakış yönü)
-      const dirX = dist > 2 ? dx : u.fx;
-      const dirY = dist > 2 ? dy : u.fy;
+      // Saldırırken (itişmede kayarken bile) yüz hedefe döner; hareket yönü yalnız gerçek yürüyüşte kullanılır
+      const useMoveDir = u.state !== 'attack' && dist > 2;
+      const dirX = useMoveDir ? dx : u.fx;
+      const dirY = useMoveDir ? dy : u.fy;
       const { face, flip } = dirToFace(dirX, dirY);
       u.face = face;
       u.flip = flip;
       UnitArt.flip(u.spr, flip);
 
       let wantAnim = u.state;
-      if (wantAnim === 'idle' && dist > 3) wantAnim = (u.kind === 'knight' || u.kind === 'wolf' || u.kind === 'wolf_alpha') ? 'run' : 'walk';
+      // Yürüme/koşma seçimi gerçek hızdan: iki animasyon hızının geometrik ortası eşik, gecikmeli (histerezis)
+      // ki yavaşlayıp hızlanırken iki adım arasında gidip gelmesin. Neredeyse duran 'yürüyen' birim yerinde sayar → bekleme.
+      const isLoco = wantAnim === 'walk' || wantAnim === 'run' || (wantAnim === 'idle' && dist > 3);
+      if (isLoco) {
+        const vw = UnitArt.speed(u.uKey, 'walk'), vr = UnitArt.speed(u.uKey, 'run');
+        const runAt = Math.sqrt(vw * vr) * (u.gait === 'run' ? 0.88 : 1.12);
+        if (u.vMs < 0.12 && dist <= 3) {
+          wantAnim = 'idle';
+          u.gait = '';
+        } else {
+          u.gait = u.vMs > runAt ? 'run' : 'walk';
+          wantAnim = u.gait;
+        }
+      } else {
+        u.gait = '';
+      }
       if (wantAnim === 'idle') {
         u.idleAltT -= dtSec;
         if (u.idleAltT <= 0) {
           u.idleAltT = 4.5 + Math.random() * 6.5;
-          const alt = u.kind === 'knight' ? 'graze' : 'idle2';
+          const isWolfK = u.kind === 'wolf' || u.kind === 'wolf_alpha';
+          // Kurtlar çoğunlukla yeri koklar (idle3), ara sıra uluyarak çevreyi tarar (idle2)
+          const alt = u.kind === 'knight' ? 'graze' : (isWolfK && Math.random() < 0.65 ? 'idle3' : 'idle2');
           const altKey = UnitArt.key(u.uKey, alt, face);
           if (altKey && altKey.includes(`_${alt}_`)) {
             u.animKey = altKey;
+            u.animName = alt;
             u.spr.play({ key: altKey, repeat: 0 });
             u.spr.once('animationcomplete-' + altKey, () => { u.animKey = ''; });
           }
         }
       }
-      if (wantAnim !== 'idle' || !u.animKey || (!u.animKey.includes('_idle2_') && !u.animKey.includes('_graze_'))) {
+      if (wantAnim !== 'idle' || !u.animKey || (!u.animKey.includes('_idle2_') && !u.animKey.includes('_idle3_') && !u.animKey.includes('_graze_'))) {
         const key = UnitArt.key(u.uKey, wantAnim, face);
         if (key && key !== u.animKey) {
+          // Yön değişimi ya da yürü↔koş geçişinde döngü evresini koru: animasyon 0. kareden başlamaz (takılma yok)
+          const prevAnim = u.animName || '';
+          const keepPhase = u.spr.anims.isPlaying && prevAnim === wantAnim
+            || ((prevAnim === 'walk' || prevAnim === 'run') && (wantAnim === 'walk' || wantAnim === 'run'));
+          const prog = keepPhase ? u.spr.anims.getProgress() : 0;
           u.animKey = key;
+          u.animName = wantAnim;
           u.spr.play(key);
+          if (keepPhase && prog > 0 && prog < 1) u.spr.anims.setProgress(prog);
         }
+      }
+      // Adım hızı yer hızına eşlenir (ayak kayması yok); diğer animasyonlar normal hızda
+      if (wantAnim === 'walk' || wantAnim === 'run') {
+        const va = UnitArt.speed(u.uKey, wantAnim);
+        const ts = Phaser.Math.Clamp(u.vMs / Math.max(0.05, va), 0.55, 1.9);
+        u.spr.anims.timeScale += (ts - u.spr.anims.timeScale) * Math.min(1, dtLoco * 6);
+      } else if (u.spr.anims.timeScale !== 1) {
+        u.spr.anims.timeScale = 1;
       }
 
       // Sıfır gürültülü 24×3.5 px mikro can çubuğu:
@@ -5085,11 +5322,14 @@ export class BlitzScene extends Phaser.Scene {
           if (den.alive > 0 && uig) {
             const eyeAlpha = Phaser.Math.Clamp(0.28 + ((den.hun || 0) / 100) * 0.52 + pulse * 0.20, 0.25, 1.0);
             const eyeCol = isRaiding ? 0xff3b1f : isHungry ? 0xff9f1a : 0xf5b942;
-            const ex = wx + 2, ey = wy + 6;
-            uig.fillStyle(eyeCol, eyeAlpha * 0.35).fillCircle(ex - 6.5, ey, 5.2);
-            uig.fillStyle(eyeCol, eyeAlpha * 0.35).fillCircle(ex + 6.5, ey, 5.2);
-            uig.fillStyle(eyeCol, eyeAlpha).fillCircle(ex - 6.5, ey, 2.3);
-            uig.fillStyle(eyeCol, eyeAlpha).fillCircle(ex + 6.5, ey, 2.3);
+            // Mağara ağzının karanlık boşluğunun ortası: sprite çapasına göre (-16, +2) px · DEN_SCALE
+            const ex = wx - 16 * DEN_SCALE, ey = wy + 2 * DEN_SCALE;
+            // Gözler arada bir kırpışır
+            const blink = ((this.pulsePhase * 0.37 + den.z * 0.61) % 4.0) < 0.12 ? 0.25 : 1.0;
+            uig.fillStyle(eyeCol, eyeAlpha * 0.30).fillEllipse(ex - 5.5, ey, 9.5, 7.0);
+            uig.fillStyle(eyeCol, eyeAlpha * 0.30).fillEllipse(ex + 5.5, ey, 9.5, 7.0);
+            uig.fillStyle(eyeCol, eyeAlpha).fillEllipse(ex - 5.5, ey, 4.2, 2.6 * blink);
+            uig.fillStyle(eyeCol, eyeAlpha).fillEllipse(ex + 5.5, ey, 4.2, 2.6 * blink);
           }
           // Yalnız baskın başlarken / sürerken zarif kızıl-kehribar izometrik alarm halkası
           if (isRaiding) {

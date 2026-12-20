@@ -784,9 +784,12 @@ def w_attack(P, f, n):
     for leg in ('bl', 'br'):
         P.rot('w_' + leg, x=-0.28 + 0.45 * coil - 0.70 * lunge)
         P.rot('wk_' + leg, x=0.42 + 0.65 * coil - 0.15 * lunge)
-    P.rot('wneck', x=0.24 * coil - 0.44 * lunge)
-    P.rot('whead', x=-0.08 * coil + 0.24 * lunge)
-    P.rot('wjaw', x=-0.10 - 0.76 * bite)
+    # Isırıktan sonra avı sarsan yana baş sallama (tug): VURUŞ karesinden sonra 3 hızlı salınım
+    tug = ease_seq([(0.44, 0.0), (0.54, 1.0), (0.80, 1.0), (0.92, 0.0), (1.0, 0.0)], t)
+    shake = math.sin((t - 0.44) * math.pi * 10.0) * tug
+    P.rot('wneck', x=0.24 * coil - 0.44 * lunge, z=0.20 * shake)
+    P.rot('whead', x=-0.08 * coil + 0.24 * lunge, z=0.26 * shake)
+    P.rot('wjaw', x=-0.10 - 0.76 * bite - 0.18 * tug)
     # Saldırı boyunca kulaklar hırçın biçimde geriye yatar!
     _set_ears(P, back=-0.78 * max(coil, lunge), splay=0.34 * max(coil, lunge))
     P.rot('wtail', x=0.56 * lunge - 0.08 * coil, z=0.16 * math.sin(t * math.pi * 2 - 0.9))
@@ -829,9 +832,59 @@ def w_death(P, f, n):
     P.rot('wtail', x=-0.28 * roll)
 
 
+def w_sniff(P, f, n):
+    """Koklama (idle3): burun yere iner, hızlı kısa koklama nefesleri, bir ön pati kayar, kuyruk sakin sallanır."""
+    t = f / n
+    ph = 2 * math.pi * t
+    low = ease_seq([(0.0, 0.0), (0.18, 1.0), (0.78, 1.0), (1.0, 0.0)], t)
+    sn = 0.5 + 0.5 * math.sin(ph * 6.0)
+    wolf_stand(P)
+    P.loc('wbody', z=W_BODY - 0.020 * low)
+    P.rot('wbody', x=-0.06 * low)
+    P.rot('wchest', x=-0.10 * low, z=0.06 * math.sin(ph))
+    P.rot('wpelvis', x=0.05 * low)
+    # Sol ön pati koklarken yarım adım öne kayar
+    P.rot('w_fl', x=0.04 + 0.16 * low * (0.5 + 0.5 * math.sin(ph)))
+    P.rot('wk_fl', x=-0.06 - 0.10 * low)
+    P.rot('wneck', x=-0.95 * low - 0.10 * (1 - low) + 0.05 * sn * low, z=0.12 * math.sin(ph))
+    P.rot('whead', x=0.40 * low - 0.06 * sn * low, z=0.10 * math.sin(ph * 2))
+    P.rot('wjaw', x=-0.04)
+    _set_ears(P, back=0.06 * low, splay=-0.04, twitch=0.12 * math.sin(ph * 3))
+    P.rot('wtail', x=0.10, z=0.30 * math.sin(ph * 2 - 0.7))
+
+
+def w_trapped(P, f, n):
+    """Kapana kıstırılma (döngü): sol ön bacak kapanda yere çivili, gövde geri asılır, baş sarsılır,
+    çene kapana doğru hırlar, kulaklar geride, kuyruk kıstırılmış."""
+    t = f / n
+    ph = 2 * math.pi * t
+    pull = 0.5 + 0.5 * math.sin(ph)
+    jerk = math.sin(ph * 2)
+    wolf_stand(P)
+    P.loc('wbody', y=-0.05 - 0.05 * pull, z=W_BODY - 0.05 - 0.02 * pull)
+    P.rot('wbody', x=-0.10 - 0.06 * pull, z=0.08 * jerk)
+    P.rot('wchest', x=-0.10, z=0.10 * jerk)
+    P.rot('wpelvis', x=0.14 + 0.06 * pull, z=-0.08 * jerk)
+    # Kapan bacağı (fl) önde gergin, diğerleri geri çekiyor
+    P.rot('w_fl', x=0.55 + 0.12 * pull)
+    P.rot('wk_fl', x=-0.05)
+    P.rot('w_fr', x=-0.10 - 0.10 * pull)
+    P.rot('wk_fr', x=-0.30)
+    for leg in ('bl', 'br'):
+        P.rot('w_' + leg, x=-0.05 + 0.25 * pull)
+        P.rot('wk_' + leg, x=0.70 + 0.20 * pull)
+    P.rot('wneck', x=-0.40 + 0.18 * (1 - pull), z=0.22 * jerk)
+    P.rot('whead', x=0.30 - 0.10 * pull, z=0.30 * jerk)
+    P.rot('wjaw', x=-0.30 - 0.30 * max(0.0, jerk))
+    _set_ears(P, back=-0.70, splay=0.30)
+    P.rot('wtail', x=-0.48, z=0.10 * jerk)
+
+
 WOLF_ANIMS = {
     'idle':   (w_idle,   8,  True,  6,  None),
     'idle2':  (w_howl,   10, True,  8,  None),
+    'idle3':  (w_sniff,  12, True,  10, None),
+    'trapped': (w_trapped, 10, True, 12, None),
     'walk':   (w_walk,   W_WALK['n'], True, W_WALK['fps'], None),
     'run':    (w_run,    W_RUN['n'],  True, W_RUN['fps'],  None),
     'attack': (w_attack, 10, True,  14, 5),

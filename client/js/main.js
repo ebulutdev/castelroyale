@@ -31,6 +31,7 @@ const CARD_META = {
   15: { name: 'İzci',        role: 'Görüş',         r: 'r' },
   17: { name: 'Karakol',     role: 'Bölge al',      r: 'l' },
   18: { name: 'Şifa Sancağı', role: '+Can Alanı',   r: 'r' },
+  19: { name: 'Kurt Kapanı', role: 'Kurdu kıstırır', r: 'c' },
   1:  { name: 'Ahşap Duvar', role: '',            r: 'c' },
   2:  { name: 'Taş Duvar',   role: '',            r: 'c' },
   3:  { name: 'Okçu Kulesi', role: '',            r: 'r' },
@@ -65,10 +66,14 @@ const UNIT_KIND_META = {
 const CATS = [
   { id: 'army', name: 'Kışla', tiers: [11, 12] },
   { id: 'eco', name: 'Hizmet', tiers: [16, 13, 14, 15, 17, 18] },
-  { id: 'def', name: 'Savunma', tiers: [1, 2, 3, 4, 5, 6] },
+  { id: 'def', name: 'Savunma', tiers: [1, 2, 3, 4, 5, 6, 19] },
 ];
 
 export function toolCost(code) {
+  if (code === 19) {
+    const tc = store.config?.trapCost || { gold: 15, food: 0, wood: 20 };
+    return { gold: tc.gold || 0, food: tc.food || 0, wood: tc.wood || 0 };
+  }
   if (code === 18) {
     const bc = store.config?.bannerCost || { gold: 40, food: 0, wood: 30 };
     return { gold: bc.gold || 40, food: bc.food || 0, wood: bc.wood || 30 };
@@ -152,6 +157,10 @@ function cardArt(tier, team = 'blue') {
   }
   if (tier === 18) {
     return { bg: "url('assets/ui/banner_blue.webp')", wall: false };
+  }
+  if (tier === 19) {
+    const f = M.blitz_structures?.wolf_trap?.file || 'assets/props/wolf_trap.webp';
+    return { bg: `url('${f}')`, wall: false };
   }
   if (tier === 17) {
     const f = M.blitz_structures?.outpost_frontier?.file || 'assets/props/outpost_frontier.webp';
@@ -360,6 +369,11 @@ function refreshCardStates() {
       fullHere = false;
       fullEverywhere = false;
       if (el._limEl) el._limEl.textContent = `${myZoneIds.length}`;
+    } else if (tier === 19) {
+      const tCnt = Array.isArray(me.traps) ? me.traps.length : 0;
+      fullHere = false;
+      fullEverywhere = false;
+      if (el._limEl) el._limEl.textContent = tCnt > 0 ? `${tCnt}` : '';
     } else if (tier === 18) {
       const bCnt = Array.isArray(me.banners) ? me.banners.length : 0;
       fullHere = false;
@@ -1733,6 +1747,18 @@ function setupUiHandlers() {
       if (me && Array.isArray(res?.banners)) me.banners = res.banners;
       setTool(0);
       showToast('Şifa Sancağı dikildi! Askerler burada can doldurur');
+    });
+  };
+
+  store.placeTrap = (wx, wy) => {
+    unlockAudio();
+    socket?.emit('continent:placeTrap', { wx, wy }, (res) => {
+      if (res?.error) { sfx.deny?.(); return showToast(res.error); }
+      sfx.build?.();
+      const me = store.players?.[store.myPlayerId];
+      if (me && Array.isArray(res?.traps)) me.traps = res.traps;
+      store.refreshCardStates?.();
+      showToast('Kurt Kapanı kuruldu! Üstüne basan kurt kıstırılır');
     });
   };
 
