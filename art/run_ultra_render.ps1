@@ -16,7 +16,9 @@ param(
     [string]$Only = "",
     [string]$Seasons = "spring,summer,autumn,frost,winter",
     [switch]$Night,
-    [switch]$Force
+    [switch]$Force,
+    # Harita yerleşimi: "" / m8 = mevcut 8 kişilik harita; m6, m3, m2 = oranlı küçük haritalar (ayrı klasör)
+    [string]$Layout = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -53,6 +55,7 @@ if ($targetList -contains "continent") {
     foreach ($s in ($Seasons.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })) {
         $runs += ,@("-b", "--python-exit-code", "1", "-P", (Join-Path $Root "art\build_assets.py"), "--", "continent", "--quality=$Quality", "--only=$s")
         if ($Night) { $runs[-1] += "--night" }
+        if ($Layout -ne "" -and $Layout -ne "m8") { $runs[-1] += "--layout=$Layout" }
     }
 }
 
