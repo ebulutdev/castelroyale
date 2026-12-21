@@ -1,208 +1,448 @@
-// Kule İttifakı — Sıfır Dosyalı Prosedürel Web Audio Northgard Ses Motoru
-// iOS / Android Expo WebView ve masaüstü tarayıcılarda ilk dokunuşta açılır;
-// dokunsal ahşap/demir tıklamaları, kart yelpazesi, çekiç darbesi, Viking savaş borusu ve keşif tınısı üretir.
+// Kule İttifakı — yumuşak lo-fi ortaçağ ses motoru
+// Tüm efektler ve döngülü arka plan müziği art/audio/gen_audio.py ile sentezlenir (lavta, arp, çan, flüt, pad,
+// çerçeve davulu; tiz kesik, yumuşak atak, hafif bant sıcaklığı) → client/assets/audio/.
+// Burada Web Audio ile çalınır:
+//  • sfx veri yolu: hafif lowpass + yumuşak kompresör → üst üste binen savaş sesleri kulak yormaz
+//  • her ses için birkaç varyant + küçük perde/ses farkı → tekrar eden "makine" hissi yok
+//  • aynı anda çalan kopya sınırı (ses başına ve toplam) + kısa tekrar aralığı
+//  • müzik ayrı veri yolunda, kesintisiz döngü, yavaş açılış; büyük olaylarda kısa süre kısılır
+// İlk kullanıcı dokunuşunda açılır (iOS / Android WebView ve masaüstü).
+
+const BASE = 'assets/audio/';
+const MASTER_VOL = 0.8;
+const SFX_VOL = 0.62;
+const MUSIC_VOL = 0.30;
+const AMB_VOL = 0.30;          // rüzgâr / yağmur / tipi / savaş uğultusu
+const MAX_TOTAL = 10;          // aynı anda en fazla çalan efekt
+const MAX_PER_NAME = 3;        // aynı efektten en fazla kopya
+const MIN_GAP_MS = {           // aynı efektin iki çalınışı arasındaki en kısa süre
+  click: 45, select: 60, deny: 220, coin: 900, bow: 120, sword: 110, wolfBite: 160,
+  spawn: 350, death: 160, crumble: 300, order: 90, build: 150, upgrade: 200,
+  clash: 150, shield: 170, grunt: 650, volley: 900, warcry: 2500,
+};
+const MAX_PER = { bow: 2, volley: 1, clash: 2, shield: 2, grunt: 1, warcry: 1 };
+const GAIN = {                 // efekt başına ince ayar (genel denge)
+  click: 0.75, cardOpen: 0.8, select: 0.7, order: 0.8, build: 0.95, upgrade: 0.95, towerTap: 0.75,
+  deny: 0.7, attack: 0.9, reveal: 0.85, coin: 0.5, bow: 0.55, sword: 0.5, wolfBite: 0.55,
+  wolfHowl: 0.7, wolfPackHowl: 0.75, denCollapse: 0.85, spawn: 0.6, death: 0.5, crumble: 0.7,
+  victory: 1.0, defeat: 1.0, season: 0.85,
+  clash: 0.55, shield: 0.6, grunt: 0.45, volley: 0.7, warcry: 0.55,
+};
+const DUCK = { attack: 0.55, victory: 0.35, defeat: 0.35, denCollapse: 0.7, wolfPackHowl: 0.7 };
+
 let ctx = null;
-let noiseBuf = null;
-let lastCoin = 0;
+let master = null, sfxBus = null, musicBus = null;
+let index = null;
+let indexPromise = null;
+const buffers = new Map();     // 'click_0' -> AudioBuffer
+const loading = new Map();     // 'click_0' -> Promise
+const playing = new Map();     // name -> Set<src>
+let totalPlaying = 0;
+const lastAt = new Map();
+let music = null;              // { src, gain }
+let musicWanted = true;
+let musicStarting = false;
+
+const prefs = (() => {
+  try {
+    return { muted: localStorage.getItem('ki_audio_muted') === '1', musicOff: localStorage.getItem('ki_music_off') === '1' };
+  } catch { return { muted: false, musicOff: false }; }
+})();
 
 function ensureCtx() {
   if (typeof window === 'undefined') return null;
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return null;
-  if (!ctx) ctx = new AC();
-  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-  if (!noiseBuf && ctx) {
-    const len = Math.floor(ctx.sampleRate * 0.4);
-    noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = noiseBuf.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+  if (!ctx) {
+    ctx = new AC();
+    master = ctx.createGain();
+    master.gain.value = prefs.muted ? 0 : MASTER_VOL;
+    master.connect(ctx.destination);
+
+    // Efekt yolu: tizleri yumuşat (6 kHz üstü), tepe noktalarını kibarca bastır
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 6500;
+    lp.Q.value = 0.5;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -20;
+    comp.knee.value = 18;
+    comp.ratio.value = 3.5;
+    comp.attack.value = 0.008;
+    comp.release.value = 0.25;
+    sfxBus = ctx.createGain();
+    sfxBus.gain.value = SFX_VOL;
+    sfxBus.connect(lp);
+    lp.connect(comp);
+    comp.connect(master);
+
+    musicBus = ctx.createGain();
+    musicBus.gain.value = prefs.musicOff ? 0 : MUSIC_VOL;
+    musicBus.connect(master);
+
+    // Sekme gizlenince sesi durdur (mobilde pil, masaüstünde arka planda çalmasın)
+    document.addEventListener('visibilitychange', () => {
+      if (!ctx) return;
+      if (document.hidden) ctx.suspend().catch(() => {});
+      else ctx.resume().catch(() => {});
+    });
   }
+  if (ctx.state === 'suspended' && !document.hidden) ctx.resume().catch(() => {});
   return ctx;
 }
 
-export function unlockAudio() {
-  ensureCtx();
+function loadIndex() {
+  if (!indexPromise) {
+    indexPromise = fetch(BASE + 'index.json')
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((j) => { index = j || {}; return index; })
+      .catch(() => { index = {}; return index; });
+  }
+  return indexPromise;
 }
 
-function tone(freq0, freq1, dur, type = 'triangle', vol = 0.14, delay = 0) {
+function decode(c, ab) {
+  return new Promise((res, rej) => {
+    const p = c.decodeAudioData(ab, res, rej);
+    if (p && typeof p.then === 'function') p.then(res, rej);
+  });
+}
+
+function loadBuffer(key, url) {
+  if (buffers.has(key)) return Promise.resolve(buffers.get(key));
+  if (loading.has(key)) return loading.get(key);
+  const c = ensureCtx();
+  if (!c) return Promise.resolve(null);
+  const p = fetch(url)
+    .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(url))))
+    .then((ab) => decode(c, ab))
+    .then((b) => { buffers.set(key, b); loading.delete(key); return b; })
+    .catch(() => { loading.delete(key); return null; });
+  loading.set(key, p);
+  return p;
+}
+
+/** Tüm efektleri arka planda çöz (ilk dokunuştan sonra; küçük mp3'ler) */
+function preloadAll() {
+  loadIndex().then((ix) => {
+    for (const [name, n] of Object.entries(ix.sfx || {})) {
+      for (let v = 0; v < n; v++) loadBuffer(`${name}_${v}`, `${BASE}sfx/${name}_${v}.mp3`);
+    }
+  });
+}
+
+function duckMusic(amount, sec = 2.2) {
+  if (!ctx || !musicBus || prefs.musicOff) return;
+  const t = ctx.currentTime;
+  const g = musicBus.gain;
+  g.cancelScheduledValues(t);
+  g.setValueAtTime(g.value, t);
+  g.linearRampToValueAtTime(MUSIC_VOL * amount, t + 0.25);
+  g.linearRampToValueAtTime(MUSIC_VOL, t + sec);
+}
+
+function play(name, file = name, vol = 1) {
+  const c = ensureCtx();
+  if (!c || prefs.muted) return;
+  if (!index) { loadIndex(); return; }
+  const n = index.sfx?.[file] || 0;
+  if (!n) return;
+  const now = performance.now();
+  const gap = MIN_GAP_MS[name] ?? 70;
+  if (now - (lastAt.get(name) || 0) < gap) return;
+  const set = playing.get(name) || new Set();
+  if (set.size >= (MAX_PER[name] ?? MAX_PER_NAME) || totalPlaying >= MAX_TOTAL) return;
+
+  // Son çalınan varyanttan farklı birini seç
+  let v = Math.floor(Math.random() * n);
+  if (n > 1 && v === (play._lastV?.[name] ?? -1)) v = (v + 1) % n;
+  (play._lastV ||= {})[name] = v;
+  const key = `${file}_${v}`;
+  const buf = buffers.get(key);
+  if (!buf) { loadBuffer(key, `${BASE}sfx/${key}.mp3`); return; }
+
+  lastAt.set(name, now);
+  const src = c.createBufferSource();
+  src.buffer = buf;
+  src.playbackRate.value = 1 + (Math.random() - 0.5) * 0.05;   // ±%2.5 perde
+  const g = c.createGain();
+  // Kalabalıkta her yeni kopya biraz daha kısık (savaş uğultusu yumuşak kalsın)
+  g.gain.value = vol * (GAIN[name] ?? 0.8) * (0.9 + Math.random() * 0.1) / (1 + 0.35 * set.size);
+  src.connect(g);
+  g.connect(sfxBus);
+  set.add(src);
+  playing.set(name, set);
+  totalPlaying++;
+  src.onended = () => { set.delete(src); totalPlaying = Math.max(0, totalPlaying - 1); g.disconnect(); };
+  src.start();
+  if (DUCK[name]) duckMusic(DUCK[name]);
+}
+
+// ---------------------------------------------------------------- müzik: iki senkron katman
+// 'main' hep çalar (sakin strateji marşı); 'tension' aynı tempoda üstüne biner, savaş yoğunluğu ve ara sıra
+// kendiliğinden gelen gerilim dalgalarıyla açılıp kısılır.
+let mainStart = 0;
+let loopLen = 0;
+const tension = { gain: null, src: null, level: 0, swellUntil: 0, nextSwell: 0 };
+
+function startLoop(buf, bus, gainStart, offset) {
+  const c = ctx;
+  const src = c.createBufferSource();
+  src.buffer = buf;
+  src.loop = true;
+  if (loopLen && loopLen < buf.duration) { src.loopStart = 0; src.loopEnd = loopLen; }
+  const g = c.createGain();
+  g.gain.value = gainStart;
+  src.connect(g);
+  g.connect(bus);
+  src.start(c.currentTime + 0.05, offset % (loopLen || buf.duration));
+  return { src, gain: g };
+}
+
+async function startMusic() {
+  if (music || musicStarting || !musicWanted || prefs.musicOff) return;
   const c = ensureCtx();
   if (!c) return;
-  const t0 = c.currentTime + delay;
-  const o = c.createOscillator();
-  const g = c.createGain();
-  o.type = type;
-  o.frequency.setValueAtTime(freq0, t0);
-  if (freq1 !== freq0) o.frequency.exponentialRampToValueAtTime(Math.max(20, freq1), t0 + dur);
-  g.gain.setValueAtTime(0.0001, t0);
-  g.gain.linearRampToValueAtTime(vol, t0 + Math.min(0.014, dur * 0.2));
-  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  o.connect(g);
-  g.connect(c.destination);
-  o.start(t0);
-  o.stop(t0 + dur + 0.02);
+  musicStarting = true;
+  const ix = await loadIndex();
+  const canOgg = typeof Audio !== 'undefined' && new Audio().canPlayType('audio/ogg; codecs="vorbis"') !== '';
+  const ext = canOgg ? '.ogg' : '.m4a';
+  const buf = await loadBuffer('music_main', BASE + 'music_main' + ext);
+  musicStarting = false;
+  if (!buf || music || !musicWanted || prefs.musicOff) return;
+  loopLen = ix.music?.main?.loopSec || buf.duration;
+  music = startLoop(buf, musicBus, 0.0001, 0);
+  mainStart = c.currentTime + 0.05;
+  music.gain.gain.linearRampToValueAtTime(1, c.currentTime + 5);   // 5 sn yumuşak açılış
+  tension.nextSwell = performance.now() + 90000 + Math.random() * 60000;
+  // gerilim katmanı arkadan yüklenir, ana döngüyle aynı vuruşa oturtulur
+  if (ix.music?.tension) {
+    loadBuffer('music_tension', BASE + 'music_tension' + ext).then((tb) => {
+      if (!tb || !music || tension.src) return;
+      const t = startLoop(tb, musicBus, 0, ctx.currentTime + 0.05 - mainStart);
+      tension.src = t.src; tension.gain = t.gain;
+    });
+  }
 }
 
-function burstNoise(dur, freq, q = 1.6, vol = 0.12, delay = 0) {
+function stopMusic(fade = 1.5) {
+  if (!music || !ctx) return;
+  const t = ctx.currentTime;
+  for (const m of [music, tension.src ? { src: tension.src, gain: tension.gain } : null]) {
+    if (!m) continue;
+    m.gain.gain.cancelScheduledValues(t);
+    m.gain.gain.setValueAtTime(m.gain.gain.value, t);
+    m.gain.gain.linearRampToValueAtTime(0.0001, t + fade);
+    m.src.stop(t + fade + 0.05);
+  }
+  music = null;
+  tension.src = null; tension.gain = null;
+}
+
+// ---------------------------------------------------------------- savaş sesleri: toplayıcı
+// Okçular ve kılıçlar her vuruşta ayrı ses çalmaz. 0.2 sn'lik pencerede gelen olaylar toplanır:
+//  • 3+ ok → tek yumuşak "ok yağmuru"; 1–2 ok → tek yay sesi (aynı anda en fazla 2)
+//  • yakın dövüş → kılıç çarpışması ya da kalkan darbesi, ara sıra bir asker nidası
+//  • ses ekran merkezine yakınlıkla ölçeklenir; ekran dışı savaş duyulmaz, yalnız uzak uğultu olarak kalır
+const PLAY_BATTLE_SFX = false;
+const battle = { arrows: 0, arrowNear: 0, melee: 0, meleeNear: 0, timer: null, intensity: 0, lastT: 0 };
+
+function flushBattle() {
+  battle.timer = null;
+  if (battle.arrows > 0) {
+    const v = battle.arrowNear;
+    if (battle.arrows >= 3) play('volley', 'volley', v * Math.min(1, 0.65 + 0.08 * battle.arrows));
+    else play('bow', 'bow', v * 0.8);
+  }
+  if (battle.melee > 0) {
+    const v = battle.meleeNear * Math.min(1, 0.7 + 0.06 * battle.melee);
+    play(Math.random() < 0.6 ? 'clash' : 'shield', undefined, v);
+    if (Math.random() < 0.22) play('grunt', 'grunt', v * 0.8);
+  }
+  battle.arrows = 0; battle.arrowNear = 0; battle.melee = 0; battle.meleeNear = 0;
+}
+
+/** Savaş olayı: kind 'arrow' | 'melee'; near 0..1 (0 = ekran dışı) */
+export function battleSound(kind, near = 1) {
+  if (!(near > 0)) return;
+  battle.intensity += kind === 'arrow' ? 0.35 * near : 0.6 * near;
+  if (kind === 'arrow') { battle.arrows++; battle.arrowNear = Math.max(battle.arrowNear, near); }
+  else { battle.melee++; battle.meleeNear = Math.max(battle.meleeNear, near); }
+  // Kılıç, ok ve asker sesleri kapalı (gürültü olmasın): olaylar yalnız müziğin gerilim katmanını besler
+  if (PLAY_BATTLE_SFX && !battle.timer) battle.timer = setTimeout(flushBattle, 200);
+}
+
+// ---------------------------------------------------------------- ortam: mevsim rüzgârı, yağmur, tipi, savaş uğultusu
+const amb = new Map();   // name -> { src, gain, want }
+let ambBus = null;
+let scapeT = 0;
+
+function ambLayer(name) {
+  let L = amb.get(name);
+  if (L) return L;
+  L = { src: null, gain: null, want: 0, loading: false };
+  amb.set(name, L);
+  return L;
+}
+
+function setAmb(name, target) {
+  const L = ambLayer(name);
+  L.want = target;
+  if (!ctx || !index) return;
+  if (!L.src && target > 0.005 && !L.loading && index.amb?.[name] !== undefined) {
+    L.loading = true;
+    const canOgg = new Audio().canPlayType('audio/ogg; codecs="vorbis"') !== '';
+    loadBuffer('amb_' + name, `${BASE}amb_${name}${canOgg ? '.ogg' : '.m4a'}`).then((b) => {
+      L.loading = false;
+      if (!b || L.src) return;
+      const src = ctx.createBufferSource();
+      src.buffer = b;
+      src.loop = true;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      src.connect(g);
+      g.connect(ambBus);
+      src.start(0, Math.random() * b.duration);   // her katman farklı yerden: tekrar hissi yok
+      L.src = src; L.gain = g;
+    });
+  }
+  if (L.gain) L.gain.gain.setTargetAtTime(L.want, ctx.currentTime, 2.5);   // ~2.5 sn yumuşak geçiş
+}
+
+// yavaş rastgele dalga (0..1): yağmur sağanakları, tipi kabarması, rüzgârın kısılıp açılması
+function drift(t, seed, period) {
+  return 0.5 + 0.5 * (0.6 * Math.sin(t / period + seed) + 0.4 * Math.sin(t / (period * 0.37) + seed * 2.3));
+}
+
+/** Her karede çağrılır (içeride ~4 Hz'e kısılır) */
+export function setSoundscape({ season = 'spring', progress = 0, night = 0, zoom = 0.5, inMatch = true, coast = 0 } = {}) {
+  const now = performance.now();
+  if (now - scapeT < 250 || !ctx || !unlocked || prefs.muted) return;
+  const dt = Math.min(1, (now - scapeT) / 1000);
+  scapeT = now;
+  if (!ambBus) {
+    ambBus = ctx.createGain();
+    ambBus.gain.value = AMB_VOL;
+    ambBus.connect(master);
+  }
+  const t = now / 1000;
+  const s = season === 'frost' ? 'winter' : season;
+  const lvl = inMatch ? 1 : 0.6;
+  const farView = Math.max(0, Math.min(1, (0.3 - zoom) / 0.25));   // harita uzaktan (yüksekten) görülüyor
+  // mevsim katmanları (bir sonraki mevsime son %15'te yumuşak geçiş)
+  const W = { spring: { soft: 1 }, summer: { warm: 1 }, autumn: { gusty: 1 }, winter: { cold: 1 } };
+  const order = ['spring', 'summer', 'autumn', 'winter'];
+  const nextS = order[(order.indexOf(s) + 1) % 4] || 'summer';
+  const x = Math.max(0, (progress - 0.85) / 0.15);
+  const wind = { soft: 0, warm: 0, gusty: 0, cold: 0 };
+  for (const [k, v] of Object.entries(W[s] || W.spring)) wind[k] += v * (1 - x);
+  for (const [k, v] of Object.entries(W[nextS] || {})) wind[k] += v * x;
+  const swell = (0.7 + 0.3 * drift(t, 1.3, 13)) * (1 + 0.3 * farView); // esintiler dosyanın içinde; yükseklerde rüzgâr daha belirgin
+  const nightWind = 1 + 0.25 * night;                         // gece rüzgâr biraz daha belirgin
+  setAmb('wind_soft', wind.soft * 0.55 * swell * lvl * nightWind);
+  setAmb('wind_warm', wind.warm * 0.45 * swell * lvl);
+  setAmb('wind_gusty', wind.gusty * 0.6 * swell * lvl * nightWind);
+  setAmb('wind_cold', wind.cold * 0.6 * swell * lvl * nightWind);
+  // tipi: kışın ara ara kabaran kar fırtınası
+  const bliz = (wind.cold > 0 ? wind.cold : 0) * Math.max(0, drift(t, 4.1, 23) * 1.6 - 0.6);
+  setAmb('wind_blizzard', bliz * 0.7 * lvl);
+  // hafif yağmur: ilkbaharda ara sıra sağanak, sonbaharda daha sık
+  const rainP = (wind.soft * 0.8 + wind.gusty * 1.25);
+  const rain = rainP * Math.max(0, drift(t, 2.7, 31) * 1.5 - 0.55);
+  setAmb('rain', Math.min(0.75, rain) * 0.7 * lvl);
+
+  // deniz: kıyıya yakın kamerada dalgalar net; harita uzaktan görülürken adayı saran uzak sörf
+  const sea = Math.max(coast, farView * 0.6);
+  const seaSeason = s === 'winter' ? 0.85 : 1;                 // kışın biraz daha boğuk (buz kenarı)
+  setAmb('sea', sea * 0.75 * seaSeason * (inMatch ? 1 : 0.8));
+
+  // savaş yoğunluğu: olaylardan beslenir, yavaşça söner
+  battle.intensity *= Math.exp(-dt / 4);
+  const war = Math.min(1, battle.intensity / 6);
+  setAmb('battle', PLAY_BATTLE_SFX ? war * 0.55 * lvl : 0);
+
+  // gerilim müziği: savaşta yükselir; savaş yoksa da ara sıra kısa bir gerilim dalgası gelir
+  if (tension.gain) {
+    if (now > tension.nextSwell && war < 0.1) {
+      tension.swellUntil = now + 18000 + Math.random() * 12000;
+      tension.nextSwell = now + 150000 + Math.random() * 120000;
+    }
+    const swellOn = now < tension.swellUntil ? 0.35 : 0;
+    const target = inMatch ? Math.min(0.85, Math.max(swellOn, war * 0.9)) : 0;
+    tension.gain.gain.setTargetAtTime(target, ctx.currentTime, target > tension.level ? 1.6 : 4.5);
+    tension.level = target;
+    // gerilim açıkken ana müzik biraz geri çekilir (toplam ses artmasın)
+    if (music) music.gain.gain.setTargetAtTime(1 - 0.25 * target, ctx.currentTime, 2);
+  }
+}
+
+let unlocked = false;
+export function unlockAudio() {
   const c = ensureCtx();
-  if (!c || !noiseBuf) return;
-  const t0 = c.currentTime + delay;
-  const src = c.createBufferSource();
-  src.buffer = noiseBuf;
-  const flt = c.createBiquadFilter();
-  flt.type = 'bandpass';
-  flt.frequency.setValueAtTime(freq, t0);
-  flt.Q.setValueAtTime(q, t0);
-  const g = c.createGain();
-  g.gain.setValueAtTime(0.0001, t0);
-  g.gain.linearRampToValueAtTime(vol, t0 + Math.min(0.012, dur * 0.2));
-  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  src.connect(flt);
-  flt.connect(g);
-  g.connect(c.destination);
-  src.start(t0);
-  src.stop(t0 + dur + 0.02);
+  if (!c) return;
+  if (!unlocked) {
+    unlocked = true;
+    preloadAll();
+  }
+  startMusic();
+}
+
+/** Ayarlar için: ses tamamen kapalı / açık */
+export function setMuted(m) {
+  prefs.muted = !!m;
+  try { localStorage.setItem('ki_audio_muted', m ? '1' : '0'); } catch { /* yok */ }
+  if (master && ctx) master.gain.setTargetAtTime(m ? 0 : MASTER_VOL, ctx.currentTime, 0.08);
+}
+
+/** Ayarlar için: yalnız müzik kapalı / açık */
+export function setMusicEnabled(on) {
+  prefs.musicOff = !on;
+  try { localStorage.setItem('ki_music_off', on ? '0' : '1'); } catch { /* yok */ }
+  if (musicBus && ctx) musicBus.gain.setTargetAtTime(on ? MUSIC_VOL : 0, ctx.currentTime, 0.3);
+  musicWanted = !!on;
+  if (on) startMusic(); else stopMusic();
 }
 
 export const sfx = {
-  /** Tok ahşap + demir arayüz tıklaması */
-  click() {
-    tone(260, 145, 0.055, 'triangle', 0.11);
-    burstNoise(0.032, 1800, 2.2, 0.06);
-  },
-  /** Kart destesi açılırken yumuşak parşömen hışırtısı */
-  cardOpen() {
-    burstNoise(0.11, 1300, 1.1, 0.09);
-    tone(320, 480, 0.08, 'sine', 0.06);
-  },
-  /** Birlik / tabur seçimi: hafif çelik-altın tını */
-  select() {
-    tone(587, 740, 0.08, 'triangle', 0.08);
-    tone(880, 1174, 0.11, 'sine', 0.06, 0.035);
-  },
-  /** Yürüyüş / sancak dikme emri */
-  order() {
-    tone(170, 95, 0.08, 'triangle', 0.13);
-    tone(520, 660, 0.09, 'triangle', 0.07, 0.04);
-  },
-  /** Bina / kamp kurulumu: çekiç darbesi + sıcak altın tını */
-  build() {
-    tone(135, 58, 0.13, 'triangle', 0.20);
-    burstNoise(0.075, 650, 1.3, 0.14);
-    tone(440, 554, 0.16, 'triangle', 0.08, 0.05);
-    tone(659, 659, 0.19, 'sine', 0.07, 0.10);
-  },
-  /** Kule yükseltme: yükselen altın akor */
-  upgrade() {
-    tone(523, 523, 0.12, 'triangle', 0.09, 0.0);
-    tone(659, 659, 0.14, 'triangle', 0.09, 0.06);
-    tone(784, 1046, 0.22, 'sine', 0.10, 0.12);
-  },
-  /** Ana kule dokunuşu (asker üretim hızlandırma) */
-  towerTap() {
-    tone(195, 115, 0.07, 'triangle', 0.13);
-    tone(780, 980, 0.07, 'sine', 0.05, 0.015);
-  },
-  /** Yetersiz altın uyarısı */
-  deny() {
-    tone(160, 115, 0.09, 'sawtooth', 0.08);
-    tone(130, 95, 0.11, 'sawtooth', 0.08, 0.08);
-  },
-  /** SALDIRI: Kuzey Viking savaş borusu! */
-  attack() {
-    const c = ensureCtx();
-    if (!c) return;
-    const t0 = c.currentTime;
-    for (const [f, v] of [[146.8, 0.13], [220.0, 0.09], [293.7, 0.06]]) {
-      const o = c.createOscillator();
-      const flt = c.createBiquadFilter();
-      const g = c.createGain();
-      o.type = 'sawtooth';
-      o.frequency.setValueAtTime(f * 0.96, t0);
-      o.frequency.linearRampToValueAtTime(f, t0 + 0.14);
-      o.frequency.setValueAtTime(f, t0 + 0.58);
-      flt.type = 'lowpass';
-      flt.frequency.setValueAtTime(360, t0);
-      flt.frequency.linearRampToValueAtTime(920, t0 + 0.22);
-      flt.frequency.exponentialRampToValueAtTime(420, t0 + 0.85);
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.linearRampToValueAtTime(v, t0 + 0.12);
-      g.gain.setValueAtTime(v * 0.88, t0 + 0.52);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.92);
-      o.connect(flt);
-      flt.connect(g);
-      g.connect(c.destination);
-      o.start(t0);
-      o.stop(t0 + 0.95);
-    }
-  },
-  /** Gözcü yeni bulut bölgesi açtığında kuzey rüzgâr çanı */
-  reveal() {
-    burstNoise(0.26, 900, 0.9, 0.07);
-    tone(587, 587, 0.24, 'sine', 0.07, 0.03);
-    tone(880, 1174, 0.34, 'sine', 0.07, 0.12);
-  },
-  /** Çok hafif altın/erzak tınısı (spam yapmaması için kısıtlı) */
-  coin() {
-    const now = performance.now();
-    if (now - lastCoin < 900) return;
-    lastCoin = now;
-    tone(1174, 1568, 0.09, 'sine', 0.038);
-  },
-  /** Mevsim değişimi: zarif kuzey arp / boynuz tınısı */
+  click: () => play('click'),
+  cardOpen: () => play('cardOpen'),
+  select: () => play('select'),
+  order: () => play('order'),
+  build: () => play('build'),
+  upgrade: () => play('upgrade'),
+  towerTap: () => play('towerTap'),
+  deny: () => play('deny'),
+  attack: () => play('attack'),
+  reveal: () => play('reveal'),
+  coin: () => play('coin'),
   seasonChange(season) {
-    if (season === 'winter') {
-      burstNoise(0.45, 520, 0.7, 0.06);
-      tone(392, 330, 0.42, 'sine', 0.065);
-      tone(587, 523, 0.48, 'triangle', 0.045, 0.12);
-    } else if (season === 'spring') {
-      burstNoise(0.28, 860, 0.9, 0.05);
-      tone(523, 659, 0.26, 'sine', 0.055);
-      tone(784, 1046, 0.34, 'sine', 0.048, 0.10);
-    } else if (season === 'autumn') {
-      burstNoise(0.32, 780, 1.0, 0.05);
-      tone(440, 392, 0.35, 'triangle', 0.055);
-    } else {
-      tone(587, 740, 0.30, 'sine', 0.05);
-    }
+    const s = season === 'frost' ? 'winter' : season;
+    play('season', `season_${['spring', 'summer', 'autumn', 'winter'].includes(s) ? s : 'summer'}`);
   },
-  /** Ok fırlatma vınlaması */
-  bow() {
-    burstNoise(0.06, 2200, 1.8, 0.065);
-    tone(420, 210, 0.075, 'triangle', 0.05);
-  },
-  /** Kılıç / zırh çarpışması */
-  sword() {
-    burstNoise(0.05, 3100, 3.2, 0.075);
-    tone(980, 620, 0.065, 'sawtooth', 0.038);
-  },
-  /** Yabani kurt hırıltısı / ısırığı */
-  wolfBite() {
-    tone(145, 78, 0.11, 'sawtooth', 0.075);
-    burstNoise(0.08, 720, 1.4, 0.08, 0.02);
-  },
-  /** Kurt uluması (savaş başlangıcı) */
-  wolfHowl() {
-    tone(290, 460, 0.22, 'triangle', 0.06);
-    tone(460, 340, 0.34, 'sine', 0.055, 0.18);
-  },
-  /** Alfa Kurt sürü baskını çağrısı: çok sesli uzak kuzey uluması + rüzgâr */
-  wolfPackHowl() {
-    burstNoise(0.55, 420, 0.8, 0.055);
-    tone(240, 440, 0.32, 'triangle', 0.085, 0.0);
-    tone(440, 310, 0.58, 'sine', 0.080, 0.28);
-    tone(310, 520, 0.28, 'sine', 0.052, 0.22);
-    tone(520, 360, 0.48, 'sine', 0.048, 0.46);
-  },
-  /** Kurt İni çöküşü: tok granit moloz + fetih tınısı */
-  denCollapse() {
-    tone(110, 42, 0.34, 'sawtooth', 0.14);
-    burstNoise(0.32, 360, 0.9, 0.16);
-    tone(523, 659, 0.18, 'triangle', 0.08, 0.12);
-    tone(784, 1046, 0.26, 'sine', 0.085, 0.22);
-  },
-  /** Yeni asker üretildi bildirimi */
-  spawn() {
-    tone(440, 587, 0.07, 'triangle', 0.055);
-    tone(659, 784, 0.09, 'sine', 0.045, 0.04);
-  },
+  bow: () => play('bow'),
+  sword: () => play('sword'),
+  wolfBite: () => play('wolfBite'),
+  wolfHowl: () => play('wolfHowl'),
+  wolfPackHowl: () => play('wolfPackHowl'),
+  denCollapse: () => play('denCollapse'),
+  spawn: () => play('spawn'),
+  death: () => play('death'),
+  crumble: () => play('crumble'),
+  victory: () => play('victory'),
+  defeat: () => play('defeat'),
+  clash: () => play('clash'),
+  shield: () => play('shield'),
+  volley: () => play('volley'),
 };
+
+// Tarayıcılar sesi ancak bir kullanıcı hareketinden sonra açar. Yalnız belirli düğmelere bağlı kalmasın:
+// sayfadaki İLK dokunuş / tıklama / tuş (haritaya tıklama, kamera sürükleme dahil) sesi ve müziği başlatır.
+if (typeof window !== 'undefined') {
+  const firstGesture = () => {
+    unlockAudio();
+    if (ctx && ctx.state === 'running') {
+      for (const ev of ['pointerdown', 'touchend', 'keydown', 'click']) window.removeEventListener(ev, firstGesture, true);
+    }
+  };
+  for (const ev of ['pointerdown', 'touchend', 'keydown', 'click']) window.addEventListener(ev, firstGesture, true);
+}

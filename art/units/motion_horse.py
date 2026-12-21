@@ -162,7 +162,11 @@ def k_walk(P, f, n):
     P.rot('hhead', x=-0.05 - 0.06 * math.sin(ph * 2 - 0.9))
     secondary(P, ph, 0.5)
     rider_seat(P)
+    # Binici atın adım ritmini kalçasıyla emer: gövde hafif yalpalar, baş sabit kalır, kılıç bileği salınır
     P.rot('r_spine', x=-0.04 + 0.03 * math.sin(ph * 2 - 0.6), z=-0.04 * math.sin(ph))
+    P.rot('r_pelvis', z=0.03 * math.sin(ph), y=0.025 * math.sin(ph - 0.4))
+    P.rot('r_head', x=-0.02 * math.sin(ph * 2 - 0.6), z=0.03 * math.sin(ph))
+    P.rot('r_wrR', x=-1.1 + 0.10 * math.sin(ph * 2 - 1.2))
 
 def k_run(P, f, n):
     # Dörtnal: arka çift itiş → ön çift → havada evre; gövde yunuslar, binici üzengide öne eğilip hücuma kalkar
@@ -173,7 +177,11 @@ def k_run(P, f, n):
     P.rot('hneck', x=-0.38 - pitch * 1.7)
     P.rot('hhead', x=0.14 + pitch * 1.1)
     secondary(P, ph, 1.55)
-    rider_seat(P, lean=-0.36 - pitch, sword_x=1.08 + 0.10 * math.sin(ph * 2 - 0.9))
+    # Binici atın yunuslamasını gecikmeli emer (gövde %60 takip eder), baş ufka sabit, kılıç bileği ritimle salınır
+    pitch_lag = 0.115 * math.sin(ph - 1.1)
+    rider_seat(P, lean=-0.36 - 0.6 * pitch_lag, sword_x=1.08 + 0.12 * math.sin(ph * 2 - 0.9))
+    P.rot('r_head', x=0.20 + 0.8 * pitch_lag)
+    P.rot('r_wrR', x=-1.1 + 0.16 * math.sin(ph * 2 - 1.5))
     P.loc('r_pelvis', z=0.036 - 0.5 * (bz - H_BODY - 0.036 * math.sin(ph * 2 - 1.2)) + 0.024 * math.sin(ph * 2 - 2.0), rel=True)
     P.rot('r_elR', x=0.18)
     P.add('r_shL', x=0.12, y=0.14)

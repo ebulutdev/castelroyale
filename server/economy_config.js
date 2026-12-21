@@ -8,6 +8,17 @@
 const MAX_BUILDING_LEVEL = 5;
 const MAX_ARMY_CAP = null; // Sınır yok: kurulan ve yükseltilen her kışla ordu kapasitesini artırır
 const BANNER_COST = { gold: 40, food: 0, wood: 30 };
+// Kurt Kapanı: kendi bölgene gizli çelik kapan; üstüne basan kurdu yaralar ve birkaç saniye kıstırır
+const TRAP_CONFIG = {
+  cost: { gold: 15, food: 0, wood: 20 },
+  maxPerZone: 4,
+  minGap: 14,        // iki kapan arası en az (mantıksal birim)
+  triggerR: 9,       // tetiklenme yarıçapı
+  dmg: 55,           // kurda verilen hasar (kapan tek başına öldürmez: en az 1 can bırakır)
+  holdSec: 3.0,      // kurt kıstırılma süresi
+  holdSecAlpha: 2.0, // Alfa kurt daha çabuk kurtulur
+  rearmSec: 22,      // kapan yeniden kurulma süresi
+};
 
 const START_RESOURCES = { gold: 120, food: 100, wood: 120 };
 
@@ -61,9 +72,13 @@ const OUTPOST_CONFIG = {
   maxLevel: 5,
   hp: [0, 520, 680, 860, 1050, 1250],
   arrowDmg: [0, 0, 14, 18, 22, 26], // Sv.2+ kendi bölgesinde savunma oku atar
-  arrowRange: 132,
+  arrowRange: 120, // bir kademe kısaltıldı (önceki 132)
   arrowCd: 1.15,
-  localEconBonusPerLvl: 0.05, // +5%/sv o bölgedeki ekonomi binalarına yerel lojistik bonusu
+  // Can yarının altına düşünce karakol kendini onarır (saldırı altındayken bile): maxHp'nin %2.5'i/sn, yarıya kadar
+  selfHealBelowPct: 0.5,
+  selfHealPctPerSec: 0.025,
+  localEconBonusPerLvl: 0.10, // +10%/sv o bölgedeki ekonomi binalarına yerel lojistik bonusu (Sv.5 = +%50)
+  buildPerTypePerLvl: 1,      // Karakol bölgesinde her yapı türünden Sv. başına 1 adet (Sv.1 → 1, Sv.5 → 5)
   upgradeCost: [
     null, null,
     { food: 55,  wood: 50  },
@@ -169,6 +184,8 @@ function getOutpostBuildCost(existingOutpostCount) {
  */
 function computeArmyUpkeep(units, castleLvl) {
   const free = getCastleInfo(castleLvl).freeUpkeep;
+  // Kahramanlar (u.hero) iaşe ve ücretsiz kontenjan sayımına girmez
+  if (units) units = units.filter((u) => !u.hero);
   if (!units || units.length <= free) return 0;
   // Önce ucuz (kılıçlı) birimler ücretsiz muhafız kontenjanını doldursun
   const sorted = units
@@ -182,11 +199,13 @@ function computeArmyUpkeep(units, castleLvl) {
 /**
  * Bir oyuncunun Kış Aş Ocağı (Hearth) kapasitesini hesaplar.
  */
-function computeHearthCap(p) {
+function computeHearthCap(p, zoneOwners = null) {
   const base = getCastleInfo(p.castleLvl).hearthBase;
   let cookCount = 0;
   let cookHearth = 0;
   for (const s of p.structures) {
+    // Tarafsız bölgedeki aşçı kampı ocak/eğitim bonusu vermez
+    if (zoneOwners && s.zoneId >= 0 && zoneOwners[s.zoneId] !== p.id) continue;
     if (s.hp > 0 && s.code === 14) {
       cookCount++;
       const lv = Math.max(1, Math.min(MAX_BUILDING_LEVEL, s.level || 1));
@@ -199,9 +218,10 @@ function computeHearthCap(p) {
 /**
  * Bir oyuncunun brüt ve net (iaşe düşülmüş) saniyelik Altın / Yemek / Odun hızını hesaplar.
  * • Aynı bölgede 2. aynı tip ekonomi binası %65 verimle çalışır.
- * • Uzman biyom x1.30, Karakol Sv.1..5 yerel +5%/sv bonusu eklenir.
+ * • Uzman biyom x1.30, Karakol Sv.1..5 yerel +10%/sv bonusu eklenir.
+ * • zoneOwners verilirse sahibi bu oyuncu olmayan bölgedeki binalar sayılmaz.
  */
-function computeResourceRates(p, continent, season, playerUnits) {
+function computeResourceRates(p, continent, season, playerUnits, zoneOwners = null) {
   const cInfo = getCastleInfo(p.castleLvl);
   const sMult = SEASON_ECON_MULT[season] || SEASON_ECON_MULT.spring;
   const isWinter = season === 'winter';
@@ -210,7 +230,7 @@ function computeResourceRates(p, continent, season, playerUnits) {
   let foodGross = cInfo.baseRates.food;
   let wood = cInfo.baseRates.wood;
 
-  // Bölge bazlı karakol seviyesi (yerel +5%/sv lojistik bonusu)
+  // Bölge bazlı karakol seviyesi (yerel +10%/sv lojistik bonusu)
   const outpostLvlByZone = new Map();
   for (const s of p.structures) {
     if (s.hp > 0 && s.code === 17) {
@@ -223,6 +243,8 @@ function computeResourceRates(p, continent, season, playerUnits) {
   for (const s of p.structures) {
     if (s.hp <= 0) continue;
     if (s.code !== 13 && s.code !== 14 && s.code !== 16) continue;
+    // Tarafsız (karakolu yıkılmış) ya da başkasına geçmiş bölgedeki ekonomi binası üretmez
+    if (zoneOwners && s.zoneId >= 0 && zoneOwners[s.zoneId] !== p.id) continue;
     const lv = Math.max(1, Math.min(MAX_BUILDING_LEVEL, s.level || 1));
     const baseRate = ECON_BUILDINGS.rates[s.code]?.[lv] || 0;
     const zBiome = continent.zones[s.zoneId]?.biome;
@@ -244,7 +266,7 @@ function computeResourceRates(p, continent, season, playerUnits) {
     }
   }
 
-  const { hearthCap } = computeHearthCap(p);
+  const { hearthCap } = computeHearthCap(p, zoneOwners);
   const armyCount = playerUnits ? playerUnits.length : (p.army || 0);
   const foodSeasonMult = isWinter
     ? (hearthCap >= armyCount ? sMult.foodWarm : sMult.food)
@@ -329,6 +351,7 @@ const ECONOMY_CONFIG = {
   MAX_BUILDING_LEVEL,
   MAX_ARMY_CAP,
   BANNER_COST,
+  TRAP_CONFIG,
   START_RESOURCES,
   CASTLE_LEVELS,
   ECON_BUILDINGS,
@@ -346,6 +369,7 @@ const ECONOMY_CONFIG = {
 module.exports = {
   ECONOMY_CONFIG,
   BANNER_COST,
+  TRAP_CONFIG,
   UPGRADE_DUR,
   scaleUpgradeDur,
   getCastleInfo,

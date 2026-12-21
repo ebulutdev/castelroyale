@@ -93,101 +93,198 @@ def _build_castle_keep(coll, tier=1, phase=0.0, seed=501):
     enable_micro_displacement(ob, MAT.get('rock'))
 
 
+def _war_banner(mb, coll, top, width, length, tc, phase, rng, tag, emblem_glow=True):
+    """Kameraya dönük büyük hanedan sancağı (gonfalon): çapraz direkten sarkan, kıvrımlı, kırlangıç kuyruklu kumaş
+    + altın kenar şeridi + altın güneş arması + uçlarda püsküller. Kamera (+x,+y)'den baktığı için kumaş normali (1,1,0)."""
+    n = Vector((1.0, 1.0, 0.0)).normalized()     # kameraya doğru
+    u = Vector((1.0, -1.0, 0.0)).normalized()    # ekran yatayı
+    zv = Vector((0.0, 0.0, 1.0))
+    T = Vector(top)
+    gold = (0.92, 0.70, 0.24)
+    nu, nv = 12, 18
+    tail = 0.24
+
+    def wave(sx, t):
+        # Asılı kumaş: dikey kıvrımlar + rüzgârla uca doğru artan dalga
+        # Yalnız öne doğru kabaran kıvrımlar (direğin arkasına hiç geçmez)
+        return (0.045 * (0.5 + 0.5 * math.sin(sx * math.pi * 3.0 + phase * math.pi * 2.0)) * (0.3 + t)
+                + 0.03 * (0.5 + 0.5 * math.sin(t * math.pi * 2.2 + sx * 1.7 + phase * math.pi * 2.0)) * t)
+
+    def pt(sx, t):
+        lc = length * (1.0 - tail * (1.0 - abs(2.0 * sx - 1.0)))
+        return T + u * ((sx - 0.5) * width) - zv * (t * lc) + n * wave(sx, t)
+
+    verts, faces = [], []
+    for i in range(nu + 1):
+        for j in range(nv + 1):
+            verts.append(pt(i / nu, j / nv))
+    for i in range(nu):
+        for j in range(nv):
+            a0 = i * (nv + 1) + j
+            faces.append((a0, a0 + nv + 1, a0 + nv + 2, a0 + 1))
+    mb.add(verts, faces, tc['cloth'], 'cloth', smooth=True)
+    # Arka yüz (ince kalınlık hissi, ters yönlü)
+    back = [v - n * 0.012 for v in verts]
+    mb.add(back, [f[::-1] for f in faces], tuple(c * 0.8 for c in tc['cloth']), 'cloth', smooth=True)
+
+    # Altın kenar şeritleri (iki yan + üst)
+    for sx in (0.02, 0.98):
+        for j in range(nv):
+            p0, p1 = pt(sx, j / nv), pt(sx, (j + 1) / nv)
+            mb.cyl(p0 + n * 0.008, p1 + n * 0.008, 0.016, 0.016, 5, gold, 'gold', caps=False)
+    mb.cyl(pt(0.0, 0.0) + n * 0.01, pt(1.0, 0.0) + n * 0.01, 0.028, 0.028, 6, gold, 'gold')
+    # Kuyruk uçlarındaki altın püsküller
+    for sx in (0.0, 1.0):
+        q = pt(sx, 1.0)
+        mb.sphere((q.x, q.y, q.z - 0.04), 0.035, (1, 1, 1.5), gold, 'gold', 8, 5)
+    # Güneş arması: altın disk + 8 ışın (iyileştiren sıcak ışık hissi)
+    c = pt(0.5, 0.32) + n * 0.02
+    r = width * 0.2
+    mb.cyl(c - n * 0.01, c + n * 0.015, r, r, 18, gold, 'gold')
+    mb.cyl(c + n * 0.012, c + n * 0.028, r * 0.55, r * 0.55, 16, (1.0, 0.86, 0.48), 'gold')
+    for k in range(8):
+        ang = k * math.pi / 4.0
+        d = u * math.cos(ang) + zv * math.sin(ang)
+        p0 = c + d * (r * 1.08) + n * 0.004
+        p1 = c + d * (r * (1.55 if k % 2 == 0 else 1.32)) + n * 0.004
+        mb.cyl(p0, p1, 0.018, 0.004, 5, gold, 'gold')
+    if emblem_glow:
+        # Armanın önünde yumuşak altın ışık: sancak "şifa saçıyor" gibi parlar
+        add_warm_point_light(coll, f'{tag}_emb', tuple(c + n * 0.35), energy=3.5, color=(1.0, 0.80, 0.42), radius=0.25)
+
+
+def _sacred_brazier(mb, coll, x, y, z, phase, tag, energy=10.0, scale=1.0):
+    """Taş ayaklı demir mangal + canlı alev + sıcak ışık (karakolun şifa ocağı)."""
+    s = scale
+    mb.cyl((x, y, z), (x, y, z + 0.30 * s), 0.07 * s, 0.05 * s, 8, (0.40, 0.38, 0.35), 'rock')
+    mb.lathe([(0.05 * s, 0.0), (0.15 * s, 0.07 * s), (0.17 * s, 0.13 * s)], (x, y, z + 0.30 * s), 12, (0.16, 0.15, 0.15), 'metal', cap_bottom=True)
+    fl = 0.9 + 0.15 * math.sin(phase * math.pi * 2.0)
+    mb.sphere((x, y, z + 0.47 * s), 0.10 * s * fl, (1.0, 1.0, 1.6), (1.0, 0.58, 0.14), 'lamp', 10, 6)
+    mb.sphere((x, y, z + 0.60 * s), 0.05 * s * fl, (1.0, 1.0, 1.8), (1.0, 0.80, 0.35), 'lamp', 8, 5)
+    add_warm_point_light(coll, tag, (x, y, z + 0.62 * s), energy=energy, color=(1.0, 0.62, 0.22), radius=0.12)
+
+
 def _build_outpost(coll, phase=0.0, tier=1, seed=510):
+    """Sınır Karakolu = toprağı sahiplenen uzun hanedan SANCAĞI. Her kademede sancak büyür, kaide tahkim edilir;
+    altın güneş arması ve sıcak mangal ışığı karakolun bölgesine şifa saçtığını hissettirir."""
     rng = random.Random(seed + tier)
     mb = MB()
     tc = TEAM['blue']
-    wood = (0.34, 0.22, 0.12)
-    stone = (0.54, 0.51, 0.46)
-    roof_c = tc['roof']
-    gold = (0.88, 0.68, 0.22)
-    wave = math.sin(phase * math.pi * 2.0) * 0.10
+    wood = (0.30, 0.19, 0.10)
+    dark_wood = (0.22, 0.14, 0.08)
+    stone = (0.56, 0.53, 0.48)
+    gold = (0.90, 0.69, 0.23)
+    iron = (0.17, 0.16, 0.16)
+    t = max(1, min(5, tier))
 
-    if tier <= 1:
-        # Sv.1: Taş kaide + ahşap gözetleme platformu + sancak + meşale
-        battered_base(mb, 0.0, 0.0, 0.72, 0.72, 0.0, 0.42, (0.48, 0.45, 0.41))
-        for sx in (-0.52, 0.52):
-            for sy in (-0.52, 0.52):
-                mb.box(sx - 0.06, sy - 0.06, 0.40, sx + 0.06, sy + 0.06, 1.32, wood, 'wood')
-        mb.box(-0.62, -0.62, 1.22, 0.62, 0.62, 1.32, (0.42, 0.28, 0.15), 'woodh')
-        _shingled_roof(mb, 0.0, 0.0, 1.65, 0.66, 0.66, 0.52, roof_c, rng)
-        mb.cyl((0.0, 0.0, 2.10), (0.0, 0.0, 2.85), 0.024, 0.016, 6, wood, 'wood')
-        mb.obox((0.26, wave * 0.5, 2.62), (0.26, wave, 0), (0, 0.02, 0), (0, 0, 0.15), tc['cloth'], 'cloth')
-        _add_torch_flame(mb, 0.68, 0.68, 0.85, phase)
-    elif tier == 2:
-        # Sv.2: Kazıklı taş siper + ahşap gözetleme kulesi + kalkanlı balkon + meşale
-        battered_base(mb, 0.0, 0.0, 0.80, 0.80, 0.0, 0.54, (0.48, 0.45, 0.41))
-        mb.box(-0.62, -0.62, 0.52, 0.62, 0.62, 1.28, (0.58, 0.54, 0.48), 'stone')
-        stone_quoins_box(mb, 0.0, 0.0, 0.62, 0.62, 0.52, 1.28, rng)
-        # Ahşap siperlik balkonu + kazıklar
-        mb.box(-0.74, -0.74, 1.26, 0.74, 0.74, 1.56, (0.40, 0.26, 0.13), 'wood')
-        nordic_shield(mb, (0.0, 0.75, 1.42), (1, 0, 0), (0, 1, 0), 0.14, tc)
-        for k in range(8):
-            a = k * (math.pi * 2 / 8.0) + 0.3
-            px, py = math.cos(a) * 0.94, math.sin(a) * 0.94
-            mb.cyl((px, py, 0.0), (px * 1.05, py * 1.05, 0.58), 0.048, 0.012, 6, wood, 'wood')
-        _shingled_roof(mb, 0.0, 0.0, 1.56, 0.78, 0.78, 0.56, roof_c, rng)
-        mb.cyl((0.0, 0.0, 2.08), (0.0, 0.0, 2.95), 0.024, 0.016, 6, wood, 'wood')
-        mb.obox((0.28, wave * 0.5, 2.70), (0.28, wave, 0), (0, 0.02, 0), (0, 0, 0.16), tc['cloth'], 'cloth')
-        _add_torch_flame(mb, -0.50, 0.76, 0.88, phase)
-        _add_torch_flame(mb, 0.50, 0.76, 0.88, phase + 0.5)
-        add_warm_point_light(coll, 'op2_l', (0.0, 0.86, 0.92), energy=7.0)
-    elif tier == 3:
-        # Sv.3: Tahkimatlı Taş Burç Karakolu (mazgallar, kilit taşları, ışıklı mazgal, ikili meşale!)
-        battered_base(mb, 0.0, 0.0, 0.86, 0.86, 0.0, 0.34, (0.46, 0.43, 0.39))
-        mb.box(-0.74, -0.74, 0.32, 0.74, 0.74, 1.55, stone, 'stone')
-        stone_quoins_box(mb, 0.0, 0.0, 0.74, 0.74, 0.32, 1.55, rng)
-        for sx in (-0.70, 0.0, 0.70):
-            for sy in (-0.70, 0.70):
-                mb.box(sx - 0.13, sy - 0.10, 1.55, sx + 0.13, sy + 0.10, 1.80, stone, 'rock')
-        mb.box(-0.22, 0.72, 0.32, 0.22, 0.80, 0.88, wood, 'wood')
-        mb.box(-0.14, 0.72, 1.05, 0.14, 0.79, 1.32, (1.0, 0.64, 0.20), 'lamp')
-        add_warm_point_light(coll, 'op3_l', (0.0, 0.92, 1.18), energy=8.0)
-        _shingled_roof(mb, 0.0, 0.0, 1.76, 0.80, 0.80, 0.62, roof_c, rng)
-        mb.cyl((0.0, 0.0, 2.34), (0.0, 0.0, 3.15), 0.026, 0.018, 6, wood, 'wood')
-        mb.sphere((0.0, 0.0, 3.18), 0.05, (1, 1, 1.2), gold, 'gold', 8, 5)
-        mb.obox((0.30, wave * 0.5, 2.88), (0.30, wave, 0), (0, 0.02, 0), (0, 0, 0.18), tc['cloth'], 'cloth')
-        _add_torch_flame(mb, -0.52, 0.82, 0.92, phase)
-        _add_torch_flame(mb, 0.52, 0.82, 0.92, phase + 0.5)
-    elif tier == 4:
-        # Sv.4: Burçlu Taş Karakol (tek yan konsollu burç + mazgallı gövde + ikili ateş çanağı!)
-        battered_base(mb, 0.0, 0.0, 0.92, 0.92, 0.0, 0.36, (0.46, 0.43, 0.39))
-        mb.box(-0.78, -0.78, 0.34, 0.78, 0.78, 1.72, stone, 'stone')
-        stone_quoins_box(mb, 0.0, 0.0, 0.78, 0.78, 0.34, 1.72, rng)
-        crenellated_turret(mb, -0.82, -0.72, 0.32, 0.28, 0.0, 2.15, 0.62, tc, rng, gold_finial=True, coll=coll)
-        mb.box(-0.24, 0.76, 0.34, 0.24, 0.86, 0.94, wood, 'wood')
-        for wx in (-0.42, 0.42):
-            mb.box(wx - 0.09, 0.76, 1.18, wx + 0.09, 0.83, 1.44, (1.0, 0.66, 0.22), 'lamp')
-        add_warm_point_light(coll, 'op4_l', (0.0, 0.96, 1.26), energy=9.0)
-        _shingled_roof(mb, 0.0, 0.0, 1.72, 0.84, 0.84, 0.68, roof_c, rng)
-        mb.cyl((0.0, 0.0, 2.36), (0.0, 0.0, 3.28), 0.026, 0.018, 6, wood, 'wood')
-        mb.sphere((0.0, 0.0, 3.32), 0.055, (1, 1, 1.2), gold, 'gold', 8, 5)
-        mb.obox((0.32, wave * 0.5, 3.00), (0.32, wave, 0), (0, 0.02, 0), (0, 0, 0.19), tc['cloth'], 'cloth')
-        _add_torch_flame(mb, -0.54, 0.88, 0.98, phase)
-        _add_torch_flame(mb, 0.54, 0.88, 0.98, phase + 0.5)
+    # Sancak ölçüleri kademeyle büyür
+    pole_h = (3.90, 4.20, 4.55, 4.85, 5.20)[t - 1]
+    ban_w = (1.10, 1.18, 1.26, 1.34, 1.44)[t - 1]
+    ban_l = (2.00, 2.12, 2.26, 2.40, 2.58)[t - 1]
+
+    # --- Kaide ---
+    if t == 1:
+        # Toprak höyük + ahşap kazık çit + taş direk yuvası
+        mb.lathe([(0.98, 0.0), (0.86, 0.10), (0.55, 0.18), (0.0, 0.20)], (0, 0, 0), 20, (0.36, 0.29, 0.20), 'rock', smooth=True)
+        for k in range(14):
+            a = k * (math.pi * 2 / 14) + 0.2
+            if 0.45 < (a % (math.pi * 2)) < 1.1:
+                continue   # kameraya bakan geçit açıklığı
+            px, py = math.cos(a) * 0.84, math.sin(a) * 0.84
+            h = 0.48 + rng.uniform(-0.05, 0.06)
+            mb.cyl((px, py, 0.05), (px, py, h), 0.05, 0.05, 6, jit(wood, rng, 0.1), 'wood')
+            mb.cyl((px, py, h), (px, py, h + 0.10), 0.05, 0.0, 6, jit(wood, rng, 0.1), 'wood')
+        base_top = 0.20
+        mb.cyl((0, 0, 0.12), (0, 0, 0.42), 0.20, 0.16, 10, stone, 'rock')
+        z_pole0 = 0.42
+    elif t == 2:
+        battered_base(mb, 0.0, 0.0, 0.70, 0.70, 0.0, 0.34, (0.48, 0.45, 0.41))
+        for k in range(12):
+            a = k * (math.pi * 2 / 12) + 0.25
+            if 0.45 < (a % (math.pi * 2)) < 1.1:
+                continue
+            px, py = math.cos(a) * 0.96, math.sin(a) * 0.96
+            mb.cyl((px, py, 0.0), (px * 1.06, py * 1.06, 0.62), 0.05, 0.012, 6, jit(wood, rng, 0.1), 'wood')
+        mb.cyl((0, 0, 0.34), (0, 0, 0.62), 0.22, 0.18, 10, stone, 'rock')
+        z_pole0 = 0.62
     else:
-        # Sv.5: Kraliyet Sınır Hisarı (çift konsollu kiremitli taş burç + altın alemler + üçlü meşale!)
-        battered_base(mb, 0.0, 0.0, 0.98, 0.98, 0.0, 0.38, (0.45, 0.42, 0.38))
-        mb.box(-0.82, -0.82, 0.36, 0.82, 0.82, 1.85, stone, 'stone')
-        stone_quoins_box(mb, 0.0, 0.0, 0.82, 0.82, 0.36, 1.85, rng)
-        for sx in (-0.86, 0.86):
-            crenellated_turret(mb, sx, -0.76, 0.32, 0.28, 0.0, 2.25, 0.66, tc, rng, gold_finial=True, coll=coll)
-        mb.box(-0.26, 0.80, 0.36, 0.26, 0.90, 0.98, wood, 'wood')
-        for rz in (0.50, 0.76):
-            mb.box(-0.27, 0.88, rz, 0.27, 0.92, rz + 0.04, (0.18, 0.17, 0.17), 'metal')
-        for wx in (-0.44, 0.44):
-            mb.box(wx - 0.10, 0.80, 1.24, wx + 0.10, 0.87, 1.52, (1.0, 0.68, 0.22), 'lamp')
-        add_warm_point_light(coll, 'op5_l', (0.0, 1.00, 1.34), energy=11.0)
-        _shingled_roof(mb, 0.0, 0.0, 1.85, 0.88, 0.88, 0.72, roof_c, rng)
-        mb.cyl((0.0, 0.0, 2.52), (0.0, 0.0, 3.45), 0.028, 0.020, 6, wood, 'wood')
-        mb.sphere((0.0, 0.0, 3.49), 0.06, (1, 1, 1.3), gold, 'gold', 8, 5)
-        mb.obox((0.34, wave * 0.5, 3.16), (0.34, wave, 0), (0, 0.02, 0), (0, 0, 0.20), tc['cloth'], 'cloth')
-        _add_torch_flame(mb, -0.56, 0.92, 1.02, phase)
-        _add_torch_flame(mb, 0.56, 0.92, 1.02, phase + 0.5)
-        _add_torch_flame(mb, 0.0, 0.92, 1.72, phase + 0.25)
+        # Sv.3-5: Mazgallı taş sancak burcu (platform + basamaklı kaide)
+        hw = (0.80, 0.86, 0.92)[t - 3]
+        hz = (0.62, 0.72, 0.82)[t - 3]
+        battered_base(mb, 0.0, 0.0, hw, hw, 0.0, 0.30, (0.46, 0.43, 0.39))
+        mb.box(-hw * 0.92, -hw * 0.92, 0.30, hw * 0.92, hw * 0.92, hz, stone, 'stone')
+        stone_quoins_box(mb, 0.0, 0.0, hw * 0.92, hw * 0.92, 0.30, hz, rng)
+        # Mazgallar (ön iki yüzde açık bırakılan orta boşluk)
+        e = hw * 0.92
+        for i in range(-2, 3):
+            f = i / 2.0 * (e - 0.12)
+            for (cx, cy) in ((f, -e), (f, e), (-e, f), (e, f)):
+                mb.box(cx - 0.09, cy - 0.09, hz, cx + 0.09, cy + 0.09, hz + 0.20, jit(stone, rng, 0.05), 'rock')
+        # Ön basamaklar
+        for st_i in range(3):
+            z1 = 0.30 + (st_i + 1) * (hz - 0.30) / 3.0
+            off = e + 0.32 - st_i * 0.11
+            mb.box(-0.24, e - 0.02, 0.0, 0.24, off, z1, jit((0.50, 0.47, 0.43), rng, 0.04), 'rock')
+        # Kemerli kapı ışığı
+        mb.box(e - 0.01, -0.16, 0.30, e + 0.03, 0.16, 0.56, dark_wood, 'wood')
+        mb.box(e + 0.01, -0.10, 0.60, e + 0.04, 0.10, 0.74, (1.0, 0.66, 0.22), 'lamp')
+        mb.cyl((0, 0, hz), (0, 0, hz + 0.30), 0.24, 0.20, 12, stone, 'rock')
+        z_pole0 = hz + 0.30
+        if t >= 4:
+            sides = [(-e, -e)] if t == 4 else [(-e, -e), (e, -e), (-e, e)]
+            for (cx, cy) in sides:
+                crenellated_turret(mb, cx, cy, 0.30, 0.26, 0.0, hz + 0.75, 0.55, tc, rng, gold_finial=True, coll=coll)
 
-    name = 'outpost_frontier' if tier <= 1 else f'outpost_frontier_lv{tier}'
-    ob = mb.build(name, coll, bevel=0.008)
+    # --- Sancak direği ---
+    top_z = pole_h
+    mb.cyl((0, 0, z_pole0 - 0.05), (0, 0, top_z + 0.10), 0.065, 0.05, 10, dark_wood, 'wood')
+    for bz in (z_pole0 + 0.25, (z_pole0 + top_z) * 0.5, top_z - 0.35):
+        mb.cyl((0, 0, bz - 0.03), (0, 0, bz + 0.03), 0.074, 0.074, 10, iron, 'metal')
+    # Altın mızrak başı
+    mb.sphere((0, 0, top_z + 0.14), 0.06, (1, 1, 1), gold, 'gold', 10, 6)
+    mb.cyl((0, 0, top_z + 0.18), (0, 0, top_z + 0.48), 0.05, 0.0, 8, gold, 'gold')
+    # Çapraz direk (kameraya paralel) + uç topuzları
+    u = Vector((1.0, -1.0, 0.0)).normalized()
+    cb_z = top_z - 0.08
+    half = ban_w * 0.5 + 0.10
+    p0 = Vector((0, 0, cb_z)) - u * half
+    p1 = Vector((0, 0, cb_z)) + u * half
+    mb.cyl(p0, p1, 0.035, 0.035, 8, dark_wood, 'wood')
+    for q in (p0, p1):
+        mb.sphere(tuple(q), 0.05, (1, 1, 1), gold, 'gold', 8, 5)
+    # Sancak kumaşı (direğin hemen önünde asılı)
+    n = Vector((1.0, 1.0, 0.0)).normalized()
+    _war_banner(mb, coll, tuple(Vector((0, 0, cb_z - 0.04)) + n * 0.16), ban_w, ban_l, tc, phase, rng, f'op{t}')
+    # Kademeyle artan yan flamalar (köşe direkleri)
+    if t >= 2:
+        corners = [(-0.70, 0.70), (0.70, -0.70)] if t < 5 else [(-0.80, 0.80), (0.80, -0.80), (0.80, 0.80)]
+        for (px, py) in corners:
+            zb = 0.30 if t == 2 else (0.62, 0.72, 0.82)[t - 3] + 0.18
+            ph = 1.15 + 0.08 * t
+            mb.cyl((px, py, zb), (px, py, zb + ph), 0.025, 0.02, 6, dark_wood, 'wood')
+            mb.cyl((px, py, zb + ph), (px, py, zb + ph + 0.12), 0.024, 0.0, 6, gold, 'gold')
+            w = 0.05 * math.sin(phase * math.pi * 2.0 + px)
+            tip = Vector((px, py, zb + ph - 0.16)) + u * 0.42 + n * w
+            mb.add([(px, py, zb + ph - 0.02), tuple(tip), (px, py, zb + ph - 0.30)], [(0, 1, 2)], tc['cloth'], 'cloth')
+            mb.add([(px, py, zb + ph - 0.02), (px, py, zb + ph - 0.30), tuple(tip)], [(0, 1, 2)], tc['cloth'], 'cloth')
+
+    # --- Şifa ocakları: sancağın dibinde sıcak mangallar ---
+    if t == 1:
+        _sacred_brazier(mb, coll, 0.52, 0.52, 0.10, phase, 'op1_br', energy=7.0, scale=0.85)
+    elif t == 2:
+        _sacred_brazier(mb, coll, 0.48, 0.18, 0.34, phase, 'op2_br', energy=8.0, scale=0.8)
+        _sacred_brazier(mb, coll, 0.18, 0.48, 0.34, phase + 0.5, 'op2_br2', energy=8.0, scale=0.8)
+    else:
+        e = (0.80, 0.86, 0.92)[t - 3] * 0.92
+        hz = (0.62, 0.72, 0.82)[t - 3]
+        _sacred_brazier(mb, coll, e - 0.18, 0.40, hz, phase, f'op{t}_br', energy=9.0 + t, scale=0.8)
+        _sacred_brazier(mb, coll, 0.40, e - 0.18, hz, phase + 0.5, f'op{t}_br2', energy=9.0 + t, scale=0.8)
+        if t == 5:
+            _add_torch_flame(mb, e + 0.06, 0.32, 0.70, phase)
+            _add_torch_flame(mb, e + 0.06, -0.32, 0.70, phase + 0.25)
+
+    name = 'outpost_frontier' if t <= 1 else f'outpost_frontier_lv{t}'
+    ob = mb.build(name, coll, bevel=0.006)
     enable_micro_displacement(ob, MAT.get('rock'))
 
 
@@ -490,235 +587,344 @@ def _add_gnarled_root(mb, pts, r0, r1, color, rng):
         mb.cyl(pts[i], pts[i + 1], ra, rb, 7, jit(color, rng, 0.10), 'wood')
 
 
+def _den_boulder(mb, c, size, color, rng, rough=0.30, sub=3):
+    """Yuvarlatılmış, aşınmış granit kaya kütlesi (ico + çok frekanslı gürültü): düz plaka yerine doğal tepecik kütlesi."""
+    mb.rock(c, size, jit(color, rng, 0.07), 'rock', sub=sub, rng=rng, rough=rough)
+
+
+def _den_pine(mb, base, h, rng, dead=False):
+    """Kaya sırtında kuzey çamı (canlı: 5 kat iğne yaprak konisi · ölü: çıplak dallar)."""
+    bx, by, bz = base
+    bark = jit((0.20, 0.13, 0.08), rng, 0.08)
+    mb.cyl((bx, by, bz - 0.05), (bx, by, bz + h), 0.055 * h, 0.012, 7, bark, 'wood')
+    if dead:
+        for k in range(6):
+            zz = bz + h * (0.30 + 0.11 * k)
+            a = rng.uniform(0, 6.28)
+            ln = h * (0.32 - 0.04 * k)
+            mb.cyl((bx, by, zz), (bx + math.cos(a) * ln, by + math.sin(a) * ln, zz + ln * 0.35), 0.016, 0.003, 5, bark, 'wood')
+        return
+    for k in range(5):
+        t = k / 4.0
+        z0 = bz + h * (0.18 + 0.70 * t)
+        r = h * (0.30 - 0.22 * t)
+        col = jit((0.07, 0.15, 0.08), rng, 0.10)
+        mb.cyl((bx, by, z0), (bx, by, z0 + h * 0.30), r, 0.01, 9, col, 'foliage')
+
+
+def _den_claw_log(mb, p0, p1, r, rng):
+    """Üstünde derin kurt pençesi çizikleri olan devrik kütük (bölge işareti)."""
+    bark = jit((0.24, 0.15, 0.09), rng, 0.06)
+    mb.cyl(p0, p1, r, r * 0.92, 10, bark, 'wood')
+    mb.cyl(p1, (p1[0] + (p1[0] - p0[0]) * 0.02, p1[1] + (p1[1] - p0[1]) * 0.02, p1[2]), r * 0.90, r * 0.90, 10, (0.55, 0.40, 0.24), 'wood')
+    d = Vector(p1) - Vector(p0)
+    L = d.length
+    dn = d.normalized()
+    side = dn.cross(Vector((0, 0, 1))).normalized()
+    for g in range(2):
+        mid = Vector(p0) + dn * L * (0.35 + 0.30 * g)
+        for s in range(4):
+            q = mid + dn * (s - 1.5) * 0.030 + side * (0.02 * s) + Vector((0, 0, r * 0.97))
+            mb.obox(q, dn * 0.0045, side * 0.075, Vector((0, 0, 0.006)), (0.10, 0.065, 0.04), 'wood')
+
+
+def _den_totem(mb, base, rng, h=1.15):
+    """Bölge sınırı totemi: kazık + kameraya bakan kurt kafatası (uzun burun, göz çukurları, azı dişleri),
+    asılı kurt postu, kemik çıngıraklar ve kızıl bez şeritleri."""
+    bx, by, bz = base
+    fwd = Vector((0.7071, 0.7071, 0.0))
+    rgt = Vector((0.7071, -0.7071, 0.0))
+    B = Vector((bx, by, bz))
+    wood = jit((0.26, 0.17, 0.10), rng, 0.06)
+    bone = (0.84, 0.80, 0.70)
+    dark = (0.03, 0.025, 0.02)
+    mb.cyl(tuple(B + Vector((0, 0, -0.06))), tuple(B + Vector((0, 0, h))), 0.052, 0.038, 8, wood, 'wood')
+    mb.cyl(tuple(B + Vector((0, 0, h))), tuple(B + Vector((0, 0, h + 0.12))), 0.038, 0.004, 8, wood, 'wood')
+    # Eğik, boynuz gibi iki yan dal (yatay terazi görünümü yerine)
+    for s in (-1, 1):
+        p0 = B + Vector((0, 0, h * 0.74))
+        p1 = p0 + rgt * (s * 0.26) + Vector((0, 0, 0.20))
+        p2 = p1 + rgt * (s * 0.08) + Vector((0, 0, 0.14))
+        mb.cyl(tuple(p0), tuple(p1), 0.024, 0.016, 6, wood, 'wood')
+        mb.cyl(tuple(p1), tuple(p2), 0.016, 0.005, 6, wood, 'wood')
+    # Kurt kafatası: kafatası kubbesi + kameraya uzanan sivrilen burun
+    sk = B + Vector((0, 0, h * 0.86)) + fwd * 0.05
+    mb.sphere(tuple(sk), 0.10, (1.0, 1.0, 0.82), bone, 'plaster', 14, 9)
+    mb.cyl(tuple(sk + fwd * 0.05), tuple(sk + fwd * 0.22 + Vector((0, 0, -0.06))), 0.060, 0.026, 10, bone, 'plaster')
+    for s in (-1, 1):
+        mb.sphere(tuple(sk + fwd * 0.07 + rgt * (s * 0.045) + Vector((0, 0, 0.02))), 0.026, (1, 1, 0.9), dark, 'plain', 8, 5)
+        mb.cyl(tuple(sk + fwd * 0.17 + rgt * (s * 0.025) + Vector((0, 0, -0.06))),
+               tuple(sk + fwd * 0.18 + rgt * (s * 0.025) + Vector((0, 0, -0.12))), 0.010, 0.002, 5, bone, 'plaster')
+        # Kulak/elmacık çıkıntısı
+        mb.cyl(tuple(sk + rgt * (s * 0.06) + Vector((0, 0, 0.05))), tuple(sk + rgt * (s * 0.12) + Vector((0, 0, 0.13))), 0.020, 0.004, 6, bone, 'plaster')
+    mb.sphere(tuple(sk + fwd * 0.22 + Vector((0, 0, -0.05))), 0.018, (1, 1, 0.8), dark, 'plain', 6, 4)
+    # Kazığa sarılı koyu kurt postu (kameraya bakan düzlemde)
+    pc = B + Vector((0, 0, h * 0.50)) + fwd * 0.05
+    pelt = [pc + rgt * (-0.11) + Vector((0, 0, 0.14)), pc + rgt * 0.11 + Vector((0, 0, 0.14)),
+            pc + rgt * 0.13 + Vector((0, 0, -0.10)), pc + rgt * 0.02 + Vector((0, 0, -0.24)),
+            pc + rgt * (-0.12) + Vector((0, 0, -0.12))]
+    mb.add([tuple(v) for v in pelt], [(0, 1, 2, 3, 4), (4, 3, 2, 1, 0)], (0.20, 0.18, 0.16), 'cloth', smooth=False)
+    # Kızıl bez şeritleri ve kemik çıngıraklar (kameraya dönük)
+    for s in (-1, 1):
+        top = B + Vector((0, 0, h * 0.74)) + rgt * (s * 0.20) + Vector((0, 0, 0.14))
+        strip = [top, top + rgt * (s * 0.06), top + rgt * (s * 0.10) + Vector((0, 0, -0.34)), top + rgt * (s * 0.03) + Vector((0, 0, -0.28))]
+        mb.add([tuple(v) for v in strip], [(0, 1, 2, 3), (3, 2, 1, 0)], (0.46, 0.06, 0.04), 'cloth', smooth=False)
+        hb = top + Vector((0, 0, -0.02)) + fwd * 0.02
+        mb.cyl(tuple(hb), tuple(hb + Vector((0, 0, -0.16))), 0.004, 0.004, 4, (0.30, 0.24, 0.16), 'cloth')
+        mb.cyl(tuple(hb + Vector((0, 0, -0.17)) + rgt * -0.04), tuple(hb + Vector((0, 0, -0.19)) + rgt * 0.04), 0.013, 0.011, 6, bone, 'plaster')
+
+
 def _build_wolf_den(coll, ruined=False, seed=540):
-    """Gerçek Mesh Boolean (DIFFERENCE) oyma granit mağara ağzı, 36° keskin kırık 'Kurt Dişi' kaya saçağı,
-    yüzeye sarılı eğri büğrü kuru çam kökleri, yosunlu kaya sırtı, ağarmış boynuz/kemikler, kırık kalkan & yırtık flama mızrak!
+    """Kurt İni v2: yuvarlatılmış granit kaya kütlelerinden doğal tepecik, kameraya bakan derin ve okunaklı mağara ağzı,
+    'Kurt Dişi' kaya saçağı, tepede kuru çam, kafatası totemi, pençe izli kütük, kemik yığını, eğrelti & yosun.
+    Yıkık hâli: saçak çökmüş, ağız moloz ile mühürlü, ağaç devrik.
     Mağara ağzı doğrudan izometrik kameraya (+X, +Y eksenine) bakar."""
     rng = random.Random(seed + (77 if ruined else 0))
     _make_wolf_den_ground_mat()
 
     fwd = Vector((0.7071, 0.7071, 0.0))
     rgt = Vector((0.7071, -0.7071, 0.0))
-    up  = Vector((0.0, 0.0, 1.0))
+    up = Vector((0.0, 0.0, 1.0))
 
     def lp(f, r, z):
         p = fwd * f + rgt * r + up * z
         return (p.x, p.y, p.z)
 
-    # 1) SIFIR KENAR İZLİ ALPHA-FEATHERED ÇAMUR/TOPRAK AVLUSU (Z = 0.006m)
+    # 1) Kenarı yumuşakça eriyen çamur avlu (pati izleriyle)
     mb_pad = MB()
-    pad_n = 28
-    pad_r = 2.18
-    mud_col = (0.14, 0.11, 0.075) if not ruined else (0.17, 0.14, 0.11)
+    pad_n, pad_r = 32, 2.25
+    mud_col = (0.15, 0.115, 0.078) if not ruined else (0.18, 0.15, 0.115)
     pverts = [(0.0, 0.0, 0.006)]
     for i in range(pad_n):
         a = 2 * math.pi * i / pad_n
-        pverts.append((math.cos(a) * pad_r, math.sin(a) * pad_r, 0.004))
+        rr = pad_r * (1.0 + 0.06 * math.sin(a * 3 + 0.7))
+        pverts.append((math.cos(a) * rr, math.sin(a) * rr, 0.004))
     pfaces = [(0, 1 + i, 1 + (i + 1) % pad_n) for i in range(pad_n)]
     mb_pad.add(pverts, pfaces, mud_col, 'wolf_den_pad', smooth=True)
     pad_ob = mb_pad.build(f'wolf_den_pad_{"r" if ruined else "a"}', coll)
     if hasattr(pad_ob, 'visible_shadow'):
         pad_ob.visible_shadow = False
 
-    # 2) KESKİN KIRIK GRANİT PLAKALAR + 36° 'KURT DİŞİ' KAYA SAÇAĞI + GERÇEK MESH BOOLEAN OYUK!
+    granite = (0.27, 0.27, 0.27)
+    granite_dk = (0.17, 0.17, 0.18)
+    granite_lt = (0.36, 0.35, 0.33)
+    moss = (0.16, 0.22, 0.10)
+
     mb_rock = MB()
-    slate_hi = (0.39, 0.42, 0.46)
-    slate_md = (0.27, 0.30, 0.35)
-    slate_dk = (0.18, 0.21, 0.25)
-    earth_rk = (0.22, 0.24, 0.18)
-    moss_cap = (0.18, 0.26, 0.13)
-
-    if not ruined:
-        # Arka-merkez keskin katmanlı kaya çekirdeği (Boolean ile oyulacak)
-        _jagged_slate_plate(mb_rock, lp(-0.46,  0.00, 0.62), (1.28, 1.34, 0.72), (0.04, -0.22, 0.785), slate_dk, rng, taper_tip=0.58)
-        _jagged_slate_plate(mb_rock, lp(-0.54, -0.44, 0.80), (0.98, 0.82, 0.64), (0.18, -0.30, 0.56), slate_md, rng, taper_tip=0.48)
-        _jagged_slate_plate(mb_rock, lp(-0.50,  0.46, 0.78), (0.96, 0.80, 0.62), (-0.16, -0.28, 1.00), slate_md, rng, taper_tip=0.48)
-
-        # Sol & Sağ keskin kemer payandaları (mağara ağzını çerçeveler)
-        _jagged_slate_plate(mb_rock, lp( 0.20, -0.88, 0.46), (0.86, 0.52, 0.56), (0.22,  0.14, 0.48), slate_md, rng, taper_tip=0.52)
-        _jagged_slate_plate(mb_rock, lp( 0.22,  0.86, 0.44), (0.88, 0.50, 0.54), (-0.24, 0.12, 1.06), slate_md, rng, taper_tip=0.52)
-        _jagged_slate_plate(mb_rock, lp( 0.74, -1.02, 0.22), (0.48, 0.36, 0.28), (0.14,  0.22, 0.34), earth_rk, rng, taper_tip=0.44)
-        _jagged_slate_plate(mb_rock, lp( 0.70,  0.98, 0.20), (0.46, 0.38, 0.26), (-0.18, 0.20, 1.18), earth_rk, rng, taper_tip=0.44)
-
-        # İKONİK 36°-40° ŞAHA KALKMIŞ 'KURT DİŞİ' KESKİN GRANİT SAÇAĞI (3 sivri açılı kaya kaması!)
-        # Üst yüzeyler (Normal.Z > 0) kışın temiz kar tutar; altı derin gölgede kalır!
-        _jagged_slate_plate(mb_rock, lp( 0.18,  0.00, 1.38), (1.36, 0.74, 0.30), ( 0.00, -0.66, 0.785), slate_hi, rng, taper_tip=0.22)
-        _jagged_slate_plate(mb_rock, lp(-0.08, -0.54, 1.14), (1.06, 0.48, 0.26), ( 0.18, -0.58, 0.56),  slate_md, rng, taper_tip=0.24)
-        _jagged_slate_plate(mb_rock, lp(-0.06,  0.56, 1.16), (1.08, 0.48, 0.26), (-0.18, -0.60, 0.98),  slate_hi, rng, taper_tip=0.24)
-        # Arka sivri tepe omurgası (40° yükselen dramatik kuzey kayası)
-        _jagged_slate_plate(mb_rock, lp(-0.46,  0.04, 1.48), (0.98, 0.62, 0.34), ( 0.05, -0.72, 0.80),  slate_hi, rng, taper_tip=0.18)
-
-        # Üst kaya oyuklarında ince koyu kuzey yosunu / toprak şapkası (arka sırt)
-        _jagged_slate_plate(mb_rock, lp(-0.62, -0.36, 1.24), (0.58, 0.46, 0.16), (0.14, -0.45, 0.62), moss_cap, rng, taper_tip=0.55)
-        _jagged_slate_plate(mb_rock, lp(-0.56,  0.42, 1.20), (0.54, 0.44, 0.15), (-0.12, -0.42, 0.94), moss_cap, rng, taper_tip=0.55)
-
-        rock_ob = mb_rock.build('wolf_den_rock', coll, bevel=0.010)
-
-        # GERÇEK MESH BOOLEAN (DIFFERENCE) MAĞARA OYUCU — daha geniş ve derin kemerli mağara ağzı!
-        mb_cut = MB()
-        cave_dark = (0.018, 0.020, 0.028)
-        n_ring = 16
-        tunnel_secs = [
-            ( 1.35, 0.74, 0.96),
-            ( 0.68, 0.70, 0.98),
-            ( 0.12, 0.64, 0.90),
-            (-0.42, 0.50, 0.70),
-            (-0.88, 0.26, 0.40),
-        ]
-        t_rings = []
-        for f_d, rw, rh in tunnel_secs:
-            ring = []
-            for i in range(n_ring):
-                ang = -0.15 + (math.pi + 0.30) * (i / (n_ring - 1))
-                rr_l = math.cos(ang) * rw
-                zz_l = max(-0.20, math.sin(ang) * rh)
-                ring.append(lp(f_d, rr_l, zz_l))
-            t_rings.append(ring)
-        t_verts = [p for r in t_rings for p in r]
-        t_faces = []
-        for r in range(len(t_rings) - 1):
-            b0, b1 = r * n_ring, (r + 1) * n_ring
-            for j in range(n_ring):
-                j2 = (j + 1) % n_ring
-                t_faces.append((b0 + j, b0 + j2, b1 + j2, b1 + j))
-        t_faces.append(list(range(n_ring))[::-1])
-        t_faces.append([((len(t_rings) - 1) * n_ring) + j for j in range(n_ring)])
-        mb_cut.add(t_verts, t_faces, cave_dark, 'rock', smooth=False)
-        cut_ob = mb_cut.build('wolf_den_cutter', coll)
-        _bm_c = bmesh.new()
-        _bm_c.from_mesh(cut_ob.data)
-        bmesh.ops.recalc_face_normals(_bm_c, faces=_bm_c.faces)
-        _bm_c.to_mesh(cut_ob.data)
-        _bm_c.free()
-        cut_ob.data.update()
-        cut_ob.hide_render = True
-        cut_ob.hide_viewport = True
-
-        bm = rock_ob.modifiers.new('CarveCave', 'BOOLEAN')
-        bm.operation = 'DIFFERENCE'
-        bm.object = cut_ob
-        if hasattr(bm, 'use_self'):
-            bm.use_self = True
-        for solver in ('EXACT', 'MANIFOLD', 'FLOAT'):
-            try:
-                bm.solver = solver
-                break
-            except Exception:
-                continue
-        # Derinlik garantisi için karanlık iç arka perde (oyuğun en dibinde!)
-        mb_back = MB()
-        _jagged_slate_plate(mb_back, lp(-0.56, 0.0, 0.42), (0.32, 0.64, 0.56), (0.0, 0.0, 0.785), (0.010, 0.012, 0.018), rng, taper_tip=0.75)
-        mb_back.build('wolf_den_interior', coll)
-        enable_micro_displacement(rock_ob, MAT.get('rock'))
-    else:
-        # ÇÖKMÜŞ KURT İNİ (wolf_den_ruined): üst 'Kurt Dişi' saçağı parçalanıp mağara ağzını tamamen mühürlemiş!
-        _jagged_slate_plate(mb_rock, lp(-0.56, -0.22, 0.44), (0.92, 0.86, 0.46), (0.14, -0.22, 0.64), slate_dk, rng, taper_tip=0.45)
-        _jagged_slate_plate(mb_rock, lp(-0.48,  0.42, 0.40), (0.86, 0.78, 0.42), (-0.18, -0.18, 0.96), slate_md, rng, taper_tip=0.48)
-        # Mağara ağzının üstüne yıkılmış dev kırık diş plakası (çapraz saplanmış!)
-        _jagged_slate_plate(mb_rock, lp( 0.14, -0.14, 0.50), (0.98, 0.58, 0.30), (0.36,  0.44, 0.58), slate_hi, rng, taper_tip=0.25)
-        _jagged_slate_plate(mb_rock, lp( 0.28,  0.44, 0.36), (0.76, 0.48, 0.26), (-0.42, 0.34, 0.94), slate_md, rng, taper_tip=0.30)
-        _jagged_slate_plate(mb_rock, lp( 0.56, -0.46, 0.26), (0.56, 0.42, 0.22), (0.24, -0.34, 0.42), slate_hi, rng, taper_tip=0.35)
-        for _ in range(11):
-            rf = rng.uniform(0.32, 1.38)
-            rr = rng.uniform(-0.98, 0.98)
-            rs = rng.uniform(0.14, 0.28)
-            _jagged_slate_plate(mb_rock, lp(rf, rr, rs * 0.42), (rs * 1.25, rs * 0.95, rs * 0.55),
-                                (rng.uniform(-0.5, 0.5), rng.uniform(-0.5, 0.5), rng.uniform(0, 3.14)), slate_md, rng, taper_tip=0.40)
-        rock_ob = mb_rock.build('wolf_den_ruined_rock', coll, bevel=0.008)
-        enable_micro_displacement(rock_ob, MAT.get('rock'))
-
-    # 3) KAYA SIRTININ DIŞINDAN SARAN EĞRİ BÜĞRÜ KURU ÇAM KÖKLERİ, BOYNUZ/KEMİKLER, KIRIK KALKAN & YIRTIK FLAMA MIZRAK!
     mb_prop = MB()
-    bark_dk = (0.22, 0.13, 0.07)
-    bark_lt = (0.32, 0.20, 0.11)
-    bone_c  = (0.80, 0.76, 0.66)
+    mb_void = MB()
+
+    if not ruined:
+        # 2) Tepecik gövdesi: arka büyük kütle + iki omuz + üst başlık (yuvarlak, aşınmış granit)
+        _den_boulder(mb_rock, lp(-0.78, 0.00, 0.62), (1.05, 1.30, 0.88), granite_dk, rng, 0.26)
+        _den_boulder(mb_rock, lp(-0.30, -1.02, 0.42), (0.78, 0.66, 0.60), granite, rng, 0.30)
+        _den_boulder(mb_rock, lp(-0.30, 1.02, 0.40), (0.76, 0.68, 0.58), granite, rng, 0.30)
+        _den_boulder(mb_rock, lp(-0.52, -0.38, 1.22), (0.62, 0.62, 0.48), granite_lt, rng, 0.24)
+        _den_boulder(mb_rock, lp(-0.56, 0.44, 1.20), (0.60, 0.58, 0.46), granite, rng, 0.24)
+        # Mağara pervazı: iki ağız kayası
+        _den_boulder(mb_rock, lp(0.26, -0.80, 0.36), (0.40, 0.36, 0.54), granite_lt, rng, 0.22)
+        _den_boulder(mb_rock, lp(0.28, 0.80, 0.34), (0.38, 0.36, 0.52), granite, rng, 0.22)
+        # Ön eteklerde küçük kayalar
+        for f, r, s in [(0.75, -1.05, 0.20), (0.62, 1.10, 0.22), (1.05, -0.55, 0.11), (0.98, 0.95, 0.12),
+                        (0.10, -1.45, 0.24), (0.05, 1.45, 0.23), (-1.30, -0.70, 0.30), (-1.30, 0.70, 0.28)]:
+            _den_boulder(mb_rock, lp(f, r, s * 0.55), (s * 1.25, s * 1.0, s * 0.85), granite, rng, 0.32, sub=2)
+        # İkonik 'Kurt Dişi' saçağı: ağzın üstüne uzanan keskin kayrak (öne doğru sivrilir)
+        _jagged_slate_plate(mb_rock, lp(0.26, 0.00, 1.02), (0.58, 1.00, 0.14), (0.0, -0.20, 0.785), granite_lt, rng, taper_tip=0.30)
+        _jagged_slate_plate(mb_rock, lp(0.05, -0.30, 1.12), (0.48, 0.50, 0.14), (0.10, -0.26, 0.60), granite, rng, taper_tip=0.32)
+        # Üst yüzeylerde yosun şapkaları
+        _den_boulder(mb_rock, lp(-0.62, -0.32, 1.58), (0.40, 0.38, 0.10), moss, rng, 0.22, sub=2)
+        _den_boulder(mb_rock, lp(-0.88, 0.30, 1.38), (0.44, 0.40, 0.10), moss, rng, 0.22, sub=2)
+
+        # 3) Derin mağara boşluğu: iç içe kararan üç kabuk (ağızdan içeri bakınca zifiri karanlık okunur)
+        for k, (f, sc_, col) in enumerate([(0.24, 1.00, (0.028, 0.026, 0.028)),
+                                           (0.06, 0.88, (0.010, 0.009, 0.011)),
+                                           (-0.14, 0.74, (0.003, 0.003, 0.004))]):
+            mb_void.sphere(lp(f, 0.0, 0.32 * sc_), 0.62 * sc_, (0.78, 0.92, 1.04), col, 'plain', 20, 12)
+        # Ağız eşiği: kurtların ezdiği koyu toprak dili
+        mb_void.sphere(lp(0.62, 0.0, 0.0), 0.46, (1.25, 1.0, 0.05), (0.07, 0.055, 0.04), 'plain', 14, 6)
+
+        # 4) Tepede kuru çam + yan sırtta canlı çam
+        _den_pine(mb_prop, lp(-0.70, 0.20, 1.55), 1.25, rng, dead=True)
+        _den_pine(mb_prop, lp(-1.10, -0.95, 0.70), 1.35, rng)
+        _den_pine(mb_prop, lp(-1.25, 1.05, 0.55), 0.95, rng)
+        # Kaya yüzeyine sarılan kökler
+        _add_gnarled_root(mb_prop, [lp(-0.70, 0.20, 1.58), lp(-0.40, 0.55, 1.30), lp(-0.10, 0.90, 0.80), lp(0.15, 1.15, 0.30), lp(0.40, 1.30, 0.02)],
+                          0.075, 0.020, (0.22, 0.14, 0.08), rng)
+        _add_gnarled_root(mb_prop, [lp(0.10, -0.25, 1.20), lp(0.40, -0.35, 1.00), lp(0.55, -0.42, 0.78)],
+                          0.040, 0.010, (0.26, 0.17, 0.10), rng)
+        # 5) Kafatası totemi (sol ön) ve pençe izli kütük (sağ ön)
+        _den_totem(mb_prop, lp(1.05, -1.05, 0.0), rng)
+        _den_claw_log(mb_prop, lp(0.80, 0.85, 0.09), lp(1.30, 0.30, 0.08), 0.085, rng)
+    else:
+        # ÇÖKMÜŞ İN: kütle alçalmış, saçak kırılıp ağzı kapatmış, moloz yelpazesi
+        _den_boulder(mb_rock, lp(-0.70, 0.00, 0.34), (1.00, 1.20, 0.52), granite_dk, rng, 0.30)
+        _den_boulder(mb_rock, lp(-0.25, -0.95, 0.32), (0.72, 0.62, 0.46), granite, rng, 0.32)
+        _den_boulder(mb_rock, lp(-0.25, 0.95, 0.30), (0.70, 0.62, 0.44), granite, rng, 0.32)
+        _den_boulder(mb_rock, lp(0.25, 0.05, 0.32), (0.55, 0.62, 0.40), granite_lt, rng, 0.28)
+        _jagged_slate_plate(mb_rock, lp(0.40, -0.10, 0.42), (0.60, 0.40, 0.13), (0.45, 0.35, 0.40), granite_lt, rng, taper_tip=0.35)
+        _jagged_slate_plate(mb_rock, lp(0.30, 0.45, 0.30), (0.46, 0.34, 0.12), (-0.40, 0.30, 1.10), granite, rng, taper_tip=0.35)
+        for _ in range(16):
+            f = rng.uniform(0.30, 1.40)
+            r = rng.uniform(-1.10, 1.10)
+            s = rng.uniform(0.07, 0.20)
+            _den_boulder(mb_rock, lp(f, r, s * 0.45), (s * 1.2, s, s * 0.75), granite, rng, 0.35, sub=2)
+        # Devrik çam (kökü havada)
+        bark = (0.20, 0.13, 0.08)
+        mb_prop.cyl(lp(-0.55, 0.30, 0.95), lp(0.65, 1.35, 0.10), 0.07, 0.02, 8, bark, 'wood')
+        for k in range(4):
+            mb_prop.cyl(lp(-0.55, 0.30, 0.95), lp(-0.80 + 0.12 * k, 0.05 + 0.15 * k, 1.20 + 0.05 * k), 0.025, 0.004, 5, bark, 'wood')
+        # Yere devrilmiş totem
+        mb_prop.cyl(lp(1.00, -1.10, 0.04), lp(1.35, -0.25, 0.05), 0.045, 0.034, 8, (0.26, 0.17, 0.10), 'wood')
+        mb_prop.sphere(lp(1.40, -0.20, 0.07), 0.075, (1.1, 1.1, 0.8), (0.80, 0.76, 0.66), 'plaster', 10, 6)
+        _den_claw_log(mb_prop, lp(0.90, 0.80, 0.08), lp(1.35, 0.30, 0.07), 0.08, rng)
+
+    rock_ob = mb_rock.build(f'wolf_den_rock_{"r" if ruined else "a"}', coll, bevel=0.006)
+    enable_micro_displacement(rock_ob, MAT.get('rock'))
+    if mb_void.v:
+        mb_void.build('wolf_den_void', coll)
+
+    # 6) Kemik yığını: ağzın önünde av artıkları (kaburga yayı, uzun kemikler, geyik kafatası)
+    bone_c = (0.80, 0.76, 0.66)
     bone_sh = (0.64, 0.59, 0.49)
-    rust_c  = (0.34, 0.18, 0.11)
-    shield_w = (0.38, 0.22, 0.10)
-
-    if not ruined:
-        # Sol & sağ kaya sırtının Dış YÜZEYİNE sarılmış görünür yaşlı kuru çam kökleri & tepede devrik kök gövdesi!
-        _add_gnarled_root(mb_prop, [
-            lp(-0.22, -0.18, 1.82), lp(0.08, -0.58, 1.54), lp(0.28, -0.96, 1.06),
-            lp(0.54, -1.24, 0.46),  lp(0.84, -1.36, 0.02),
-        ], 0.115, 0.028, bark_dk, rng)
-        _add_gnarled_root(mb_prop, [
-            lp(-0.18,  0.16, 1.80), lp(0.14,  0.62, 1.50), lp(0.34,  0.98, 0.98),
-            lp(0.58,  1.22, 0.40),  lp(0.88,  1.32, 0.02),
-        ], 0.105, 0.026, bark_lt, rng)
-        # Mağara ağzının üst dudağından sarkan kıvrık kuru kök dalları (dramatik çerçeve!)
-        _add_gnarled_root(mb_prop, [
-            lp(0.16, -0.34, 1.62), lp(0.48, -0.44, 1.38), lp(0.68, -0.56, 1.04),
-        ], 0.068, 0.016, bark_dk, rng)
-        _add_gnarled_root(mb_prop, [
-            lp(0.24,  0.28, 1.60), lp(0.56,  0.38, 1.36), lp(0.76,  0.48, 1.08),
-        ], 0.062, 0.015, bark_lt, rng)
-    else:
-        # Kırılmış, parçalanmış çam kökleri (molozların arasından dışarı fırlamış!)
-        _add_gnarled_root(mb_prop, [
-            lp(-0.26, -0.58, 0.78), lp(0.12, -0.92, 0.48), lp(0.54, -1.22, 0.04),
-        ], 0.095, 0.026, bark_dk, rng)
-        _add_gnarled_root(mb_prop, [
-            lp(-0.18,  0.54, 0.74), lp(0.18,  0.88, 0.42), lp(0.62,  1.16, 0.04),
-        ], 0.088, 0.024, bark_lt, rng)
-
-    # Giriş avlusunda ağarmış geyik kafatası & çok dallı boynuz (sol ön)
-    sk_p = lp(1.12, -0.62, 0.09)
-    mb_prop.sphere(sk_p, 0.115, (1.38, 0.80, 0.70), bone_c, 'plaster', 10, 6)
+    sk_p = lp(0.95, -0.35, 0.07)
+    mb_prop.sphere(sk_p, 0.095, (1.38, 0.80, 0.70), bone_c, 'plaster', 10, 6)
     for side in (-1, 1):
-        b0 = lp(1.06, -0.62 + side * 0.08, 0.13)
-        b1 = lp(0.96, -0.62 + side * 0.30, 0.26)
-        b2 = lp(0.86, -0.62 + side * 0.48, 0.42)
-        b3 = lp(1.02, -0.62 + side * 0.38, 0.36)
-        mb_prop.cyl(b0, b1, 0.026, 0.018, 6, bone_c, 'plaster')
-        mb_prop.cyl(b1, b2, 0.018, 0.006, 6, bone_c, 'plaster')
-        mb_prop.cyl(b1, b3, 0.014, 0.005, 5, bone_sh, 'plaster')
+        b0 = lp(0.90, -0.35 + side * 0.07, 0.11)
+        b1 = lp(0.80, -0.35 + side * 0.26, 0.22)
+        b2 = lp(0.72, -0.35 + side * 0.40, 0.36)
+        mb_prop.cyl(b0, b1, 0.022, 0.016, 6, bone_c, 'plaster')
+        mb_prop.cyl(b1, b2, 0.016, 0.005, 6, bone_c, 'plaster')
+    for ri in range(5):
+        rf = 1.12 + ri * 0.07
+        p_a = lp(rf, 0.18 + ri * 0.02, 0.025)
+        p_b = lp(rf - 0.04, 0.33, 0.10 - ri * 0.008)
+        p_c = lp(rf - 0.10, 0.46, 0.03)
+        mb_prop.cyl(p_a, p_b, 0.014, 0.011, 5, bone_c, 'plaster')
+        mb_prop.cyl(p_b, p_c, 0.011, 0.007, 5, bone_sh, 'plaster')
+    for bx0, by0, bx1, by1 in [(0.70, 0.10, 1.05, -0.05), (1.40, -0.30, 1.62, -0.55), (1.20, 0.70, 1.48, 0.86)]:
+        mb_prop.cyl(lp(bx0, by0, 0.028), lp(bx1, by1, 0.028), 0.019, 0.017, 6, bone_c, 'plaster')
+        mb_prop.sphere(lp(bx0, by0, 0.030), 0.027, (1, 1, 0.8), bone_c, 'plaster', 6, 4)
+        mb_prop.sphere(lp(bx1, by1, 0.030), 0.025, (1, 1, 0.8), bone_sh, 'plaster', 6, 4)
+    # Pati izleri (avlu çamuruna basılmış koyu oval izler, mağaraya doğru)
+    for k in range(7):
+        f = 1.75 - k * 0.17
+        r = (0.10 if k % 2 else -0.10) + 0.05 * math.sin(k)
+        c = lp(f, r, 0.008)
+        mb_prop.sphere(c, 0.034, (1.2, 1.0, 0.08), (0.06, 0.045, 0.03), 'plain', 8, 4)
+        for t in (-1, 0, 1):
+            tc = Vector(c) + fwd * 0.05 + rgt * (t * 0.022)
+            mb_prop.sphere(tuple(tc), 0.012, (1, 1, 0.08), (0.06, 0.045, 0.03), 'plain', 6, 3)
 
-    # Dağınık organik kaburga yayı ve uzun kemikler (ön avlu)
-    for ri in range(4):
-        rf = 1.20 + ri * 0.082
-        p_a = lp(rf, 0.12 + ri * 0.02, 0.028)
-        p_b = lp(rf - 0.05, 0.30 + ri * 0.01, 0.115 - ri * 0.01)
-        p_c = lp(rf - 0.12, 0.45, 0.036)
-        mb_prop.cyl(p_a, p_b, 0.016, 0.012, 5, bone_c, 'plaster')
-        mb_prop.cyl(p_b, p_c, 0.012, 0.008, 5, bone_sh, 'plaster')
-    for bx0, by0, bx1, by1 in [
-        (0.96, -0.02, 1.36, -0.22),
-        (1.26,  0.54, 1.52,  0.34),
-        (0.86,  0.74, 1.18,  0.90),
-    ]:
-        mb_prop.cyl(lp(bx0, by0, 0.030), lp(bx1, by1, 0.030), 0.021, 0.019, 6, bone_c, 'plaster')
-        mb_prop.sphere(lp(bx0, by0, 0.032), 0.030, (1, 1, 0.8), bone_c, 'plaster', 6, 4)
-        mb_prop.sphere(lp(bx1, by1, 0.032), 0.028, (1, 1, 0.8), bone_sh, 'plaster', 6, 4)
-
-    # Kırık yuvarlak ahşap kalkan (sağ ön) & saplanmış paslı mızrak + yırtık üçgen flama
-    sh_c = lp(1.08, 0.72, 0.09 if not ruined else 0.05)
-    sh_n = Vector((0.36, -0.45, 0.82)).normalized()
-    mb_prop.cyl(Vector(sh_c) - sh_n * 0.022, Vector(sh_c) + sh_n * 0.022, 0.28, 0.27, 12, shield_w, 'wood')
-    mb_prop.cyl(Vector(sh_c) - sh_n * 0.026, Vector(sh_c) + sh_n * 0.026, 0.295, 0.295, 12, rust_c, 'metal', caps=False)
-    mb_prop.sphere(Vector(sh_c) + sh_n * 0.034, 0.075, (1.0, 1.0, 0.55), rust_c, 'metal', 8, 5)
-    if not ruined:
-        sp0 = lp(0.98, 0.78, 0.04)
-        sp1 = lp(1.24, 1.04, 1.14)
-        mb_prop.cyl(sp0, sp1, 0.023, 0.018, 6, (0.28, 0.18, 0.10), 'wood')
-        mb_prop.cyl(lp(0.94, 0.74, 0.0), lp(1.00, 0.80, 0.20), 0.040, 0.008, 6, rust_c, 'metal')
-        # Yırtık üçgen savaş flaması (koyu kan kırmızısı üçgen kumaş şeridi — dikdörtgen değil!)
-        f_top = Vector(lp(1.18, 0.98, 0.98))
-        f_bot = Vector(lp(1.14, 0.94, 0.76))
-        f_tip = Vector(lp(1.36, 0.74, 0.80))
-        mb_prop.add([f_top, f_bot, f_tip], [(0, 1, 2), (2, 1, 0)], (0.42, 0.09, 0.07), 'cloth', smooth=False)
-    else:
-        mb_prop.cyl(lp(1.00, 0.76, 0.04), lp(1.48, 1.02, 0.16), 0.022, 0.016, 6, (0.28, 0.18, 0.10), 'wood')
-
-    # Kaya yarıklarında 5 koyu kuzey eğrelti otu & yosun demeti (doğayla organik kaynaşma)
-    for fx, fy, fz in [(-0.08, -1.10, 0.10), (0.18, 1.08, 0.10), (-0.72, 0.68, 0.16), (-0.68, -0.72, 0.14), (0.64, -1.06, 0.08)]:
-        for k in range(5):
-            ang = k * (math.pi * 2 / 5.0) + rng.uniform(-0.2, 0.2)
+    # 7) Eğrelti, kuru ot öbekleri ve yosun demetleri
+    for fx, fy, fz in [(-0.05, -1.20, 0.10), (0.20, 1.18, 0.10), (-0.80, 0.80, 0.16), (-0.75, -0.85, 0.14),
+                       (0.70, -1.20, 0.06), (1.40, 0.95, 0.02), (1.55, -0.95, 0.02)]:
+        n_bl = 6
+        for k in range(n_bl):
+            ang = k * (math.pi * 2 / n_bl) + rng.uniform(-0.2, 0.2)
             p0 = lp(fx, fy, fz)
-            p1 = (p0[0] + math.cos(ang) * 0.24, p0[1] + math.sin(ang) * 0.24, p0[2] + rng.uniform(0.14, 0.26))
-            mb_prop.cyl(p0, p1, 0.036, 0.006, 4, jit((0.13, 0.23, 0.07), rng, 0.16), 'leaf')
+            ln = rng.uniform(0.18, 0.28)
+            p1 = (p0[0] + math.cos(ang) * ln, p0[1] + math.sin(ang) * ln, p0[2] + rng.uniform(0.12, 0.24))
+            col = (0.13, 0.23, 0.07) if k % 2 else (0.36, 0.30, 0.14)
+            mb_prop.cyl(p0, p1, 0.030, 0.005, 4, jit(col, rng, 0.14), 'leaf')
 
-    mb_prop.build(f'wolf_den_props_{"r" if ruined else "a"}', coll, bevel=0.004)
+    mb_prop.build(f'wolf_den_props_{"r" if ruined else "a"}', coll, bevel=0.003)
+
+
+def _build_wolf_trap(coll, sprung=False, seed=610):
+    """Çelik kurt kapanı: çene halkaları + dişler, iki yaprak yay, tetik tablası, zincir ve ahşap kazık.
+    Açık: çeneler yere yatık, dişler yukarı · Kapanmış: çeneler dik, dişler kenetli (kanlı)."""
+    rng = random.Random(seed)
+    iron = (0.20, 0.20, 0.21)
+    iron_r = (0.30, 0.17, 0.09)
+    wood = (0.28, 0.18, 0.10)
+    mb = MB()
+    R = 0.36
+    # Toprağa yarı gömülü yaprak/toprak zemini
+    mb.sphere((0, 0, 0.0), 0.62, (1.0, 0.9, 0.04), (0.17, 0.13, 0.085), 'plain', 18, 6)
+    for k in range(9):
+        a = rng.uniform(0, 6.28)
+        rr = rng.uniform(0.35, 0.60)
+        c = (math.cos(a) * rr, math.sin(a) * rr * 0.9, 0.02)
+        mb.sphere(c, 0.045, (1.4, 0.8, 0.10), jit((0.26, 0.17, 0.07), rng, 0.2), 'leaf', 6, 3)
+    # Taban çubuğu (yay ekseni) ve tetik tablası
+    mb.cyl((-R - 0.32, 0, 0.035), (R + 0.32, 0, 0.035), 0.020, 0.020, 8, iron, 'metal')
+    mb.cyl((0, 0, 0.03), (0, 0, 0.050), 0.10, 0.10, 14, (0.12, 0.10, 0.09), 'metal')
+    # Yaprak yaylar (her iki uçta, U biçimli)
+    for s in (-1, 1):
+        x0 = s * (R + 0.05)
+        x1 = s * (R + 0.34)
+        lift = 0.02 if not sprung else 0.10
+        mb.cyl((x0, -0.05, 0.05), (x1, -0.04, 0.05 + lift), 0.016, 0.016, 6, iron, 'metal')
+        mb.cyl((x0, 0.05, 0.05), (x1, 0.04, 0.05 + lift), 0.016, 0.016, 6, iron, 'metal')
+        mb.cyl((x1, -0.05, 0.05 + lift), (x1, 0.05, 0.05 + lift), 0.022, 0.022, 6, iron, 'metal')
+    # Çeneler: yarım halka + dişler
+    n_seg, n_teeth = 14, 7
+    for side in (-1, 1):
+        pts = []
+        for i in range(n_seg + 1):
+            a = math.pi * i / n_seg
+            x = math.cos(a) * R
+            off = math.sin(a) * R
+            if not sprung:
+                pts.append(Vector((x, side * off, 0.045)))
+            else:
+                pts.append(Vector((x, side * 0.012, 0.045 + off * 0.95)))
+        for i in range(n_seg):
+            mb.cyl(tuple(pts[i]), tuple(pts[i + 1]), 0.019, 0.019, 6, iron, 'metal')
+        for t in range(n_teeth):
+            a = math.pi * (t + 0.5) / n_teeth
+            x = math.cos(a) * R
+            off = math.sin(a) * R
+            if not sprung:
+                b = Vector((x, side * off, 0.05))
+                tip = b + Vector((0, -side * 0.02, 0.065))
+            else:
+                b = Vector((x, side * 0.012, 0.045 + off * 0.95))
+                tip = b + Vector((0, -side * 0.035, -0.035))
+            mb.cyl(tuple(b), tuple(tip), 0.016, 0.002, 5, iron if t % 2 else iron_r, 'metal')
+    if sprung:
+        # Çeneler arasında koparılmış kürk tutamı ve kan lekeleri
+        mb.sphere((0.05, 0, 0.22), 0.07, (1.4, 0.6, 0.7), (0.28, 0.25, 0.22), 'cloth', 8, 5)
+        for k in range(5):
+            c = (rng.uniform(-0.40, 0.40), rng.uniform(-0.35, 0.35), 0.012)
+            mb.sphere(c, rng.uniform(0.03, 0.07), (1.3, 1.0, 0.08), (0.30, 0.03, 0.025), 'plain', 8, 3)
+    # Zincir: sarkan yolda sıralı, birbirine dik dönen oval halkalar + ahşap kazık
+    stake = Vector((0.10, 0.80, 0.0))
+    c0 = Vector((R + 0.33, 0.0, 0.06))
+    c1 = stake + Vector((0, 0, 0.10))
+    n_l = 9
+    for i in range(n_l):
+        t = (i + 0.5) / n_l
+        p = c0.lerp(c1, t)
+        p.z = max(0.02, p.z - 0.05 * math.sin(t * math.pi))
+        ax = (c1 - c0).normalized()
+        sd = ax.cross(Vector((0, 0, 1))).normalized() if i % 2 else Vector((0, 0, 1))
+        n_r = 8
+        ring_pts = []
+        for k in range(n_r):
+            a = 2 * math.pi * k / n_r
+            ring_pts.append(p + ax * (math.cos(a) * 0.050) + sd * (math.sin(a) * 0.026))
+        for k in range(n_r):
+            mb.cyl(tuple(ring_pts[k]), tuple(ring_pts[(k + 1) % n_r]), 0.008, 0.008, 5, iron, 'metal')
+    mb.cyl(tuple(stake + Vector((0, 0, -0.05))), tuple(stake + Vector((0, 0, 0.30))), 0.040, 0.034, 8, wood, 'wood')
+    mb.cyl(tuple(stake + Vector((0, 0, 0.30))), tuple(stake + Vector((0, 0, 0.34))), 0.046, 0.046, 8, (0.36, 0.24, 0.14), 'wood')
+    mb.build(f'wolf_trap_{"s" if sprung else "o"}', coll, bevel=0.003)
+
+
+def _build_wolf_totem(coll, seed=660):
+    """Kurt bölgesi sınır totemi (bölge kenarlarına serpilir)."""
+    rng = random.Random(seed)
+    mb = MB()
+    mb.sphere((0, 0, 0.0), 0.36, (1.0, 1.0, 0.05), (0.15, 0.12, 0.08), 'plain', 14, 5)
+    _den_boulder(mb, (-0.16, -0.10, 0.08), (0.16, 0.14, 0.12), (0.34, 0.35, 0.37), rng, 0.3, sub=2)
+    _den_boulder(mb, (0.12, -0.18, 0.06), (0.11, 0.10, 0.09), (0.30, 0.31, 0.33), rng, 0.3, sub=2)
+    _den_totem(mb, (0.0, 0.0, 0.0), rng, h=1.05)
+    for k in range(6):
+        a = k * 1.05 + rng.uniform(-0.2, 0.2)
+        p0 = (0.10 * math.cos(a), 0.10 * math.sin(a), 0.02)
+        p1 = (p0[0] + math.cos(a) * 0.18, p0[1] + math.sin(a) * 0.18, 0.16)
+        mb.cyl(p0, p1, 0.022, 0.004, 4, jit((0.33, 0.28, 0.12), rng, 0.15), 'leaf')
+    mb.build('wolf_totem', coll, bevel=0.003)
 
 
 # ---- 3D CYCLES HUD & SANDIK İKONLARI (128×128 -> client/assets/ui/) ----
@@ -795,11 +1001,11 @@ def render_blitz_structures(man):
         ('castle_keep_1', lambda c: _build_castle_keep(c, 1), 512, 2048, False),
         ('castle_keep_3', lambda c: _build_castle_keep(c, 3), 512, 2048, False),
         ('castle_keep_5', lambda c: _build_castle_keep(c, 5), 768, 2560, False),
-        ('outpost_frontier', lambda c: _build_outpost(c, 0.0, 1), 512, 2048, False),
-        ('outpost_frontier_lv2', lambda c: _build_outpost(c, 0.0, 2), 512, 2048, False),
-        ('outpost_frontier_lv3', lambda c: _build_outpost(c, 0.0, 3), 512, 2048, False),
-        ('outpost_frontier_lv4', lambda c: _build_outpost(c, 0.0, 4), 576, 2048, False),
-        ('outpost_frontier_lv5', lambda c: _build_outpost(c, 0.0, 5), 640, 2048, False),
+        ('outpost_frontier', lambda c: _build_outpost(c, 0.0, 1), 640, 2048, False),
+        ('outpost_frontier_lv2', lambda c: _build_outpost(c, 0.0, 2), 640, 2048, False),
+        ('outpost_frontier_lv3', lambda c: _build_outpost(c, 0.0, 3), 704, 2048, False),
+        ('outpost_frontier_lv4', lambda c: _build_outpost(c, 0.0, 4), 768, 2048, False),
+        ('outpost_frontier_lv5', lambda c: _build_outpost(c, 0.0, 5), 832, 2560, False),
         ('scout_tower_1', lambda c: _build_scout_tower(c, 1), 512, 2048, False),
         ('scout_tower_2', lambda c: _build_scout_tower(c, 2), 512, 2048, False),
         ('scout_tower_3', lambda c: _build_scout_tower(c, 3), 512, 2048, False),
@@ -813,6 +1019,9 @@ def render_blitz_structures(man):
         ('camp_goblin', lambda c: _build_camp_goblin(c, 0.0), 512, 2048, True),
         ('wolf_den', lambda c: _build_wolf_den(c, ruined=False), 640, 2048, False),
         ('wolf_den_ruined', lambda c: _build_wolf_den(c, ruined=True), 640, 2048, False),
+        ('wolf_trap', lambda c: _build_wolf_trap(c, sprung=False), 256, 1024, False),
+        ('wolf_trap_sprung', lambda c: _build_wolf_trap(c, sprung=True), 256, 1024, False),
+        ('wolf_totem', lambda c: _build_wolf_totem(c), 256, 1024, False),
         ('scout_rider', lambda c: _build_scout_rider(c), 384, 1536, False),
         ('battalion_banner', lambda c: _build_battalion_banner(c), 384, 1536, False),
     ]

@@ -1,0 +1,57 @@
+{
+ "music": {
+  "main": {
+   "loopSec": 91.428571,
+   "bpm": 84,
+   "bars": 32
+  },
+  "tension": {
+   "loopSec": 91.428571,
+   "syncWith": "main"
+  }
+ },
+ "sfx": {
+  "click": 3,
+  "cardOpen": 2,
+  "select": 3,
+  "order": 2,
+  "build": 2,
+  "upgrade": 1,
+  "towerTap": 2,
+  "deny": 1,
+  "attack": 2,
+  "horn": 1,
+  "reveal": 1,
+  "coin": 2,
+  "bow": 3,
+  "sword": 4,
+  "wolfBite": 2,
+  "wolfHowl": 1,
+  "wolfPackHowl": 1,
+  "denCollapse": 1,
+  "spawn": 2,
+  "death": 2,
+  "crumble": 2,
+  "victory": 1,
+  "defeat": 1,
+  "season_spring": 1,
+  "season_summer": 1,
+  "season_autumn": 1,
+  "season_winter": 1,
+  "clash": 4,
+  "shield": 3,
+  "grunt": 5,
+  "warcry": 2,
+  "volley": 3
+ },
+ "amb": {
+  "wind_soft": 48.0,
+  "wind_warm": 48.0,
+  "wind_gusty": 48.0,
+  "wind_cold": 48.0,
+  "wind_blizzard": 48.0,
+  "sea": 48.0,
+  "rain": 48.0,
+  "battle": 24.0
+ }
+}

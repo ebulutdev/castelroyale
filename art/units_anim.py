@@ -15,7 +15,7 @@
 from mathutils import Quaternion
 
 # Parçalar art/units/ altında; sıra önemli (sonraki dosya öncekilerin tanımlarını kullanır).
-UNIT_PARTS = ('core', 'gear', 'rig', 'motion_human', 'motion_horse', 'wolf', 'roster', 'render')
+UNIT_PARTS = ('core', 'gear', 'rig', 'motion_human', 'motion_horse', 'wolf', 'roster', 'heroes', 'render')
 _UNIT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() else os.getcwd(), 'units')
 for _part in UNIT_PARTS:
     _path = os.path.join(_UNIT_DIR, _part + '.py')

@@ -1025,7 +1025,7 @@ c.caustics_reflective = c.caustics_refractive = False
 r.resolution_x, r.resolution_y, r.resolution_percentage = Z.W, Z.H, int(OPT.get('scale', 100))
 r.fps = Z.FPS
 r.use_motion_blur, r.motion_blur_shutter = 'noblur' not in OPT, .5
-r.use_persistent_data = True
+r.use_persistent_data = False          # True iken bazı askerlerin rengi bozuluyor (siyah/mor)
 r.image_settings.file_format, r.image_settings.compression = 'PNG', 25
 sc.view_settings.view_transform, sc.view_settings.look = 'AgX', 'AgX - Medium High Contrast'
 cam.data.dof.use_dof = True

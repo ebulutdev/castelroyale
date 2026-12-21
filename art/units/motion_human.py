@@ -208,21 +208,33 @@ def gait(P, t, G, st, lean, arm_amp=1.0, run=False):
     plant_legs(P, {'L': (L[0], L[1], L[2]), 'R': (R[0], R[1], R[2])}, (px, 0.0, zp), rot)
     arms_carry(P, st, fwd * arm_amp)
     ph = 2 * math.pi * t
+    # Adım ritminde gövde eğimi nefesi + baş dengelemesi (göz hizası sabit kalır, kafa sallanmaz)
+    bob = math.sin(2 * ph - 0.6)
+    P.add('spine', x=(0.045 if run else 0.018) * bob)
+    P.add('head', x=-(0.040 if run else 0.016) * bob)
     if run:
         cape_sway(P, back=0.36 + 0.14 * math.sin(2 * ph - 1.1), side=0.10 * math.sin(ph - 0.8))
     else:
         cape_sway(P, back=0.14 + 0.07 * math.sin(2 * ph - 1.0), side=0.07 * math.sin(ph - 0.8))
 
 def h_walk(P, f, n, st):
-    gait(P, f / n, WALK, st, lean=-0.09, arm_amp=1.12)
+    t = f / n
+    gait(P, t, WALK, st, lean=-0.09, arm_amp=1.12)
+    if st == 'sword':
+        # Kılıç kolu salınımını bilek gecikmeli izler (kılıç kaskatı yatay durmaz, ağırlığı hissedilir)
+        P.add('wrR', x=0.16 * math.sin(2 * math.pi * t - 0.7))
+        P.add('shR', x=0.08 * math.sin(2 * math.pi * t))
 
 def h_run(P, f, n, st):
     gait(P, f / n, RUN, st, lean=-0.30, arm_amp=1.62, run=True)
     P.add('elR', x=0.60)
     if st == 'sword':
-        # Hücumda kalkanı göğüs önüne siper alır, kılıcı atılıma hazır tutar
+        # Hücumda kalkanı göğüs önüne siper alır; kılıç yukarı-çapraz hazır tutulur ve kolla birlikte pompalanır
+        t = f / n
         P.add('shL', x=0.18, y=0.22)
         P.add('elL', x=0.24)
+        P.add('wrR', x=0.58 + 0.20 * math.sin(2 * math.pi * t - 0.7))
+        P.add('shR', y=-0.10)
     else:
         P.add('elL', x=0.38)
 

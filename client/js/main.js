@@ -4,6 +4,8 @@ import { BlitzScene } from './scene.js';
 import { store, IS_MOBILE } from './store.js';
 import { getSavedProfile } from './perf.js';
 import { sfx, unlockAudio } from './sfx.js';
+import { LobbyUi } from './lobbyUi.js';
+import { zoneTypeLimit, zoneLimitMessage } from './buildLimits.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -29,6 +31,7 @@ const CARD_META = {
   15: { name: 'İzci',        role: 'Görüş',         r: 'r' },
   17: { name: 'Karakol',     role: 'Bölge al',      r: 'l' },
   18: { name: 'Şifa Sancağı', role: '+Can Alanı',   r: 'r' },
+  19: { name: 'Kurt Kapanı', role: 'Kurdu kıstırır', r: 'c' },
   1:  { name: 'Ahşap Duvar', role: '',            r: 'c' },
   2:  { name: 'Taş Duvar',   role: '',            r: 'c' },
   3:  { name: 'Okçu Kulesi', role: '',            r: 'r' },
@@ -36,7 +39,7 @@ const CARD_META = {
   5:  { name: 'Çifte Kule',  role: '',            r: 'e' },
   6:  { name: 'Mancınık',    role: '',            r: 'l' },
 };
-const UNIT_KIND_LIST = ['all', 'soldier', 'archer', 'knight', 'paladin'];
+const UNIT_KIND_LIST = ['all', 'soldier', 'archer', 'knight', 'paladin', 'commander'];
 const ROMAN_SQ = { 1: 'I', 2: 'II', 3: 'III' };
 
 // Kalın dolgulu ortaçağ vektör ve 3B oyun ikon seti
@@ -63,14 +66,19 @@ const UNIT_KIND_META = {
   archer:  { label: 'Okçu',    ico: UI_SVGS.bow },
   knight:  { label: 'Atlı',    ico: UI_SVGS.horse },
   paladin: { label: 'Şövalye', ico: UI_SVGS.crown },
+  commander: { label: 'Komutan', ico: UI_SVGS.pennant },
 };
 const CATS = [
   { id: 'army', name: 'Kışla', tiers: [11, 12] },
   { id: 'eco', name: 'Hizmet', tiers: [16, 13, 14, 15, 17, 18] },
-  { id: 'def', name: 'Savunma', tiers: [1, 2, 3, 4, 5, 6] },
+  { id: 'def', name: 'Savunma', tiers: [1, 2, 3, 4, 5, 6, 19] },
 ];
 
 export function toolCost(code) {
+  if (code === 19) {
+    const tc = store.config?.trapCost || { gold: 15, food: 0, wood: 20 };
+    return { gold: tc.gold || 0, food: tc.food || 0, wood: tc.wood || 0 };
+  }
   if (code === 18) {
     const bc = store.config?.bannerCost || { gold: 40, food: 0, wood: 30 };
     return { gold: bc.gold || 40, food: bc.food || 0, wood: bc.wood || 30 };
@@ -154,6 +162,10 @@ function cardArt(tier, team = 'blue') {
   }
   if (tier === 18) {
     return { bg: "url('assets/ui/banner_blue.webp')", wall: false };
+  }
+  if (tier === 19) {
+    const f = M.blitz_structures?.wolf_trap?.file || 'assets/props/wolf_trap.webp';
+    return { bg: `url('${f}')`, wall: false };
   }
   if (tier === 17) {
     const f = M.blitz_structures?.outpost_frontier?.file || 'assets/props/outpost_frontier.webp';
@@ -284,8 +296,12 @@ function buildPalette() {
           el.classList.remove('deny');
           void el.offsetWidth;
           el.classList.add('deny');
+          // Bina sınırı yüzünden kapalıysa nedenini ve nasıl açılacağını söyle
+          if (el._fullEverywhere && el._limMsg) showToast(el._limMsg, { dur: 3600 });
           return;
         }
+        // Odaktaki bölgede sınır dolu: araç yine seçilir (başka bölgeye kurulabilir) ama uyarı verilir
+        if (el.classList.contains('full') && el._limMsg && store.tool !== tier) showToast(el._limMsg, { dur: 3600 });
         haptic('medium');
         sfx.click?.();
         setTool(store.tool === tier ? 0 : tier);
@@ -340,29 +356,29 @@ function refreshCardStates() {
 
     let fullHere = false;
     let fullEverywhere = false;
-    if ((tier === 11 || tier === 12) && zid !== undefined && zid !== null) {
-      // Her alınan bölgede Atlı + Okçu TOPLAM en fazla 2 kışla!
-      const maxB = store.config?.maxBarracksPerZone || 2;
-      const haveB = store.structures.filter((s) => s.ownerId === me.id && s.zoneId === zid && (s.code === 11 || s.code === 12)).length;
-      fullHere = haveB >= maxB;
-      fullEverywhere = myZoneIds.length > 0 && myZoneIds.every((oz) =>
-        store.structures.filter((s) => s.ownerId === me.id && s.zoneId === oz && (s.code === 11 || s.code === 12)).length >= maxB
-      );
-      if (el._limEl) el._limEl.textContent = `${haveB}/${maxB}`;
-    } else if (tier >= 11 && tier !== 17 && tier !== 18 && zid !== undefined && zid !== null) {
-      const cfg = store.config?.camps?.[tier];
-      const maxP = cfg?.maxPerZone || 2;
-      const have = store.structures.filter((s) => s.ownerId === me.id && s.zoneId === zid && s.code === tier).length;
-      fullHere = have >= maxP;
-      fullEverywhere = myZoneIds.length > 0 && myZoneIds.every((oz) =>
-        store.structures.filter((s) => s.ownerId === me.id && s.zoneId === oz && s.code === tier).length >= maxP
-      );
-      if (el._limEl) el._limEl.textContent = `${have}/${maxP}`;
+    if (((tier >= 11 && tier <= 16) || (tier >= 3 && tier <= 6)) && zid !== undefined && zid !== null) {
+      // Kale bölgesi eski sınırlar; Karakol bölgesinde her yapı türünden Karakol Sv. kadar (Sv.1 → 1 … Sv.5 → 5)
+      const lim = zoneTypeLimit(me.id, zid, tier);
+      fullHere = !!zoneLimitMessage(me.id, zid, tier);
+      el._limMsg = fullHere ? zoneLimitMessage(me.id, zid, tier) : '';
+      fullEverywhere = myZoneIds.length > 0 && myZoneIds.every((oz) => {
+        const l = zoneTypeLimit(me.id, oz, tier);
+        // Sınırsız bölge (kule için kale bölgesi) ya da Kale/Karakolu olmayan bölge "dolu" sayılmaz/sayılır
+        const anchored = (store.structures || []).some((s) => s.ownerId === me.id && s.zoneId === oz && (s.code === 99 || s.code === 17) && s.hp > 0);
+        if (!anchored) return true;
+        return !!l && !!zoneLimitMessage(me.id, oz, tier);
+      });
+      if (el._limEl) el._limEl.textContent = lim ? `${lim.have}/${lim.max}` : '';
     } else if (tier === 17) {
       // Sınır Karakolu üst sınırı kaldırıldı: temiz olan her komşu bölgeye kurulabilir
       fullHere = false;
       fullEverywhere = false;
       if (el._limEl) el._limEl.textContent = `${myZoneIds.length}`;
+    } else if (tier === 19) {
+      const tCnt = Array.isArray(me.traps) ? me.traps.length : 0;
+      fullHere = false;
+      fullEverywhere = false;
+      if (el._limEl) el._limEl.textContent = tCnt > 0 ? `${tCnt}` : '';
     } else if (tier === 18) {
       const bCnt = Array.isArray(me.banners) ? me.banners.length : 0;
       fullHere = false;
@@ -376,6 +392,8 @@ function refreshCardStates() {
     const poor = me.gold < (cost.gold || 0) || me.food < (cost.food || 0) || me.wood < (cost.wood || 0) || locked || fullEverywhere;
     el.classList.toggle('poor', poor);
     el.classList.toggle('full', fullHere);
+    el._fullEverywhere = fullEverywhere;
+    if (!fullHere) el._limMsg = '';
   }
 }
 store.refreshCardStates = refreshCardStates;
@@ -505,12 +523,26 @@ function buildWarbandRail() {
     b.blur?.();
     const act = b.dataset.dm;
     if (act === 'confirm') {
+      // Yanlışlıkla yıkıma karşı: yükseltmeden hemen sonra (aynı yere hızlı tıklama) yık çalışmaz,
+      // ve yıkım iki adımlıdır — ilk dokunuş "Emin misin?" diye kurar, 3 sn içinde ikinci dokunuş yıkar.
+      if (performance.now() - (store._lastUpgradeTapAt || 0) < 1200) return;
+      if (!(store._demolishArmedUntil > performance.now())) {
+        store._demolishArmedUntil = performance.now() + 3000;
+        b.classList.add('armed');
+        refreshDemolishUi();
+        setTimeout(() => { if (!(store._demolishArmedUntil > performance.now())) { b.classList.remove('armed'); refreshDemolishUi(); } }, 3050);
+        return;
+      }
+      store._demolishArmedUntil = 0;
+      b.classList.remove('armed');
       const remIds = [...store.selectedStructIds].filter((id) => {
         const s = (store.structures || []).find((x) => x.id === id && x.ownerId === store.myPlayerId);
         return s && s.code !== 99 && s.code !== 17;
       });
       if (remIds.length > 0) store.removeBatch(remIds);
     } else if (act === 'upgrade') {
+      store._lastUpgradeTapAt = performance.now();
+      store._demolishArmedUntil = 0;
       if (store.selectedStructIds.size === 1) {
         const id = [...store.selectedStructIds][0];
         const s = (store.structures || []).find((x) => x.id === id && x.ownerId === store.myPlayerId);
@@ -968,7 +1000,16 @@ function refreshDemolishUi() {
 
   if (upgBtn) {
     const inProgress = !!(single && single.ug);
-    upgBtn.classList.toggle('hidden', !upg && !inProgress);
+    // Son seviyede buton gizlenmez: "Son Seviye" olarak kilitli durur. Böylece Yık butonu
+    // yükseltme butonunun yerine kaymaz (hızlı yükseltirken yanlışlıkla yıkım olmaz).
+    const maxed = !!single && !upg && !inProgress && single.code !== 17;
+    upgBtn.classList.toggle('hidden', !upg && !inProgress && !maxed);
+    upgBtn.classList.toggle('maxed', maxed);
+    if (maxed) {
+      upgBtn.disabled = true;
+      upgBtn.style.removeProperty('--upg-p');
+      setHtmlIfChanged(upgBtn, `${UI_SVGS.crown}<span>Son Seviye</span>`);
+    }
     upgBtn.classList.toggle('upgrading', inProgress);
     if (inProgress) {
       // Yükseltme sürüyor: buton devre dışı, geri sayım + ilerleme dolgusu gösterilir (DOM sabit kalır!)
@@ -989,7 +1030,7 @@ function refreshDemolishUi() {
         const secStr = `${Math.ceil(left)} sn`;
         if (timerEl && timerEl.textContent !== secStr) timerEl.textContent = secStr;
       }
-    } else if (upg) {
+    } else if (upg && !maxed) {
       const costHtml = [];
       if (upg.gold) costHtml.push(`<img src="assets/ui/ui_gold.webp" alt="" class="uc-res-ico">${upg.gold}`);
       if (upg.food) costHtml.push(`<img src="assets/ui/ui_food.webp" alt="" class="uc-res-ico">${upg.food}`);
@@ -1050,7 +1091,11 @@ function refreshDemolishUi() {
   if (btn) {
     btn.classList.toggle('hidden', single && removableN === 0);
     btn.disabled = removableN === 0;
-    const btnHtml = removableN > 0
+    const armed = store._demolishArmedUntil > performance.now();
+    btn.classList.toggle('armed', armed);
+    const btnHtml = armed
+      ? `${UI_SVGS.recycle}<span>Emin misin? Yık</span>`
+      : removableN > 0
       ? `${UI_SVGS.recycle}<span>Yık · +${refundG} / +${refundW}</span>`
       : `${UI_SVGS.recycle}<span>Yık</span>`;
     setHtmlIfChanged(btn, btnHtml);
@@ -1118,7 +1163,7 @@ function syncWarbandPortraits() {
   if (wbIconsSynced || !store.scene?.textures) return;
   const S = store.scene;
   let any = false;
-  for (const kind of ['soldier', 'archer', 'knight', 'paladin']) {
+  for (const kind of ['soldier', 'archer', 'knight', 'paladin', 'commander']) {
     const sl = wbTypeSlots[kind];
     if (!sl) continue;
     const texKey = S.textures.exists(`u_${kind}_blue`) ? `u_${kind}_blue` : (kind === 'paladin' && S.textures.exists('u_soldier_blue') ? 'u_soldier_blue' : null);
@@ -1143,8 +1188,8 @@ function refreshSelectionUi() {
     if (!aliveSet.has(id)) store.selectedUnitIds.delete(id);
   }
 
-  const byKind = { soldier: 0, archer: 0, knight: 0, paladin: 0 };
-  const selByKind = { soldier: 0, archer: 0, knight: 0, paladin: 0 };
+  const byKind = { soldier: 0, archer: 0, knight: 0, paladin: 0, commander: 0 };
+  const selByKind = { soldier: 0, archer: 0, knight: 0, paladin: 0, commander: 0 };
   const bySq = { 1: 0, 2: 0, 3: 0 };
   const selBySq = { 1: 0, 2: 0, 3: 0 };
 
@@ -1189,7 +1234,7 @@ function refreshSelectionUi() {
 
   const chipsWrap = $('tdCompChips');
   if (chipsWrap && selN > 0) {
-    const order = ['paladin', 'soldier', 'archer', 'knight'];
+    const order = ['commander', 'paladin', 'soldier', 'archer', 'knight'];
     const presentKinds = order.filter((k) => selByKind[k] > 0);
     const sig = presentKinds.map((k) => `${k}:${selByKind[k]}:${byKind[k]}`).join('|');
     if (chipsWrap.dataset.sig !== sig) {
@@ -1251,6 +1296,8 @@ async function boot() {
     const cRes = await fetch(store.manifest?.continent3d || 'assets/continent/meta.json');
     if (cRes.ok) store.continent3d = await cRes.json();
   } catch {}
+  store.mapId = 'm8';
+  if (store.continent3d) store.continent3dByMap.m8 = store.continent3d;
   buildPalette();
   buildWarbandRail();
 
@@ -1293,11 +1340,34 @@ function connectServer() {
   const savedNick = getSavedNick();
   if (nickInput && savedNick) nickInput.value = savedNick;
 
+  let inviteUsed = false;
   socket.on('connect', () => {
     socket.emit('auth', { token: getOrMakeToken(), nickname: (nickInput?.value || savedNick || '').trim(), inviteCode: urlInvite || null }, (res) => {
       if (!res?.ok) return showToast(res?.error || 'Bağlantı hatası');
-      applyContinentInit(res, !!res.reconnected);
+      if (res.profile) store.profile = res.profile;
+      if (res.continent) applyContinentInit(res, !!res.reconnected); // yeniden bağlanma: maç verisi ack ile de gelir
+      LobbyUi.onAuth(res);
+      if (!res.lobby && urlInvite && !inviteUsed && !res.reconnected) {
+        inviteUsed = true;
+        history.replaceState(null, '', location.pathname);
+        LobbyUi.joinByCode(urlInvite);
+      }
     });
+  });
+
+  LobbyUi.init({
+    getSocket: () => socket,
+    store,
+    showToast,
+    haptic,
+    sfx,
+    // Ana ekrana dönüş: vitrin kıtasını yeniden iste (auth, lobide olmayan oyuncuya vitrin gönderir)
+    onGoHome: () => {
+      document.getElementById('endModal')?.classList.add('hidden');
+      socket.emit('auth', { token: getOrMakeToken(), nickname: (nickInput?.value || getSavedNick() || '').trim() }, () => {});
+    },
+    // Esc ile oyun içi bir seçim/araç iptal edildiyse menü açılmaz
+    consumeGameEscape: () => performance.now() - (store._escConsumedAt || 0) < 80,
   });
 
   socket.on('continent:init', (payload) => applyContinentInit(payload, false));
@@ -1346,7 +1416,40 @@ function connectServer() {
 
   socket.on('continent:ended', (ev) => {
     if (ev.continentId !== store.continentId) return;
+    if (!store.myPlayerId) return; // yer seçimi/izleyici: sonuç kartı yalnız oyunculara
     store.mode = 'ended'; setTool(0); setDemolishMode(false); store.selectedUnitIds.clear(); refreshSelectionUi(); store.closeTray(); showEndModal(ev);
+  });
+}
+
+// Harita (2/3/6/8 kişilik) karo meta'sı. Hızlı oda değişiminde geç gelen eski yanıt yeni haritayı ezmesin diye
+// her istek sıra numarası alır; yalnız en son istenen harita uygulanır.
+let mapLoadSeq = 0;
+async function fetchMapMeta(mapId) {
+  if (store.continent3dByMap[mapId] !== undefined) return store.continent3dByMap[mapId];
+  const url = mapId === 'm8'
+    ? (store.manifest?.continent3d || 'assets/continent/meta.json')
+    : (store.manifest?.continentMaps?.[mapId] || `assets/continent_${mapId}/meta.json`);
+  let meta = null;
+  try {
+    const r = await fetch(url);
+    if (r.ok) meta = await r.json();
+  } catch {}
+  if (meta && meta.worldW && store.continent?.mapId === mapId && meta.worldW !== store.continent.worldW) meta = null; // yanlış harita
+  store.continent3dByMap[mapId] = meta;
+  return meta;
+}
+
+function ensureContinentMap(mapId) {
+  const seq = ++mapLoadSeq;
+  if (mapId === store.mapId) return;
+  // Eski haritanın görüntüsü yeni kıtanın altında bir an bile görünmesin: meta gelene kadar render'sız (okyanus + sınırlar)
+  store.mapId = mapId;
+  store.continent3d = null;
+  store.scene?.switchContinentMap(mapId);
+  fetchMapMeta(mapId).then((meta) => {
+    if (seq !== mapLoadSeq || store.mapId !== mapId) return;   // bu arada başka harita istendi
+    store.continent3d = meta;
+    store.scene?.switchContinentMap(mapId);
   });
 }
 
@@ -1355,13 +1458,15 @@ function applyContinentInit(data, isReconnect) {
   store.continentId = data.continentId; store.inviteCode = data.inviteCode;
   store.continent = data.continent; store.config = data.config;
   store.unitStats = data.config?.unitStats || null;
-  store.slots = data.slots || new Array(8).fill(null);
+  store.slots = data.slots || new Array(data.continent?.spawnZoneIds?.length || 8).fill(null);
   store.zoneOwners = data.zoneOwners || []; store.contestedZones = data.contestedZones || [];
   store.players = data.players || {}; store.season = data.season || 'spring';
   store.units = data.units || []; store.wolfDens = data.wolfDens || [];
   store.alliances = data.alliances || [];
   store.allianceProposals = data.allianceProposals || [];
   store.mountains = data.mountains || [];
+  store.terrainGrid = data.terrainGrid || null;
+  store._terrainGridDec = null;
   store.timeScale = data.timeScale || 1;
   store.elapsed = data.elapsed || 0; store.matchDur = data.matchDur || 720;
   store.lakesFrozen = !!data.lakesFrozen; store.leaderId = data.leaderId || null;
@@ -1373,7 +1478,6 @@ function applyContinentInit(data, isReconnect) {
     if (nickInput && !nickInput.value) nickInput.value = store.profile.nickname;
     $('landTrophies').textContent = String(store.profile.trophies ?? 0);
   }
-  $('landInviteCode').textContent = store.inviteCode || '----';
   $('endModal')?.classList.add('hidden');
   closeAllianceModal();
   closeStandingsModal();
@@ -1386,12 +1490,14 @@ function applyContinentInit(data, isReconnect) {
     enterPlayingMode(store.players[data.myPlayerId]?.homeZoneId, !isReconnect);
   } else {
     store.myPlayerId = null; store.mode = 'landing';
+    store.showcase = !!data.showcase;
     app.classList.remove('mode-playing'); app.classList.add('mode-landing');
     $('gameHud')?.setAttribute('aria-hidden', 'true');
   }
 
   updateLandingMeta();
   store.scene?.loadContinent(store.continent);
+  ensureContinentMap(store.continent?.mapId || 'm8');
   store.scene?.syncState();
   refreshSelectionUi();
   if (data.myPlayerId && store.players[data.myPlayerId]) {
@@ -1557,15 +1663,14 @@ function setupUiHandlers() {
     if (socket?.connected && store.mode === 'landing') socket.emit('auth', { token: getOrMakeToken(), nickname: val });
   });
 
-  $('btnCopyInvite')?.addEventListener('click', () => {
-    const code = store.inviteCode || '';
-    navigator.clipboard?.writeText(`${location.origin}/?invite=${code}`).catch(() => {});
-    showToast(`Kod kopyalandı: ${code}`);
-  });
+  $('btnCopyInvite')?.addEventListener('click', () => { haptic('light'); LobbyUi.joinByCode(''); });
 
   store.claimSlot = (slotIndex, quick = false) => {
     unlockAudio();
     if (!socket?.connected) return;
+    // Yer seçimindeyse kıyı ayır; ana ekrandaysa (vitrin) önce sunucu seçilmeli
+    if (LobbyUi.pickSlot(slotIndex)) return;
+    if (store.showcase || store.lobby) { showToast('Önce bir sunucuya katıl.'); LobbyUi.openBrowser(); return; }
     socket.emit('continent:claimSlot', { slotIndex, quick }, (res) => {
       if (res?.error) return showToast(res.error);
       sfx.build?.();
@@ -1576,15 +1681,17 @@ function setupUiHandlers() {
   store.buildBatch = (tier, cells) => {
     unlockAudio();
     socket?.emit('continent:buildBatch', { tier, cells }, (res) => {
-      if (res?.error) { sfx.deny?.(); return showToast(res.error); }
+      if (res?.error) { sfx.deny?.(); return showToast(res.error, { dur: res.limit ? 3600 : 1800 }); }
       sfx.build?.();
+      // Sürüklenen kulelerin bir kısmı karakol seviyesi sınırına takıldıysa nedenini göster
+      if (res?.warning) showToast(res.warning, { dur: 3600 });
     });
   };
 
   store.buildCamp = (code, gx, gy) => {
     unlockAudio();
     socket?.emit('continent:buildCamp', { code, gx, gy }, (res) => {
-      if (res?.error) { sfx.deny?.(); return showToast(res.error); }
+      if (res?.error) { sfx.deny?.(); return showToast(res.error, { dur: res.limit ? 3600 : 1800 }); }
       sfx.build?.();
       if (res?.label) showToast(`${res.label} kuruldu`);
       setTool(0);
@@ -1726,6 +1833,18 @@ function setupUiHandlers() {
     });
   };
 
+  store.placeTrap = (wx, wy) => {
+    unlockAudio();
+    socket?.emit('continent:placeTrap', { wx, wy }, (res) => {
+      if (res?.error) { sfx.deny?.(); return showToast(res.error); }
+      sfx.build?.();
+      const me = store.players?.[store.myPlayerId];
+      if (me && Array.isArray(res?.traps)) me.traps = res.traps;
+      store.refreshCardStates?.();
+      showToast('Kurt Kapanı kuruldu! Üstüne basan kurt kıstırılır');
+    });
+  };
+
   store.reformUnits = () => {
     unlockAudio();
     const unitIds = [...store.selectedUnitIds];
@@ -1832,12 +1951,14 @@ function setupUiHandlers() {
     }
   });
 
-  $('btnQuickDrop')?.addEventListener('click', () => { haptic('medium'); store.claimSlot(null, true); });
-  $('btnNewContinent')?.addEventListener('click', () => {
-    haptic('light');
-    socket?.emit('continent:newContinent', {});
+  $('btnQuickDrop')?.addEventListener('click', () => { haptic('medium'); unlockAudio(); LobbyUi.openBrowser(); });
+  $('btnQuickPlay')?.addEventListener('click', () => { unlockAudio(); LobbyUi.quickPlay(); });
+  $('btnPlayAgain')?.addEventListener('click', () => {
+    haptic('medium');
+    if (LobbyUi.inLobby) LobbyUi.returnToLobby().then((r) => { if (!r.error) $('endModal')?.classList.add('hidden'); });
+    else { $('endModal')?.classList.add('hidden'); LobbyUi.openBrowser(); }
   });
-  $('btnPlayAgain')?.addEventListener('click', () => socket?.emit('continent:newContinent', {}));
+  $('btnEndHome')?.addEventListener('click', () => { haptic('light'); LobbyUi.leave(); });
   $('seasonBadge')?.addEventListener('click', () => { haptic('light'); setTool(0); store.closeTray(); store.scene?.toggleWorldZoom(); });
 
   // Sağ üst #rRank rozetine tıklanınca Anlık Kıta Sıralama & İttifak Tablosunu aç/kapat
@@ -1882,6 +2003,8 @@ function setupUiHandlers() {
     if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
     const k = e.key.toLowerCase();
     if (k === 'escape') {
+      const busy = isStandingsModalOpen() || isAllianceModalOpen() || store.rallyPlacementMode || store.selectMode === 'box' || store.demolishMode || store.selectedStructIds.size > 0 || store.tool || store.selectedUnitIds.size > 0;
+      if (busy) store._escConsumedAt = performance.now();
       if (isStandingsModalOpen()) closeStandingsModal();
       else if (isAllianceModalOpen()) closeAllianceModal();
       else if (store.rallyPlacementMode) setRallyMode(false);

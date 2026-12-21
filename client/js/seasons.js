@@ -558,6 +558,10 @@ export class ClimateController {
     const tf = M.fx?.torch_flame;
     if (tf?.atlas && tf?.json) scene.load.atlas('torch_flame', tf.atlas, tf.json);
     if (M.fx?.torch_glow?.file) scene.load.image('torch_glow', M.fx.torch_glow.file);
+    // Blender: elde tutulan meşale (sap + demir kafes + alev, kendi ışığıyla aydınlanmış) + atlının kare kare el izi
+    const th = M.fx?.torch_held;
+    if (th?.atlas && th?.json) scene.load.atlas('torch_held', th.atlas, th.json);
+    if (M.fx?.knight_hand) scene.load.json('knight_hand', M.fx.knight_hand);
     const sa = M.fx?.snow_atlas;
     if (sa?.atlas && sa?.json) scene.load.atlas('snow_atlas', sa.atlas, sa.json);
   }
@@ -822,6 +826,9 @@ export class ClimateController {
     const b = cl.blend || 0;
     this._tSummer = this.season === 'summer' ? (1.0 - b) : (this.nextSeason === 'summer' ? b : 0.0);
     this._tAutumn = this.season === 'autumn' ? (1.0 - b) : (this.nextSeason === 'autumn' ? b : 0.0);
+    // Zemin kış ağırlığı hedefi ham sunucu blend'inden hesaplanır ve kendi başına süzülür: süzülen 'blend'
+    // mevsim sınırında 1 → 0'a atlatıldığı için (sonbahar → kış) nehir shader'ında küçük bir sıçrama oluyordu
+    this._tWinterGround = this.season === 'winter' ? (1.0 - b) : (this.nextSeason === 'winter' ? b : 0.0);
 
     // İlk senkronizasyonda anında doğru başlangıç değerine otur (ör. maça kışın ortasında girildiğinde)
     if (!this._syncedOnce) {
@@ -833,6 +840,7 @@ export class ClimateController {
       this.wetness = this._tWet;
       this.summer = this._tSummer;
       this.autumn = this._tAutumn;
+      this.winterGround = this._tWinterGround;
       this._syncSpritePipelines();
     }
     if (seasonChanged) this.syncGroundTextures();
@@ -851,6 +859,7 @@ export class ClimateController {
     if (this._tWet !== undefined) this.wetness += (this._tWet - this.wetness) * k;
     if (this._tSummer !== undefined) this.summer += (this._tSummer - this.summer) * k;
     if (this._tAutumn !== undefined) this.autumn += (this._tAutumn - this.autumn) * k;
+    if (this._tWinterGround !== undefined) this.winterGround = (this.winterGround ?? this._tWinterGround) + (this._tWinterGround - (this.winterGround ?? this._tWinterGround)) * Math.min(1, dt * 0.65);
 
     if (this.isWebGL) this._syncSpritePipelines();
 
@@ -876,8 +885,7 @@ export class ClimateController {
     // Nehir shader'ına 4 mevsim + zemin kış ağırlığı (winterGround) + bahar erimesi (thaw) aktar → 0 kıyı dikişi!
     const rPipe = this.scene.renderer?.pipelines?.get?.('River');
     if (rPipe && rPipe.setClimate) {
-      const b = this.blend || 0;
-      const winterGround = this.season === 'winter' ? (1.0 - b) : (this.nextSeason === 'winter' ? b : 0.0);
+      const winterGround = this.winterGround ?? 0;
       rPipe.setClimate(this.snow, this.wetness, this.summer, this.autumn, winterGround, this.thaw);
     }
   }

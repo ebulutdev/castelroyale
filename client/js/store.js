@@ -5,6 +5,9 @@ export const IS_MOBILE =
     window.matchMedia?.('(pointer: coarse)')?.matches ||
     /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || ''));
 
+/** Harita dokusu anahtarı: farklı haritaların karoları Phaser önbelleğinde çakışmasın */
+export const mapKey = (k, mapId = store.mapId) => `${mapId}_${k}`;
+
 export const store = {
   profile: null,
   continentId: null,
@@ -54,7 +57,9 @@ export const store = {
   lastSrvTs: 0,
   lastDtMs: 500,
   manifest: null,
-  continent3d: null,
+  continent3d: null,            // etkin haritanın Blender karo meta'sı
+  mapId: 'm8',                  // etkin harita (m2/m3/m6/m8) — doku anahtarlarının ön eki
+  continent3dByMap: {},         // mapId -> meta (yüklenenler önbellekte)
 
   // Aksiyonlar (main.js bağlar)
   claimSlot: () => {},
@@ -76,6 +81,7 @@ export const store = {
   breakAlliance: () => {},
   openAllianceModal: () => {},
   onDiplomacyEvent: () => {},
+  placeTrap: () => {},
   reformUnits: () => {},
   setRallyMode: () => {},
   setTool: () => {},
