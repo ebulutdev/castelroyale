@@ -4,14 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
   <meta name="theme-color" content="#070d14">
-  <title>Kule İttifakı — Blitz Kıta</title>
+  <title>Vowguard</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Alegreya+SC:wght@700;800&family=Alegreya:wght@700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Alegreya+SC:wght@700;800&family=Alegreya:wght@700&family=Manrope:wght@500;600;700;800&family=Almendra:ital,wght@0,400;0,700;1,400;1,700&family=Almendra+SC&family=Cinzel+Decorative:wght@700;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="lobby.css">
 </head>
 <body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <filter id="inkBleed" x="-2%" y="-5%" width="104%" height="110%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="1.1" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </svg>
 <div id="app" class="mode-landing">
   <div id="game"></div>
   <div id="vignette" aria-hidden="true"></div>
@@ -28,7 +34,7 @@
             <svg class="lord-edit-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.8 1.9l2.3 2.3-7.8 7.8-2.9.6.6-2.9 7.8-7.8zm-1.1 1.1L4.9 8.8l-.2 1.1 1.1-.2 5.8-5.8-.9-.9z"/></svg>
           </div>
           <span class="plate-div" aria-hidden="true"></span>
-          <div class="trophy-stat" title="Kupa ve Lig">
+          <div class="trophy-stat" title="Aylık Sıralama" role="button" tabindex="0" aria-label="Aylık global sıralamayı aç">
             <svg class="trophy-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M5 3h10v2h2.5a.5.5 0 0 1 .5.5V7c0 2.1-1.4 3.8-3.4 4.2A4.9 4.9 0 0 1 11 13.9V16h3v2H6v-2h3v-2.1a4.9 4.9 0 0 1-3.6-2.7C3.4 10.8 2 9.1 2 7V5.5a.5.5 0 0 1 .5-.5H5V3zm-1.5 3.5V7c0 1.2.7 2.2 1.8 2.6-.2-.7-.3-1.4-.3-2.1V6.5H3.5zm13 0H15v1c0 .7-.1 1.4-.3 2.1 1.1-.4 1.8-1.4 1.8-2.6v-.5z"/></svg>
             <b id="landTrophies">0</b>
           </div>
@@ -37,7 +43,7 @@
 
       <!-- Üst Orta: Kutusuz Kabartma Oyun Logosu -->
       <div class="land-brand">
-        <h1 class="brand-title">KULE İTTİFAKI</h1>
+        <h1 class="brand-title" aria-label="Vowguard"><span class="bt-flare" aria-hidden="true"></span>VOWGUARD<span class="bt-flare" aria-hidden="true"></span></h1>
         <div class="brand-ribbon">
                     <span>Sunucu Seç veya Hızlı Sefere Çık</span>
         </div>
@@ -45,10 +51,10 @@
 
       <!-- Sağ Üst: Pakt Davet Rozeti -->
       <div class="land-corner land-right">
-        <button id="btnCopyInvite" type="button" class="hud-plate-box pact-btn" title="Davet koduyla sunucuya katıl">
-          <span class="pact-lbl">KOD</span>
+        <button id="btnCopyInvite" type="button" class="hud-plate-box pact-btn" title="Davet koduyla sunucuya katıl" aria-label="Kodla katıl: davet kodu girerek sunucuya katıl">
+          <span class="pact-lbl">KODLA</span>
           <b id="landInviteCode">KATIL</b>
-          <svg class="copy-ico" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="7" y="7" width="9" height="10" rx="1.2" stroke="currentColor" stroke-width="2"/><path d="M4 13V4.5A1.5 1.5 0 0 1 5.5 3H13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <svg class="copy-ico" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M8 4.5H5.5A1.5 1.5 0 0 0 4 6v8a1.5 1.5 0 0 0 1.5 1.5H8M9 10h7m0 0-2.8-2.8M16 10l-2.8 2.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
       </div>
     </div>
@@ -60,7 +66,7 @@
           <img src="assets/ui/btn_horn.webp" alt="" class="cta-horn">
           <span class="cta-war-txt">SUNUCU SEÇ</span>
         </button>
-        <button id="btnQuickPlay" type="button" class="cta-quick" title="Uygun bir sunucuya hemen katıl ya da botlarla başla">Hızlı Sefer</button>
+        <button id="btnQuickPlay" type="button" class="cta-quick" title="Uygun bir sunucuya hemen katıl">Hızlı Sefer</button>
       </div>
     </div>
   </div>
@@ -314,6 +320,31 @@
           <tbody id="lbTableBody"></tbody>
         </table>
       </div>
+    </div>
+  </div>
+
+  <!-- AYLIK GLOBAL SIRALAMA: ana ekranda oyuncu plakasına tıklanınca açılır (sayfalı, ay sonu sıfırlanır) -->
+  <div id="monthlyModal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="mlTitle">
+    <div class="lb-modal-card ml-card">
+      <div class="lb-modal-head">
+        <div class="lb-title-stack">
+          <h3 id="mlTitle">Aylık Sıralama</h3>
+          <span class="ml-monthbar">
+            <button type="button" id="mlPrev" class="ml-nav" aria-label="Önceki ay">‹</button>
+            <b id="mlMonth"></b>
+            <button type="button" id="mlNext" class="ml-nav" aria-label="Sonraki ay">›</button>
+            <em id="mlReset"></em>
+          </span>
+        </div>
+        <div class="lb-head-actions">
+          <button type="button" id="mlClose" class="lb-close-x" aria-label="Kapat">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="ml-body" id="mlBody"></div>
+      <div class="ml-me" id="mlMe"></div>
+      <div class="ml-pager" id="mlPager"></div>
     </div>
   </div>
 

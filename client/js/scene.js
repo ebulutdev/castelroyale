@@ -5128,6 +5128,17 @@ export class BlitzScene extends Phaser.Scene {
             return;
           }
         }
+        // Masaüstü: sol tık emir vermez, konumlandırmayı kapatıp seçimi bırakır (emir = sağ tık).
+        // Böylece asker seçiliyken sol tıkla çıkıp hemen inşa edilebilir. Dokunmatikte tek dokunuş emir verir.
+        if (!this._isTouchPtr(p)) {
+          store.selectedUnitIds.clear();
+          store.selectedStructIds.clear();
+          sfx.click?.();
+          store.haptic?.('light');
+          store.onSelectionChanged();
+          store.onDemolishChanged();
+          return;
+        }
         this._issueCommandAt(wp.x, wp.y);
         return;
       }

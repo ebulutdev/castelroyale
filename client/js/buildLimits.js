@@ -17,6 +17,8 @@ export function zoneTypeLimit(playerId, zid, code) {
   const isTower = code >= 3 && code <= 6;
   const isCampType = code >= 11 && code <= 16;
   if (!isTower && !isCampType) return null;
+  // Savunma kuleleri Karakol seviyesine bağlı değildir: sahip olunan her bölgeye sınırsız eklenebilir
+  if (isTower) return null;
   const mine = (store.structures || []).filter((s) => s.ownerId === playerId && s.zoneId === zid && s.hp > 0);
   const have = mine.filter((s) => s.code === code).length;
   const label = labelOf(code);

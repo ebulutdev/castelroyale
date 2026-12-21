@@ -280,10 +280,10 @@ test('karakol bölgesinde her yapı türünden karakol seviyesi kadar kurulabili
   assert.ok(r2.error && r2.limit && /Sv\.2/.test(r2.error), `ikinci maden Sv.1'de reddedilmeli: ${r2.error}`);
   assert.ok(tryBuild(11, 0, 30).ok, 'ilk atlı kışlası kurulmalı');
   assert.ok(tryBuild(12, 0, -30).ok, 'farklı türde okçu kışlası da kurulabilmeli');
-  // Kule: Sv.1'de her kule türünden 1
+  // Kuleler Karakol seviyesine bağlı değil: sınırsız
   assert.strictEqual(c._zoneLimitError(B, zid, 3), null);
   addStruct(c, B, zid, 3, cellInZone(c, zid, 20, 20));
-  assert.ok(c._zoneLimitError(B, zid, 3), 'ikinci okçu kulesi reddedilmeli');
+  assert.strictEqual(c._zoneLimitError(B, zid, 3), null, 'kule sınırsız');
   assert.strictEqual(c._zoneLimitError(B, zid, 1), null, 'duvar sınırsız');
   // Karakol Sv.2 → her türden 2
   op.level = 2;

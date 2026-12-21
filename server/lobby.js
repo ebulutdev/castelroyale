@@ -11,7 +11,9 @@ const LOBBY_CFG = {
   maxLobbies: 200,
   maxSlots: 8,                 // en büyük harita (8 kişilik); odanın kendi yuva sayısı settings.mapSize
   minPlayersNoBots: 2,
-  countdownMs: 3000,
+  countdownMs: 7000,           // herkes hazır → 7 sn içinde sefer başlar; biri hazırdan çıkarsa sayaç durur
+  botStaggerMs: 700, botStaggerJitterMs: 1500, botReadyMs: 500, botReadyJitterMs: 1400, // bot katılım/hazır ritmi (gerçek oyuncu hissi)
+  botJoinWaitMs: 20_000,        // 20 sn kimse gelmezse boş kıyılara 'oyuncu' gibi botlar katılır
   memberGraceMs: 60_000,
   hostGraceMs: 30_000,
   hostAfkWarnMs: 60_000,
@@ -19,7 +21,7 @@ const LOBBY_CFG = {
   emptyLobbyTtlMs: 60_000,
   endedTtlMs: 5 * 60_000,
   listThrottleMs: 1500,
-  systemAutoStartMs: 30_000,
+  systemAutoStartMs: 30_000,   // (artık kullanılmıyor; geriye dönük uyum)
   deployEarlyLockMs: 3000,
   deployEarlyPickMs: 4000,
   durations: {
@@ -33,6 +35,13 @@ const LOBBY_CFG = {
 };
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPRSTUVYZ23456789';
+// Botlar lobide gerçek oyuncu gibi görünür: isim havuzu (Türk/Nordik karışık, tekrar etmez)
+const BOT_NAME_POOL = [
+  'Demir Bey', 'Kuzeyli Kurt', 'Fiyort Han', 'Buzul Alper', 'Gölge Tekin', 'Kızıl Kaya', 'Fırtına Oğuz', 'Taşyürek',
+  'Bozkurt Arda', 'Yıldırım Kağan', 'Çelik Batur', 'Kaan Aslan', 'Börte Hatun', 'Tonyukuk', 'Alp Er Tunga', 'Ejder Savaş',
+  'Kürşat', 'Sungur Bey', 'Gökhan Han', 'Umay', 'Tarkan', 'Boran', 'Aydın Kılıç', 'Korkut Ata',
+];
+const BOT_COLORS = ['#e11422', '#2f6cf0', '#f2d21b', '#19c8d8', '#8b3cf0', '#f58a1f', '#f063b8', '#ffffff'];
 const randCode = () => Array.from({ length: 5 }, () => CODE_CHARS[crypto.randomInt(CODE_CHARS.length)]).join('');
 const cleanText = (s, max) => String(s ?? '').replace(/[\u0000-\u001f\u007f<>"`\\]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
 
@@ -44,7 +53,9 @@ class Lobby {
     this.system = !!system;
     this.state = 'lobby';
     this.endsAt = 0;
-    this.autoStartAt = this.system ? Date.now() + LOBBY_CFG.systemAutoStartMs : 0;
+    this.autoStartAt = 0;
+    this.botsAt = 0;           // botların katılacağı an (0 = zamanlayıcı yok)
+    this.botsFilling = false;  // botlar sırayla katılıp hazır veriyor
     this.createdAt = Date.now();
     this.members = new Map(); // token -> member
     this.banned = new Set();
@@ -57,7 +68,6 @@ class Lobby {
     this._hostIdleSince = Date.now();
     this._afkSince = null;
     this._afkWarned = false;
-    if (this.system) this._setTimer('system', LOBBY_CFG.systemAutoStartMs, () => this._systemStart());
   }
 
   // ---------- ayarlar
@@ -98,6 +108,88 @@ class Lobby {
     for (const m of this.members.values()) { clearTimeout(m._graceT); m._graceT = null; }
   }
 
+  // ---------- botlar (lobide gerçek oyuncu gibi görünür; maç başında kıtada aynı isimlerle oynar)
+  _humans() { return [...this.members.values()].filter((m) => !m.isBot); }
+  _bots() { return [...this.members.values()].filter((m) => m.isBot); }
+
+  _clearBotTimers() {
+    for (const k of [...this._timers.keys()]) if (k === 'bots' || k.startsWith('bot:')) this._clearTimer(k);
+    this.botsAt = 0;
+    this.botsFilling = false;
+  }
+
+  _purgeBots() {
+    this._clearBotTimers();
+    for (const b of this._bots()) this.members.delete(b.token);
+  }
+
+  /** Lobide tek insan varsa 20 sn sonra boş kıyıları botlarla doldurma zamanlayıcısını kurar */
+  _armBotTimer() {
+    if (this.state !== 'lobby' || !this.settings.botFill) return;
+    if (this._timers.has('bots') || this.botsFilling || this._bots().length) return;
+    if (!this._humans().length || this.members.size >= this.settings.maxPlayers) return;
+    this.botsAt = Date.now() + LOBBY_CFG.botJoinWaitMs;
+    this._setTimer('bots', LOBBY_CFG.botJoinWaitMs, () => {
+      this.botsAt = 0;
+      // 20 sn içinde başka biri geldiyse (2+ insan) bot katılmaz; kalan kıyılar geri sayım başında dolar
+      if (this.state === 'lobby' && this._humans().length === 1) this._spawnBots(true);
+      this.changed();
+    });
+    this.changed();
+  }
+
+  _pickBotName() {
+    const used = new Set([...this.members.values()].map((m) => m.nickname));
+    const free = BOT_NAME_POOL.filter((n) => !used.has(n));
+    const pool = free.length ? free : BOT_NAME_POOL;
+    return pool[crypto.randomInt(pool.length)];
+  }
+
+  _addBotMember() {
+    if (this.members.size >= this.settings.maxPlayers) return null;
+    const token = `bot_${crypto.randomBytes(5).toString('hex')}`;
+    const used = new Set([...this.members.values()].map((m) => m.color));
+    const color = BOT_COLORS.find((c) => !used.has(c)) || BOT_COLORS[crypto.randomInt(BOT_COLORS.length)];
+    const m = {
+      token, memberId: crypto.randomBytes(4).toString('hex'), nickname: this._pickBotName(), color,
+      trophies: crypto.randomInt(0, 420), ready: false, locked: false, slotIndex: null,
+      socketId: null, connected: true, inResults: false, joinedAt: Date.now(), _graceT: null, isBot: true,
+    };
+    this.members.set(token, m);
+    return m;
+  }
+
+  /** Boş kıyılara botlar katılır. staggered=true: gerçek oyuncu gibi tek tek gelir, kısa süre sonra hazır verir */
+  _spawnBots(staggered) {
+    const need = this.settings.maxPlayers - this.members.size;
+    if (need <= 0) return;
+    if (!staggered) {
+      for (let i = 0; i < need; i++) { const b = this._addBotMember(); if (b) b.ready = true; }
+      return;
+    }
+    this.botsFilling = true;
+    let at = 0;
+    for (let i = 0; i < need; i++) {
+      at += LOBBY_CFG.botStaggerMs + crypto.randomInt(0, LOBBY_CFG.botStaggerJitterMs + 1);
+      const readyAfter = LOBBY_CFG.botReadyMs + crypto.randomInt(0, LOBBY_CFG.botReadyJitterMs + 1);
+      this._setTimer(`bot:j${i}`, at, () => {
+        if (this.state !== 'lobby' || !this._humans().length) return;
+        const b = this._addBotMember();
+        if (!b) return;
+        this.changed();
+        this._setTimer(`bot:r${i}`, readyAfter, () => {
+          if (this.state !== 'lobby') return;
+          b.ready = true;
+          if (i === need - 1 || this.members.size >= this.settings.maxPlayers && this._bots().every((x) => x.ready)) this.botsFilling = false;
+          this._evaluateStart();
+          this.changed();
+        });
+      });
+    }
+    // Son botun hazırı sonrası emniyet: gerekirse kilidi aç
+    this._setTimer('bot:done', at + LOBBY_CFG.botReadyMs + LOBBY_CFG.botReadyJitterMs + 1500, () => { this.botsFilling = false; this._evaluateStart(); this.changed(); });
+  }
+
   // ---------- üyelik
   join(profile, socket) {
     const existing = this.members.get(profile.token);
@@ -111,7 +203,12 @@ class Lobby {
     }
     if (this.banned.has(profile.token)) return { error: 'Bu sunucudan atıldın.' };
     if (this.state !== 'lobby') return { error: 'Sefer başladı, bu sunucuya artık katılınamaz.' };
-    if (this.members.size >= this.settings.maxPlayers) return { error: 'Sunucu dolu.' };
+    if (this.members.size >= this.settings.maxPlayers) {
+      // Dolu görünen oda botlarla doluysa gerçek oyuncu bir botun yerini alır
+      const bots = this._bots().sort((a, b) => b.joinedAt - a.joinedAt);
+      if (!bots.length) return { error: 'Sunucu dolu.' };
+      this.members.delete(bots[0].token);
+    }
     this.members.set(profile.token, {
       token: profile.token,
       memberId: crypto.randomBytes(4).toString('hex'),
@@ -124,6 +221,7 @@ class Lobby {
     });
     this._clearTimer('empty');
     if (!this.system && !this.hostToken) { this.hostToken = profile.token; this.touchHost(); }
+    this._armBotTimer();
     this.changed();
     return { ok: true };
   }
@@ -143,6 +241,7 @@ class Lobby {
     }
     if (this.state === 'countdown') this._abortCountdown();
     if (token === this.hostToken) this._transferHost(reason);
+    if (!this._humans().length) this._purgeBots(); // insan kalmadıysa botlar da çıkar (oda boşalıp kapanabilsin)
     if (!this.members.size) {
       this._setTimer('empty', LOBBY_CFG.emptyLobbyTtlMs, () => { if (!this.members.size) this.manager.remove(this); });
     }
@@ -156,7 +255,7 @@ class Lobby {
     if (socketId && m.socketId && m.socketId !== socketId) return; // eski sekme kapandı, yenisi bağlı
     m.connected = false;
     m.socketId = null;
-    if (this.state === 'lobby' || this.state === 'countdown') {
+    if (this.state === 'lobby' || this.state === 'countdown' || this.state === 'ended') {
       m.ready = false;
       if (this.state === 'countdown') this._abortCountdown();
       const grace = token === this.hostToken ? LOBBY_CFG.hostGraceMs : LOBBY_CFG.memberGraceMs;
@@ -164,7 +263,8 @@ class Lobby {
         m._graceT = null;
         if (this.members.get(token) !== m || m.connected) return;
         if (token === this.hostToken && this.members.size > 1) this._transferHost('disconnect');
-        if (this.state === 'lobby') this.leave(token, 'timeout');
+        // Maç sonu ekranında bağlantısı kopan oyuncu da düşer: hayalet üye yüzünden oda 'dolu/açık' görünmesin
+        if (this.state === 'lobby' || this.state === 'ended') this.leave(token, 'timeout');
         else this.changed();
       }, grace);
       m._graceT.unref?.();
@@ -193,7 +293,7 @@ class Lobby {
     if (this.system) return;
     const old = this.hostToken;
     const next = [...this.members.values()]
-      .filter((m) => m.token !== old && m.connected)
+      .filter((m) => m.token !== old && m.connected && !m.isBot)
       .sort((a, b) => (Number(b.ready) - Number(a.ready)) || (a.joinedAt - b.joinedAt))[0];
     this.hostToken = next ? next.token : (this.members.has(old) ? old : null);
     if (!next) return;
@@ -249,7 +349,7 @@ class Lobby {
   tickAfk(now) {
     if (this.system || this.state !== 'lobby' || !this.hostToken) { this._afkSince = null; return; }
     const host = this.members.get(this.hostToken);
-    const others = [...this.members.values()].filter((m) => m.token !== this.hostToken);
+    const others = this._humans().filter((m) => m.token !== this.hostToken);
     const waitingOnHost = !!host && !host.ready && others.length > 0 && others.every((m) => m.ready && m.connected);
     if (!waitingOnHost) { this._afkSince = null; this._afkWarned = false; return; }
     if (this._afkSince === null) this._afkSince = now;
@@ -270,13 +370,21 @@ class Lobby {
   _minPlayers() { return this.settings.botFill ? 1 : LOBBY_CFG.minPlayersNoBots; }
 
   _evaluateStart() {
-    if (this.state !== 'lobby') return;
-    if (this.system && Date.now() < this.autoStartAt) return; // sistem odası ilk 30 sn'de başkalarını bekler
+    if (this.state !== 'lobby' || this.botsFilling) return;
     const ms = [...this.members.values()];
-    if (ms.length < this._minPlayers() || !ms.every((m) => m.ready && m.connected)) return;
+    const humans = ms.filter((m) => !m.isBot);
+    if (!humans.length || !ms.every((m) => m.ready && m.connected)) return;
+    if (this.settings.botFill) {
+      // Tek insan hazırsa diğer oyuncular beklenir: 20 sn sonra botlar katılıp hazır verince başlar
+      if (humans.length < 2 && !this._bots().length) return;
+    } else if (humans.length < LOBBY_CFG.minPlayersNoBots) return;
+    // Başlarken kalan boş kıyılar da botlarla dolsun (isimleri odada görünür)
+    if (this.settings.botFill && ms.length < this.settings.maxPlayers) this._spawnBots(false);
+    this._clearBotTimers();
     this.state = 'countdown';
     this.endsAt = Date.now() + LOBBY_CFG.countdownMs;
     this._setTimer('countdown', LOBBY_CFG.countdownMs, () => this._enterDeploy());
+    this.changed();
   }
 
   _abortCountdown() {
@@ -284,26 +392,20 @@ class Lobby {
     this._clearTimer('countdown');
     this.state = 'lobby';
     this.endsAt = 0;
-  }
-
-  _systemStart() {
-    if (this.state !== 'lobby') return;
-    if (!this.members.size) return;
-    for (const m of this.members.values()) if (m.connected) m.ready = true;
-    // bağlantısı kopuk olan beklenmez
-    for (const m of [...this.members.values()]) if (!m.connected) this.leave(m.token, 'timeout');
-    this._evaluateStart();
-    this.changed();
+    this._armBotTimer();
   }
 
   _enterDeploy() {
     if (this.state !== 'countdown') return;
     const dur = LOBBY_CFG.durations[this.settings.duration];
+    // Lobideki botlar kıtada aynı isimlerle oynar (yer seçimine yalnız insanlar katılır)
+    const botNames = this._bots().map((b) => b.nickname);
+    for (const b of this._bots()) this.members.delete(b.token);
     this.continent = this.manager.blitz.createContinent({
       league: 1,
       lobbyId: this.id,
       players: this.settings.mapSize,
-      opts: { matchDur: dur.matchDur, tempo: dur.tempo, botFill: this.settings.botFill },
+      opts: { matchDur: dur.matchDur, tempo: dur.tempo, botFill: this.settings.botFill, botNames },
       onEnded: () => this.onMatchEnded(),
     });
     this.continent.status = 'deploy';
@@ -402,10 +504,6 @@ class Lobby {
       this.state = 'lobby';
       this.slotPicks.fill(null);
       for (const o of this.members.values()) { o.slotIndex = null; o.locked = false; o.ready = false; }
-      if (this.system) {
-        this.autoStartAt = Date.now() + LOBBY_CFG.systemAutoStartMs;
-        this._setTimer('system', LOBBY_CFG.systemAutoStartMs, () => this._systemStart());
-      }
       if (!this.system && !this.members.get(this.hostToken)?.connected) this._transferHost('disconnect');
       this.touchHost();
     } else if (this.state !== 'lobby') {
@@ -413,8 +511,16 @@ class Lobby {
     }
     m.inResults = false;
     m.ready = false;
+    this._armBotTimer();
     this.changed();
     return { ok: true };
+  }
+
+  /** Bağlı (canlı) üye sayısı: yalnız hayalet üyelerden oluşan oda listede/hızlı seferde açık gösterilmez */
+  connectedCount() {
+    let n = 0;
+    for (const m of this.members.values()) if (m.connected) n++;
+    return n;
   }
 
   changed() { this.manager._onLobbyChanged(this); }
@@ -446,7 +552,7 @@ class Lobby {
       inviteCode: this.inviteCode,
       settings: { ...this.settings },
       endsAt: this.endsAt,
-      autoStartAt: this.state === 'lobby' ? this.autoStartAt : 0,
+      botsAt: this.state === 'lobby' ? this.botsAt : 0, // "oyuncular bekleniyor" geri sayımı (botlar gerçek oyuncu gibi görünür)
       serverNow: now,
       matchNo: this.matchNo,
       continentId: this.continent?.id || null,
@@ -576,9 +682,10 @@ class LobbyManager {
     }
     const open = [...this.lobbies.values()]
       .filter((l) => l.state === 'lobby'
+        && l.connectedCount() > 0
         && l.settings.visibility === 'public'
         && !l.banned.has(profile.token)
-        && l.members.size < l.settings.maxPlayers)
+        && (l.members.size < l.settings.maxPlayers || l._bots().length))
       .sort((a, b) => (Number(b.system) - Number(a.system)) || (b.members.size - a.members.size) || (a.createdAt - b.createdAt));
     let l = open[0];
     if (!l) {
@@ -616,7 +723,7 @@ class LobbyManager {
 
   publicList() {
     return [...this.lobbies.values()]
-      .filter((l) => l.settings.visibility === 'public' && (l.state === 'lobby' || l.state === 'countdown') && l.members.size > 0)
+      .filter((l) => l.settings.visibility === 'public' && (l.state === 'lobby' || l.state === 'countdown') && l.connectedCount() > 0)
       .sort((a, b) => (Number(b.system) - Number(a.system)) || (b.members.size - a.members.size) || (b.createdAt - a.createdAt))
       .slice(0, 100)
       .map((l) => l.summary());

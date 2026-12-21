@@ -208,6 +208,28 @@ function isZoneUnderHomeAlarm(u, elapsed, zoneAlarmUntil, zoneOwners) {
   return until > elapsed;
 }
 
+/**
+ * Sınır çizgisi kuralı: asker yalnız atandığı ya da üzerinde durduğu bölgedeki düşmana kendiliğinden saldırır.
+ * Çizginin öbür yanındaki düşman görmezden gelinir (elle verilen hedef emri bu kurala takılmaz).
+ */
+function isInOwnCombatZone(u, other) {
+  if (u.zoneId >= 0 && other.zoneId === u.zoneId) return true;
+  const az = u.assignedZoneId;
+  if (az !== null && az !== undefined && az >= 0) return other.zoneId === az;
+  return u.zoneId < 0;
+}
+
+/**
+ * Sınır ötesi tek istisna: bana ya da bölgemdeki bir hedefe (_hitZone) o an saldıran düşman, yerimden kıpırdamadan
+ * menzilimdeyse karşılık görür. Takip / sınır geçişi yoktur.
+ */
+function canReturnFireAcrossBorder(u, other, st, d, elapsed = 0) {
+  if (d > st.range) return false;
+  if ((u.provokedUntil || 0) > elapsed && u.lastAttackerId === other.id) return true;
+  const hz = other._hitZone;
+  return hz !== undefined && hz >= 0 && (hz === u.zoneId || hz === u.assignedZoneId);
+}
+
 function canAcquireEnemyUnit(u, other, st, { elapsed, homeAlarm, zoneBattle, zoneOwners, assist = null }) {
   if (!u || !other || !st) return false;
   const d = Math.hypot(other.wx - u.wx, other.wy - u.wy);
@@ -217,7 +239,10 @@ function canAcquireEnemyUnit(u, other, st, { elapsed, homeAlarm, zoneBattle, zon
   const inTransit = isUnitInTransit(u);
   const isProvoker = (u.provokedUntil || 0) > elapsed && u.lastAttackerId === other.id;
 
-  // Temas: dibindeki düşman (sınırın öbür yanında olsa bile) her zaman karşılık görür
+  // Sınır çizgisi: komşu bölgedeki düşmana kendiliğinden saldırılmaz (yalnız saldırana, menzildeyse karşılık)
+  if (!isInOwnCombatZone(u, other)) return canReturnFireAcrossBorder(u, other, st, d, elapsed);
+
+  // Temas: aynı bölgede dibindeki düşman her zaman karşılık görür
   if (d <= st.range + MECHANICS_CONFIG.CONTACT_PAD) return true;
 
   if (inTransit) {
@@ -227,21 +252,17 @@ function canAcquireEnemyUnit(u, other, st, { elapsed, homeAlarm, zoneBattle, zon
     return false;
   }
 
-  // Menzilli Atış İstisnası ("Atış Serbest, Sınır Geçişi Yasak")
+  // Menzilli birlik kendi bölgesinde menziline giren düşmana serbestçe atış yapar
   if (st.ranged && d <= st.range) return true;
 
   // Emirsiz/varmış asker kendisine vuran düşmana karşılık verir (bölge sınırında sessizce ölmez)
   if (isProvoker && d <= Math.max(MECHANICS_CONFIG.RETALIATE_R, st.range)) return true;
 
-  // Yürümeyi gerektiren hedef asker ya bulunduğu ya da atandığı bölgede olmalı
-  const inMyZones = other.zoneId === assignedZid || (u.zoneId >= 0 && other.zoneId === u.zoneId);
-  if (assignedZid >= 0 && !inMyZones) return false;
-
   // Bölgede savaş sürüyor: aynı bölgedeki her düşman meşru hedef (boş boş bekleme yok)
-  if (zoneBattle && inMyZones) return true;
+  if (zoneBattle) return true;
 
   if (u.stance === 'defensive') {
-    if (homeAlarm && inMyZones) return true;
+    if (homeAlarm) return true;
     const distFromAnchor = Math.hypot(other.wx - u.anchorWx, other.wy - u.anchorWy);
     if (distFromAnchor > MECHANICS_CONFIG.DEFENSIVE_LEASH + st.range) return false;
   }
@@ -264,6 +285,8 @@ function canChaseEnemyUnit(u, target, st, d, { homeAlarm, zones, elapsed = 0, as
   const kiteLimit = isManualUnit ? MECHANICS_CONFIG.MANUAL_ANTI_KITE_SEC : MECHANICS_CONFIG.ANTI_KITE_SEC;
 
   if (!st.ranged && (u.chaseNoHitTime || 0) >= kiteLimit) return false;
+  // Sınır çizgisinin öbür yanındaki düşman kovalanmaz (yalnız oyuncunun elle seçtiği hedef takip edilir)
+  if (!isManualUnit && !isInOwnCombatZone(u, target)) return false;
   // Temas mesafesindeki düşman her durumda takip edilir (bir adım ötedeki rakibe sırtını dönme)
   if (d <= st.range + MECHANICS_CONFIG.CONTACT_PAD) return true;
 
@@ -286,12 +309,10 @@ function canChaseEnemyUnit(u, target, st, d, { homeAlarm, zones, elapsed = 0, as
     // Yoldaki birlik kovalamak için rotasındaki (bulunduğu / gittiği) bölgeler dışına sapmaz:
     // sınır ötesindeki devriye tüm orduyu komşu bölgeye çekemez.
     if (assist && d <= MECHANICS_CONFIG.ASSIST_R && Math.hypot(target.wx - assist.x, target.wy - assist.y) <= MECHANICS_CONFIG.ASSIST_R) return true;
-    if (target.zoneId >= 0 && target.zoneId !== u.zoneId && target.zoneId !== assignedZid) return false;
     return d <= MECHANICS_CONFIG.TRANSIT_MAX_DETOUR;
   }
   const isProvoker = (u.provokedUntil || 0) > elapsed && u.lastAttackerId === target.id;
   if (isProvoker && d <= Math.max(MECHANICS_CONFIG.RETALIATE_R, st.range)) return true;
-  if (assignedZid >= 0 && target.zoneId !== assignedZid && !(u.zoneId >= 0 && target.zoneId === u.zoneId)) return false;
   if (u.stance === 'defensive' && !homeAlarm) {
     if (Math.hypot(u.wx - u.anchorWx, u.wy - u.anchorWy) > MECHANICS_CONFIG.DEFENSIVE_LEASH) return false;
   }

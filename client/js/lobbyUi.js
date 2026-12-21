@@ -192,7 +192,7 @@ const BrowserScreen = {
 // ---------------------------------------------------------------- Sunucu kur
 /**
  * Ayarlar: form satırları yerine kabartma plaketler. Sahip için tıklanınca değer döner
- * (süre 8→12→18 dk, bot açık/kapalı, açık/davetli); oyuncu sayısında küçük −/+ vardır.
+ * (süre 8→12→18 dk, otomatik doldurma açık/kapalı, açık/davetli); oyuncu sayısında küçük −/+ vardır.
  */
 function rulePlaques(initial, { editable = true, onChange } = {}) {
   const s = { ...initial };
@@ -216,18 +216,19 @@ function rulePlaques(initial, { editable = true, onChange } = {}) {
     } }, d < 0 ? '−' : '+');
     lords.el.prepend(step(-1)); lords.el.append(step(1));
   }
-  const bots = plaque('bot', 'pl-bot', () => { s.botFill = !s.botFill; fire(); }, 'Boş kıyıları botlar doldurur');
+  const bots = plaque('bot', 'pl-bot', () => { s.botFill = !s.botFill; fire(); }, 'Boş kıyılar otomatik doldurulur');
   const vis = plaque('open', 'pl-vis', () => { s.visibility = s.visibility === 'private' ? 'public' : 'private'; fire(); }, 'Görünürlük');
   function paint() {
     const d = DURATIONS.find((x) => x.key === s.duration) || DURATIONS[1];
     dur.val.textContent = d.label; dur.el.title = d.title;
     lords.val.textContent = `${s.mapSize} kişilik`;
-    bots.val.textContent = s.botFill ? 'Bot' : 'Botsuz';
+    bots.val.textContent = s.botFill ? 'Dolu' : 'Boş kıyı';
     bots.el.classList.toggle('off', !s.botFill);
     vis.val.textContent = s.visibility === 'private' ? 'Davetli' : 'Açık';
     vis.el.querySelector('.pl-ico').innerHTML = `<svg viewBox="0 0 24 24">${ICONS[s.visibility === 'private' ? 'lock' : 'open']}</svg>`;
   }
-  wrap.append(dur.el, lords.el, bots.el, vis.el);
+  // Doldurma ayarı arayüzde gösterilmez (boş kıyılar her zaman otomatik dolar)
+  wrap.append(dur.el, lords.el, vis.el);
   paint();
   return wrap;
 }
@@ -316,7 +317,7 @@ const LobbyScreen = {
       const url = `${location.origin}${location.pathname}?invite=${cur.inviteCode}`;
       const done = () => ctx.showToast(`Davet kopyalandı: ${cur.inviteCode}`);
       if (navigator.share && document.documentElement.dataset.layout === 'phone') {
-        navigator.share({ title: 'Kule İttifakı', text: `${cur.name} sunucusuna katıl! Kod: ${cur.inviteCode}`, url }).catch(() => {});
+        navigator.share({ title: 'Vowguard', text: `${cur.name} sunucusuna katıl! Kod: ${cur.inviteCode}`, url }).catch(() => {});
       } else navigator.clipboard?.writeText(url).then(done, done);
     }
 
@@ -343,7 +344,7 @@ const LobbyScreen = {
         // Boş kıyılar tek satırda: kalabalık liste yerine boş mühür dizisi
         roster.append(h('li', { class: 'roster-row empty' },
           h('span', { class: 'empty-seals' }, ...Array.from({ length: free }, () => h('i', { class: 'kingdom-dot' }))),
-          h('span', { class: 'r-name', text: cur.settings.botFill ? 'botlar dolduracak' : 'boş kıyı' })));
+          h('span', { class: 'r-name', text: '' })));
       }
 
       const sig = JSON.stringify([cur.settings, cur.youAreHost]);
@@ -367,8 +368,9 @@ const LobbyScreen = {
       banner.replaceChildren();
       if (cur.state === 'countdown') {
         banner.append(h('b', { text: 'Sefer ' }), h('span', { class: 'cd', 'data-ends': String(cur.endsAt) }));
-      } else if (cur.system && cur.autoStartAt) {
-        banner.append(h('span', { text: 'Botlarla başlıyor ' }), h('span', { class: 'cd', 'data-ends': String(cur.autoStartAt) }));
+      } else if (notReady === 0 && cur.botsAt) {
+        // Herkes hazır ama oda dolmadı: diğer oyuncular beklenir (geri sayım bitince boş kıyılar dolar)
+        banner.append(h('span', { text: 'Oyuncular bekleniyor ' }), h('span', { class: 'cd', 'data-ends': String(cur.botsAt) }));
       } else if (cur.afkWarning) {
         banner.append(h('b', { text: cur.youAreHost ? 'Herkes seni bekliyor!' : 'Sahip bekleniyor…' }));
       } else if (notReady === 0) {

@@ -88,6 +88,14 @@ io.on('connection', (socket) => {
     lobbyId: typeof p.lobbyId === 'string' ? p.lobbyId.slice(0, 24) : null,
     inviteCode: typeof p.inviteCode === 'string' ? p.inviteCode.slice(0, 8) : null,
   })));
+  // Aylık global sıralama (sayfalı). Ay değişince tablo kendiliğinden yeni aya geçer; eski aylar geri gezilebilir.
+  socket.on('leaderboard:monthly', lobbyGuard((profile, p) => ({
+    ok: true,
+    ...dbStore.getMonthlyLeaderboard({
+      month: typeof p.month === 'string' ? p.month.slice(0, 7) : null,
+      page: p.page, pageSize: p.pageSize, token: profile.token,
+    }),
+  })));
   socket.on('lobby:quickPlay', lobbyGuard((profile) => lobbies.quickPlay(profile, socket)));
   socket.on('lobby:leave', lobbyGuard((profile) => lobbies.leaveCurrent(profile.token, socket)));
   socket.on('lobby:ready', lobbyGuard((profile, p) => inLobby(profile)?.setReady(profile.token, !!p.ready) || { error: 'Bir sunucuda değilsin.' }));

@@ -70,7 +70,7 @@ const UNIT_KIND_META = {
 };
 const CATS = [
   { id: 'army', name: 'Kışla', tiers: [11, 12] },
-  { id: 'eco', name: 'Hizmet', tiers: [16, 13, 14, 15, 17, 18] },
+  { id: 'eco', name: 'Hizmet', tiers: [16, 13, 14, 17, 18] },
   { id: 'def', name: 'Savunma', tiers: [1, 2, 3, 4, 5, 6, 19] },
 ];
 
@@ -368,7 +368,9 @@ function refreshCardStates() {
         if (!anchored) return true;
         return !!l && !!zoneLimitMessage(me.id, oz, tier);
       });
-      if (el._limEl) el._limEl.textContent = lim ? `${lim.have}/${lim.max}` : '';
+      // Kışla toplam sınırı (Atlı+Okçu) dolduysa sayaç da toplamı göstersin ki MAX ile tutarlı olsun
+      const brkFull = !!(lim && lim.barracksMax && lim.barracksHave >= lim.barracksMax);
+      if (el._limEl) el._limEl.textContent = lim ? (brkFull ? `${lim.barracksHave}/${lim.barracksMax}` : `${lim.have}/${lim.max}`) : '';
     } else if (tier === 17) {
       // Sınır Karakolu üst sınırı kaldırıldı: temiz olan her komşu bölgeye kurulabilir
       fullHere = false;
@@ -392,6 +394,8 @@ function refreshCardStates() {
     const poor = me.gold < (cost.gold || 0) || me.food < (cost.food || 0) || me.wood < (cost.wood || 0) || locked || fullEverywhere;
     el.classList.toggle('poor', poor);
     el.classList.toggle('full', fullHere);
+    // MAX rozeti: yalnızca sahip olunan TÜM bölgelerde artık inşa edilemiyorsa gösterilir
+    el.classList.toggle('maxed', fullEverywhere);
     el._fullEverywhere = fullEverywhere;
     if (!fullHere) el._limMsg = '';
   }
@@ -1650,17 +1654,37 @@ function showEndModal(ev) {
   $('endStandings').innerHTML = (ev.standings || [])
     .map((s, i) => {
       const isMe = s.id === store.myPlayerId || s.playerId === store.myPlayerId;
-      return `<div class="st-row${isMe ? ' me' : ''}"><span class="st-left"><b class="st-rank">#${i + 1}</b><span class="st-dot" style="background:${s.color}"></span><span>${s.nickname}</span></span><span class="st-meta">${s.score} puan · ${s.zones} bölge</span></div>`;
+      return `<div class="st-row${isMe ? ' me' : ''}"><span class="st-left"><b class="st-rank">#${i + 1}</b><span class="st-dot" style="background:${s.color}"></span><span>${escHtml(s.nickname)}</span></span><span class="st-meta">${s.score} puan · ${s.zones} bölge</span></div>`;
     })
     .join('');
 }
 
 function setupUiHandlers() {
+  setupMonthlyModal();
   const nickInput = $('nickInput');
-  nickInput?.addEventListener('change', () => {
-    const val = nickInput.value.trim().slice(0, 18);
+  // Takma ad: yazıldıkça (kısa gecikmeyle), Enter'a basınca ve odaktan çıkınca sunucuya kaydedilir.
+  // Sunucu profile kalıcı yazar; sunucu/lobi/sıralama/maç sonu ekranlarında tüm oyuncular bu adı görür.
+  let nickTimer = null;
+  const saveNick = () => {
+    clearTimeout(nickTimer);
+    const val = nickInput.value.replace(/\s+/g, ' ').trim().slice(0, 18);
+    if (!val) return; // boş ad kaydedilmez, mevcut ad korunur
     try { localStorage.setItem(NICK_KEY, val); } catch {}
-    if (socket?.connected && store.mode === 'landing') socket.emit('auth', { token: getOrMakeToken(), nickname: val });
+    if (socket?.connected && store.mode === 'landing') {
+      socket.emit('auth', { token: getOrMakeToken(), nickname: val }, (res) => {
+        if (res?.profile) {
+          store.profile = res.profile;
+          if (document.activeElement !== nickInput) nickInput.value = res.profile.nickname;
+        }
+      });
+    }
+  };
+  nickInput?.addEventListener('input', () => { clearTimeout(nickTimer); nickTimer = setTimeout(saveNick, 450); });
+  nickInput?.addEventListener('change', saveNick);
+  nickInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { saveNick(); nickInput.blur(); } });
+  nickInput?.addEventListener('blur', () => {
+    saveNick();
+    if (!nickInput.value.trim() && store.profile?.nickname) nickInput.value = store.profile.nickname;
   });
 
   $('btnCopyInvite')?.addEventListener('click', () => { haptic('light'); LobbyUi.joinByCode(''); });
@@ -2094,6 +2118,10 @@ function closeAllianceModal() {
 }
 
 window.__handleAllianceBack = () => {
+  if (isMonthlyModalOpen()) {
+    closeMonthlyModal();
+    return true;
+  }
   if (isStandingsModalOpen()) {
     closeStandingsModal();
     return true;
@@ -2273,7 +2301,7 @@ function renderAllianceVoteCards() {
   const myId = store.myPlayerId;
   const me = store.players?.[myId];
   if (!wrap || !myId || !me || store.mode !== 'playing') {
-    if (wrap) setHtmlIfChanged(wrap, '');
+    if (wrap && wrap.firstChild) wrap.replaceChildren();
     return;
   }
 
@@ -2281,42 +2309,69 @@ function renderAllianceVoteCards() {
     (pr) => Array.isArray(pr.requiredVoters) && pr.requiredVoters.includes(myId) && pr.votes?.[myId] !== 'yes'
   );
   if (!myPending.length) {
-    setHtmlIfChanged(wrap, '');
+    if (wrap.firstChild) wrap.replaceChildren();
     return;
   }
 
-  const cardsHtml = myPending.map((pr) => {
+  // Kartlar teklif kimliğine göre yerinde güncellenir: saniye sayacı değişince kart yeniden
+  // oluşturulmaz (giriş animasyonu tekrar tekrar oynamaz, düğmeler titremez).
+  const seen = new Set();
+  for (const pr of myPending) {
+    const key = String(pr.id);
+    seen.add(key);
     const sender = store.players?.[pr.senderId];
     const target = store.players?.[pr.targetId];
     const sName = escHtml(sender?.nickname || 'Krallık');
     const tName = escHtml(target?.nickname || 'Krallık');
     const isTeamApproval = !!(me.teamId && sender && sender.teamId === me.teamId && pr.targetId !== myId);
-    const tagTxt = isTeamApproval ? 'MÜTTEFİK EKİP ONAYI' : 'İTTİFAK DAVETİ';
+    const tagTxt = isTeamApproval ? 'Müttefik Ekip Onayı' : 'İttifak Daveti';
     const msgHtml = isTeamApproval
       ? `Müttefikin <b>${sName}</b>, <b>${tName}</b> devletini ittifaka davet etti. Katılsın mı?`
-      : `<b>${sName}</b>${sender?.allianceName ? ` (${escHtml(sender.allianceName)})` : ''} seninle ittifak kurmak istiyor!`;
+      : `<b>${sName}</b>${sender?.allianceName ? ` (${escHtml(sender.allianceName)})` : ''} seninle ittifak kurmak istiyor.`;
     const yesCount = Object.values(pr.votes || {}).filter((v) => v === 'yes').length;
     const totalNeed = (pr.requiredVoters?.length || 1) + 1;
     const secLeft = Math.max(1, Math.ceil(pr.expiresLeft || 1));
+    const metaTxt = `Ortak Birlik ${pr.jointArmy ?? 0} · Onay ${yesCount}/${totalNeed}`;
+    const col = sender?.color || '#8e1f17';
 
-    return `
-      <div class="ally-vote-card" style="--sender-col:${sender?.color || '#5effd8'}">
-        <div class="ally-vote-top">
-          <div class="ally-vote-copy">
-            <span class="ally-vote-tag">${tagTxt} · ${secLeft} sn</span>
-            <div class="ally-vote-msg">${msgHtml}</div>
-            <div class="ally-vote-meta">Ortak Birlik: ${pr.jointArmy ?? 0} · Onay: ${yesCount}/${totalNeed}</div>
+    let card = null;
+    for (const c of wrap.children) { if (c.dataset.propId === key) { card = c; break; } }
+    if (!card) {
+      card = document.createElement('div');
+      card.className = 'ally-scroll';
+      card.dataset.propId = key;
+      card.innerHTML = `
+        <div class="ally-scroll-body">
+          <div class="ally-scroll-head"><span class="ally-scroll-tag"></span><span class="ally-scroll-time"></span></div>
+          <div class="ally-scroll-msg"></div>
+          <div class="ally-scroll-foot">
+            <span class="ally-scroll-meta"></span>
+            <span class="ally-scroll-btns">
+              <button type="button" class="ally-seal no" data-vote-no="${pr.id}" title="Reddet">${UI_SVGS.cross}</button>
+              <button type="button" class="ally-seal yes" data-vote-yes="${pr.id}" title="Kabul Et">${UI_SVGS.check}</button>
+            </span>
           </div>
-          <div class="ally-vote-btns">
-            <button type="button" class="ally-v-btn yes" data-vote-yes="${pr.id}" title="Kabul Et">${UI_SVGS.check}</button>
-            <button type="button" class="ally-v-btn no" data-vote-no="${pr.id}" title="Reddet">${UI_SVGS.cross}</button>
-          </div>
-        </div>
-      </div>
-    `;
-  }).join('');
-
-  setHtmlIfChanged(wrap, cardsHtml);
+        </div>`;
+      wrap.appendChild(card);
+    }
+    card.style.setProperty('--sender-col', col);
+    const setTxt = (sel, v, html) => {
+      const el = card.querySelector(sel);
+      if (!el) return;
+      const key2 = html ? 'h' : 't';
+      if (el.dataset.v === key2 + v) return;
+      el.dataset.v = key2 + v;
+      if (html) el.innerHTML = v; else el.textContent = v;
+    };
+    setTxt('.ally-scroll-tag', tagTxt);
+    setTxt('.ally-scroll-time', `${secLeft} sn`);
+    setTxt('.ally-scroll-msg', msgHtml, true);
+    setTxt('.ally-scroll-meta', metaTxt);
+  }
+  for (const c of [...wrap.children]) {
+    if (!seen.has(c.dataset.propId)) c.remove();
+  }
+  wrap.dataset.lastHtml = '';
 }
 
 /** Sağ tarafta küçük yazı & kutu şeklinde diplomasi bildirimi gösterir (maks 3 kutu, otomatik sönümlü) */
@@ -2423,6 +2478,125 @@ function handleDiplomacyEvent(ev) {
 // ============================================================================
 // ANLIK KITA SIRALAMASI VE İTTİFAK BLOKLARI TABLOSU (#standingsModal)
 // ============================================================================
+
+// ============================================================================
+// AYLIK GLOBAL SIRALAMA (#monthlyModal) — ana ekranda oyuncu plakasına tıklanınca
+// ============================================================================
+const ML = { month: null, page: 1, data: null, busy: false };
+const ML_PAGE = 10;
+const MONTHS_TR = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
+const monthLabel = (key) => { const [y, m] = String(key || '').split('-').map(Number); return m ? `${MONTHS_TR[m - 1]} ${y}` : '—'; };
+
+function isMonthlyModalOpen() {
+  const el = $('monthlyModal');
+  return !!(el && !el.classList.contains('hidden'));
+}
+function closeMonthlyModal() { $('monthlyModal')?.classList.add('hidden'); }
+function openMonthlyModal() {
+  const el = $('monthlyModal');
+  if (!el) return;
+  ML.month = null; ML.page = 1;
+  el.classList.remove('hidden');
+  loadMonthly();
+}
+function loadMonthly() {
+  if (!socket?.connected) { renderMonthly(null, 'Sunucuya bağlı değil.'); return; }
+  ML.busy = true;
+  socket.emit('leaderboard:monthly', { month: ML.month, page: ML.page, pageSize: ML_PAGE }, (res) => {
+    ML.busy = false;
+    if (!res || res.error) { renderMonthly(null, res?.error || 'Sıralama alınamadı.'); return; }
+    ML.data = res; ML.month = res.month; ML.page = res.page;
+    renderMonthly(res);
+  });
+}
+const mlMedal = (r) => (r === 1 ? 'm1' : r === 2 ? 'm2' : 'm3');
+
+function renderMonthly(res, errMsg = '') {
+  const body = $('mlBody'), pager = $('mlPager'), meEl = $('mlMe');
+  if (!body) return;
+  if (!res) { body.innerHTML = `<div class="ml-empty">${escHtml(errMsg)}</div>`; pager.innerHTML = ''; meEl.innerHTML = ''; return; }
+
+  $('mlMonth').textContent = monthLabel(res.month);
+  const idx = res.months.indexOf(res.month);
+  $('mlPrev').disabled = !(idx >= 0 && idx < res.months.length - 1); // daha eski ay var mı
+  $('mlNext').disabled = !(idx > 0);
+  if (res.endsAt) {
+    const days = Math.max(0, Math.ceil((res.endsAt - Date.now()) / 86400000));
+    $('mlReset').textContent = days <= 1 ? 'Bu ay bugün sıfırlanıyor' : `Ay sonunda sıfırlanır · ${days} gün kaldı`;
+  } else {
+    $('mlReset').textContent = 'Arşiv';
+  }
+
+  if (!res.rows.length) {
+    body.innerHTML = '<div class="ml-empty">Bu ay henüz maç oynanmadı.<br>İlk puanı alan sen ol!</div>';
+    pager.innerHTML = ''; meEl.innerHTML = '';
+    return;
+  }
+
+  const podium = res.rows.filter((r) => r.rank <= 3);
+  const rest = res.rows.filter((r) => r.rank > 3);
+  const pod = podium.map((r) => `
+    <div class="ml-top ${mlMedal(r.rank)}${r.isMe ? ' me' : ''}">
+      <span class="ml-medal">${r.rank}</span>
+      <span class="ml-swatch" style="background:${escHtml(r.color || '#888')}"></span>
+      <span class="ml-name">${escHtml(r.nickname)}${r.isMe ? ' <em class="lb-you">sen</em>' : ''}</span>
+      <span class="ml-stat"><b>${r.points}</b> puan</span>
+      <span class="ml-sub">${r.wins} galibiyet · ${r.matches} maç</span>
+    </div>`).join('');
+  const rows = rest.map((r) => `
+    <tr class="${r.isMe ? 'is-me' : ''}">
+      <td class="col-rk"><span class="lb-rk">${r.rank}</span></td>
+      <td><div class="lb-kg-cell"><span class="lb-k-swatch" style="background:${escHtml(r.color || '#888')}"></span><span class="lb-kg-name">${escHtml(r.nickname)}${r.isMe ? ' <em class="lb-you">sen</em>' : ''}</span></div></td>
+      <td class="col-ar">${r.wins} gal.</td>
+      <td class="col-ar">${r.matches} maç</td>
+      <td class="col-sc">${r.points}</td>
+    </tr>`).join('');
+  body.innerHTML = (pod ? `<div class="ml-podium">${pod}</div>` : '')
+    + (rest.length ? `<div class="lb-table-wrap ml-table-wrap"><table class="lb-table ml-table"><thead><tr><th class="col-rk"></th><th></th><th class="col-ar">Galibiyet</th><th class="col-ar">Maç</th><th class="col-sc">Puan</th></tr></thead><tbody>${rows}</tbody></table></div>` : '');
+
+  meEl.innerHTML = res.me
+    ? `<span>Senin sıran</span><b>#${res.me.rank}</b><span>${res.me.points} puan · ${res.me.wins} galibiyet · ${res.me.matches} maç</span>`
+    : '<span>Bu ay henüz puanın yok.</span>';
+
+  // Sayfalama: ‹ 1 … 4 5 6 … 12 ›
+  const pages = res.pages, cur = res.page;
+  const nums = [];
+  for (let i = 1; i <= pages; i++) if (i === 1 || i === pages || Math.abs(i - cur) <= 1) nums.push(i);
+  let pg = `<button type="button" class="ml-pg" data-pg="${cur - 1}" ${cur <= 1 ? 'disabled' : ''}>‹</button>`;
+  let prev = 0;
+  for (const n of nums) {
+    if (n - prev > 1) pg += '<span class="ml-dots">…</span>';
+    pg += `<button type="button" class="ml-pg${n === cur ? ' on' : ''}" data-pg="${n}">${n}</button>`;
+    prev = n;
+  }
+  pg += `<button type="button" class="ml-pg" data-pg="${cur + 1}" ${cur >= pages ? 'disabled' : ''}>›</button>`;
+  pager.innerHTML = pages > 1 ? pg : '';
+}
+
+function setupMonthlyModal() {
+  const open = () => { haptic('light'); openMonthlyModal(); };
+  const plate = document.querySelector('.lord-plate');
+  plate?.addEventListener('click', (e) => {
+    if (e.target.closest('.lord-name-wrap')) return; // ad alanı düzenlenir
+    open();
+  });
+  plate?.querySelector('.trophy-stat')?.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+  $('mlClose')?.addEventListener('click', closeMonthlyModal);
+  $('monthlyModal')?.addEventListener('click', (e) => { if (e.target.id === 'monthlyModal') closeMonthlyModal(); });
+  $('mlPrev')?.addEventListener('click', () => {
+    const d = ML.data; if (!d || ML.busy) return;
+    const i = d.months.indexOf(d.month); if (i < d.months.length - 1) { ML.month = d.months[i + 1]; ML.page = 1; loadMonthly(); }
+  });
+  $('mlNext')?.addEventListener('click', () => {
+    const d = ML.data; if (!d || ML.busy) return;
+    const i = d.months.indexOf(d.month); if (i > 0) { ML.month = d.months[i - 1]; ML.page = 1; loadMonthly(); }
+  });
+  $('mlPager')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pg]'); if (!b || b.disabled || ML.busy) return;
+    ML.page = Number(b.dataset.pg) || 1; loadMonthly();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isMonthlyModalOpen()) closeMonthlyModal(); });
+}
 
 function isStandingsModalOpen() {
   const el = $('standingsModal');

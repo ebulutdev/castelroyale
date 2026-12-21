@@ -332,73 +332,92 @@ class SpatialGrid {
 // İzometrik perspektifte dikey uzamayı dengeleyen Y-ölçek katsayısı (formasyon & ayrıştırma uyumlu)
 const FORM_ISO_Y = 0.82;
 
-// Sınıf Bazlı 3-Hat Savaş & Kraliyet Toplanma Meydanı Formasyonu:
-//  1. Hat (+fwd): Merkezde Şövalye (paladin), sağ/sol yanında Kılıçlı (soldier)
-//  Kanatlar (±right): Ön hattın açık sol/sağ kanatlarında Atlı (knight)
-//  2. Hat (-fwd): Okçu (archer) yaylım hattı
+// Sınıf Bazlı Otomatik Savaş & Toplanma Formasyonu (ön → arka):
+//  1. Hat  : Ağır piyade komutanın hemen arkasında, en güçlüsü (Şövalye) ortada, Kılıçlılar iki yana doğru genişler (kalkan duvarı)
+//  Komuta  : Baş Komutan / kahraman her zaman en önde, tam merkezde (ordunun başında yürür)
+//  2. Hat  : Okçular komuta hattının arkasında, ortalanmış yaylım sırası
+//  Kanatlar: Atlılar iki yanda, ön hatla aynı derinlikte (simetrik dağılır)
+// Her satır merkezden dışa doğru doldurulur; yarım kalan sıra da ortalanır, böylece grup hep dengeli görünür.
 function computeTacticalSlots(units, cx, cy, fwdX, fwdY, { tight = false } = {}) {
   const fLen = Math.hypot(fwdX, fwdY) || 1;
   const fx = fwdX / fLen, fy = fwdY / fLen;
   const rightX = -fy, rightY = fx;
-  const front = [], flanks = [], back = [];
+  const BASE = new Set(['archer', 'knight', 'soldier', 'paladin']);
+  const front = [], flanks = [], back = [], heroes = [];
   for (const u of units) {
-    if (u.kind === 'archer') back.push(u);
+    if (!BASE.has(u.kind)) heroes.push(u);
+    else if (u.kind === 'archer') back.push(u);
     else if (u.kind === 'knight') flanks.push(u);
     else front.push(u);
   }
+  // Ön hat: Şövalye önce (merkeze), sonra Kılıçlı
   front.sort((a, b) => (a.kind === 'paladin' ? 0 : 1) - (b.kind === 'paladin' ? 0 : 1) || a.id - b.id);
-  const orderedFront = [];
-  front.forEach((u, idx) => (idx % 2 === 0 ? orderedFront.push(u) : orderedFront.unshift(u)));
   back.sort((a, b) => a.id - b.id);
   flanks.sort((a, b) => a.id - b.id);
+  heroes.sort((a, b) => a.id - b.id);
 
-  // Sınıf taban yarıçaplarıyla %100 çakışmasız sıkı aralıklar (sp > 2*paladin.rad=15.2, knightSp > 2*knight.rad=17.2)
+  // Sınıf taban yarıçaplarıyla çakışmasız sıkı aralıklar (sp > 2*paladin.rad=15.2, knightSp > 2*knight.rad=17.2)
   const sp = tight ? 15.5 : 16.5;
   const rowSp = 15.5;
   const knightSp = 19.5;
   const knightRowSp = 19.5;
+  const lineGap = tight ? 4 : 6; // hatlar arası ek boşluk (rowSp üstüne)
 
-  const calcGrid = (n) => {
-    if (!n) return { rows: 0, cols: 0 };
-    const idealCols = Math.max(5, Math.ceil(Math.sqrt(n * 2.5)));
-    const rows = Math.ceil(n / idealCols);
-    const cols = Math.ceil(n / rows);
-    return { rows, cols };
+  // Geniş ve sığ hat: 10 birlik → 5×2, 24 birlik → 8×3
+  const colsFor = (n) => (n <= 0 ? 0 : Math.min(n, Math.max(5, Math.ceil(Math.sqrt(n * 2.5)))));
+  // Sıraları ata: her sıra en fazla `cols` birim, merkezden dışa doğru (öncelik sırasına göre)
+  const buildRows = (arr) => {
+    const cols = colsFor(arr.length);
+    const rows = [];
+    for (let i = 0; i < arr.length; i += cols) {
+      const chunk = arr.slice(i, i + cols);
+      const ordered = [];
+      chunk.forEach((u, idx) => (idx % 2 === 0 ? ordered.push(u) : ordered.unshift(u)));
+      rows.push(ordered);
+    }
+    return rows;
   };
+  const frontRows = buildRows(front);
+  const backRows = buildRows(back);
+  // Komutan/kahramanlar tek sırada ortalanır (çok kahramanda yana genişler)
+  const heroRows = heroes.length ? buildRows(heroes) : [];
 
-  const fg = calcGrid(orderedFront.length);
-  const bg = calcGrid(back.length);
-  const lineGap = (fg.rows > 0 && bg.rows > 0) ? (tight ? 17.5 : 21.0) : 0;
-  const frontSpan = fg.rows > 0 ? (fg.rows - 1) * rowSp : 0;
-  const backSpan = bg.rows > 0 ? (bg.rows - 1) * rowSp : 0;
-  const totalSpan = frontSpan + lineGap + backSpan;
-  const frontDepth = fg.rows > 0 ? (totalSpan * 0.5) : 0;
-  const backDepth = bg.rows > 0 ? (fg.rows > 0 ? (frontDepth - frontSpan - lineGap) : (backSpan * 0.5)) : 0;
+  const layers = [];
+  heroRows.forEach((r) => layers.push({ row: r, role: 'command' })); // Baş Komutan her zaman en önde, merkezde
+  frontRows.forEach((r) => layers.push({ row: r, role: 'front' }));
+  backRows.forEach((r) => layers.push({ row: r, role: 'back' }));
+
+  // Katman derinlikleri (öne +): ilk katman 0'da, her sonraki rowSp geriye; rol değişiminde lineGap eklenir
+  const depths = [];
+  let cursor = 0;
+  layers.forEach((l, i) => {
+    if (i > 0) cursor -= rowSp + (layers[i - 1].role !== l.role ? lineGap : 0);
+    depths.push(cursor);
+  });
+  const totalSpan = layers.length ? -cursor : 0;
+  const shift = totalSpan * 0.5; // bloğu merkez etrafında ortala
 
   const slots = new Map();
-  const placeBlock = (arr, grid, depthOffset, role) => {
-    if (!arr.length) return;
-    arr.forEach((u, i) => {
-      const r = Math.floor(i / grid.cols);
-      const inRow = r === grid.rows - 1 ? arr.length - r * grid.cols : grid.cols;
-      const lat = ((i % grid.cols) - (inRow - 1) / 2) * sp;
-      const dep = depthOffset - r * rowSp;
+  layers.forEach((l, i) => {
+    const dep = depths[i] + shift;
+    const n = l.row.length;
+    l.row.forEach((u, j) => {
+      const lat = (j - (n - 1) / 2) * sp;
       slots.set(u.id, {
         wx: cx + rightX * lat + fx * dep,
         wy: cy + (rightY * lat + fy * dep) * FORM_ISO_Y,
-        role,
+        role: l.role,
         fx,
         fy,
       });
     });
-  };
+  });
 
-  placeBlock(orderedFront, fg, frontDepth, 'front');
-  placeBlock(back, bg, backDepth, 'back');
-
-  const coreCols = Math.max(fg.cols, bg.cols);
+  // Atlılar: iki kanatta, ön hat derinliğinde simetrik
+  let coreCols = 0;
+  for (const l of layers) coreCols = Math.max(coreCols, l.row.length);
   const wingBase = coreCols > 0 ? ((coreCols - 1) * 0.5 * sp + knightSp) : (knightSp * 0.5);
-  const flankStartDep = fg.rows > 0 ? frontDepth : (bg.rows > 0 ? backDepth : 0);
+  const flankStartDep = layers.length ? depths[0] + shift : 0;
   flanks.forEach((u, i) => {
     const side = i % 2 === 0 ? 1 : -1;
     const rank = Math.floor(i / 2);
@@ -487,6 +506,7 @@ class BlitzContinent {
       botFillDelay: BLITZ_CONFIG.botFillDelay,
       tempo: Math.max(0.5, Math.min(2, Number(opts.tempo) || 1)),
       botFill: opts.botFill !== false,
+      botNames: Array.isArray(opts.botNames) ? opts.botNames.slice(0, 8).map((n) => String(n).slice(0, 18)) : [],
     };
     this.seed = seed;
     this.inviteCode = inviteCode;
@@ -802,9 +822,13 @@ class BlitzContinent {
       }
       return true;
     };
-    const isOkBase = (x, y) => zoneAtLogical(this.continent, x, y) >= 0
-      && !this.nav.isTerrainBlocked(x, y, this.lakesFrozen)
-      && !this._isInsideSolidStruct(x, y, ownerId, teamId, pad);
+    const centerZid = zoneAtLogical(this.continent, cx, cy);
+    const isOkBase = (x, y) => {
+      const zz = zoneAtLogical(this.continent, x, y);
+      if (zz < 0 || (centerZid >= 0 && zz !== centerZid)) return false;
+      return !this.nav.isTerrainBlocked(x, y, this.lakesFrozen)
+        && !this._isInsideSolidStruct(x, y, ownerId, teamId, pad);
+    };
     const isOk = (x, y) => free(x, y) && isOkBase(x, y);
     const out = (pos) => { if (taken) taken.push(pos); return pos; };
     if (isOkBase(slotWx, slotWy)) return out({ wx: slotWx, wy: slotWy });
@@ -852,6 +876,8 @@ class BlitzContinent {
     const isTower = code >= 3 && code <= MAX_TIER;
     const isCampType = code >= 11 && code <= 16;
     if (!isTower && !isCampType) return null;
+    // Savunma kuleleri Karakol seviyesine bağlı değildir: sahip olunan her bölgeye sınırsız eklenebilir
+    if (isTower) return null;
     const hasCastle = p.structures.some((s) => s.zoneId === zid && s.code === 99 && s.hp > 0);
     // Yükselmekte olan (evrim sürecindeki) kule hedef türüyle sayılır
     const have = p.structures.filter((s) => s.zoneId === zid && s.hp > 0 && (s.upg?.toCode ? s.upg.toCode : s.code) === code).length;
@@ -887,10 +913,16 @@ class BlitzContinent {
     for (let zi = 0; zi < n; zi++) {
       if (zi === startZid || zi === destZid) continue;
       const zo = this.zoneOwners[zi];
-      if (!zo || zo === ownerId) continue;
+      if (zo === ownerId) continue;
+      if (!zo) {
+        // Sahipsiz (tarafsız) bölge: kurt/vahşi risk -> kendi bölgelerinden dolanmak tercih edilir (hafif ceza)
+        mask[zi] = 2;
+        any = true;
+        continue;
+      }
       const op = this.players.get(zo);
       if (op && this._isHostile(ownerId, teamId, op.id, op.teamId)) {
-        mask[zi] = 1;
+        mask[zi] = 1; // düşman bölgesi: ağır ceza
         any = true;
       }
     }
@@ -910,6 +942,7 @@ class BlitzContinent {
       allowBreach: allowBreach && !u.forceMove,
       isWild,
       avoidZones,
+      maxExpansions: avoidZones ? 45000 : 16000, // bölge cezalı arama daha çok hücre açar; yarım rota kalmasın
     });
     u.path = pts;
     u.pathIdx = 0;
@@ -4540,6 +4573,12 @@ class BlitzContinent {
     for (let i = 0; i < allUnits.length; i++) {
       const o = allUnits[i];
       if (o.hp <= 0) continue;
+      // Şu an hangi bölgedeki hedefe vuruyor (sınır ötesi karşılık yalnız bölgeme vurana verilir)
+      o._hitZone = -1;
+      if (o.state === 'attack' && o.engagedTargetId) {
+        if (o.engagedTargetId > 0) o._hitZone = this.units.get(o.engagedTargetId)?.zoneId ?? -1;
+        else if (o.engagedTargetId > -100000) o._hitZone = this._findStructureById(-o.engagedTargetId)?.st.zoneId ?? -1;
+      }
       if (o.zoneId >= 0) {
         const side = o.ownerId === 'wild' ? 'wild' : String(o.teamId);
         let set = zoneSides.get(o.zoneId);
@@ -5344,7 +5383,8 @@ class BlitzContinent {
         if (!chainArrived && d > (u.isGarrisoned ? 0.45 : 1.2) && (u._settleStall || 0) < 2) {
           const ease = Math.min(d * 0.4, (u.isGarrisoned ? 12 : COMBAT_MATH.SETTLE_SPEED) * dt);
           const ex = u.wx + (dx / d) * ease, ey = u.wy + (dy / d) * ease;
-          if (zoneAtLogical(this.continent, ex, ey, u.zoneId) >= 0 && !this.nav.isTerrainBlocked(ex, ey, this.lakesFrozen) && !this._findBlockingWall(u, ex, ey)) {
+          const ez = zoneAtLogical(this.continent, ex, ey, u.zoneId);
+          if (ez >= 0 && canStepIntoZone(u, ez) && !this.nav.isTerrainBlocked(ex, ey, this.lakesFrozen) && !this._findBlockingWall(u, ex, ey)) {
             u.wx = ex;
             u.wy = ey;
           }
@@ -5478,7 +5518,11 @@ class BlitzContinent {
   /** Ayrıştırma itmesi: tam vektör engele çarparsa X / Y eksenine kayarak (wall-sliding) uygular */
   _nudgeUnit(u, nx, ny) {
     if (nx * nx + ny * ny <= 0.0004) return;
-    const ok = (x, y) => zoneAtLogical(this.continent, x, y, u.zoneId) >= 0 && !this.nav.isTerrainBlocked(x, y, this.lakesFrozen);
+    // Emirsiz asker itişmeyle de sınır çizgisinin öbür yanına taşmaz
+    const ok = (x, y) => {
+      const nz = zoneAtLogical(this.continent, x, y, u.zoneId);
+      return nz >= 0 && canStepIntoZone(u, nz) && !this.nav.isTerrainBlocked(x, y, this.lakesFrozen);
+    };
     if (ok(u.wx + nx, u.wy + ny)) { u.wx += nx; u.wy += ny; return; }
     if (Math.abs(nx) >= Math.abs(ny)) {
       if (ok(u.wx + nx, u.wy)) { u.wx += nx; return; }
@@ -5526,7 +5570,8 @@ class BlitzContinent {
           }
           const tx = sp.lx + ux * minR;
           const ty = sp.ly + uy * minR;
-          if (zoneAtLogical(this.continent, tx, ty, u.zoneId) >= 0 && !this.nav.isTerrainBlocked(tx, ty, this.lakesFrozen)) {
+          const pz = zoneAtLogical(this.continent, tx, ty, u.zoneId);
+          if (pz >= 0 && canStepIntoZone(u, pz) && !this.nav.isTerrainBlocked(tx, ty, this.lakesFrozen)) {
             u.wx = tx;
             u.wy = ty;
           }
@@ -5550,7 +5595,8 @@ class BlitzContinent {
         const uy = d > 0.01 ? dy / d : Math.sin(u.id * 1.7);
         const tx = den.denWx + ux * minR;
         const ty = den.denWy + uy * minR;
-        if (zoneAtLogical(this.continent, tx, ty, u.zoneId) >= 0 && !this.nav.isTerrainBlocked(tx, ty, this.lakesFrozen)) {
+        const pz = zoneAtLogical(this.continent, tx, ty, u.zoneId);
+        if (pz >= 0 && canStepIntoZone(u, pz) && !this.nav.isTerrainBlocked(tx, ty, this.lakesFrozen)) {
           u.wx = tx;
           u.wy = ty;
         }
@@ -5807,12 +5853,13 @@ class BlitzContinent {
 
   _fillRemainingWithBots() {
     this.botsSpawned = true;
+    const lobbyBotNames = [...(this.cfg.botNames || [])]; // lobide görünen isimler kıtada da aynı kalır
     for (let s = 0; s < this.maxSlots; s++) {
       if (this.slots[s] !== null) continue;
       const bot = this._createPlayerEntity({
         id: `bot_${this.id.slice(0, 6)}_${s}`,
         token: null,
-        nickname: BOT_NAMES[s % BOT_NAMES.length],
+        nickname: lobbyBotNames.shift() || BOT_NAMES[s % BOT_NAMES.length],
         color: KINGDOM_COLORS[s % KINGDOM_COLORS.length],
         isBot: true,
         slotIndex: s,

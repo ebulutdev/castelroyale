@@ -7,7 +7,8 @@ const { BlitzManager } = require('../blitz');
 const { LobbyManager, LOBBY_CFG } = require('../lobby');
 const { evaluate } = require('../../scripts/pick_map_seed');
 
-Object.assign(LOBBY_CFG, { countdownMs: 20, deployEarlyLockMs: 20, deployEarlyPickMs: 40, listThrottleMs: 10 });
+Object.assign(LOBBY_CFG, { countdownMs: 20, deployEarlyLockMs: 20, deployEarlyPickMs: 40, listThrottleMs: 10,
+  botJoinWaitMs: 10, botStaggerMs: 1, botStaggerJitterMs: 0, botReadyMs: 1, botReadyJitterMs: 0 });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 test('her harita: bölge sayısı, kaleler ve kaynak garantileri', () => {
@@ -100,7 +101,8 @@ test('lobi: mapSize oda tipi, üye sınırı ve maç haritası', async () => {
     assert.ok(lobbies.join(over.profile, over.s, { inviteCode: l.inviteCode }).error, `${n}: dolu oda`);
     for (const P of extra) lobbies.leave?.(P.profile.token) ?? l.leave(P.profile.token);
     l.setReady(A.profile.token, true);
-    await wait(40);
+    // tek insan hazır → botlar katılıp hazır verir → geri sayım → yer seçimi
+    for (let i = 0; i < 100 && l.state !== 'deploy'; i++) await wait(10);
     assert.strictEqual(l.state, 'deploy');
     assert.strictEqual(l.continent.continent.mapId, `m${n}`);
     assert.strictEqual(l.slotPicks.length, n);

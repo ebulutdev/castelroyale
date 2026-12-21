@@ -98,6 +98,18 @@ function createDb(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
       claimed_at INTEGER NOT NULL,
       UNIQUE(match_id, token)
     );
+
+    -- Aylık global sıralama: her ay ayrı satırlar (ay değişince yeni ay boş başlar, eski aylar arşivde kalır)
+    CREATE TABLE IF NOT EXISTS monthly_scores (
+      month TEXT NOT NULL,
+      token TEXT NOT NULL,
+      points INTEGER NOT NULL DEFAULT 0,
+      wins INTEGER NOT NULL DEFAULT 0,
+      matches INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (month, token)
+    );
+    CREATE INDEX IF NOT EXISTS idx_monthly_rank ON monthly_scores (month, points DESC, wins DESC);
   `);
 
   const stmtGetProfile = db.prepare('SELECT * FROM profiles WHERE token = ?');
@@ -130,6 +142,59 @@ function createDb(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     INSERT OR REPLACE INTO match_history (id, seed, league, duration_sec, winner_token, standings_json, ended_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
+
+  const stmtUpsertMonthly = db.prepare(`
+    INSERT INTO monthly_scores (month, token, points, wins, matches, updated_at)
+    VALUES (?, ?, ?, ?, 1, ?)
+    ON CONFLICT(month, token) DO UPDATE SET
+      points = points + excluded.points,
+      wins = wins + excluded.wins,
+      matches = matches + 1,
+      updated_at = excluded.updated_at
+  `);
+  // Sıralama: puan ↓, galibiyet ↓, maç sayısı ↑ (az maçta aynı puan daha iyi), önce ulaşan, sabit token
+  const RANKED_SQL = `
+    SELECT ROW_NUMBER() OVER (ORDER BY m.points DESC, m.wins DESC, m.matches ASC, m.updated_at ASC, m.token ASC) AS rank,
+           m.token, p.nickname, p.color_hex, m.points, m.wins, m.matches
+    FROM monthly_scores m JOIN profiles p ON p.token = m.token
+    WHERE m.month = ?`;
+  const stmtMonthlyPage = db.prepare(`SELECT * FROM (${RANKED_SQL}) ORDER BY rank LIMIT ? OFFSET ?`);
+  const stmtMonthlyMe = db.prepare(`SELECT * FROM (${RANKED_SQL}) WHERE token = ?`);
+  const stmtMonthlyCount = db.prepare('SELECT COUNT(*) AS n FROM monthly_scores WHERE month = ?');
+  const stmtMonthList = db.prepare('SELECT DISTINCT month FROM monthly_scores ORDER BY month DESC LIMIT 24');
+
+  /** Ay anahtarı (Türkiye saati, UTC+3): ay sonu 00:00'da yeni ay başlar → tablo kendiliğinden sıfırlanır */
+  function monthKey(ts = Date.now()) {
+    return new Date(ts + 3 * 3600 * 1000).toISOString().slice(0, 7);
+  }
+  /** Bir sonraki ay başlangıcının (TR saati) UTC ms değeri */
+  function monthEndsAt(key = monthKey()) {
+    const [y, m] = key.split('-').map(Number);
+    return Date.UTC(y, m, 1) - 3 * 3600 * 1000;
+  }
+
+  /** Aylık liste: { month, months, total, page, pages, pageSize, rows[], me } */
+  function getMonthlyLeaderboard({ month = null, page = 1, pageSize = 10, token = null } = {}) {
+    const cur = monthKey();
+    const key = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(month || '')) ? String(month) : cur;
+    const size = Math.max(5, Math.min(50, Math.floor(Number(pageSize)) || 10));
+    const total = Number(stmtMonthlyCount.get(key)?.n || 0);
+    const pages = Math.max(1, Math.ceil(total / size));
+    const pg = Math.max(1, Math.min(pages, Math.floor(Number(page)) || 1));
+    const rows = stmtMonthlyPage.all(key, size, (pg - 1) * size).map((r) => ({
+      rank: Number(r.rank), isMe: !!token && r.token === String(token), nickname: r.nickname, color: r.color_hex,
+      points: Number(r.points), wins: Number(r.wins), matches: Number(r.matches),
+    }));
+    const meRow = token ? stmtMonthlyMe.get(key, String(token)) : null;
+    const months = new Set(stmtMonthList.all().map((r) => r.month));
+    months.add(cur);
+    return {
+      month: key, current: cur, months: [...months].sort().reverse(), total, page: pg, pages, pageSize: size,
+      endsAt: key === cur ? monthEndsAt(key) : 0,
+      rows,
+      me: meRow ? { rank: Number(meRow.rank), points: Number(meRow.points), wins: Number(meRow.wins), matches: Number(meRow.matches) } : null,
+    };
+  }
 
   /** Node.js v22 DatabaseSync için açık atomik IMMEDIATE transaction yardımcısı */
   function withImmediateTx(fn) {
@@ -216,6 +281,8 @@ function createDb(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
       const nextTrophies = cur.league === 1 ? Math.max(cur.trophies, rawTrophies) : Math.max(0, rawTrophies);
       const nextLeague = leagueForTrophies(nextTrophies);
       const isWin = Number(rank) === 1 ? 1 : 0;
+      // Aylık puan = bu maçın kupa kazancı (1. 30 · diğerleri 12); ay anahtarı maç bitiş anına göre
+      stmtUpsertMonthly.run(monthKey(now), String(token), Math.max(0, Number(trophyDelta || 0)), isWin, now);
 
       stmtUpdateProfileAfterMatch.run(
         nextTrophies,
@@ -281,6 +348,8 @@ function createDb(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     withImmediateTx,
     getOrCreateProfile,
     claimMatchReward,
+    getMonthlyLeaderboard,
+    monthKey,
     saveMatchHistory,
     close,
   };

@@ -865,7 +865,7 @@ class NavGrid {
         // Düşman bölgesinden kestirme geçip ölmeyi önle: kendi güvenli karasından dolanmayı tercih et!
         if (avoidZones) {
           const nz = this.cellZone[nIdx];
-          if (nz >= 0 && avoidZones[nz]) cCost += 18;
+          if (nz >= 0 && avoidZones[nz]) cCost += avoidZones[nz] === 2 ? 0.6 : 6;
         }
 
         // Çapraz köşe kesmeyi önle (duvar/dağ köşesinden sızma sıfır!)
