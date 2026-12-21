@@ -7,15 +7,18 @@ const crypto = require('crypto');
 const { DatabaseSync } = require('node:sqlite');
 
 const DEFAULT_DB_PATH = path.join(__dirname, '..', 'data', 'kule.db');
+// Maksimum algısal kontrastlı (CIELAB) 8 Krallık Rengi:
+// • Yeşil hariç tutuldu -> sahipsiz vahşi yeşil çayırlarla hiçbir krallık karışmaz!
+// • Halka sırası (slot 0..7) birbirine komşu kıyılarda daima zıt (soğuk/sıcak, açık/koyu) renk düşecek şekilde dizildi.
 const KINGDOM_COLORS = [
-  '#2e86de', // 1. Kuzey Kobaltı (Parlak Mavi)
-  '#e03c3c', // 2. Kızıl Yakut (Parlak Kırmızı)
-  '#27ae60', // 3. Zümrüt Orman (Parlak Yeşil)
-  '#f1c40f', // 4. Kraliyet Altını (Parlak Sarı)
-  '#9b59b6', // 5. Hanedan Moru (Parlak Mor)
-  '#00bcd4', // 6. Fiyort Turkuazı (Parlak Camgöbeği)
-  '#ff7f24', // 7. Dövme Bakır (Parlak Turuncu)
-  '#e84393', // 8. Bordo Sancak (Parlak Fuşya)
+  '#155dff', // Slot 0: Safir Mavi (Koyu-Canlı Kraliyet Mavisi)
+  '#ffee00', // Slot 1: Güneş Sarısı (Parlak Limon Altını)
+  '#e11422', // Slot 2: Kızıl Yakut (Saf Keskin Kırmızı)
+  '#00d4e8', // Slot 3: Buzul Turkuazı (Parlak Buz Camgöbeği)
+  '#7c1cff', // Slot 4: Kraliyet Moru (Saf Elektrik Moru)
+  '#ff7b00', // Slot 5: Alev Turuncusu (Canlı Kehribar Turuncu)
+  '#f1f5f9', // Slot 6: İnci Beyazı (Parlak Gümüş-Fildişi)
+  '#ff6ed4', // Slot 7: Açık Orkide Pembesi (Yüksek parlaklıklı açık gül — kırmızı ve mordan uzak)
 ];
 
 const STARTER_CARDS = [
@@ -103,6 +106,7 @@ function createDb(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     VALUES (?, ?, 0, 1, 100, ?, 0, 0, ?)
   `);
   const stmtUpdateNick = db.prepare('UPDATE profiles SET nickname = ? WHERE token = ?');
+  const stmtUpdateColor = db.prepare('UPDATE profiles SET color_hex = ? WHERE token = ?');
   const stmtInsertCard = db.prepare(`
     INSERT OR IGNORE INTO player_cards (token, card_id, level, count, branch)
     VALUES (?, ?, 1, 0, NULL)
@@ -166,9 +170,15 @@ function createDb(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
         stmtInsertProfile.run(cleanToken, nick, color, Date.now());
         for (const cid of STARTER_CARDS) stmtInsertCard.run(cleanToken, cid);
         row = stmtGetProfile.get(cleanToken);
-      } else if (cleanNick && cleanNick !== row.nickname) {
-        stmtUpdateNick.run(cleanNick, cleanToken);
-        row = stmtGetProfile.get(cleanToken);
+      } else {
+        if (cleanNick && cleanNick !== row.nickname) {
+          stmtUpdateNick.run(cleanNick, cleanToken);
+          row = stmtGetProfile.get(cleanToken);
+        }
+        if (!KINGDOM_COLORS.some((c) => c.toLowerCase() === String(row.color_hex || '').toLowerCase())) {
+          stmtUpdateColor.run(pickColorForToken(cleanToken), cleanToken);
+          row = stmtGetProfile.get(cleanToken);
+        }
       }
       return {
         ...row,

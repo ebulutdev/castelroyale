@@ -47,6 +47,36 @@ const KILL_BOUNTY = {
   knight:  { gold: 16, food: 8,  score: 18 },
   paladin: { gold: 18, food: 10, score: 22 },
 };
+const MAX_ALLIANCE_MEMBERS = 3;
+const ALLIANCE_PROPOSAL_TTL = 28; // sn
+// İttifak sınırlarında krallığın kendi renginin yanında çizilecek yüksek kontrastlı 2. Pakt Sınır Renkleri
+const ALLIANCE_PACTS = [
+  { name: 'Zümrüt Paktı', color: '#2eff8b' }, // Krallıklarda yeşil olmadığı için tüm krallıklardan %100 ayrışır
+  { name: 'Altın Pakt',   color: '#ffd166' },
+  { name: 'Gümüş Pakt',   color: '#ffffff' },
+  { name: 'Kuzey Paktı',  color: '#38f9d7' },
+  { name: 'Şafak Paktı',  color: '#ff7597' },
+  { name: 'Yıldız Paktı', color: '#b892ff' },
+];
+function hexToLab(hex) {
+  const h = String(hex || '#ffffff').replace('#', '');
+  const n = parseInt(h, 16) || 0xffffff;
+  const lin = (c) => {
+    const v = c / 255;
+    return v > 0.04045 ? Math.pow((v + 0.055) / 1.055, 2.4) : v / 12.92;
+  };
+  const r = lin((n >> 16) & 255), g = lin((n >> 8) & 255), b = lin(n & 255);
+  const X = (r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047;
+  const Y = r * 0.2126 + g * 0.7152 + b * 0.0722;
+  const Z = (r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883;
+  const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const fx = f(X), fy = f(Y), fz = f(Z);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+function colorDeltaELab(hexA, hexB) {
+  const a = hexToLab(hexA), b = hexToLab(hexB);
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
 const BOT_NAMES = [
   'Demir Bey',
   'Kuzeyli Kurt',
@@ -57,6 +87,10 @@ const BOT_NAMES = [
   'Fırtına Oğuz',
   'Taşyürek',
 ];
+function ROMAN_ALLIANCE(n) {
+  const arr = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
+  return arr[(Math.max(1, n) - 1) % arr.length];
+}
 
 // İstemciyle birebir izometrik projeksiyon sabitleri (manifest.proj ile aynı)
 const WORLD_SCALE = 5;
@@ -475,6 +509,14 @@ class BlitzContinent {
     this.lakesFrozen = false;
     this.leaderId = null;
     this.zoneAlarmUntil = new Map();
+
+    // İttifak & Oybirliği Diplomasi Durumu (maks 3 krallık / takım)
+    this.alliances = new Map();         // allianceId -> { id, name, color, members: Set<playerId>, createdAt }
+    this.allianceProposals = new Map(); // propId -> { id, senderId, targetId, requiredVoters, votes, createdAt, expiresAt, botVoteAt }
+    this.allianceCooldowns = new Map(); // "idA:idB" -> expiresAtElapsed
+    this.nextAllianceId = 1;
+    this.nextProposalId = 1;
+    this._botDiplomacyCd = 26;
 
     this._initWolfDens();
     this._timer = setInterval(() => this._tick(), BLITZ_CONFIG.tickMs);
@@ -1167,13 +1209,56 @@ class BlitzContinent {
     return this.slots.some((s) => s === null);
   }
 
-  _pickUniqueColor(preferred) {
+  _pickUniqueColor(preferred, slotIndex = -1) {
     const used = new Set([...this.players.values()].map((p) => String(p.color || '').toLowerCase()));
+    const available = KINGDOM_COLORS.filter((c) => !used.has(c.toLowerCase()));
+    if (!available.length) return KINGDOM_COLORS[this.players.size % KINGDOM_COLORS.length];
+
+    // Komşu kıyı slotlarındaki (slot ± 1 ve slot ± 2) mevcut krallıklarla algısal kontrastı (CIELAB dE) en yüksek rengi seç
+    const near1 = [], near2 = [];
+    if (slotIndex >= 0) {
+      for (const d of [-1, 1]) {
+        const pid = this.slots[(slotIndex + d + 8) % 8];
+        const np = pid ? this.players.get(pid) : null;
+        if (np?.color) near1.push(np.color);
+      }
+      for (const d of [-2, 2]) {
+        const pid = this.slots[(slotIndex + d + 8) % 8];
+        const np = pid ? this.players.get(pid) : null;
+        if (np?.color) near2.push(np.color);
+      }
+    }
+
     const prefNorm = preferred ? String(preferred).toLowerCase() : '';
-    const isPaletteColor = KINGDOM_COLORS.some((c) => c.toLowerCase() === prefNorm);
-    if (prefNorm && isPaletteColor && !used.has(prefNorm)) return preferred;
-    for (const c of KINGDOM_COLORS) if (!used.has(c.toLowerCase())) return c;
-    return KINGDOM_COLORS[this.players.size % KINGDOM_COLORS.length];
+    const prefMatch = available.find((c) => c.toLowerCase() === prefNorm);
+    if (prefMatch) {
+      let minN1 = Infinity;
+      for (const nc of near1) minN1 = Math.min(minN1, colorDeltaELab(prefMatch, nc));
+      if (minN1 >= 44) return prefMatch;
+    }
+
+    if (!near1.length && !near2.length) {
+      if (slotIndex >= 0) {
+        const ringPref = KINGDOM_COLORS[slotIndex % KINGDOM_COLORS.length];
+        if (!used.has(ringPref.toLowerCase())) return ringPref;
+      }
+      return prefMatch || available[0];
+    }
+
+    let best = available[0], bestScore = -1;
+    for (const cand of available) {
+      let min1 = 120, min2 = 120;
+      for (const nc of near1) min1 = Math.min(min1, colorDeltaELab(cand, nc));
+      for (const nc of near2) min2 = Math.min(min2, colorDeltaELab(cand, nc));
+      const ringBonus = (slotIndex >= 0 && cand.toLowerCase() === KINGDOM_COLORS[slotIndex % KINGDOM_COLORS.length].toLowerCase()) ? 6 : 0;
+      const prefBonus = (prefMatch && cand === prefMatch) ? 8 : 0;
+      const sc = min1 * 1.6 + min2 * 0.55 + ringBonus + prefBonus;
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = cand;
+      }
+    }
+    return best;
   }
 
   _pickDistinctDoctrine() {
@@ -1224,6 +1309,7 @@ class BlitzContinent {
   _removePlayerEntity(playerId) {
     const p = this.players.get(playerId);
     if (!p) return;
+    this._onPlayerEliminatedAllianceCleanup(p);
     for (const st of p.structures) this._freeStruct(st);
     for (const [uid, u] of this.units.entries()) {
       if (u.ownerId === playerId) this.units.delete(uid);
@@ -1258,7 +1344,7 @@ class BlitzContinent {
     const doctrine = isBot ? this._pickDistinctDoctrine() : 'balanced';
     const p = {
       id, token, nickname,
-      color: this._pickUniqueColor(isBot ? null : color),
+      color: this._pickUniqueColor(isBot ? KINGDOM_COLORS[slotIndex % KINGDOM_COLORS.length] : color, slotIndex),
       isBot: !!isBot,
       doctrine,
       slotIndex,
@@ -1266,6 +1352,9 @@ class BlitzContinent {
       castleGx: centerIso.gx,
       castleGy: centerIso.gy,
       teamId: teamId || id,
+      allianceId: null,
+      allianceName: null,
+      allianceColor: null,
       castleLvl: 1,
       castleUpgradingUntil: 0,
       gold: BLITZ_CONFIG.startGold,
@@ -2030,6 +2119,8 @@ class BlitzContinent {
 
     const destZid = zoneAtLogical(this.continent, cx, cy);
     const destOwner = destZid >= 0 ? this.zoneOwners[destZid] : null;
+    const destOwnerP = destOwner ? this.players.get(destOwner) : null;
+    const isFriendlyDest = destOwner === p.id || !!(destOwnerP && destOwnerP.teamId === p.teamId);
     let hostileNearDest = false;
     for (const other of this.units.values()) {
       if (this._isHostile(p.id, p.teamId, other.ownerId, other.teamId)) {
@@ -2037,8 +2128,9 @@ class BlitzContinent {
       }
     }
     // Kendi temiz bölgene tıklanırsa veya açık forceMove (çift tık) gelirse dövüşten çıkıp kesin hareket et!
+    // Müttefik bölgesine tıklandığında ise saldırı yürüyüşüyle (müttefike dost, düşmana hazır!) takviye gidilir.
     const isForceMove = !!forceMove || (destOwner === p.id && !hostileNearDest);
-    const isAttackMove = !isForceMove && (destOwner !== p.id || hostileNearDest);
+    const isAttackMove = !isForceMove && (!isFriendlyDest || hostileNearDest || destOwner !== p.id);
 
     // Yürüyüş veya oyuncunun sürükleyerek verdiği cephe yön vektörü
     let mx = 0, my = 0;
@@ -2461,6 +2553,644 @@ class BlitzContinent {
     };
   }
 
+  // ===========================================================================
+  // İTTİFAK, EKİP OYBİRLİĞİ OYLAMASI & BOT DİPLOMASİ MOTORU (Maks 3 Krallık)
+  // ===========================================================================
+
+  _pairKey(idA, idB) {
+    return idA < idB ? `${idA}:${idB}` : `${idB}:${idA}`;
+  }
+
+  /** Verilen teamId içindeki hayatta olan tüm krallıkları döndürür */
+  _getTeamMembers(teamId) {
+    const out = [];
+    for (const p of this.players.values()) {
+      if (!p.eliminatedAt && p.teamId === teamId) out.push(p);
+    }
+    return out;
+  }
+
+  /** Üye krallıkların kendi sınır renkleriyle en yüksek kontrastı veren boş Pakt ikincil rengini seçer */
+  _pickDistinctAlliancePact(memberPlayers) {
+    const usedColors = new Set([...this.alliances.values()].map((a) => a.color.toLowerCase()));
+    const usedNames = new Set([...this.alliances.values()].map((a) => a.name));
+    const memIds = new Set(memberPlayers.map((p) => p.id));
+    const memColors = memberPlayers.map((p) => p.color).filter(Boolean);
+
+    // İttifak bloğuna sınır komşusu olan diğer krallıkların renklerini de hesaba kat
+    const neighborColors = [];
+    for (const e of this.continent.edges) {
+      if (e.zoneB < 0) continue;
+      const oA = this.zoneOwners[e.zoneA], oB = this.zoneOwners[e.zoneB];
+      if (!oA || !oB || oA === oB) continue;
+      if (memIds.has(oA) && !memIds.has(oB)) {
+        const np = this.players.get(oB);
+        if (np?.color) neighborColors.push(np.color);
+      } else if (memIds.has(oB) && !memIds.has(oA)) {
+        const np = this.players.get(oA);
+        if (np?.color) neighborColors.push(np.color);
+      }
+    }
+
+    let best = ALLIANCE_PACTS[0];
+    let bestScore = -1;
+    for (const cand of ALLIANCE_PACTS) {
+      let minMemDE = 120;
+      for (const mc of memColors) minMemDE = Math.min(minMemDE, colorDeltaELab(cand.color, mc));
+      let minNeighDE = 90;
+      for (const nc of neighborColors) minNeighDE = Math.min(minNeighDE, colorDeltaELab(cand.color, nc));
+      const unusedBonus = (!usedColors.has(cand.color.toLowerCase()) ? 240 : 0) + (!usedNames.has(cand.name) ? 60 : 0);
+      const sc = minMemDE * 2.4 + minNeighDE * 0.75 + unusedBonus;
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = cand;
+      }
+    }
+    const suffix = usedNames.has(best.name) ? ` ${ROMAN_ALLIANCE(this.nextAllianceId)}` : '';
+    return { name: `${best.name}${suffix}`, color: best.color };
+  }
+
+  /** İki krallığın sınır komşusu veya yakın sınır (<= 2 Voronoi komşuluk adımı veya <= 5.2 km) olup olmadığını hesaplar */
+  _arePlayersBorderNear(idA, idB) {
+    const pA = this.players.get(idA);
+    const pB = this.players.get(idB);
+    if (!pA || !pB) return { near: false, directNeighbor: false, minHop: 99, distKm: 99 };
+
+    const setA = new Set();
+    const setB = new Set();
+    for (let zi = 0; zi < this.zoneOwners.length; zi++) {
+      if (this.zoneOwners[zi] === idA) setA.add(zi);
+      else if (this.zoneOwners[zi] === idB) setB.add(zi);
+    }
+    let directNeighbor = false;
+    let twoHop = false;
+    for (const za of setA) {
+      const nbs = this.continent.zones[za]?.neighbors || [];
+      for (const nb of nbs) {
+        if (setB.has(nb)) { directNeighbor = true; break; }
+        const nbs2 = this.continent.zones[nb]?.neighbors || [];
+        for (const nb2 of nbs2) {
+          if (setB.has(nb2)) { twoHop = true; break; }
+        }
+      }
+      if (directNeighbor) break;
+    }
+    const distKm = Number(distanceKm(this.continent, pA.homeZoneId, pB.homeZoneId).toFixed(1));
+    const minHop = directNeighbor ? 1 : twoHop ? 2 : 3;
+    return {
+      near: directNeighbor || twoHop || distKm <= 5.2,
+      directNeighbor,
+      minHop,
+      distKm,
+    };
+  }
+
+  /** İttifak kurulduğunda müttefik orduların tüm birim teamId alanlarını senkronlar ve birbirlerine kilitli saldırıları anında keser */
+  _disengageAlliedUnits(teamId) {
+    for (const u of this.units.values()) {
+      if (u.ownerId === 'wild') continue;
+      const owner = this.players.get(u.ownerId);
+      if (owner) u.teamId = owner.teamId;
+    }
+    for (const u of this.units.values()) {
+      if (u.ownerId === 'wild' || u.teamId !== teamId) continue;
+      if (u.targetUnitId !== null) {
+        const tu = this.units.get(u.targetUnitId);
+        if (tu && !this._isHostile(u.ownerId, u.teamId, tu.ownerId, tu.teamId)) {
+          u.targetUnitId = null;
+          if (u.manualTarget === 'unit') this._releaseManualTarget(u);
+        }
+      }
+      if (u.bodyBlockUnitId !== null) {
+        const bu = this.units.get(u.bodyBlockUnitId);
+        if (bu && !this._isHostile(u.ownerId, u.teamId, bu.ownerId, bu.teamId)) {
+          u.bodyBlockUnitId = null;
+        }
+      }
+      if (u.targetStructId !== null) {
+        const ts = this._findStructureById(u.targetStructId);
+        if (ts && !this._isHostile(u.ownerId, u.teamId, ts.owner.id, ts.owner.teamId)) {
+          u.targetStructId = null;
+          if (u.manualTarget === 'struct') this._releaseManualTarget(u);
+        }
+      }
+      if (u.breachStructId !== null) {
+        const bs = this._findStructureById(u.breachStructId);
+        if (bs && !this._isHostile(u.ownerId, u.teamId, bs.owner.id, bs.owner.teamId)) {
+          u.breachStructId = null;
+          u.path = null;
+          u.pathIdx = 0;
+        }
+      }
+      u.engagedTargetId = null;
+    }
+    this.nav.markDirty();
+  }
+
+  /** İttifak daveti gönderir; gönderen bir ittifaktaysa mevcut tüm müttefiklerin VE davet edilen tarafın oybirliği (✓/×) gerekir */
+  handleProposeAlliance(senderId, { targetPlayerId } = {}) {
+    const sender = this.players.get(senderId);
+    const target = this.players.get(String(targetPlayerId || ''));
+    if (!sender || sender.eliminatedAt || this.status === 'ended') return { error: 'İttifak teklifi gönderilemez.' };
+    if (!target || target.eliminatedAt) return { error: 'Hedef krallık bulunamadı veya elendi.' };
+    if (sender.id === target.id) return { error: 'Kendi krallığına davet gönderemezsin.' };
+    if (sender.teamId === target.teamId) return { error: 'Bu krallık zaten müttefikin!' };
+
+    const cdUntil = this.allianceCooldowns.get(this._pairKey(sender.id, target.id)) || 0;
+    if (cdUntil > this.elapsed) {
+      return { error: `Yeni teklif için ${Math.ceil(cdUntil - this.elapsed)} sn beklemelisin.` };
+    }
+
+    const teamA = this._getTeamMembers(sender.teamId);
+    const teamB = this._getTeamMembers(target.teamId);
+    if (teamA.length + teamB.length > MAX_ALLIANCE_MEMBERS) {
+      return { error: `Bir ittifakta en fazla ${MAX_ALLIANCE_MEMBERS} krallık yer alabilir!` };
+    }
+
+    for (const prop of this.allianceProposals.values()) {
+      const samePair = (prop.senderId === sender.id && prop.targetId === target.id)
+        || (prop.senderId === target.id && prop.targetId === sender.id)
+        || (this.players.get(prop.senderId)?.teamId === sender.teamId && this.players.get(prop.targetId)?.teamId === target.teamId)
+        || (this.players.get(prop.senderId)?.teamId === target.teamId && this.players.get(prop.targetId)?.teamId === sender.teamId);
+      if (samePair) {
+        return { error: 'Bu krallıkla zaten bekleyen bir ittifak oylaması var.' };
+      }
+    }
+
+    const requiredVoters = [];
+    for (const m of teamA) {
+      if (m.id !== sender.id && !requiredVoters.includes(m.id)) requiredVoters.push(m.id);
+    }
+    for (const m of teamB) {
+      if (m.id !== sender.id && !requiredVoters.includes(m.id)) requiredVoters.push(m.id);
+    }
+    if (!requiredVoters.length) return { error: 'Onaylayacak krallık bulunamadı.' };
+
+    const botVoteAt = {};
+    for (const vid of requiredVoters) {
+      const vp = this.players.get(vid);
+      if (vp && (vp.isBot || vp.graceAiActive)) {
+        botVoteAt[vid] = this.elapsed + 1.35 + Math.random() * 1.45;
+      }
+    }
+
+    const prop = {
+      id: this.nextProposalId++,
+      senderId: sender.id,
+      targetId: target.id,
+      senderTeamIds: teamA.map((m) => m.id),
+      targetTeamIds: teamB.map((m) => m.id),
+      requiredVoters,
+      votes: { [sender.id]: 'yes' },
+      createdAt: this.elapsed,
+      expiresAt: this.elapsed + ALLIANCE_PROPOSAL_TTL,
+      botVoteAt,
+    };
+    this.allianceProposals.set(prop.id, prop);
+
+    const jointArmy = [...teamA, ...teamB].reduce((acc, m) => acc + this._countPlayerUnits(m.id), 0);
+    this._pushEvent({
+      type: 'allianceProposed',
+      proposalId: prop.id,
+      senderId: sender.id,
+      senderName: sender.nickname,
+      targetId: target.id,
+      targetName: target.nickname,
+      requiredVoters,
+      jointArmy,
+    });
+    this.hasBurst = true;
+    return {
+      ok: true,
+      proposalId: prop.id,
+      requiredCount: requiredVoters.length,
+      jointArmy,
+      targetArmy: this._countPlayerUnits(target.id),
+    };
+  }
+
+  /** İttifak davetine veya ekip içi müttefik onayına yanıt verir (accept: true = Yeşil ✓, false = Çarpı ×) */
+  handleRespondAlliance(voterId, { proposalId, accept } = {}) {
+    const voter = this.players.get(voterId);
+    if (!voter || voter.eliminatedAt || this.status === 'ended') return { error: 'Oylama yapılamaz.' };
+    const prop = this.allianceProposals.get(Number(proposalId));
+    if (!prop) return { error: 'Bu ittifak teklifinin süresi doldu veya sonuçlandı.' };
+    if (!prop.requiredVoters.includes(voterId)) return { error: 'Bu oylamada oy hakkın yok.' };
+
+    if (!accept) {
+      this.allianceProposals.delete(prop.id);
+      this.allianceCooldowns.set(this._pairKey(prop.senderId, prop.targetId), this.elapsed + 12);
+      const sender = this.players.get(prop.senderId);
+      const target = this.players.get(prop.targetId);
+      this._pushEvent({
+        type: 'allianceRejected',
+        proposalId: prop.id,
+        senderId: prop.senderId,
+        senderName: sender?.nickname || 'Krallık',
+        targetId: prop.targetId,
+        targetName: target?.nickname || 'Krallık',
+        rejecterId: voter.id,
+        rejecterName: voter.nickname,
+        involvedIds: [...new Set([prop.senderId, prop.targetId, ...prop.requiredVoters])],
+      });
+      this.hasBurst = true;
+      return { ok: true, status: 'rejected' };
+    }
+
+    prop.votes[voterId] = 'yes';
+    const allApproved = prop.requiredVoters.every((vid) => {
+      const vp = this.players.get(vid);
+      return !vp || vp.eliminatedAt || prop.votes[vid] === 'yes';
+    });
+
+    if (!allApproved) {
+      this.hasBurst = true;
+      return { ok: true, status: 'pending' };
+    }
+
+    return this._finalizeAllianceProposal(prop);
+  }
+
+  /** Tüm üyeler oybirliğiyle kabul ettiğinde ittifakı resmen kurar / genişletir (maks 3 üye) */
+  _finalizeAllianceProposal(prop) {
+    this.allianceProposals.delete(prop.id);
+    const sender = this.players.get(prop.senderId);
+    const target = this.players.get(prop.targetId);
+    if (!sender || sender.eliminatedAt || !target || target.eliminatedAt) {
+      return { error: 'Taraflardan biri elendiği için ittifak kurulamadı.' };
+    }
+    if (sender.teamId === target.teamId) {
+      return { ok: true, status: 'already_allied' };
+    }
+
+    const teamA = this._getTeamMembers(sender.teamId);
+    const teamB = this._getTeamMembers(target.teamId);
+    const combined = [...teamA];
+    for (const m of teamB) if (!combined.some((x) => x.id === m.id)) combined.push(m);
+
+    if (combined.length > MAX_ALLIANCE_MEMBERS) {
+      return { error: `İttifak kapasitesi aşıldı (en fazla ${MAX_ALLIANCE_MEMBERS} krallık).` };
+    }
+
+    // Mevcut bir ittifak varsa onu genişlet, yoksa yeni Pakt oluştur
+    let aly = (sender.allianceId && this.alliances.get(sender.allianceId))
+      || (target.allianceId && this.alliances.get(target.allianceId))
+      || null;
+    const isJoinExisting = !!aly;
+
+    if (!aly) {
+      const id = `aly_${this.nextAllianceId++}`;
+      const pact = this._pickDistinctAlliancePact(combined);
+      aly = {
+        id,
+        name: pact.name,
+        color: pact.color,
+        members: new Set(combined.map((m) => m.id)),
+        createdAt: this.elapsed,
+      };
+      this.alliances.set(id, aly);
+    } else {
+      // İki ayrı 1-2 kişilik yapı birleşiyorsa eski diğer kaydı temizle
+      for (const m of combined) {
+        if (m.allianceId && m.allianceId !== aly.id) this.alliances.delete(m.allianceId);
+        aly.members.add(m.id);
+      }
+    }
+
+    for (const m of combined) {
+      m.teamId = aly.id;
+      m.allianceId = aly.id;
+      m.allianceName = aly.name;
+      m.allianceColor = aly.color;
+    }
+
+    this._disengageAlliedUnits(aly.id);
+
+    // Artık 3 üyeyi aşacak veya aynı takım içinde kalmış bekleyen teklifleri temizle
+    for (const [otherId, otherProp] of [...this.allianceProposals.entries()]) {
+      const sP = this.players.get(otherProp.senderId);
+      const tP = this.players.get(otherProp.targetId);
+      if (!sP || !tP || sP.teamId === tP.teamId) {
+        this.allianceProposals.delete(otherId);
+        continue;
+      }
+      const cA = this._getTeamMembers(sP.teamId).length;
+      const cB = this._getTeamMembers(tP.teamId).length;
+      if (cA + cB > MAX_ALLIANCE_MEMBERS) {
+        this.allianceProposals.delete(otherId);
+      }
+    }
+
+    const memberIds = [...aly.members];
+    const memberNames = memberIds.map((id) => this.players.get(id)?.nickname || 'Krallık');
+    const jointArmy = memberIds.reduce((acc, id) => acc + this._countPlayerUnits(id), 0);
+
+    // Kıtadaki HERKESE sağ tarafta ittifak kuruldu bildirimi gönder!
+    this._pushEvent({
+      type: 'allianceFormed',
+      allianceId: aly.id,
+      allianceName: aly.name,
+      allianceColor: aly.color,
+      senderId: sender.id,
+      senderName: sender.nickname,
+      targetId: target.id,
+      targetName: target.nickname,
+      joinedExisting: isJoinExisting ? 1 : 0,
+      memberIds,
+      memberNames,
+      jointArmy,
+    });
+    this.hasBurst = true;
+    return { ok: true, status: 'formed', allianceId: aly.id, allianceName: aly.name, allianceColor: aly.color, jointArmy };
+  }
+
+  /** Üyelerden herhangi biri istediği an ittifakı bozabilir; eski müttefiklere ve tüm kıtaya sağ tarafta uyarı düşer */
+  handleBreakAlliance(playerId) {
+    const p = this.players.get(playerId);
+    if (!p || p.eliminatedAt || this.status === 'ended') return { error: 'İttifak bozulamaz.' };
+    if (!p.allianceId || !this.alliances.has(p.allianceId)) {
+      return { error: 'Aktif bir ittifakta değilsin.' };
+    }
+
+    const aly = this.alliances.get(p.allianceId);
+    const formerMemberIds = [...aly.members];
+    const pactName = aly.name;
+    const pactColor = aly.color;
+
+    aly.members.delete(p.id);
+    p.teamId = p.id;
+    p.allianceId = null;
+    p.allianceName = null;
+    p.allianceColor = null;
+    for (const u of this.units.values()) {
+      if (u.ownerId === p.id) {
+        u.teamId = p.id;
+        u.path = null;
+        u.pathIdx = 0;
+      }
+    }
+
+    // İlgili bekleyen tüm teklifleri iptal et
+    for (const [pid, prop] of [...this.allianceProposals.entries()]) {
+      if (prop.senderId === p.id || prop.targetId === p.id || prop.requiredVoters.includes(p.id)) {
+        this.allianceProposals.delete(pid);
+      }
+    }
+
+    let dissolved = false;
+    if (aly.members.size <= 1) {
+      dissolved = true;
+      for (const remId of aly.members) {
+        const rem = this.players.get(remId);
+        if (rem) {
+          rem.teamId = rem.id;
+          rem.allianceId = null;
+          rem.allianceName = null;
+          rem.allianceColor = null;
+          for (const u of this.units.values()) {
+            if (u.ownerId === rem.id) {
+              u.teamId = rem.id;
+              u.path = null;
+              u.pathIdx = 0;
+            }
+          }
+        }
+      }
+      this.alliances.delete(aly.id);
+    }
+
+    for (const fid of formerMemberIds) {
+      if (fid !== p.id) this.allianceCooldowns.set(this._pairKey(p.id, fid), this.elapsed + 24);
+    }
+    this.nav.markDirty();
+
+    const remainingNames = [...aly.members].map((id) => this.players.get(id)?.nickname || 'Krallık');
+    this._pushEvent({
+      type: 'allianceBroken',
+      breakerId: p.id,
+      breakerName: p.nickname,
+      allianceName: pactName,
+      allianceColor: pactColor,
+      formerMemberIds,
+      remainingNames,
+      dissolved: dissolved ? 1 : 0,
+    });
+    this.hasBurst = true;
+    return { ok: true, dissolved };
+  }
+
+  /** Elenen veya başlangıçta değiştirilen oyuncuyu aktif ittifak ve bekleyen oylamalardan hatasız düşürür */
+  _onPlayerEliminatedAllianceCleanup(p) {
+    if (!p) return;
+    if (p.allianceId && this.alliances.has(p.allianceId)) {
+      const aly = this.alliances.get(p.allianceId);
+      aly.members.delete(p.id);
+      p.teamId = p.id;
+      p.allianceId = null;
+      p.allianceName = null;
+      p.allianceColor = null;
+      if (aly.members.size <= 1) {
+        for (const remId of aly.members) {
+          const rem = this.players.get(remId);
+          if (rem) {
+            rem.teamId = rem.id;
+            rem.allianceId = null;
+            rem.allianceName = null;
+            rem.allianceColor = null;
+            for (const u of this.units.values()) if (u.ownerId === rem.id) u.teamId = rem.id;
+          }
+        }
+        this.alliances.delete(aly.id);
+      }
+      this.nav?.markDirty();
+    }
+    for (const [propId, prop] of [...this.allianceProposals.entries()]) {
+      if (prop.senderId === p.id || prop.targetId === p.id) {
+        this.allianceProposals.delete(propId);
+      } else if (prop.requiredVoters.includes(p.id)) {
+        prop.requiredVoters = prop.requiredVoters.filter((id) => id !== p.id);
+        if (prop.requiredVoters.length > 0 && prop.requiredVoters.every((vid) => prop.votes[vid] === 'yes')) {
+          this._finalizeAllianceProposal(prop);
+        } else if (prop.requiredVoters.length === 0) {
+          this.allianceProposals.delete(propId);
+        }
+      }
+    }
+  }
+
+  /** Botların gelen ittifak davetlerini ve ekip içi onaylarını değerlendirmesi */
+  _evaluateBotAllianceVote(bot, prop) {
+    const sender = this.players.get(prop.senderId);
+    const target = this.players.get(prop.targetId);
+    if (!sender || !target || sender.eliminatedAt || target.eliminatedAt) return false;
+
+    // Ekip içi müttefik onayıysa (müttefikim 3. kişiyi davet etti): ihanet soğuması yoksa yüksek oranda onayla
+    if (bot.teamId === sender.teamId && bot.id !== target.id) {
+      const cd = this.allianceCooldowns.get(this._pairKey(bot.id, target.id)) || 0;
+      return cd <= this.elapsed;
+    }
+
+    // Davet edilen taraf bot ise:
+    // Gönderen şu an botun ana kalesine aktif saldırıyorsa reddet!
+    const attackingBotHome = this.contestedZones.has(bot.homeZoneId) && [...this.units.values()].some(
+      (u) => u.hp > 0 && u.zoneId === bot.homeZoneId && u.teamId === sender.teamId
+    );
+    if (attackingBotHome) return false;
+
+    const prox = this._arePlayersBorderNear(sender.id, bot.id);
+    // İnsan oyuncunun davetine (oynanış akıcılığı için) çok yüksek kabul; uzak ama barışçıl tekliflere de olumlu yaklaşım
+    if (!sender.isBot) {
+      if (prox.near) return true;
+      return (bot.score <= sender.score * 1.65) || Math.random() < 0.80;
+    }
+
+    // Bot-Bot daveti: sınır komşusu ve güç dengesi mantıklıysa kabul et
+    return prox.near && Math.random() < 0.82;
+  }
+
+  /** Süreli ittifak oylamalarını, bot oylarını ve botların kendi aralarındaki otonom ittifak diplomasisini yürütür */
+  _tickAlliances(dt) {
+    // 1) Bekleyen tekliflerin süre aşımı ve bot oy kararları
+    for (const [propId, prop] of [...this.allianceProposals.entries()]) {
+      if (this.elapsed >= prop.expiresAt) {
+        this.allianceProposals.delete(propId);
+        const sender = this.players.get(prop.senderId);
+        const target = this.players.get(prop.targetId);
+        this._pushEvent({
+          type: 'allianceRejected',
+          proposalId: prop.id,
+          senderId: prop.senderId,
+          senderName: sender?.nickname || 'Krallık',
+          targetId: prop.targetId,
+          targetName: target?.nickname || 'Krallık',
+          rejecterId: null,
+          rejecterName: 'Süre Doldu',
+          expired: 1,
+          involvedIds: [...new Set([prop.senderId, prop.targetId, ...prop.requiredVoters])],
+        });
+        this.hasBurst = true;
+        continue;
+      }
+      for (const vid of [...prop.requiredVoters]) {
+        if (prop.votes[vid]) continue;
+        const vp = this.players.get(vid);
+        if (!vp || vp.eliminatedAt) continue;
+        if (vp.isBot || vp.graceAiActive) {
+          const due = prop.botVoteAt?.[vid] ?? (this.elapsed + 1.5);
+          if (this.elapsed >= due) {
+            const yes = this._evaluateBotAllianceVote(vp, prop);
+            this.handleRespondAlliance(vid, { proposalId: prop.id, accept: yes });
+            break;
+          }
+        }
+      }
+    }
+
+    // 2) Botların kendi aralarında (ve zaman zaman sınır komşusu insan oyuncuya!) otonom ittifak kurması / bozması
+    this._botDiplomacyCd -= dt;
+    if (this._botDiplomacyCd > 0 || this.elapsed < 26 || !this.botsSpawned) return;
+    this._botDiplomacyCd = 24 + Math.random() * 14;
+
+    const aliveList = [...this.players.values()].filter((p) => !p.eliminatedAt);
+    if (aliveList.length < 4) return;
+
+    // Nadir geç oyun bot pakt bozması: yalnızca İNSAN OLMAYAN bot-bot paktında, kıtada başka rakip neredeyse kalmadıysa
+    const aliveTeams = new Set(aliveList.map((p) => p.teamId));
+    if (this.elapsed > 360 && aliveTeams.size <= 2) {
+      for (const aly of this.alliances.values()) {
+        const mems = [...aly.members].map((id) => this.players.get(id)).filter((m) => m && !m.eliminatedAt);
+        const allBots = mems.length >= 2 && mems.every((m) => m.isBot);
+        if (allBots && (this.elapsed - aly.createdAt) > 95 && Math.random() < 0.35) {
+          this.handleBreakAlliance(mems[0].id);
+          return;
+        }
+      }
+    }
+
+    // Haritada aynı anda en fazla 3 aktif ittifak olsun ki kıta savaşı her zaman canlı kalsın
+    if (this.alliances.size >= 3) return;
+
+    const botCandidates = aliveList.filter((p) => p.isBot && this._getTeamMembers(p.teamId).length < MAX_ALLIANCE_MEMBERS);
+    if (!botCandidates.length) return;
+    const proposer = botCandidates[Math.floor(Math.random() * botCandidates.length)];
+    const propTeam = this._getTeamMembers(proposer.teamId);
+
+    // Sınır yakınındaki uygun komşuları puanla (#1 lidere karşı denge paktı tercih edilir)
+    let bestPartner = null, bestSc = -Infinity;
+    for (const cand of aliveList) {
+      if (cand.id === proposer.id || cand.teamId === proposer.teamId) continue;
+      const candTeam = this._getTeamMembers(cand.teamId);
+      if (propTeam.length + candTeam.length > MAX_ALLIANCE_MEMBERS) continue;
+      // Aynı anda tek insan oyuncuyu teklif yağmuruna tutma (bekleyen teklifi varsa geç)
+      if (!cand.isBot) {
+        const hasPendingForHuman = [...this.allianceProposals.values()].some(
+          (pr) => pr.targetId === cand.id || pr.requiredVoters.includes(cand.id)
+        );
+        if (hasPendingForHuman) continue;
+      }
+      const cd = this.allianceCooldowns.get(this._pairKey(proposer.id, cand.id)) || 0;
+      if (cd > this.elapsed) continue;
+      const prox = this._arePlayersBorderNear(proposer.id, cand.id);
+      if (!prox.near) continue;
+      // Aktif savaşta oldukları kişiye hemen teklif atmasın
+      const fightingNow = [...this.units.values()].some(
+        (u) => u.hp > 0 && u.teamId === proposer.teamId && this.zoneOwners[u.zoneId] === cand.id
+      );
+      if (fightingNow) continue;
+
+      let sc = (prox.directNeighbor ? 45 : 22) - prox.distKm * 2;
+      if (cand.id !== this.leaderId && proposer.id !== this.leaderId) sc += 18; // Lidere karşı koalisyon!
+      if (!cand.isBot) sc += 8; // Sınır komşusu oyuncuya anlamlı diplomasi daveti
+      sc += Math.random() * 12;
+      if (sc > bestSc) { bestSc = sc; bestPartner = cand; }
+    }
+
+    if (bestPartner) {
+      this.handleProposeAlliance(proposer.id, { targetPlayerId: bestPartner.id });
+    }
+  }
+
+  _serializeAlliances() {
+    const out = [];
+    for (const aly of this.alliances.values()) {
+      const members = [...aly.members].filter((id) => {
+        const p = this.players.get(id);
+        return p && !p.eliminatedAt;
+      });
+      if (members.length >= 2) {
+        const jointArmy = members.reduce((acc, id) => acc + this._countPlayerUnits(id), 0);
+        out.push({ id: aly.id, name: aly.name, color: aly.color, members, jointArmy });
+      }
+    }
+    return out;
+  }
+
+  _serializeAllianceProposals() {
+    const out = [];
+    for (const prop of this.allianceProposals.values()) {
+      const sender = this.players.get(prop.senderId);
+      const target = this.players.get(prop.targetId);
+      if (!sender || !target || sender.eliminatedAt || target.eliminatedAt) continue;
+      const teamA = this._getTeamMembers(sender.teamId);
+      const teamB = this._getTeamMembers(target.teamId);
+      const allInvolved = [...teamA];
+      for (const m of teamB) if (!allInvolved.some((x) => x.id === m.id)) allInvolved.push(m);
+      const jointArmy = allInvolved.reduce((acc, m) => acc + this._countPlayerUnits(m.id), 0);
+      out.push({
+        id: prop.id,
+        senderId: prop.senderId,
+        targetId: prop.targetId,
+        requiredVoters: prop.requiredVoters,
+        votes: prop.votes,
+        expiresLeft: Math.max(0, Number((prop.expiresAt - this.elapsed).toFixed(1))),
+        jointArmy,
+        targetArmy: this._countPlayerUnits(target.id),
+        senderArmy: this._countPlayerUnits(sender.id),
+      });
+    }
+    return out;
+  }
+
   _findStructureById(structId) {
     for (const p of this.players.values()) {
       for (const st of p.structures) {
@@ -2495,11 +3225,11 @@ class BlitzContinent {
     const frozen = this.lakesFrozen;
     const R2 = M.RALLY_HEAL_RADIUS * M.RALLY_HEAL_RADIUS;
 
-    const healZonesByPlayer = new Map();
-    const addHealZone = (pid, zid) => {
-      if (zid < 0) return;
-      let set = healZonesByPlayer.get(pid);
-      if (!set) { set = new Set(); healZonesByPlayer.set(pid, set); }
+    const healZonesByTeam = new Map();
+    const addHealZone = (teamId, zid) => {
+      if (zid < 0 || !teamId) return;
+      let set = healZonesByTeam.get(teamId);
+      if (!set) { set = new Set(); healZonesByTeam.set(teamId, set); }
       set.add(zid);
     };
     for (const p of this.players.values()) {
@@ -2507,13 +3237,13 @@ class BlitzContinent {
       if (Number.isFinite(p.rallyWx)) {
         p.rallyTerrain = this.nav.isFrozenWater(p.rallyWx, p.rallyWy, frozen) ? 'ice' : 'land';
         if (p.rallyTerrain === 'land' && Number.isInteger(p.rallyZoneId) && this.zoneOwners[p.rallyZoneId] === p.id) {
-          addHealZone(p.id, p.rallyZoneId);
+          addHealZone(p.teamId, p.rallyZoneId);
         }
       } else {
         p.rallyTerrain = 'land';
       }
       if (Array.isArray(p.banners)) {
-        // Sadece hâlâ oyuncuya ait bölgelerdeki sancaklar aktif kalsın; sancağın bulunduğu BÜTÜN bölgede şifa verir!
+        // Sadece hâlâ oyuncuya ait bölgelerdeki sancaklar aktif kalsın; sancağın bulunduğu BÜTÜN bölgede (müttefiklere de!) şifa verir!
         for (let i = p.banners.length - 1; i >= 0; i--) {
           const b = p.banners[i];
           if (b.zoneId >= 0 && this.zoneOwners[b.zoneId] !== p.id) {
@@ -2521,10 +3251,10 @@ class BlitzContinent {
             continue;
           }
           b.terrain = this.nav.isFrozenWater(b.wx, b.wy, frozen) ? 'ice' : 'land';
-          if (b.terrain === 'land' && b.zoneId >= 0) addHealZone(p.id, b.zoneId);
+          if (b.terrain === 'land' && b.zoneId >= 0) addHealZone(p.teamId, b.zoneId);
         }
       }
-      if (p.structures.some((s) => s.code === 99 && s.hp > 0)) addHealZone(p.id, p.homeZoneId);
+      if (p.structures.some((s) => s.code === 99 && s.hp > 0)) addHealZone(p.teamId, p.homeZoneId);
     }
 
     for (const u of this.units.values()) {
@@ -2557,7 +3287,7 @@ class BlitzContinent {
       const lastHit = Math.max(u.hurtUntil || 0, u.provokedUntil || 0);
       if (this.elapsed < lastHit + M.RALLY_HEAL_COMBAT_DELAY) continue;
 
-      const hz = healZonesByPlayer.get(p.id);
+      const hz = healZonesByTeam.get(p.teamId);
       let inHealZone = !!(hz && u.zoneId >= 0 && hz.has(u.zoneId));
       if (!inHealZone && Number.isFinite(p.rallyWx)) {
         const dx = u.wx - p.rallyWx, dy = u.wy - p.rallyWy;
@@ -2826,15 +3556,26 @@ class BlitzContinent {
       // 4) Savunma kuleleri ve Ana Kalelerin düşman birliklere atışı
       this._tickTowers(dt);
 
-      // 5) Puan ve liderlik hesabı
+      // 4.5) İttifak oylamaları, süre aşımı ve bot diplomasi motoru
+      this._tickAlliances(dt);
+
+      // 5) Puan, liderlik ve kıta fetih zaferi hesabı
       if (this.tickCount % 10 === 0) {
         let topScore = -1, topId = null;
+        const aliveTeams = new Set();
+        let anyEliminated = false;
         for (const p of this.players.values()) {
-          if (p.eliminatedAt) continue;
+          if (p.eliminatedAt) { anyEliminated = true; continue; }
+          aliveTeams.add(p.teamId);
           this._recalcPlayerStats(p);
           if (p.score > topScore) { topScore = p.score; topId = p.id; }
         }
         this.leaderId = topId;
+        // Kıtada hayatta kalan tüm krallıklar tek bir müttefik pakt altında birleşip tüm düşmanları elediyse maç zaferle tamamlanır!
+        if (this.botsSpawned && this.elapsed >= BLITZ_CONFIG.peaceDur && anyEliminated && aliveTeams.size === 1) {
+          this._finishMatch();
+          return;
+        }
       }
 
       if (this.elapsed >= BLITZ_CONFIG.matchDur) {
@@ -3205,8 +3946,15 @@ class BlitzContinent {
     target.hurtUntil = this.elapsed + 0.25;
     target.provokedUntil = this.elapsed + COMBAT_MATH.PROVOKED_WINDOW_SEC;
     if (attacker && attacker.id) target.lastAttackerId = attacker.id;
-    if (target.ownerId && target.ownerId !== 'wild' && target.zoneId >= 0 && this.zoneOwners[target.zoneId] === target.ownerId) {
-      this.zoneAlarmUntil.set(`${target.ownerId}:${target.zoneId}`, this.elapsed + COMBAT_MATH.HOME_ALARM_WINDOW_SEC);
+    if (target.ownerId && target.ownerId !== 'wild' && target.zoneId >= 0) {
+      const zOwnerId = this.zoneOwners[target.zoneId];
+      const zOwner = zOwnerId ? this.players.get(zOwnerId) : null;
+      if (zOwnerId === target.ownerId) {
+        this.zoneAlarmUntil.set(`${target.ownerId}:${target.zoneId}`, this.elapsed + COMBAT_MATH.HOME_ALARM_WINDOW_SEC);
+      }
+      if (zOwner && zOwner.teamId === target.teamId) {
+        this.zoneAlarmUntil.set(`team:${target.teamId}:${target.zoneId}`, this.elapsed + COMBAT_MATH.HOME_ALARM_WINDOW_SEC);
+      }
     }
     this.hasBurst = true;
 
@@ -3384,6 +4132,7 @@ class BlitzContinent {
         this.zoneOwners[st.zoneId] = null;
       } else if (st.code === 99) {
         owner.eliminatedAt = this.elapsed;
+        this._onPlayerEliminatedAllianceCleanup(owner);
         for (let zi = 0; zi < this.zoneOwners.length; zi++) {
           if (this.zoneOwners[zi] === owner.id) this.zoneOwners[zi] = null;
         }
@@ -4256,9 +5005,9 @@ class BlitzContinent {
         this.grid.query(sp.lx, sp.ly, exR + 14, qBuf);
         for (let i = 0; i < qBuf.length; i++) {
           const u = qBuf[i];
-          // Hareket halindeki dost birlik kendi duvarından acil kapı geçişi yapıyorsa itip geri hapsetme;
+          // Hareket halindeki dost veya müttefik birlik kendi/müttefik duvarından acil kapı geçişi yapıyorsa itip geri hapsetme;
           // duran (moveOrder=false) birimler asla duvarın üstünde dinlenmesin!
-          if (isWall && u.ownerId === p.id && u.moveOrder) continue;
+          if (isWall && u.teamId === p.teamId && u.moveOrder) continue;
           const uRad = (UNIT_STATS[u.kind] || UNIT_STATS.soldier).rad || 7;
           // Duvarlar (dost+düşman) herkese katı; 1-hücre kapı açıklığından (yarı genişlik 11.76) atlı bile rahat geçer (8.2+3.01=11.21)!
           const minR = isWall ? (8.2 + uRad * 0.35) : (exR + uRad * 0.65);
@@ -4470,7 +5219,7 @@ class BlitzContinent {
         id: `bot_${this.id.slice(0, 6)}_${s}`,
         token: null,
         nickname: BOT_NAMES[s % BOT_NAMES.length],
-        color: KINGDOM_COLORS[(s * 2 + 1) % KINGDOM_COLORS.length],
+        color: KINGDOM_COLORS[s % KINGDOM_COLORS.length],
         isBot: true,
         slotIndex: s,
       });
@@ -4742,6 +5491,27 @@ class BlitzContinent {
       if (wounded.length > 0) {
         this.handleSetStance(p.id, { unitIds: wounded.map((u) => u.id), stance: 'retreat' });
       }
+      // Müttefik Savunma Yardımı: kendi toprağımız güvendeyken bir müttefikin ana kalesi/bölgesi kuşatma altındaysa takviye birliği gönder!
+      p._botAllyHelpCd = Math.max(0, (p._botAllyHelpCd || 0) - 2.0);
+      if (p.allianceId && p._botAllyHelpCd <= 0 && myUnits.length >= 10) {
+        let allyEnemy = null;
+        for (const other of this.units.values()) {
+          if (other.hp <= 0 || !this._isHostile(p.id, p.teamId, other.ownerId, other.teamId)) continue;
+          const zOwnerId = other.zoneId >= 0 ? this.zoneOwners[other.zoneId] : null;
+          const zOwner = zOwnerId ? this.players.get(zOwnerId) : null;
+          if (zOwner && zOwner.id !== p.id && zOwner.teamId === p.teamId) {
+            allyEnemy = other;
+            break;
+          }
+        }
+        if (allyEnemy) {
+          const relief = this._botPickBalancedForce(myUnits, Math.min(8, Math.floor(myUnits.length * 0.45)), 5);
+          if (relief.length >= 4) {
+            p._botAllyHelpCd = 16;
+            this.handleCommandUnits(p.id, { unitIds: relief.map((u) => u.id), targetUnitId: allyEnemy.id });
+          }
+        }
+      }
     }
 
     // =========================================================================
@@ -5004,10 +5774,17 @@ class BlitzContinent {
   }
 
   _publicPlayerSummary(p) {
+    const teamMembers = this._getTeamMembers(p.teamId);
+    const allianceArmy = teamMembers.reduce((acc, m) => acc + this._countPlayerUnits(m.id), 0);
     return {
       id: p.id, nickname: p.nickname, color: p.color, isBot: p.isBot,
       doctrine: p.doctrine || 'balanced',
       slotIndex: p.slotIndex, homeZoneId: p.homeZoneId, teamId: p.teamId,
+      allianceId: p.allianceId || null,
+      allianceName: p.allianceName || null,
+      allianceColor: p.allianceColor || null,
+      allianceMembers: teamMembers.map((m) => m.id),
+      allianceArmy,
       castleLvl: p.castleLvl, score: p.score, army: p.army, armyCap: p.armyCap,
       winterHearthCap: p.winterHearthCap || 8,
       winterStatus: p.winterStatus || 'warm',
@@ -5085,12 +5862,15 @@ class BlitzContinent {
       stormRing: this.stormRing, leaderId: this.leaderId, continent: this.continent,
       slots: this.slots, zoneOwners: this.zoneOwners, contestedZones: [...this.contestedZones],
       players, units: this._serializeUnits(), wolfDens: this._serializeWolfDens(),
+      alliances: this._serializeAlliances(),
+      allianceProposals: this._serializeAllianceProposals(),
       mountains: this.nav?.mountains || [],
       myPlayerId: viewerPlayerId,
       config: {
         tiers: TIERS,
         camps: CAMPS,
         unitStats: UNIT_STATS,
+        maxAllianceMembers: MAX_ALLIANCE_MEMBERS,
         castleUpgradeCost: BLITZ_CONFIG.castleUpgradeCost,
         maxZonesByCastle: BLITZ_CONFIG.maxZonesByCastle,
         scoutRangeKm: BLITZ_CONFIG.scoutRangeKm,
@@ -5151,7 +5931,10 @@ class BlitzContinent {
       season: this.season, seasonProgress: Number(this.seasonProgress.toFixed(3)),
       lakesFrozen: this.lakesFrozen, stormRing: this.stormRing, leaderId: this.leaderId,
       slots: this.slots, zoneOwners: this.zoneOwners, contestedZones: [...this.contestedZones],
-      players, structures, units: this._serializeUnits(), wolfDens: this._serializeWolfDens(), events,
+      players, structures, units: this._serializeUnits(), wolfDens: this._serializeWolfDens(),
+      alliances: this._serializeAlliances(),
+      allianceProposals: this._serializeAllianceProposals(),
+      events,
     });
   }
 

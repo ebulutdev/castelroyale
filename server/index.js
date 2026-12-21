@@ -160,6 +160,27 @@ io.on('connection', (socket) => {
     ack?.(continent.handleAssignSquad(pid, payload || {}));
   });
 
+  socket.on('continent:proposeAlliance', (payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.handleProposeAlliance(pid, payload || {}));
+  });
+
+  socket.on('continent:respondAlliance', (payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.handleRespondAlliance(pid, payload || {}));
+  });
+
+  socket.on('continent:breakAlliance', (_payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.handleBreakAlliance(pid));
+  });
+
   socket.on('continent:claimReward', (_payload, ack) => {
     const continent = manager.continents.get(socket.data.continentId);
     const pid = socket.data.playerId;

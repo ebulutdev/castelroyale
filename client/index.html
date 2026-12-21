@@ -7,7 +7,7 @@
   <title>Kule İttifakı — Blitz Kıta</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Alegreya+SC:wght@700;800&family=Alegreya+Sans:wght@600;700;800&family=Alegreya:wght@700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Alegreya+SC:wght@700;800&family=Alegreya:wght@700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -120,6 +120,14 @@
             <img src="assets/icons/swords.png" alt="" class="res-ico">
             <b class="val">0</b><small class="cap">/20</small>
           </div>
+          <button type="button" class="norse-res compact ally-army-pill hidden" id="rAllyArmy" title="Ortak İttifak Askeri Birliği — Diplomasiyi aç">
+            <span class="res-ico ally-crest-svg" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="currentColor">
+                <path d="M6.5 2.5L11 4.3v3.9c0 3-1.9 5.1-4.5 6.1C3.9 13.3 2 11.2 2 8.2V4.3l4.5-1.8zm7 2L18 6.3v3.9c0 3-1.9 5.1-4.5 6.1-2.6-1-4.5-3.1-4.5-6.1V6.3l4.5-1.8z"/>
+              </svg>
+            </span>
+            <b class="val">0</b>
+          </button>
           <span class="plate-div" aria-hidden="true"></span>
           <div class="norse-res compact" id="rZones" title="Bölgeler">
             <span class="res-ico flag-svg" aria-hidden="true">
@@ -131,11 +139,11 @@
             <b class="val">1</b><small class="cap">/2</small>
           </div>
           <span class="plate-div" aria-hidden="true"></span>
-          <div class="norse-rank" id="rRank" title="Krallık Rengi ve Kıta Sırası">
+          <button type="button" class="norse-rank" id="rRank" title="Anlık Kıta Sıralaması ve İttifaklar [Tab]">
             <span class="kingdom-swatch" id="myKingdomSwatch" aria-hidden="true"></span>
             <svg class="rank-crown" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><path d="M2.5 14h13l1-7.8-3.7 3L9 3.8 5.2 9.2l-3.7-3 1 7.8z"/></svg>
             <b class="val">#1</b>
-          </div>
+          </button>
         </div>
       </div>
     </header>
@@ -160,6 +168,12 @@
         <button type="button" class="wb-sq empty" data-sq="2" title="Bölük II [2]"><b>II</b><span class="sq-cnt">0</span></button>
         <button type="button" class="wb-sq empty" data-sq="3" title="Bölük III [3]"><b>III</b><span class="sq-cnt">0</span></button>
       </div>
+    </aside>
+
+    <!-- SAĞ TARAF: İTTİFAK ONAY SORULARI (YEŞİL ONAY / ÇARPI) & KÜÇÜK DİPLOMASİ BİLDİRİM KUTULARI -->
+    <aside id="allianceFeed" aria-live="polite" aria-label="İttifak Bildirimleri">
+      <div id="allianceVoteList" class="ally-votes"></div>
+      <div id="allianceNoticeList" class="ally-notices"></div>
     </aside>
 
     <!-- KUTU SEÇİMİ SIRASINDA YÜZEN ROZET -->
@@ -221,21 +235,26 @@
     <div id="demolishBar" aria-live="polite">
       <div class="uc-head">
         <div class="uc-top-row">
-          <span class="uc-summary dm-title" id="dmSummary">Yapı Yönetimi</span>
-          <button type="button" class="uc-tab-switch units hidden" id="btnSwitchToUnits" data-dm="switchUnits"></button>
+          <div class="uc-title-col">
+            <span class="uc-summary dm-title" id="dmSummary">Yapı Yönetimi</span>
+            <span class="uc-hint" id="dmHint">Yıkılacak yapıları seç</span>
+          </div>
+          <div class="uc-head-tools">
+            <button type="button" class="uc-tab-switch units hidden" id="btnSwitchToUnits" data-dm="switchUnits"></button>
+            <button type="button" class="uc-btn close" data-dm="exit" title="Kapat [Esc]" aria-label="Kapat">
+              <img src="assets/ui/btn_close.webp" alt="" class="close-img">
+            </button>
+          </div>
         </div>
-        <span class="uc-hint" id="dmHint">Yıkılacak yapıları seç</span>
       </div>
       <div id="dmEvoPreview" class="dm-evo hidden"></div>
       <div class="uc-actions">
         <button type="button" class="uc-btn gold hidden" id="btnDmUpgrade" data-dm="upgrade"></button>
+        <button type="button" class="uc-btn alliance hidden" id="btnDmAlliance" data-dm="alliance" title="İttifak kur veya yönet"></button>
         <button type="button" class="uc-btn brass hidden" id="btnDmRally" data-dm="rally" title="Toplanma Sancağını taşı"></button>
         <button type="button" class="uc-btn brass hidden" id="btnDmBuyBanner" data-dm="buyBanner" title="Yeni Şifa Sancağı satın al"></button>
         <button type="button" class="uc-btn danger" id="btnDmConfirm" data-dm="confirm" disabled></button>
         <button type="button" class="uc-btn" data-dm="clear" title="Seçimi temizle">Temizle</button>
-        <button type="button" class="uc-btn close" data-dm="exit" title="Kapat [Esc]" aria-label="Kapat">
-          <img src="assets/ui/btn_close.webp" alt="" class="close-img">
-        </button>
       </div>
     </div>
 
@@ -244,6 +263,59 @@
   </div>
 
   <div id="toast" role="status" aria-live="polite"></div>
+
+  <!-- ANA KALE İTTİFAK & DİPLOMASİ PANELİ -->
+  <div id="allianceModal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="allyModalTitle">
+    <div class="ally-modal-card">
+      <div class="ally-modal-head">
+        <div class="ally-title-wrap">
+          <div>
+            <h3 id="allyModalTitle">İttifak</h3>
+          </div>
+        </div>
+        <button type="button" id="btnCloseAlliance" class="lb-close-x" aria-label="Kapat">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/></svg>
+        </button>
+      </div>
+      <div id="allyActiveBox" class="ally-active-box"></div>
+      <div id="allyRivalsList" class="ally-rivals-list"></div>
+    </div>
+  </div>
+
+  <!-- SAĞ ÜST SIRALAMA ROZETİNE (#rRank) TIKLANINCA AÇILAN ANLIK KITA SIRALAMA TABLOSU -->
+  <div id="standingsModal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="lbModalTitle">
+    <div class="lb-modal-card">
+      <div class="lb-modal-head">
+        <div class="lb-title-stack">
+          <h3 id="lbModalTitle">Sıralama</h3>
+          <span class="lb-sub-pills" id="lbMetaSub"></span>
+        </div>
+        <div class="lb-head-actions">
+          <button type="button" id="btnLbOpenAlliance" class="lb-ally-jump" title="İttifak">
+            <svg viewBox="0 0 20 20" fill="currentColor"><path d="M6.5 2.5L11 4.3v3.9c0 3-1.9 5.1-4.5 6.1C3.9 13.3 2 11.2 2 8.2V4.3l4.5-1.8zm7 2L18 6.3v3.9c0 3-1.9 5.1-4.5 6.1-2.6-1-4.5-3.1-4.5-6.1V6.3l4.5-1.8z"/></svg>
+          </button>
+          <button type="button" id="btnCloseStandings" class="lb-close-x" aria-label="Kapat">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/></svg>
+          </button>
+        </div>
+      </div>
+      <div id="lbPactsRow" class="lb-pacts-row hidden"></div>
+      <div class="lb-table-wrap">
+        <table class="lb-table" aria-label="Sıralama">
+          <thead>
+            <tr>
+              <th class="col-rk"></th>
+              <th class="col-kg"></th>
+              <th class="col-zn">Toprak</th>
+              <th class="col-ar">Ordu</th>
+              <th class="col-sc">Puan</th>
+            </tr>
+          </thead>
+          <tbody id="lbTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
 
   <div id="endModal" class="hidden">
     <div class="end-card">

@@ -51,6 +51,10 @@ const UI_SVGS = {
   upgrade: '<img src="assets/icons/up.png" alt="" class="ui-ico-img">',
   clock: '<svg class="ui-svg uc-clock" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9.5" r="5.6"/><path d="M9 6.4v3.4l2.2 1.4M7 2.6h4"/></svg>',
   pennant: '<svg class="ui-svg-fill" viewBox="0 0 18 18" fill="currentColor"><path d="M4 2.5h2v13H4v-13zm2.8 1H15l-2.3 3.4L15 10.3H6.8V3.5z"/></svg>',
+  alliance: '<svg class="ui-svg-fill" viewBox="0 0 20 20" fill="currentColor"><path d="M6.5 2.5L11 4.3v3.9c0 3-1.9 5.1-4.5 6.1C3.9 13.3 2 11.2 2 8.2V4.3l4.5-1.8zm7 2L18 6.3v3.9c0 3-1.9 5.1-4.5 6.1-2.6-1-4.5-3.1-4.5-6.1V6.3l4.5-1.8z"/></svg>',
+  brokenShield: '<svg class="ui-svg-fill" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.2L16.2 4.7v4.9c0 4.1-2.6 6.8-6.2 8.2-3.6-1.4-6.2-4.1-6.2-8.2V4.7L10 2.2z"/><path d="M10.8 3.2L8.6 8.3l2.6 1.9-2 6.4"/></svg>',
+  check: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 9.4l3.5 3.6L14.4 5.4"/></svg>',
+  cross: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M4.8 4.8l8.4 8.4M13.2 4.8l-8.4 8.4"/></svg>',
 };
 
 const UNIT_KIND_META = {
@@ -515,6 +519,9 @@ function buildWarbandRail() {
           else store.upgradeCell(s.gx, s.gy);
         }
       }
+    } else if (act === 'alliance') {
+      sfx.click?.();
+      openAllianceModal();
     } else if (act === 'rally') {
       setRallyMode(!store.rallyPlacementMode);
     } else if (act === 'buyBanner') {
@@ -914,6 +921,7 @@ function refreshDemolishUi() {
   const hintEl = $('dmHint');
   const btn = $('btnDmConfirm');
   const upgBtn = $('btnDmUpgrade');
+  const allyBtn = $('btnDmAlliance');
   const rallyBtn = $('btnDmRally');
   const buyBannerBtn = $('btnDmBuyBanner');
   const single = n === 1 ? selList[0] : null;
@@ -999,6 +1007,16 @@ function refreshDemolishUi() {
       setHtmlIfChanged(upgBtn, upgHtml);
     }
   }
+  if (allyBtn) {
+    allyBtn.classList.toggle('hidden', !isCastle);
+    const me = store.players?.[myId];
+    const memCount = Array.isArray(me?.allianceMembers) ? me.allianceMembers.length : 1;
+    const hasAlly = !!(me?.allianceId && memCount >= 2);
+    const maxM = store.config?.maxAllianceMembers || 3;
+    allyBtn.classList.toggle('has-ally', hasAlly);
+    const badge = hasAlly ? `<span class="ally-cnt-pill">${memCount}/${maxM}</span>` : '';
+    setHtmlIfChanged(allyBtn, `${UI_SVGS.alliance}<span>İttifak</span>${badge}`);
+  }
   if (rallyBtn) {
     rallyBtn.classList.toggle('hidden', !isCastle);
     rallyBtn.classList.toggle('on', !!store.rallyPlacementMode);
@@ -1023,7 +1041,7 @@ function refreshDemolishUi() {
   }
   if (hintEl) {
     const hintText = isCastle
-      ? (store.rallyPlacementMode ? 'Toprağında bir nokta seç' : 'Toplanma sancağını taşı, yeni sancak al veya kaleyi yükselt')
+      ? (store.rallyPlacementMode ? 'Toprağında bir nokta seç' : 'Kaleyi yükselt, ittifak kur veya sancaklarını yönet')
       : (single && (single.code === 11 || single.code === 12))
       ? 'Yükselttikçe eğitim hızı ve ordu kapasitesi sınırsız artar'
       : (n > 0 ? 'Seçili yapıları yık veya yükselt' : 'Yıkılacak yapıyı seç');
@@ -1214,6 +1232,7 @@ function refreshSelectionUi() {
 store.onSelectionChanged = refreshSelectionUi;
 
 window.__handleMobileBack = () => {
+  if (window.__handleAllianceBack?.()) return true;
   if (openCat) { store.closeTray(); return true; }
   if (store.rallyPlacementMode) { setRallyMode(false); return true; }
   if (store.selectMode === 'box') { setSelectMode('pan'); return true; }
@@ -1302,6 +1321,8 @@ function connectServer() {
     store.zoneOwners = st.zoneOwners; store.contestedZones = st.contestedZones || [];
     store.players = st.players || {}; store.structures = st.structures || [];
     store.units = st.units || []; store.wolfDens = st.wolfDens || [];
+    store.alliances = st.alliances || [];
+    store.allianceProposals = st.allianceProposals || [];
     // Devam eden yükseltmelerin yerel bitiş zamanı (oyun hızına göre gerçek saniye) — sayaçlar buna göre akar
     {
       const nowMs = performance.now();
@@ -1315,6 +1336,9 @@ function connectServer() {
       updateGameHud();
       refreshSelectionUi();
       if (store.demolishMode || store.selectedStructIds.size > 0) refreshDemolishUi();
+      renderAllianceVoteCards();
+      if (isAllianceModalOpen()) renderAllianceModal();
+      if (isStandingsModalOpen()) renderStandingsModal();
     }
     store.scene?.syncState();
     if (st.events?.length) store.scene?.handleCombatEvents?.(st.events);
@@ -1335,6 +1359,8 @@ function applyContinentInit(data, isReconnect) {
   store.zoneOwners = data.zoneOwners || []; store.contestedZones = data.contestedZones || [];
   store.players = data.players || {}; store.season = data.season || 'spring';
   store.units = data.units || []; store.wolfDens = data.wolfDens || [];
+  store.alliances = data.alliances || [];
+  store.allianceProposals = data.allianceProposals || [];
   store.mountains = data.mountains || [];
   store.timeScale = data.timeScale || 1;
   store.elapsed = data.elapsed || 0; store.matchDur = data.matchDur || 720;
@@ -1349,6 +1375,9 @@ function applyContinentInit(data, isReconnect) {
   }
   $('landInviteCode').textContent = store.inviteCode || '----';
   $('endModal')?.classList.add('hidden');
+  closeAllianceModal();
+  closeStandingsModal();
+  clearAllianceFeed();
   setTool(0); store.closeTray();
   refreshCardStates();
 
@@ -1417,6 +1446,24 @@ function updateGameHud() {
 
   const armyEl = $('rArmy');
   if (armyEl) { armyEl.querySelector('.val').textContent = String(me.army ?? 0); armyEl.querySelector('.cap').textContent = `/${me.armyCap ?? 24}`; }
+
+  // Ortak İttifak Askeri Birliği Rozeti (aktif ittifak veya davet gönderilmiş ortak öngörü!)
+  const allyArmyEl = $('rAllyArmy');
+  if (allyArmyEl) {
+    const myOutProp = (store.allianceProposals || []).find((pr) => pr.senderId === me.id);
+    const hasActiveAlly = !!(me.allianceId && (me.allianceMembers?.length || 1) >= 2);
+    if (hasActiveAlly || myOutProp) {
+      const jointVal = hasActiveAlly ? (me.allianceArmy ?? me.army ?? 0) : (myOutProp.jointArmy ?? me.army ?? 0);
+      allyArmyEl.classList.remove('hidden');
+      allyArmyEl.querySelector('.val').textContent = String(jointVal);
+      allyArmyEl.style.setProperty('--pact-col', me.allianceColor || '#5effd8');
+      allyArmyEl.title = hasActiveAlly
+        ? `${me.allianceName || 'İttifak'} · Ortak Askeri Birlik: ${jointVal} (${me.allianceMembers.length}/3 Krallık)`
+        : `Davet Onayı Bekleniyor · Ortak Askeri Birlik Öngörüsü: ${jointVal}`;
+    } else {
+      allyArmyEl.classList.add('hidden');
+    }
+  }
 
   // Kış Aş Ocağı besleme & ısınma göstergesi: TÜM mevsimlerde görünür (kışa hazırlık için!)
   const hearthEl = $('rHearth');
@@ -1697,6 +1744,94 @@ function setupUiHandlers() {
     store.commandUnits({ unitIds: [...store.selectedUnitIds], wx, wy });
   };
 
+  store.proposeAlliance = (targetPlayerId) => {
+    unlockAudio();
+    socket?.emit('continent:proposeAlliance', { targetPlayerId }, (res) => {
+      if (res?.error) { sfx.deny?.(); return showToast(res.error); }
+      sfx.select?.();
+      const tName = store.players?.[targetPlayerId]?.nickname || 'Krallık';
+      pushAllianceNotice({
+        kind: 'info',
+        color: '#5effd8',
+        html: `<b>${escHtml(tName)}</b> devletine davet gönderildi · Ortak Birlik: <b>${res.jointArmy ?? 0}</b>`,
+      });
+      renderAllianceModal();
+      updateGameHud();
+    });
+  };
+
+  store.respondAlliance = (proposalId, accept) => {
+    unlockAudio();
+    socket?.emit('continent:respondAlliance', { proposalId, accept }, (res) => {
+      if (res?.error) { sfx.deny?.(); return showToast(res.error); }
+      if (accept) sfx.upgrade?.(); else sfx.click?.();
+      renderAllianceVoteCards();
+      if (isAllianceModalOpen()) renderAllianceModal();
+      if (isStandingsModalOpen()) renderStandingsModal();
+    });
+  };
+
+  store.breakAlliance = () => {
+    unlockAudio();
+    socket?.emit('continent:breakAlliance', {}, (res) => {
+      if (res?.error) { sfx.deny?.(); return showToast(res.error); }
+      sfx.deny?.();
+      renderAllianceModal();
+      refreshDemolishUi();
+      updateGameHud();
+    });
+  };
+
+  store.openAllianceModal = openAllianceModal;
+  store.onDiplomacyEvent = handleDiplomacyEvent;
+
+  $('rAllyArmy')?.addEventListener('click', () => { haptic('light'); sfx.click?.(); openAllianceModal(); });
+  $('btnCloseAlliance')?.addEventListener('click', () => { sfx.click?.(); closeAllianceModal(); });
+  const allyModalEl = $('allianceModal');
+  allyModalEl?.addEventListener('pointerdown', (e) => e.stopPropagation());
+  allyModalEl?.addEventListener('click', (e) => {
+    if (e.target === allyModalEl) { sfx.click?.(); closeAllianceModal(); return; }
+    const propBtn = e.target.closest('[data-ally-propose]');
+    if (propBtn) {
+      e.stopPropagation();
+      haptic('medium');
+      store.proposeAlliance(propBtn.dataset.allyPropose);
+      return;
+    }
+    const brkBtn = e.target.closest('[data-ally-break]');
+    if (brkBtn) {
+      e.stopPropagation();
+      haptic('heavy');
+      store.breakAlliance();
+      return;
+    }
+    const focBtn = e.target.closest('[data-ally-focus]');
+    if (focBtn) {
+      e.stopPropagation();
+      const zid = Number(focBtn.dataset.allyFocus);
+      closeAllianceModal();
+      if (Number.isInteger(zid) && zid >= 0) store.scene?.zoomToZone?.(zid, store.scene?.tacticalZoom, 550);
+    }
+  });
+
+  const voteListEl = $('allianceVoteList');
+  voteListEl?.addEventListener('pointerdown', (e) => e.stopPropagation());
+  voteListEl?.addEventListener('click', (e) => {
+    const yesBtn = e.target.closest('[data-vote-yes]');
+    if (yesBtn) {
+      e.stopPropagation();
+      haptic('medium');
+      store.respondAlliance(Number(yesBtn.dataset.voteYes), true);
+      return;
+    }
+    const noBtn = e.target.closest('[data-vote-no]');
+    if (noBtn) {
+      e.stopPropagation();
+      haptic('light');
+      store.respondAlliance(Number(noBtn.dataset.voteNo), false);
+    }
+  });
+
   $('btnQuickDrop')?.addEventListener('click', () => { haptic('medium'); store.claimSlot(null, true); });
   $('btnNewContinent')?.addEventListener('click', () => {
     haptic('light');
@@ -1704,6 +1839,35 @@ function setupUiHandlers() {
   });
   $('btnPlayAgain')?.addEventListener('click', () => socket?.emit('continent:newContinent', {}));
   $('seasonBadge')?.addEventListener('click', () => { haptic('light'); setTool(0); store.closeTray(); store.scene?.toggleWorldZoom(); });
+
+  // Sağ üst #rRank rozetine tıklanınca Anlık Kıta Sıralama & İttifak Tablosunu aç/kapat
+  $('rRank')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    haptic('light');
+    sfx.click?.();
+    if (isStandingsModalOpen()) closeStandingsModal();
+    else openStandingsModal();
+  });
+  $('btnCloseStandings')?.addEventListener('click', () => { sfx.click?.(); closeStandingsModal(); });
+  $('btnLbOpenAlliance')?.addEventListener('click', () => {
+    sfx.click?.();
+    closeStandingsModal();
+    openAllianceModal();
+  });
+  const stModalEl = $('standingsModal');
+  stModalEl?.addEventListener('pointerdown', (e) => e.stopPropagation());
+  stModalEl?.addEventListener('click', (e) => {
+    if (e.target === stModalEl) { sfx.click?.(); closeStandingsModal(); return; }
+    const row = e.target.closest('tr[data-lb-zone]');
+    if (row) {
+      const zid = Number(row.dataset.lbZone);
+      closeStandingsModal();
+      if (Number.isInteger(zid) && zid >= 0) {
+        sfx.select?.();
+        store.scene?.zoomToZone?.(zid, store.scene?.tacticalZoom, 580);
+      }
+    }
+  });
 
   window.addEventListener('contextmenu', (e) => {
     if (store.mode === 'playing') {
@@ -1718,11 +1882,17 @@ function setupUiHandlers() {
     if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
     const k = e.key.toLowerCase();
     if (k === 'escape') {
-      if (store.rallyPlacementMode) setRallyMode(false);
+      if (isStandingsModalOpen()) closeStandingsModal();
+      else if (isAllianceModalOpen()) closeAllianceModal();
+      else if (store.rallyPlacementMode) setRallyMode(false);
       else if (store.selectMode === 'box') setSelectMode('pan');
       else if (store.demolishMode || store.selectedStructIds.size > 0) setDemolishMode(false);
       else if (store.tool) setTool(0);
       else if (store.selectedUnitIds.size > 0) { store.selectedUnitIds.clear(); refreshSelectionUi(); }
+    } else if (k === 'tab') {
+      e.preventDefault();
+      if (isStandingsModalOpen()) closeStandingsModal();
+      else openStandingsModal();
     } else if (k === 'r') {
       if (store.selectedUnitIds.size > 0 && !store.demolishMode && !e.shiftKey) {
         store.reformUnits();
@@ -1769,6 +1939,472 @@ function setupUiHandlers() {
       }
     }
   });
+}
+
+// ============================================================================
+// İTTİFAK & DİPLOMASİ PANELİ + SAĞ KENAR ONAY (✓/×) VE UYARI KUTULARI
+// ============================================================================
+
+function escHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function isAllianceModalOpen() {
+  const el = $('allianceModal');
+  return !!(el && !el.classList.contains('hidden'));
+}
+
+function openAllianceModal() {
+  const el = $('allianceModal');
+  if (!el || store.mode !== 'playing') return;
+  el.classList.remove('hidden');
+  renderAllianceModal();
+  renderAllianceVoteCards();
+}
+
+function closeAllianceModal() {
+  $('allianceModal')?.classList.add('hidden');
+}
+
+window.__handleAllianceBack = () => {
+  if (isStandingsModalOpen()) {
+    closeStandingsModal();
+    return true;
+  }
+  if (isAllianceModalOpen()) {
+    closeAllianceModal();
+    return true;
+  }
+  return false;
+};
+
+function clearAllianceFeed() {
+  const vl = $('allianceVoteList');
+  const nl = $('allianceNoticeList');
+  if (vl) { vl.innerHTML = ''; vl.dataset.lastHtml = ''; }
+  if (nl) nl.innerHTML = '';
+}
+
+/** İki krallık arasındaki Voronoi sınır yakınlığını (1-adım komşu / 2-adım tampon / km) hesaplar */
+function computeClientBorderProx(idA, idB) {
+  const c = store.continent;
+  const pA = store.players?.[idA];
+  const pB = store.players?.[idB];
+  if (!c?.zones || !pA || !pB) return { near: false, direct: false, km: 99 };
+
+  const setA = new Set();
+  const setB = new Set();
+  const owners = store.zoneOwners || [];
+  for (let zi = 0; zi < owners.length; zi++) {
+    if (owners[zi] === idA) setA.add(zi);
+    else if (owners[zi] === idB) setB.add(zi);
+  }
+  let direct = false;
+  let twoHop = false;
+  for (const za of setA) {
+    const nbs = c.zones[za]?.neighbors || [];
+    for (const nb of nbs) {
+      if (setB.has(nb)) { direct = true; break; }
+      const nbs2 = c.zones[nb]?.neighbors || [];
+      for (const nb2 of nbs2) {
+        if (setB.has(nb2)) { twoHop = true; break; }
+      }
+    }
+    if (direct) break;
+  }
+  const zA = c.zones[pA.homeZoneId];
+  const zB = c.zones[pB.homeZoneId];
+  const km = (zA && zB)
+    ? Number((Math.hypot(zA.cx - zB.cx, zA.cy - zB.cy) / 280).toFixed(1))
+    : 9.9;
+  return { near: direct || twoHop || km <= 5.2, direct, km };
+}
+
+/** Ana Kale İttifak & Diplomasi Panelini günceller (DOM kararlılığı için setHtmlIfChanged kullanır) */
+function renderAllianceModal() {
+  const myId = store.myPlayerId;
+  const me = store.players?.[myId];
+  const activeBox = $('allyActiveBox');
+  const listEl = $('allyRivalsList');
+  if (!me || !activeBox || !listEl) return;
+
+  const maxM = store.config?.maxAllianceMembers || 3;
+  const myTeamIds = Array.isArray(me.allianceMembers) && me.allianceMembers.length ? me.allianceMembers : [myId];
+  const hasAlly = !!(me.allianceId && myTeamIds.length >= 2);
+  const proposals = store.allianceProposals || [];
+  const myOutgoing = proposals.find((pr) => pr.senderId === myId || myTeamIds.includes(pr.senderId));
+
+  // 1) Üst Aktif İttifak & Ortak Birlik Özeti
+  if (hasAlly) {
+    const memberParts = myTeamIds
+      .map((id) => store.players?.[id])
+      .filter(Boolean)
+      .map((mp) => `<i class="ally-dot" style="background:${mp.color}"></i>${escHtml(mp.nickname)}`)
+      .join('<span class="ally-sep"></span>');
+    const pactCol = me.allianceColor || '#5effd8';
+    setHtmlIfChanged(activeBox, `
+      <div class="ally-pact-banner" style="--pcol:${pactCol}">
+        <div class="ally-pact-info">
+          <span class="ally-pact-title" style="color:${pactCol}">${escHtml(me.allianceName || 'İttifak')}</span>
+          <span class="ally-joint-army">${memberParts}</span>
+        </div>
+        <button type="button" class="ally-break-btn" data-ally-break="1" title="İttifakı boz">Ayrıl</button>
+      </div>
+    `);
+  } else if (myOutgoing) {
+    const tP = store.players?.[myOutgoing.targetId];
+    setHtmlIfChanged(activeBox, `
+      <div class="ally-pact-banner">
+        <div class="ally-pact-info">
+          <span class="ally-pact-title">${escHtml(tP?.nickname || 'Krallık')} yanıt bekleniyor</span>
+        </div>
+      </div>
+    `);
+  } else {
+    setHtmlIfChanged(activeBox, `<div class="ally-solo-hint">En fazla ${maxM} krallık birleşebilir.</div>`);
+  }
+
+  // 2) Kıtadaki Tüm Diğer Krallıklar Listesi (Müttefikler -> Sınır Yakınları -> Diğer Rakipler)
+  const others = Object.values(store.players || {})
+    .filter((p) => p && p.id !== myId && !p.eliminated)
+    .map((p) => {
+      const isAlly = !!(me.teamId && p.teamId === me.teamId);
+      const prox = computeClientBorderProx(myId, p.id);
+      const zones = (store.zoneOwners || []).filter((o) => o === p.id).length;
+      return { p, isAlly, prox, zones };
+    })
+    .sort((a, b) => {
+      if (a.isAlly !== b.isAlly) return a.isAlly ? -1 : 1;
+      if (a.prox.direct !== b.prox.direct) return a.prox.direct ? -1 : 1;
+      if (a.prox.near !== b.prox.near) return a.prox.near ? -1 : 1;
+      return a.prox.km - b.prox.km;
+    });
+
+  if (!others.length) {
+    setHtmlIfChanged(listEl, '<div class="ally-solo-hint">Kıtada başka aktif krallık kalmadı.</div>');
+    return;
+  }
+
+  const rowsHtml = others.map(({ p, isAlly, prox, zones }) => {
+    const theirTeamLen = Array.isArray(p.allianceMembers) && p.allianceMembers.length ? p.allianceMembers.length : 1;
+    const pendingProp = proposals.find(
+      (pr) =>
+        (pr.senderId === myId && pr.targetId === p.id) ||
+        (pr.senderId === p.id && pr.targetId === myId) ||
+        (myTeamIds.includes(pr.senderId) && (pr.targetId === p.id || (p.allianceMembers || []).includes(pr.targetId)))
+    );
+
+    const tags = [];
+    if (isAlly) tags.push('<span class="ally-tag ally">müttefik</span>');
+    else if (prox.direct || prox.near) tags.push('<span class="ally-tag near">komşu</span>');
+
+    let subHtml = `${zones} bölge · ${p.army ?? 0} asker`;
+    if (p.allianceId && p.allianceName && !isAlly) {
+      subHtml = `<span style="color:${p.allianceColor || '#cbd5e1'}">${escHtml(p.allianceName)}</span> · ${subHtml}`;
+    }
+
+    let actBtnHtml = '';
+    if (isAlly) {
+      actBtnHtml = `<button type="button" class="ally-act-btn focus-map" data-ally-focus="${p.homeZoneId}">Git</button>`;
+    } else if (pendingProp) {
+      const yesCount = Object.values(pendingProp.votes || {}).filter((v) => v === 'yes').length;
+      const totalNeed = (pendingProp.requiredVoters?.length || 1) + 1;
+      actBtnHtml = `<button type="button" class="ally-act-btn pending" disabled>${yesCount}/${totalNeed}</button>`;
+    } else if (myTeamIds.length + theirTeamLen > maxM) {
+      actBtnHtml = `<button type="button" class="ally-act-btn" disabled>Dolu</button>`;
+    } else {
+      actBtnHtml = `<button type="button" class="ally-act-btn" data-ally-propose="${escHtml(p.id)}">Davet</button>`;
+    }
+
+    const pactDot = (p.allianceId && p.allianceColor)
+      ? `<span class="ally-k-pact" style="background:${p.allianceColor}"></span>`
+      : '';
+
+    return `
+      <div class="ally-row${isAlly ? ' is-ally' : prox.near ? ' is-near' : ''}">
+        <div class="ally-row-left">
+          <span class="ally-k-shield" style="background:${p.color || '#4ca4ff'}">${pactDot}</span>
+          <div class="ally-row-info">
+            <div class="ally-row-name">
+              <span>${escHtml(p.nickname)}</span>
+              ${tags.join('')}
+            </div>
+            <div class="ally-row-sub">${subHtml}</div>
+          </div>
+        </div>
+        ${actBtnHtml}
+      </div>
+    `;
+  }).join('');
+
+  setHtmlIfChanged(listEl, rowsHtml);
+}
+
+/** Sağ tarafta bekleyen ittifak davetlerini ve müttefik ekip onay sorularını (Yeşil ✓ / Çarpı ×) çizer */
+function renderAllianceVoteCards() {
+  const wrap = $('allianceVoteList');
+  const myId = store.myPlayerId;
+  const me = store.players?.[myId];
+  if (!wrap || !myId || !me || store.mode !== 'playing') {
+    if (wrap) setHtmlIfChanged(wrap, '');
+    return;
+  }
+
+  const myPending = (store.allianceProposals || []).filter(
+    (pr) => Array.isArray(pr.requiredVoters) && pr.requiredVoters.includes(myId) && pr.votes?.[myId] !== 'yes'
+  );
+  if (!myPending.length) {
+    setHtmlIfChanged(wrap, '');
+    return;
+  }
+
+  const cardsHtml = myPending.map((pr) => {
+    const sender = store.players?.[pr.senderId];
+    const target = store.players?.[pr.targetId];
+    const sName = escHtml(sender?.nickname || 'Krallık');
+    const tName = escHtml(target?.nickname || 'Krallık');
+    const isTeamApproval = !!(me.teamId && sender && sender.teamId === me.teamId && pr.targetId !== myId);
+    const tagTxt = isTeamApproval ? 'MÜTTEFİK EKİP ONAYI' : 'İTTİFAK DAVETİ';
+    const msgHtml = isTeamApproval
+      ? `Müttefikin <b>${sName}</b>, <b>${tName}</b> devletini ittifaka davet etti. Katılsın mı?`
+      : `<b>${sName}</b>${sender?.allianceName ? ` (${escHtml(sender.allianceName)})` : ''} seninle ittifak kurmak istiyor!`;
+    const yesCount = Object.values(pr.votes || {}).filter((v) => v === 'yes').length;
+    const totalNeed = (pr.requiredVoters?.length || 1) + 1;
+    const secLeft = Math.max(1, Math.ceil(pr.expiresLeft || 1));
+
+    return `
+      <div class="ally-vote-card" style="--sender-col:${sender?.color || '#5effd8'}">
+        <div class="ally-vote-top">
+          <div class="ally-vote-copy">
+            <span class="ally-vote-tag">${tagTxt} · ${secLeft} sn</span>
+            <div class="ally-vote-msg">${msgHtml}</div>
+            <div class="ally-vote-meta">Ortak Birlik: ${pr.jointArmy ?? 0} · Onay: ${yesCount}/${totalNeed}</div>
+          </div>
+          <div class="ally-vote-btns">
+            <button type="button" class="ally-v-btn yes" data-vote-yes="${pr.id}" title="Kabul Et">${UI_SVGS.check}</button>
+            <button type="button" class="ally-v-btn no" data-vote-no="${pr.id}" title="Reddet">${UI_SVGS.cross}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  setHtmlIfChanged(wrap, cardsHtml);
+}
+
+/** Sağ tarafta küçük yazı & kutu şeklinde diplomasi bildirimi gösterir (maks 3 kutu, otomatik sönümlü) */
+function pushAllianceNotice({ kind = 'formed', urgent = false, color = '#5effd8', html = '', dur = 6800 } = {}) {
+  const wrap = $('allianceNoticeList');
+  if (!wrap || !html) return;
+  while (wrap.children.length >= 3) {
+    wrap.firstElementChild?.remove();
+  }
+  const box = document.createElement('div');
+  box.className = `ally-notice-box${kind === 'broken' ? ' broken' : ''}${urgent ? ' urgent' : ''}`;
+  box.style.setProperty('--n-col', color);
+  const ico = kind === 'broken' ? UI_SVGS.brokenShield : UI_SVGS.alliance;
+  box.innerHTML = `<span class="ally-notice-ico" aria-hidden="true">${ico}</span><div class="ally-notice-txt">${html}</div>`;
+  wrap.appendChild(box);
+  setTimeout(() => {
+    box.style.transition = 'opacity 0.28s, transform 0.28s';
+    box.style.opacity = '0';
+    box.style.transform = 'translateX(12px)';
+    setTimeout(() => box.remove(), 300);
+  }, dur);
+}
+
+/** Sunucudan gelen ittifak olaylarını (kurulma, bozulma, teklif, ret) sağ kenar bildirimlerine dönüştürür */
+function handleDiplomacyEvent(ev) {
+  const myId = store.myPlayerId;
+  if (!ev || store.mode !== 'playing') return;
+
+  if (ev.type === 'allianceProposed') {
+    if (Array.isArray(ev.requiredVoters) && ev.requiredVoters.includes(myId)) {
+      sfx.select?.();
+      renderAllianceVoteCards();
+    }
+    if (isAllianceModalOpen()) renderAllianceModal();
+  } else if (ev.type === 'allianceFormed') {
+    const inThisAlliance = Array.isArray(ev.memberIds) && ev.memberIds.includes(myId);
+    const names = (ev.memberNames || []).map(escHtml).join(' · ');
+    const pactName = escHtml(ev.allianceName || 'İttifak');
+    const cnt = ev.memberIds?.length || 2;
+    if (inThisAlliance) {
+      sfx.upgrade?.();
+      pushAllianceNotice({
+        kind: 'formed',
+        color: ev.allianceColor || '#5effd8',
+        dur: 8000,
+        html: `<b>${pactName}</b> kuruldu`,
+      });
+    } else {
+      // Kıtadaki diğer tüm oyuncular da sağda küçük kutu ile kimin ittifak kurduğunu görür!
+      pushAllianceNotice({
+        kind: 'formed',
+        color: ev.allianceColor || '#ffe57f',
+        dur: 6500,
+        html: `<b>${pactName}</b> · ${names}`,
+      });
+    }
+    renderAllianceVoteCards();
+    refreshDemolishUi();
+    updateGameHud();
+    if (isAllianceModalOpen()) renderAllianceModal();
+  } else if (ev.type === 'allianceBroken') {
+    const wasMember = Array.isArray(ev.formerMemberIds) && ev.formerMemberIds.includes(myId);
+    const bName = escHtml(ev.breakerName || 'Bir krallık');
+    const pactName = escHtml(ev.allianceName || 'İttifak');
+    if (wasMember) {
+      sfx.deny?.();
+      pushAllianceNotice({
+        kind: 'broken',
+        urgent: true,
+        color: '#ef4444',
+        dur: 8500,
+        html: ev.breakerId === myId
+          ? `<b>${pactName}</b> ittifakından ayrıldın`
+          : `<b>${bName}</b> ittifakı bozdu`,
+      });
+    } else {
+      // Kıtadaki diğer tüm oyuncular da ittifak bozulmasını sağda küçük popup ile görür!
+      pushAllianceNotice({
+        kind: 'broken',
+        urgent: false,
+        color: '#f87171',
+        dur: 6500,
+        html: `<b>${pactName}</b> dağıldı`,
+      });
+    }
+    refreshDemolishUi();
+    updateGameHud();
+    if (isAllianceModalOpen()) renderAllianceModal();
+  } else if (ev.type === 'allianceRejected') {
+    if (Array.isArray(ev.involvedIds) && ev.involvedIds.includes(myId) && ev.rejecterId !== myId) {
+      sfx.deny?.();
+      const msg = ev.expired
+        ? `<b>${escHtml(ev.targetName)}</b> ittifak davetinin süresi doldu.`
+        : `<b>${escHtml(ev.rejecterName)}</b> ittifak teklifini onaylamadı.`;
+      pushAllianceNotice({ kind: 'broken', urgent: false, color: '#f59e0b', dur: 5200, html: msg });
+    }
+    renderAllianceVoteCards();
+    updateGameHud();
+    if (isAllianceModalOpen()) renderAllianceModal();
+    if (isStandingsModalOpen()) renderStandingsModal();
+  }
+}
+
+// ============================================================================
+// ANLIK KITA SIRALAMASI VE İTTİFAK BLOKLARI TABLOSU (#standingsModal)
+// ============================================================================
+
+function isStandingsModalOpen() {
+  const el = $('standingsModal');
+  return !!(el && !el.classList.contains('hidden'));
+}
+
+function openStandingsModal() {
+  const el = $('standingsModal');
+  if (!el || store.mode !== 'playing') return;
+  closeAllianceModal();
+  el.classList.remove('hidden');
+  renderStandingsModal();
+}
+
+function closeStandingsModal() {
+  $('standingsModal')?.classList.add('hidden');
+}
+
+function renderStandingsModal() {
+  const bodyEl = $('lbTableBody');
+  const pactsEl = $('lbPactsRow');
+  const subEl = $('lbMetaSub');
+  if (!bodyEl) return;
+
+  const myId = store.myPlayerId;
+  const me = store.players?.[myId];
+  const owners = store.zoneOwners || [];
+  const totalZones = store.continent?.zones?.length || owners.length || 44;
+
+  const zoneCountByPid = new Map();
+  let claimedTotal = 0;
+  for (let i = 0; i < owners.length; i++) {
+    const oid = owners[i];
+    if (oid) {
+      claimedTotal++;
+      zoneCountByPid.set(oid, (zoneCountByPid.get(oid) || 0) + 1);
+    }
+  }
+
+  const allPlayers = Object.values(store.players || {})
+    .filter(Boolean)
+    .map((p) => ({
+      p,
+      zones: zoneCountByPid.get(p.id) || 0,
+      score: p.score || 0,
+      army: p.army || 0,
+      dead: !!p.eliminated,
+    }))
+    .sort((a, b) => {
+      if (a.dead !== b.dead) return a.dead ? 1 : -1;
+      return b.score - a.score || b.zones - a.zones || b.army - a.army;
+    });
+
+  const fmtNum = (n) => Number(n || 0).toLocaleString('tr-TR');
+  const alliances = (store.alliances || []).filter((a) => Array.isArray(a.members) && a.members.length >= 2);
+  if (subEl) {
+    setHtmlIfChanged(subEl, `${claimedTotal}/${totalZones} bölge`);
+  }
+
+  // 1) Pakt özet kartları kaldırıldı — pakt bilgisi satırdaki ince renkli şerit ile gösterilir (sade görünüm)
+  if (pactsEl) {
+    pactsEl.classList.add('hidden');
+    setHtmlIfChanged(pactsEl, '');
+  }
+
+  // 2) Sade oyun içi sıralama listesi (tablo/rozet kalabalığı yok)
+  const maxZones = Math.max(4, ...allPlayers.map((x) => x.zones));
+  const rowsHtml = allPlayers
+    .map(({ p, zones, score, army, dead }, idx) => {
+      const rank = idx + 1;
+      const isMe = p.id === myId;
+      const hasPact = !!(p.allianceId && p.allianceColor);
+      const pcol = hasPact ? p.allianceColor : 'transparent';
+      const rkCls = rank <= 3 ? ` r${rank}` : '';
+      const trCls = [isMe ? 'is-me' : '', dead ? 'is-dead' : ''].filter(Boolean).join(' ');
+      const barPct = zones <= 0 ? 0 : Math.max(8, Math.min(100, Math.round((zones / maxZones) * 100)));
+      const targetZid = dead ? -1 : (p.homeZoneId ?? -1);
+      const pactTxt = hasPact ? `<span class="lb-pact-txt" style="color:${p.allianceColor}">${escHtml(p.allianceName || '')}</span>` : '';
+
+      return `
+        <tr class="${trCls}" data-lb-zone="${targetZid}" style="--pcol:${pcol}">
+          <td class="col-rk"><span class="lb-rk${rkCls}">${rank}</span></td>
+          <td class="col-kg">
+            <div class="lb-kg-cell">
+              <span class="lb-k-swatch" style="background:${p.color || '#4ca4ff'}"></span>
+              <div class="lb-kg-meta">
+                <span class="lb-kg-name">${escHtml(p.nickname)}${isMe ? ' <em class="lb-you">sen</em>' : ''}</span>
+                ${dead ? '<span class="lb-pact-txt dead">elendi</span>' : pactTxt}
+              </div>
+            </div>
+          </td>
+          <td class="col-zn">
+            <div class="lb-zn-wrap">
+              <span class="lb-zn-bar"><span style="width:${barPct}%;background:${p.color || '#4ca4ff'}"></span></span>
+              <span class="lb-zn-label">${zones}</span>
+            </div>
+          </td>
+          <td class="col-ar">${dead ? '—' : fmtNum(army)}</td>
+          <td class="col-sc">${fmtNum(score)}</td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  setHtmlIfChanged(bodyEl, rowsHtml);
 }
 
 boot();

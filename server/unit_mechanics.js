@@ -186,6 +186,7 @@ function isZoneUnderHomeAlarm(u, elapsed, zoneAlarmUntil, zoneOwners) {
   if (!u || !zoneAlarmUntil || !zoneOwners) return false;
   const az = u.assignedZoneId;
   if (az === null || az === undefined || az < 0) return false;
+  if (u.teamId && (zoneAlarmUntil.get(`team:${u.teamId}:${az}`) || 0) > elapsed) return true;
   if (zoneOwners[az] !== u.ownerId) return false;
   const until = zoneAlarmUntil.get(`${u.ownerId}:${az}`) || 0;
   return until > elapsed;
