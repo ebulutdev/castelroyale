@@ -386,8 +386,8 @@ function refreshCardStates() {
   for (const el of cardEls) {
     const tier = Number(el.dataset.tier);
     const cost = toolCost(tier);
-    if (el._gemB) el._gemB.textContent = String(tier === 17 ? (cost.food || 0) : (cost.gold || 0));
-    if (el._wcost) el._wcost.textContent = String(cost.wood || 0);
+    if (el._gemB) setText(el._gemB, tier === 17 ? (cost.food || 0) : (cost.gold || 0));
+    if (el._wcost) setText(el._wcost, cost.wood || 0);
     if (!me) continue;
 
     let fullHere = false;
@@ -406,24 +406,24 @@ function refreshCardStates() {
       });
       // Kışla toplam sınırı (Atlı+Okçu) dolduysa sayaç da toplamı göstersin ki MAX ile tutarlı olsun
       const brkFull = !!(lim && lim.barracksMax && lim.barracksHave >= lim.barracksMax);
-      if (el._limEl) el._limEl.textContent = lim ? (brkFull ? `${lim.barracksHave}/${lim.barracksMax}` : `${lim.have}/${lim.max}`) : '';
+      if (el._limEl) setText(el._limEl, lim ? (brkFull ? `${lim.barracksHave}/${lim.barracksMax}` : `${lim.have}/${lim.max}`) : '');
     } else if (tier === 17) {
       // Sınır Karakolu üst sınırı kaldırıldı: temiz olan her komşu bölgeye kurulabilir
       fullHere = false;
       fullEverywhere = false;
-      if (el._limEl) el._limEl.textContent = `${myZoneIds.length}`;
+      if (el._limEl) setText(el._limEl, myZoneIds.length);
     } else if (tier === 19) {
       const tCnt = Array.isArray(me.traps) ? me.traps.length : 0;
       fullHere = false;
       fullEverywhere = false;
-      if (el._limEl) el._limEl.textContent = tCnt > 0 ? `${tCnt}` : '';
+      if (el._limEl) setText(el._limEl, tCnt > 0 ? tCnt : '');
     } else if (tier === 18) {
       const bCnt = Array.isArray(me.banners) ? me.banners.length : 0;
       fullHere = false;
       fullEverywhere = false;
-      if (el._limEl) el._limEl.textContent = bCnt > 0 ? `+${bCnt}` : '';
+      if (el._limEl) setText(el._limEl, bCnt > 0 ? `+${bCnt}` : '');
     } else if (el._limEl) {
-      el._limEl.textContent = '';
+      setText(el._limEl, '');
     }
     const reqCastle = (tier >= 1 && tier <= 6) ? (store.config?.tiers?.[tier]?.reqCastle || 1) : 1;
     const locked = (me.castleLvl || 1) < reqCastle;
@@ -913,6 +913,15 @@ function structRefund(st) {
 }
 store.structRefund = structRefund;
 
+/** Metni yalnız değiştiyse yazar: aynı değer de yazılsa tarayıcı düğümü yeniden kurar, her pakette onlarca boş yazma olur */
+function setText(el, v) {
+  if (!el) return;
+  const s = String(v), n = el.firstChild;
+  if (n ? n.nodeType === 3 && !n.nextSibling && n.data === s : s === '') return;
+  el.textContent = s;
+}
+const setTitle = (el, s) => { if (el && el.title !== s) el.title = s; };
+
 function setHtmlIfChanged(el, html) {
   if (!el || el.dataset.lastHtml === html) return;
   el.dataset.lastHtml = html;
@@ -1250,7 +1259,7 @@ function refreshSelectionUi() {
     if (!sl) continue;
     const c = kind === 'all' ? totalN : (byKind[kind] || 0);
     const sc = kind === 'all' ? selN : (selByKind[kind] || 0);
-    sl.cnt.textContent = String(c);
+    setText(sl.cnt, c);
     sl.btn.classList.toggle('empty', c === 0);
     sl.btn.classList.toggle('sel', c > 0 && sc === c);
     sl.btn.classList.toggle('part', sc > 0 && sc < c);
@@ -1261,7 +1270,7 @@ function refreshSelectionUi() {
     const c = bySq[sq];
     const exactMatch = c > 0 && selBySq[sq] === c && selN === c;
     if (sb) {
-      sb.cnt.textContent = String(c);
+      setText(sb.cnt, c);
       sb.btn.classList.toggle('empty', c === 0);
       sb.btn.classList.toggle('sel', exactMatch);
     }
@@ -1300,8 +1309,10 @@ function refreshSelectionUi() {
     const idxMap = { aggressive: 0, defensive: 1, retreat: 2 };
     const seg = $('tdStanceSeg');
     if (seg) {
-      seg.style.setProperty('--st-idx', String(idxMap[dom] ?? 0));
-      seg.dataset.active = dom;
+      if (seg.dataset.active !== dom) {
+        seg.style.setProperty('--st-idx', String(idxMap[dom] ?? 0));
+        seg.dataset.active = dom;
+      }
     }
     for (const btn of document.querySelectorAll('#tacticalDock .td-stance')) {
       btn.classList.toggle('on', btn.dataset.stance === dom);
@@ -1389,6 +1400,11 @@ function connectServer() {
       if (!res?.ok) return showToast(res?.error || 'Bağlantı hatası');
       if (res.profile) store.profile = res.profile;
       if (res.continent) applyContinentInit(res, !!res.reconnected); // yeniden bağlanma: maç verisi ack ile de gelir
+      else if (res.lobby && store.mode === 'playing') {
+        // Bağlantı kopukken maç bitti (continent:ended kaçtı): oyun kipi açık kalırsa salonda F yetenek, Esc maç menüsü açar
+        leaveMatchView();
+        showToast('Bağlantı kopukken sefer bitti', { dur: 3200 });
+      }
       LobbyUi.onAuth(res);
       if (!res.lobby && urlInvite && !inviteUsed && !res.reconnected) {
         inviteUsed = true;
@@ -1425,12 +1441,12 @@ function connectServer() {
   });
 
   socket.on('continent:state', (packet) => {
-    const st = receiveState(packet);
+    const st = receiveState(packet, socket);
     if (!st) return;
     updateLandingMeta();
     if (store.mode === 'playing' && isFpActive()) {
       // Birinci şahısta RTS arayüzü görünmez: pahalı paneller saniyede bir, saat her pakette
-      $('matchClock').textContent = formatClock(store.timeLeft ?? 720);
+      setText($('matchClock'), formatClock(store.timeLeft ?? 720));
       if (performance.now() - rtsUiAt > 1000) refreshRtsUi();
     } else if (store.mode === 'playing') {
       updateGameHud();
@@ -1448,8 +1464,8 @@ function connectServer() {
   socket.on('continent:ended', (ev) => {
     if (ev.continentId !== store.continentId) return;
     if (!store.myPlayerId) return; // yer seçimi/izleyici: sonuç kartı yalnız oyunculara
-    closeFp();
-    store.mode = 'ended'; setTool(0); setDemolishMode(false); store.selectedUnitIds.clear(); refreshSelectionUi(); store.closeTray(); store.finale = false; cancelAim(); updateHeroBar(); updateGuide(); showEndModal(ev);
+    leaveMatchView();
+    showEndModal(ev);
   });
 }
 
@@ -1485,6 +1501,30 @@ function ensureContinentMap(mapId) {
   });
 }
 
+/**
+ * Maça ait her kip, seçim ve pencere kapanır. Maç bitişi ve kıta değişimi aynı yerden geçer: biri unutulunca
+ * açık kalan pencere (ör. sıralama tablosu) salondaki HAZIR düğmesinin üstünü örtüyor, SEÇ kipi yeni maça taşınıyordu.
+ */
+function resetMatchUi() {
+  store.selectedUnitIds.clear();
+  setTool(0);
+  setDemolishMode(false);
+  setRallyMode(false);
+  setSelectMode('pan');
+  store.closeTray();
+  store.activeSelTab = 'units';
+  closeAllianceModal();
+  closeStandingsModal();
+  store.scene?._cancelSelBox?.();
+}
+
+/** Maç bu oyuncu için bitti: komutan sahnesi, nişan, rehber ve bütün oyun kipleri kapanır */
+function leaveMatchView() {
+  closeFp();
+  store.mode = 'ended'; resetMatchUi(); refreshSelectionUi();
+  store.finale = false; cancelAim(); updateHeroBar(); updateGuide();
+}
+
 let rtsUiAt = 0;
 function refreshRtsUi() {
   rtsUiAt = performance.now();
@@ -1494,7 +1534,14 @@ function refreshRtsUi() {
 
 function applyContinentInit(data, isReconnect) {
   // Yeni bağlantı hep kuşbakışında başlar (sunucu komutanı bırakır); başka maça geçildiyse sahne de boşaltılır
-  if (data.continentId === store.continentId) exitFp('yeniden bağlanma'); else closeFp('maç değişti');
+  // Kısa kopmada seçim elde kalır (ölenleri refreshSelectionUi ayıklar); başka maça geçince sıfırlanır
+  const keepSel = isReconnect && data.continentId === store.continentId && data.myPlayerId === store.myPlayerId ? [...store.selectedUnitIds] : [];
+  if (data.continentId === store.continentId) exitFp('yeniden bağlanma');
+  else {
+    closeFp('maç değişti');
+    // Açılış paketi yapı listesi taşımaz: ilk durum paketine kadar eski maçın kaleleri yeni haritada duruyordu
+    store.structures = []; store._lastWinterWarn = '';
+  }
   store.profile = data.profile || store.profile;
   store.continentId = data.continentId; store.inviteCode = data.inviteCode;
   store.continent = data.continent; store.config = data.config;
@@ -1510,9 +1557,11 @@ function applyContinentInit(data, isReconnect) {
   store._terrainGridDec = null;
   store.timeScale = data.timeScale || 1;
   store.elapsed = data.elapsed || 0; store.matchDur = data.matchDur || 720;
+  store.timeLeft = Math.max(0, store.matchDur - store.elapsed);
+  store.peaceLeft = Math.max(0, (data.peaceDur || 0) - store.elapsed); store.stormRing = data.stormRing || 0;
   store.lakesFrozen = !!data.lakesFrozen; store.leaderId = data.leaderId || null;
-  store.selectedUnitIds.clear();
-  setDemolishMode(false);
+  resetMatchUi();
+  for (const id of keepSel) store.selectedUnitIds.add(id);
 
   if (store.profile) {
     const nickInput = $('nickInput');
@@ -1520,10 +1569,7 @@ function applyContinentInit(data, isReconnect) {
     $('landTrophies').textContent = String(store.profile.trophies ?? 0);
   }
   $('endModal')?.classList.add('hidden');
-  closeAllianceModal();
-  closeStandingsModal();
   clearAllianceFeed();
-  setTool(0); store.closeTray();
   refreshCardStates();
 
   if (data.myPlayerId) {
@@ -1567,7 +1613,7 @@ function enterPlayingMode(homeZoneId, cinematic = true) {
 function updateLandingMeta() {
   const filled = (store.slots || []).filter((s) => s !== null).length;
   const meta = $('landContinentMeta');
-  if (meta) meta.textContent = `${filled}/8 Kıyı`;
+  setText(meta, `${filled}/8 Kıyı`);
 }
 
 function formatClock(sec) {
@@ -1583,22 +1629,22 @@ function updateGameHud() {
     const el = $(id);
     if (!el) return;
     const num = val ?? 0;
-    el.querySelector('.val').textContent = String(num);
+    setText(el.querySelector('.val'), num);
     const rEl = el.querySelector('.rate');
     if (rEl && rate !== undefined) {
-      rEl.textContent = `${rate >= 0 ? '+' : ''}${rate}`;
+      setText(rEl, `${rate >= 0 ? '+' : ''}${rate}`);
       rEl.classList.toggle('neg', rate < 0);
     }
     const isFull = num >= sCap * 0.95;
     el.classList.toggle('cap-full', isFull);
-    el.title = isFull ? `${label} deposu dolu (${num}/${sCap}) — Ana Kaleyi yükselt` : `${label} (${num}/${sCap})`;
+    setTitle(el, isFull ? `${label} deposu dolu (${num}/${sCap}) — Ana Kaleyi yükselt` : `${label} (${num}/${sCap})`);
   };
   setRes('rGold', me.gold, me.rates?.gold ?? 0, 'Altın');
   setRes('rFood', me.food, me.rates?.food ?? 0, 'Yemek');
   setRes('rWood', me.wood, me.rates?.wood ?? 0, 'Odun');
 
   const armyEl = $('rArmy');
-  if (armyEl) { armyEl.querySelector('.val').textContent = String(me.army ?? 0); armyEl.querySelector('.cap').textContent = `/${me.armyCap ?? 24}`; }
+  if (armyEl) { setText(armyEl.querySelector('.val'), me.army ?? 0); setText(armyEl.querySelector('.cap'), `/${me.armyCap ?? 24}`); }
 
   // Ortak İttifak Askeri Birliği Rozeti (aktif ittifak veya davet gönderilmiş ortak öngörü!)
   const allyArmyEl = $('rAllyArmy');
@@ -1607,14 +1653,14 @@ function updateGameHud() {
     const hasActiveAlly = !!(me.allianceId && (me.allianceMembers?.length || 1) >= 2);
     if (hasActiveAlly || myOutProp) {
       const jointVal = hasActiveAlly ? (me.allianceArmy ?? me.army ?? 0) : (myOutProp.jointArmy ?? me.army ?? 0);
-      allyArmyEl.classList.remove('hidden');
-      allyArmyEl.querySelector('.val').textContent = String(jointVal);
+      allyArmyEl.classList.toggle('hidden', false);
+      setText(allyArmyEl.querySelector('.val'), jointVal);
       allyArmyEl.style.setProperty('--pact-col', me.allianceColor || '#5effd8');
-      allyArmyEl.title = hasActiveAlly
+      setTitle(allyArmyEl, hasActiveAlly
         ? `${me.allianceName || 'İttifak'} · Ortak Askeri Birlik: ${jointVal} (${me.allianceMembers.length}/3 Krallık)`
-        : `Davet Onayı Bekleniyor · Ortak Askeri Birlik Öngörüsü: ${jointVal}`;
+        : `Davet Onayı Bekleniyor · Ortak Askeri Birlik Öngörüsü: ${jointVal}`);
     } else {
-      allyArmyEl.classList.add('hidden');
+      allyArmyEl.classList.toggle('hidden', true);
     }
   }
 
@@ -1622,16 +1668,16 @@ function updateGameHud() {
   const hearthEl = $('rHearth');
   const sepHearth = $('sepHearth');
   if (hearthEl) {
-    hearthEl.classList.remove('hidden');
-    sepHearth?.classList.remove('hidden');
+    hearthEl.classList.toggle('hidden', false);   // toggle: değişiklik yoksa özniteliğe dokunmaz (remove her çağrıda yazar)
+    sepHearth?.classList.toggle('hidden', false);
     const hCap = me.winterHearthCap ?? 8;
     const ws = me.winterStatus || 'warm';
     const overHearth = (me.army ?? 0) > hCap;
-    hearthEl.querySelector('.val').textContent = String(me.army ?? 0);
-    hearthEl.querySelector('.cap').textContent = `/${hCap}`;
+    setText(hearthEl.querySelector('.val'), me.army ?? 0);
+    setText(hearthEl.querySelector('.cap'), `/${hCap}`);
     hearthEl.classList.toggle('warn', ws === 'hungry' || overHearth);
     hearthEl.classList.toggle('danger', store.season === 'winter' && (ws === 'starving' || overHearth));
-    hearthEl.title = store.season === 'winter'
+    setTitle(hearthEl, store.season === 'winter'
       ? (ws === 'starving'
           ? 'AÇLIK & ZEHİRLENME! Yemek bitti — Hemen Aşçı Kampı kur!'
           : overHearth
@@ -1639,7 +1685,7 @@ function updateGameHud() {
           : `Kış Aş Ocağı Yeterli (${me.army}/${hCap}) — Ordu kışı rahat geçiriyor.`)
       : (overHearth
           ? `Kışa Hazırlık: Aş Ocağı yetersiz (${me.army}/${hCap}) — Kış gelmeden Aşçı Kampı kur!`
-          : `Kışa Hazırlık: Aş Ocağı ${me.army}/${hCap} askere yetiyor.`);
+          : `Kışa Hazırlık: Aş Ocağı ${me.army}/${hCap} askere yetiyor.`));
     if (store.season === 'winter' && ws !== 'warm' && store._lastWinterWarn !== ws) {
       store._lastWinterWarn = ws;
       showToast(
@@ -1655,23 +1701,23 @@ function updateGameHud() {
 
   const ownedCount = store.zoneOwners.filter((o) => o === me.id).length;
   const zEl = $('rZones');
-  if (zEl) { zEl.querySelector('.val').textContent = String(ownedCount); zEl.querySelector('.cap').textContent = ''; }
+  if (zEl) { setText(zEl.querySelector('.val'), ownedCount); setText(zEl.querySelector('.cap'), ''); }
 
   const sorted = Object.values(store.players).sort((a, b) => (b.score || 0) - (a.score || 0));
   const rankEl = $('rRank');
-  if (rankEl) rankEl.querySelector('.val').textContent = `#${Math.max(1, sorted.findIndex((p) => p.id === me.id) + 1)}`;
+  if (rankEl) setText(rankEl.querySelector('.val'), `#${Math.max(1, sorted.findIndex((p) => p.id === me.id) + 1)}`);
   const swatchEl = $('myKingdomSwatch');
-  if (swatchEl && me.color) swatchEl.style.background = me.color;
+  if (swatchEl && me.color && swatchEl._col !== me.color) { swatchEl._col = me.color; swatchEl.style.background = me.color; }
 
   const topBar = $('topBar');
-  if (topBar) topBar.className = `s-${store.season}`;
+  if (topBar && topBar.className !== `s-${store.season}`) topBar.className = `s-${store.season}`;
   if (_lastSeasonSvg !== store.season) {
     _lastSeasonSvg = store.season;
     const emb = $('seasonEmblem');
     if (emb) emb.innerHTML = SEASON_SVGS[store.season] || SEASON_SVGS.spring;
   }
-  $('seasonName').textContent = SEASON_LABELS[store.season] || 'İlkbahar';
-  $('matchClock').textContent = formatClock(store.timeLeft ?? 720);
+  setText($('seasonName'), SEASON_LABELS[store.season] || 'İlkbahar');
+  setText($('matchClock'), formatClock(store.timeLeft ?? 720));
   $('seasonBadge')?.classList.toggle('finale', !!store.finale);
   updateHeroBar();
   updateGuide();
@@ -2079,7 +2125,8 @@ function setupUiHandlers() {
   window.addEventListener('keydown', (e) => {
     if (store.mode !== 'playing') return;
     if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
-    const k = e.key.toLowerCase();
+    // Rakam tuşu basılan yerden okunur: Shift+1 klavyeye göre "!" ürettiği için bölüğe atama hiç çalışmıyordu
+    const k = /^Digit[1-3]$/.test(e.code) ? e.code[5] : e.key.toLowerCase();
     // Birinci şahısta bütün RTS kısayolları kapalıdır (tuşlar: fp/input.js). ESC her durumda kuşbakışına döndürür;
     // aynı ESC seçimi bozmasın diye çıkışı hemen izleyen basış da yutulur.
     if (isFpActive()) { if (k === 'escape') exitFp('esc'); return; }
@@ -2091,7 +2138,7 @@ function setupUiHandlers() {
       if (isStandingsModalOpen()) closeStandingsModal();
       else if (isAllianceModalOpen()) closeAllianceModal();
       else if (store.rallyPlacementMode) setRallyMode(false);
-      else if (store.selectMode === 'box') setSelectMode('pan');
+      else if (store.selectMode === 'box') { setSelectMode('pan'); store.scene?._cancelSelBox?.(); }
       else if (store.demolishMode || store.selectedStructIds.size > 0) setDemolishMode(false);
       else if (store.tool) setTool(0);
       else if (store.selectedUnitIds.size > 0) { store.selectedUnitIds.clear(); refreshSelectionUi(); }

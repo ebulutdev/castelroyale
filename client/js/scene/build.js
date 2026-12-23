@@ -30,7 +30,7 @@ export default {
     const ly = wy / WORLD_SCALE;
     // Sunucunun Blender ızgarası (dağ + göl) varsa birebir onu kullan
     const tg = store.terrainGrid;
-    if (tg?.mountain) {
+    if (tg?.blocked || tg?.mountain) {
       if (!store._terrainGridDec) {
         const unpack = (b64) => {
           const bin = atob(b64);
@@ -38,11 +38,13 @@ export default {
           for (let i = 0; i < out.length; i++) out[i] = (bin.charCodeAt(i >> 3) >> (7 - (i & 7))) & 1;
           return out;
         };
-        store._terrainGridDec = { m: unpack(tg.mountain), l: unpack(tg.lake) };
+        // blocked: sunucunun son engel katmanı (deniz, nehir, açılan geçitler dahil); eski paketlerde dağ + göl
+        store._terrainGridDec = tg.blocked ? { b: unpack(tg.blocked) } : { m: unpack(tg.mountain), l: unpack(tg.lake) };
       }
       const cx = Math.max(0, Math.min(tg.cols - 1, Math.floor(lx / tg.cell)));
       const cy = Math.max(0, Math.min(tg.rows - 1, Math.floor(ly / tg.cell)));
       const i = cy * tg.cols + cx;
+      if (store._terrainGridDec.b) return !!store._terrainGridDec.b[i];
       if (store._terrainGridDec.m[i]) return true;
       return !!store._terrainGridDec.l[i];   // inşa: göl her mevsim engel (sunucu ile aynı)
     }
@@ -333,6 +335,18 @@ export default {
   },
 
   /** Sınır mıknatısı (<=1.8 hücre yapış, >2.8 hücre serbest bırak) + L-budama + kule 3-hücre burç seçimi */
+  /** Noktanın en yakın bina ya da in gövdesine payı (sunucudaki _minPlazaStructMargin ile aynı; mantıksal birim) */
+  _structMargin(lx, ly) {
+    let min = Infinity;
+    for (const s of store.structures || []) {
+      if (s.hp <= 0 || store.players?.[s.ownerId]?.eliminated) continue;
+      const camp = isCamp(s.code), q = iso(s.gx + (camp ? 0.5 : 0), s.gy + (camp ? 0.5 : 0));
+      min = Math.min(min, Math.hypot(lx - q.x / WORLD_SCALE, ly - q.y / WORLD_SCALE) - (s.code === 99 ? 23 : camp ? 15.5 : 9.5));
+    }
+    for (const d of store.wolfDens || []) min = Math.min(min, Math.hypot(lx - d.wx, ly - d.wy) - (d.dead ? 18 : 22));
+    return min - 0.1;   // in konumu 0,1 birime yuvarlanıp gelir: sınırda kırmızı, sunucunun reddedeceği yeşilden iyidir
+  },
+
   _buildSmartWallCells(edit, endWorld) {
     const SNAP_IN = 1.8 * TW2;   // ~86 px
     const SNAP_OUT = 2.8 * TW2;  // ~134 px
@@ -432,6 +446,9 @@ export default {
       const exOcc = this.allOcc.get(k);
       const canUpgradeOwnWall = !!(exOcc && tier >= 3 && exOcc.ownerId === store.myPlayerId && exOcc.code >= 1 && exOcc.code <= 2);
       if (exOcc && !canUpgradeOwnWall) { lastReason = 'Alan dolu'; continue; }
+      // Sunucu yükselmekte olan duvarı kuleye çevirmez ve tek emirde ilk 96 parçayı alır (handleBuildBatch)
+      const busyWall = canUpgradeOwnWall && !!(store.structures || []).find((q) => q.id === exOcc.structId)?.ug;
+      const tooMany = validList.length >= 96;
       const p = iso(gx, gy);
       const zid = this.hitTestZone(p.x, p.y);
       const hasAnchor = zid >= 0 && (store.structures || []).some((s) => s.ownerId === store.myPlayerId && s.zoneId === zid && (s.code === 99 || s.code === 17) && s.hp > 0);
@@ -440,12 +457,14 @@ export default {
       const reqCastle = cost.reqCastle || 1;
       const castleOk = (me.castleLvl || 1) >= reqCastle;
       const afford = remG >= cost.gold && remW >= cost.wood;
-      const good = inMine && !blockedTerrain && castleOk && afford;
+      const good = inMine && !blockedTerrain && !busyWall && !tooMany && castleOk && afford;
       if (good) {
         remG -= cost.gold; remW -= cost.wood; validList.push([gx, gy]);
       } else {
         if (!inMine) lastReason = 'Kendi toprağına kur';
         else if (blockedTerrain) lastReason = 'Dağ/Göl üstü';
+        else if (busyWall) lastReason = 'Duvar yükseliyor';
+        else if (tooMany) lastReason = 'Bir seferde en çok 96 parça';
         else if (!castleOk) lastReason = `Kale Sv.${reqCastle} gerekli`;
         else if (!afford) lastReason = 'Kaynak yetersiz';
       }
@@ -672,9 +691,11 @@ export default {
     if (!tooClose && Array.isArray(me.banners)) {
       tooClose = me.banners.some((b) => Math.hypot(lx - b.wx, ly - b.wy) < 28);
     }
-    const good = inMine && !blocked && afford && !tooClose;
+    const onStruct = inMine && !blocked && this._structMargin(lx, ly) < 8;
+    const good = inMine && !blocked && !onStruct && afford && !tooClose;
     const reason = !inMine ? 'Kendi toprağına dik'
       : blocked ? 'Kara üstüne dik'
+      : onStruct ? 'Bina üstüne dikilemez'
       : tooClose ? 'Burada zaten sancak var'
       : !afford ? 'Kaynak yetersiz' : '';
 
@@ -858,6 +879,11 @@ export default {
   endEdit() {
     const e = this.edit;
     if (!e) return;
+    // Parmak/fare dururken dünya değişmiş olabilir (kaynak bitti, yer doldu, bölge düştü): son karar bırakma anında verilir
+    if (e.mode === 'camp') e.ok = this._drawCampGhost(e.at.x, e.at.y, e.code);
+    else if (e.mode === 'banner') e.ok = this._drawBannerGhost(e.wx, e.wy);
+    else if (e.mode === 'trap') e.ok = this._drawTrapGhost(e.wx, e.wy);
+    else if (e.mode === 'draw' && e.cells.length) e.cells = this._drawWallGhost(e.cells, e.tier);
     if (e.mode === 'draw' && e.cells.length > 0) {
       store.buildBatch(e.tier, e.cells);
       this.cameras.main.shake(65, 0.0014);
@@ -914,9 +940,11 @@ export default {
     const maxZ = store.config?.trapMaxPerZone || 4;
     const full = inMine && traps.filter((t) => t.zoneId === zid).length >= maxZ;
     const tooClose = traps.some((t) => Math.hypot(lx - t.wx, ly - t.wy) < 14);
-    const good = inMine && !blocked && afford && !full && !tooClose;
+    const onStruct = inMine && !blocked && this._structMargin(lx, ly) < 5;
+    const good = inMine && !blocked && !onStruct && afford && !full && !tooClose;
     const reason = !inMine ? 'Kendi toprağına kur'
       : blocked ? 'Kara üstüne kur'
+      : onStruct ? 'Bina üstüne kurulamaz'
       : full ? `Bölgede en fazla ${maxZ} kapan`
       : tooClose ? 'Burada zaten kapan var'
       : !afford ? 'Kaynak yetersiz' : '';

@@ -3,7 +3,10 @@
 // yarım kollardan oluşur. Kamplar 2x2 hücre kaplar; madenci ve aşçılar kampların başında çalışır.
 import { UnitArt } from './unitfx.js';
 import { iso, TW2, TH2 } from './iso.js';
-import { store, other } from './store.js';
+import { store } from './store.js';
+
+// 1v1 döneminden kalma modül; şu an hiçbir yer çağırmıyor. Karşı takım yardımcısı store.js'ten kalktığı için burada durur
+const other = (team) => (team === 'blue' ? 'red' : 'blue');
 
 export const TIER_KIND = [null, 'wood', 'stone', 'archer', 'fire', 'double', 'catapult'];
 export const TIER_COST = [0, 1, 2, 3, 4, 5, 6];

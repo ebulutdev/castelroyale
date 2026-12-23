@@ -29,6 +29,7 @@ const DIRS = [
   [1, 0, 1.0], [-1, 0, 1.0], [0, 1, 1.0], [0, -1, 1.0],
   [1, 1, SQRT2], [1, -1, SQRT2], [-1, 1, SQRT2], [-1, -1, SQRT2],
 ];
+const DIR_X = Int8Array.from(DIRS, (d) => d[0]), DIR_Y = Int8Array.from(DIRS, (d) => d[1]), DIR_LEN = Float64Array.from(DIRS, (d) => d[2]);
 
 // Blender engel dosyaları: 8 kişilik harita (seed 254052) mevcut adıyla `terrain_obstacles_254052.json`;
 // diğer haritalar `terrain_obstacles_<mapId>_<seed>.json` (aynı seed farklı oyuncu sayısında farklı kıta üretir).
@@ -116,8 +117,12 @@ class NavGrid {
     this._closed = new Uint32Array(this.size);
     this._visited = new Uint32Array(this.size);
     this._stamp = 1;
-    this._heapNodes = new Int32Array(this.size);
-    this._heapF = new Float32Array(this.size);
+    // Aynı hücre birden çok kez kuyruğa girebilir: yığın ızgaradan büyük olabilir
+    this._heapNodes = new Int32Array(this.size * 4);
+    this._heapF = new Float32Array(this.size * 4);
+    this._costGrids = new Map(); // _costGrid önbelleği
+    this.work = 0;               // açılan A* hücresi (tik bütçesi: blitz.js → PATH_WORK_PER_TICK)
+    this.dynVersion = 0;         // yapı/duvar katmanı her değişiminde artar
 
     this.mountains = [];
     this.lakes = [];
@@ -315,6 +320,14 @@ class NavGrid {
       }
     }
 
+    // İnşa önizlemesi sunucuyla aynı kararı versin: istemciye ham dağ/göl maskesinin yanında buradaki son engel katmanı
+    // (deniz, nehir, açılan etek ve geçitler dahil) da gider. raw önbellekte ortaktır, kopyası genişletilir.
+    if (this.terrainGrid) {
+      const bits = Buffer.alloc(Math.ceil(this.size / 8));
+      for (let i = 0; i < this.size; i++) if (this._isStaticBlockedIdx(i)) bits[i >> 3] |= 128 >> (i & 7);
+      this.terrainGrid = { ...this.terrainGrid, raw: { ...this.terrainGrid.raw, blocked: bits.toString('base64') } };
+    }
+
     // 8) Geçit genişliği alanı (dar boğaz tespiti: kalabalık itişmesi burada yumuşar)
     this._bakeStaticDist();
   }
@@ -430,6 +443,7 @@ class NavGrid {
   syncStructures(players, wolfDens, structLogicalCenterFn, structExclRadiusFn) {
     if (!this.structDirty) return;
     this.structDirty = false;
+    this.dynVersion++;
     this.dyn.fill(0);
     this.dynClearance.fill(0);
     this.wallTeam.fill(0);
@@ -571,6 +585,11 @@ class NavGrid {
     return false;
   }
 
+  /** Noktanın hücresi bina / in gövdesine mi düşüyor? (A* bu hücreye giremez; yuva da oraya konmaz) */
+  isSolidAt(lx, ly) {
+    return !!(this.dyn[this.toCell(lx, ly).idx] & SFLAG_SOLID);
+  }
+
   /** Kışta buz tutmuş göl/nehir yüzeyi mi? (köprü hariç) — "donma bölgesi" */
   isFrozenWater(lx, ly, lakesFrozen = false) {
     if (!lakesFrozen) return false;
@@ -616,6 +635,18 @@ class NavGrid {
     return (df & SFLAG_STONE_WALL) ? 130.0 : 65.0;
   }
 
+  /** _cellCost'un bütün ızgara için hazır hâli; yapı/duvar değişene dek takım başına saklanır (A* iç döngüsü yalnız dizi okur) */
+  _costGrid(teamIdx, lakesFrozen, allowBreach, isWild) {
+    const key = teamIdx * 8 + (lakesFrozen ? 4 : 0) + (allowBreach ? 2 : 0) + (isWild ? 1 : 0);
+    let g = this._costGrids.get(key);
+    if (!g) this._costGrids.set(key, g = { ver: -1, cost: new Float64Array(this.size) });
+    if (g.ver !== this.dynVersion) {
+      g.ver = this.dynVersion;
+      for (let i = 0; i < this.size; i++) g.cost[i] = this._cellCost(i, teamIdx, lakesFrozen, allowBreach, isWild, -1, -1);
+    }
+    return g.cost;
+  }
+
   /** Verilen noktaya en yakın geçilebilir hücreyi (spiral taramayla) bulur */
   findNearestWalkable(lx, ly, lakesFrozen = false, teamId = null, maxRings = 16) {
     const tIdx = this._teamIdx(teamId);
@@ -650,6 +681,56 @@ class NavGrid {
   }
 
   /**
+   * Nokta dağ/bina arasında kapalı kalmış küçük bir cepte (≤ POCKET_MAX hücre) mi? Öyleyse cebin dışındaki en yakın açık
+   * hücreyi, değilse null döndürür. (Duvarlar engel sayılmaz: dost surdan kapı geçişi, düşman surunda gedik var.)
+   */
+  pocketExit(lx, ly, lakesFrozen = false) {
+    const POCKET_MAX = 40;
+    const cols = this.cols, rows = this.rows;
+    const open = (i) => !this._isStaticBlockedIdx(i, lakesFrozen) && !(this.dyn[i] & SFLAG_SOLID);
+    const s0 = this.toCell(lx, ly).idx;
+    const cells = [s0], seen = new Set(cells);
+    if (open(s0)) for (let h = 0; h < cells.length; h++) {
+      const i = cells[h], x = i % cols, y = (i / cols) | 0;
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DIR_X[d], ny = y + DIR_Y[d], j = ny * cols + nx;
+        if (nx < 0 || ny < 0 || nx >= cols || ny >= rows || seen.has(j) || !open(j)) continue;
+        if (cells.length >= POCKET_MAX) return null;
+        seen.add(j); cells.push(j);
+      }
+    }
+    // Çevredeki açık hücrelerden, kendisi de cep olmayan en yakını
+    const c0 = this.toCell(lx, ly);
+    for (let r = 1; r <= 16; r++) {
+      let best = null, bd = Infinity;
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+        if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+        const cx = c0.cx + dx, cy = c0.cy + dy, i = cy * cols + cx;
+        if (cx < 0 || cy < 0 || cx >= cols || cy >= rows || seen.has(i) || this.dyn[i] || !open(i)) continue;
+        const p = this.cellCenter(cx, cy), d2 = (p.wx - lx) ** 2 + (p.wy - ly) ** 2;
+        if (d2 < bd && this._reach(i, POCKET_MAX, open)) { bd = d2; best = p; }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  /** Hücreden en az n hücreye 4 komşulukla yayılınabiliyor mu? */
+  _reach(i0, n, open) {
+    const q = [i0], seen = new Set(q), cols = this.cols, rows = this.rows;
+    for (let h = 0; h < q.length; h++) {
+      const x = q[h] % cols, y = (q[h] / cols) | 0;
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DIR_X[d], ny = y + DIR_Y[d], j = ny * cols + nx;
+        if (nx < 0 || ny < 0 || nx >= cols || ny >= rows || seen.has(j) || !open(j)) continue;
+        if (q.length >= n) return true;
+        seen.add(j); q.push(j);
+      }
+    }
+    return false;
+  }
+
+  /**
    * Dağın / gölün üstüne tıklanan hedefi iptal etmeden en yakın yürünebilir etek hücresine yuvarlar.
    * (fromX, fromY) verilirse (grubun konumu) önce tıklamadan gruba doğru ilerleyen ışında ilk açık hücre
    * denenir: böylece sırtın grubun olduğu yakasına iner, dağın arkasına dolaştırmaz.
@@ -680,8 +761,11 @@ class NavGrid {
     return { wx: near.wx, wy: near.wy, snapped: true };
   }
 
-  /** İki hücre arasında %100 engelsiz (duvarsız, dağsız, gölsüz, binasız ve düşman bölgesinden geçmeyen) düz görüş hattı var mı? */
-  hasClearLine(cx0, cy0, cx1, cy1, myTeamIdx, lakesFrozen, avoidZones = null) {
+  /**
+   * İki hücre arasında %100 engelsiz (duvarsız, dağsız, gölsüz, binasız ve cezalı bölgeden geçmeyen) düz görüş hattı var mı?
+   * freeZone: cezalı olsa da hattın geçebildiği tek bölge (zaten içinde yürünen bölge)
+   */
+  hasClearLine(cx0, cy0, cx1, cy1, myTeamIdx, lakesFrozen, avoidZones = null, freeZone = -1) {
     let x0 = cx0, y0 = cy0;
     const dx = Math.abs(cx1 - x0), dy = Math.abs(cy1 - y0);
     const sx = x0 < cx1 ? 1 : -1, sy = y0 < cy1 ? 1 : -1;
@@ -697,7 +781,7 @@ class NavGrid {
         if (this.dyn[idx] !== 0) return false;
         if (avoidZones) {
           const cz = this.cellZone[idx];
-          if (cz >= 0 && avoidZones[cz]) return false;
+          if (cz >= 0 && avoidZones[cz] && cz !== freeZone) return false;
         }
       }
       if (x0 === cx1 && y0 === cy1) return true;
@@ -730,19 +814,19 @@ class NavGrid {
   }
 
   /** Yarıçap duyarlı geniş görüş hattı: merkez ışın + ±radius*0.8 dik iki omuz ışını kontrolü! */
-  hasWideClearLine(x0, y0, x1, y1, radius = 7, myTeamIdx = 0, lakesFrozen = false, avoidZones = null) {
+  hasWideClearLine(x0, y0, x1, y1, radius = 7, myTeamIdx = 0, lakesFrozen = false, avoidZones = null, freeZone = -1) {
     const c0 = this.toCell(x0, y0);
     const c1 = this.toCell(x1, y1);
-    if (!this.hasClearLine(c0.cx, c0.cy, c1.cx, c1.cy, myTeamIdx, lakesFrozen, avoidZones)) return false;
+    if (!this.hasClearLine(c0.cx, c0.cy, c1.cx, c1.cy, myTeamIdx, lakesFrozen, avoidZones, freeZone)) return false;
     const dx = x1 - x0, dy = y1 - y0;
     const d = Math.hypot(dx, dy);
     if (d < 4 || radius <= 0) return true;
     const off = radius * 0.8;
     const px = (-dy / d) * off, py = (dx / d) * off;
     const l0 = this.toCell(x0 + px, y0 + py), l1 = this.toCell(x1 + px, y1 + py);
-    if (!this.hasClearLine(l0.cx, l0.cy, l1.cx, l1.cy, myTeamIdx, lakesFrozen, avoidZones)) return false;
+    if (!this.hasClearLine(l0.cx, l0.cy, l1.cx, l1.cy, myTeamIdx, lakesFrozen, avoidZones, freeZone)) return false;
     const r0 = this.toCell(x0 - px, y0 - py), r1 = this.toCell(x1 - px, y1 - py);
-    return this.hasClearLine(r0.cx, r0.cy, r1.cx, r1.cy, myTeamIdx, lakesFrozen, avoidZones);
+    return this.hasClearLine(r0.cx, r0.cy, r1.cx, r1.cy, myTeamIdx, lakesFrozen, avoidZones, freeZone);
   }
 
   /** A* En Kısa Yol + String-Pulling Yumuşatma. Döndürdüğü dizi: [{ wx, wy }, ...] */
@@ -774,8 +858,7 @@ class NavGrid {
     }
 
     // A* arama (Binary Min-Heap, sıfır GC!)
-    const stamp = ++this._stamp;
-    if (stamp >= 0x7ffffff0) {
+    if (++this._stamp >= 0x7ffffff0) {
       this._closed.fill(0);
       this._visited.fill(0);
       this._stamp = 1;
@@ -788,28 +871,32 @@ class NavGrid {
     const visited = this._visited;
     const hNodes = this._heapNodes;
     const hF = this._heapF;
+    const cellZone = this.cellZone;
+    const cost = this._costGrid(myTeamIdx, lakesFrozen, allowBreach, isWild);
+    // Başlangıç ve hedef hücresi (bina/duvar içinde olsa da) geçilir sayılır; arama bitince ızgara eski hâline döner
+    const scIdx = sc.idx, gcIdx = gc.idx, scCost = cost[scIdx], gcCost = cost[gcIdx];
+    cost[scIdx] = this._isStaticBlockedIdx(scIdx, lakesFrozen) ? 0 : 1;
+    cost[gcIdx] = this._isStaticBlockedIdx(gcIdx, lakesFrozen) ? 0 : 1;
+    const goalCx = gc.cx, goalCy = gc.cy;
 
-    let heapSize = 0;
-    const heapPush = (node, f) => {
-      let i = heapSize++;
-      hNodes[i] = node;
-      hF[i] = f;
-      while (i > 0) {
-        const p = (i - 1) >> 1;
-        if (hF[p] <= f) break;
-        hNodes[i] = hNodes[p]; hF[i] = hF[p];
-        i = p;
-      }
-      hNodes[i] = node; hF[i] = f;
-    };
-    const heapPop = () => {
-      const top = hNodes[0];
-      heapSize--;
-      if (heapSize > 0) {
-        const lastN = hNodes[heapSize];
-        const lastF = hF[heapSize];
-        let i = 0;
+    let hx = Math.abs(sc.cx - goalCx), hy = Math.abs(sc.cy - goalCy);
+    let bestH = hx > hy ? hx + (SQRT2 - 1) * hy : hy + (SQRT2 - 1) * hx;
+    visited[scIdx] = curStamp;
+    gScore[scIdx] = 0;
+    parent[scIdx] = -1;
+    hNodes[0] = scIdx;
+    hF[0] = bestH;
+    let heapSize = 1;
+    let bestNode = scIdx;
+    let expanded = 0;
+    let found = false;
+
+    while (heapSize > 0 && expanded < maxExpansions) {
+      const cur = hNodes[0];
+      if (--heapSize > 0) {
+        const lastN = hNodes[heapSize], lastF = hF[heapSize];
         const half = heapSize >> 1;
+        let i = 0;
         while (i < half) {
           let ch = (i << 1) + 1;
           const r = ch + 1;
@@ -820,70 +907,59 @@ class NavGrid {
         }
         hNodes[i] = lastN; hF[i] = lastF;
       }
-      return top;
-    };
-
-    const octile = (ax, ay, bx, by) => {
-      const dx = Math.abs(ax - bx), dy = Math.abs(ay - by);
-      return (dx > dy ? dx + (SQRT2 - 1) * dy : dy + (SQRT2 - 1) * dx);
-    };
-
-    visited[sc.idx] = curStamp;
-    gScore[sc.idx] = 0;
-    parent[sc.idx] = -1;
-    heapPush(sc.idx, octile(sc.cx, sc.cy, gc.cx, gc.cy));
-
-    let bestNode = sc.idx;
-    let bestH = octile(sc.cx, sc.cy, gc.cx, gc.cy);
-    let expanded = 0;
-    let found = false;
-
-    while (heapSize > 0 && expanded < maxExpansions) {
-      const cur = heapPop();
       if (closed[cur] === curStamp) continue;
       closed[cur] = curStamp;
       expanded++;
 
-      if (cur === gc.idx) { found = true; bestNode = cur; break; }
+      if (cur === gcIdx) { found = true; bestNode = cur; break; }
 
       const cx = cur % cols;
       const cy = (cur - cx) / cols;
       const curG = gScore[cur];
 
-      const ch = octile(cx, cy, gc.cx, gc.cy);
+      hx = Math.abs(cx - goalCx); hy = Math.abs(cy - goalCy);
+      const ch = hx > hy ? hx + (SQRT2 - 1) * hy : hy + (SQRT2 - 1) * hx;
       if (ch < bestH) { bestH = ch; bestNode = cur; }
 
       for (let d = 0; d < 8; d++) {
-        const dir = DIRS[d];
-        const nx = cx + dir[0], ny = cy + dir[1];
+        const ox = DIR_X[d], oy = DIR_Y[d];
+        const nx = cx + ox, ny = cy + oy;
         if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
         const nIdx = ny * cols + nx;
         if (closed[nIdx] === curStamp) continue;
 
-        let cCost = this._cellCost(nIdx, myTeamIdx, lakesFrozen, allowBreach, isWild, gc.idx, sc.idx);
+        let cCost = cost[nIdx];
         if (cCost <= 0) continue;
         // Düşman bölgesinden kestirme geçip ölmeyi önle: kendi güvenli karasından dolanmayı tercih et!
         if (avoidZones) {
-          const nz = this.cellZone[nIdx];
+          const nz = cellZone[nIdx];
           if (nz >= 0 && avoidZones[nz]) cCost += avoidZones[nz] === 2 ? 0.6 : 6;
         }
 
         // Çapraz köşe kesmeyi önle (duvar/dağ köşesinden sızma sıfır!)
-        if (dir[0] !== 0 && dir[1] !== 0) {
-          const cA = this._cellCost(cy * cols + nx, myTeamIdx, lakesFrozen, allowBreach, isWild, gc.idx, sc.idx);
-          const cB = this._cellCost(ny * cols + cx, myTeamIdx, lakesFrozen, allowBreach, isWild, gc.idx, sc.idx);
-          if (cA <= 0 || cB <= 0) continue;
-        }
+        if (ox !== 0 && oy !== 0 && (cost[cy * cols + nx] <= 0 || cost[ny * cols + cx] <= 0)) continue;
 
-        const tentG = curG + dir[2] * cCost;
+        const tentG = curG + DIR_LEN[d] * cCost;
         if (visited[nIdx] !== curStamp || tentG < gScore[nIdx]) {
           visited[nIdx] = curStamp;
           gScore[nIdx] = tentG;
           parent[nIdx] = cur;
-          heapPush(nIdx, tentG + octile(nx, ny, gc.cx, gc.cy) * 1.04);
+          hx = Math.abs(nx - goalCx); hy = Math.abs(ny - goalCy);
+          const f = tentG + (hx > hy ? hx + (SQRT2 - 1) * hy : hy + (SQRT2 - 1) * hx) * 1.04;
+          let i = heapSize++;
+          while (i > 0) {
+            const p = (i - 1) >> 1;
+            if (hF[p] <= f) break;
+            hNodes[i] = hNodes[p]; hF[i] = hF[p];
+            i = p;
+          }
+          hNodes[i] = nIdx; hF[i] = f;
         }
       }
     }
+    cost[gcIdx] = gcCost;
+    cost[scIdx] = scCost;
+    this.work += expanded;
 
     // Yolu geri çıkar
     const rawCells = [];
@@ -907,11 +983,17 @@ class NavGrid {
         ? { wx: startWx, wy: startWy }
         : this.cellCenter(rawCells[anchor].cx, rawCells[anchor].cy);
       let far = rawCells.length - 1;
+      // Cezalı bölgenin içinden zaten geçiliyorsa orada da düz yürünür (yoksa rota hücre hücre zikzak kalır):
+      // tarafsız bölgede her zaman, düşman bölgesinde yalnız ham yolun o bölgede kaldığı parçada
+      const az = avoidZones ? this.cellZone[rawCells[anchor].idx] : -1;
+      const pen = az >= 0 ? avoidZones[az] : 0;
+      let runEnd = far;
+      if (pen === 1) { runEnd = anchor; while (runEnd < far && this.cellZone[rawCells[runEnd + 1].idx] === az) runEnd++; }
       while (far > anchor + 1) {
         const fPt = (far === rawCells.length - 1 && found)
           ? { wx: goalWx, wy: goalWy }
           : this.cellCenter(rawCells[far].cx, rawCells[far].cy);
-        if (this.hasWideClearLine(aPt.wx, aPt.wy, fPt.wx, fPt.wy, 5.8, myTeamIdx, lakesFrozen, avoidZones)) {
+        if (this.hasWideClearLine(aPt.wx, aPt.wy, fPt.wx, fPt.wy, 5.8, myTeamIdx, lakesFrozen, avoidZones, pen && far <= runEnd ? az : -1)) {
           break;
         }
         far--;
