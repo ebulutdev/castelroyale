@@ -14,11 +14,14 @@ import { hypot, clamp } from './mathpool.js';
 import { nextFrame, slicer } from './jobs.js';
 
 const PROFILES = {
-  //          px: çizilecek en çok piksel; every: gölge kaç karede bir yenilenir; radius: gölge kutusunun yarı eni (m)
-  high:     { px: 3.7e6, samples: 4, bloom: true,  shadowSize: 2048, radius: 30, every: 1, minScale: 0.6,  grass: 1,    drawDist: 170, unitHiDist: 20 },
-  balanced: { px: 2.1e6, samples: 2, bloom: false, shadowSize: 1024, radius: 22, every: 2, minScale: 0.55, grass: 0.55, drawDist: 120, unitHiDist: 12 },
-  eco:      { px: 1.0e6, samples: 0, bloom: false, shadowSize: 0,    radius: 0,  every: 1, minScale: 0.5,  grass: 0.2,  drawDist: 80,  unitHiDist: 7 },
+  // px: çizilecek en çok piksel; every: gölge kaç karede bir yenilenir (calm: kamera dururken); radius: gölge kutusunun yarı eni (m)
+  // unitFarDist: birlikler bu mesafeden sonra sade ağla; shadowDist: gerçek gölge veren birliklerin sınırı (sonrası yer dairesi)
+  high:     { px: 3.7e6, samples: 4, bloom: true,  shadowSize: 2048, radius: 30, every: 1, calm: 2, minScale: 0.6,  grass: 1,    drawDist: 170, unitHiDist: 20, unitFarDist: 42, shadowDist: 27 },
+  balanced: { px: 2.1e6, samples: 2, bloom: false, shadowSize: 1024, radius: 22, every: 2, calm: 3, minScale: 0.55, grass: 0.55, drawDist: 120, unitHiDist: 12, unitFarDist: 28, shadowDist: 19 },
+  eco:      { px: 1.0e6, samples: 0, bloom: false, shadowSize: 0,    radius: 0,  every: 1, calm: 1, minScale: 0.5,  grass: 0.2,  drawDist: 80,  unitHiDist: 7,  unitFarDist: 15, shadowDist: 0 },
 };
+// Çözünürlük en alta indiği halde yetişemeyen makinede kademe içi hafifleme (en çok 3 adım): gölgelendirici çeşidi değişmez, takılma olmaz
+const RELIEF = { max: 3, grass: 0.55, dist: 0.85, units: 0.8 };
 const STEP = 0.08;             // uyarlamalı çözünürlüğün tek adımı
 const WINDOW_MS = 700;         // karar penceresi
 const RING = 512;
@@ -123,7 +126,7 @@ export function createStage({ hudParent }) {
   scene.add(sun, sun.target);
   const sunDir = new THREE.Vector3(-0.45, 0.72, 0.52).normalize();
 
-  const quality = { tier: '', pixelRatio: 1, shadows: true, shadowSize: 0, grass: 1, drawDist: 0, unitHiDist: 0, version: 0 };
+  const quality = { tier: '', pixelRatio: 1, shadows: true, shadowSize: 0, grass: 1, drawDist: 0, unitHiDist: 0, unitFarDist: 0, shadowDist: 0, version: 0 };
   const post = { vignette: 0.34, saturation: 1.08, bloom: 0.55, blur: 0, hurt: 0 };
   const uRes = { value: new THREE.Vector2(1, 1) };
   const stats = createStats(hudParent, renderer);
@@ -151,6 +154,8 @@ export function createStage({ hudParent }) {
 
   let prof = PROFILES.high;
   let visible = false, firstFrame = false, lost = false, sizeDirty = true, warming = false;
+  let relief = 0, shadowAge = 0;                // hafifleme adımı; son gölgeden beri geçen kare
+  const shadowEye = new Float32Array(6);        // son gölgenin çizildiği kamera: konum + bakış
   let scale = 1, w = 1, h = 1, frame = 0;        // scale: uyarlamalı oran; w, h: gerçek çizim boyutu
 
   function applyViewport() {
@@ -183,13 +188,21 @@ export function createStage({ hudParent }) {
     applyViewport();
   }
 
+  /** Mesafe, çimen ve birlik ayrıntısı: kademenin değerleri × hafifleme */
+  function applyRelief(n) {
+    relief = n;
+    const d = RELIEF.dist ** n, u = RELIEF.units ** n;
+    quality.grass = prof.grass * RELIEF.grass ** n; quality.drawDist = prof.drawDist * d;
+    quality.unitHiDist = prof.unitHiDist * u; quality.unitFarDist = prof.unitFarDist * u; quality.shadowDist = prof.shadowDist * d;
+    quality.version++;
+  }
+
   function applyTier(tier) {
     prof = PROFILES[tier] || PROFILES.high;
     quality.tier = tier;
     quality.shadows = prof.shadowSize > 0;
     quality.shadowSize = prof.shadowSize;
-    quality.grass = prof.grass; quality.drawDist = prof.drawDist; quality.unitHiDist = prof.unitHiDist;
-    quality.version++;
+    applyRelief(0);
     renderer.shadowMap.enabled = quality.shadows;
     sun.castShadow = quality.shadows;
     if (quality.shadows) sun.shadow.mapSize.set(prof.shadowSize, prof.shadowSize);
@@ -247,15 +260,26 @@ export function createStage({ hudParent }) {
     });
   }
 
+  /** Bu karede gölge yenilensin mi: kamera oynuyorsa sık, duruyorsa seyrek */
+  function shadowDue() {
+    const m = camera.matrixWorld.elements, e = shadowEye;
+    const dx = m[12] - e[0], dy = m[13] - e[1], dz = m[14] - e[2], fx = m[8] - e[3], fy = m[9] - e[4], fz = m[10] - e[5];
+    const calm = dx * dx + dy * dy + dz * dz < 0.0004 && fx * fx + fy * fy + fz * fz < 0.0002;
+    if (++shadowAge < (calm ? prof.calm : prof.every) + relief) return false;
+    e[0] = m[12]; e[1] = m[13]; e[2] = m[14]; e[3] = m[8]; e[4] = m[9]; e[5] = m[10];
+    shadowAge = 0;
+    return true;
+  }
+
   // ---- Uyarlamalı çözünürlük ----
-  const tuner = createTuner(() => prof.minScale, () => scale, (s) => { scale = s; applyViewport(); });
+  const tuner = createTuner(() => prof.minScale, () => scale, (s) => { scale = s; applyViewport(); }, () => { if (relief < RELIEF.max) applyRelief(relief + 1); });
   const gpu = createGpuTimer(gl);
 
   function draw() {
     if (sizeDirty) resize();
     renderer.info.reset();
     camera.updateMatrixWorld();
-    if (quality.shadows && frame % prof.every === 0) { placeSun(); renderer.shadowMap.needsUpdate = true; }
+    if (quality.shadows && shadowDue()) { placeSun(); renderer.shadowMap.needsUpdate = true; }
     frame++;
     renderer.setRenderTarget(hdr);
     renderer.render(scene, camera);
@@ -424,7 +448,7 @@ export function createStage({ hudParent }) {
       visible = true; firstFrame = true;
       hudRoot.style.visibility = 'visible';
       splitDepthMaterials();
-      stats.resume(); tuner.reset();
+      stats.resume(); tuner.reset(); shadowAge = 99;            // ilk karede gölge taze olsun
     },
 
     /** Eşzamanlı ve ucuz: tuval yıkılmaz, yalnız görünmez olur; render() bundan sonra hiçbir şey çizmez. */
@@ -464,15 +488,16 @@ export function createStage({ hudParent }) {
  * Çözünürlük ayarı. GPU süresi ölçülebiliyorsa ona bakar. Ölçülemiyorsa kaçan karelere bakar ve küçültmenin işe yarayıp
  * yaramadığını dener: 3 adımda kare süresi kısalmadıysa darboğaz ekran kartı değildir, eski çözünürlüğe döner ve bekler
  * (dikey eşitlemede tek adım çoğu zaman bir sonraki yenilemeye yetişmez, o yüzden 3). Büyütme hep yavaş ve isteksizdir.
+ * Çözünürlük tek başına yetmiyorsa (en altta hâlâ ağır ya da darboğaz işlemcide) lighten() bir adım daha hafifletir.
  */
-function createTuner(minScale, get, set) {
+function createTuner(minScale, get, set, lighten) {
   let t0 = 0, n = 0, sum = 0, miss = 0, gpuSum = 0, over = 0, under = 0;
   let refresh = 1000, holdUntil = 0, wait = 10000;
   let from = 0, fromAvg = 0, steps = 0;      // süren küçültme denemesi: başlangıç ölçeği, kare süresi, adım
-  let grew = false;
+  let grew = false, floor = 0;               // floor: en alt çözünürlükte üst üste ağır pencere
   const change = (s) => { over = under = 0; set(clamp(s, minScale(), 1)); };
   return {
-    reset() { t0 = n = sum = miss = gpuSum = over = under = from = 0; grew = false; },
+    reset() { t0 = n = sum = miss = gpuSum = over = under = from = floor = 0; grew = false; },
     sample(now, dt, gpuMs) {
       if (dt > 250) { this.reset(); return; }
       if (!t0) t0 = now;
@@ -495,11 +520,13 @@ function createTuner(minScale, get, set) {
       if (!known) {
         if (from && (!slow || avg < fromAvg * 0.94)) from = 0;                // küçültme işe yaradı
         else if (from && (steps >= 3 || s <= minScale() + 0.01)) {                   // yaramadı: darboğaz işlemci
-          holdUntil = now + (wait = Math.min(120000, wait * 2)); change(from); from = 0; return;
+          holdUntil = now + (wait = Math.min(120000, wait * 2)); change(from); from = 0; lighten(); return;
         }
         if (grew && over) { holdUntil = now + (wait = Math.min(120000, wait * 2)); grew = false; change(s - STEP); return; }   // büyütme tutmadı
         if (now < holdUntil) return;
       }
+      floor = over && s <= minScale() + 0.01 ? floor + 1 : 0;
+      if (floor >= 3) { floor = 0; lighten(); }
       if (over >= 2 && s > minScale() + 0.01) {
         if (!from) { from = s; fromAvg = avg; steps = 0; }
         steps++; grew = false; change(s - STEP);

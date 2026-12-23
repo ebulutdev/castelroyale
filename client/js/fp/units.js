@@ -1,5 +1,6 @@
-// Komutan gözü: birlikler. Bütün askerler tür başına iki örnekli ağla (yakın + uzak ayrıntı) çizilir; iskelet pozu
-// ekran kartında, kemik matris dokusundan (satır = klip karesi, 3 teksel = 3×4 matris) okunur.
+// Komutan gözü: birlikler. Bütün askerler tür başına üç örnekli ağla (yakın, orta, uzak) çizilir; iskelet pozu
+// ekran kartında, kemik matris dokusundan (satır = klip karesi, 3 teksel = 3×4 matris) okunur. Uzak ağ ve gölge ağı
+// orta ağdan yüklerken sadeleştirilir. Görünürlük cull.js'te. Poz tazeleme hızı uzaklığa bağlıdır (RATE).
 //
 // Öteki modüllere (ctx.units ya da import units from './units.js'):
 //   units.near(x, z, r, out) -> n   out[0..n-1] = r metre içindeki canlı birimler (kendi komutanın hariç), ayırmasız, sırasız.
@@ -11,19 +12,22 @@ import { fp, on } from './state.js';
 import { lx2x, ly2z, yawFromFacing, LX, LY } from './coords.js';
 import { loadPack } from './pack.js';
 import { hypot, clamp, clamp01, damp, dampAngle, hash, smoothstep } from './mathpool.js';
+import cull, { STRIDE as BOX } from './cull.js';
 import { patch, BLOB_VERT, BLOB_FRAG, PLATE_VERT, PLATE_FRAG } from './units_mat.js';
 
 const KINDS = ['soldier', 'archer', 'paladin', 'knight', 'commander', 'wolf', 'wolf_alpha'];
 const HEIGHT = { soldier: 1.0, archer: 1.0, paladin: 1.08, knight: 1.45, commander: 2.05, wolf: 0.72, wolf_alpha: 0.95 };
 const WIDTH = { soldier: 0.34, archer: 0.34, paladin: 0.4, knight: 0.55, commander: 0.75, wolf: 0.45, wolf_alpha: 0.55 };
 const F = 16;                 // örnek başına float: [x y z yaw] [A0 A1 tA w] [B0 B1 tB parlama] [r g b kenar]
-const CAP_LO = 360, CAP_HI = 40, CAP_MARK = 420;
+const CAP = 1024, CAP_LO = 360, CAP_FAR = 480, CAP_HI = 40, CAP_SHADOW = 160, CAP_MARK = 420;
 const HI_BUDGET = 26;         // aynı anda en çok bu kadar yakın ayrıntı; aşılırsa yakın mesafesi kendiliğinden kısalır
 const STRIDE = 1.5;           // koşuda bacak açısı büyütülür: gerçek hızda adım sıklığı doğal kalsın
 const MAX_CADENCE = 4.2;      // çevrim/sn
 const LEAD_MS = 60;           // ileri kestirim bu kadar geriden gelir: duran birim az taşar
 const CORPSE_SEC = 4.2, SINK_SEC = 1.3;
 const ENEMY = 2;
+// Poz tazeleme aralığı (sn): 12 m'ye kadar her kare, sonra 30, 15 ve 8 Hz. Biriken süre pozla birlikte işlenir: yaklaşınca sıçramaz
+const RATE_D = [12, 35, 70], RATE_T = [0, 1 / 30, 1 / 15, 1 / 8];
 
 // ---------------------------------------------------------------- durum
 
@@ -32,7 +36,7 @@ const list = [], free = [];        // birim kayıtları (canlı + düşen), boş
 const byId = new Map(), owners = new Map();
 let marks = null, plates = null, nameTex = null, nameCtx = null, nameRows = [];
 let offs = [], hiScale = 1, packetNo = 0, lastElapsed = 0, lastPacketAt = 0;
-const frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), sphere = new THREE.Sphere(new THREE.Vector3(), 1), head = new THREE.Vector3();
+const seen = cull.set(CAP), head = new THREE.Vector3();
 const color = new THREE.Color();
 const screen = { x: 0, y: 0, visible: false, dist: 0 };
 let ctxRef = null;
@@ -119,6 +123,48 @@ function unitGeometry(pack, pre, graft) {
   return g;
 }
 
+/**
+ * Uzak ağ: aynı kemiğin aynı küçük hücreye düşen köşeleri birleşir, çöken üçgenler atılır. Silah ince olduğundan hücresi yarımdır.
+ * cell: hücre (m)
+ */
+function coarse(g, ext, cell, bones) {
+  const P = g.attributes.aPos.array, N = g.attributes.aNrm.array, C = g.attributes.aCol.array, idx = g.index.array;
+  const cells = new Map(), of = new Int32Array(P.length / 4).fill(-1), sum = [], I = [], seenTri = new Set();
+  const clusterOf = (i) => {
+    if (of[i] >= 0) return of[i];
+    const b = i * 4, name = bones[P[b + 3]] || '', q = ext / 32767 / (/wr[LR]$/.test(name) ? cell / 2 : cell);
+    const key = `${P[b + 3]}|${Math.floor(P[b] * q)}|${Math.floor(P[b + 1] * q)}|${Math.floor(P[b + 2] * q)}`;
+    let c = cells.get(key);
+    if (c === undefined) { cells.set(key, (c = sum.length)); sum.push(new Float64Array(12)); }
+    const s = sum[c];
+    s[0]++; s[1] += P[b]; s[2] += P[b + 1]; s[3] += P[b + 2]; s[4] = P[b + 3];
+    s[5] += N[b]; s[6] += N[b + 1]; s[7] += N[b + 2]; s[8] += N[b + 3];
+    s[9] += C[b]; s[10] += C[b + 1]; s[11] += C[b + 2];
+    return (of[i] = c);
+  };
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = clusterOf(idx[i]), b = clusterOf(idx[i + 1]), c = clusterOf(idx[i + 2]);
+    if (a === b || b === c || a === c) continue;
+    const lo = Math.min(a, b, c), hi = Math.max(a, b, c), key = (lo * 65536 + a + b + c - lo - hi) * 65536 + hi;
+    if (seenTri.has(key)) continue;
+    seenTri.add(key);
+    I.push(a, b, c);
+  }
+  const n = sum.length, p = new Int16Array(n * 4), m = new Int8Array(n * 4), col = new Uint8Array(n * 4);
+  sum.forEach((s, i) => {
+    const o = i * 4, l = Math.hypot(s[5], s[6], s[7]);
+    for (let j = 0; j < 3; j++) { p[o + j] = s[1 + j] / s[0]; m[o + j] = l > 1 ? s[5 + j] / l * 127 : j === 1 ? 127 : 0; col[o + j] = s[9 + j] / s[0]; }
+    p[o + 3] = s[4];
+    m[o + 3] = s[8] < 0 ? -100 : 100;        // kumaş mı (eksi işaret): çoğunluk; uzakta pürüz ayrımı görünmez
+  });
+  const out = new THREE.BufferGeometry();
+  out.setIndex(new THREE.BufferAttribute(new Uint16Array(I), 1));
+  out.setAttribute('aPos', new THREE.BufferAttribute(p, 4, true));
+  out.setAttribute('aNrm', new THREE.BufferAttribute(m, 4, true));
+  out.setAttribute('aCol', new THREE.BufferAttribute(col, 4, true));
+  return out;
+}
+
 function packVerts(pack, pre, scale) {
   const pos = pack.get(`${pre}.pos`), nrm = pack.get(`${pre}.nrm`), col = pack.get(`${pre}.col`), ext = pack.get(`${pre}.ext`);
   const n = pos.length / 3, P = new Int16Array(n * 4), N = new Int8Array(n * 4), C = new Uint8Array(n * 4);
@@ -148,16 +194,35 @@ async function loadKind(kind, root) {
     // Komutanın uzak ağında mızrak sapı kaybolmuş: mızrak yakın ağdan gelir
     const graft = kind === 'commander' && lod === 'lo' ? { bone: u.bones.indexOf('r_wrR'), from: 'commander.hi', scale: u.lo.ext / u.hi.ext } : null;
     const ext = graft ? u.hi.ext : u[lod].ext;
-    const mat = patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), tex, ext, true);
-    const m = (def[lod] = instanced(unitGeometry(pack, `${kind}.${lod}`, graft), mat, lod === 'hi' ? CAP_HI : CAP_LO, F));
-    m.mesh.name = `birlik ${kind} ${lod}`;
-    m.mesh.castShadow = m.mesh.receiveShadow = true;
-    m.mesh.customDepthMaterial = patch(new THREE.MeshDepthMaterial({ side: THREE.DoubleSide }), tex, ext, false);
-    m.casters = 0;                 // tamponun başındakiler gerçek gölge verir, gerisi yer dairesiyle yetinir
-    m.mesh.onBeforeShadow = () => { if (m.n) m.mesh.geometry.instanceCount = m.casters; };     // n = 0: ısıtma çizimi
-    m.mesh.onAfterShadow = () => { if (m.n) m.mesh.geometry.instanceCount = m.n; };
-    root.add(m.mesh);
+    const mat = patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), tex, ext, true), geo = unitGeometry(pack, `${kind}.${lod}`, graft);
+    const add = (id, g, cap) => {
+      const m = (def[id] = instanced(g, mat, cap, F));
+      m.mesh.name = `birlik ${kind} ${id}`;
+      m.mesh.receiveShadow = true;
+      root.add(m.mesh);
+      return m;
+    };
+    add(lod, geo, lod === 'hi' ? CAP_HI : CAP_LO);
+    if (lod === 'hi') continue;
+    add('far', coarse(geo, ext, 0.085 * def.h, u.bones), CAP_FAR);
+    // Gölge: bütün ayrıntı kademeleri için tür başına tek, sade çizim. Ana geçişte örneği 0'dır, yalnız gölge geçişinde çizilir
+    const sh = add('shade', coarse(geo, ext, 0.05 * def.h, u.bones), CAP_SHADOW);
+    sh.mesh.castShadow = true; sh.mesh.receiveShadow = false;
+    sh.mesh.customDepthMaterial = shadeMaterial(tex, ext);
+    sh.mesh.onBeforeShadow = () => { sh.mesh.geometry.instanceCount = sh.n || 1; };           // n = 0: ısıtma çizimi
+    sh.mesh.onAfterShadow = () => { sh.mesh.geometry.instanceCount = 0; };
   }
+}
+
+/** Gölge ağı hafifçe içe çekilir (sade yüz, asıl yüzün önüne taşıp leke yapmasın); i2.w: uzakta gölge yere yatıp daireye karışır */
+function shadeMaterial(tex, ext) {
+  const m = patch(new THREE.MeshDepthMaterial({ side: THREE.DoubleSide }), tex, ext, false), base = m.onBeforeCompile;
+  m.onBeforeCompile = (s) => {
+    base(s);
+    s.vertexShader = s.vertexShader.replace('unitSkin(transformed, uN);', 'unitSkin(transformed, uN); transformed -= uN * 0.018; transformed = mix(i0.xyz, transformed, i2.w);');
+  };
+  m.customProgramCacheKey = () => 'fpUnitShade';
+  return m;
 }
 
 // ---------------------------------------------------------------- birim kaydı
@@ -167,9 +232,11 @@ function makeRec() {
     id: 0, kind: '', owner: '', rel: 0, x: 0, y: 0, z: 0, yaw: 0, lift: 0, vx: 0, vz: 0, speed: 0, hp: 1, mhp: 1, r: 0, h: 1, state: '', atkAt: 0,
     def: null, own: null, seen: 0, rnd: 0, top: 9,                                    // top: inanılır en yüksek hız, m/sn
     sx: 0, sz: 0, sYaw: 0, tvx: 0, tvz: 0, at: 0, ex: 0, ez: 0,          // sunucu konumu, hızı, geldiği an; kapatılan konum farkı
-    clip: '', phase: 0, A0: 0, A1: 0, tA: 0, B0: 0, B1: 0, tB: 0, w: 0, wk: 0, at01: 0,   // oynayan klip ve ondan önceki donuk poz
+    clip: '', phase: 0, A0: 0, A1: 0, tA: 0, B0: 0, B1: 0, tB: 0, w: 0, wk: 0, at01: 0,   // oynayan klip (A) ve sönmekte olan önceki (B)
+    ac: null, rate: 0, bc: null, b01: 0, bRate: 0,       // A ve B'nin klipleri, saniyede aldıkları yol: geçişte önceki klip de oynamayı sürdürür
+    acc: 0, step: 0, was: 0, snap: true, gx: 0, gz: 0, gy: 0, slope: 0,              // son pozdan beri geçen süre; hemen poz iste; zeminin son okunduğu yer
     hitAt: -1e9, hurtAt: 0, stunAt: 0, cd: 900, striking: false, hurt: 0, skill: 0, flash: 0, hpGhost: 1, barT: 0,
-    dead: false, deadAt: 0, kx: 0, kz: 0, lod: 0, dist: 0, show: false, cast: false,
+    dead: false, deadAt: 0, kx: 0, kz: 0, lod: 1, dist: 0, show: false, cast: 0,          // lod: 2 yakın, 1 orta, 0 uzak; cast: gölge 0..1
   };
 }
 
@@ -184,9 +251,10 @@ function spawnRec(u) {
   if (u.s === 'walk' || u.s === 'run') { r.tvx = u.fx * (st?.speed ?? 56) / LX; r.tvz = u.fy * (st?.speed ?? 56) / LY; }
   r.hurtAt = r.stunAt = 0;
   r.clip = ''; r.w = 0; r.phase = r.rnd; r.hitAt = r.atkAt = -1e9; r.striking = r.dead = false; r.state = '';
-  r.hurt = r.skill = r.flash = r.barT = 0; r.lod = 0;
+  r.hurt = r.skill = r.flash = r.barT = 0; r.lod = 1; r.dist = 0; r.show = false;
+  r.ac = r.bc = null; r.acc = r.rnd * RATE_T[3]; r.snap = true;                              // pozlar aynı kareye yığılmasın
   r.hpGhost = u.mhp > 0 ? u.hp / u.mhp : 1;
-  r.y = ground(r.x, r.z); r.lift = 0;
+  r.y = r.gy = ground(r.x, r.z); r.gx = r.x; r.gz = r.z; r.slope = r.lift = 0;
   list.push(r);
   byId.set(u.id, r);
   return r;
@@ -196,7 +264,7 @@ function spawnRec(u) {
 function die(r, kx, kz, power) {
   if (r.dead) return;
   const d = hypot(kx, kz);
-  r.dead = true; r.deadAt = fp.now;
+  r.dead = r.snap = true; r.deadAt = fp.now;
   r.kx = d > 0.01 ? kx / d * power : 0; r.kz = d > 0.01 ? kz / d * power : 0;
   r.sx = r.x; r.sz = r.z; r.ex = r.ez = 0;
   if (power > 0) r.sYaw = Math.atan2(r.kx, r.kz);     // darbenin geldiği yöne dönük savrulur
@@ -270,7 +338,7 @@ function onState(st, ctx) {
       let vx = moving ? (x - r.sx) / span : 0, vz = moving ? (z - r.sz) / span : 0;
       const over = hypot(vx, vz) / r.top;                    // kalabalık itmesi hız sayılmaz, fark olarak yumuşakça erir
       if (over > 1) { vx /= over; vz /= over; }
-      if (hypot(x - r.sx, z - r.sz) > 5 + 9 * span) { r.x = x; r.z = z; r.ex = r.ez = 0; r.y = ground(x, z); }     // ışınlandı
+      if (hypot(x - r.sx, z - r.sz) > 5 + 9 * span) { r.x = x; r.z = z; r.ex = r.ez = 0; r.gx = 1e9; }     // ışınlandı
       r.sx = x; r.sz = z; r.at = now;
       // Yeni kestirim şu an görünen yerden başlar: fark kısa sürede erir, sıçrama olmaz
       r.tvx = vx; r.tvz = vz;
@@ -283,7 +351,7 @@ function onState(st, ctx) {
       if (stun) r.stunAt = now;
       if (u.s === 'attack' && (stun || now - r.hitAt > r.cd * 1.6)) r.hitAt = now - r.cd + strikeLead(r);      // vuruştan önce silahını kaldırır
       if (u.s === 'hurt' && r.hurt <= 0 && now - r.hitAt > r.cd * 1.2) startHurt(r);
-      r.state = u.s;
+      r.state = u.s; r.snap = true;
     }
   }
   for (let i = 0; i < list.length; i++) {
@@ -295,7 +363,7 @@ function onState(st, ctx) {
 }
 
 const strikeLead = (r) => { const a = r.def.clips.attack; return Math.min(a.dur * 1000, r.cd) * a.hit; };
-function startHurt(r) { r.hurt = r.def.clips.hurt.dur * 1.35; r.clip = r.clip === 'hurt' ? '' : r.clip; }
+function startHurt(r) { r.snap = true; r.hurt = r.def.clips.hurt.dur * 1.35; }
 
 /** Olaylarda birim kimliği yok: aynı tür ve sahipten, olayın yerine en yakın kayıt */
 function closest(kind, own, lx, ly, max, gone) {
@@ -314,7 +382,7 @@ function strike(r) {
   const now = performance.now(), since = now - r.hitAt, gap = now - r.atkAt;
   if (r.stunAt < r.atkAt && gap > r.cd * 0.6 && gap < r.cd * 1.6 && gap > 300) r.cd += (gap - r.cd) * 0.5;     // gerçek vuruş aralığı (tik yuvarlaması, nara)
   r.hitAt = now + (r.striking || Math.abs(since) < 120 ? 0 : 60);        // hazırlıksız yakalandıysa silah 60 ms'de iner
-  r.atkAt = now;
+  r.atkAt = now; r.snap = true;
 }
 
 function onEvent(ev) {
@@ -348,17 +416,46 @@ function onHit(h) {
 
 // ---------------------------------------------------------------- kare
 
-function setClip(r, name, blendSec) {
-  if (r.clip === name) return;
-  const loco = (name === 'walk' || name === 'run') && (r.clip === 'walk' || r.clip === 'run');
-  if (r.clip) { r.B0 = r.A0; r.B1 = r.A1; r.tB = r.tA; r.w = 1; r.wk = 1 / blendSec; } else r.w = 0;
-  if (!loco) r.phase = name === 'idle' || name === 'walk' || name === 'run' ? r.rnd : 0;
-  r.clip = name;
+const FAST = 14;               // acil geçişte süren geçişin bitirilme hızı, 1/sn
+
+/** Ekrandaki poz sönmeye başlar (B), yenisi üstüne biner */
+function fadeFrom(r, blendSec) {
+  r.bc = r.ac; r.b01 = r.at01; r.bRate = r.rate; r.B0 = r.A0; r.B1 = r.A1; r.tB = r.tA;
+  r.w = 1; r.wk = 1 / blendSec;
+}
+
+/**
+ * Klip değiştir; önceki klip sönerken oynamayı sürdürür. Dönen false: önceki geçiş daha bitmedi, şimdiki klip oynasın (keepClip).
+ * Yarıda kesilen geçiş poz sıçratır; o yüzden beklenir, acilse (vuruş, yara, ölüm) süren geçiş en çok ~60 ms'de bitirilir.
+ */
+function setClip(r, name, blendSec, urgent) {
+  if (r.clip === name) return true;
+  if (r.clip && r.ac) {
+    if (r.w > 0.15) { if (urgent && r.wk < FAST) r.wk = FAST; return false; }
+    r.at01 = r.was;                                     // sönen klip kaldığı yerden sürer
+    fadeFrom(r, blendSec);
+  } else r.w = 0;
+  if (!((name === 'walk' || name === 'run') && (r.clip === 'walk' || r.clip === 'run'))) r.phase = name === 'idle' || name === 'walk' || name === 'run' ? r.rnd : 0;
+  r.clip = name; r.ac = null;
+  return true;
+}
+
+function keepClip(r) {
+  r.at01 = r.was + r.rate * r.step;
+  if (r.clip === 'idle' || r.clip === 'walk' || r.clip === 'run') r.phase = r.at01;
+  else if (r.at01 > 1) r.at01 = 1;                      // tek atımlık hareket başa sarmasın
+  const rate = r.rate;
+  setFrames(r, r.ac);
+  r.rate = rate;
 }
 
 /** r.at01 (klip içindeki yer, 0..1) -> doku satırları. Kare n'den sonra döngüde 0'a, tek atımlıkta sona bağlanır */
 function setFrames(r, clip) {
-  const phase = r.at01;
+  const phase = r.at01, step = r.step;
+  // Aynı klipte ileri geri atlama (darbe beklenenden erken indi, üst üste yara): kısa geçişle örtülür
+  if (r.ac === clip && !clip.loop && r.w < 0.15 && Math.abs(phase - r.was) > 0.18) { r.at01 = r.was; r.rate = 0; fadeFrom(r, 0.08); r.at01 = phase; }
+  r.rate = r.ac === clip && step > 0 ? (phase - r.was) / step : 0;
+  r.ac = clip;
   let f = clip.loop ? (phase - Math.floor(phase)) * clip.n : clamp01(phase) * (clip.n - 1);
   if (f >= clip.n) f = 0;
   const i = Math.floor(f);
@@ -367,19 +464,35 @@ function setFrames(r, clip) {
   r.tA = f - i;
 }
 
-/** every: kaç karede bir çağrıldığı (uzaktakiler seyrek poz değiştirir) */
-function animate(r, every) {
-  const D = r.def, C = D.clips, step = dt * every;
-  if (r.w > 0) r.w = Math.max(0, r.w - step * r.wk);
-  if (r.dead) { setClip(r, 'death', 0.09); r.at01 = (now - r.deadAt) / 1000 / C.death.dur; setFrames(r, C.death); return; }
+/** Sönen klip kendi hızıyla sürer */
+function fadeOld(r) {
+  const step = r.step;
+  r.w = Math.max(0, r.w - step * r.wk);
+  const clip = r.bc;
+  if (r.w === 0 || !clip || r.bRate === 0) return;
+  const phase = (r.b01 += r.bRate * step);
+  let f = clip.loop ? (phase - Math.floor(phase)) * clip.n : clamp01(phase) * (clip.n - 1);
+  if (f >= clip.n) f = 0;
+  const i = Math.floor(f);
+  r.B0 = clip.at + i;
+  r.B1 = clip.at + (i + 1 < clip.n ? i + 1 : clip.loop ? 0 : i);
+  r.tB = f - i;
+}
+
+/** Birikmiş süre (r.acc) kadar ilerletir: uzaktakiler seyrek poz değiştirir */
+function animate(r) {
+  const D = r.def, C = D.clips, step = r.acc;
+  r.step = step; r.was = r.at01; r.acc = 0; r.snap = false;      // kayıtta: kesirli değiştirge her çağrıda bellek ayırır
+  if (r.w > 0) fadeOld(r);
+  if (r.dead) { if (!setClip(r, 'death', 0.09, true)) { keepClip(r); return; } r.at01 = (now - r.deadAt) / 1000 / C.death.dur; setFrames(r, C.death); return; }
   if (r.hurt > 0) {
     r.hurt -= step;
-    setClip(r, 'hurt', 0.06);
+    if (!setClip(r, 'hurt', 0.06, true)) { keepClip(r); return; }
     r.at01 = 1 - r.hurt / (C.hurt.dur * 1.35);
     setFrames(r, C.hurt);
     return;
   }
-  if (r.skill > 0) { r.skill -= step; setClip(r, 'skill', 0.12); r.at01 = 1 - r.skill / C.skill.dur; setFrames(r, C.skill); return; }
+  if (r.skill > 0) { r.skill -= step; if (!setClip(r, 'skill', 0.12, true)) { keepClip(r); return; } r.at01 = 1 - r.skill / C.skill.dur; setFrames(r, C.skill); return; }
 
   // Vuruş çevrimi: darbe karesi olay anına, sonraki hazırlık bir sonraki darbeye oturur; arada gardını tutar
   const a = C.attack, dur = Math.min(a.dur * 1000, r.cd);
@@ -388,14 +501,14 @@ function animate(r, every) {
   const follow = s < (1 - a.hit) * dur, ready = r.state === 'attack' && r.cd - s < a.hit * dur;
   r.striking = follow || ready;
   if (r.striking || (r.state === 'attack' && r.speed < 0.8)) {
-    setClip(r, 'attack', 0.1);
-    r.at01 = follow ? Math.max(0, a.hit + s / dur) : ready ? a.hit - (r.cd - s) / dur : 0;
+    if (!setClip(r, 'attack', 0.1, true)) { keepClip(r); return; }
+    r.at01 = follow ? Math.max(0, a.hit + s / dur) : ready ? Math.min(1, a.hit - (r.cd - s) / dur) : 0;      // darbe gecikirse gardında bekler, başa sarmaz
     setFrames(r, a);
     return;
   }
   if (r.speed > (r.clip === 'idle' ? 0.45 : 0.25)) {
     const run = r.speed > D.runFrom * (r.clip === 'run' ? 0.85 : 1);
-    setClip(r, run ? 'run' : 'walk', 0.16);
+    if (!setClip(r, run ? 'run' : 'walk', 0.18)) { keepClip(r); return; }
     const back = -r.vx * Math.sin(r.yaw) - r.vz * Math.cos(r.yaw) < 0 ? -1 : 1;
     r.phase += back * Math.min(MAX_CADENCE, r.speed / (run ? D.runLen : D.walkLen)) * step;      // adım, gerçekten alınan yola bağlı
     r.at01 = r.phase;
@@ -403,7 +516,7 @@ function animate(r, every) {
     return;
   }
   const idle = r.state === 'idle2' && C.idle2 ? 'idle2' : r.state === 'trapped' ? 'hurt' : 'idle';
-  setClip(r, idle, 0.2);
+  if (!setClip(r, idle, 0.22)) { keepClip(r); return; }
   r.phase += step / C[idle].dur * (0.9 + 0.2 * r.rnd);
   r.at01 = idle === 'hurt' ? 0.5 + 0.5 * Math.sin(now * 0.012 + r.rnd * 6) : r.phase;
   setFrames(r, C[idle]);
@@ -435,28 +548,29 @@ function move(r) {
 function write(r, set) {
   const o = set.n * F, a = set.data, c = r.own;
   a[o] = r.x; a[o + 1] = r.y; a[o + 2] = r.z; a[o + 3] = r.yaw;
-  a[o + 4] = r.A0; a[o + 5] = r.A1; a[o + 6] = r.dist > 60 ? 0 : r.tA; a[o + 7] = r.w;
-  a[o + 8] = r.B0; a[o + 9] = r.B1; a[o + 10] = r.tB; a[o + 11] = r.flash * r.flash;
+  a[o + 4] = r.A0; a[o + 5] = r.A1; a[o + 6] = r.dist > 60 ? 0 : r.tA; a[o + 7] = r.w * r.w * (3 - 2 * r.w);
+  a[o + 8] = r.B0; a[o + 9] = r.B1; a[o + 10] = r.tB; a[o + 11] = set === r.def.shade ? r.cast : 2 + Math.floor(r.rnd * 250) + 0.99 * r.flash * r.flash;   // 2 + örnek tohumu (0..250) + darbe parlaması: units_mat.js ayırır
   a[o + 12] = c.r; a[o + 13] = c.g; a[o + 14] = c.b; a[o + 15] = r.dead ? 0 : r.rel === ENEMY ? r.def.rim : 0.55;
   set.n++;
 }
 
 function mark(r) {
   if (marks.n === marks.cap || !r.show) return;
-  const real = shadowEnd > 0 ? 1 - smoothstep(shadowEnd * 0.8, shadowEnd, r.dist) : 0;
   const sink = r.dead ? clamp01((CORPSE_SEC - (now - r.deadAt) / 1000) / SINK_SEC) : 1;
   const o = marks.n++ * 8, a = marks.data;
   a[o] = r.x; a[o + 1] = r.y + 0.035 + r.dist * 0.0012; a[o + 2] = r.z; a[o + 3] = r.def.w * 1.35;
   a[o + 4] = 0.01; a[o + 5] = 0.012; a[o + 6] = 0.02;
-  a[o + 7] = (0.62 - 0.3 * real) * sink * (1 - smoothstep(far * 0.7, far, r.dist));
+  a[o + 7] = (0.62 - 0.3 * r.cast) * sink * (1 - smoothstep(far * 0.7, far, r.dist));
 }
 
-function plate(kind, r, up, w, h, a, b, cr, cg, cb, alpha) {
-  if (plates.n === plates.cap) return;
+/** Levhanın yeri ve boyu; değer ve renkleri çağıran doldurur (kesirli değiştirge bellek ayırır). Dönen: dizideki yeri, doluysa -1 */
+const WIDE = [0.27, 0.07, 0.55, 1.2], TALL = [0.026, 0.06, 0.034, 0.15], RISE = [0.2, 0.28, 0.2, 0.2], TYPE = [0, 1, 0, 2];      // can, flama, komutan canı, ad
+function plate(size, r) {
+  if (plates.n === plates.cap) return -1;
   const o = plates.n++ * 12, d = plates.data;
-  d[o] = r.x; d[o + 1] = r.y + r.h + up; d[o + 2] = r.z; d[o + 3] = kind;
-  d[o + 4] = w; d[o + 5] = h; d[o + 6] = a; d[o + 7] = b;
-  d[o + 8] = cr; d[o + 9] = cg; d[o + 10] = cb; d[o + 11] = alpha;
+  d[o] = r.x; d[o + 1] = r.y + r.h + RISE[size]; d[o + 2] = r.z; d[o + 3] = TYPE[size];
+  d[o + 4] = WIDE[size]; d[o + 5] = TALL[size];
+  return o;
 }
 
 function label(r) {
@@ -467,27 +581,31 @@ function label(r) {
   // Can çubuğu: yaralı ya da az önce vurulmuş yakındakiler; komutanlarda hep
   let bar = 1 - smoothstep(hero ? 38 : foe ? 15 : 9, hero ? 46 : foe ? 19 : 12, d);
   if (!hero && r.barT <= 0) bar *= hp < 0.995 ? 0.75 : 0;
+  const a = plates.data;
   if (bar > 0.02) {
-    if (foe) plate(0, r, 0.2, hero ? 0.55 : 0.27, hero ? 0.034 : 0.026, hp, r.hpGhost, 0.62, 0.035, 0.02, bar);
-    else plate(0, r, 0.2, hero ? 0.55 : 0.27, hero ? 0.034 : 0.026, hp, r.hpGhost, 0.07, 0.36, 0.11, bar);
+    const o = plate(hero ? 2 : 0, r);
+    if (o >= 0) { a[o + 6] = hp; a[o + 7] = r.hpGhost; a[o + 8] = foe ? 0.62 : 0.07; a[o + 9] = foe ? 0.035 : 0.36; a[o + 10] = foe ? 0.02 : 0.11; a[o + 11] = bar; }
   }
-  if (hero && bar > 0.02 && r.own.row >= 0) plate(2, r, 0.2, 1.2, 0.15, r.own.row, 0, 1, 1, 1, bar);
+  if (hero && bar > 0.02 && r.own.row >= 0) {
+    const o = plate(3, r);
+    if (o >= 0) { a[o + 6] = r.own.row; a[o + 7] = 0; a[o + 8] = a[o + 9] = a[o + 10] = 1; a[o + 11] = bar; }
+  }
   // Can çubuğu görünmeyen düşmanın üstünde küçük kızıl flama: hangi kümenin düşman olduğu bir bakışta okunur
   if (foe && !hero) {
     const m = (1 - clamp01(bar * 2)) * (1 - smoothstep(70, 95, d));
-    if (m > 0.02) plate(1, r, 0.28, 0.07, 0.06, 0, 0, 0.95, 0.05, 0.02, m * 0.85);
+    if (m > 0.02) {
+      const o = plate(1, r);
+      if (o >= 0) { a[o + 6] = a[o + 7] = 0; a[o + 8] = 0.95; a[o + 9] = 0.05; a[o + 10] = 0.02; a[o + 11] = m * 0.85; }
+    }
   }
 }
 
 function update(ctx) {
-  const Q = ctx.quality, cam = ctx.camera, cp = cam.position;
+  const Q = ctx.quality;
   now = fp.now; dt = fp.dt;
-  cam.updateMatrixWorld();
-  frustum.setFromProjectionMatrix(pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
-  shadowEnd = Q.shadows ? (Q.shadowSize >= 2048 ? 27 : 19) : 0;
+  shadowEnd = Q.shadows ? Q.shadowDist : 0;
   far = Q.drawDist;
-  const near = Q.unitHiDist * hiScale;
-  let hi = 0;
+  const near = Q.unitHiDist * hiScale, box = seen.data;
   marks.n = plates.n = 0;
 
   for (let i = list.length - 1; i >= 0; i--) {
@@ -501,36 +619,52 @@ function update(ctx) {
     }
     if (r.flash > 0) r.flash = Math.max(0, r.flash - dt * 6);
     move(r);
-    const dx = r.x - cp.x, dy = r.y - cp.y, dz = r.z - cp.z, d = (r.dist = Math.sqrt(dx * dx + dy * dy + dz * dz));
-    const c = sphere.center;
-    c.x = r.x; c.y = r.y + 0.7; c.z = r.z;
-    sphere.radius = d < 35 ? 3.4 : 2;                   // kamera bu kareden sonra oynar; yakındakinin gölgesi kadraja girebilir
-    r.show = d < far && frustum.intersectsSphere(sphere);
-    if (r.show || (fp.frame + r.id) % 8 === 0) r.y = ground(r.x, r.z) + r.lift;      // görünmeyenin yüksekliği seyrek tazelenir
-    // Uzaktaki her karede değil, seyrek poz değiştirir; görünmeyen yalnız zamanını tutar
-    const every = d < 35 ? 1 : d < 70 ? 2 : 4;
-    if (every === 1 || (fp.frame + r.id) % every === 0) animate(r, every);
+  }
+  const n = Math.min(list.length, CAP);
+  for (let i = 0; i < n; i++) {
+    const r = list[i], o = i * BOX;
+    // Zemin 2,5 cm'de (uzakta 10 ve 30 cm'de) bir okunur, arası son eğimle sürer; köprü ve buz için arada bir yine tazelenir
+    const mx = r.x - r.gx, mz = r.z - r.gz, tol = r.show ? (r.dist < 12 ? 0.025 : r.dist < 35 ? 0.1 : 0.3) : 1;
+    let went = Math.sqrt(mx * mx + mz * mz);
+    if (went > tol || (fp.frame + r.id & 63) === 0) {
+      const y = ground(r.x, r.z);
+      r.slope = went > 0.01 && went < 0.6 ? clamp((y - r.gy) / went, -1, 1) : 0;
+      r.gx = r.x; r.gz = r.z; r.gy = y; went = 0;
+    }
+    r.y = r.gy + r.slope * went + r.lift;
+    box[o] = r.x; box[o + 1] = r.y + 0.7; box[o + 2] = r.z;
+    box[o + 3] = r.dist < 35 ? 3.2 : 1.6;                // yakındakinin gölgesi kadraja girebilir
+    box[o + 4] = r.y + r.h + 0.45; box[o + 5] = 0.6 + r.def.w; box[o + 6] = 1;       // örtme: silah ve can çubuğu payıyla
+  }
+  cull.test(ctx, seen, n, far);
+
+  let hi = 0;
+  for (let k = 0; k < KINDS.length; k++) { const D = defs[KINDS[k]]; if (D) D.hi.n = D.lo.n = D.far.n = D.shade.n = 0; }
+  for (let i = 0; i < n; i++) {
+    const r = list[i], d = (r.dist = seen.dist[i]), was = r.show;
+    r.show = seen.vis[i] === 1;
+    r.acc += dt;
+    if (r.show && (r.snap || !was || r.acc >= RATE_T[d < RATE_D[0] ? 0 : d < RATE_D[1] ? 1 : d < RATE_D[2] ? 2 : 3] - 0.004) || r.acc > RATE_T[3]) animate(r);
     if (!r.show) continue;
-    r.lod = d < near * (r.lod ? 1.1 : 1) * (r.kind === 'commander' ? 0.6 : 1) && hi < CAP_HI ? 1 : 0;
-    hi += r.lod;
-    r.cast = d < shadowEnd;
+    const D = r.def, hero = r.kind === 'commander';
+    r.lod = d < near * (r.lod === 2 ? 1.1 : 1) * (hero ? 0.6 : 1) && hi < CAP_HI ? 2 : d > Q.unitFarDist * (r.lod === 0 ? 0.92 : 1) * (hero ? 1.6 : 1) ? 0 : 1;
+    if (r.lod === 2) hi++;
+    const s = r.lod === 2 ? D.hi : r.lod === 1 ? D.lo : D.far;
+    // Gerçek gölge sınıra yaklaşırken yere yatar, yer dairesi koyulaşır: kademe geçişi görünmez
+    r.cast = d < shadowEnd ? 1 - smoothstep(shadowEnd * 0.72, shadowEnd, d) : 0;
+    if (s.n < s.cap) write(r, s);
+    if (r.cast > 0.02 && D.shade.n < CAP_SHADOW) write(r, D.shade);
     mark(r);
     if (!r.dead) label(r);
   }
   hiScale = clamp(hiScale + (hi > HI_BUDGET ? -0.02 : 0.004), 0.35, 1);
 
-  for (let k = 0; k < KINDS.length; k++) { const D = defs[KINDS[k]]; if (D) D.hi.n = D.lo.n = 0; }
-  // Gölge verenler tamponun başına: gölge geçişi yalnız onları çizer
-  for (let pass = 0; pass < 2; pass++) {
-    for (let i = 0; i < list.length; i++) {
-      const r = list[i];
-      if (!r.show || r.cast === (pass === 1)) continue;
-      const s = r.lod ? r.def.hi : r.def.lo;
-      if (s.n < s.cap) write(r, s);
-    }
-    if (pass === 0) for (let k = 0; k < KINDS.length; k++) { const D = defs[KINDS[k]]; if (D) { D.hi.casters = D.hi.n; D.lo.casters = D.lo.n; } }
+  for (let k = 0; k < KINDS.length; k++) {
+    const D = defs[KINDS[k]];
+    if (!D) continue;
+    D.hi.commit(); D.lo.commit(); D.far.commit(); D.shade.commit();
+    D.shade.mesh.geometry.instanceCount = 0;
   }
-  for (let k = 0; k < KINDS.length; k++) { const D = defs[KINDS[k]]; if (D) { D.hi.commit(); D.lo.commit(); } }
   marks.commit(); plates.commit();
 }
 
@@ -584,13 +718,14 @@ const units = {
     for (const k in defs) {
       const D = defs[k];
       D.tex.dispose();
-      for (const s of [D.hi, D.lo]) { s.mesh.geometry.dispose(); s.mesh.material.dispose(); s.mesh.customDepthMaterial.dispose(); s.mesh.removeFromParent(); }
+      for (const s of [D.hi, D.lo, D.far, D.shade]) { s.mesh.geometry.dispose(); s.mesh.material.dispose(); s.mesh.customDepthMaterial?.dispose(); s.mesh.removeFromParent(); }
       delete defs[k];
     }
     for (const s of [marks, plates]) { s.mesh.geometry.dispose(); s.mesh.material.dispose(); s.mesh.removeFromParent(); }
     nameTex.dispose();
     marks = plates = nameTex = nameCtx = null;
     free.length = 0;
+    cull.release();
     if (ctx.units === units) ctx.units = null;
   },
 
@@ -622,9 +757,9 @@ const units = {
 
   /** Denetim için: çizilen birim sayıları */
   stats() {
-    let hi = 0, lo = 0;
-    for (const k in defs) { hi += defs[k].hi.n; lo += defs[k].lo.n; }
-    return { units: list.length, hi, lo, plates: plates.n, hiScale };
+    let hi = 0, lo = 0, uzak = 0, golge = 0;
+    for (const k in defs) { hi += defs[k].hi.n; lo += defs[k].lo.n; uzak += defs[k].far.n; golge += defs[k].shade.n; }
+    return { units: list.length, hi, lo, far: uzak, shade: golge, plates: plates.n, hiScale, hidden: seen.hidden };
   },
 };
 
