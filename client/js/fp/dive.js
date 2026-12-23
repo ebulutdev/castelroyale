@@ -32,7 +32,7 @@ const TREE_H = 1.6, TREE_R = 0.6;      // ağacın boyu ve taç yarıçapı, öl
 const eye = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 72 };
 const now = { ...eye, back: 0, size: 1 };           // back: görüntünün, kameranın durduğu yerin kaç m gerisinden bakılmış sayıldığı
 const from = { x: 0, z: 0, size: 20, reach: 40 };   // başlangıç kadrajı: odak, görünen yükseklik (m), kameranın en çok uzaklığı
-let trees = [], cam = null, fade = null, body = null;     // trees: [x, z, tepe y, yarıçap]
+let forest = [], trees = [], cam = null, fade = null, body = null;     // trees: [x, z, tepe y, yarıçap]
 let active = false, clock = 0, dur = 0.9, path = APPROACH[0], swing = 0;
 
 /** Kübik bezier zamanlama eğrisi (x1, y1, x2, y2), CSS'teki gibi */
@@ -155,7 +155,7 @@ export default {
 
   async init(ctx) {
     const [map, unit] = await Promise.all([loadPack(`assets/fp/map_${ctx.store.mapId}.kfp`), loadPack('assets/fp/unit_commander.kfp')]);
-    trees = (map.meta.trees || []).map(([x, z, k]) => [x, z, (ctx.ground?.height(x, z) ?? 0) + TREE_H * k + 0.15, TREE_R * k + 0.15]);
+    forest = map.meta.trees || [];
     body = buildBody(unit, ctx.store.players?.[ctx.store.myPlayerId]?.color || '#2e86de');
     ctx.root.add(body);
   },
@@ -171,6 +171,7 @@ export default {
     from.reach = Math.max(40, from.size * 0.6 + 6);      // kadrajın alt kenarındaki yer kameranın önünde kalsın
     swing = angDiff(eye.yaw, 0);
     dur = 0.82 + 0.13 * Math.abs(swing) / Math.PI;
+    trees = forest.map(([x, z, k]) => [x, z, (ctx.ground?.height(x, z) ?? 0) + TREE_H * k + 0.15, TREE_R * k + 0.15]);   // flora.js mevsimle değiştirir
     path = choosePath(ctx.ground);
     writeCamera(poseAt(0, path, now));
     fade?.cancel();
