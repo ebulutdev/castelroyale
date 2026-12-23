@@ -18,7 +18,6 @@ import { fp, MODE, emit } from './state.js';
 import { performExit, FP_CLASS } from './exit.js';
 import { lx2x, ly2z, yawFromFacing } from './coords.js';
 import { clearPacks } from './pack.js';
-import { slicer } from './jobs.js';
 import { store, IS_MOBILE } from '../store.js';
 
 const HERO = 'commander';
@@ -263,9 +262,7 @@ async function load(id) {
   };
   const ground = found.find((m) => m.name === 'ground');
   if (ground) await start(ground);
-  const jobs = [], breathe = slicer();
-  for (const m of found) if (m !== ground) { jobs.push(start(m)); await breathe(); }   // hepsi aynı görevde başlarsa kare düşer
-  await Promise.all(jobs);
+  await Promise.all(found.filter((m) => m !== ground).map(start));
   if (!alive()) return false;
   relist();
   await warm();
@@ -278,8 +275,7 @@ async function load(id) {
 
 /** Son paketle nesneleri kur, sonra doku ve gölgelendiricileri ekran kartına yükle */
 async function warm() {
-  const breathe = slicer();
-  if (ctx.state) for (const m of ctx.modules) if (m.name !== 'eye') { call(m, 'onState', ctx.state); await breathe(); }
+  if (ctx.state) for (const m of ctx.modules) if (m.name !== 'eye') call(m, 'onState', ctx.state);
   await stage.prewarm();
   for (const m of ctx.modules) if (m.warm) try { await m.warm(ctx); } catch (e) { warn(m.name, 'warm', e); }
 }

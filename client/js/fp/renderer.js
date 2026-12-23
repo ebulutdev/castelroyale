@@ -11,7 +11,6 @@ import * as THREE from '../../vendor/three.module.js';
 import { store } from '../store.js';
 import { getSavedProfile } from '../perf.js';
 import { clamp } from './mathpool.js';
-import { nextFrame, slicer } from './jobs.js';
 
 const PROFILES = {
   //          px: çizilecek en çok piksel; every: gölge kaç karede bir yenilenir; radius: gölge kutusunun yarı eni (m)
@@ -85,9 +84,24 @@ void main() {
   gl_FragColor.rgb += (fract(sin(dot(gl_FragCoord.xy + seed, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;   // gökte bant izi olmasın
 }`;
 
+/** <img> kaynaklı dokuyu ana iş parçacığı dışında çözer; yoksa yükleme anında 50+ ms'lik çözme takılması olur */
+async function offThreadDecode(t) {
+  const img = t.source?.data;
+  if (!(img instanceof HTMLImageElement) || !img.complete || !img.naturalWidth) return;
+  const flip = t.flipY;
+  try {
+    const bmp = await createImageBitmap(img, { imageOrientation: flip ? 'flipY' : 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    t.source = new THREE.TextureSource(bmp);           // kaynağı paylaşan başka doku kendi flipY değeriyle kalsın
+    t.flipY = false;
+    t.needsUpdate = true;
+  } catch { /* çözülemedi: three kendi yolundan yükler */ }
+}
+
+const nextFrame = () => new Promise((r) => (document.hidden ? setTimeout(r, 0) : requestAnimationFrame(() => r())));
+
 /**
  * { THREE, renderer, scene, root, camera, canvas, hudRoot, quality, sun, sunDir, post, uRes, stats,
- *   prewarm(), compiled(), begin(), render(), resize(), show(), hide(), dispose(), onContextLost }
+ *   prewarm(), begin(), render(), resize(), show(), hide(), dispose(), onContextLost }
  * begin(): isteğe bağlı; kare döngüsünün başında çağrılırsa stats.cpu bütün modüllerin süresini ölçer.
  */
 export function createStage({ hudParent }) {
@@ -284,7 +298,9 @@ export function createStage({ hudParent }) {
     warming = true;
     if (sizeDirty) resize();
     splitDepthMaterials();
-    const breathe = slicer(), objs = [], mats = new Map(), texs = new Set();
+    let t0 = performance.now();
+    const breathe = async () => { if (performance.now() - t0 > 5) { await nextFrame(); t0 = performance.now(); } };
+    const objs = [], mats = new Map(), texs = new Set();
     const addTex = (v) => { if (v?.isTexture && !v.isRenderTargetTexture) texs.add(v); };
     scene.traverse((o) => {
       if (!(o.isMesh || o.isPoints || o.isLine || o.isSprite)) return;
@@ -298,30 +314,34 @@ export function createStage({ hudParent }) {
     });
     addTex(scene.background); addTex(scene.environment);
     for (const t of texs) {
+      await offThreadDecode(t);
       if (!lost && (t.image?.width || t.isDataTexture)) renderer.initTexture(t);
       await breathe();
     }
+    const jobs = [];
     for (const [m, rt] of [[final, null], [down, bloomRt[0]], [up, bloomRt[0]]]) {
       if (lost || (rt && !prof.bloom)) continue;
       quad.material = m;
       renderer.setRenderTarget(rt);
-      renderer.compile(quad, quadCam);
+      jobs.push(renderer.compileAsync(quad, quadCam));
     }
     for (const o of mats.values()) {
       if (lost) break;
       renderer.setRenderTarget(hdr);                 // ton eşlemesiz, doğrusal çeşit derlensin
       const one = { traverse: (f) => f(o), traverseVisible() {} };
-      renderer.compile(one, camera, scene);
+      jobs.push(renderer.compileAsync(one, camera, scene));
       if (quality.shadows && o.castShadow) {         // gölge geçişinin derinlik çeşidi
         const own = o.material;
         o.material = o.customDepthMaterial || depthMat;
-        renderer.compile(one, camera, scene);
+        jobs.push(renderer.compileAsync(one, camera, scene));
         o.material = own;
       }
       renderer.setRenderTarget(null);
       await breathe();
     }
-    await compiled();
+    await Promise.all(jobs);
+    await gpuIdle();
+    t0 = performance.now();
     for (const o of objs) {
       if (lost || !o.parent || warmed.has(o)) continue;
       warmDraw(o, objs);
@@ -331,18 +351,6 @@ export function createStage({ hudParent }) {
     if (!lost && !visible) draw();                   // gizli tuvale bir tam kare: hedefler ve son geçiş hazır
     await gpuIdle();
     warming = false;
-  }
-
-  /** Derlenen gölgelendiriciler hazır olana dek oyunu tutmadan bekler; ilk kullanım bedelini (uniform sorgusu) de burada öder */
-  async function compiled() {
-    const breathe = slicer();
-    for (const p of [...renderer.info.programs]) {
-      while (!lost && p.usedTimes > 0 && !p.isReady()) await nextFrame();
-      if (lost) return;
-      if (p.usedTimes > 0) p.getUniforms();
-      await breathe();
-    }
-    await gpuIdle();
   }
 
   /** Ekran kartı sıradaki işi (yükleme, derleme) bitirene kadar bekler; iş ilk savaş karesine kalmaz */
@@ -400,7 +408,7 @@ export function createStage({ hudParent }) {
     onContextLost: null,
     get visible() { return visible; },
     get lost() { return lost; },
-    prewarm, compiled, resize,
+    prewarm, resize,
 
     begin() { cpu0 = performance.now(); },
 

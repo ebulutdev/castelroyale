@@ -1,6 +1,4 @@
-// Varlık okuyucu. .kfp paketi (art/fp/common.py → Pack yazar): 'KFP1' | u32 json boyu | json | ikili veri
-import { Texture } from '../../vendor/three.module.js';
-
+// .kfp paketi okuyucu (art/fp/common.py → Pack yazar): 'KFP1' | u32 json boyu | json | ikili veri
 const TYPES = { f4: Float32Array, u4: Uint32Array, u2: Uint16Array, i2: Int16Array, u1: Uint8Array, i1: Int8Array };
 const cache = new Map();
 
@@ -26,22 +24,6 @@ export function loadPack(address) {
   job.catch(() => cache.delete(url));
   cache.set(url, job);
   return job;
-}
-
-/** Resmi ana iş parçacığını tutmadan indirip çözer */
-export async function loadBitmap(url, opt) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`${url}: ${r.status}`);
-  return createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none', ...opt });
-}
-
-/** Resim → doku; ekran kartına geçince ana bellekteki kopyası bırakılır */
-export async function loadTexture(url) {
-  const bmp = await loadBitmap(url, { imageOrientation: 'flipY' }), t = new Texture(bmp);
-  t.flipY = false;
-  t.onUpdate = () => { bmp.close(); t.onUpdate = null; };
-  t.needsUpdate = true;
-  return t;
 }
 
 /** Sahne kapanınca indirilen paketleri bellekten bırak */
