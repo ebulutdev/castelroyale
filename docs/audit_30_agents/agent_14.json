@@ -1,0 +1,110 @@
+{
+  "agent_id": "Ajan 14",
+  "role": "Kuşbakışı (RTS) & FPS (3B Komutan Gözü) Kule/Asker Render Kalite Avcısı",
+  "host_verified_facts": {
+    "visited_origins": ["http://localhost:3000"],
+    "blocked_origins": [],
+    "latest_screenshot": "C:/Users/Emircan/.gemini/antigravity/brain/5daa9b24-28af-4d03-a603-4bcca062aac7/browser_evidence/766ce650-5802-4786-8e7d-8d8259f9eaec/final_step_105.png"
+  },
+  "reasoning_summary": "Canlı RTS maçları (m3 ve m8), parşömen arayüzler, yakınlaştırılmış kuşbakışı üs/asker/arazi/kıyı render kalitesi, inşa ızgarası, savaş efektleri ve ağ varlık yüklemeleri denetlendi. Sıfır 404/kırık varlık doğrulanmasına rağmen 12 somut görsel/render hatası (yanlış birime ~145-170px kayan #fpEye oku, takılı kalan inşa ızgarası, gölge yönü tutarsızlığı, Kılıçlı/Şövalye silüet ayırt edilemezliği, bina/duvar/asker iç içe geçmesi, 4x4 kare parçacıklar, Mancınık yanlış kart görseli, parşömen dikiş ızgarası, bulanık dağ dokusu) ekran görüntüleriyle kanıtlandı.",
+  "tested_modules_or_flows": [
+    "Parşömen Modal Arayüzleri & Ağ Varlık/Tekrarlı HTTP 200 Denetimi",
+    "Stratejik Harita & Yakınlaştırılmış Kuşbakışı (RTS) Üs/Kule/Duvar/Asker Render Kalitesi",
+    "RTS Savaş VFX, Ceset Kalıcılığı, Yüzen Metin ve Parçacıklar",
+    "Savunma & Kışla Kart Görselleri, İzometrik Izgara ve Komutanın Gözü (#fpEye) Hizalaması"
+  ],
+  "critical_bugs": [
+    {
+      "severity": "P0",
+      "title": "Komutanın Gözü (FPS) Tetikleyici Butonu Yanlış Birimin Üzerinde ~145–170px Yukarıda Yüzüyor",
+      "description": "Baş Komutan x=500, y=475 konumundayken 'KOMUTANIN GÖZÜ' butonu x=478, y=267'de alakasız bir Kılıçlı/Okçu askerini işaret ediyor.",
+      "root_cause": "world-to-screen projeksiyonunda yanlış Y-ofseti / zoom ölçeği veya `Math.max(212, y)` + kamera yumuşak kayması senkron kopması.",
+      "evidence": "step_64.png, step_50.png, step_64.json (eyeBox: x=478,y=267,w=128,h=94)."
+    },
+    {
+      "severity": "P0",
+      "title": "Özel (Davetli) Sunucu Kurulumunda Bot Seçeneği Yok ve 1/2 Lobide HAZIRIM Kilitli",
+      "description": "2 kişilik Davetli odada bot açma kontrolü yok ve HAZIRIM 'Şu an hazır verilemez.' uyarısıyla reddediliyor.",
+      "root_cause": "Davetli lobi UI ve hazır kuralı bot doldurmayı desteklemiyor.",
+      "evidence": "step_97.png, step_99.png, step_103.png."
+    },
+    {
+      "severity": "P1",
+      "title": "İzometrik İnşa Izgarası İnşa Modundan Çıkınca Ekranda Takılı Kalıyor ve Okyanus/Uçurum Üstüne Taşıyor",
+      "description": "Baş Komutan seçildiğinde dahi beyaz yerleştirme ızgarası tüm binalar, askerler ve dağların üzerinde kalmaya devam ediyor.",
+      "root_cause": "Birim seçimine geçişte buildGrid katmanı sıfırlanmıyor ve ızgara kara maskesine kırpılmıyor.",
+      "evidence": "step_64.png, step_62.png."
+    },
+    {
+      "severity": "P1",
+      "title": "Gölge Yönü Tutarsızlığı ve Asker/Bina Yönlü Gölge Eksikliği",
+      "description": "Ağaçlar ~2:30 yönüne keskin öğle gölgesi düşürürken 33 askerin hiçbirinde yönlü gölge yok (havada süzülme hissi), kale/kuyu ~4:00 yönüne bakıyor, alacakaranlıkta ağaç gölgeleri yumuşamıyor.",
+      "root_cause": "Ağaçlarda baked sabit gölge varken dinamik varlıklarda ortak güneş vektörlü gölge hattı yok.",
+      "evidence": "step_64.png, step_60.png, step_58.png, step_87.png."
+    },
+    {
+      "severity": "P1",
+      "title": "Bina, Taş Duvar ve Asker Ayak İzi İç İçe Geçmesi & Kopuk Duvar Segmentleri",
+      "description": "Taş duvar blokları köşe bağlantısız/aralıklı; Taş Ocağı, Taş Duvar, Ateş Kulesi ve Okçu Kulesi birbirinin içine gömülmüş; askerler kayaların/kule ayaklarının içinde yürüyor.",
+      "root_cause": "Yapı footprint çarpışma kutuları ile duvar auto-tiling/sprite tabanı ve birim navmesh kaçınması uyumsuz.",
+      "evidence": "step_64.png, step_60.png, step_58.png."
+    },
+    {
+      "severity": "P1",
+      "title": "Kılıçlı vs Şövalye Silüet Okunamazlığı ve Zayıf Okçu / Sarı Takım Renk Kontrastı",
+      "description": "15 Kılıçlı ile 9 Şövalye neredeyse aynı mavi-gümüş silüette; Okçular çoğunlukla kahverengi; sarı ağır zırhlılarda soğuk mavi-gümüş yansıma sarı takım rengini bastırıyor.",
+      "root_cause": "Sınıf silüet ayrımı ve takım renk maskesi oranı yetersiz.",
+      "evidence": "step_64.png, step_56.png."
+    },
+    {
+      "severity": "P1",
+      "title": "Tam Doygunluklu Ceset Yığılması (40+), Okunmaz Metin Çarpışması, 4x4 Kare Piksel Parçacıklar ve Kopuk Komutan HP Barı",
+      "description": "40+ ceset solmadan zeminde yığılıyor; parçacıklar ham 4x4 bej kare piksel; pembe Baş Komutan'ın HP barı atlı sprite'ın ~60px yukarısında kopuk duruyor.",
+      "root_cause": "Ceset fade-out/havuz limiti yok, ham fillRect parçacık çizimi ve yanlış komutan HP bar anchor'ı.",
+      "evidence": "step_89.png, step_56.png, step_52.png, step_50.png."
+    },
+    {
+      "severity": "P1",
+      "title": "Bulanık Yakın Arazi/Dağ Dokusu, Düz Keskin Vektör Sınır ve Statik Kıyı Şeridi",
+      "description": "Yakınlaştırmada overview dokusu büyütülünce dağ sırtları pikselleşiyor; siyah kenarlı sınır çizgisi dağların üstünden düz geçiyor ve köşede delik bırakıyor.",
+      "root_cause": "Yakın zoom detail-splat dokusu ve yükseklik uyumlu sınır/dalgalı kıyı yok.",
+      "evidence": "step_87.png, step_60.png, step_50.png."
+    },
+    {
+      "severity": "P1",
+      "title": "Savunma Kartlarında Eksik Sol Kaynak İkonu ve Mancınık Kartında Yanlış/Kopya Kule Görseli",
+      "description": "Sol maliyet sayılarında (6,12,28,45,65,95,15) kaynak ikonu yok; Mancınık kartı mancınıksız düz gri taş kule (Ateş Kulesi benzeri) gösteriyor.",
+      "root_cause": "Kart şablonu sol ikon eksikliği ve Mancınık önizleme sprite eşlemesi.",
+      "evidence": "step_60.png."
+    },
+    {
+      "severity": "P2",
+      "title": "Parşömen Modal Doku Kenar Dikişi (Seam Grid), Stratejik Afiş Çakışması & Elenme HUD'u",
+      "description": "Parşömen arka planında ortadan dikey/yatay tekrarlı dikiş çizgileri; krallık afişleri kalkan rozetleriyle çakışıyor; 1015px'de 'Ajan14Rende' kırpılıyor; elenmede sahte gelir/inşa aktif.",
+      "root_cause": "Seamless olmayan parşömen dokusu ve etiket çarpışma çözücü yokluğu.",
+      "evidence": "step_30, 66, 68, 70, 74, 85, 89, 97, 99.png."
+    }
+  ],
+  "deep_logic_flaws": [
+    { "title": "Tekrarlı HTTP 200 Yüklemeleri ve 10 Mevsim/Gece Overview'ının Peşin Yüklenmesi", "math_or_logic_issue": "unit_commander_red.webp, meta.json, spring_overview.webp 2x iniyor; maç başında 5 mevsim×2 gece/gündüz 10 overview peşin indiriliyor.", "impact": "Gereksiz bant genişliği ve VRAM şişmesi." },
+    { "title": "Paylaşılan Token Sessiz Oturum Düşmesi & Kapasite Taşması (12/6, 18/6, 32/20)", "math_or_logic_issue": "Pay > payda uyarı vermeden gösteriliyor; sekme çakışmasında stale UI donuyor.", "impact": "Kafa karıştıran ekonomi göstergesi ve sessiz kopma." }
+  ],
+  "exact_file_and_line": [
+    "client/js/fp/eye.js:92-98 (#fpEye ekran projeksiyon ofseti)",
+    "client/js/scene.js (izometrik buildGrid temizliği, gölge yönü, 4x4 parçacık fillRect, komutan HP bar anchor, ceset fade-out)",
+    "client/js/main.js & client/style.css (Savunma kartı .gem sol ikon & Mancınık önizleme, parşömen seamless doku)"
+  ],
+  "repro_steps": [
+    "1. Savunma menüsünden yapı seçip #hbHero ile Komutanı seç -> takılı kalan beyaz ızgarayı ve yanlış birimin 150px üstünde duran #fpEye okunu gör (step_64.png).",
+    "2. Yakın RTS üs görünümünde ağaç ~2:30 gölgesi vs gölgesiz 33 asker, Kılıçlı/Şövalye benzerliği, Mancınık kartı ve parşömen dikiş çizgilerini gör (step_60, 64, 97.png)."
+  ],
+  "perf_metrics": [
+    { "metric": "Ağ Hata Sayısı", "value": "0 / 50+ istek (HTTP 200/304)", "notes": "Kırık asset URL yok." },
+    { "metric": "Tekrarlı HTTP 200 İndirmeleri", "value": "3 dosya × 2x + 10 overview peşin yükleme", "notes": "step_48.json." }
+  ],
+  "architectural_fix_plan": [
+    "#fpEye projeksiyonunu doğrudan komutan sprite tepe noktasına hizala; seçim değişiminde buildGrid'i sıfırla ve kara maskesine kırp.",
+    "Ortak güneş vektörlü dinamik gölge hattı, belirgin Kılıçlı/Şövalye silüetleri, yumuşak parçacık dokusu, ceset fade-out ve seamless parşömen dokusu uygula.",
+    "Savunma kartı sol altın ikonunu ve gerçek Mancınık önizlemesini düzelt; in-flight asset deduplication ve lazy mevsim yüklemesi ekle."
+  ]
+}

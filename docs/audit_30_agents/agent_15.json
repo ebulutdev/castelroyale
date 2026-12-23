@@ -1,0 +1,202 @@
+{
+  "agent_id": "agent_15",
+  "architectural_fix_plan": [
+    "1. [P0 Sunucu Çökme Önleme — server/index.js]: Tüm socket.on dinleyicilerini (auth ve tüm continent:* olayları dahil) merkezi bir safeHandler(fn) sarmalayıcısına alın: (a) ack çağrısı öncesi daima `const reply = typeof ack === 'function' ? ack : () => {};` kullanın (lobbyGuard satır 69, 70, 73, 76 dahil); (b) her dinleyiciyi try/catch ile sarıp yakalanmayan istisnaları loglayın ve istemciye güvenli `{ error }` dönün; (c) tüm payload'larda `payload && typeof payload === 'object' && !Array.isArray(payload)` denetimi yapın; (d) tüm continent:* olaylarına `heroCtx()` benzeri `socketId === socket.id` ve temel jeton kovası hız sınırı ekleyin; (e) `continent:newContinent` uç noktasını hız sınırlayın ve açık kıta üst sınırı + boş kıta TTL temizliği ekleyin.",
+    "2. [P0 Tip Güvenli Dönüştürme — server/blitz.js, server/db.js, server/lobby.js, server/heroes/abilities.js, server/heroes/index.js]: Tüm kullanıcı girdilerinde `Number(v)`, `Math.round(v)`, `String(v)` yerine yalnızca gerçek ilkel tip kabul eden ortak yardımcılar kullanın: `safeNum(v) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN)` (böylece `{ toString: 1, valueOf: 1 }` asla fırlatmaz ve `null`, `\"\"`, `[]`, `false` sessizce `0`'a dönüşmez) ve `safeStr(v, max) => (typeof v === 'string' ? v.slice(0, max) : '')`. Tüm plain-object aramalarında (`LOBBY_CFG.durations`, `HERO_DEFS`, `def.abilities`, `alias`, `CAMPS`) `Object.hasOwn(obj, key)` kullanın veya `Map` / `Object.create(null)` yapısına geçin.",
+    "3. [P0 Kışla Yıkımı NaN Odun & Kule Sonsuz Kaynak Matbaası — server/blitz.js:194-226, 2165-2196]: (a) `calcStructSpent()` içinde `isBarracks` kolunda `gold += c.gold || 0; wood += c.wood || 0; food += c.food || 0;` yaparak `undefined` toplanmasını (NaN) kalıcı olarak engelleyin ve ekonomi binalarının (13/14/16) Sv.2..5 yükseltme bedellerini de hesaba katın. (b) Her yapının gerçekten ödenmiş maliyetini inşa ve yükseltme anında `st.spent = { gold, wood, food }` alanında biriktirin (`spentTier(st.code)` yerine `st.spent` üzerinden `%50` iade yapın) — böylece doğrudan Sv.4/5/6 kule dikip yıkarak kâr elde etme açığı matematiksel olarak imkânsız hâle gelir. (c) `_removeStructsByIds` iade tavanında `9999` yerine `getStorageCap(p.castleLvl)` kullanın ve ekonomi/kaynak güncellemesinde `!Number.isFinite(p.wood)` güvenlik koruması ekleyin.",
+    "4. [P0/P1 O(N²) unitIds DoS & playerId Çakışması — server/blitz.js:1792, 2389-2397, 6845]: (a) `handleCommandUnits` içinde `unitIds` dizisini `const seen = new Set()` ile tekilleştirin ve üst sınır (örn. `Math.min(unitIds.length, 256)`) koyun; aynı üst sınırı `handleStopUnits`, `handleAssignSquad`, `handleSetStance`, `handleReformUnits` için de uygulayın. (b) `playerId` üretimini `p_${token.slice(0, 10)}` yerine benzersiz tam/kriptografik hash (`p_${crypto.createHash('sha256').update(token).digest('hex').slice(0, 16)}`) veya tekil sayaç ile üretin ve `this.players.has(id)` çakışma kontrolü ekleyin.",
+    "5. [P1 Komutan Gözü (FP) Savaş & Durum Bütünlüğü — server/heroes/fp_combat.js, control.js, abilities.js]: (a) `FpCombat.attack` girişinde `if (u.atkTimer > 0.15) return { error: 'Henüz hazır değil.' };` (veya `F.readyAt = Math.max(F.readyAt, t + u.atkTimer)`) kontrolü ekleyerek AI->FP possess-weave +%96.7 DPS açığını kapatın. (b) `Control.release()` içinde `u.fpRest = { stamina: u.ctl.stamina, at: Math.max(c.elapsed, u.ctl.restAt) }` saklayarak 0.7 sn `regenDelay` atlamasını kapatın; ayrıca `release()` içinde aktif `u.dash` varsa veya `tickDash` bitişinde `u.ctl` mevcutsa `u.ctl.gx = u.wx; u.ctl.gy = u.wy; u.ctl.wall = performance.now();` senkronizasyonu yaparak dash sonrası geriye lastiklenme (rubber-band) hatasını giderin. (c) `control.js:116` kontrolünü `!Number.isFinite(n) || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(fx) || !Number.isFinite(fy) || Math.abs(x) > 1e6 || Math.abs(y) > 1e6` şeklinde her bileşeni ayrı ve harita makul aralığında doğrulayacak biçimde düzeltin. (d) `abilities.js:38-40` içinde `d = Math.hypot(...)` için `if (!Number.isFinite(d) || d < 4)` ve `dx, dy` normalize sonrası `Math.hypot(dx, dy) > 0.5` kontrolü ekleyin; `fp_combat.js:72, 196` içinde `Control.ground(u.fx, u.fy) || 1` sıfıra bölme koruması koyun. (e) Komutan öldüğünde veya kale yıkıldığında `c.fpHeroes.delete(u)` ve `u.ctl = null` temizliğini anında yapın.",
+    "6. [P1/P2 Maç Yaşam Döngüsü, Karakol Çiftlenmesi & Lobi Temizliği — server/blitz.js, server/lobby.js]: (a) `handleStopUnits` (2673) ve `handleAssignSquad` (2710) başlarına `|| this.status === 'ended'` ekleyin. (b) `_transferZoneStructures` (6033) koşulunu `os.code !== 99 && os.code !== 17` yapın ve Ana Kale yıkımında (4732-4742) elenen oyuncunun diğer bölgelerdeki `code === 17` karakollarını `this._freeStruct` + `p.structures` üzerinden temizleyin. (c) `Lobby.updateSettings` (319-341) içinde `botFill` `false` olduğunda `this._purgeBots()` çağırın ve `next.maxPlayers < this._humans().length` kıyasını insan sayısına göre yapın (harita küçülürken fazla botları atın). (d) `lobby:create` sırasında boş kalan eski odayı 60 sn bekletmek yerine (eğer hiç maç yapmamış boş oda ise) hemen silerek `maxLobbies = 200` doldurma DoS riskini kaldırın."
+  ],
+  "critical_bugs": [
+    {
+      "description": "İstemci Socket.IO üzerinden herhangi bir olayda 2. argüman olarak fonksiyon dışı bir değer (ör. string `'not_a_function'` veya sayı `12345`) gönderdiğinde, sunucudaki `ack?.(...)` çağrıları `TypeError: ack is not a function` fırlatarak tüm Node.js sunucu sürecini (`exitCode=1`) anında çökertiyor. Bu açık yalnızca sarmasız `auth` ve `continent:*` olaylarında değil, `try/catch` içeren `lobbyGuard` içinde dahi ölümcül: `try` bloğundaki satır 73 fırlattığında `catch` bloğundaki satır 76 tekrar `ack?.(...)` çağırarak ikinci kez yakalanmayan istisna üretiyor.",
+      "evidence": "Suite 3 canlı izole sunucu testlerinde 3/3 farklı uç noktada tek paketle anında çökme doğrulandı: (1) `non_fn_ack_lobby_create`: `exitCode=1`, `server/index.js:73` -> `server/index.js:76` `TypeError: ack is not a function`; (2) `non_fn_ack_auth`: `exitCode=1`, `server/index.js:63` `TypeError: ack is not a function`; (3) `non_fn_ack_continent_buildBatch`: `exitCode=1`, `server/index.js:141` `TypeError: ack is not a function`.",
+      "root_cause": "JavaScript'te opsiyonel çağrı `ack?.(...)` yalnızca `null`/`undefined` kontrolü yapar; Socket.IO son argüman fonksiyon değilse argümanı ham değer olarak 2. parametreye (`ack`) aktarır. `server/index.js` satır 211/222/229'daki `typeof ack === 'function'` koruması `auth`, `lobbyGuard` (satır 69, 70, 73, 76) ve diğer tüm `continent:*` dinleyicilerinde uygulanmamış.",
+      "severity": "P0",
+      "title": "Fonksiyon dışı `ack` argümanı ile tek pakette tüm sunucuyu çökerten yakalanmayan `TypeError` (auth, lobbyGuard ve tüm continent:* olayları)"
+    },
+    {
+      "description": "JSON üzerinden doğrudan serileştirilebilen `{ \"toString\": 1, \"valueOf\": 1 }` (ilkel değere çevrilemeyen düz nesne) yükü, `try/catch` koruması bulunmayan `auth` ve 17+ `continent:*` soket olayına (`buildBatch`, `buildCamp`, `upgradeCell`, `removeCell`, `removeBatch`, `heroAbility`, `commandUnits`, `moveRegiment`, `stopUnits`, `assignSquad`, `setStance`, `setRallyPoint`, `buyBanner`, `placeTrap`, `reformUnits`, `proposeAlliance`, `respondAlliance`, `claimSlot`) gönderildiğinde `Number()`, `Math.round()`, `String()` veya property-key zorlaması yakalanmayan `TypeError: Cannot convert object to primitive value` fırlatarak tüm Node.js sürecini (`exitCode=1`) çökertiyor.",
+      "evidence": "Suite 1G deterministik fuzz matrisinde 23 handler'da 437 çağrıdan 20'si yakalanmayan `TypeError: Cannot convert object to primitive value` fırlattı. Suite 3 canlı izole Socket.IO sunucu kanıtlarında 6/6 test (`toPrimitive_auth` -> `server/db.js:246`, `toPrimitive_buildBatch` -> `server/blitz.js:1870`, `toPrimitive_heroAbility_breach` -> `server/heroes/abilities.js:36`, `toPrimitive_proposeAlliance` -> `server/blitz.js:3236`, `toPrimitive_commandUnits` -> `server/blitz.js:2564`, `toPrimitive_upgradeCell` -> `server/blitz.js:2047`) canlı sunucuyu `exitCode=1` ile anında çökertti.",
+      "root_cause": "`server/heroes/control.js:109` ve `fp_combat.js:36`'da geliştirici bu riski fark edip `typeof v === 'number'` tabanlı `num()` yardımcısı yazmış olmasına rağmen, `server/blitz.js`, `server/db.js`, `server/heroes/abilities.js:36` ve `server/heroes/index.js:196` ham `Number()`/`String()`/`Math.round()` kullanmaya devam ediyor ve `server/index.js`'te `auth` ile `continent:*` dinleyicilerinde `try/catch` bulunmuyor.",
+      "severity": "P0",
+      "title": "JSON `{ toString: 1, valueOf: 1 }` yükü ile `auth`, `buildBatch`, `upgradeCell`, `heroAbility`, `commandUnits`, `proposeAlliance` vb. olaylarda anında sunucu çökmesi"
+    },
+    {
+      "description": "Herhangi bir normal oyuncu Atlı Kışlası (11) veya Okçu Kampı (12) kurup Sv.2 veya üstüne yükselttikten sonra binayı yıktığında (`continent:removeCell` / `removeBatch`), iade edilen odun miktarı `refundW = NaN` oluyor ve `p.wood` kalıcı olarak `NaN` değerine bozuluyor. Sonraki tiklerde `Math.min(cap, Math.max(0, NaN + ...))` işlemi `NaN` döndürdüğü için `p.wood` maç sonuna kadar asla düzelmiyor; üstelik JavaScript'te `NaN < cost.wood` her zaman `false` döndüğünden oyuncu maç sonuna kadar SINIRSIZ ÜCRETSİZ ODUNLA her türlü kamp, kale yükseltmesi, kule ve karakol inşa edebiliyor.",
+      "evidence": "Suite 1A (`sim_agent_15.js`) çıktısı: Okçu Kampı (12) Sv.2'ye yükseltilip yıkıldığında `woodBeforeDemolish: 468`, `demolishRes: { ok: true, refundG: 47, refundW_isNaN: true }`, `woodAfterDemolishIsNaN: true`, 5 `_tick()` sonrası `woodAfter5TicksIsNaN: true`, `p.wood === NaN` iken yeni Maden Ocağı (35 Odun) inşası `freeCampBuiltWhileWoodNaN: true` ve Ana Kale Sv.2 (120 Odun) yükseltmesi `freeCastleUpgradeStartedWhileWoodNaN: true` olarak onaylandı.",
+      "root_cause": "`server/economy_config.js:93-99` (`BARRACKS_ECONOMY.upgradeCost`) kışla yükseltmelerini `{ gold, food }` olarak tanımlar (`wood` alanı yok, yani `undefined`). Buna karşın `server/blitz.js:216` (`calcStructSpent`) içinde `if (c) { gold += c.gold; wood += c.wood; }` yazıldığı için `32 + undefined = NaN` üretiliyor ve `_removeStructsByIds` (satır 2190) `p.wood = Math.min(9999, p.wood + NaN)` ile oyuncunun odununu kalıcı `NaN`'a çeviriyor.",
+      "severity": "P0",
+      "title": "Sv.2+ Kışla yıkımında `p.wood = NaN` kalıcı durum bozulması ve sınırsız ücretsiz odun açığı"
+    },
+    {
+      "description": "Doğrudan Sv.4 (Ateş Kulesi), Sv.5 (Çifte Kule) veya Sv.6 (Mancınık) inşa edip aynı tikte yıkmak net pozitif altın ve odun kârı üretiyor. Tek bir inşa+yıkım döngüsü Sv.4'te +0A/+6O, Sv.5'te +13A/+19O, Sv.6'da +30A/+29O bedava kaynak basıyor. Ayrıca `_removeStructsByIds` iade tavanı `getStorageCap(p.castleLvl)` yerine `9999` olduğu için oyuncu tek tik içinde 400 döngüyle deposunu 1500 sınırını aşarak `9999 Altın` ve `9999 Odun` seviyesine çıkarıp aynı tikte harcayabiliyor.",
+      "evidence": "Suite 1B (`sim_agent_15.js`) çıktısı: Sv.6 maliyet `{ gold: 95, wood: 110 }`, yıkım iadesi `{ gold: 125, wood: 139 }`, tek döngü net kâr `{ gold: 30, wood: 29 }`; Sv.5 maliyet `{ gold: 65, wood: 65 }`, iade `{ gold: 78, wood: 84 }`, net kâr `{ gold: 13, wood: 19 }`; Sv.4 maliyet `{ gold: 45, wood: 45 }`, iade `{ gold: 45, wood: 51 }`, net kâr `{ gold: 0, wood: 6 }`. Aynı tikte 400 döngü `56.54 ms` sürerek `goldPeakSameTick: 9999`, `woodPeakSameTick: 9999` (storageCap=1500) değerine ulaştı.",
+      "root_cause": "`handleBuildBatch` (`server/blitz.js:1912-1927`) yüksek kademeli kuleleri yalnızca kendi kademesinin tekil maliyetiyle (`TIERS[t]`) doğrudan inşa ederken, `calcStructSpent` (`server/blitz.js:194-198, 221`) `spentTier(st.code)` ile sanki Sv.1'den Sv.t'ye tüm alt kademeler tek tek ödenmiş gibi kümülatif toplam (`TIERS[1..t]`) üzerinden `%50` iade hesaplıyor. Ayrıca satır 2189-2190'da tavan `9999` sabit kodlanmış (bir sonraki `_tick()` satır 4023'te ise `storageCap`'e kesiliyor).",
+      "severity": "P0",
+      "title": "Kule doğrudan inşa+yıkım döngüsü ile aynı tikte sınırsız altın/odun basma ve 9999 depo tavanı aşımı açığı"
+    },
+    {
+      "description": "`continent:commandUnits` olayında `unitIds` dizisi tekilleştirilmediği ve uzunluk sınırı konmadığı için, tek bir birliğin ID'sini aynı dizide N kez tekrarlamak (`Array(N).fill(unitId)`) `list` dizisini N kopya referansla dolduruyor. Bu kopyalar `_resolveSlots` içindeki O(N²) çarpışma taramasına ve `_assignGroupPaths` döngüsüne girerek tek bir istekte tek iş parçacıklı Node.js olay döngüsünü yüzlerce milisaniye/saniyeler boyunca kilitliyor (CPU DoS) ve tek birlik için `count: N` sahte formasyon üretiyor. Ayrıca olayda hız sınırı yok.",
+      "evidence": "Suite 1E benchmark (`sim_agent_15.js`): Tek 1 birim ID'si tekrarlandığında `dup_20`: `1.16 ms` (`reportedCount: 20`), `dup_400`: `25.95 ms` (`reportedCount: 400`), `dup_1200`: `278.71 ms` (`reportedCount: 1200`). N 3× büyürken (400->1200) süre ~10.7× (süper-kuadratik) artıyor; tek 5000 elemanlı paket event loop'u saniyelerce dondurur.",
+      "root_cause": "`server/blitz.js:2389-2393` içinde `for (const id of unitIds)` döngüsü `Set` tekilleştirmesi ve uzunluk kesmesi (`slice`) yapmıyor; ardından `server/blitz.js:910-974` (`_resolveSlots` / `_resolveValidSlotPos`) her eleman için `taken` dizisini baştan tarayarak O(N²) maliyet oluşturuyor. `server/index.js:270-275`'te hız sınırlayıcı yok.",
+      "severity": "P1",
+      "title": "`continent:commandUnits` yinelenen `unitIds` dizisi ile O(N²) CPU olay döngüsü kilitleme (DoS) açığı"
+    },
+    {
+      "description": "`lobby:create` ve `lobby:updateSettings` olaylarında `duration` alanına `'constructor'`, `'__proto__'` veya `'toString'` gönderildiğinde doğrulama atlanıyor ve bu prototip anahtarı doğrudan `lobby.settings.duration` alanına kaydediliyor. Sonuç olarak oda özetinde (`summary()`) `durationLabel: undefined` dönüyor, istemci arayüzü bozuluyor ve `_enterDeploy` sırasında `dur.matchDur`/`dur.tempo` `undefined` olarak düşüyor. Aynı zafiyet canlı `http://127.0.0.1:3000` sunucusunda da doğrulandı.",
+      "evidence": "Suite 1F-2, Suite 2 ve Suite 4 (canlı `http://127.0.0.1:3000`) çıktıları: `lobby:create` `{ duration: \"constructor\" }` yanıtı `{ ok: true, storedDuration: \"constructor\" }` (`durationLabel: undefined`); `lobby:updateSettings` `{ duration: \"__proto__\" }` yanıtı `{ ok: true, durationAfterUpd: \"__proto__\" }`. Benzer şekilde `server/heroes/index.js:196` `HERO_DEFS[\"constructor\"]` ile `Object` dönerek `!def` korumasını aşıyor.",
+      "root_cause": "`server/lobby.js:75` `LOBBY_CFG.durations[s.duration]` ve `server/heroes/index.js:196` `HERO_DEFS[kind]` aramaları `Object.hasOwn` kullanmadan düz nesne prototip zincirinden (`Object.prototype`) truthy fonksiyon/nesne döndürüyor (oysa `heroes/index.js:42`'de `isHeroKind` zaten tanımlanmış ama satır 196'da çağrılmamış).",
+      "severity": "P1",
+      "title": "Prototip anahtarı (`constructor` / `__proto__`) ile lobi `duration` ayarı bozulması ve `HERO_DEFS` kontrol atlaması"
+    },
+    {
+      "description": "Farklı iki oyuncunun `token` değerlerinin ilk 10 karakteri aynı olduğunda (ör. istemci `auth` olayında kendi seçtiği token'ı gönderebildiği için `SHARED_PRE_user_one` ve `SHARED_PRE_user_two`), `BlitzContinent` her iki oyuncuya da aynı `playerId = \"p_SHARED_PRE\"` kimliğini atıyor. İkinci oyuncu `this.players.set(id, p)` ile ilk oyuncunun kaydını tamamen eziyor, `this.slots` dizisinde iki ayrı slot aynı ID'yi gösteriyor (`[\"p_SHARED_PRE\", \"p_SHARED_PRE\"]`) ve ilk oyuncunun kale/yapıları sahipsiz/çakışık hâlde kalıyor.",
+      "evidence": "Suite 1F-1 (`sim_agent_15.js`) çıktısı: `player1Id: \"p_SHARED_PRE\"`, `player2Id: \"p_SHARED_PRE\"`, `samePlayerId: true`, `playersMapSize: 1`, `survivingNicknameInMap: \"UserTwo\"`, `slotsArray: [\"p_SHARED_PRE\", \"p_SHARED_PRE\"]`.",
+      "root_cause": "`server/db.js:246` istemciden gelen 64 karaktere kadar keyfi token'ı kabul ederken, `server/blitz.js:1792` (`claimSlot`) ve `server/blitz.js:6845` (`startFromLobby`) oyuncu kimliğini yalnızca ilk 10 karakterle (`p_${token.slice(0, 10)}`) üretiyor ve çakışma kontrolü yapmıyor.",
+      "severity": "P1",
+      "title": "`playerId` 10 karakterlik token önek çakışması ile başka oyuncunun krallık kaydını ezme / ele geçirme"
+    },
+    {
+      "description": "`continent:newContinent` uç noktasında hız sınırı, kullanıcı başına kota veya boş kıta temizleme mekanizması yok. İstemcinin her çağrısında yeni bir `BlitzContinent` (tam Voronoi harita, `NavGrid`, kurt inleri ve 100 ms `setTimeout` tik döngüsü) oluşturuluyor; hiç oyuncu girmeyen `'open'` kıtalar `_finishMatch()` çağırmadığı için `_scheduleDispose` hiç tetiklenmiyor ve bellek + CPU zamanlayıcı sızıntısı kalıcı olarak birikiyor. Benzer şekilde `lobby:create` boşalan eski lobiyi `emptyLobbyTtlMs = 60_000 ms` tuttuğu için birkaç soketle `maxLobbies = 200` limiti saniyeler içinde doldurulabiliyor.",
+      "evidence": "Suite 2 (`sim_agent_15.js`) canlı izole sunucuda 1 soket `804 ms` içinde arka arkaya 8 benzersiz `continentId` oluşturdu (`createdCount: 8, uniqueIds: 8`), hiçbir hız/kota reddi almadı ve eski kıtaların tik döngüleri kapanmadı.",
+      "root_cause": "`server/index.js:320-335` (`continent:newContinent`) herhangi bir limiter veya aktif kıta üst sınırı uygulamıyor, eski `socket.data.continentId` üzerinde temizlik/ayrılma çağrısı yapmıyor ve `BlitzManager` yalnız biten maçları 10 dk sonra siliyor (`blitz.js:6936-6940`).",
+      "severity": "P1",
+      "title": "`continent:newContinent` sınırsız kıta/zamanlayıcı sızıntısı (bellek & CPU DoS) ve boş lobi 60 sn kilidi"
+    },
+    {
+      "description": "Bir oyuncu Ana Kalesi yıkılarak elendiğinde (`st.code === 99`), diğer bölgelerdeki Sınır Karakolları (`code === 17`) `zoneOwners` dizisinden düşürülüyor ancak `owner.structures` ve `cellOcc` içinden silinmiyor. Ardından başka bir oyuncu bu tarafsız bölgeye yeni bir Sınır Karakolu (17) diktiğinde `_transferZoneStructures` yalnız `code !== 99` filtresi uyguladığı için eski oyuncunun hayatta kalan karakolunu da yeni oyuncuya devrediyor; sonuçta tek bir bölgede aynı oyuncuya ait 2 adet Sınır Karakolu oluşuyor.",
+      "evidence": "Suite 1E (`outpostDupProof`): `neutralZ: 4`, `p1BuiltOutpost: true`, `p1Eliminated: true`, `zoneOwnerAfterElim: null`, `p1SurvivingOutpostCount: 1`, `p2BuiltOutpostInSameZone: true`, `p2TransferredStructs: 1`, `p2OutpostsInSameZone: 2`.",
+      "root_cause": "`server/blitz.js:4732-4742` Ana Kale yıkımında elenen oyuncunun diğer bölgelerdeki `code === 17` karakollarını temizlemiyor; `server/blitz.js:6033` (`_transferZoneStructures`) ise `os.code !== 99` kontrolü yapıp `os.code !== 17` istisnasını unutuyor.",
+      "severity": "P2",
+      "title": "Elenen oyuncunun Sınır Karakolu (17) devri nedeniyle aynı bölgede çift Karakol oluşumu"
+    },
+    {
+      "description": "Maç bittikten sonra (`this.status === 'ended'`) `continent:stopUnits` ve `continent:assignSquad` olayları hâlâ `{ ok: true }` döndürerek birimlerin durumlarını (`squad`, `moveOrder`, `targetWx`, `hasBurst`) değiştirmeye devam ediyor. Ayrıca `continent:possess` `{ on: false }` çağrısı da maç bitiminde `{ ok: true }` dönüyor (kasıtlı güvenli bırakma olsa da, `stopUnits` ve `assignSquad` açıkça durum kontrolünden kaçmış).",
+      "evidence": "Suite 1E (`postMatchLeaks`): `c._finishMatch()` sonrası 21 komut test edildi; 18'i reddedilirken `stopUnits` (`{ ok: true, count: 1 }`), `assignSquad` (`{ ok: true, squad: 2, count: 1 }`) ve `possessOff` (`{ ok: true }`) onaylandı.",
+      "root_cause": "`server/blitz.js:2673` (`handleStopUnits`) ve `server/blitz.js:2710` (`handleAssignSquad`) yalnızca `if (!p || p.eliminatedAt)` kontrolü yapıyor; diğer tüm handler'larda bulunan `|| this.status === 'ended'` koşulu unutulmuş.",
+      "severity": "P2",
+      "title": "Maç bittikten sonra (`status === 'ended'`) `stopUnits` ve `assignSquad` komutlarının hâlâ işlenmesi"
+    },
+    {
+      "description": "`lobby:pickSlot` olayında `slotIndex` olarak `null`, `\"\"`, `[]` veya `false` gönderildiğinde `Number(slotIndex)` değeri `0` çıktığı için geçersiz giriş reddedilmek yerine sessizce `0` numaralı kıyı seçiliyor. Aynı `Number()` zorlaması `continent:commandUnits` (ve `heroAbility:breach`, `upgradeCell`, `removeCell`) içinde `wx: null, wy: null` veya `\"\"` girdilerini `(0, 0)` koordinatına çevirip `(80, 80)` harita köşesine orduları yürütüyor. Ayrıca lobide botlar katıldıktan sonra `lobby:updateSettings` ile `botFill: false` yapıldığında mevcut botlar temizlenmiyor (`botsAfterToggleOff: 7`) ve `mapSize` küçültme engelleniyor.",
+      "evidence": "Suite 1F-2 (`pickSlotCoercions`): `pickNull`, `pickEmptyStr`, `pickEmptyArr`, `pickFalse` hepsi `{ ok: true, slotIndex: 0 }`; `botFillToggleLeak`: `botsBeforeToggle: 7`, `toggleOk: true`, `botsAfterToggleOff: 7`, `shrinkMapWhileBotsPresent: { error: 'Oyuncu sınırı içerideki oyuncu sayısından az olamaz.' }`. Suite 1E & Suite 2 (`liveUnexpectedOkSample`): `continent:commandUnits` `{ wx: null, wy: null }` ve `{ wx: \"\", wy: \"\" }` `{ ok: true, targetWx: 80, targetWy: 80 }` döndü.",
+      "root_cause": "`server/lobby.js:426` ve `server/blitz.js:2564` `typeof v === 'number'` yerine `Number(v)` kullanıyor (`Number(null)===0`, `Number(\"\")===0`, `Number([])===0`). `server/lobby.js:319-341` (`updateSettings`) `botFill` kapatıldığında `this._purgeBots()` çağırmıyor ve satır 324'te `this.members.size` botları da sayıyor.",
+      "severity": "P2",
+      "title": "`null`/`\"\"`/`[]` girdilerinin `0` koordinat/slot olarak sessizce kabulü ve `botFill: false` sonrası lobi botlarının temizlenmemesi"
+    }
+  ],
+  "deep_logic_flaws": [
+    {
+      "impact": "Komutan gözüne gir-çık (possess-weave) makrosu yapan bir oyuncu 10 saniyede 842 yerine 1656 hasar (+%96.7 DPS) vurabiliyor ve neredeyse hiç nefes (stamina) tüketmiyor (`possessOk` 4/sn limiti 0.95 sn'de 1 girişe rahatça izin veriyor, bırakma ise hiç sınırlanmıyor).",
+      "math_or_logic_issue": "`FpCombat.attack` (`server/heroes/fp_combat.js:119`) FP saldırısı sonrası `u.atkTimer = Math.max(u.atkTimer || 0, A.cd)` yazarak FP->AI geçişinde bedava vuruşu engelliyor; ancak ters yönde (AI->FP) `u.atkTimer` değerini hiç kontrol etmiyor. Yapay zekâ vurup `u.atkTimer = 0.95s` başlattığı tikte oyuncu `possess: true` + hafif saldırı (`step: 1`, `cd: 0.46s`, `stamina: 2`) + `possess: false` yaptığında `Math.max(0.95, 0.46) = 0.95` kaldığı için AI beklemesi hiç uzamadan her 0.95 sn'de hem 60 AI hasarı hem 41 FP hasarı üst üste biniyor. Suite 1D-4'te 10 sn AI-only = `842` hasar, possess-weave = `1656` hasar (`+96.7%`, 10 ek vuruş) ölçüldü.",
+      "title": "AI -> FP Komutan Gözü bekleme süresi asimetrisi (Possess-Weave +%96.7 DPS açığı)"
+    },
+    {
+      "impact": "Yarma Hücumu (`breach`) kullanan komutan gözündeki oyuncu dalış bittikten sonra istemci yeni `heroInput` göndermeden hemen önce eski noktaya doğru geri çekiliyor (rubber-band: `145.2` -> `116.3` birim, `-28.9` birim geri sürüklenme); ayrıca dalış sırasında `possess: false` yapsa bile `u.dash` iptal olmuyor ve dalış sırasında atlanan `tickControl` yüzünden `k.wall` kayarak `+0.15s` serbest süre kredisi birikiyor.",
+      "math_or_logic_issue": "`server/blitz.js:5068-5070` dalış sürerken `tickHeroDash` `true` döndürüp `continue` yaptığı için `tickControl` tamamen atlanıyor; `abilities.js:63-70` (`end()`) dalış bitince `u.ctl.gx/gy` hedefini yeni `(u.wx, u.wy)` konumuna ve `u.ctl.wall` zaman damgasını güncellemiyor. Suite 1D-2'de komutan `(690.4, 305.6)` noktasından `(748.4, 438.8)` noktasına `145.2` birim daldı, `u.ctl.gx/gy` hâlâ `(690.4, 305.6)` kaldığı için sonraki 6 tikte `(736.8, 412.3)` konumuna geri çekildi (`rubberBandedBackwards: true`). Ayrıca `Control.release` (`control.js:98-107`) `u.dash`'i temizlemiyor (`dashStillActiveAfterRelease: true`).",
+      "title": "Komutan gözünde `breach` dalışı sonrası geriye lastiklenme (rubber-band) ve `release` ile `u.dash` temizlenmemesi"
+    },
+    {
+      "impact": "Saldırı/koşu/blok sonrası nefes (stamina) 0'a düşen komutan, çık-gir yaparak `0.7 sn`'lik `regenDelay` cezasını tamamen atlayabiliyor ve `0` yerine `14` nefesle (yorgunluk eşiğine 0.7 sn erken ulaşarak) savaşa dönebiliyor.",
+      "math_or_logic_issue": "`Control.spendStamina` (`server/heroes/control.js:59`) nefes yenilenmesini `ctl.restAt = c.elapsed + 0.7` anına kadar dondurur; ancak `Control.release` (`control.js:100`) `u.fpRest = { stamina: u.ctl.stamina, at: c.elapsed }` kaydederken `restAt` değerini çöpe atar. `possess` (`control.js:83`) `rest.stamina + (c.elapsed - rest.at) * 20` formülüyle gecikmesiz yenileme verir. Suite 1D-3'te 0.7 sn sonunda FP'de kalan komutan `0` nefeste kalırken, çık-gir yapan komutan `14` nefes elde etti.",
+      "title": "Komutan gözü çık-gir ile 0.7 sn `regenDelay` nefes cezası atlama açığı"
+    },
+    {
+      "impact": "`breach` yeteneğine `(1.5e308, 1.5e308)` gönderildiğinde komutanın bakış vektörü `(0, 0)` olarak bozuluyor; komutan gözüne geçildiğinde dibindeki düşmana saldırdığı hâlde `0` vuruş kaydediliyor ve kalkan/savuşturma tamamen kırılıp 100 tam hasar yeniyor. Benzer şekilde `heroInput` toplam sadeleştirme hilesiyle `1.7e308` hedef koordinatı kabul edip komutanı kilitleyebiliyor.",
+      "math_or_logic_issue": "(1) `abilities.js:37-40` `Number.isFinite(1.5e308)` doğru olmasına rağmen `d = Math.hypot(1.5e308, 1.5e308)` IEEE-754 `Number.MAX_VALUE (~1.797e308)` sınırını aşıp `Infinity` oluyor; `d < 4` false geçiyor ve `dx = 1.5e308 / Infinity = 0`, `dy = 0`, `u.fx = 0, u.fy = 0` atanıyor. Ardından `fp_combat.js:72` (`coneScore`) ve `fp_combat.js:196` (`modifyIncoming`) `Control.ground(0, 0) === 0` ile bölme yapınca `cos = 0/0 = NaN` üretiyor (`atkWithZeroFacingHits: 0`, `blockReturnedFullDmg: 100`). (2) `control.js:116` tekil bileşenler yerine toplamı (`Number.isFinite(n + x + y + fx + fy)`) kontrol ettiği için `x = 1.7e308, y = -1.7e308` toplamı `0` verip kontrolden geçiyor ve `tickControl` satır 161'de `Math.hypot(dx, dy) = Infinity` -> `dx/d = 0` yüzünden hareket duruyor (`movedDelta: 0`).",
+      "title": "IEEE-754 `Math.hypot` taşması (`0/0 = NaN` savaş kırılması) ve `heroInput` toplam-sadeleştirme doğrulama atlaması"
+    },
+    {
+      "impact": "Bir oyuncu iki sekmede oturum açıp bir sekmeden `lobby:leave` ile maçtan ayrılsa bile diğer sekme `graceAi` ile eşzamanlı komut gönderebiliyor; ayrıca komutan öldüğünde `c.fpHeroes` bir sonraki tikteki `FpCrowd.tick` temizliğine kadar ölü birim referansını tutuyor. Ekonomi binalarının (13/14/16) Sv.2..5 yükseltmeleri ise yıkımda hiç iade edilmiyor (oyuncu kaynak kaybı).",
+      "math_or_logic_issue": "`server/index.js:204-208` yalnız 4 komutan gözü olayında `socketId === socket.id` kontrolü yaparken diğer 17 `continent:*` olayında yalnızca `socket.data.playerId` varlığına bakıyor. `server/blitz.js:4651` ve `4740` ölü/elenen birimleri `this.units`'ten silerken `this.fpHeroes.delete(u)` çağırmıyor (`fpHeroesStaleSizeBeforeTick: 1`). `server/blitz.js:203-220` (`calcStructSpent`) Sv.2..5 ekonomi binalarını (13/14/16) hiç döngüye almadığı için yalnızca Sv.1 temel maliyetinin `%50`'sini iade ediyor.",
+      "title": "Çoklu-sekme `socketId` yetki tutarsızlığı, ölü komutan `fpHeroes` gecikmeli temizliği ve eksik ekonomi binası iade hesabı"
+    }
+  ],
+  "exact_file_and_line": [
+    "server/index.js:25-64 (auth: try/catch yok, satır 38/54/63 ack?.() çökmesi, satır 60 String(inviteCode) çökmesi)",
+    "server/index.js:67-78 (lobbyGuard: satır 69/70/73/76 ack?.() catch bloğu dahil çökme)",
+    "server/index.js:123-192 (continent:claimSlot..heroAbility: try/catch yok, ack?.() çökmesi, socketId kontrolü yok)",
+    "server/index.js:235-335 (continent:setRallyPoint..newContinent: try/catch yok, ack?.() çökmesi, hız sınırı yok, newContinent bellek/timer sızıntısı)",
+    "server/db.js:235,246 (sanitizeNick / getOrCreateProfile: String() ile {toString:1,valueOf:1} yakalanmayan TypeError)",
+    "server/blitz.js:194-226 (spentTier / calcStructSpent / calcStructRefund: satır 216 c.wood===undefined -> NaN; satır 196 kümülatif kule iadesi -> sonsuz kaynak matbaası; 13/14/16 yükseltme iadesi eksik)",
+    "server/blitz.js:910-974,2389-2393 (handleCommandUnits: unitIds tekilleştirme/limit yok -> _resolveSlots O(N²) CPU DoS)",
+    "server/blitz.js:1729,1792,6845 (playerId = p_${token.slice(0,10)} 10 karakter önek çakışması ile this.players üzerine yazma)",
+    "server/blitz.js:1870,1880-1881,1940,1943-1944,2047,2166,2201,2564,2675,2711-2712,2760,2858,2896,2942,3013,3236,3319 (ham Number/Math.round/String ile yakalanmayan TypeError ve null/\"\"/[] -> 0 sessiz zorlaması)",
+    "server/blitz.js:2189-2190,4023-4025 (_removeStructsByIds 9999 tavanı + NaN p.wood kalıcı bulaşması)",
+    "server/blitz.js:2671-2673,2708-2710 (handleStopUnits ve handleAssignSquad: this.status === 'ended' kontrolü eksik)",
+    "server/blitz.js:4651,4732-4742,6033 (_applyStructureDamage & _transferZoneStructures: elenen oyuncunun code 17 karakolu devredilip çift karakol oluşturuyor; fpHeroes anında silinmiyor)",
+    "server/blitz.js:5068-5070 (_tickUnits: tickHeroDash true iken tickControl atlanıyor -> breach sonrası rubber-band)",
+    "server/economy_config.js:93-99 (BARRACKS_ECONOMY.upgradeCost: {gold, food} olup wood alanı yok -> blitz.js:216 NaN tetikleyicisi)",
+    "server/lobby.js:75,400,540 (_sanitizeSettings / _enterDeploy / summary: LOBBY_CFG.durations[s.duration] prototip anahtarı kabulü)",
+    "server/lobby.js:319-341 (updateSettings: botFill:false sonrası _purgeBots() çağrılmıyor, satır 324 botları da sayıyor)",
+    "server/lobby.js:426-428 (pickSlot: Number(null/\"\"/[]/false) === 0 -> slot 0 seçimi)",
+    "server/lobby.js:245-247,641-648 (emptyLobbyTtlMs = 60_000 boş lobi tutma süresi ile maxLobbies doldurma riski)",
+    "server/heroes/index.js:42,196 (useHeroAbility: isHeroKind kullanılmadığı için HERO_DEFS['constructor'] geçişi ve nesne anahtarda TypeError)",
+    "server/heroes/abilities.js:36-46,63-70 (Number(wx) çökmesi; Math.hypot(1.5e308,1.5e308)=Infinity -> u.fx=u.fy=0; tickDash end() u.ctl.gx/gy güncellemiyor)",
+    "server/heroes/control.js:82-83,98-107,116,147-170 (release restAt atlaması ve u.dash temizlememesi; heroInput toplam sadeleştirme 1.7e308/-1.7e308 geçişi)",
+    "server/heroes/fp_combat.js:72,108-119,196 (coneScore ve modifyIncoming 0/0=NaN; attack() u.atkTimer kontrol etmediği için AI->FP possess-weave +%96.7 DPS açığı)"
+  ],
+  "perf_metrics": [
+    {
+      "metric": "Toplam sim_agent_15.js çalışma süresi (4 suite, 10 izole sunucu süreci)",
+      "notes": "Suite 1 deterministik + Suite 2 canlı soket + Suite 3 (9 canlı çökme kanıtı) + Suite 4 canlı 127.0.0.1:3000 güvenli kontrolü",
+      "value": "14.5 s"
+    },
+    {
+      "metric": "Suite 1G deterministik fuzz matrisi (23 handler × 19 kötü girdi)",
+      "notes": "437 çağrıda 20 yakalanmayan TypeError (tamamı {toString:1,valueOf:1} kaynaklı); matris sonrası NaN birim sayısı = 0",
+      "value": "250.49 ms (437 çağrı, 20 çökme istisnası)"
+    },
+    {
+      "metric": "Suite 2 canlı izole WebSocket JSON-güvenli fuzz taraması",
+      "notes": "130 ack'li çağrı + 13 heroInput; 122 beklenen hata, 0 zaman aşımı, 8 beklenmeyen ok (null/\"\"/1e9/-99999/1e308 -> commandUnits)",
+      "value": "2008 ms (130 çağrı, 0 timeout)"
+    },
+    {
+      "metric": "Suite 3 canlı Socket.IO sunucu çökme kanıtı başarı oranı",
+      "notes": "non_fn_ack (lobby:create, auth, continent:buildBatch) ve toPrimitive (auth, buildBatch, heroAbility:breach, proposeAlliance, commandUnits, upgradeCell) — 9/9 izole sunucu exitCode=1 ile çöktü",
+      "value": "9 / 9 (%100 çökme)"
+    },
+    {
+      "metric": "handleCommandUnits yinelenen unitIds O(N²) CPU gecikmesi",
+      "notes": "Tek 1 birim ID'sinin N kez tekrarıyla tek çağrı bloklama süresi: N=20 -> 1.16 ms, N=400 -> 25.95 ms, N=1200 -> 278.71 ms (100 ms tik bütçesinin 2.8× üstü)",
+      "value": "278.71 ms @ N=1200 (10.7× artış / 3× N)"
+    },
+    {
+      "metric": "Kule (Sv.6) inşa+yıkım sonsuz kaynak döngüsü hızı",
+      "notes": "Aynı tik içinde 400 döngü ile 120A/120O'dan 9999A/9999O'a ulaşma süresi (+30A/+29O per döngü)",
+      "value": "56.54 ms (400 döngü -> 9999A/9999O)"
+    },
+    {
+      "metric": "Komutan AI->FP Possess-Weave 10 saniyelik hasar karşılaştırması",
+      "notes": "Aynı hedefe 100 tik (10 sn): yalnızca AI = 842 hasar; her AI vuruşu sonrası possess->step1->release = 1656 hasar (10 ek vuruş)",
+      "value": "+96.7% DPS (842 -> 1656 hasar / 10 sn)"
+    },
+    {
+      "metric": "continent:newContinent hız sınırsız kıta oluşturma maliyeti",
+      "notes": "Tek soketle art arda 8 tam Voronoi kıta + NavGrid + 10Hz timer oluşturuldu, hiç reddedilmedi",
+      "value": "804 ms (8 kalıcı sızan kıta, ~100.5 ms/kıta)"
+    }
+  ],
+  "reasoning_summary": "Ajan 15 (Edge-Case & Oyun Kırma / Fuzzing) kapsamında `server/index.js`, `server/blitz.js`, `server/lobby.js`, `server/heroes/index.js`, `server/heroes/control.js`, `server/heroes/fp_combat.js`, `server/heroes/fp_orders.js`, `server/heroes/abilities.js`, `server/heroes/fp_crowd.js`, `server/db.js`, `server/economy_config.js`, `server/navgrid.js` ve `server/unit_mechanics.js` satır satır incelendi. Tüm bulgular `sim_agent_15.js` (çalışma sandbox'ı dosya yazımını bu konuşmanın artifact dizinine kısıtladığı için `C:\\Users\\Emircan\\.gemini\\antigravity\\brain\\bbab4d7e-9235-4333-b9c4-e72d2916024d\\scratch\\sim_agent_15.js` konumuna yazılıp `node` ile çalıştırıldı; çıktı `sim_agent_15_results.json`'da kaydedildi) ile hem deterministik `BlitzContinent` üzerinde hem de geçici `DB_PATH` ve izole portlarda ayağa kaldırılan gerçek `server/index.js` süreçlerine karşı canlı Socket.IO bağlantılarıyla doğrulandı; ayrıca `http://127.0.0.1:3000` canlı sunucusuna çökertmeyen güvenli doğrulama isteği atıldı ve repo çalışma ağacının tamamen temiz (`git status` boş) kaldığı teyit edildi. Toplamda 4 adet P0 (tek pakette sunucu çökerten fonksiyon dışı `ack`, JSON `{ toString: 1, valueOf: 1 }` ile 20 uç noktada sunucu çökmesi, Sv.2+ kışla yıkımında `p.wood = NaN` kalıcı sonsuz odun açığı, Sv.4/5/6 kule doğrudan inşa+yıkım sonsuz altın/odun matbaası), 4 adet P1 (O(N²) yinelenen `unitIds` CPU DoS, prototip anahtarıyla lobi `duration` ve `HERO_DEFS` bozulması, 10 karakterlik `playerId` önek çakışması, `continent:newContinent` kalıcı bellek/zamanlayıcı sızıntısı), 3 adet P2 (çift Karakol devri, maç sonu `stopUnits`/`assignSquad` sızıntısı, `null`/`\"\"`/`[]` -> `0` sessiz zorlaması ve `botFill: false` bot temizlenmemesi) ile 5 derin matematik/mantık kusuru (AI->FP possess-weave +%96.7 DPS açığı, `breach` sonrası geriye lastiklenme, `regenDelay` atlaması, `Math.hypot(1.5e308)` taşması -> `0/0=NaN` savaş/blok kırılması, `heroInput` toplam-sadeleştirme atlaması) ampirik olarak kanıtlandı. Öte yandan aynı binayı aynı tikte 10× yıkma (`handleRemoveCell` 10× ve `handleRemoveBatch` 10× yinelenen ID) ve 10× yükseltme testlerinde senkron `splice`/`Set`/`st.upg` korumalarının çalıştığı ve tek-bina çifte iade (double-refund) açığının oluşmadığı, negatif/sıfır kaynak sınırlarının ve elenmiş oyuncu komutlarının ise (`NaN` odun tetiklenmediği sürece) doğru engellendiği doğrulandı.",
+  "repro_steps": [
+    "1. Hazır tam test paketini çalıştır: `node \"C:\\Users\\Emircan\\.gemini\\antigravity\\brain\\bbab4d7e-9235-4333-b9c4-e72d2916024d\\scratch\\sim_agent_15.js\"` (izole portlarda ve geçici DB_PATH ile 4 suite'in tamamını ~14.5 saniyede çalıştırır, tüm temp DB'leri ve süreçleri temizler, raporu `sim_agent_15_results.json` dosyasına yazar).",
+    "2. [P0 Çökme — Fonksiyon dışı ack]: İzole `server/index.js` örneğine Socket.IO ile bağlanıp `socket.emit('auth', { token: 't1' }, 12345)` veya giriş sonrası `socket.emit('lobby:create', { name: 'X' }, 'not_a_fn')` ya da `socket.emit('continent:buildBatch', {}, 'not_a_fn')` gönderin -> Sunucu anında `TypeError: ack is not a function` (`server/index.js:63`, `:76`, `:141`) ile `exitCode=1` vererek kapanır.",
+    "3. [P0 Çökme — ToPrimitive]: İzole sunucuya `socket.emit('auth', { token: { toString: 1, valueOf: 1 } })` gönderin (veya oyuna girdikten sonra `continent:buildBatch`, `continent:upgradeCell`, `continent:heroAbility`, `continent:commandUnits`, `continent:proposeAlliance` alanlarına `{ toString: 1, valueOf: 1 }` gönderin) -> Sunucu anında `TypeError: Cannot convert object to primitive value` (`server/db.js:246`, `server/blitz.js:1870`, `:2047`, `:2564`, `:3236`, `server/heroes/abilities.js:36`) ile çöker.",
+    "4. [P0 Ekonomi — Kışla NaN Odun]: Aktif maçta bir Okçu Kampı (12) veya Atlı Kışlası (11) kurun, `handleUpgradeCell` ile Sv.2'ye yükseltip süresini tamamlayın, ardından `handleRemoveCell` ile yıkın -> `refundW = NaN`, `p.wood = NaN` olur, sonraki tiklerde `NaN` kalır ve `p.wood < cost.wood` `false` döndüğü için odun maliyeti olan her bina/kale yükseltmesi ücretsiz geçer.",
+    "5. [P0 Ekonomi — Kule Sonsuz Kaynak Matbaası]: Ana Kale Sv.2+ (veya Sv.3) iken aynı hücrede art arda `handleBuildBatch({ tier: 5|6, cells: [[gx, gy]] })` ve `handleRemoveCell({ gx, gy })` çağırın -> Her döngüde +13A/+19O (Sv.5) veya +30A/+29O (Sv.6) kâr ile 400 döngüde ~56 ms içinde 9999 Altın / 9999 Odun elde edilir.",
+    "6. [P1 DoS & Çakışmalar & Komutan Mantığı]: (a) `handleCommandUnits({ unitIds: Array(1200).fill(validUnitId), wx, wy })` çağırın -> ~278 ms bloklama ve `count: 1200`. (b) `lobby:create` payload'ına `{ duration: 'constructor' }` gönderin -> `settings.duration === 'constructor'` ve `durationLabel === undefined`. (c) İki soket `SHARED_PRE_user_one` ve `SHARED_PRE_user_two` tokenlarıyla aynı kıtada slot alsın -> `players.size === 1`, her iki slot `p_SHARED_PRE`. (d) Komutan AI vuruşu (`atkTimer` arttığı tik) ardından aynı tikte `possess(true)` -> `heroAttack({ step: 1 })` -> `possess(false)` döngüsünü 10 sn sürdürün -> 842 yerine 1656 hasar (+%96.7 DPS). (e) `heroAbility({ ability: 'breach', wx: 1.5e308, wy: 1.5e308 })` ardından `possess(true)` -> `u.fx = u.fy = 0`, dibindeki düşmana 0 vuruş ve kalkan bloğu 100 tam hasar geçirir."
+  ],
+  "role": "Edge-Case & Oyun Kırma (Fuzzing) Oyuncusu",
+  "tested_modules_or_flows": [
+    "server/index.js (tüm auth, lobby:*, continent:* soket olayları, rate limiter, ack ve exception sınırları)",
+    "server/blitz.js (BlitzContinent, BlitzManager, SpatialGrid, calcStructSpent/Refund, build/upgrade/remove, commandUnits/stopUnits/assignSquad, alliances, elimination & _transferZoneStructures, post-match lifecycle)",
+    "server/lobby.js (Lobby & LobbyManager: create, updateSettings, botFill toggle, pickSlot, deploy/running/ended geçişleri, emptyLobbyTtlMs)",
+    "server/heroes/index.js & server/heroes/abilities.js (useHeroAbility, warcry, breach, tickDash, HERO_DEFS lookup, ölüm/yeniden doğma döngüsü)",
+    "server/heroes/control.js & server/heroes/fp_combat.js & server/heroes/fp_orders.js & server/heroes/fp_crowd.js (possess/release, anlık ölüm, aynı tik yağmuru, heroInput, heroAttack, heroOrder, stamina regenDelay, AI->FP possess-weave, parry/block & coneScore)",
+    "server/db.js & server/economy_config.js & server/navgrid.js (getOrCreateProfile ToPrimitive, BARRACKS_ECONOMY.upgradeCost, storageCap, NavGrid NaN/sınır davranışları)",
+    "Canlı Socket.IO uçtan uca fuzzing (izole portlarda geçici DB_PATH ile 10 izole sunucu süreci + http://127.0.0.1:3000 güvenli sağlık/prototip doğrulaması)"
+  ]
+}

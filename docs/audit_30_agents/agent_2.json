@@ -1,0 +1,96 @@
+{
+  "agent_id": "Ajan 2",
+  "role": "RTS Kuşbakışı Ordu & Pathfinding Komutanı (Neon Extra High)",
+  "host_verified_facts": {
+    "visited_origins": ["http://localhost:3000"],
+    "blocked_origins": [],
+    "latest_screenshot": "C:/Users/Emircan/.gemini/antigravity/brain/5daa9b24-28af-4d03-a603-4bcca062aac7/browser_evidence/b97a2112-a96a-4889-a1a4-b13f417aebb2/final_step_100.png"
+  },
+  "reasoning_summary": "Canlı RTS maçlarında ordu kutu seçimi (#btnSelectMode), sınıf seçimi (#wbTypes), sağ tık sürükle formasyon girişi, yakınlaştırılmış çarpışma/separation davranışı, reconnect sonrası 3D kıta arazisi yüklemesi, elenme akışı ve WebSocket oturum kararlılığı test edildi. 9 gerçek P0/P1/P2 ürün hatası canlı ekran görüntüleri ve DOM/ağ kanıtlarıyla doğrulandı.",
+  "tested_modules_or_flows": [
+    "Lobi & Hızlı Sefer (2KLF9, 8CMPZ, EBNA7, T9GUV, 6GG5Y)",
+    "Canlı RTS Kıta & Yakınlaştırılmış Kuşbakışı Görünüm + Reconnect",
+    "Birlik sınıfı seçimi (#wbTypes), Kutu seçimi (#btnSelectMode / SEÇ) ve sağ tık formasyon sürükle",
+    "Yakınlaştırılmış RTS kale/kaya çarpışma ve birim ayrışma (separation)",
+    "Elenme (0 bölge, 0 birlik) HUD & çıkış akışı"
+  ],
+  "critical_bugs": [
+    {
+      "severity": "P0",
+      "title": "Canlı maça reconnect sonrası 3D kıta arazisinin tamamen kaybolması (su altında kalma)",
+      "description": "Çalışan maça reload ile dönüldüğünde 2+ dk boyunca kıta arazi ağı hiç render edilmedi; sınırlar, yapılar ve 19-33 birim okyanus suyunda yüzdü (/assets/continent/* HTTP 200 dönmesine rağmen).",
+      "root_cause": "Reconnect/scene init sırasında terrain yükleme yaşam döngüsü yarışa giriyor ve eksik arazi için kurtarma yok.",
+      "evidence": "step_49.png, step_53.png, step_55_shot_1.png, step_55_shot_2.png."
+    },
+    {
+      "severity": "P0",
+      "title": "Sessiz Socket Displacement / Lobi 0:00 Deadlock & Canlı Maç Saat Donması",
+      "description": "Başka sekme aynı token ile bağlandığında uyarı olmadan lobiler 0:00'da donuyor (HAZIR -> 'Şu an hazır verilemez.'), canlı maçta saat/kaynak/50+ ceset 2+ dk donuyor ve sağ tık emri sessiz düşüyor veya 'Aktif krallık bulunamadı.' veriyor.",
+      "root_cause": "Sunucu eski sokete session_displaced kapatma olayı göndermiyor; istemcide snapshot timeout/disconnect overlay yok.",
+      "evidence": "step_18.png, step_20.png, step_43.png, step_47.png, step_55_shot_2.png, step_86.png, step_92.png."
+    },
+    {
+      "severity": "P0",
+      "title": "Kıta görünümünde SEÇ kutu seçimi ve sağ tık formasyon önizlemesi çalışmıyor + #wbTypes sınıf çubuğunda 1 adımlık (off-by-one) gecikme",
+      "description": "Kıta görünümünde #btnSelectMode (wb-mode on) iken 33 birimi kutu içine sürüklemek 0 birim seçti; sağ tık sürüklemede formasyon önizlemesi çizilmedi. #wbTypes sınıf butonlarına tıklanınca alt #selBar 1 tıklama geriden güncellendi (Okçu->gizli, Şövalye->Okçu×8).",
+      "root_cause": "Kutu seçimi/formasyon sürükleme Kıta kamera modunda kapsam dışı; sınıf seçim DOM güncellemesi bir önceki state'i okuyor.",
+      "evidence": "step_55.json (archerSel: hidden, knightSel: Okçu×8), step_55_shot_1.png, step_55_shot_2.png."
+    },
+    {
+      "severity": "P1",
+      "title": "Yakınlaştırılmış RTS'te birimlerin kale duvarına, gri kaya engeline ve birbirlerinin içine girmesi (Collision & Separation)",
+      "description": "Askerler sol alttaki gri kaya içine gömülerek savaştı; Baş Komutan + 3 Şövalye aynı pikselde üst üste yığıldı; Kılıçlılar kale duvar/merdiven geometrisinin içine girdi ve oklar kale çatısından düz geçti.",
+      "root_cause": "Bina ve statik kaya engelleri için sert push-out dışlaması ve süvari/komutan ayrışma yarıçapı yetersiz.",
+      "evidence": "step_39.png, step_77.png, step_100.png."
+    },
+    {
+      "severity": "P1",
+      "title": "Elenen oyuncunun maçta mahsur kalması (0 ayrılma düğmesi), Kışla menüsünün açık kalması, sahte gelir ve yetim kuyu",
+      "description": "Elenen oyuncu için yenilgi/ayrıl düğmesi yok (7 dk mahsur); Kışla paneli açılıyor, +3/+3/+2.4 sahte gelir görünüyor; kale yıkılınca yanındaki ahşap kuyu yetim kalıyor.",
+      "root_cause": "Eliminated HUD state machine eksik; kale alt-yapısı yıkımda temizlenmiyor.",
+      "evidence": "step_66.png, step_70.json (leaveRelated: []), step_75_shot_1.png, step_79.png."
+    },
+    {
+      "severity": "P1",
+      "title": "Yakınlaştırılmış RTS arazisinde dikey doku kırılma çizgisi (Terrain Seam) + 35+ yüzen metin / 50+ ceset yığılması",
+      "description": "x ≈ 715px boyunca yukarıdan aşağı keskin dikey arazi dikiş çizgisi; kale üstünde 4+ üretim metni ve savaşta 35+ ganimet/nara metni + 50+ ceset okunmaz yığın oluşturuyor.",
+      "root_cause": "Tile UV clamp/seam eksikliği; yüzen metin stacking/havuz limiti ve ceset solma süresi yetersiz.",
+      "evidence": "step_79.png, step_39.png, step_41.png, step_77.png, step_100.png."
+    },
+    {
+      "severity": "P2",
+      "title": "0. saniyede konut taşması (10/6 -> 18/6), harita etiket çakışması, Altın Pakt düşük kontrast ve yakın mavi renkler",
+      "description": "Zümrüt Paktı 3/3 etiketi Kürşat 6 Bölge üzerine biniyor; sarı Altın Pakt metni parşömende okunmuyor; T9GUV'da iki oyuncu neredeyse aynı mavi tonu aldı.",
+      "root_cause": "Etiket çakışma çözücü yok, renk kontrastı ve palet ayrımı yetersiz.",
+      "evidence": "step_66.png, step_70.png, step_75.png, step_86.png, step_90.png."
+    }
+  ],
+  "deep_logic_flaws": [
+    { "title": "Session Fencing Olmadan Split-Brain WebSocket Durumu", "math_or_logic_issue": "Sunucu soketi düşürürken istemci canlıymış gibi devam ediyor.", "impact": "Sessiz donma ve 0:00 lobi kilitlenmesi." },
+    { "title": "Sert Engel Dışlaması ve Boid Separation Eksikliği", "math_or_logic_issue": "r_i + r_j ayrışma ve kale/kaya push-out kısıtı korunmuyor.", "impact": "İç içe geçmiş birimler, seçilemeyen komutan/şövalyeler." },
+    { "title": "Reconnect Arazi Yükleme Yarışı", "math_or_logic_issue": "State snapshot arazi dokusu/mesh hazır olmadan sahneyi kuruyor.", "impact": "Okyanus üzerinde yüzen binalar/birimler." },
+    { "title": "RTS Seçim Durum Makinesi Off-by-One & Kıta Görünümü Uyumsuzluğu", "math_or_logic_issue": "#wbTypes tıklaması DOM'a 1 adım gecikmeli yansıyor; SEÇ kutusu Kıta görünümünde çalışmıyor.", "impact": "Yanlış sınıf yönetimi ve başarısız kutu seçimi." }
+  ],
+  "exact_file_and_line": [
+    "client/js/scene.js (reconnect terrain tile loading, seam at tile boundaries, corpse/floating text caps)",
+    "client/js/selection.js & client/js/main.js (#btnSelectMode in overview mode, #wbTypes off-by-one selBar update)",
+    "server/blitz.js (unit-building/rock hard push-out & cavalry separation)"
+  ],
+  "repro_steps": [
+    "1. Canlı maçta sayfayı yenile -> Kıta görünümünde arazinin yüklenmeyip birimlerin su üstünde yüzdüğünü gör.",
+    "2. Kıta görünümünde #btnSelectMode (SEÇ) açıp sürükle (0 seçim) ve #wbTypes'ta Okçu->Şövalye->Tümü tıkla (1 adım gecikme).",
+    "3. #hbHero ile üsse yakınlaş -> Komutan+3 Şövalye üst üste ve Kılıçlıların kale duvarı/kaya içine girdiğini gör.",
+    "4. Tüm bölgeleri kaybedince çıkış düğmesi olmadığını ve Kışla menüsünün açık kaldığını doğrula."
+  ],
+  "perf_metrics": [
+    { "metric": "Konsol Hataları & Statik Varlık HTTP", "value": "0 console error, 100% HTTP 200/304", "notes": "Kayıp 3D arazi ağ hatası değil sahne init yarışı." },
+    { "metric": "Muharebe Ekranı Yığılma", "value": "35+ yüzen metin, 50+ ceset aynı anda", "notes": "step_41, step_43, step_79." },
+    { "metric": "Reconnect Kayıp Arazi Kurtarma", "value": ">120 sn (hiç kurtarılmadı)", "notes": "step_49 -> step_53." }
+  ],
+  "architectural_fix_plan": [
+    "WebSocket SESSION_DISPLACED + heartbeat timeout uyarısı ve lobi 0:00 otomatik room_sync ekle.",
+    "Reconnect sırasında terrain tile/mesh yüklemesini deterministik await zincirine al ve eksikse yeniden inşa et.",
+    "#wbTypes tek kaynak senkronizasyonu ve Kıta/Yakın kamera modları arasında tutarlı SEÇ/formasyon desteği kur.",
+    "Kale/kaya sert push-out çarpışması, süvari/komutan separation yarıçapı, yüzen metin kuyruğu ve ceset 8-10 sn fade-out ekle."
+  ]
+}

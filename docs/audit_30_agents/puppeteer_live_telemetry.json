@@ -1,0 +1,94 @@
+{
+  "source": "puppeteer_isolated_live_telemetry_m8",
+  "matchInfo": {
+    "myPlayerId": "p_tk_uo6t6g3",
+    "mapId": "m8",
+    "season": "spring",
+    "units": 175,
+    "structures": 77,
+    "players": 8,
+    "quality": {
+      "tier": "high",
+      "pixelRatio": 1,
+      "shadows": true,
+      "shadowSize": 2048,
+      "grass": 1,
+      "drawDist": 170,
+      "unitHiDist": 20,
+      "version": 1
+    }
+  },
+  "rts": {
+    "perf": {
+      "frames": 701,
+      "avgFps": 140.2,
+      "avgMs": 7.13,
+      "p50Ms": 6.9,
+      "p95Ms": 7.2,
+      "p99Ms": 13.9,
+      "maxMs": 35.5,
+      "spikesOver16_6ms": 1,
+      "spikesOver33_3ms": 1
+    },
+    "units0": 138,
+    "structs0": 58,
+    "elapsedDelta": 5,
+    "heapStartMB": 91.58,
+    "heapEndMB": 99.76,
+    "heapDeltaMB": 8.18
+  },
+  "fps": {
+    "preOk": true,
+    "preloadMs": 0,
+    "entered": true,
+    "perf": {
+      "frames": 399,
+      "avgFps": 69.8,
+      "avgMs": 14.32,
+      "p50Ms": 7,
+      "p95Ms": 14.2,
+      "p99Ms": 49.1,
+      "maxMs": 1936.6,
+      "spikesOver16_6ms": 16,
+      "spikesOver33_3ms": 5
+    },
+    "elapsedDelta": 4.1,
+    "heapStartMB": 110.43,
+    "heapEndMB": 116.99,
+    "heapDeltaMB": 6.56,
+    "rendererPre": { "calls": 14, "triangles": 71494, "geometries": 161, "textures": 56 },
+    "rendererStart": { "calls": 115, "triangles": 2908508, "geometries": 169, "textures": 60 },
+    "rendererEnd": { "calls": 115, "triangles": 1811315, "geometries": 173, "textures": 62 },
+    "stageStats": {
+      "frames": 459, "fps": 111, "p50": 9, "p95": 18.8, "p99": 50.5, "max": 764.6,
+      "cpu50": 6.7, "cpu95": 10.6, "cpuRender": 5, "gpu": 6.31,
+      "calls": 115, "tris": 1811315, "geometries": 173, "textures": 62, "programs": 46,
+      "heapMB": 111.67, "w": 800, "h": 600
+    },
+    "netStats": { "rtt": 262.43, "err": 0, "maxErr": 0, "sent": 24, "corrections": 0, "snaps": 0 },
+    "audioStats": { "live": 7, "played": 69, "merged": 3, "stolen": 16, "culled": 20, "peakLive": 19 },
+    "hudOverflows": [
+      { "cls": "fh-ab", "text": "FNara", "sw": 61, "cw": 53 },
+      { "cls": "fh-ab", "text": "GYarma", "sw": 61, "cw": 53 }
+    ]
+  },
+  "cycles30x": {
+    "count": 31,
+    "minExitMs": 0,
+    "p50ExitMs": 6.9,
+    "p95ExitMs": 13.1,
+    "maxExitMs": 14.7,
+    "avgExitMs": 6.429,
+    "elapsedBefore": 34.2,
+    "elapsedAfter": 40.6,
+    "clockAdvanced": true,
+    "heapBeforeMB": 116.99,
+    "heapAfterMB": 105.24,
+    "heapDeltaMB": -11.75,
+    "rInfoBefore": { "calls": 115, "triangles": 1811315, "geometries": 173, "textures": 62 },
+    "rInfoAfter": { "calls": 90, "triangles": 1220827, "geometries": 177, "textures": 64 }
+  },
+  "failedResources": [{ "name": "http://localhost:3000/favicon.ico", "status": 404 }],
+  "fontsLoaded": 16,
+  "consoleErrors": []
+}

@@ -1,0 +1,95 @@
+{
+  "agent_id": "Ajan 13",
+  "role": "UI, HUD & Oyun İçi Yazılar/Tipografi Oyuncusu (Neon Extra High)",
+  "host_verified_facts": {
+    "visited_origins": ["http://localhost:3000"],
+    "blocked_origins": [],
+    "latest_screenshot": "C:/Users/Emircan/.gemini/antigravity/brain/5daa9b24-28af-4d03-a603-4bcca062aac7/browser_evidence/85c37e95-0a4d-4844-b93a-9088edbd2817/final_step_106.png"
+  },
+  "reasoning_summary": "1280x720, 900x600, 800x600 ve 640x720 çözünürlüklerde Ana Ekran, Hazine, Aylık Sıralama, Kodla Katıl, Sunucu Seç/Kur, Lobi Salonu ve Canlı Maç RTS HUD'ı DOM + getBoundingClientRect() + ekran görüntüleriyle denetlendi. Almendra/Almendra SC Türkçe İ/ı glif eksikliği, 640px 'Davetli' '[kilit] DA' kırpılması, 1280px pil satır kırılması, #selBar vs #buildBar çakışması ([occluded]), dar ekranda sağ birlik çubuğu taşması ve çok sayıda Türkçe/tema tutarsızlığı kanıtlandı.",
+  "tested_modules_or_flows": [
+    "Ana Ekran, Hazine + Unvanlar, Aylık Sıralama, Kodla Katıl, Sunucu Seç, Sunucu Kur (Türkçe 'ğĞşŞıİöÖüÜçÇ' testi) @ 1280x720",
+    "Lobi Salonu @ 1280x720, 900x600, 640x720",
+    "Canlı Maç RTS HUD (#topBar, #heroBar, sağ birlik çubuğu, Kışla/Hizmet/Savunma, #selBar, Sıralama & İttifak modalları) @ 1280x720, 800x600, 640x720"
+  ],
+  "critical_bugs": [
+    {
+      "severity": "P1",
+      "title": "Lobi Salonu 640x720 dar ekranda 'Davetli' düğmesinin sol sütundan taşarak '[kilit] DA' şeklinde kırpılması",
+      "description": "Davetli pili (x=267, w=94, sağ=361) ~317px sol sütunu aşarak kesiliyor ve yatay scrollbar çıkarıyor.",
+      "root_cause": "Flex pil satırında dar ekran wrap/kompakt kırılım eksik.",
+      "evidence": "step_20.png, step_20.json."
+    },
+    {
+      "severity": "P1",
+      "title": "Almendra ve Almendra SC fontlarında Türkçe 'İ' ve 'ı' glif eksikliği + old-style rakam bozulması",
+      "description": "'HAZİNE' başlığındaki 'İ' ve 'sıfırlanır/kaldı/sıran' içindeki 'ı' sistem fontuna düşüyor (fidye mektubu); tablo rakamları ('3.931', 'Ajan13UI') taban çizgisinden kayıyor.",
+      "root_cause": "Almendra/Almendra SC Türkçe U+0130/U+0131 gliflerini kapsamıyor ve old-style figures kullanıyor.",
+      "evidence": "step_6.png, step_8.png, step_57.png."
+    },
+    {
+      "severity": "P1",
+      "title": "RTS HUD'da inşa menüsü açıkken Baş Komutan seçildiğinde #selBar ve #buildBar çakışması ([occluded])",
+      "description": "Savunma kartları açıkken #heroBar ile Komutan seçilince #buildBar kapanmıyor, 'Kışla/Hizmet/Savunma' [occluded] oluyor ve #selBar altta kayboluyor.",
+      "root_cause": "İnşa paneli ile birim seçim çubuğu arasında karşılıklı dışlama (mutual exclusion) yok.",
+      "evidence": "step_82.png, step_82.json, step_84.json."
+    },
+    {
+      "severity": "P1",
+      "title": "Masaüstü 1280x720'de bile '2/3/8 KİŞİLİK' ve '12 DK' pil etiketlerinin 2 satıra kırılması",
+      "description": "1280x720'de 'DAVETLİ' seçilince hem '12 DK' hem '3 KİŞİLİK' 2 satıra kırılıp alt kenara yapışıyor.",
+      "root_cause": "white-space: nowrap ve esnek min-width: max-content eksik.",
+      "evidence": "step_16.png, step_34.png, step_39.png, step_43.png."
+    },
+    {
+      "severity": "P1",
+      "title": "RTS HUD 640x720'de sağ birlik çubuğu taşması ('Şövalye'/'Komutan'), #selBar '×' satır düşmesi ve #topBar gelirlerinin gizlenmesi",
+      "description": "44px genişlikte 'Şövalye'/'Komutan' kutudan taşıyor (1015px'de bile 'Komutan' taşıyor); #selBar '×' 2. satıra yalnız düşüyor; .rate gelir oranları kayboluyor.",
+      "root_cause": "Dar kırılım noktası genişlik/font-size ve flex-wrap ayarları bozuk.",
+      "evidence": "step_69.png, step_69.json, step_76.png, step_80.json."
+    },
+    {
+      "severity": "P1",
+      "title": "WebSocket koptuğunda '0:00' lobi donması & 'Yaz 07:04' sessiz saat donması",
+      "description": "Kopmada 45–50+ sn boyunca sıfır bildirimle 0:00'da donma.",
+      "root_cause": "Heartbeat / ws close bildirim katmanı yok.",
+      "evidence": "step_45.png, step_84.png, step_92.png, step_98..102.png."
+    },
+    {
+      "severity": "P2",
+      "title": "Türkçe ''un Sunucusu' ek hatası, özel oda adı sıfırlanması, çevrilmemiş 'MAX', 'Ana Kalede', İttifak koyu tema kırılması & 3B etiket çakışması",
+      "description": "2/2 limitte İngilizce 'MAX'; 'Ana Kalede' kesmesiz; parşömen Sıralama'dan koyu modern İttifak'a ani tema değişimi (3 kişilik maçta 'En fazla 3 krallık birleşebilir.'); 'Sv.2' etiketi #seasonBadge altına giriyor; Savunma kartlarında .gem sol kaynak ikonu yok; 3 kişilik 1/3 lobide 2 slot + '1 lord bekleniyor'; botlarda BOT rozeti yok; pasif butonlarda cursor:pointer.",
+      "root_cause": "Lokalizasyon, tasarım token bütünlüğü, 3B etiket üst kenar clamp ve ARIA/CSS eksikleri.",
+      "evidence": "step_6, 8, 30, 34, 43, 51, 55, 57, 59, 76, 84, 86, 90, 96."
+    }
+  ],
+  "deep_logic_flaws": [
+    { "title": "Türkçe Unicode Kapsamı Doğrulanmamış Font Seçimi", "math_or_logic_issue": "Almendra/Almendra SC U+0130/U+0131 kapsamıyor ve old-style figures kullanıyor.", "impact": "Tüm Türkçe başlık/sıralamalarda tipografi bozulması." },
+    { "title": "Dar Ekran Flex Taşma Matematiği", "math_or_logic_issue": "640px'de Lobi pilleri 361px'e, 7 Savunma kartı 586.74px'e, 44px sağ çubuk 7 harfli etiketlere sığmıyor.", "impact": "Kırpılan kontroller ve yatay kaydırma." },
+    { "title": "#buildBar vs #selBar Karşılıklı Dışlama Eksikliği", "math_or_logic_issue": "Alt-orta koordinat bandında iki panel aynı anda açık kalabiliyor.", "impact": "Örtülü [occluded] kategori düğmeleri." },
+    { "title": "Parametrik Olmayan İttifak Sınırı ve 3 Kişilik Lobi Slot Hesabı", "math_or_logic_issue": "3 oyunculu maçta maxAlly=3 (>= maxPlayers) yazıyor; 1/3 lobide 2 slot + '1 lord bekleniyor' çiziliyor.", "impact": "Kurallarla çelişen UI." }
+  ],
+  "exact_file_and_line": [
+    "client/index.html:10 (Google Fonts — Almendra / Almendra SC)",
+    "client/lobby.css (pil satırı taşması, parşömen/buton fontu)",
+    "client/style.css (#topBar .rate gizlenmesi, sağ birlik çubuğu 44px, #selBar wrap, .gem ikonu, İttifak koyu tema)",
+    "client/css/fp.css (.fh-ab 61px > 53px taşması — Puppeteer doğrulaması)",
+    "client/js/main.js ('MAX', 'Ana Kalede', #selBar/#buildBar karşılıklı dışlama)"
+  ],
+  "repro_steps": [
+    "1. 1280x720'de HAZİNE ve Aylık Sıralama aç -> Almendra Türkçe İ/ı ve rakam kaymasını gör.",
+    "2. Lobi Salonunu 640x720 yap -> 'Davetli' -> '[kilit] DA' kırpılmasını gör.",
+    "3. RTS'te Savunma kartlarını açıp #heroBar ile Baş Komutanı seç -> #buildBar/#selBar [occluded] çakışmasını gör.",
+    "4. RTS'i 640x720 yap -> sağ birlik çubuğu taşması ve #selBar '×' satır düşmesini gör."
+  ],
+  "perf_metrics": [
+    { "metric": "Konsol Hataları & CSS/Font", "value": "0 console error, 3 CSS, 6 Google Font ailesi", "notes": "Almendra Türkçe glif eksik." },
+    { "metric": "640x720 Lobi & RTS Geometrisi", "value": "Davetli right=361px (>317px); rightBar=44px; 7 kart=586.7px", "notes": "step_20.json, step_69.json, step_80.json." },
+    { "metric": "İzole Puppeteer FPS HUD Taşma (Supplement)", "value": ".fh-ab (FNara, GYarma) scrollWidth=61px > clientWidth=53px", "notes": "8px yatay taşma." }
+  ],
+  "architectural_fix_plan": [
+    "Almendra/Almendra SC'yi tam Türkçe destekli Alegreya SC/Alegreya + lining-nums tabular-nums (Manrope) ile değiştir.",
+    "Lobi pil satırına white-space:nowrap + <=768px 2x2 grid; RTS'te #buildBar/#selBar mutual exclusion, sağ çubuk min 54px, #selBar '×' flex-shrink:0 ve 3B etiket üst HUD clamp ekle.",
+    "'MAX'->'MAKS', 'Ana Kalede'->'Ana Kale'de', ünlü uyumlu oda adı, parşömen İttifak teması, dinamik maxAlly ve BOT rozeti uygula."
+  ]
+}

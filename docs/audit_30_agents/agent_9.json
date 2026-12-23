@@ -1,0 +1,93 @@
+{
+  "agent_id": "Ajan 9",
+  "role": "4 Mevsim, Hava Akımları, Çimen & Sis (Fog of War) Gözlemcisi (Neon Extra High)",
+  "host_verified_facts": {
+    "visited_origins": ["http://localhost:3000"],
+    "blocked_origins": [],
+    "latest_screenshot": "C:/Users/Emircan/.gemini/antigravity/brain/5daa9b24-28af-4d03-a603-4bcca062aac7/browser_evidence/8f876eec-4b47-4b9c-923b-f89a56da0c86/final_step_106.png"
+  },
+  "reasoning_summary": "Canlı RTS İlkbahar ve Yaz maçları, İlkbahar->Yaz mevsim geçişi, gündüz/gece karo piramidi, göl/su/çimen/rüzgar render'ı, Savaş Sisi (Fog of War) ve Komutanın Gözü geçişi ekran görüntüleri ve ağ kayıtlarıyla denetlendi. 3 adet P0 görsel/güvenlik/render hatası (RTS Savaş Sisi yokluğu, 3 krallık/Yaz reconnect'te tamamen kaybolan kara dokusu, ada merkezinde gece/gündüz karo çakışması siyah dikdörtgeni) ve 2x-3x mükerrer karo/veri indirmesi kanıtlandı.",
+  "tested_modules_or_flows": [
+    "RTS Stratejik & Yakın Taktik — İlkbahar & Yaz + Gündüz/Gece geçişleri",
+    "Canlı İlkbahar -> Yaz mevsim preload ve geçişi",
+    "Savaş Sisi (Fog of War) görünürlük denetimi (1 bölge hayatta + elenmiş durumlar)",
+    "Göl, çimen, dağ sırtı, kıyı şeridi ve sınır çizgileri render kalitesi",
+    "Komutanın Gözü sessiz başarısızlığı ve deploy 0:00 kilitlenmesi"
+  ],
+  "critical_bugs": [
+    {
+      "severity": "P0",
+      "title": "RTS Haritasında Savaş Sisi (Fog of War) Tamamen Yok — Tüm Düşman Garnizonları, Kurt İnleri ve Uzak Savaşlar %100 Sızdırılıyor",
+      "description": "Oyuncu tek köşe bölgesindeyken tüm kıtadaki 5 kurt ini, tüm düşman garnizon sayıları, hareketli düşman orduları, uzak çatışma çemberleri ve sınır ötesi düşman yapıları sis olmadan %100 görünür.",
+      "root_cause": "RTS istemci sahnesi ve sunucu state yayını görüş yarıçapı/bölge komşuluğu dışındaki varlıkları ne filtreliyor ne de sis maskesiyle örtüyor.",
+      "evidence": "step_63.png (Yaz 08:24, 1 bölge), step_90.png (İlkbahar 11:28, 5 kurt ini ve 7 krallık görünür), step_92.png."
+    },
+    {
+      "severity": "P0",
+      "title": "Yaz Maçına Yeniden Bağlanma / 3 Krallık Haritasında Tüm Kıta Zemin Dokusu Yok Oluyor — Birimler Okyanus Üzerinde Savaşıyor",
+      "description": "3 krallık Yaz maçında reconnect sonrası tek bir /assets/continent/*.webp isteği dahi atılmadı; kale, surlar, kuleler ve 30 asker doğrudan okyanus dokusunun üzerinde çizildi.",
+      "root_cause": "Reconnect / m3 haritasında kıta karo/overview yükleyici sezon dokularını bootstrap etmiyor.",
+      "evidence": "step_63.png, step_65.png, step_67.json (0 adet assets/continent/*.webp isteği)."
+    },
+    {
+      "severity": "P0",
+      "title": "Gece/Gündüz ve Mevsim Karo Piramidi Uyumsuzluğu: Ada Merkezinde Keskin Siyah Dikdörtgen Doku Bozulması",
+      "description": "Yaz 06:52'de yakın görünümden genel görünüme dönüldüğünde adanın ortasındaki r1..r2, c1..c2 karoları parlak gündüz kenarların ortasında keskin koyu dikdörtgen kutu oluşturdu.",
+      "root_cause": "summer_n_m (gece) karoları ile spring_m/gündüz overview aynı anda önbelleklenip aydınlatma senkronu olmadan üst üste çiziliyor.",
+      "evidence": "step_86.png, step_86.json (summer_n_m ve spring_m eşzamanlı mükerrer 200 OK)."
+    },
+    {
+      "severity": "P1",
+      "title": "Kıta Karoları ve FP Veri Modüllerinde In-Flight İstek Tekilleştirme Eksikliği (2x–3x Mükerrer İndirme)",
+      "description": "spring_overview, summer_n_overview, 12 adet spring_m/spring_r karosu 2x; /js/fp/ground_data.js 3x, /js/fp/structures_data.js 2x indiriliyor.",
+      "root_cause": "Karo/veri yükleyicisinde pending Promise haritası (in-flight coalescing) yok.",
+      "evidence": "step_79.json, step_86.json, step_90.json, step_92.json, step_100.json."
+    },
+    {
+      "severity": "P1",
+      "title": "RTS Yakın Görünümde Çimen Dalgalanması ve Su Yansıması Yok + Göllerde Sabit Çift Halka Artefaktı & Bulanık Dağlar",
+      "description": "Yakın RTS'te dinamik çimen/rüzgar yok; dağ sırtları aşırı bulanık ve dikiş izli; göller düz mat mavi olup merkezlerinde sabit yapay çift elips halka var; İlkbahar 10:49'da turuncu sonbahar ağaçları ve kırık sınır köşeleri görünüyor.",
+      "root_cause": "Statik baked bitmap + göl decal artefaktı + lineJoin eksikliği.",
+      "evidence": "step_84.png, step_92.png, step_96.png."
+    },
+    {
+      "severity": "P1",
+      "title": "Komutanın Gözü Sessiz Başarısızlığı, Lobi 0:00 Donması, Deploy 0:00 Kilitlenmesi & Elenme Aktif HUD'u",
+      "description": "Komutanın Gözü 'Hazırlanıyor…' sonrası sessizce iptal olup #fpLayer boş kaldı; deploy 0:00 altında canlı maç akarken overlay kilitli kaldı.",
+      "root_cause": "Eksik hata bildirimi ve sunucu fazıyla senkron olmayan istemci overlay state'i.",
+      "evidence": "step_69.png, step_88.png, step_94.png, step_104.png, step_106.png."
+    },
+    {
+      "severity": "P2",
+      "title": "HUD / İttifak Etiketi Çakışmaları, Takma Ad Kırpılması ('Ajan9Mevsin') ve Mevsim Butonunun Kamerayı Sıfırlaması",
+      "description": "Saldırı bildirimi 'İTTİFAK DAVETİ' başlığını 'TTİFAK DAVETİ' diye kesiyor; Zümrüt Paktı 3/3 Kürşat 6 Bölge'nin üstüne biniyor; mevsim butonu bilgi yerine kamera sıfırlıyor.",
+      "root_cause": "HUD şerit/etiket çarpışma yönetimi ve ellipsis eksikliği.",
+      "evidence": "step_45.png, step_86.png, step_90.png, step_92.png."
+    }
+  ],
+  "deep_logic_flaws": [
+    { "title": "Split-Phase Tile Compositing (LOD Katmanları Arasında Gece/Mevsim Ayrışması)", "math_or_logic_issue": "Overview (gündüz) üzerine gece çarpımlı _n_m karoları blend/anahtar kontrolü olmadan çiziliyor.", "impact": "Harita ortasında dev siyah dikdörtgen yamalar." },
+    { "title": "Eksik Sunucu+İstemci Savaş Sisi Mimarisi", "math_or_logic_issue": "Görüş matrisi RTS state ve render katmanına tam yansımıyor.", "impact": "Taktik keşif işlevsiz, tüm harita ifşa." },
+    { "title": "Karo Yükleyicisinde Promise Coalescing Yokluğu", "math_or_logic_issue": "Yalnızca loaded cache kontrol edilip in-flight URL izlenmiyor.", "impact": "2x-3x gereksiz ağ/VRAM/decode yükü." }
+  ],
+  "exact_file_and_line": [
+    "client/js/mapTiles.js (2x duplicate tile fetch, split-phase _n_ tile compositing, reconnect bootstrap)",
+    "client/js/fog.js & server/fog.js (RTS Fog of War maskesi ve sunucu filtrelemesi)",
+    "client/js/seasons.js & client/js/daynight.js (mevsim/gece geçişi & göl/çimen render)"
+  ],
+  "repro_steps": [
+    "1. Tek bölgedeyken stratejik haritada 5 kurt ini ve tüm düşman garnizonlarının sis olmadan göründüğünü doğrula.",
+    "2. Yaz 06:52'de merkez göllere yakınlaş -> ardından üstteki 'Yaz 06:52' düğmesine tıkla -> merkezde siyah dikdörtgen karo bozulmasını ve 2x ağ isteklerini gör.",
+    "3. 3 krallık Yaz maçında reload yap -> tüm haritanın okyanus üzerinde çizildiğini gör."
+  ],
+  "perf_metrics": [
+    { "metric": "Mükerrer Kıta Karo İstek Oranı", "value": "2.0x (%100 fazladan HTTP 200)", "notes": "12/12 spring_m/r karosu ve overview'lar çift indi." },
+    { "metric": "Mükerrer FP Veri Modülleri", "value": "ground_data.js 3x, structures_data.js 2x", "notes": "step_69, step_90." },
+    { "metric": "Ceset Kalıcılığı", "value": ">36 sn sahnede", "notes": "step_94 -> step_96." }
+  ],
+  "architectural_fix_plan": [
+    "Sunucu+istemci birleşik görüş ızgarası (shared FoW visibility mask) uygula.",
+    "Atomik mevsim+gece anahtarlı karo piramidi ve URL->Promise in-flight coalescing önbelleği ekle; reconnect'te continent tile bootstrap'ı zorunlu kıl.",
+    "Göllerdeki sabit çift halka artefaktını kaldırıp dinamik su/rüzgar/çimen katmanı ve lineJoin='round' sınır çizimi ekle."
+  ]
+}

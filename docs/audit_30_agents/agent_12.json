@@ -1,0 +1,86 @@
+{
+  "agent_id": "Ajan 12",
+  "role": "FPS, Frame-Time & Bellek Stres Ölçüm Oyuncusu (Neon Extra High)",
+  "host_verified_facts": {
+    "visited_origins": ["http://localhost:3000"],
+    "blocked_origins": [],
+    "latest_screenshot": "C:/Users/Emircan/.gemini/antigravity/brain/5daa9b24-28af-4d03-a603-4bcca062aac7/browser_evidence/ed1c2c2b-09ab-46e6-a455-acdd5d53ae6c/final_step_32.png"
+  },
+  "status": "PARTIAL_BLOCKED_NEEDS_REAL_TELEMETRY_FOLLOWUP",
+  "reasoning_summary": "http://localhost:3000 üzerinde 8 kişilik özel sunucu (RM8S2, 8 dk, Davetli) ve Hızlı Sefer (9J6LH, 8 kişilik) akışları canlı olarak denendi. webview_browser sandbox'ı page.evaluate, window/document, requestAnimationFrame, performance.memory, window.__fpCtx ve doğrudan localStorage erişimini engellediği için: (1) kule_player_token izole edilemedi; (2) paralel çalışan 8 diğer tarayıcı ajanıyla gerçek çoklu-sekme token çakışması yaşanarak RM8S2 lobisi sessizce 48RN4 ile değiştirildi, HAZIRIM tepkisiz kaldı ve 9J6LH 4/8'de 60+ sn dondu; (3) rAF/VRAM/Heap telemetrisi webview_browser üzerinden ölçülemedi.",
+  "tested_modules_or_flows": [
+    "http://localhost:3000 ana ekran yüklemesi, HTTP/ağ asset kontrolü (50 istek, 0 adet 4xx/5xx hata)",
+    "Takma ad güncelleme (KurtAvcisi -> Ajan12Perf) ve SUNUCU SEÇ -> SUNUCU KUR (8 kişilik, 8 dk, Davetli, kod: RM8S2)",
+    "Özel lobi etkileşimleri, HAZIRIM / F kısayolu ve Ayrıl onay penceresi",
+    "Hızlı Sefer (9J6LH, 8 kişilik) eşleşme ve bot katılım akışı",
+    "Çoklu sekme ortak localStorage oturum çarpışması ve page.reload() sonrası durum doğrulaması"
+  ],
+  "critical_bugs": [
+    {
+      "severity": "P1",
+      "title": "Çoklu Sekmede Ortak kule_player_token Çarpışmasında Sessiz Oturum Devralma ve Zombi Lobi",
+      "description": "Aynı tarayıcı oturumunda başka bir sekme aynı kule_player_token ile yeni oda kurduğunda veya yeniden bağlandığında, mevcut sekmenin lobisi uyarı vermeden başka odaya (RM8S2 -> 48RN4) devrediliyor veya WebSocket sessizce düşerek lobi UI'ı zombi duruma geçiyor. HAZIRIM butonu etkin görünmesine rağmen tıklama ve F kısayolu 5981ms içinde hiçbir etki üretmiyor; Hızlı Sefer (9J6LH) 4/8 durumunda 60+ sn boyunca donuk kalıyor.",
+      "root_cause": "Oyuncu kimliğinin sekmeler arası paylaşılan localStorage (kule_player_token) üzerinde tutulması ve aynı token ile açılan yeni WebSocket bağlantısı eski soketi devraldığında istemciye açık devralma/kopma olayı yansıtılmaması.",
+      "evidence": "Adım 8-14: RM8S2 açıkken 48RN4 lobisi sekmeyi devraldı. Adım 12 & 20: HAZIRIM tıklaması 5981ms içinde changed=false. Adım 26-32: 9J6LH 4/8'de 60+ sn dondu; reload sonrası nick Ajan5FPS oldu."
+    },
+    {
+      "severity": "P2",
+      "title": "Ana Ekran Takma Ad Alanı ile Lobi Takma Adı Arasında Senkronizasyon Uyumsuzluğu",
+      "description": "Ana ekrandaki Takma ad giriş alanı Ajan12Perf göstermesine rağmen Hızlı Sefer'e girildiğinde lobi oyuncu listesinde isim Ajan9Mevsim olarak göründü.",
+      "root_cause": "Ana ekran input değeri storage event veya oda girişinde sunucu profiliyle yeniden senkronize edilmiyor.",
+      "evidence": "Adım 24: input='Ajan12Perf'. Adım 26: Hızlı Sefer (9J6LH) 1. oyuncu 'Ajan9Mevsim'."
+    },
+    {
+      "severity": "P2",
+      "title": "DOM Tabanlı Performans / Renderer Telemetri Göstergesinin Bulunmaması",
+      "description": "Sayfada yalnızca 5 kök DOM ID'si (app, game, vignette, serverUi, fpLayer) mevcut olup geliştirici/QA için DOM üzerinden okunabilir bir FPS, frame-time, draw-call veya bellek göstergesi bulunmamaktadır.",
+      "root_cause": "Telemetri verilerinin yalnızca JS global nesnesi (window.__fpCtx) içinde tutulması.",
+      "evidence": "Adım 8 & 16: DOM kök ID taraması ['app','game','vignette','serverUi','fpLayer']."
+    }
+  ],
+  "deep_logic_flaws": [
+    {
+      "title": "Sekme Bazlı İzolasyonsuz Jeton Tasarımı ve Sessiz Soket Devralma",
+      "math_or_logic_issue": "1-token -> 1-aktif-soket sunucu kuralı paylaşılan localStorage ile birleştiğinde N sekmede O(N) çarpışma üretir; eski soket düşerken istemci durum makinesi bağlı varsayımında kalır.",
+      "impact": "Çok sekmeli kullanımda odalar arası izinsiz geçiş, tepkisiz HAZIRIM butonu, sonsuza kadar donan eşleşme ve yanlış oyuncu adı."
+    },
+    {
+      "title": "Lobi Eylem Butonları ile Sunucu Onayı Arasında Zaman Aşımı / Geri Bildirim Eksikliği",
+      "math_or_logic_issue": "HAZIRIM gibi kritik durum değiştirici aksiyonlarda ACK timeout/socket state kontrolü kullanıcıya görünür hata üretmeden yutuluyor.",
+      "impact": "Kullanıcı tıkladığı halde hiçbir hata görmeden donmuş lobide bekleyebiliyor."
+    }
+  ],
+  "exact_file_and_line": [
+    "client/js/main.js:17-18,106-118 (TOKEN_KEY/NICK_KEY localStorage paylaşımı)",
+    "server/index.js:25-64 (auth token devralma)"
+  ],
+  "repro_steps": [
+    "1. http://localhost:3000 adresini aynı tarayıcı profilinde iki sekmede aç.",
+    "2. Sekme A'da takma ad değiştirip özel sunucu kur (RM8S2).",
+    "3. Sekme B'de başka adla yeni sunucu kur (48RN4) veya yeniden bağlan.",
+    "4. Sekme A'da lobinin uyarı vermeden değiştiğini ve HAZIRIM butonunun tepkisiz kaldığını gözlemle."
+  ],
+  "perf_metrics": [
+    {
+      "metric": "Ağ & Başlangıç Varlık Yüklemesi (http://localhost:3000)",
+      "value": "50 istek / 0 adet 4xx-5xx hata (HTTP 200)",
+      "notes": "Sprite, ses ve harita varlıkları hatasız yüklendi."
+    },
+    {
+      "metric": "Aktif Canvas Boyutu (Lobi)",
+      "value": "1 adet <canvas> (1015x914 px)",
+      "notes": "#fpLayer lobi aşamasında boş."
+    },
+    {
+      "metric": "Zombi Lobi Tepkisizlik",
+      "value": "HAZIRIM: 5981ms 0 DOM değişimi; Hızlı Sefer: >60s donma (4/8)",
+      "notes": "Ortak localStorage token çarpışması sonrası sessiz kopma."
+    }
+  ],
+  "architectural_fix_plan": [
+    "Sekme-bazlı izolasyon veya URL ?token parametresi + sessionStorage desteği ekle.",
+    "Sunucu aynı token ile yeni soket bağlandığında eski sokete özel SESSION_SUPERSEDED olayı yollasın; istemci UI'ı kilitleyip uyarı göstersin.",
+    "window 'storage' event ile takma ad inputunu ve profili senkronize tut.",
+    "Geliştirme/QA modu için opsiyonel ?perf=1 / F3 DOM performans katmanı ekle."
+  ]
+}

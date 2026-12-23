@@ -1,0 +1,214 @@
+{
+  "agent_id": "agent_10",
+  "architectural_fix_plan": [
+    "[P0-1] Kışla yıkımında NaN odun zehirlenmesini ve kule inşa-yık sınırsız kaynak çoğaltmasını derhal kapat: `server/blitz.js:calcStructSpent()` içinde `isBarracks(st.code)` dalında `wood += c.wood || 0` ve `food += c.food || 0` yap; ekonomi kampları (13/14/16) için `ECON_BUILDINGS.upgradeCost[lv]` toplamını ekle; her yapıda fiilen ödenen kaynağı `st.spent = { gold, food, wood }` olarak inşa ve yükseltme anında kaydet (`spentTier(st.code)` varsayımını tamamen kaldır). Ek olarak tüm kaynak harcama kontrollerinde `!(p.wood >= cost.wood)` (NaN-güvenli negatif tersleme) kullan ve `_removeStructsByIds` iadelerini `9999` yerine `getStorageCap(p.castleLvl)` ile sınırla.",
+    "[P0-2] Elenen oyuncuların sıralamada 1. çıkmasını ve hayalet karakol çoğalmasını çöz: `_finishMatch()` içinde `standings` sıralamasını önce `!p.eliminatedAt` (yaşayanlar üstte, elenenler elenme zamanına göre altta) sonra `score` olarak yap ve elenen oyuncunun puanını `MatchStats.history` ile tutarlı biçimde sıfırla (veya ayrı `finalScore` tut). `_applyStructureDamage` içinde Ana Kale (99) yıkıldığında oyuncunun diğer bölgelerdeki Sınır Karakollarını (17) da yık/temizle; `_transferZoneStructures` içinde `os.code !== 99 && os.code !== 17` koşulunu ekle. `_recalcPlayerStats` (`structScore`), `handleUpgradeCell` ve `handleRemoveCell` içine `this.zoneOwners[st.zoneId] === p.id` sahiplik kontrolü ekle.",
+    "[P0-3] Uzun maç sunucu tik çöküşünü (18 dk maçta P95=109.5ms, max=2959.5ms, 627 adet >100ms tik) engelle: (a) `ECONOMY_CONFIG.MAX_ARMY_CAP` ve `MECHANICS_CONFIG.MAX_ARMY_CAP` için gerçek bir küresel ordu üst sınırı (ör. oyuncu başına 120–150) koy ve karakol bölgelerine de `MAX_BARRACKS_PER_ZONE` (ör. bölge başına toplam 2–3 kışla) uygula; (b) `nav.findPath` için tik başına A* genişletme/çağrı bütçesi (time-sliced path queue) ve bölge-arası hiyerarşik HPA*/portal grafiği ekle; (c) `_rebalanceGarrison` çağrılarını her birim doğumunda anında tüm garnizona A* çalıştırmak yerine 1 sn'de bir toplu (debounced) ve yakın mesafede düz-hat kontrollü yap; (d) `_broadcastState` için delta-sıkıştırma ve `combatBroadcastTicks` için 200ms (2 tik) alt sınırı getir (mevcut 203.7 KB / 100ms = 2.04 MB/sn/istemci trafiğini ~80% düşürür).",
+    "[P1-1] `tempo` ölçeklemesini tüm üretim, eğitim ve HUD katmanlarında tutarlı hâle getir: `server/blitz.js:4059` (Ana Kale Şövalye) ve `4088` (Atlı/Okçu Kışlası) akümülatörlerine `* this.cfg.tempo` ekle; `4021-4025` içinde `tr(rates.food)` yerine `rates.foodGross * tg - rates.foodUpkeep` uygula; `_broadcastState` (`6795`) içinde istemciye gönderilen `rates` değerlerini gerçek `tempo` çarpanıyla yayınla; `getInitPayload` (`6743`) içinde `seasonDurs: this.cfg.seasonDurs` gönder; `4162` fetih zaferi kontrolünde `BLITZ_CONFIG.peaceDur` yerine `this.cfg.peaceDur` ve `3642` ittifak bozma eşiğinde `360` yerine `this.cfg.matchDur * 0.5` kullan.",
+    "[P1-2] Depo kapasitesi (`storageCap`) tutarlılığını ve ekonomi dengesini yeniden kalibre et: (a) Tüm ganimet ve iade noktalarını (`4475`, `4604`, `4718`, `2189`) tek bir `addResource(p, { gold, food, wood })` yardımcısından geçirip `getStorageCap(p.castleLvl)` ile sınırla (veya ganimetler için ayrı sınırlı `overflowBuffer` tanımla); (b) `ECON_BUILDINGS.rates` (`×2.4`) ile uyumsuz kalan `UPKEEP_PER_UNIT` (`0.07–0.14`), birim yemek bedelleri (`1–3`) ve `storageCap` (`600–3000`) değerlerini yeniden dengele; Odun darboğazını gidermek için Kale taban odun üretimini altına yaklaştır veya yıkım/kurt ini ganimetine odun ekle; (c) `p.food <= 0` açlık durumunda kışlaların otomatik birim basmasını durdur (açlık geri besleme tuzağını kır).",
+    "[P1-3] Kış mekanikleri, Ocak eşiği ve açlık durumlarını düzelt: `economy_config.js:271-273` adım fonksiyonu uçurumunu (`hearthCap` +1 birimle anında -%23.53 yemek düşüşü) orantılı (lineer) soğuk çarpanına dönüştür; `blitz.js:3904` `hearths` filtresine `this.zoneOwners[s.zoneId] === p.id` ekle; kış hasarını maç süresine ölçekle (`0.9 * (100 / seasonDurs[3])`) ki 8 dk ve 18 dk kışları eşit ölümcüllükte olsun; `blitz.js:3937-3944` kış ölümlerinde `this.stats.add(u.ownerId, 'losses')` çağır; `starving` durumunu `winterSick` ve `regenState = 2` görselinden ayır, hız cezasını `STARVATION_DEBUFF = 0.88` ile eşitle ve `5558`/`5563` satırlarında `moveSpeed` üzerine yazılmasını engelle.",
+    "[P2-1] Ödül, DB arşivleme ve bot yükseltme hatalarını düzelt: `_finishMatch()` içinde `dbStore.saveMatchHistory(...)` çağrısını etkinleştir; 4 sandık yuvası doluyken (`res.grantedChest === null`) `rewardsByPlayer` içinde sahte `chestRarity` döndürmek yerine oyuncuya altın tazminatı ver ve istemciye gerçek durumu bildir; `_rewardForRank` ödüllerini maç süresine (`short`/`standard`/`long`) göre ölçekle; `rewards.js:34` `Math.round` yerine `Math.floor(lo + rnd() * (hi - lo + 1))` ile uç değer yarı-olasılık sapmasını düzelt; `economy_config.js:324` karakol yükseltme metnini `nextLv * 10` yap ve `UPKEEP_PER_UNIT`'i `economy_config.js` dışa aktarımına ekle; `_runBotStep` Faz 2C filtresine `!s.upg && this.zoneOwners[s.zoneId] === p.id` ve karşılanabilirlik önceliği ekle; `battleScore` için uzun maç tavanı veya azalan getiri ekle."
+  ],
+  "critical_bugs": [
+    {
+      "description": "Sv.2 veya daha yüksek bir Atlı Kışlası (code 11) ya da Okçu Kampı (code 12) geri dönüştürüldüğünde (`handleRemoveCell`/`handleRemoveBatch`) iade edilen odun miktarı `NaN` olur ve oyuncunun `p.wood` değeri kalıcı olarak `NaN` değerine bozulur. JavaScript'te `NaN < cost.wood` karşılaştırması her zaman `false` döndüğü için oyuncu maç sonuna kadar tüm odun kontrollerini (Ana Kale Sv.2..5, Karakol, Kule, Kamp, Sancak, Kapan) bedelsiz geçer; istemciye JSON üzerinden `wood: null` gider ve sonraki `_tick()` adımları `Math.min(cap, Math.max(0, NaN + ...))` ile `NaN`'ı kalıcılaştırır.",
+      "evidence": "`sim_agent_10.js --mode=proofs` (P1_barracksDemolishNaNWood): Sv.2 Atlı Kışlası yıkımı öncesi `p.wood = 464`, `handleRemoveCell` dönüşü `{ ok: true, refundG: 51, refundW: NaN }`, yıkım sonrası `p.wood = NaN`, 10 tik sonra hâlâ `NaN`, 120 odun isteyen `handleUpgradeCastle` sonucu `{ ok: true, level: 2, label: \"Ana Kale Sv.2\" }`, `_broadcastState` JSON çıktısı `wood: null`.",
+      "root_cause": "`server/economy_config.js:93-99` `BARRACKS_ECONOMY.upgradeCost` nesneleri yalnızca `{ gold, food }` içerir (`wood` alanı yoktur). `server/blitz.js:216` `calcStructSpent()` içinde `if (c) { gold += c.gold; wood += c.wood; }` satırı `wood + undefined = NaN` üretir; `_removeStructsByIds` (`server/blitz.js:2175, 2190`) bunu doğrudan `p.wood` üstüne yazar. Tüm inşa/yükseltme kapıları (`1883, 1980, 2018, 2068, 2745, 2920, 2956`) `p.wood < cost` kontrolü yaptığı için `NaN` tüm kontrolleri aşar.",
+      "severity": "P0",
+      "title": "Sv.2+ Kışla Yıkımında p.wood = NaN Zehirlenmesi ve Sonsuz Bedava Odun Açığı"
+    },
+    {
+      "description": "Oyuncu boş bir hücreye doğrudan Kademe 4 (Ateş Kulesi), Kademe 5 (Çifte Kule) veya Kademe 6 (Mancınık) diktiğinde yalnızca tek kademe maliyeti öder, ancak yapıyı hemen sildiğinde %50 geri dönüşüm formülü Kademe 1'den itibaren tüm kademelerin kümülatif toplamını iade eder. Her inşa-yık döngüsünde net bedava kaynak üretilir (Kademe 4: +6O, Kademe 5: +13A/+19O, Kademe 6: +30A/+29O). Üstelik `_removeStructsByIds` tavanı `getStorageCap` yerine sabit `9999` olduğundan oyuncu tek tik içinde 9999 Altın ve 9999 Odun basabilir. Tersine Sv.5 Maden/Aşçı/Oduncu yıkıldığında yükseltme bedelleri hiç sayılmayıp 530A/560O harcamaya yalnızca 17A/17O (%3.2) iade edilir.",
+      "evidence": "`sim_agent_10.js --mode=proofs` (P2_towerDupExploitAndEconUnderRefund): Kademe 4 inşa=45A/45O, iade=45A/51O (net +0A/+6O); Kademe 5 inşa=65A/65O, iade=78A/84O (net +13A/+19O); Kademe 6 inşa=95A/110O, iade=125A/139O (net +30A/+29O). 350 döngü sonunda Sv.3 Kalede (`storageCap=1500`) kaynaklar `gold=9999, wood=9999` oldu, bir sonraki tikte `1500`'e kırpıldı. Sv.5 Maden (toplam harcama 530A/560O) yıkımında beklenen 265A/280O yerine yalnızca `17A/17O` iade edildi.",
+      "root_cause": "`server/blitz.js:1912-1927` (`handleBuildBatch`) doğrudan yüksek kademe kule inşasında yalnızca `TIERS[t]` bedelini düşerken `server/blitz.js:194-226` (`calcStructSpent` → `spentTier(st.code)`) yapının 1→t adım adım yükseltildiğini varsayar. Aynı fonksiyonda ekonomi kamplarının (13/14/16) `st.level > 1` yükseltmeleri için hiçbir dal yoktur ve `_removeStructsByIds` (`2189-2190`) `Math.min(9999, ...)` kullanır.",
+      "severity": "P0",
+      "title": "Kademe 4–6 Kule İnşa-Yık Döngüsüyle Sınırsız Altın/Odun Çoğaltma ve Sv.5 Ekonomi Kampı Eksik İade Hatası"
+    },
+    {
+      "description": "18 dakikalık (10.800 tik) 8 oyunculu maçta sınırsız ordu tavanı (`MAX_ARMY_CAP = null`) ve karakol bölgelerinde kışla sayısının sınırlanmaması nedeniyle canlı birim sayısı 695'e (toplam `armyCap=757`, tek oyuncuda 32–37 kışla ve 332–365 ordu) ulaşır. Bunun sonucunda 100 ms sunucu tik bütçesi düzenli olarak aşılır: 18 dk doğal maçta ortalama tik 40.27 ms, P95 109.46 ms, P99 225.82 ms, maksimum tik 2.959,52 ms (~3 sn donma!), 627 adet >100 ms tik ve kış ortalaması 70.56 ms ölçülür. Ayrıca `_broadcastState` 10.800 tikin 10.799'unda (%99.99) 203.65 KB boyutunda tam durum paketi yayınlar (~2.04 MB/sn/istemci). Tek bir 18 dk maç tek çekirdeğin %70+'ını tükettiği için eşzamanlı çoklu oda barındırılamaz.",
+      "evidence": "`sim_agent_10.js` tam koşuları: `short_8m` (4.800 tik): peakUnits=537, tickMean=26.99ms, P99=93.88ms, max=280.56ms, >100ms=41 tik, payload=165.1 KB; `std_12m` (7.200 tik): peakUnits=641, tickMean=28.41ms, P99=124.47ms, max=940.17ms, >100ms=135 tik, payload=175.5 KB; `long_18m` (10.800 tik): peakUnits=695, tickMean=40.27ms, P95=109.46ms, P99=225.82ms, max=2959.52ms, >100ms=627 tik, kış ortalama=70.56ms, `nav.findPath`=219.017 çağrı (173.64 sn CPU), `_tickUnits`=338.69 sn CPU (%77.9), payload=203.7 KB (`_broadcastState` 10.799/10.800 tik).",
+      "root_cause": "`server/economy_config.js:9` ve `server/unit_mechanics.js:49` `MAX_ARMY_CAP = null` olarak bırakılmıştır; `server/blitz.js:2010` `MAX_BARRACKS_PER_ZONE = 2` sınırını yalnızca Ana Kale bölgesine uygular, Sv.5 karakol bölgesinde 5 Atlı + 5 Okçu = 10 kışlaya izin verir. Yüksek birim sayısında `server/blitz.js:1048-1162` ve `server/navgrid.js:749-886` senkron A* (`maxExpansions: 45000`) her tikte ortalama 20+ kez çağrılır ve `contestedZones.size > 0` nedeniyle `combatBroadcastTicks = 1` neredeyse her tikte tam JSON yayınlar.",
+      "severity": "P0",
+      "title": "Uzun Maçta Sınırsız Ordu/Kışla Kaynaklı 100ms Sunucu Tik Çöküşü (Max 2.96 sn Donma ve 204 KB/100ms Ağ Seli)"
+    },
+    {
+      "description": "Ana Kalesi yıkılıp elenen (`eliminatedAt > 0`, 0 bölge, 0 asker) bir oyuncunun birikmiş `battleScore` ve diğer bölgelerdeki yapı puanları (`structScore`) silinmez. `_finishMatch()` sıralamayı yalnızca `b.score - a.score` ile yaptığı için elenmiş bir oyuncu yaşayan oyuncuları geçip 1. sırayı, +30 kupayı, +150 altını ve Altın Sandığı alabilir; oysa `MatchStats.summary()` aynı oyuncunun maç sonu grafik puanını `0` (düşmüş/X) olarak yazar. Doğal 8/12/18 dk simülasyonlarında da elenen botların `standings`'de 361–2.809 puanla kalırken grafikte `0` göründüğü doğrulandı.",
+      "evidence": "`sim_agent_10.js --mode=proofs` (P5_eliminatedWinsAndNeutralStructLeak): `pA` t=200s'de elendi (`zones=0, army=0, score=1505`), yaşayan `pB` (`zones=1, army=9, score=489`). `_finishMatch()` çıktısı: `rank 1: pA (score=1505, historyEndScore=0)` → ödül `{ rank: 1, trophyDelta: 30, goldDelta: 150, chestRarity: \"gold\" }`; `rank 2: pB (score=489, historyEndScore=489)` → ödül `wood` sandık! Ayrıca canlı 8m/12m/18m simülasyonlarında elenen botlar `score: 2389/1533/2809` vs `histLastScore: 0` çelişkisi verdi.",
+      "root_cause": "`server/blitz.js:4732-4744` kale yıkımında `owner.structures` ve `owner.battleScore` temizlenmez; `server/blitz.js:6633-6636` `_finishMatch()` sıralamasında `eliminatedAt` önceliği yoktur; buna karşın `server/match_stats.js:105, 121` elenen oyuncuların puanını `0` olarak kaydeder.",
+      "severity": "P0",
+      "title": "Elenen Oyuncunun Maçı 1. Bitirip Zafer Ödülünü Çalması ve Podyum–Grafik Çelişkisi"
+    },
+    {
+      "description": "Bir oyuncunun Ana Kalesi yıkıldığında dış bölgelerdeki Sınır Karakolları (code 17) hayatta kalır; bölge tarafsıza (`null`) düşse de başka bir oyuncu o bölgeye kendi karakolunu diktiğinde `_transferZoneStructures()` eski oyuncunun hayalet karakolunu yeni sahibe devreder. Tek bölgede 2+ aktif karakol oluşur: (1) Yeni sahibin gelecek karakol maliyeti her hayalet karakol için kalıcı olarak +20Y/+15O artar; (2) `_zoneTypeLimit` (`find`) ilk karakol seviyesini (ör. Sv.1) kullanırken `computeResourceRates` (`Map.set`) son karakol seviyesini (ör. Sv.5, +%50 verim) uygular; (3) hayalet karakol silinemez (`Ana Kale ve Sınır Karakolu kaldırılamaz`); (4) ikisinden biri yıkılırsa bölge diğer karakol hayattayken tarafsıza düşer ve 3. karakol çoğalmasına yol açar.",
+      "evidence": "18 dk doğal simülasyonda (`long_18m`) `Fırtına Oğuz` `peakZones: 10` iken `maxOutpostCount: 13`, 12 dk maçta `Human_1` `peakZones: 10` iken `maxOutpostCount: 11` oldu. İzole repro: Zone 1'de `outpostsInSingleZone` = `[id:6 lv:1, id:5 lv:5]`; `_zoneTypeLimit` → `outpostLv: 1 (max: 1)`, buna karşın `computeResourceRates` Sv.1 Maden için `2.40 + 2.16*1.50 = 5.64` (Sv.5 bonusu!) verdi; sonraki karakol maliyeti `65Y/55O` yerine `85Y/70O` oldu; `handleRemoveCell` reddedildi.",
+      "root_cause": "`server/blitz.js:4732-4742` Ana Kale yıkımında oyuncunun diğer bölgelerindeki `code === 17` karakollarını temizlemez ve `server/blitz.js:6033` `_transferZoneStructures()` yalnızca `os.code !== 99` kontrolü yapar, `os.code !== 17` filtresini unutur.",
+      "severity": "P1",
+      "title": "Kale Yıkımı Sonrası Tarafsız Bölgede Çift/Çoklu Sınır Karakolu Devri ve Maliyet/Seviye Bozulması"
+    },
+    {
+      "description": "Kısa (8 dk, `tempo=1.35`) ve Uzun (18 dk, `tempo=0.85`) maçlarda `tempo` çarpanı yalnızca Ana Kale Kılıçlı (soldier) eğitimine uygulanır; Ana Kale Şövalye (paladin) ve Kışla Atlı/Okçu (knight/archer) eğitimleri hiç ölçeklenmez (100 sn'de hep 5 Şövalye, 9 Atlı, 10 Okçu). Ek olarak `_broadcastState` istemciye `rates` değerlerini `tempo` uygulamadan gönderdiği için HUD 8 dk maçta gerçek gelirden %25.93 düşük, 18 dk maçta %17.65 yüksek hız gösterir. Ayrıca fetih zaferi barış eşiği (`4162`) `this.cfg.peaceDur` (40s/90s) yerine sabit `BLITZ_CONFIG.peaceDur` (60s) okur: 8 dk maçta t=45s fethi maçı bitirmez, 18 dk maçta t=65s barış süresi içinde maçı erken bitirir.",
+      "evidence": "`sim_agent_10.js --mode=proofs` (P4_tempoAsymmetry & P9): 100 sn üretim sayıları — 8 dk (`1.35x`): `soldier=18, paladin=5, knight=9, archer=10`; 12 dk (`1.0x`): `soldier=13, paladin=5, knight=9, archer=10`; 18 dk (`0.85x`): `soldier=11, paladin=5, knight=9, archer=10`. HUD altın hızı her üçünde `2.4/sn` iken gerçek üretim 8 dk'da `3.24/sn` (%-25.93 hata), 18 dk'da `2.04/sn` (%+17.65 hata). P9: 8 dk `t=45s` (`peaceDur=40s`) fetih `ended=false`; 18 dk `t=65s` (`peaceDur=90s`) fetih `ended=true`.",
+      "root_cause": "`server/blitz.js:4041` `* this.cfg.tempo` içerirken `4059` (paladin) ve `4088` (barracks 11/12) bunu atlar. `server/blitz.js:6795` ham `_computeRates(p)` çıktısını `tempo` uygulamadan yayınlar. `server/blitz.js:4162` `BLITZ_CONFIG.peaceDur` sabitini ve `3642` sabit `360` saniyeyi kullanır. `server/blitz.js:6743` `seasonDur: 180` sabitini gönderir.",
+      "severity": "P1",
+      "title": "8 dk ve 18 dk Maçlarda Bozuk Tempo Ölçeklemesi, Yanlış HUD Kaynak Hızı ve Barış Süresi Fetih Hatası"
+    },
+    {
+      "description": "Kurt ini yıkımı (+55A/+40Y), kurt avı (+14..32A/+10..25Y), yapı/kale yıkımı (+18..120A) ve yapı geri dönüşüm iadeleri kaynakları `getStorageCap(castleLvl)` (600–3000) yerine sabit `9999` tavanına ekler; ancak hemen sonraki 100 ms `_tick()` içinde `Math.min(cap, ...)` bu fazlalığı sessizce siler. Sonuç olarak depo sınırına yakın oyuncular kazandıkları ganimeti 100 ms içinde kaybederken, aynı tik içinde harcama yapan istismarcılar depo sınırını tamamen aşabilir.",
+      "evidence": "`sim_agent_10.js --mode=proofs` (P3_storageCapBypassAndSilentWipe): Sv.1 Kale (`cap=600`), başlangıç `595A/595Y`, Kurt İni yıkımı anında `650A/635Y` olur, 1 tik sonra `600A/600Y`'ye kırpılarak `50A` ve `35Y` sessizce buharlaşır. Canlı maçlarda bu 9999→cap sessiz silinmesi 8 dk'da 32 kez (609A+60Y), 12 dk'da 49 kez (832A+65Y), 18 dk doğal maçta 39 kez (767A+33Y) tetiklendi.",
+      "root_cause": "`server/blitz.js:2189-2190, 4475-4476, 4604-4605, 4718` satırları eski sabit `9999` sınırını korurken yalnızca PvP ganimeti (`4629-4631`) ve yükseltme yemek iadesi (`2180`) `getStorageCap(castleLvl)` kullanır; ardından `4023-4025` her tikte `cap` üstünü keser.",
+      "severity": "P1",
+      "title": "Depo Sınırı (storageCap) vs Sabit 9999 Çelişkisi: 1-Tiklik Tavan Aşımı ve Sessiz Ganimet Silinmesi"
+    },
+    {
+      "description": "Karakolu yıkılıp tarafsıza (`zoneOwners[zid] = null`) düşmüş bir bölgede eski sahibe ait kalan binalar (1) `_recalcPlayerStats` içinde hâlâ tam `structScore` verir, (2) eski sahibi tarafından `handleUpgradeCell` ile yükseltilebilir ve `handleRemoveCell` ile yıkılıp %50 kaynak iadesi alınabilir, (3) kışın `_tickWinterSurvival` içinde ocak mesafe sıralamasına (`hearths`) dâhil edilip tarafsız bölgedeki askeri korurken oyuncunun kendi Ana Kalesindeki savunmacıyı dondurur. Ayrıca kış soğuğundan ölen birimler `MatchStats.losses` sayacına hiç yazılmaz.",
+      "evidence": "`sim_agent_10.js --mode=proofs` (P5, P6, P9): Tarafsız Zone 3'teki Maden `+35` puan sızdırdı, `handleUpgradeCell` `{ ok: true, label: \"Maden Ocağı Sv.2\" }` ve `handleRemoveCell` `{ ok: true, refundG: 44, refundW: 47 }` döndü. P9 `neutralCookCampHearthBug`: tarafsız bölgedeki Aşçı Kampı `hearthCap=6`'ya sayılmazken yanındaki asker hasar almadı (`false`), yerine oyuncunun kendi Ana Kalesindeki asker hasar aldı (`true`). P6: Kış soğuğu t=100.0s'de Okçuyu öldürdü ama `MatchStats.losses` `0 → 0` kaldı.",
+      "root_cause": "`server/blitz.js:3964` (`structScore`), `2047-2050` (`handleUpgradeCell`), `2201-2206` (`handleRemoveCell`) ve `3904` (`_tickWinterSurvival` `hearths`) `this.zoneOwners[s.zoneId] === p.id` kontrolünü atlar. `server/blitz.js:3937-3944` kış ölümü `this.units.delete(u.id)` çağırıp `this.stats.onUnitDeath` veya `this.stats.add(u.ownerId, 'losses')` çağırmaz.",
+      "severity": "P1",
+      "title": "Tarafsız Bölgedeki Binaların Puan/Yükseltme/Yıkım/Kış Ocağı Sızıntısı ve Kış Ölümlerinin MatchStats'tan Düşmemesi"
+    },
+    {
+      "description": "(1) `server/db.js:459` `saveMatchHistory` tanımlı olmasına rağmen sunucuda hiçbir yerden çağrılmaz; `match_history` tablosu kalıcı olarak 0 satırdır. (2) Oyuncunun 4 sandık yuvası doluyken 5. maçta kazandığı Altın Sandık sessizce kaybolur (`grantedChest: null`), ancak `_finishMatch()` istemciye yine `chestRarity: 'gold'` yollar. (3) Yaz/İlkbahar/Sonbahar açlığı (`p.starving`) birimlere `u.winterSick = true` ve `regenState = 2` (kırmızı donma ikonu) atar, belgelenen -%12 yerine -%15 hız cezası uygular ve geri çekilme/senkron tabur yürüyüşünde hız cezası ezilip yok sayılır. (4) `server/blitz.js:25` `UPKEEP_PER_UNIT`'i `undefined` olarak içe aktarır (`economy_config.js` dışa aktarmamış). (5) `economy_config.js:324` karakol yükseltme metni gerçek +%10/sv yerine +%5/sv yazar (`+%25` vs gerçek `+%50`). (6) Bot Faz 2C yükseltme adayı seçerken `!s.upg` filtresi koymadığı için 1 yapı yükselirken diğer tüm kamp yükseltmelerini bloke eder.",
+      "evidence": "`sim_agent_10.js`: Tüm 4 tam maç sonunda `matchHistoryRows: 0`; P7 5. galibiyette `grantedChest: null, activeChests: 4`; P6 yaz açlığında `{ season: \"summer\", winterStatus: \"hungry\", unitWinterSick: true, unitRegenState: 2 }`, `upkeepTopLevelExportType: \"undefined\"`, `outpostTooltipLv5: \"Ok 26 · +%25 verim\"` vs gerçek `50%`; P8 `phase2CBlockedOtherCampsWhileOneUpgrading: true`.",
+      "root_cause": "`server/blitz.js:6626-6650` `saveMatchHistory` çağırmaz ve `6646` `res.grantedChest` kontrolü yapmaz; `server/blitz.js:3890, 3843-3846, 5556-5568`; `server/economy_config.js:324, 369-384`; `server/blitz.js:6467-6475`.",
+      "severity": "P2",
+      "title": "Maç Geçmişinin Hiç Kaydedilmemesi, Dolu Sandık Rafında Sessiz Ödül Kaybı, Açlık/Kış Karışıklığı ve Bot Yükseltme Kilidi"
+    }
+  ],
+  "deep_logic_flaws": [
+    {
+      "impact": "8 dk maçta 8 oyuncu toplam 51.400 kaynak (24.794A + 26.606Y), 12 dk maçta 63.368 kaynak, 18 dk doğal maçta 174.095 kaynak (55.302A + 92.612Y + 26.181O) depo tavanında sessizce yandı. Altın ve yemek maçın %40–60'ında tavana yapışırken odun sürekli sıfıra yakın kalarak tek darboğaz oldu; 4 tam maçın hiçbirinde tek bir oyuncuda bile açlık (`starvingSec=0`) tetiklenmedi, böylece yemek/iaşe mekaniği fiilen devre dışı kaldı.",
+      "math_or_logic_issue": "`ECON_BUILDINGS.rates` (`server/economy_config.js:44-46`) ×2.4 ölçeklenirken (tek bir Sv.5 Aşçı Kampı verimli biyom + Sv.5 karakol ile `12.36 * 1.3 * 1.5 = 24.10 yemek/sn` üretir), `UPKEEP_PER_UNIT` (`0.07–0.14`), birim üretim yemek bedelleri (`1–3`) ve `storageCap` (`600–3000`) hiç büyütülmemiştir. Aynı anda Ana Kale taban odun üretimi Altın/Yemekten %20 düşük (`1.92..3.84` vs `2.40..4.80`), çoğu yapı odun-ağırlıklı ve tüm savaş/kurt ganimetleri yalnızca Altın+Yemek verir (0 Odun). Tek bir Sv.5 Aşçı Kampı 172 Atlıyı veya 344 Kılıçlıyı besleyebilmektedir.",
+      "title": "×2.4 Üretim Enflasyonu vs Ölçeklenmemiş İaşe/Depo ve Yapısal Odun Darboğazı (174.095 Kaynak Taşma Kaybı)"
+    },
+    {
+      "impact": "8 dk maçta maksimum kış hasarı `66.67s * 0.9 = 60 HP` olduğundan hiçbir sağlam birim (en düşük Okçu 90 HP) kıştan ölemez; 18 dk maçta ise kış 150 sn sürer (`135 HP` hasar) ama oyuncular 15. dakikaya kadar yüksek Sv.4–5 Aşçı Kamplarıyla (`21–28 hearthCap/kamp`) dev ocak kapasitesine ulaştığı için `long_18m`'de 150 sn kış boyunca `winterPoison=0, winterDeath=0` gerçekleşti. Buna karşın `hearthCap` sınırındaki bir oyuncuda tek bir asker doğuşu anlık %23.53 gıda üretimi çöküşüne yol açar.",
+      "math_or_logic_issue": "`server/economy_config.js:271-273` kış yemek çarpanını `hearthCap >= armyCount ? 0.85 : 0.65` biçiminde süreksiz adım fonksiyonu olarak uygular (`armyCount = hearthCap` → `0.85`, `hearthCap + 1` → `0.65`, tüm imparatorlukta anında `-%23.53` gıda uçurumu). Eşzamanlı olarak `server/blitz.js:3902` kış soğuğu hasarı sabit `0.9 HP/sn` iken kış süresi `SEASON_DURS[3] * (matchDur / 720)` ile ölçeklenir (8 dk: 66.67s, 12 dk: 100s, 18 dk: 150s).",
+      "title": "Kış Aş Ocağı Süreksiz Uçurumu (-%23.53 Anlık Düşüş) ve Maç Süresine Ölçeklenmemiş Kış Soğuk Hasarı"
+    },
+    {
+      "impact": "Oyuncu negatif yemek dengesinde (`netFood < 0`, ör. `-2.22/sn`) açlık yaşarken herhangi bir öldürme veya kurt ganimeti (+10 yemek) geldiği anda `_trainAcc = 0.99` bekleyen kışlalar anında yeni asker basıp yemeği tüketir ve iaşeyi daha da artırarak (`-2.22 → -2.36/sn`) açlık sarmalını derinleştirir. `tempo != 1` maçlarında ise `tr(gross - upkeep)` fonksiyonu `gross ≈ upkeep` noktasında türevsiz kırılma üretir: 8 dk (`tempo=1.35`) maçta `gross=20, upkeep=19.9` için `gross*1.35 - upkeep = +7.1/sn` olması gerekirken `tr(+0.1) = +0.135/sn` olur.",
+      "math_or_logic_issue": "`server/blitz.js:4021-4025` `tempo` çarpanını brüt gelire (`grossFood * tempo - upkeep`) değil net sonuca (`v > 0 ? v * tg : v`) uygular. Ayrıca `4035-4111` birim eğitimi, `rates.food < 0` veya `p.starving` olsa bile `p.food >= uCost` sağlanır sağlanmaz otomatik birim basmayı sürdürür; oyuncunun üretimi duraklatma kontrolü yoktur.",
+      "title": "Açlık–Ganimet Geri Besleme Tuzağı ve Net Yemek Üzerinde Süreksiz Tempo Formülü"
+    },
+    {
+      "impact": "8 dk maçta Sv.2 Kalede kalan `Human_1` (20 kışla, 195 ordu) Sv.5 Kaleye çıkan `Taşyürek`'i yenip 1. oldu (`8420 vs 7503`); 12 dk maçta 37 kışlayla `332` orduya, 18 dk maçta 32 kışlayla `365` orduya ulaştı. Ayrıca 18 dk maç sonunda `Human_1`'in 20.828 puanının 10.138,8'i (%48.7'si) `battleScore`'dan geldi; kod yorumundaki (`blitz.js:497`) \"asıl puan toprak ve krallıktan gelsin\" ilkesi uzun maçta tersine döndü. Ek olarak 8 dk ve 18 dk maçlar aynı kupa/altın/sandık ödülünü verdiği için 8 dk maçlar saatlik 2.25× daha fazla kalıcı ilerleme üretir.",
+      "math_or_logic_issue": "`CASTLE_LEVELS.maxZones` (`3,5,7,9,12`) `handleBuildCamp`'te hiç zorlanmaz (`getOutpostBuildCost` `hardMaxZones: 99` ve `k >= 6` sonrası `165Y/130O` sabit tavan), karakol bölgelerinde kışla üst sınırı `buildPerTypePerLvl = 1` ile Sv.5'te 10 kışlaya çıkar, `MAX_ARMY_CAP = null`'dur. `battleScore` kalıcı ve üst sınırsızdır (5.950 ölüm × ganimet × 0.3 + yapı/kale yıkımı). `_rewardForRank` (`blitz.js:6619-6624`) `matchDur` parametresini hiç almaz; `rewards.js:34` `Math.round` kullanımı alt/üst altın uçlarının gelme olasılığını iç tam sayılara kıyasla tam yarıya (`~0.50×`) düşürür.",
+      "title": "Kale Seviyesi vs Karakol Kışla Spam Dengesizliği, Uzun Maçta battleScore Dominansı ve Süresiz Ödül Ölçeği"
+    }
+  ],
+  "exact_file_and_line": [
+    "server/blitz.js:25",
+    "server/blitz.js:194-226",
+    "server/blitz.js:283-286",
+    "server/blitz.js:457",
+    "server/blitz.js:480-482",
+    "server/blitz.js:497-500",
+    "server/blitz.js:989-1008",
+    "server/blitz.js:1048-1162",
+    "server/blitz.js:1410-1477",
+    "server/blitz.js:1867-1935",
+    "server/blitz.js:1958-2018",
+    "server/blitz.js:2044-2104",
+    "server/blitz.js:2165-2215",
+    "server/blitz.js:2745",
+    "server/blitz.js:3642",
+    "server/blitz.js:3747-3758",
+    "server/blitz.js:3843-3846",
+    "server/blitz.js:3877-3947",
+    "server/blitz.js:3949-3966",
+    "server/blitz.js:4007-4111",
+    "server/blitz.js:4162",
+    "server/blitz.js:4475-4476",
+    "server/blitz.js:4518",
+    "server/blitz.js:4604-4605",
+    "server/blitz.js:4629-4631",
+    "server/blitz.js:4718",
+    "server/blitz.js:4730-4744",
+    "server/blitz.js:5556-5568",
+    "server/blitz.js:6026-6049",
+    "server/blitz.js:6387-6405",
+    "server/blitz.js:6467-6475",
+    "server/blitz.js:6619-6650",
+    "server/blitz.js:6743",
+    "server/blitz.js:6783-6799",
+    "server/economy_config.js:9",
+    "server/economy_config.js:27-31",
+    "server/economy_config.js:44-47",
+    "server/economy_config.js:55-69",
+    "server/economy_config.js:80-81",
+    "server/economy_config.js:93-99",
+    "server/economy_config.js:171-178",
+    "server/economy_config.js:202-216",
+    "server/economy_config.js:224-288",
+    "server/economy_config.js:318-326",
+    "server/economy_config.js:369-384",
+    "server/match_stats.js:38-62",
+    "server/match_stats.js:100-131",
+    "server/rewards.js:32-45",
+    "server/db.js:314-330",
+    "server/db.js:459-471",
+    "server/navgrid.js:749-886",
+    "server/unit_mechanics.js:47-49"
+  ],
+  "perf_metrics": [
+    {
+      "metric": "8 dk Kısa Maç (4.800 tik · tempo=1.35) Tik Süresi",
+      "notes": "41 adet >100 ms tik, 415 adet >50 ms tik; mevsim ortalamaları İlkbahar 12.07 / Yaz 24.76 / Sonbahar 33.92 / Kış 49.13 ms (Kış P99=130.99 ms). Tepe 537 birim, 554 yapı.",
+      "value": "ort 26.99 ms · P50 23.60 ms · P95 57.74 ms · P99 93.88 ms · max 280.56 ms"
+    },
+    {
+      "metric": "12 dk Standart Maç (7.200 tik · tempo=1.0) Tik Süresi",
+      "notes": "135 adet >100 ms tik, 976 adet >50 ms tik; Kış ort 62.14 ms, P99 180.45 ms; t=534.6s'de 940 ms tek tik takılması. Tepe 641 birim, 514 yapı; `nav.findPath` 91.011 çağrı (46.87 sn).",
+      "value": "ort 28.41 ms · P50 20.67 ms · P95 70.63 ms · P99 124.47 ms · max 940.17 ms"
+    },
+    {
+      "metric": "18 dk Uzun Doğal Maç (10.800 tik · tempo=0.85) Tik Süresi",
+      "notes": "627 adet >100 ms tik (%5.8), 2.411 adet >50 ms tik (%22.3); İlkbahar 11.36 / Yaz 35.74 / Sonbahar 60.23 / Kış 70.56 ms (Kış P99=297.41 ms). Tepe 695 birim (`armyCap=757`), 664 yapı.",
+      "value": "ort 40.27 ms · P50 30.76 ms · P95 109.46 ms · P99 225.82 ms · max 2959.52 ms"
+    },
+    {
+      "metric": "18 dk Uzun Stres Maçı (10.800 tik · tempo=0.85) Tik Süresi",
+      "notes": "Human_1 t=496.1s'de elendiği için birim tavanı 405'te kaldı (5 hayatta bot); yine de 191 adet >100 ms tik ve 640 yapıya ulaşıldı. `_runBotStep` 38.90 sn (12.36 ms/çağrı).",
+      "value": "ort 19.96 ms · P50 14.62 ms · P95 46.20 ms · P99 133.96 ms · max 318.62 ms"
+    },
+    {
+      "metric": "18 dk Maç CPU Sıcak Nokta Dağılımı (toplam 434.9 sn `_tick`)",
+      "notes": "`nav.findPath` 219.017 çağrı (0.793 ms/çağrı), `_assignUnitPath` 128.185 çağrı (133.56 sn), `_assignGroupPaths` 3.072 çağrı (85.89 sn, 27.96 ms/çağrı), `_broadcastState` 10.799 çağrı (30.99 sn), `_runBotStep` 28.59 sn.",
+      "value": "_tickUnits %77.9 (338.69 sn) · nav.findPath %39.9 (173.64 sn) · _broadcastState %7.1 (30.99 sn)"
+    },
+    {
+      "metric": "Ağ Durum Paketi Boyutu (`continent:state`) & Yayın Sıklığı",
+      "notes": "`contestedZones.size > 0` nedeniyle 10.800 tikin 10.799'unda (%99.99) 100 ms arayla tam JSON basılır: 18 dk maçta oyuncu başı ~2.04 MB/sn, 8 oyunculu tek oda ~16.3 MB/sn çıkış. Heap artışı +63.3–87.5 MB.",
+      "value": "8 dk: 165.1 KB · 12 dk: 175.5 KB · 18 dk: 203.7 KB / 100 ms tik"
+    },
+    {
+      "metric": "Depo Tavanı (`storageCap`) Toplam Taşma Kaybı (8 Oyuncu)",
+      "notes": "18 dk maçta tek başına `Human_1` 92.653 kaynak kaybetti (23.067A + 52.674Y + 16.912O). Odun 7/8 oyuncuda 0 sn tavana değdi; Altın ve Yemek maçın %40–60'ında tavana kilitlendi. 9999→cap sessiz ganimet kaybı: 32–49 olay/maç.",
+      "value": "8 dk: 51.400 · 12 dk: 63.368 · 18 dk stres: 98.065 · 18 dk doğal: 174.095 kaynak"
+    },
+    {
+      "metric": "Sandık Olasılık Denetimi (`Rewards.rollChest`, 200.000 Monte Carlo)",
+      "notes": "Öğe oranları hedeflerle tam uyumlu (`0.351 / 0.601 / 1.000 / 1.000`), sıfır NaN/undefined; ancak `Math.round` kullanımı `gold[0]` ve `gold[1]` uç değerlerinin sıklığını iç değerlerin tam yarısına (`0.483–0.549×`) indirir. Tüm kozmetikler varken kopya altın ortalaması: wood 65.8, silver 136.1, gold 278.4, royal 473.2.",
+      "value": "ort altın (boş envanter): wood 45.1 · silver 85.0 · gold 160.1 · royal 324.9 · uç/orta oranı 0.50×"
+    }
+  ],
+  "reasoning_summary": "Ajan 10 olarak `server/economy_config.js`, `server/blitz.js`, `server/rewards.js`, `server/match_stats.js` ile bunlara bağlı `server/lobby.js`, `server/db.js`, `server/unit_mechanics.js`, `server/navgrid.js` ve `server/heroes/*` modülleri satır satır incelendi; çalışma ağacı (`git status --short` boş) tek bayt değiştirilmeden, `sim_agent_10.js` ile 9 deterministik istismar/mantık kanıtı (P1–P9 + çift karakol repro) ve 4 tam 8 oyunculu hızlandırılmış maç (8 dk / 4.800 tik, 12 dk / 7.200 tik, 18 dk doğal / 10.800 tik ve 18 dk stres / 10.800 tik) baştan sona koşturuldu.\n\nDört adet P0 kritik hata kanıtlandı: (1) Sv.2+ Kışla yıkımında `BARRACKS_ECONOMY.upgradeCost` içinde `wood` olmaması yüzünden `p.wood = NaN` olur ve JS `NaN < cost` yanlışlığıyla sonsuz bedava odun açığı oluşur; (2) Kademe 4–6 kule inşa-yık döngüsü `spentTier()` kümülatif varsayımıyla her döngüde +30A/+29O net kaynak çoğaltır ve sabit `9999` tavanıyla depo sınırını aşar; (3) `MAX_ARMY_CAP = null` ve karakol bölgelerinde kışla sınırının olmaması 18 dk maçta 695 birime ve 219.017 A* çağrısına yol açarak 100 ms sunucu tik bütçesini çökertir (P95=109.5 ms, P99=225.8 ms, max=2.96 sn, 627 adet >100 ms tik, 203.7 KB/tik yayın); (4) elenen oyuncular `battleScore` + `structScore` koruduğu için `_finishMatch()` sıralamasında 1. olup ödül çalarken `MatchStats` grafiğinde 0 görünür. Ayrıca 18 dk simülasyonda yakalanan kale yıkımı sonrası çift/çoklu karakol devri (`maxOutpostCount=13 > peakZones=10`), 8/18 dk `tempo` asimetrisi (Şövalye/Atlı/Okçu eğitimi ve HUD hızları `tempo` almıyor, fetih barış süresi sabit 60 sn), sabit `9999` ganimetlerin bir tik sonra `storageCap`'e sessizce kırpılması, tarafsız bölge bina/ocak sızıntıları, `match_history` tablosunun hiç yazılmaması ve `×2.4` üretim enflasyonuna karşı ölçeklenmemiş iaşe/depo nedeniyle 18 dk maçta 174.095 kaynağın tavanda yanması tam sayısal kanıtlarla doğrulandı.",
+  "repro_steps": [
+    "1. Deterministik P1–P9 ekonomi/istismar/mantık/ödül kanıtları: `node \"C:\\Users\\Emircan\\.gemini\\antigravity\\brain\\c4d0f90a-652a-47f8-aa42-7feb811e8eef\\scratch\\sim_agent_10.js\" --mode=proofs` (çıktı: `sim_agent_10_proofs.json`; NaN odun, Kademe 4–6 kaynak çoğaltma, Sv.5 Maden 17A/17O iade, 9999→600 ganimet silinmesi, tempo asimetrisi, elenen 1.lik, kış ocak uçurumu, kış ölümü kayıp sayacı, 5. sandık kaybı, 200k `rollChest` denetimi, bot Faz 2C yükseltme kilidi ve P9 barış/tarafsız ocak/açlık tuzağı).",
+    "2. 8 dk (kısa, 4.800 tik, tempo=1.35) 8 oyunculu tam maç simülasyonu: `node \"C:\\Users\\Emircan\\.gemini\\antigravity\\brain\\c4d0f90a-652a-47f8-aa42-7feb811e8eef\\scratch\\sim_agent_10.js\" --mode=short` (çıktı: `sim_agent_10_short.json`).",
+    "3. 12 dk (standart, 7.200 tik, tempo=1.0) 8 oyunculu tam maç simülasyonu: `node \"C:\\Users\\Emircan\\.gemini\\antigravity\\brain\\c4d0f90a-652a-47f8-aa42-7feb811e8eef\\scratch\\sim_agent_10.js\" --mode=standard` (çıktı: `sim_agent_10_standard.json`).",
+    "4. 18 dk (uzun doğal & stres, 10.800 tik, tempo=0.85) 8 oyunculu tam maç simülasyonları: `node \"...\\sim_agent_10.js\" --mode=long` ve `--mode=stress` (çıktılar: `sim_agent_10_long.json`, `sim_agent_10_stress.json`).",
+    "5. Çift Sınır Karakolu devri repro: Oyuncu A komşu bölgeye Sv.5 Karakol (code 17) diker → Oyuncu A'nın Ana Kalesi (99) yıkılır (bölge `null` olur, Sv.5 karakol hayatta kalır) → Oyuncu B aynı bölgeye Sv.1 Karakol diker → `_transferZoneStructures` eski Sv.5 karakolu da B'ye devreder (aynı bölgede 2 canlı karakol, maliyet k=2, `_zoneTypeLimit` Sv.1 vs `computeResourceRates` Sv.5, silinemez).",
+    "6. Canlı sunucu & git temizlik doğrulaması: `GET http://127.0.0.1:3000/api/lobbies` (`200 OK`, `timeScale: 1`) ve `git status --short` (tamamen boş, sıfır dosya değişikliği)."
+  ],
+  "role": "Ekonomi, Depo Kapasitesi & Uzun Maç Oyuncusu",
+  "tested_modules_or_flows": [
+    "server/economy_config.js (CASTLE_LEVELS, ECON_BUILDINGS, SEASON_ECON_MULT, UPKEEP_PER_UNIT, OUTPOST_CONFIG, BARRACKS_ECONOMY, computeArmyUpkeep, computeHearthCap, computeResourceRates, getOutpostBuildCost, getStructureUpgradeSpec)",
+    "server/blitz.js (8 dk / 4.800 tik, 12 dk / 7.200 tik, 18 dk doğal & stres / 10.800 tik tam 8 oyunculu maç döngüsü, calcStructSpent/Refund, handleBuildBatch, handleBuildCamp, handleUpgradeCell, _removeStructsByIds, _tickWinterSurvival, _tickRallyRegen, _transferZoneStructures, _runBotStep, _recalcPlayerStats, _finishMatch, _broadcastState)",
+    "server/rewards.js (200.000 Monte Carlo rollChest denetimi, duplicate altın iadesi, dailyQuestIds)",
+    "server/match_stats.js (onUnitDeath, trackZones, sample, summary, history vs standings tutarlılığı)",
+    "server/db.js (claimMatchReward atomik çift-ödül koruması, 4 sandık yuvası sınırı, applyQuestStats, monthly_scores, match_history arşivleme kontrolü)",
+    "server/lobby.js (LOBBY_CFG.durations: short 480s/1.35x, standard 720s/1.0x, long 1080s/0.85x) & canlı sunucu /api/lobbies kontrolü",
+    "server/navgrid.js & server/unit_mechanics.js (uzun maçta A* findPath profili, MAX_ARMY_CAP=null ve birim ayrıştırma/yayın yükü)"
+  ]
+}

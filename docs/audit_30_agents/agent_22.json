@@ -1,0 +1,330 @@
+{
+  "agent_id": "agent_22",
+  "architectural_fix_plan": [
+    "[P0-1] FP 3B Kare Sırası (BEFORE_RENDER) Düzeltmesi — `client/js/fp/index.js:25`: `dive` ve `camera` modüllerini `ground`, `sky`, `water`, `weather`, `flora`, `structures`, `units`, `viewmodel`, `juice` modüllerinin ÖNÜNE taşı (`['guard', 'input', 'motion', 'combat', 'net', 'dive', 'camera', 'ground', 'sky', 'water', 'weather', 'flora', 'structures', 'units', 'viewmodel', 'juice']`) ve `camera.update()` sonunda tek sefer `camera.updateMatrixWorld()` çağır. Böylece tüm 3B modüller aynı karenin güncel görünüm/projeksiyon matrisini kullanır; `units.js:609` (3.4 m), `structures.js:653` (`+ 2 + d * 0.1`) ve `ground.js:496` (`d < 12`) şişirilmiş frustum payları küçültülerek %15-25 gereksiz çizim elenir ve 1 karelik pop-in/billboard gecikmesi kalkar.",
+    "[P0-2] FP 3B Sıfır-Tahsis Sözleşmesi (§1.3 & §12) Temizliği: (a) `client/js/fp/structures.js:682` `models.values()` yerine modül düzeyinde düz `modelList = []` dizisi kullan; `onState()` içindeki string key (`t${t.id}`, `d${d.z}`, `wall_${mat}_${A[0]}`) yerine sayısal anahtarlar (`id * 8 + tag`) ve düz dizi iterasyonu kullan; (b) `client/js/fp/flora.js:419` `R.cells.addUpdateRange(0, k * 4)` yerine `units.js:197` örneğindeki gibi halka başına önceden ayrılmış `{ start: 0, count: 0 }` nesnesini doğrudan `R.cells.updateRanges[0]` üzerinden güncelle; (c) `client/js/fp/hud.js:731-738` hasar yaylarında `lastOp` ve `lastDeg` sayısal önbelleği ekle (yalnız tam sayı/ondalık basamak değiştiğinde DOM yaz), pusulayı (`hud.js:706`) açı eşiği ≥ 0.005 rad (~0.3°) ve tek bir ön-hazırlanmış katmanlı canvas kaydırmasıyla çiz; `hud.js:415` `String(cnt)` çağrısını dirty-check içine al.",
+    "[P0-3] `client/js/perf.js:155-163,218-224` WebGL Draw-Call Kancası Sıfır-Tahsis & Temiz Kapatma: `(...a)` rest-array tahsisini kaldırıp sabit imzalı sarıcılar (`drawArrays(mode, first, count)`, `drawElements(mode, count, type, offset)`) ile doğrudan `origDA.call(gl, mode, first, count)` kullan; sadece dev/profil modunda etkinleştir ve `destroy()` içinde orijinal `gl.drawArrays`, `gl.drawElements`, `loop.callback` ile `postrender` dinleyicisini geri yükle.",
+    "[P0-4] Phaser 2B `BlitzScene.update()` ve `worldfx.js` / `daynight.js` / `mapTiles.js` GC Fırtınası Tasfiyesi: (a) `client/js/worldfx.js:333-343` `unitsMap.values()` iç döngüsünü kaldır; ot öbeklerini (tufts) ızgara hücrelerine (spatial hash grid, ör. 2×2 karo) indeksle ve birim listesini düz dizi olarak tek geçişte gez (O(Tufts×Units) → O(Units)); (b) `client/js/scene.js:127-137,5531-5601` + `client/js/unitfx.js:55-65`: `Math.hypot` yerine `Math.sqrt(dx*dx+dy*dy)`, `dirToFace` için dönüş nesnesi yerine 2 bitlik paketlenmiş tamsayı (`(faceIdx << 1) | flip`) ve `UnitArt.key` için başlatmada doldurulmuş 3 boyutlu lookup tablosu (`cache[kind][anim][face]`) kullan; `unitSprites` için paralel düz dizi (`unitList`) tut; (c) `client/js/scene.js:1120-1169` `waterFxGfx` kıyı şeridi köpüğünü her kare tüm kıta için yeniden üçgenlemek yerine kameranın `worldView` sınırına göre kırp (viewport culling) veya önceden pişirilmiş kıyı şeridi dokusu/shader'ı kullan; (d) `client/js/scene.js:3589-3607` her birimde 2 `Phaser.Graphics` + 1 `Ellipse` (4 GameObject) yerine gölge ve seçim halkalarını tek bir paylaşımlı `unitUiGfx` veya atlas sprite'ı olarak çiz; (e) `client/js/mapTiles.js:284-406` `JSON.stringify`/`JSON.parse` ve her kare dizi/string imzası yerine sayısal dirty bayrakları ve sabit pool dizileri kullan; (f) `client/js/daynight.js:380-669` gündüz `night < 0.01` iken erken dön, `lm.stamp` parametre nesnesini yeniden kullan, `nChildren` yerine ekleme/çıkarma kancası ile normal-map kirli listesi tut; (g) `client/js/scene.js:4531-4542` `_showSelBoxHud` içinde `innerHTML` yazımını yalnızca metin değiştiğinde yap ve `offsetWidth/offsetHeight` okumasını bir sonraki `requestAnimationFrame`'e veya sabit genişlik hesabına ayır; `scene.js:4910-4912` `window` dinleyicilerini `shutdown`/`destroy` olayında kaldır.",
+    "[P1-1] FP 3B Prewarm & Adaptif MSAA / Gölge Haritası Optimizasyonu (`client/js/fp/renderer.js`, `units.js`, `ground.js`, `viewmodel.js`): (a) `renderer.js:358-385` `warmDraw` içinde `o.castShadow === false` iken `renderer.shadowMap.needsUpdate = true` çalıştırma ve prewarm boyunca `hdr` yerine `samples: 0` olan 32×32 geçici bir `WebGLRenderTarget` kullanarak ~150× tam çözünürlüklü 4× MSAA `blitFramebuffer` ile gereksiz 2048² gölge geçişlerini tamamen ortadan kaldır; `objs.map` yerine tek bir `Uint32Array(objs.length)` kullan; (b) `renderer.js:156-167,177-178` `scale < 1` iken `three.module.js:13659` tam `hdr.width × hdr.height` MSAA blit yaptığından, düşük çözünürlük modunda ya `hdr.setSize(w, h)` (histerezisli kademeli boyutlandırma) uygula ya da `scale < 0.9` olduğunda MSAA'yı 0'a indir (veya `gl.blitFramebuffer` yalnızca `(0,0,w,h)` bölgesini çözen özel resolve kullan); (c) `units.js:589,618` `shadowEnd` sabitini `sun.shadow.camera` dünya pozisyonu + `shadowR` kutusuyla (ileri kayma + dalışta 4× büyüme dahil) senkronize et ve `m.casters === 0` olan birim ağlarında `castShadow = false` yaparak 0-örnekli gölge draw-call'larını kes; (d) `ground.js:301,604` `fpGround` için `castShadow = false` (veya yalnızca yakın CDLOD katmanları) ve `fpStakes` için frustum/mesafe culling ekle; (e) `viewmodel.js:404-409` `fpKomutanGölgesi` dummy ana-geçiş shader'ını kaldırıp `proxy.layers.set(2)` + `sun.shadow.camera.layers.enable(0); sun.shadow.camera.layers.enable(2)` (bkz. `three.module.js:9542`) ile ana renk geçişinden sıfır maliyetle çıkar.",
+    "[P1-2] GPU Tampon Kısmi Yükleme (`updateRanges`), Trample Dirty-Flag ve `flora.js` / `ground.js` Sızıntı Onarımı: (a) `client/js/fp/flora.js:463-480` ezilen piksel sayacı (`trampleDirty` / `activeTexels`) tut; hareket eden birim veya azalan texel yoksa `trample.needsUpdate = true` (64 KB/kare) ve 16.384 texel taramasını atla; (b) `flora.js:493-508` `upload()` fonksiyonunda `try/finally` ile `g.dispose()`, `mesh.material.dispose()` ve `target.dispose()` çağırarak mevsim değişimindeki GPU bellek sızıntısını kapat; (c) `ground.js:353-358,371-376` iptal durumunda `bmp.close()` ve `src.dispose()` çağır; `ground.js:530` `aNode` için yalnız `0 .. nCount*4` aralığını önceden ayrılmış `updateRanges[0]` ile yükle ve kamera durağanken (Δpos < 1 cm, Δdir < 1e-4) CDLOD yüklemesini atla; (d) `structures.js:540,600,624` ve `juice.js:795` için yalnız aktif yazılan eleman aralığına (`0 .. L.n * stride` / `0 .. activeVerts * 3`) `updateRanges` uygula; `juice.js:99` `Stream.flush` içinde `instanceCount = this.cap` yerine halka tampon aktif penceresi veya kompakt aktif liste ile `instanceCount`'ı yaşayan eleman sayısına sınırla; (e) `weather.js:85` `instanceCount`'ı aktif yağış/ortam bileşenine göre dinamik kırp (yağış yoksa yalnız ortam parçacıklarını çiz).",
+    "[P1-3] Shader TMU/ALU Darboğazları & Küresel PointLight Tasfiyesi: (a) `client/js/fp/structures.js:704` sahneye kalıcı 3 `THREE.PointLight` eklemek yerine gece/meşale aydınlatmasını ya `uNight > 0.05` iken görünür/aktif olan tek bir shader uniform dizisine (`uTorchPos[3]`, `uTorchCol[3]`) taşı ya da gündüz sahneden ayırıp kalite değişiminde güncelle (tüm sahne PBR/Lambert shader'larında 3× nokta ışık BRDF maliyetini gündüz sıfırlar); (b) `client/js/fp/ground.js:65` çift `texture2D(uGeo, vGeo)` örneklemesini tek değişkene indir (`vec4 geo = texture2D(uGeo, vGeo); vec2 g = geo.xy * 2.0 - 1.0;`); uzak mesafede (`dist > 28m`) triplanar/dual-offset detayı sadeleştir; (c) `client/js/fp/water.js:31-91` 34 m ötesinde `w == 0.0` olan yüksek frekanslı `slope()` 3× doku örneklemesini `if (w > 0.001)` dalıyla atla ve su diskini görüş konisi (frustum) yarım-halkasına veya parçalara böl; (d) `client/js/fp/flora.js:84-168` Ring 0 çim yoğunluğunu/vertex doku okumalarını (`uGeo` + `uMaskA/B` + `uTintA/B` + `uTrample`) hücre başı önbelleklenmiş attribute/LOD ile azalt ve ağaç `customDepthMaterial` içinde `uKeep == (0,1)` iken `discard` içermeyen ayrı derinlik shader'ı kullanarak donanım Early-Z/Hi-Z'yi geri kazan; (e) `client/js/fp/sky.js:367-386` `envTick()` PMREM adımını `renderer.js`'deki `gpu.begin()/gpu.end()` ölçüm penceresine dahil et ki adaptif ölçekleyici gerçek GPU süresini görebilsin.",
+    "[P2-1] Web Worker (`jobs.js`) Havuzu, Zero-Copy Transfer ve Tekil Varlık Önbelleği: `client/js/fp/jobs.js:17-38` içinde her çağrıda `new Worker()` + `terminate()` yerine 1–2 kalıcı uzun ömürlü Worker havuzu kullan; `ground_data.js:3` ve `flora_data.js:4`'ün yalnızca `toHalfFloat`/`Box3` için ~700 KB `three.module.js` içe aktarmasını 15 satırlık saf JS yardımcılarıyla değiştir; `compute()` gönderiminde TypedArray transfer listesi desteği ekle ve `buffers(o)` içinde `v instanceof ArrayBuffer` kontrolünü ekleyip `Array.isArray` düz veri dizilerinde özyinelemeli `Object.values()` taramasını atla; `pack.js` paketlerini ve `.webp` görsellerini ana iş parçacığında bir kez indirip `ArrayBuffer`/`ImageBitmap` olarak Worker'a paylaş/devret (4× `map_*.kfp` ve 3× `map_*_*.webp` tekrarlı ağ/decode maliyetini 1×'e indir).",
+    "[P2-2] 2B Hava Durumu (`weather.js` & `weather_gpu.js`) Optimizasyonu: `client/js/weather.js:84,202` bağlı fonksiyon referansı (`this._boundLoop = (t) => this._loop(t)`) kullan, `PAL` dizisini modül sabitine taşı, `rgba` renk dizelerini ön-hesaplanmış palet/globalAlpha ile değiştir ve yaprakları önceden damgalanmış 4 küçük offscreen canvas ile `drawImage` et; `client/js/weather_gpu.js:239,278-279,308-452` içinde `frostOp` karşılaştırmasını tamsayı `Math.round(frostOp * 100)` ile yap, `container.setPosition/setScale` çağrılarını yalnız zoom/boyut değişince yap ve aktif olmayan hava türlerinin (445 slotun ~%80'i) döngülerini `if (amt <= 0.015)` bayrağıyla tamamen atla (veya gizli bayrağını yalnızca geçiş anında bir kez indir)."
+  ],
+  "critical_bugs": [
+    {
+      "description": "Phaser 2B WebGL bağlamında `gl.drawArrays` ve `gl.drawElements` üzerine kurulan draw-call sayacı, HER BİR çizim çağrısında `(...a)` rest-parametresi ile yeni bir JS Dizisi tahsis edip spread çağrısı yapıyor. Ayrıca `destroy()` metodu monkey-patch edilen `gl.drawArrays`/`gl.drawElements`, `loop.callback` ve `postrender` dinleyicisini asla geri almıyor.",
+      "evidence": "client/js/perf.js:155-163 — `const origDA = gl.drawArrays.bind(gl); const origDE = gl.drawElements.bind(gl); gl.drawArrays = (...a) => { this._frameDrawCalls++; return origDA(...a); }; gl.drawElements = (...a) => { this._frameDrawCalls++; return origDE(...a); }; this.game.events.on('postrender', () => { this.lastDrawCalls = this._frameDrawCalls; this._frameDrawCalls = 0; });` | client/js/perf.js:218-224 — `destroy()` yalnız `visibilitychange`/input dinleyicilerini siliyor.",
+      "root_cause": "Variadic arrow wrapper `(...a)` her WebGL draw çağrısında V8 heap üzerinde yeni bir `Array` oluşturur (saniyede 3.000–15.000+ geçici dizi) ve bağlı `origDA`/`origDE` closure'ları üzerinden GC baskısı yaratır; `destroy()` temizliği eksik olduğundan oyun/sahne yeniden başlatıldığında closure ve eski `PerfGovernor` örneği bellekte tutulur.",
+      "severity": "P0",
+      "title": "perf.js: Her WebGL Draw Call'da Heap Dizi Tahsisi ve Kalıcı Monkey-Patch Sızıntısı"
+    },
+    {
+      "description": "FP 3B ana döngüsünde `dive` ve `camera` modülleri `BEFORE_RENDER` dizisinin en sonunda çalışıyor. Bu nedenle `ground`, `sky`, `water`, `weather`, `flora`, `structures`, `units` ve `juice` modüllerinin TAMAMI frustum culling, CDLOD düğüm seçimi, birim LOD, su diski konumlandırması, hava billboard sağ-vektörü (`uRight`), sis yüksekliği (`camera.position.y`) ve güneş ışığı görünüm dönüşümlerini 1 KARE ESKİ kamera matrisiyle hesaplıyor (`structures.js:638` ayrıca `camera.updateMatrixWorld()` bile çağırmıyor).",
+      "evidence": "client/js/fp/index.js:25 — `const BEFORE_RENDER = ['guard', 'input', 'motion', 'combat', 'net', 'ground', 'sky', 'water', 'weather', 'flora', 'structures', 'units', 'viewmodel', 'juice', 'dive', 'camera'];` | client/js/fp/units.js:609 — `sphere.radius = d < 35 ? 3.4 : 2; // kamera bu kareden sonra oynar; yakındakinin gölgesi kadraja girebilir` | client/js/fp/structures.js:638,653 — `vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);` ... `ball.radius = h + r.r + 2 + d * 0.1; // pay: gölgesi görünenler ve bu kare dönen kamera` | client/js/fp/weather.js:106,114 — `m = ctx.camera.matrixWorld.elements;` ... `uni.uRight.value.set(m[0], m[1], m[2]);` | client/js/fp/sky.js:339 — `const cy = ctx.camera.position.y`.",
+      "root_cause": "Kamera dönüşü/konumu `dive` ve `camera` modüllerinde güncellenmeden önce tüm 3B dünya modülleri güncelleniyor. Bu gecikmeyi gizlemek için modüllere aşırı şişirilmiş bounding sphere payları (+2m + 0.1*d, 3.4m birim küresi, d < 12m zemin bypass'ı) eklenmiş; buna rağmen hızlı fare dönüşünde veya dalış sırasında kenarlarda 1 karelik nesne pop-in'i, kaymış yağmur/kar billboard'ları ve gecikmeli su/sis güncellemeleri oluşuyor.",
+      "severity": "P0",
+      "title": "FP 3B Kare Sırası Hatası: Tüm Culling, CDLOD, Su, Hava ve Gökyüzü 1 Kare Eski Kamera Matrisiyle Çalışıyor"
+    },
+    {
+      "description": "`client/js/fp/structures.js:682` her karede `models.values()` üzerinde `for..of` çalıştırarak `SOZLESME.md §12` sıfır-tahsis kuralını doğrudan ihlal ediyor. Ek olarak 10 Hz `onState()` akışında her paket için yeni template string anahtarları ve `cells.values()` iteratörü tahsis ediliyor.",
+      "evidence": "client/js/fp/structures.js:682 — `for (const m of models.values()) if (m.ready) { flush(m.hi, quality.shadows); flush(m.lo, false); }` | client/js/fp/structures.js:279,311,326,353,358 — ``upsert(`t${t.id}`, ...)``, ``upsert(`d${d.z}`, ...)``, `upsert(totemIds[i] + d.z, ...)`, `for (const r of cells.values())`, ``upsert(`wall_${mat}_${A[0]}`, ...)``. | Karşılaştırma: `client/js/fp/SOZLESME.md:107` — \"`Map`/`Set` üstünde `for…of` yerine düz liste\".",
+      "root_cause": "`models` bir `Map` olarak tutulup her karede `.values()` ile yeni `MapIterator` nesnesi ayrılıyor; `onState` içinde de sayısal kimlikler yerine her 100 ms'de yüzlerce yapı/duvar/totem için yeni string anahtarlar üretiliyor.",
+      "severity": "P0",
+      "title": "structures.js: Her Karede MapIterator Tahsisi ve 10 Hz String Anahtar Fırtınası (§12 İhlali)"
+    },
+    {
+      "description": "`client/js/fp/flora.js:419` her karede 3 çim halkasının her biri için `R.cells.addUpdateRange(0, k * 4)` çağırıyor. Three.js `BufferAttribute.addUpdateRange()` her çağrıda `this.updateRanges.push({ start, count })` ile yeni bir JS nesnesi tahsis ediyor (kare başına 3, saniyede 180–360 nesne). Aynı projedeki `units.js:197` bu Three.js tuzağını özellikle belgeleyip kaçınırken `flora.js` bu hataya düşmüş.",
+      "evidence": "client/js/fp/flora.js:419 — `if (k) { R.cells.clearUpdateRanges(); R.cells.addUpdateRange(0, k * 4); R.cells.needsUpdate = true; }` | Karşılaştırma: `client/js/fp/units.js:197` (sabit `range` nesnesi ile `updateRanges` yeniden kullanımı).",
+      "root_cause": "Three.js `addUpdateRange` dahili olarak her çağrıda yeni bir `{ start, count }` nesnesi oluşturur; `clearUpdateRanges()` ise diziyi sıfırlar. Her kare 3 halka için sürekli çöp nesne birikir.",
+      "severity": "P0",
+      "title": "flora.js: Her Karede 3× addUpdateRange() ile Gizli Heap Nesnesi Tahsisi (§1.3 İhlali)"
+    },
+    {
+      "description": "`client/js/fp/hud.js:731-738` aktif her hasar yayı (en fazla 4) için HER KAREDE dirty-check yapmadan `.toFixed(2)` ve `` `rotate(${...toFixed(1)}deg)` `` stringleri üretip hem `style.opacity` hem `style.transform` DOM yazımı yapıyor (opaklık ilk 487 ms boyunca sabit `a.k` olmasına ve oyuncu kamerayı çevirmemesine rağmen). Ek olarak hareket/dönüş/dayanıklılık değişen her karede template string üretiliyor ve pusula yalnızca 0.0009 rad (~0.05°) dönüşte yüksek DPI 2D canvas'ı baştan çizip GPU'ya yüklüyor.",
+      "evidence": "client/js/fp/hud.js:731-738 — `a.el.style.opacity = (a.k * Math.min(1, 1.6 * (1 - t))).toFixed(2); a.el.style.transform = \\`rotate(${((a.a + p.yaw) * DEG).toFixed(1)}deg)\\`;` | client/js/fp/hud.js:706 — `if (marksDirty || Math.abs(p.yaw - lastYaw) > 0.0009) { lastYaw = p.yaw; marksDirty = false; drawCompass(); }` | client/js/fp/hud.js:711,713,135,415 — ``E.mapCv.style.transform = `translate3d(${mx}px,${mz}px,0)`;``, ``E.cone.style.transform = `rotate(${deg}deg)`;``, `String(cnt)` dirty-check öncesi tahsis.",
+      "root_cause": "Hasar yaylarında önceki string/sayısal değer önbelleği yok; pusula çizimi her fare hareketinde 48'e kadar `Path2D` stroke/fill + tam canvas temizliği ve compositor texture upload'ı tetikliyor.",
+      "severity": "P0",
+      "title": "FP hud.js: Hasar Yaylarında Dirty-Check'siz Her Kare DOM/String Yazımı ve Aşırı Pusula Canvas Yeniden Çizimi"
+    },
+    {
+      "description": "Phaser 2B ana döngüsünde (`BlitzScene.update()` ve alt çağrıları) her karede yoğun GC fırtınası ve CPU geometrik yeniden üçgenleme oluşuyor: 150 görünür birimde saniyede ~9.000 `{face,flip}` nesnesi, 9.000–36.000 `UnitArt.key` template stringi, 27.000 variadic `Math.hypot` çağrısı; her karede `setSoundscape({...})`, `_computeSoftSeasonState`/`_syncSoftSeasonLayers` kapanış ve nesneleri, `mapTiles.js` dizi/string/MapIterator + pan/zoom'da `JSON.stringify`/`JSON.parse`, `waterFxGfx.clear()` ile tüm kıta kıyısının viewport culling olmadan 2× yeniden üçgenlenmesi, `_drawRallyPennant`/`_updateUpgradeBadges`/`_updateStrategicArmyMarkers` dizi/kapanış/Graphics üçgenlemeleri ve `daynight.js` gündüz bile nesne+`.map()` tahsisi + gece 237+ `stamp()` seçenek nesnesi. Ayrıca `_showSelBoxHud` `innerHTML` yazıp hemen `offsetWidth`/`offsetHeight` okuyarak her kutu sürükleme karesinde zorunlu senkron reflow yaratıyor.",
+      "evidence": "client/js/scene.js:5531-5601 — `for (const u of this.unitSprites.values())` + `Math.hypot` ×3 (:5533, :5546, :128) + `dirToFace` `{ face, flip }` (:127-137) + `UnitArt.key` `` `${kind}_${a}_${fc}` `` (`client/js/unitfx.js:59`) | client/js/scene.js:5427-5435 — `setSoundscape({...})` | client/js/scene.js:692-725,776,804 — `smooth` & `ovKeyOf` closures + object/string | client/js/scene.js:1120-1169 — `waterFxGfx.clear()` tüm kıyı 2× üçgenleme | client/js/scene.js:5513 — `` `t_${...}` `` | client/js/scene.js:6150-6601 — `flagPts.map`, `list=[]`, `clusters`, `shPts.map`, `ub.bg.clear()` | client/js/scene.js:4531,4541-4542 — `el.innerHTML = html; ... el.offsetWidth; el.offsetHeight;` | client/js/scene.js:4910-4912 — anonim `window.addEventListener` sızıntısı | client/js/mapTiles.js:284-406 — `layers=[]`, `.map().join()`, `JSON.stringify`/`JSON.parse` | client/js/daynight.js:380-383,443,452,474-669 — gündüz `NIGHT_SPRITE_MUL.map(...)`, gece O(U×L) & 237 `stamp({...})`, `nChildren !== this._nmChildN` tam sahne taraması.",
+      "root_cause": "RTS 2B sahnesi sıfır-tahsis disiplini olmadan fonksiyonel kalıplar (`.map`, spread, inline nesneler, template anahtarlar, `Map.values()`) ve her kare CPU `Phaser.Graphics.clear()` geometrisi üzerine kurulmuş; ayrıca her birim 4 ayrı GameObject (`spr`, `Ellipse` shadow, 2× `Graphics` ring) ve depth sırasıyla iç içe geçen pipeline/Text/Graphics nesneleri WebGL sprite batching'ini sürekli parçalıyor (`scene.js:3589-3607, 1904`).",
+      "severity": "P0",
+      "title": "Phaser 2B (scene.js / unitfx.js / daynight.js / mapTiles.js): Her Kare Dev GC Fırtınası, Viewport Culling'siz Kıyı Üçgenleme, Batch Kırılması ve Zorunlu Reflow"
+    },
+    {
+      "description": "`client/js/worldfx.js:333-343` `Foliage.update()` içinde, görünür her ot öbeği (440 adede kadar) için iç döngüde `for (const u of unitsMap.values())` çalıştırılıyor. Bu hem O(Tufts × Units) (40.000+ iterasyon/kare) karmaşıklık yaratıyor hem de kare başına 200+ `MapIterator` nesnesi tahsis ediyor. Ek olarak `unitfx.js:218-251,317-329,396` havuzsuz `add.particles` + `delayedCall` kapanışları, 40 ayrı `Phaser.Graphics` kan lekesi ve her kare `u.starG.forEach(closure)` üretiyor.",
+      "evidence": "client/js/worldfx.js:333-343 — `if (hasUnits) { for (const u of unitsMap.values()) { if (u.off !== g.off) continue; ... } }` | client/js/worldfx.js:358,364 — `scene.time.delayedCall(ms, () => ...)` | client/js/unitfx.js:59,218-251,317-329,396 — ``const k = `${kind}_${a}_${fc}`;``, `scene.add.particles(...)`, `u.starG.forEach(...)`.",
+      "root_cause": "Uzamsal ızgara (spatial hash) veya düz birim dizisi olmadan her ot öbeği bütün `Map` üzerinde yeni iteratör açıp tüm birimleri lineer tarıyor.",
+      "severity": "P0",
+      "title": "worldfx.js & unitfx.js: O(Tufts × Units) Döngü + Ot Başına MapIterator Tahsisi ve Havuzsuz Parçacık/Graphics Sızıntısı"
+    },
+    {
+      "description": "`client/js/fp/renderer.js:358-385` `warmDraw(o, objs)` prewarm sırasında her ağ (~150–250 adet) için (1) `objs.map((x) => x.layers.mask)` ile O(N²) dizi tahsisi yapıyor, (2) `o.castShadow === false` olsa bile koşulsuz `renderer.shadowMap.needsUpdate = true` vererek her ağda 2048×2048 gölge haritasını baştan temizleyip çiziyor, (3) `hdr.viewport` 32×32'ye küçültülmesine rağmen `hdr` 4× MSAA olduğundan `Three.js` `updateMultisampleRenderTarget` (`three.module.js:13659`) her `warmDraw` çağrısında tam `hdr.width × hdr.height` (~1920×1080) MSAA `blitFramebuffer` çalıştırıyor.",
+      "evidence": "client/js/fp/renderer.js:325-330,358-374 — `const masks = objs.map((x) => x.layers.mask);` ... `if (quality.shadows) { placeSun(); renderer.shadowMap.needsUpdate = true; } hdr.viewport.set(0, 0, 32, 32); hdr.scissor.set(0, 0, 32, 32); renderer.setRenderTarget(hdr); renderer.render(scene, camera);` | client/vendor/three.module.js:13602-13659 — `const width = renderTarget.width; const height = renderTarget.height; ... _gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, mask, _gl.NEAREST);`.",
+      "root_cause": "`warmDraw`, `o.castShadow` kontrolü yapmadan global gölge yenilemesini tetikliyor ve Three.js'nin MSAA resolve sırasında `renderTarget.viewport`'u yok sayıp tam `renderTarget.width × height` alanını blit ettiğini hesaba katmıyor. Sonuçta prewarm süresi gereksiz yere yüzlerce tam ekran MSAA resolve + 2048² gölge geçişi yüzünden katlanıyor.",
+      "severity": "P1",
+      "title": "renderer.js prewarm(): ~150× Gereksiz 2048² Gölge Geçişi, ~150× Tam Çözünürlüklü 4× MSAA Blit ve O(N²) Dizi Tahsisi"
+    },
+    {
+      "description": "`client/js/fp/flora.js:463-480` `updateTrample()` her karede koşulsuz olarak `trample.needsUpdate = true` ayarlayıp 128×128×4 = 64 KB'lık CPU tamponunu `texSubImage2D` ile GPU'ya yüklüyor (60 FPS'de 3.84 MB/sn, 120 FPS'de 7.68 MB/sn) ve saniyede ~58 kez 16.384 texel'in tamamını CPU'da tarıyor — etrafta tek bir ezilmiş ot veya hareket eden birim olmasa bile. Ayrıca `flora.js:493-508` `upload()` fonksiyonunda oluşturulan `BufferGeometry`, `MeshBasicMaterial` (her mevsim değişiminde) ve erken dönüşte (`!group`) `WebGLRenderTarget` asla `dispose()` edilmiyor.",
+      "evidence": "client/js/fp/flora.js:466-480 — `if (back) { recover -= back; for (let i = 2; i < d.length; i += 4) if (d[i]) d[i] = d[i] > back ? d[i] - back : 0; }` ... `trample.needsUpdate = true;` | client/js/fp/flora.js:493-508 — `const ... g = new THREE.BufferGeometry(), target = new THREE.WebGLRenderTarget(1, 1); const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ visible: false })); ... if (!group) return; ... target.dispose();` (`g.dispose()` ve `mesh.material.dispose()` hiç çağrılmıyor).",
+      "root_cause": "Trample dokusunda dirty/aktif texel sayacı yok; `upload()` ise geçici GPU kaynaklarını `try/finally` bloğu içinde temizlemiyor. Benzer sızıntı `ground.js:353` (`!G` erken dönüşünde `src` Texture ve 4K/8K `ImageBitmap` `bmp` kapatılmıyor) ve `ground.js:371-376` (`loadDetail` iptal koruması yok) içinde de mevcut.",
+      "severity": "P1",
+      "title": "flora.js & ground.js: Her Kare 64 KB Koşulsuz Trample Texture Upload ve Mevsim/İptal GPU Bellek Sızıntıları"
+    },
+    {
+      "description": "`client/js/fp/structures.js:704` `tier !== 'eco'` iken sahneye 3 adet kalıcı `THREE.PointLight` ekliyor. Bu ışıklar gündüz `intensity === 0` olsa bile Three.js'nin tüm `MeshStandardMaterial`/`MeshLambertMaterial` (zemin, ağaçlar, yapılar, birimler, viewmodel) shader'larına `NUM_POINT_LIGHTS = 3` enjekte etmesine yol açarak her pikselde 3 ekstra nokta ışık BRDF döngüsü koşturuyor. Ayrıca maç ortasında kalite `eco` ↔ `high` değiştiğinde `lights` dizisi güncellenmiyor. Ek olarak `structures.js:624,540,600`, `ground.js:530` ve `juice.js:795` dinamik tamponları `updateRanges` olmadan tam kapasite yüklüyor.",
+      "evidence": "client/js/fp/structures.js:704 — `lights = ctx.quality.tier === 'eco' ? [] : near.map(() => { const L = new THREE.PointLight(0xff9238, 0, 9, 1.7); L.userData.v = 0; group.add(L); return L; });` | client/js/fp/structures.js:624 — `if (L.dirty) L.mesh.instanceMatrix.needsUpdate = L.teamA.needsUpdate = L.fxA.needsUpdate = true;` (cap=384, 36.8 KB/ağ tam yükleme) | client/js/fp/ground.js:530 — `aNode.needsUpdate = true;` (MAX_NODES=700, 11.2 KB her kare) | client/js/fp/juice.js:795 — `ribbon.pos.needsUpdate = ribbon.col.needsUpdate = true;` (1.699 köşe = 47.6 KB her savurma karesi).",
+      "root_cause": "Three.js ışık sayısını derleme zamanı makrosu (`NUM_POINT_LIGHTS`) olarak gömer; `intensity = 0` fragment maliyetini kaldırmaz. Dinamik GPU tamponlarında da `updateRanges` eksikliği nedeniyle tek bir örnek değiştiğinde dahi tam tampon `bufferSubData` ile PCIe/bellek yolundan aktarılır.",
+      "severity": "P1",
+      "title": "structures.js / ground.js / juice.js: Tüm Sahnede Kalıcı 3 PointLight Shader Maliyeti ve Tam Kapasite GPU Buffer Upload'ları"
+    },
+    {
+      "description": "FP 3B gölge ve ana geçişte ciddi GPU vertex/fragment/draw-call israfı bulunuyor: (1) `ground.js:65` aynı satırda `texture2D(uGeo, vGeo)` 2 kez örnekleniyor ve en kötü durumda zemin pikseli 25–30 doku okuması yapıyor; (2) `flora.js:84-168` 3 çim halkasında ~600k–1M+ üçgen + köşe başına 9–10 vertex texture fetch (~10M vertex doku okuması/kare) ve ağaç `customDepthMaterial` içinde koşulsuz `discard` donanım Early-Z/Hi-Z'yi devre dışı bırakıyor; (3) `water.js:31-91` 21.376 üçgenli unculled 360° `DoubleSide` disk, 34 m ötesinde ağırlığı 0 olan 3 adet yüksek frekanslı `slope()` doku okumasını her pikselde boşa çalıştırıyor (toplam 15 fetch/px); (4) `weather.js:85` açık yaz gününde yağış yokken bile 5.900 örneğin tamamını çiziyor; (5) `juice.js:99` tek bir ok 18 sn saplı kalsa bile 220 ok × 66 köşe = 14.520 köşeyi (veya 1 parçacık için 1.600 örneği) her kare çiziyor; (6) `viewmodel.js:404-408` `fpKomutanGölgesi` ana renk geçişinde her kare `gl_Position = vec4(2,2,2,1)` + `discard` ile gereksiz dummy draw-call ve shader değişimi yapıyor.",
+      "evidence": "client/js/fp/ground.js:65 — `vec2 g = texture2D(uGeo, vGeo).xy * 2.0 - 1.0; vec4 geo = texture2D(uGeo, vGeo);` | client/js/fp/weather.js:85 — `g.instanceCount = a + b;` (high: 5200+700=5900 sabit) | client/js/fp/juice.js:99 — `this.geo.instanceCount = live ? this.cap : 0;` | client/js/fp/viewmodel.js:404-408 — `const none = new THREE.ShaderMaterial({ vertexShader: 'void main() { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }', fragmentShader: 'void main() { discard; }', ... });` | client/js/fp/ground.js:301,604,607,625 — `fpGround` (400m CDLOD) ve `fpStakes` `frustumCulled = false` ile gölge geçişinde.",
+      "root_cause": "Geometri/örnek sayısı aktif görünür öğelere göre kırpılmamış, fragment shader'larda mesafe bazlı dallanma eksik bırakılmış ve Three.js'nin `shadow.camera.layers` (`three.module.js:9542`) katman ayrımı yerine ana geçişte dummy shader hilesine başvurulmuş.",
+      "severity": "P1",
+      "title": "FP 3B Shader & Draw-Call Darboğazları: Çift uGeo Örneklemesi, 10M Vertex Texture Fetch, Boş Örnek Çizimleri ve Dummy Viewmodel Draw Call"
+    },
+    {
+      "description": "`client/js/fp/jobs.js:17-38` her `compute()` çağrısında yeni bir ES module `Worker` başlatıp iş bitince `terminate()` ediyor (ön yüklemede 6+ ayrı Worker + her mevsim değişiminde/yapı grubunda yeni Worker'lar). Her tek kullanımlık Worker: (1) `ground_data.js:3` ve `flora_data.js:4` içinde sadece `toHalfFloat`/`Box3` için ~700 KB `three.module.js`'yi baştan parse ediyor; (2) `w.postMessage(job)` transfer listesi olmadan tüm `store.continent` poligon/kenar grafiği ile `store.terrainGrid`'i ana iş parçacığında senkron structured-clone ediyor (`ground.js:327`); (3) `buffers(o)` (`jobs.js:30`) ham `ArrayBuffer`'ları (`ArrayBuffer.isView` false) atlıyor ve binlerce düz JS dizisi (`list`, `chunks`, `burn`) üstünde özyinelemeli `Object.values()` çağırıyor; (4) izole Worker önbellekleri yüzünden `map_*.kfp` 4×, `map_*_*.webp` 3×, `ground_detail.webp` 2× ve her `struct_*.webp` 2× ağdan/önbellekten tekrar okunup decode ediliyor.",
+      "evidence": "client/js/fp/jobs.js:20-24,30 — `const w = new Worker(url, { type: 'module' }); ... w.postMessage(job);` | `for (const v of Object.values(o)) if (ArrayBuffer.isView(v)) out.add(v.buffer); else if (v instanceof ImageBitmap) out.add(v); else if (v && typeof v === 'object') buffers(v, out);` | client/js/fp/ground_data.js:3 & client/js/fp/flora_data.js:4 — `import * as THREE from '../../vendor/three.module.js';` | client/js/fp/ground.js:327 — `compute('./ground_data.js', { ... continent: store.continent, terrainGrid: store.terrainGrid ... })`.",
+      "root_cause": "Tek kullanımlık Worker deseni ne JS modül önbelleğini ne de `pack.js` varlık önbelleğini koruyabiliyor; `postMessage` giriş yönünde transfer listesi kullanılmıyor ve çıkış tarayıcısı `buffers()` ham `ArrayBuffer` ve düz dizi ayrımı yapmıyor.",
+      "severity": "P1",
+      "title": "jobs.js: Tek Kullanımlık Worker Çırpınması, 700 KB Three.js Yeniden Parse, Structured-Clone ve 4× Tekrarlı Varlık Decode Maliyeti"
+    },
+    {
+      "description": "2B hava durumu katmanlarında her kare gereksiz tahsis ve döngü maliyeti var: `client/js/weather.js:84,202` ayrı bir 60 Hz `requestAnimationFrame((t) => this._loop(t))` döngüsünde her kare yeni kapanış tahsis ediyor, sonbaharda her kare `const PAL = [...]` dizisi ve 2–6 `rgba(...,toFixed(2))` stringi üretip 52 ayrı `save/translate/rotate/scale/ellipse/fill/restore` çağrısı yapıyor. GPU sürümü `client/js/weather_gpu.js:239,278-279,308-452` ise kışın her kare dirty-check öncesi `frostOp.toFixed(2)` stringi üretiyor, her kare zoom değişmese bile `container.setPosition/setScale` çağırıyor ve 445 sprite slotunun tamamını 5 hava türünün 4'ü kapalıyken bile her kare geziyor.",
+      "evidence": "client/js/weather.js:202,367,378 — `this._raf = requestAnimationFrame((t) => this._loop(t));` | `const PAL = ['#c95322', '#dc7626', '#e6a234', '#9e3b24'];` | client/js/weather_gpu.js:239,278-279 — `const nextStr = frostOp < 0.01 ? '0' : frostOp.toFixed(2);` | `this.container.setPosition(...); this.container.setScale(1 / z);`.",
+      "root_cause": "rAF geri çağrısı sınıf bağlamına bir kez bağlanmamış, renk paleti/stringler döngü dışına alınmamış ve `weather_gpu.js` içinde inaktif hava tipleri için erken-çıkış bayrağı konmamış; ayrıca 445 sprite'ı `Phaser.Container` altında tutmak her çocuk için ekstra matris çarpımı yaratır.",
+      "severity": "P2",
+      "title": "weather.js & weather_gpu.js: Her Kare rAF Kapanış/Dizi/String Tahsisi ve 445 İnaktif Sprite Tarama Maliyeti"
+    }
+  ],
+  "deep_logic_flaws": [
+    {
+      "impact": "Adaptif çözünürlük ölçekleyici (tuner) GPU yükünü düşürmek için `scale`'i 0.55'e indirse bile (çizilen piksel alanı %30.25'e düşer), `high` profilde 4× MSAA resolve bant genişliği %100 tam çözünürlükte sabit kalır; bu durum bellek-bant-genişliği kısıtlı GPU'larda (özellikle entegre GPU / yüksek DPI dizüstü) adaptif ölçeklemenin beklenen kazanımını ciddi biçimde baltalar ve `warmDraw()`'da 150× tam çözünürlüklü resolve'a yol açar.",
+      "math_or_logic_issue": "`client/js/fp/renderer.js:156-163` adaptif ölçekleme için `hdr.setSize()` yerine `hdr.viewport.set(0, 0, w, h)` ve `hdr.scissor.set(0, 0, w, h)` kullanıyor. Ancak `client/vendor/three.module.js:13602-13659` (`updateMultisampleRenderTarget`) `renderTarget.viewport`'u tamamen yok sayıp `_gl.blitFramebuffer(0, 0, renderTarget.width, renderTarget.height, 0, 0, renderTarget.width, renderTarget.height, _gl.COLOR_BUFFER_BIT, _gl.NEAREST)` çağırıyor. `samples === 4` (high profil) iken her kare tüm tam boyutlu `R11G11B10F` MSAA renderbuffer'ı çözülüyor.",
+      "title": "Adaptif Ölçeklemede Three.js MSAA Blit'in Viewport'u Yok Sayması (Tam Çözünürlük Resolve Tuzağı)"
+    },
+    {
+      "impact": "Oyuncunun önündeki 27 m ile 48.6 m arasındaki birimler gölge kamerasının kutusu içinde olmalarına rağmen gerçek gölge atmayı bırakır (görsel kopukluk). Dalışta (camera y > 26 m) ise gölge haritası 4× büyüyüp 240×240 m alanı taradığı halde hiçbir birim 27 m'den yakın olmadığı için 0 birim gerçek gölge atar. Ayrıca `m.n > 0 && m.casters === 0` durumunda `units.js` gölge geçişinde `count = 0` ile boş draw-call göndermeye devam eder.",
+      "math_or_logic_issue": "`client/js/fp/renderer.js:214-216` gölge ortografik kutusunu kameranın `reach = R * 0.62` (+18.6 m) önüne yerleştiriyor ve dalışta (`cy > 10` → 2×, `cy > 26` → 4×) genişletiyor (`R` 30 m → 120 m). Buna karşın `client/js/fp/units.js:589,618` gölge atan birimleri `d < shadowEnd` (`shadowEnd = 27` m, kameradan 3B Öklid mesafesi) sabit eşiğiyle seçiyor; ne +18.6 m ileri kaymayı ne de dalıştaki 2×/4× genişlemeyi dikkate alıyor.",
+      "title": "units.js Gölge Eşiği (27 m) ile renderer.js Gölge Kutusu (+18.6 m Kayma & 4× Dalış Genişlemesi) Matematiksel Uyumsuzluğu"
+    },
+    {
+      "impact": "Gün doğumu/batımı, yağmur başlangıcı veya mevsim geçişlerinde `envKey` değiştiğinde her 7. karede senkron PMREM GPU sıçraması yaşanır; adaptif çözünürlük ölçekleyici (`tuner`) bu süreyi ölçemediği için takılma (stutter) telemetriye yansımaz ve kalite ölçeği tepki vermez.",
+      "math_or_logic_issue": "`client/js/fp/sky.js:367-386` `envTick(ctx)` adım 6'da `pmrem.fromCubemap(cubeRt.texture, envRt)` çağrısını `sky.update()` içinde (yani `BEFORE_RENDER` aşamasında) yürütüyor. Oysa `renderer.js`'deki WebGL2 `EXT_disjoint_timer_query_webgl2` (`gpu.begin()`/`gpu.end()`) yalnızca `stage.render()` içinde sarılı. Üstelik `envTick()` `setRenderTarget(null)` ile ara durum değiştiriyor.",
+      "title": "sky.js envTick() PMREM Filtrelemesinin GPU Zamanlayıcısı Dışında Kalması (Kör Adaptif Ölçekleyici)"
+    },
+    {
+      "impact": "`client/js/fp/units.js:609` (3.4 m), `structures.js:653` (`h + r.r + 2 + d * 0.1`) ve `ground.js:496` (`d < 12`) şişirilmiş culling payları yüzünden kameranın arkasındaki veya kadraj dışındaki birçok yapı/birim/zemin yaması her kare GPU'ya gönderiliyor; buna rağmen hızlı fare hareketlerinde (ör. 180°/sn dönüşte kare başına ~3° sapma) görüş kenarındaki nesneler 1 kare geç beliriyor ve `weather.js` yağmur şeritleri dönen kameraya göre 1 kare yatık kalıyor.",
+      "math_or_logic_issue": "`client/js/fp/index.js:25` yürütme sırası kamera güncellemesini (`dive`, `camera`) tüm sahne modüllerinden sonraya koyduğu için, `t` karesindeki bütün CPU culling ve matris türevleri `t-1` karesinin `camera.matrixWorldInverse` ve `camera.position` değerleriyle hesaplanır. Ardından `stage.render()` `t` karesinin yeni matrisiyle çizer — CPU görünürlük kümesi ile GPU görüş kesik piramidi arasında sistematik 1 kare faz kayması oluşur.",
+      "title": "CPU Culling ile GPU Render Arasında Sistematik 1 Karelik Kamera Faz Kayması"
+    },
+    {
+      "impact": "RTS savaşlarında her vuruş, parçacık veya hasar yazısı eklendiğinde/silindiğinde (`S.children.list.length` değiştiğinde), `daynight.js` sahnedeki tüm yüzlerce/binlerce GameObject üzerinde tam tarama yapıp normal-map pipeline durumunu yeniden doğrular; bu da yoğun çatışmada neredeyse her kare O(N_children) CPU yüküne dönüşür.",
+      "math_or_logic_issue": "`client/js/daynight.js:380-383` normal-map sahne taramasını tetiklemek için yalnızca `S.children.list.length !== this._nmChildN` kontrolüne dayanıyor. Savaş sırasında her kare geçici parçacık, kan lekesi, ceset, ok veya hasar metni eklendiği/yok olduğu için çocuk sayısı sürekli oynar ve önbellek her kare boşa düşer.",
+      "title": "daynight.js: Savaşta Çocuk Sayısı Değişimine Bağlı Her Kare Tam Sahne Taraması (O(N_children) Cache Thrashing)"
+    },
+    {
+      "impact": "`client/js/fp/jobs.js:30` içinde ham `ArrayBuffer` gönderildiğinde zero-copy transfer listesine alınmaz (kopyalanır); tersine `flora_data.js` tarafından dönen binlerce elemanlı `trees.list` (`[{x,z,r}, ...]`) ve `structures_data.js` meta dizileri üstünde `Object.values()` özyinelemeli olarak çağrılıp her nesne için geçici dizi oluşturarak Worker tarafında ciddi CPU/GC gecikmesi yaratır. Ayrıca tek kullanımlık Worker'lar aynı harita/doku paketini 2–4 kez baştan okuyup açtığı için ilk FP hazırlığı gereksiz yere uzar ve bellek zirvesi yükselir.",
+      "math_or_logic_issue": "`jobs.js:30` `buffers(o)` yalnız `ArrayBuffer.isView(v)` (TypedArray) ve `ImageBitmap` arar; `v instanceof ArrayBuffer` kontrolü yoktur ve `typeof v === 'object'` dalı plain JS dizilerini (`Array.isArray(v)`) de `Object.values(v)` ile kopyalayarak özyinelemeli gezer. `compute()` giriş tarafında ise `w.postMessage(job)` hiç transfer listesi almaz.",
+      "title": "jobs.js buffers() Özyinelemeli Tarama Kusuru ve İzole Worker Önbellek Çoğaltması"
+    },
+    {
+      "impact": "`client/js/fp/viewmodel.js:404-409` komutan gölge vekili (`fpKomutanGölgesi`) her kare ana renk geçişinde ek bir draw-call, ayrı bir WebGLProgram bağlaması ve tüm `commander.lo` köşelerinin vertex shader yürütmesine mal olur; oysa Three.js `WebGLShadowMap.render` (`three.module.js:9542`) yerleşik olarak gölge kamerası için ayrı katman maskesi destekler (`sun.shadow.camera.layers`).",
+      "math_or_logic_issue": "`viewmodel.js` ana geçişte çizimi engellemek için `material.visible = false` kullanamıyor çünkü `WebGLShadowMap.renderObject` (`three.module.js:9807`) de `material.visible` kontrolü yapıyor. Bunun yerine `gl_Position = vec4(2,2,2,1)` + `discard` yapan sahte shader kullanılmış; oysa `three.module.js:9542` `const layers = (shadow.camera.layers.mask & 0xFFFFFFFE) !== 0 ? shadow.camera.layers : camera.layers` ile `proxy.layers.set(2)` + `sun.shadow.camera.layers.enable(2)` ayrımını sıfır ana-geçiş maliyetiyle destekler.",
+      "title": "viewmodel.js Gölge Vekili: Katman Ayrımı Yerine Ana Geçişte Sahte Draw-Call Hilesi"
+    }
+  ],
+  "exact_file_and_line": [
+    "client/js/perf.js:155-163",
+    "client/js/perf.js:218-224",
+    "client/js/fp/SOZLESME.md:100-115",
+    "client/js/fp/index.js:25-27",
+    "client/js/fp/renderer.js:132-137",
+    "client/js/fp/renderer.js:156-167",
+    "client/js/fp/renderer.js:177-178",
+    "client/js/fp/renderer.js:214-229",
+    "client/js/fp/renderer.js:254-262",
+    "client/js/fp/renderer.js:325-330",
+    "client/js/fp/renderer.js:339-344",
+    "client/js/fp/renderer.js:358-385",
+    "client/js/fp/structures.js:279-358",
+    "client/js/fp/structures.js:540-600",
+    "client/js/fp/structures.js:620-628",
+    "client/js/fp/structures.js:638-654",
+    "client/js/fp/structures.js:682-685",
+    "client/js/fp/structures.js:704-705",
+    "client/js/fp/flora.js:84-168",
+    "client/js/fp/flora.js:192-255",
+    "client/js/fp/flora.js:417-420",
+    "client/js/fp/flora.js:463-480",
+    "client/js/fp/flora.js:493-508",
+    "client/js/fp/flora.js:655-657",
+    "client/js/fp/ground.js:65-77",
+    "client/js/fp/ground.js:301-364",
+    "client/js/fp/ground.js:371-376",
+    "client/js/fp/ground.js:495-531",
+    "client/js/fp/ground.js:604-625",
+    "client/js/fp/units.js:197-205",
+    "client/js/fp/units.js:259-260",
+    "client/js/fp/units.js:584-637",
+    "client/js/fp/units.js:720-722",
+    "client/js/fp/sky.js:128-156",
+    "client/js/fp/sky.js:339-345",
+    "client/js/fp/sky.js:367-386",
+    "client/js/fp/water.js:31-91",
+    "client/js/fp/water.js:130-145",
+    "client/js/fp/water.js:209-210",
+    "client/js/fp/weather.js:9-12",
+    "client/js/fp/weather.js:80-86",
+    "client/js/fp/weather.js:104-117",
+    "client/js/fp/juice.js:65-110",
+    "client/js/fp/juice.js:775-796",
+    "client/js/fp/juice.js:861-908",
+    "client/js/fp/viewmodel.js:404-409",
+    "client/js/fp/hud.js:135-137",
+    "client/js/fp/hud.js:204-235",
+    "client/js/fp/hud.js:415-417",
+    "client/js/fp/hud.js:701-738",
+    "client/js/fp/mathpool.js:38-59",
+    "client/js/fp/mathpool.js:70-71",
+    "client/js/fp/jobs.js:17-38",
+    "client/js/fp/ground_data.js:3-4",
+    "client/js/fp/flora_data.js:4-5",
+    "client/js/scene.js:127-137",
+    "client/js/scene.js:692-725",
+    "client/js/scene.js:776-804",
+    "client/js/scene.js:1120-1169",
+    "client/js/scene.js:1758-1764",
+    "client/js/scene.js:1904-1915",
+    "client/js/scene.js:2758-2761",
+    "client/js/scene.js:3357-3573",
+    "client/js/scene.js:3589-3607",
+    "client/js/scene.js:4528-4550",
+    "client/js/scene.js:4910-4912",
+    "client/js/scene.js:5427-5435",
+    "client/js/scene.js:5513-5605",
+    "client/js/scene.js:5930-6016",
+    "client/js/scene.js:6150-6601",
+    "client/js/unitfx.js:55-65",
+    "client/js/unitfx.js:218-251",
+    "client/js/unitfx.js:317-329",
+    "client/js/unitfx.js:396-399",
+    "client/js/worldfx.js:320-348",
+    "client/js/worldfx.js:353-366",
+    "client/js/weather.js:84-85",
+    "client/js/weather.js:198-203",
+    "client/js/weather.js:218-222",
+    "client/js/weather.js:268-299",
+    "client/js/weather.js:367-417",
+    "client/js/weather_gpu.js:238-244",
+    "client/js/weather_gpu.js:278-279",
+    "client/js/weather_gpu.js:308-452",
+    "client/js/daynight.js:380-383",
+    "client/js/daynight.js:443-578",
+    "client/js/daynight.js:612-669",
+    "client/js/mapTiles.js:284-406",
+    "client/vendor/three.module.js:4788-4803",
+    "client/vendor/three.module.js:9530-9543",
+    "client/vendor/three.module.js:9807-9817",
+    "client/vendor/three.module.js:13602-13659",
+    "client/vendor/three.module.js:18201-18249"
+  ],
+  "perf_metrics": [
+    {
+      "metric": "perf.js WebGL Hook Rest-Array Tahsisi",
+      "notes": "client/js/perf.js:160-161 `(...a)` sarmalaması her Phaser WebGL draw call'da yeni Array ayırır (50–250 draw call/kare @ 60 FPS).",
+      "value": "3.000 – 15.000 Array/sn"
+    },
+    {
+      "metric": "Phaser 2B Birim Döngüsü Tahsis & Math.hypot Oranı (150 görünür birim @ 60 FPS)",
+      "notes": "scene.js:5531-5601 + unitfx.js:59: birim başına 1 `{face,flip}`, 1–4 `UnitArt.key` template stringi ve 3× `Math.hypot` çağrısı (+ karede 1 MapIterator).",
+      "value": "9.000 nesne/sn + 9.000–36.000 string/sn + 27.000 Math.hypot/sn"
+    },
+    {
+      "metric": "worldfx.js Ot-Birim Çapraz Tarama & MapIterator Tahsisi",
+      "notes": "worldfx.js:333-343: 200 görünür ot öbeği × 200 birim senaryosunda her kare 200 yeni MapIterator + 40.000 döngü iterasyonu.",
+      "value": "~40.000 iterasyon/kare + ~12.000 MapIterator/sn @ 60 FPS"
+    },
+    {
+      "metric": "flora.js Koşulsuz Trample Texture GPU Yüklemesi",
+      "notes": "flora.js:463-480: 128×128×4 RGBA8 DataTexture her kare koşulsuz `texSubImage2D` ile yüklenir ve ~58 Hz 16.384 texel CPU taraması yapar.",
+      "value": "64 KB/kare (3,84 MB/sn @ 60 FPS; 7,68 MB/sn @ 120 FPS)"
+    },
+    {
+      "metric": "flora.js Çim Üçgen & Vertex Texture Fetch Bütçesi (high profil)",
+      "notes": "flora.js:84-168 & flora_data.js:15-19: Ring 0 (4m hücre, 400 sap/m² ≈ 35k köşe/hücre × 20-30 hücre) + Ring 1 + Ring 2; köşe başına 9–10 doku okuması.",
+      "value": "~600.000 – 1.000.000+ üçgen/kare; ~10M vertex texture fetch/kare"
+    },
+    {
+      "metric": "ground.js & water.js & sky.js En Kötü Durum Fragment Texture Fetch Sayısı",
+      "notes": "ground.js:65-140 (çift uGeo + triplanar + dual-offset + sınır SDF): 25–30 fetch/px; water.js:31-91: 15 fetch/px (3'ü >34m boşa); sky.js:128-156: 40–45 uNoise fetch/px.",
+      "value": "Ground: 25–30 | Water: 15 | Sky: 40–45 tex fetch/px"
+    },
+    {
+      "metric": "FP 3B Dinamik Tampon Aşırı Yükleme (updateRanges Eksikliği)",
+      "notes": "structures.js:624 (cap=384 → 36,8 KB/ağ), structures.js:540 (FX_CAP=512 → 16 KB), ground.js:530 (MAX_NODES=700 → 11,2 KB/kare), juice.js:795 (ribbon 1.699 köşe → 47,6 KB/kare; yalnız mızrak izi 4,9 KB).",
+      "value": "11,2 – 47,6 KB/kare gereksiz tam-tampon PCIe aktarımı (10×'a kadar over-upload)"
+    },
+    {
+      "metric": "juice.js & weather.js Boş/Ölü Örnek Çizim İsrafı",
+      "notes": "weather.js:85 açık havada 5.200/5.900 ölü yağış örneği (%88 israf); juice.js:99 tek saplı okta 220×66=14.520 köşe (18 sn boyunca) veya 1 parçacıkta 1.600 örnek.",
+      "value": "5.200 ölü hava örneği + 14.520 ok / 11.520 enkaz köşesi/kare"
+    },
+    {
+      "metric": "renderer.js Prewarm Gölge & MSAA Blit Çarpanı (high profil)",
+      "notes": "renderer.js:325-330,358-385: ~150–250 ağın her biri için 2048×2048 gölge haritası + tam çözünürlük 4× MSAA `blitFramebuffer` (three.module.js:13659) tetiklenir.",
+      "value": "~150–250× (2048² shadow pass + full-res 4× MSAA resolve)"
+    },
+    {
+      "metric": "FP 3B Sabit Kare Tahsisleri (§1.3 & §12 İhlalleri)",
+      "notes": "flora.js:419 (3× `{start,count}`/kare), structures.js:682 (1× MapIterator/kare), hud.js:731-738 (4 aktif yayda 12 string + 8 DOM yazımı/kare).",
+      "value": "4+ nesne + 12+ string/kare (saniyede ~960+ tahsis @ 60 FPS)"
+    },
+    {
+      "metric": "jobs.js Tek Kullanımlık Worker Varlık Çoğaltması & Parse Maliyeti",
+      "notes": "6+ disposable Worker başlangıcı; 2× ~700 KB `three.module.js` parse; `map_*.kfp` 4×, `map_*_*.webp` 3×, `ground_detail.webp` 2×, `struct_*.webp` 2× tekrarlı yükleme/decode.",
+      "value": "2–4× tekrarlı harita/doku decode + ~1,4 MB fazladan Three.js worker parse"
+    }
+  ],
+  "reasoning_summary": "Castel Royale istemcisinin hem FP 3B (Three.js WebGL2) hem de RTS 2B (Phaser 3 WebGL + Canvas2D + Web Workers) render döngüleri `SOZLESME.md` §1.3 & §12 sıfır-tahsis kuralları ve GPU/CPU darboğazları açısından satır satır denetlendi. FP 3B tarafında çekirdek mimari (`mathpool.js`, `units.js`) büyük ölçüde sıfır-tahsis hedefli kurulmuş olsa da 5 kritik sızıntı/mimari kusur kanıtlandı: (1) `index.js:25` `BEFORE_RENDER` sırasının `dive`/`camera`'yı en sona koyması nedeniyle tüm 3B modüller 1 kare eski kamera matrisiyle culling/CDLOD/billboard hesaplıyor; (2) `structures.js:682` (`models.values()`), `flora.js:419` (3× `addUpdateRange` nesnesi), `hud.js:731-738` (dirty-check'siz her kare hasar yayı DOM/string yazımı) her kare §1.3/§12 ihlali üretiyor; (3) `renderer.js:358-385` `warmDraw` her ağda koşulsuz 2048² shadow pass + `three.module.js:13659` üzerinden tam çözünürlüklü 4× MSAA blit çalıştırıyor ve aynı MSAA blit bug'ı adaptif çözünürlük `scale < 1` iken de tam buffer'ı çözüyor; (4) `flora.js` her kare 64 KB trample texture yükleyip ~600k-1M+ üçgen + ~10M vertex texture fetch üretiyor, `upload()` GPU geometrisi/materyali sızdırıyor, `ground.js:65` çift `uGeo` örneklemesi yapıyor, `structures.js:704` tüm sahneye 3 kalıcı `PointLight` derliyor, `units.js:589` gölge eşiği `renderer.js:214` gölge kutusuyla çelişiyor; (5) `jobs.js` tek kullanımlık Worker'larla 700 KB Three.js'yi yeniden parse edip varlıkları 2–4× tekrar decode ediyor. RTS 2B tarafında ise çok daha ağır bir GC ve CPU darboğazı tespit edildi: `perf.js:160-161` her Phaser WebGL draw call'da `(...a)` dizisi ayırıyor, `worldfx.js:333-343` O(Tufts×Units) içinde ot başına `MapIterator` üretiyor, `scene.js` + `unitfx.js` + `daynight.js` + `mapTiles.js` her kare on binlerce nesne/string/`Math.hypot`, kıyı şeridi tam CPU üçgenlemesi, batch kıran 4 GameObject/birim yapısı ve `_showSelBoxHud` zorunlu senkron reflow üretiyor.",
+  "repro_steps": [
+    "[Repro-1: FP 3B 1 Kare Kamera Gecikmesi & Pop-in] FP moduna gir (`high` profil); bir orman/köy sınırında fareyi hızlıca 90–180° çevir veya RTS↔FP dalışı yap. `index.js:25` sırası yüzünden `structures`, `units`, `flora`, `ground` ve `weather` bir önceki karenin matrisiyle güncellenir; ekran kenarındaki binalarda/ağaçlarda 1 karelik pop-in ve yağmur şeritlerinde 1 karelik yön sapması gözlenir. DevTools Performance kaydında `structures.js:682` (`MapIterator`), `flora.js:419` (`addUpdateRange`) ve `hud.js:731-738` (hasar alınca) düzenli Minor GC (Scavenge) tetikler.",
+    "[Repro-2: FP Prewarm & Adaptif MSAA Darboğazı] `high` profilde (4× MSAA, 2048² gölge) ilk FP ön yüklemesini başlat ve Chrome DevTools Performance / Spector.js ile kaydet. `renderer.js:358-385` `warmDraw` sırasında ~150+ ardışık 2048×2048 shadow map clear/render ve ~150+ tam çözünürlük `gl.blitFramebuffer` çağrısı görünür. Ardından yoğun çim/orman sahnesinde adaptif `scale` 0.65'e düştüğünde dahi `gl.blitFramebuffer`'ın `hdr.width × hdr.height` tam alanı çözmeye devam ettiği doğrulanır.",
+    "[Repro-3: FP Gölge Kesilmesi & Mevsim Sızıntısı] FP modunda (a) kameradan 30–45 m öndeki birimleri izle: `renderer.js:215` gölge kutusu (+18.6 m kaymalı) içinde olmalarına rağmen `units.js:589` (`shadowEnd=27m`) yüzünden gerçek gölgeleri kesilir; (b) `sky`/`flora` mevsim geçişini birkaç kez tetikle: `flora.js:493-508` her geçişte `renderer.info.memory.geometries` sayacını kalıcı olarak artırır; (c) sabit dururken `flora.js:479` her kare 64 KB `texSubImage2D` gönderdiği Spector.js'de doğrulanır.",
+    "[Repro-4: RTS 2B GC Fırtınası & CPU Düşüşü] 150+ birimlik gece savaşında (veya uzaklaşmış zoom < 0.175 stratejik görünümde) Chrome DevTools Memory → Allocation Instrumentation on Timeline + Performance kaydı al. Her karede `perf.js:160-161` (`drawArrays`/`drawElements` rest dizileri), `worldfx.js:334` (ot başına `MapIterator`), `scene.js:5531-5601` (`dirToFace` + `UnitArt.key` + `Math.hypot`), `scene.js:1120-1169` (`waterFxGfx` tüm kıyı triangulasyonu), `daynight.js:380-669` ve kutu seçimi sürüklerken `scene.js:4531,4541-4542` (Forced Reflow uyarısı) ana iş parçacığını bloke edip sık GC duraksamalarına yol açar.",
+    "[Repro-5: Worker Yeniden İndirme/Decode & Structured-Clone] Network sekmesinde Disable Cache kapalı/açık iken yeni maç açıp FP ön yüklemesini izle: `jobs.js:20` 6+ ayrı Worker başlatır; `map_*.kfp` 4×, `map_*_*.webp` 3×, `ground_detail.webp` 2× ve `three.module.js` 2× Worker içinde baştan yüklenip parse edilir; `ground.js:327` `postMessage` çağrısında ana iş parçacığında `store.continent` structured-clone süresi ölçülür."
+  ],
+  "role": "Zero-Allocation Render Döngüsü & GPU/CPU Darboğaz Analisti",
+  "tested_modules_or_flows": [
+    "client/js/fp/SOZLESME.md (§1.3, §4-5, §12)",
+    "client/js/fp/renderer.js (render loop, shadow map, MSAA, adaptive viewport, prewarm/warmDraw)",
+    "client/js/fp/units.js (update, frustum/LOD/shadow culling, GPU instanced commit, screenHead)",
+    "client/js/fp/structures.js (onState, update, frustum/LOD, flush, PointLights, worker model load)",
+    "client/js/fp/flora.js (grass 3-ring shader & cells, trample DataTexture, tree customDepthMaterial, season upload)",
+    "client/js/fp/ground.js (CDLOD quadtree, updateLod, terrain shader TMU cost, shadow pass, map/detail async load)",
+    "client/js/fp/sky.js (atmosphere/cloud/night shader, horizon ring, envTick PMREM)",
+    "client/js/fp/water.js (360° disk mesh, fragment slope/refraction shader, update)",
+    "client/js/fp/weather.js (instanced precip/ambient particles, fixed instanceCount, uRight)",
+    "client/js/fp/juice.js (Stream ring buffer, flush, ribbon Catmull-Rom upload, fires/arrows/debris)",
+    "client/js/fp/viewmodel.js (first-person rig, fpKomutanGölgesi proxy shadow mesh)",
+    "client/js/fp/hud.js (onState, update, compass canvas, minimap, damage arcs, DOM writes)",
+    "client/js/fp/mathpool.js (scratch, Pool, hypot, spring, noise)",
+    "client/js/fp/jobs.js + ground_data.js + flora_data.js + structures_data.js + hud_data.js + pack.js (Worker lifecycle, transfer/clone, asset caching)",
+    "client/js/fp/index.js + camera.js + dive.js + eye.js (BEFORE_RENDER/AFTER_RENDER frame order & RTS updateRts)",
+    "client/js/scene.js (BlitzScene.update, syncState, waterFxGfx, unit loop, rally/upgrade/strategic markers, _showSelBoxHud, input listeners)",
+    "client/js/unitfx.js (UnitArt.key, hit/dust particles, blood Graphics, starG)",
+    "client/js/worldfx.js (Foliage.update tuft-unit loop, hitStop)",
+    "client/js/weather.js (Canvas2D rAF loop, autumn PAL/rgba, leaf transforms)",
+    "client/js/weather_gpu.js (Phaser Container 445 sprites, frostOp string, inactive weather loops)",
+    "client/js/perf.js (gl.drawArrays/drawElements hook, loop.callback, destroy)",
+    "client/js/daynight.js + client/js/mapTiles.js + client/js/battlefeel.js (per-frame RTS lighting, normal-map scan, tile LOD/JSON stringify)",
+    "client/vendor/three.module.js (WebGLRenderer.projectObject, WebGLObjects.update, WebGLShadowMap.render, WebGLTextures.updateMultisampleRenderTarget, WebGLAttributes.updateBuffer)"
+  ]
+}
