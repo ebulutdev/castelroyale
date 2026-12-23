@@ -1,9 +1,28 @@
-// Birliklerin malzemeleri: iskelet, takım kumaşı, kenar ışığı, yer gölgesi ve levha gölgelendiricileri (units.js kullanır).
+// Birliklerin malzemeleri: iskelet, takım kumaşı, yakın ayrıntı, kenar ışığı, yer gölgesi ve levha gölgelendiricileri (units.js kullanır).
+//
+//  * Ağın normali `aNrm` özniteliğindedir. three r188, `normal` adlı öznitelik bulamayınca FLAT_SHADED'ı kendisi açar ve
+//    asker yüz yüz köşeli görünür; gölgelendiricinin başındaki #undef bunu geri alır.
+//  * Metal, gökyüzünün yansıma haritasını (scene.environment, sky.js) kullanır: gerçek metalliktir, ayrı matcap yoktur.
+//  * Malzeme sınıfı köşenin pürüz değerinden okunur; değerler art/fp/export_units.py → SINIF ile aynı olmalıdır.
+//  * Yakın ayrıntı (zincir halkası, dokuma, deri damarı, çizik) dokusuzdur: bağlanma konumundan hesaplanır, 6-12 m arasında
+//    ve piksel yetmeyince söner. Uzaktaki asker bu hesabı hiç yapmaz.
+//  * Örnek tohumu (isteğe bağlı) i2.w'dedir: değer ≤ 1.5 ise yalnız darbe parlaması; değilse 2 + tohum (0..250) + parlama × 0.99.
+//    Tohum yoksa herkes ölçüsünde ve kendi renginde çizilir.
+import { fp } from './state.js';
+
+// Bütün birlik malzemelerinin ortak ortamı: gece, kar, ıslaklık, çamur (0..1)
+const env = new Float32Array(4), U_ENV = { value: env };
+const MUD = { spring: 0.75, summer: 0.4, autumn: 0.9, frost: 0.55, winter: 0.3 };
+function readEnv() {
+  const e = fp.env;
+  env[0] = e.night; env[1] = e.snow; env[2] = e.rain; env[3] = Math.max(MUD[e.season] ?? 0.5, e.rain);
+}
 
 export const VERT_PARS = /* glsl */`
 attribute vec4 aPos, aNrm, aCol, i0, i1, i2, i3;
 uniform sampler2D uBones; uniform float uExt;
-varying vec3 vUCol; varying vec4 vUFx; varying vec2 vUMat;
+varying vec3 vUCol, vULoc, vULn; varying vec4 vUFx, vUMat;
+float uSeed, uTall; int uBone;
 void boneRows(float fr, int b, out vec4 a, out vec4 c, out vec4 d) {
   ivec2 p = ivec2(b, int(fr));
   a = texelFetch(uBones, p, 0); c = texelFetch(uBones, p + ivec2(1, 0), 0); d = texelFetch(uBones, p + ivec2(2, 0), 0);
@@ -13,29 +32,135 @@ void pose(vec3 f, int b, out vec4 a, out vec4 c, out vec4 d) {
   if (f.z > 0.0) { vec4 e, g, h; boneRows(f.y, b, e, g, h); a = mix(a, e, f.z); c = mix(c, g, f.z); d = mix(d, h, f.z); }
 }
 void unitSkin(out vec3 pos, out vec3 nrm) {
-  int b = int(aPos.w * 32767.0 + 0.5) * 3;
+  uBone = int(aPos.w * 32767.0 + 0.5);
+  int b = uBone * 3;
   vec4 m0, m1, m2;
   pose(i1.xyz, b, m0, m1, m2);
   if (i1.w > 0.0) { vec4 n0, n1, n2; pose(i2.xyz, b, n0, n1, n2); m0 = mix(m0, n0, i1.w); m1 = mix(m1, n1, i1.w); m2 = mix(m2, n2, i1.w); }
   vec4 p = vec4(aPos.xyz * uExt, 1.0);
   vec3 q = vec3(dot(m0, p), dot(m1, p), dot(m2, p)), n = vec3(dot(m0.xyz, aNrm.xyz), dot(m1.xyz, aNrm.xyz), dot(m2.xyz, aNrm.xyz));
+  uTall = q.y;
+  uSeed = i2.w > 1.5 ? (floor(i2.w) - 2.0) / 250.0 : -1.0;
+  if (uSeed >= 0.0) q *= 1.0 + vec3(0.10, 0.085, 0.08) * fract(uSeed * vec3(3.77, 7.13, 5.31) + vec3(0.4, 0.1, 0.7));   // omuz, boy, gövde; hep ≥ 1: tohumsuz gölge ağı askerin dışına taşıp onu karartmasın
   float s = sin(i0.w), k = cos(i0.w);
   pos = vec3(k * q.x + s * q.z, q.y, k * q.z - s * q.x) + i0.xyz;
   nrm = vec3(k * n.x + s * n.z, n.y, k * n.z - s * n.x);
 }
 #include <common>`;
+
+// Pürüz kodu → sınıf (export_units.py SINIF): zincir .50 (metal) · at tüyü .55 · deri .62 · kıl .70 · ahşap .74 · kurt kürkü .80 · kumaş .86
+const CLASS = /* glsl */`
+#define UIS(r, v) (abs((r) - (v)) < 0.012)
+`;
+
 // Takım kumaşı (maske = aNrm.w'nin eksi işareti): dokunun açıklığı × sahip rengi
 export const VERT_COLOR = /* glsl */`
 vec3 uPos, objectNormal; unitSkin(uPos, objectNormal);
 vec3 uc = mix(pow((aCol.rgb + 0.055) / 1.055, vec3(2.4)), aCol.rgb / 12.92, vec3(lessThan(aCol.rgb, vec3(0.04045))));
-if (aNrm.w < 0.0) uc = i3.rgb * min(1.7, dot(uc, vec3(0.2126, 0.7152, 0.0722)) / 0.121);
-vUCol = uc; vUMat = vec2(abs(aNrm.w), aCol.w); vUFx = vec4(i2.w, i3.w, 0.0, 0.0);`;
+{
+  float r = abs(aNrm.w), team = aNrm.w < 0.0 ? 1.0 : 0.0, l = dot(uc, vec3(0.2126, 0.7152, 0.0722));
+  if (team > 0.5) { float k = l / 0.121; uc = i3.rgb * 1.4 * k / (1.0 + 0.4 * k); }      // açık boya (kalkan) fosforlu olmasın
+  if (uSeed >= 0.0) {
+    vec3 h = fract(uSeed * vec3(11.3, 17.9, 29.7) + float(uBone) * vec3(0.377, 0.0, 0.0));     // x: parça parça (tüy, pelerin, kalkan ayrı ton)
+    if (UIS(r, 0.86)) {                                    // kumaş: güneşte solmuş ya da yeni boyanmış
+      uc *= 0.80 + 0.36 * h.x;
+      uc = mix(uc, vec3(dot(uc, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.08, 1.0, 0.9), 0.16 * h.y);
+    } else if (UIS(r, 0.62) || UIS(r, 0.74)) uc *= mix(vec3(0.72, 0.68, 0.62), vec3(1.22, 1.12, 1.0), h.y);
+    else if (UIS(r, 0.70)) uc *= h.y < 0.4 ? vec3(0.75) : h.y < 0.65 ? vec3(1.7, 1.25, 0.9) : h.y < 0.88 ? vec3(2.6, 2.3, 1.9) : vec3(3.6, 4.6, 6.6);   // sakal: koyu, kızıl, kumral, kır
+    else if (UIS(r, 0.55) && l > 0.24) uc *= h.z < 0.34 ? vec3(1.0) : h.z < 0.56 ? vec3(0.70, 0.60, 0.50) : h.z < 0.8 ? vec3(0.42, 0.24, 0.13) : vec3(0.17, 0.12, 0.09);   // at donu
+    else if (aCol.w > 0.5) uc *= 0.84 + 0.22 * h.y;
+  }
+  vUCol = uc; vUMat = vec4(r, aCol.w, team, max(uSeed, 0.0));
+  vUFx = vec4(i2.w > 1.5 ? fract(i2.w) / 0.99 : i2.w, i3.w, uTall, 0.0);
+  vULoc = aPos.xyz * uExt; vULn = aNrm.xyz;
+}`;
+
+const FRAG_PARS = /* glsl */`
+varying vec3 vUCol, vULoc, vULn; varying vec4 vUFx, vUMat;
+uniform vec4 uEnvU;                                        // gece, kar, ıslaklık, çamur
+float uHash(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+float uNoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(uHash(i), uHash(i + vec3(1, 0, 0)), f.x), mix(uHash(i + vec3(0, 1, 0)), uHash(i + vec3(1, 1, 0)), f.x), f.y),
+    mix(mix(uHash(i + vec3(0, 0, 1)), uHash(i + vec3(1, 0, 1)), f.x), mix(uHash(i + vec3(0, 1, 1)), uHash(i + vec3(1)), f.x), f.y), f.z);
+}
+#include <common>`;
+
+// Renk + pürüz + metallik + yakın kabartma yüksekliği (uH, metre)
+const FRAG_COLOR = /* glsl */`
+vec3 uGn = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
+float uDist = length(vViewPosition), uRgh = vUMat.x, uMet = vUMat.y, uH = 0.0;
+{
+  vec3 c = min(vUCol * (1.0 + 0.32 * uMet), vec3(0.96)), w3 = fwidth(vULoc), at = vULoc + vUMat.w * 7.0;
+  float px = max(w3.x, max(w3.y, w3.z)), near = 1.0 - smoothstep(6.0, 12.0, uDist), spot = 0.5, n = 0.5;
+  if (uDist < 30.0) spot = uNoise(at * 21.0);
+  if (near > 0.0) {
+    vec3 an = abs(vULn);
+    vec2 uv = an.y > max(an.x, an.z) ? vULoc.xz : an.x > an.z ? vULoc.zy : vULoc.xy;
+    float fine = near * smoothstep(0.010, 0.003, px);
+    n = uNoise(at * 95.0);
+    if (uMet > 0.6) {
+      if (UIS(uRgh, 0.50)) {                               // zincir zırh: kaydırmalı halka sıraları
+        vec2 q = uv * 66.0; q.x += 0.5 * mod(floor(q.y), 2.0); q = fract(q) - 0.5;
+        float k = near * smoothstep(0.008, 0.0035, px), ring = 1.0 - smoothstep(0.08, 0.20, abs(length(q) - 0.33));
+        c *= mix(0.80, 0.34 + 0.92 * ring, k);
+        uH = ring * 0.0022 * k;
+      } else {                                             // levha: sığ dövme izi, kararma lekesi, ince çizik
+        float worn = smoothstep(0.52, 0.86, spot), cut = smoothstep(0.80, 0.90, uNoise(vec3((uv.x + uv.y) * 55.0, (uv.y - uv.x * 0.6) * 420.0, vUMat.w * 90.0)));
+        c *= 1.0 - 0.26 * worn * near;
+        uRgh += (0.16 * worn + 0.10 * (n - 0.5)) * near + 0.07 * cut * fine;
+        c *= 1.0 + 0.08 * cut * fine;
+        uH = spot * 0.0030 * near + n * 0.00025 * fine;
+      }
+    } else if (UIS(uRgh, 0.86)) {                          // kumaş: uzun kıvrımlar + dokuma
+      uH = uNoise(vec3(at.x * 34.0, at.y * 7.0, at.z * 34.0)) * 0.0075 * near;
+      vec2 t = sin(uv * 720.0);
+      c *= 1.0 + (0.04 * t.x * t.y + 0.16 * (spot - 0.5)) * fine;
+    } else if (UIS(uRgh, 0.62) || UIS(uRgh, 0.74)) {       // deri, ahşap
+      c *= 1.0 + (0.42 * (n - 0.5) + 0.30 * (spot - 0.5)) * near;
+      uH = n * 0.0007 * fine;
+      uRgh += 0.18 * (spot - 0.5) * near;
+    } else if (UIS(uRgh, 0.55) || UIS(uRgh, 0.70)) {       // at tüyü, sakal: taranmış kıl
+      float h = uNoise(vec3(at.x * 210.0, at.y * 34.0, at.z * 210.0));
+      c *= 1.0 + 0.34 * (h - 0.5) * fine;
+      uH = h * 0.0006 * fine;
+    } else if (UIS(uRgh, 0.80)) c *= 1.0 + 0.5 * (uNoise(at * vec3(190.0, 190.0, 38.0)) - 0.5) * fine;      // kurt kürkü
+    else c *= 1.0 + 0.08 * (n - 0.5) * fine;
+  }
+  // Yağmur koyulaştırır ve parlatır; çamur ayaktan yukarı tırmanır; kar yukarı bakan yüzeyde birikir
+  float wet = uEnvU.z, who = 0.55 + 0.45 * fract(vUMat.w * 23.7), up = dot(uGn, viewMatrix[1].xyz);
+  c *= 1.0 - 0.24 * wet * (1.0 - uMet);
+  uRgh = mix(uRgh, uRgh * 0.55, wet * (1.0 - uMet) * 0.8);
+  float mud = uEnvU.w * who * smoothstep(0.30, 0.0, vUFx.z + (spot - 0.5) * 0.30) * 0.85;
+  c = mix(c, vec3(0.085, 0.060, 0.038) * (0.7 + 0.6 * spot), mud); uMet *= 1.0 - 0.9 * mud; uRgh = mix(uRgh, 0.88 - 0.35 * wet, mud);
+  float snow = uEnvU.y * who * max(smoothstep(0.62, 0.86, up + (spot - 0.5) * 0.5 + (n - 0.5) * 0.45), smoothstep(0.09, 0.0, vUFx.z + (spot - 0.5) * 0.08)) * 0.88;
+  c = mix(c, vec3(0.74, 0.79, 0.86), snow); uMet *= 1.0 - snow; uRgh = mix(uRgh, 0.86, snow);
+  diffuseColor.rgb = c;
+}`;
+
+// uH'nin ekran türevinden normal (dokusuz kabartma)
+const FRAG_BUMP = /* glsl */`
+#include <normal_fragment_maps>
+{
+  vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition), r1 = cross(dy, normal), r2 = cross(normal, dx);
+  float det = dot(dx, r1) * faceDirection;
+  vec3 g = sign(det) * (dFdx(uH) * r1 + dFdy(uH) * r2) * faceDirection;
+  vec3 bent = abs(det) * normal - g;
+  if (dot(bent, bent) > 1e-24) normal = normalize(bent);
+}`;
+
 export const FRAG_RIM = /* glsl */`
 #include <emissivemap_fragment>
 {
-  float ud = length(vViewPosition), rim = 1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
-  vec3 rc = vUFx.y < 0.0 ? vec3(1.0, 0.07, 0.03) : vec3(0.1, 0.5, 1.0);
-  totalEmissiveRadiance += rc * abs(vUFx.y) * rim * rim * rim * mix(0.34, 0.95, smoothstep(5.0, 40.0, ud));
+  float facing = clamp(dot(uGn, normalize(vViewPosition)), 0.0, 1.0), rim = 1.0 - facing, night = uEnvU.x;
+  bool wild = abs(vUFx.y + 0.4) < 0.01;                    // kurt: kızıl çizgi kürkü boyamasın
+  vec3 rc = wild ? vec3(0.42, 0.40, 0.42) : vUFx.y < 0.0 ? vec3(1.0, 0.07, 0.03) : vec3(0.1, 0.5, 1.0);
+  // Dost/düşman kenarı: yakında silah ve zırh okunsun diye ince, uzakta ve gece belirgin
+  float k = mix(mix(0.05, 0.20, night) * (1.0 - 0.45 * uMet), 0.95, smoothstep(6.0, 40.0, uDist));
+  totalEmissiveRadiance += rc * abs(vUFx.y) * rim * rim * rim * k;
+  totalEmissiveRadiance += diffuseColor.rgb * uMet * vec3(0.016, 0.021, 0.030) * night;     // ay ışığının zırhtaki dolgusu: gövde kapkara kalmaz
+  totalEmissiveRadiance += diffuseColor.rgb * vUMat.z * (0.03 + 0.12 * night);        // sahip rengi gölgede ve gece de seçilir
+  if (UIS(vUMat.x, 0.86)) totalEmissiveRadiance += diffuseColor.rgb * rim * rim * 0.10 * (1.0 - 0.7 * night);   // kumaş tüyü
   totalEmissiveRadiance += vec3(1.0, 0.8, 0.58) * vUFx.x * (0.16 + 0.6 * rim);
 }`;
 
@@ -46,15 +171,18 @@ export function patch(mat, bones, ext, lit) {
     s.uniforms.uExt = { value: ext };
     s.vertexShader = s.vertexShader.replace('#include <common>', VERT_PARS);
     if (lit) {
-      s.vertexShader = s.vertexShader.replace('#include <beginnormal_vertex>', VERT_COLOR).replace('#include <begin_vertex>', 'vec3 transformed = uPos;');
-      s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', 'varying vec3 vUCol; varying vec4 vUFx; varying vec2 vUMat;\n#include <common>')
-        .replace('#include <color_fragment>', 'diffuseColor.rgb = vUCol;')
-        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = max(0.38, vUMat.x);')
-        .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vUMat.y * 0.35;')   // çevre haritası yok: tam metal kararır
+      s.uniforms.uEnvU = U_ENV;
+      s.vertexShader = '#undef FLAT_SHADED\n' + CLASS + s.vertexShader.replace('#include <beginnormal_vertex>', VERT_COLOR).replace('#include <begin_vertex>', 'vec3 transformed = uPos;');
+      s.fragmentShader = '#undef FLAT_SHADED\n' + CLASS + s.fragmentShader
+        .replace('#include <common>', FRAG_PARS)
+        .replace('#include <color_fragment>', FRAG_COLOR)
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(uRgh, 0.24, 1.0);')
+        .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = uMet * 0.76;')     // yere bakan levha büsbütün kararmasın
+        .replace('#include <normal_fragment_maps>', FRAG_BUMP)
         .replace('#include <emissivemap_fragment>', FRAG_RIM);
     } else s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed, uN; unitSkin(transformed, uN);');
   };
+  if (lit) mat.onBeforeRender = readEnv;
   mat.customProgramCacheKey = () => (lit ? 'fpUnit' : 'fpUnitDepth');
   return mat;
 }

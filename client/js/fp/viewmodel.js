@@ -8,6 +8,7 @@
 //  * Saldırı klibi fp.c.swingAt/swingHitAt'e oturur; fp.hitStop yalnız bu klibi tutar, sonra kaybedilen süre kapanır.
 //  * Derinlik: yakın parçalar kendi yakın düzlemiyle hep önde çizilir; mızrak 0,8 m'den ötede gerçek derinliğe geçer ki
 //    ucu düşmana ve duvara gerçekten girsin.
+//  * Aşınma: darbe çiziği, çamur ve kar dokuya değil gölgelendiricideki uWear'a yazılır (wear); modele yapışık durur.
 //  * Yere düşen gölge komutanın dışarıdan görünen modelidir (unit_commander, yalnız gölge geçişinde çizilir).
 //
 // viewmodel.tip: mızrak ucunun dünya konumu (Vector3). fp.cam.bobX/bobY/bobRoll'un tek yazarı burasıdır.
@@ -32,7 +33,7 @@ euler.order = 'YXZ';
 const VERT_PARS = /* glsl */`
 attribute vec4 ext, skin;                     // ext: kemik, metal, pürüz (255 = plaka kenarı), takım · skin: ikinci kemik, ağırlığı, dalgalanma, kumaş parıltısı
 uniform vec4 uBones[BONES * 3]; uniform float uExt, uTime, uSkip, uZoom; uniform vec2 uWave;
-varying vec3 vCloth;
+varying vec3 vCloth, vVmP;
 void vmSkin(out vec3 p, out vec3 n) {
   int a = int(ext.x) * 3, b = int(skin.x) * 3;
   float w = skin.y / 255.0;
@@ -42,6 +43,7 @@ void vmSkin(out vec3 p, out vec3 n) {
     float f = skin.z / 255.0, k = q.z * 17.0 + q.y * 9.0 + q.x * 23.0;
     q.xyz += f * vec3(sin(uTime * 7.0 + k) * uWave.x, uWave.y + sin(uTime * 9.0 + k * 1.7) * uWave.x * 0.5, cos(uTime * 5.0 + k) * uWave.x * 0.4);
   }
+  vVmP = position * uExt;                     // iz ve leke modele yapışık durur
   p = vec3(dot(r0, q), dot(r1, q), dot(r2, q));
   n = normalize(vec3(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal)));
 }
@@ -56,6 +58,17 @@ gl_Position.xy *= uZoom;                      // koşuda açılan görüş açı
   gl_Position.z = lance ? mix(near, gl_Position.z, smoothstep(0.75, 1.1, gl_Position.w)) : near;
 }`;
 
+const FRAG_PARS = /* glsl */`
+uniform vec3 uTeam; uniform float uWet; uniform vec4 uWear;             // uWear: kar, çamur, darbe izi, gece (0..1)
+varying vec3 vCloth, vVmP;                                              // takım maskesi, kumaş parıltısı, plaka kenarı · dinlenme konumu
+float vmHash(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+float vmNoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(vmHash(i), vmHash(i + vec3(1, 0, 0)), f.x), mix(vmHash(i + vec3(0, 1, 0)), vmHash(i + vec3(1, 1, 0)), f.x), f.y),
+    mix(mix(vmHash(i + vec3(0, 0, 1)), vmHash(i + vec3(1, 0, 1)), f.x), mix(vmHash(i + vec3(0, 1, 1)), vmHash(i + vec3(1)), f.x), f.y), f.z);
+}
+#include <common>`;
+
 const FRAG_COLOR = /* glsl */`
 #include <map_fragment>
 {
@@ -63,6 +76,22 @@ const FRAG_COLOR = /* glsl */`
   float hi = max(diffuseColor.r, diffuseColor.g), blue = smoothstep(0.25, 0.5, (diffuseColor.b - hi) / max(diffuseColor.b, 0.004));
   float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
   diffuseColor.rgb = mix(diffuseColor.rgb, mix(uTeam, vec3(dot(uTeam, vec3(0.2126, 0.7152, 0.0722))), 0.1) * min(lum / 0.115, 1.7), vCloth.x * blue) * (1.0 - 0.3 * uWet) * (1.0 - 0.82 * vCloth.z);
+}
+float vmScar = 0.0, vmCover = 0.0;                                      // çizik · çamur ya da kar örtüsü
+{
+  vec3 q = vVmP;
+  float a = vmNoise(q * 24.0), b = vmNoise(q * 115.0), up = dot(normalize(vNormal), viewMatrix[1].xyz), mtl = texture2D(metalnessMap, vMetalnessMapUv).b;
+  if (uWear.z > 0.01) {                                                 // aldığı darbeyle artan çizik ve ezik
+    float zone = smoothstep(0.86 - 0.52 * uWear.z, 0.98 - 0.52 * uWear.z, a);
+    vmScar = zone * smoothstep(0.76, 0.86, vmNoise(vec3(q.x * 34.0 + q.z * 22.0, (q.y - q.x * 0.55 + q.z * 0.35) * 430.0, 7.0)));
+    diffuseColor.rgb *= 1.0 - 0.30 * zone * b;
+    diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.26, 0.17, 0.10), vec3(0.72, 0.73, 0.76), mtl), vmScar * 0.55);
+  }
+  float mud = uWear.y * smoothstep(0.54, 0.70, a * 0.55 + b * 0.45 + 0.20 * smoothstep(0.0, -0.6, q.y)) * 0.8;       // sıçrama: aşağıda sık
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.085, 0.060, 0.038) * (0.7 + 0.6 * b), mud);
+  float snow = uWear.x * smoothstep(0.76, 1.0, up + (a - 0.5) * 0.55 + (b - 0.5) * 0.55) * 0.80;
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.74, 0.79, 0.86), snow);
+  vmCover = max(mud, snow);
 }`;
 
 const FRAG_SHEEN = /* glsl */`
@@ -74,7 +103,7 @@ const FRAG_SHEEN = /* glsl */`
 
 const U = {
   uBones: { value: null }, uExt: { value: 1 }, uTime: { value: 0 }, uSkip: { value: 0 }, uZoom: { value: 1 },
-  uWave: { value: new THREE.Vector2() }, uTeam: { value: new THREE.Color() }, uWet: { value: 0 },
+  uWave: { value: new THREE.Vector2() }, uTeam: { value: new THREE.Color() }, uWet: { value: 0 }, uWear: { value: new THREE.Vector4() },
 };
 
 function buildMaterial(base, nrm, orm) {
@@ -88,9 +117,12 @@ function buildMaterial(base, nrm, orm) {
       .replace('#include <project_vertex>', VERT_DEPTH)
       // Alıcı güneşe doğru kaydırılır: ağaç ve sur gölge düşürür, komutanın kendi gövdesi düşürmez
       .replace('#include <shadowmap_vertex>', '#include <shadowmap_vertex>\n#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0\n\tvDirectionalShadowCoord[0].z -= uSkip;\n#endif');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', 'uniform vec3 uTeam; uniform float uWet; varying vec3 vCloth;     // takım maskesi, kumaş parıltısı, plaka kenarı\n#include <common>')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', FRAG_PARS)
       .replace('#include <map_fragment>', FRAG_COLOR)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = max(0.23 + 0.35 * vCloth.z, roughnessFactor * (1.0 - 0.45 * uWet));')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = max(0.23 + 0.35 * vCloth.z, roughnessFactor * (1.0 - 0.45 * uWet));\nroughnessFactor = mix(roughnessFactor + 0.12 * vmScar, 0.86 - 0.3 * uWet, vmCover);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - vmCover;')
+      // Ay ışığının dolgusu: mızrak sapı ve sahip rengi gece de seçilir
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * uWear.w * (0.022 + 0.07 * vCloth.x);')
       // İnce plaka kenarında doku yönü tanımsızdır: kabartma uygulanırsa beyaz çizgi olarak parlar
       .replace('#include <normal_fragment_maps>', 'vec3 flatN = normal;\n#include <normal_fragment_maps>\nnormal = normalize(mix(normal, flatN, vCloth.z));')
       .replace('#include <opaque_fragment>', FRAG_SHEEN);
@@ -185,12 +217,24 @@ function addDelta(out, d, k, from, to) {
 const M = {
   act: '', kind: '', t: 0, t0: 0, th: 0, t1: 0,     // çalan klip; kind: swing | guard | free
   u: 0, hold: 0, hurtT: 9, hurtK: 1, blend: 0, fresh: true, w: 14,
+  scar: 0, mud: 0, snow: 0, hero: 0,                // gövdedeki iz: aldığı darbe, sıçrayan çamur, tutunan kar
   idle: 0, phase: 0, follow: 0, raise: 0, yaw: 0, droop: 0, tired: 0, slope: 0, lean: 0, back: 0, bobK: 1, duck: 0,
 };
 const sYaw = { x: 0, v: 0 }, sPitch = { x: 0, v: 0 }, sRoll = { x: 0, v: 0 }, sDrop = { x: 0, v: 0 }, sSlack = { x: 0, v: 0 };
 const eye = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: FOV };
 const pen = new Float64Array((PEN + 1) * 6);        // flama düğümleri (dünya): konum + hız
 let penLive = false;
+
+const MUD = { spring: 0.8, summer: 0.35, autumn: 1, frost: 0.5, winter: 0.2 };      // zeminin çamurluluğu
+
+/** Darbe çizik bırakır (komutan yaşadıkça kalır); at sürdükçe çamur sıçrar; durana kar tutunur, dörtnalda dökülür */
+function wear(gait, dt) {
+  const e = fp.env;
+  M.mud = damp(M.mud, Math.max(MUD[e.season] ?? 0.5, e.rain) * (gait > 0.2 ? 1 : 0.45), gait > 0.2 ? 0.02 + 0.03 * gait : 0.01, dt);
+  M.snow = damp(M.snow, e.snow * (1 - 0.3 * Math.min(2, gait)), 0.18, dt);
+  U.uWear.value.set(M.snow, M.mud, M.scar, e.night);
+}
+const scar = (k) => { M.scar = Math.min(1, M.scar + k); };
 
 /** Klibe geç. rate: görünen pozdan yeni pozaki hızlanma (1/sn); büyük = çabuk */
 function play(name, kind, rate) {
@@ -475,15 +519,18 @@ const viewmodel = {
     for (const s of [sYaw, sPitch, sRoll, sDrop, sSlack]) s.x = s.v = 0;
     penLive = false;
     PU.uF.value.w = 0;
+    if (M.hero !== fp.heroId) { M.hero = fp.heroId; M.scar = 0.08; M.mud = 0.3 * (MUD[fp.env.season] ?? 0.5); }      // yeni doğan komutanın zırhı temizdir
+    M.snow = fp.env.snow * 0.7;
     offs.push(
       on('swing', onSwing),
-      on('block', () => { play('blockHit', 'guard', 60); sDrop.v -= 0.5; }),
-      on('parry', () => play('parry', 'guard', 55)),
+      on('block', () => { play('blockHit', 'guard', 60); sDrop.v -= 0.5; scar(0.05); }),
+      on('parry', () => { play('parry', 'guard', 55); scar(0.02); }),
       on('ability', (e) => { if (e.id === 'warcry') play('cry', 'free', 16); }),
       on('hurt', (e) => {
         const side = e.dirX * Math.cos(fp.p.yaw) - e.dirZ * Math.sin(fp.p.yaw);     // + sağdan geldi
         M.hurtT = 0; M.hurtK = 0.7 + 0.5 * clamp01(e.dmg / fp.p.maxHp * 8);
         sRoll.v += side * 1.4; sYaw.v += side * 0.9;
+        scar(0.03 + 0.8 * clamp01(e.dmg / fp.p.maxHp));
       }),
       on('step', (e) => { sDrop.v -= e.run ? 0.13 : 0.05; sSlack.v += e.run ? 1.6 : 0.7; }),
     );
@@ -559,6 +606,7 @@ const viewmodel = {
     U.uTime.value = fp.now * 0.001 % 600;
     U.uWave.value.set(0.004 + fp.env.wind * 0.012 + (motion?.gait ?? 0) * 0.004, sDrop.x * 0.10);
     U.uWet.value = damp(U.uWet.value, clamp01(fp.env.rain * 1.3), 0.4, dt);
+    wear(motion?.gait ?? 0, dt);
     const sc = ctx.sun.shadow.camera;
     U.uSkip.value = SHADOW_SKIP / (sc.far - sc.near);
     if (proxy.visible) updateProxy(motion?.gait ?? 0);
