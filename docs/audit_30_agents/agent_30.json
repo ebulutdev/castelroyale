@@ -1,0 +1,404 @@
+{
+  "agent_id": "agent_30",
+  "architectural_fix_plan": [
+    "Faz 0 (Acil P0 Çökme, Soft-Lock, Güvenlik/FoW, Oturum & Ağ Otoritesi — 5 paralel branch, 23 örtüşmeyen dosya): F0-A1 (server/index.js, server/lobby.js, server/db.js, server/test/lobby.test.js) -> F0-A2 (server/blitz.js, server/economy_config.js, server/match_stats.js, server/test/match_flow.test.js) -> F0-A3 (client/js/main.js, client/js/lobbyUi.js, client/js/store.js, client/js/ui/router.js) -> F0-A4 (client/js/fp/{index,state,net,input,hud,dive,renderer,exit}.js) -> F0-A5 (mobile/App.js, client/js/scene.js, client/js/mapTiles.js). Kabul: 0/9 fuzz çökmesi, 0 ATO/FoW sızıntısı, m3 reconnect 3B arazi OK, Deploy 0:00 0s kurtarma.",
+    "Faz 1 (RTS<->FPS Çekirdek, Savaş Fiziği, Pathfinding/Kuşatma & Ekonomi Denge — 5 paralel branch, 37 örtüşmeyen dosya): F1-A2 (server/navgrid.js, server/worldgen.js + testler) -> F1-A1 (server/heroes/* + testler) -> F1-A3 (server/blitz.js, server/unit_mechanics.js, server/rewards.js + testler) -> F1-A4 (client/js/fp/{motion,camera,combat,ground,ground_data,coords,guard}.js) -> F1-A5 (client/js/{tactics,buildLimits,iso,heroBar,treasury,endSummary,guide}.js). Kabul: 1v25 outer taşma %0, 1-hücre gedik mühürlenme 0/200, 2 kat sur arkasından 0 kale hasarı, 18 dk tik P99 <30ms & paket <15 KB/100ms.",
+    "Faz 2 (60+ FPS Zero-Allocation Render, 2.91M Üçgen/Draw-Call, GPU Sızıntı & Blender/Shader — 5 paralel branch, 34 örtüşmeyen dosya): F2-A5 (art/** Blender pipeline) -> F2-A1 (client/js/fp/{renderer,jobs,pack,viewmodel,mathpool}.js, client/js/perf.js) -> F2-A2 (client/js/fp/{flora,flora_data,structures,structures_data,units}.js) -> F2-A3 (client/js/fp/{sky,water,weather,juice,audio,audio_synth}.js, client/js/sfx.js) -> F2-A4 (client/js/{scene,unitfx,daynight}.js). Kabul: Puppeteer m8 FPS avg>=60, p99<=16.6ms, max<=33ms (1936.6ms spike yok), tri<=600K, drawCalls<=80, 31x exitFp sonrası Δgeo=0 / Δtex=0, audio stealing <%5, GLB ters normal %0.",
+    "Faz 3 (4 Mevsim/Rüzgar/Sis Bütünlüğü, Türkçe Tipografi, Responsive HUD, shared/ SSOT & SOZLESME.md — 4 paralel branch, 38 örtüşmeyen dosya): F3-A1 (shared/* + SOZLESME.md + BULUT_GOZCU.md + 8 yetim ölü dosyanın temizliği) -> F3-A2 (client/index.html, style.css, lobby.css, css/fp.css, favicon.ico) -> F3-A3 (client/js/{main,lobbyUi}.js, ui/{intents,layout}.js, fp/eye.js) -> F3-A4 (client/js/fp/{sky,flora,weather,structures,juice,ground,water,audio,hud}.js, client/js/{scene,sfx,fow_overlay}.js). Kabul: 5 rüzgar modülü 0° fark, 2B/3B buz <1s fark, 390–1920px 0px taşma & 0 occluded, Türkçe glifler %100, 0 HTTP 404, #fpEye <=12px sapma.",
+    "Faz 3 Sonrası Monolit Bölme Hedefi: blitz.js (6980L), scene.js (6602L) ve main.js (2785L) dosyalarının 10 kalıcı bağımsız alan (shared SSOT, auth/lobby, economy, siege/nav, heroes, visibility/snapshot, 2D scene, 3D core, 3D env/audio, UI/mobile/art) altına dağıtılması."
+  ],
+  "critical_bugs": [
+    {
+      "description": "Socket.IO dinleyicileri ack parametresini fonksiyon kontrolü olmadan çağırır ve Number()/String() dönüşümleri {toString:1,valueOf:1} payload'ında yakalanmayan TypeError fırlatır.",
+      "evidence": "Ajan 15 Suite 3 canlı testinde 9/9 izole Node.js sunucusu exitCode=1 ile çöktü; Ajan 7'de 6/6 malformed komut sunucuyu düşürdü.",
+      "root_cause": "server/index.js:18-323, server/lobby.js:128,159,172 ve server/heroes/abilities.js:73-74'te üst-seviye try/catch, typeof ack==='function' ve primitive tip doğrulaması yok.",
+      "severity": "P0",
+      "title": "P0-01: Tek Paketle Uzaktan Node.js Sunucu Çökertme (non_fn_ack + ToPrimitive DoS)"
+    },
+    {
+      "description": "Maç sonunda tüm odaya yayınlanan continent:ended ranking dizisi oyuncuların tam gizli p.token değerini ifşa eder; ayrıca playerId = 'p_' + token.slice(0,10) çarpışması krallık devralmaya yol açar.",
+      "evidence": "Ajan 20 continent:ended paketinde açık token sızıntısını; Ajan 7, 11 ve 15 ise ilk 10 karakteri aynı iki token ile players.size===1 krallık ezilmesini doğruladı.",
+      "root_cause": "server/blitz.js:6897-6914 ranking nesnesine token: p.token ekler; server/blitz.js:1671,6838 ise kimliği token'ın ilk 10 karakterinden türetir.",
+      "severity": "P0",
+      "title": "P0-02: Hesap Ele Geçirme (ATO) — continent:ended Token Sızıntısı & playerId Çarpışması"
+    },
+    {
+      "description": "Sunucu tüm kıtadaki düşman birimlerini, yapılarını, ekonomisini, kapanlarını ve savaşlarını tek oda-geneli continent:state ile herkese yayınlar; RTS Fog of War %0 çalışır.",
+      "evidence": "Ajan 9 canlıda 5 kurt ini ve 7 rakip krallığı 0 sisle gördü (step_63.png, step_90.png); Ajan 20, 25, 29 server/fog.js ve client/js/fog.js'nin 0 import ile ölü olduğunu kanıtladı.",
+      "root_cause": "server/blitz.js:6779-6830 _broadcastState() oyuncu/takım AoI filtrelemesi yapmadan io.to(this.roomName).emit çağırır.",
+      "severity": "P0",
+      "title": "P0-03: %100 Tam Harita Maphack (Sunucu & İstemci RTS Fog of War Sıfır)"
+    },
+    {
+      "description": "Sv.2+ Kışla yıkıldığında oyuncunun p.wood değeri NaN olur ve IEEE-754 NaN < cost.wood === false nedeniyle tüm odun maliyetleri maç boyu bedavaya döner.",
+      "evidence": "Ajan 10 ve Ajan 15 Sv.2+ Kışla yıkımında p.wood===NaN ve ardından 65+ odun isteyen kulelerin sınırsız bedava basıldığını doğruladı.",
+      "root_cause": "server/blitz.js:211-214 calcStructSpent içinde wood alanı tanımsız olan BARRACKS_UPGRADE_COSTS'tan w += c.wood (undefined -> NaN) toplanır.",
+      "severity": "P0",
+      "title": "P0-04: Sv.2+ Kışla Yıkımında p.wood = NaN Zehirlenmesi & Sonsuz Bedava Odun"
+    },
+    {
+      "description": "Doğrudan Çifte/Mancınık basıp yıkmak +13A/+19O ve +30A/+29O sonsuz kâr basar; kule yükseltmesi tam sonraki kademe bedelini kestiği için istemcide -%33.8 negatif arbitraj oluşur; ekonomi Sv.2–5 yıkımında %94.1 kaynak yanar.",
+      "evidence": "Ajan 15 400 döngüde 56.54ms içinde 9999A/9999O bastı; Ajan 3 canlıda Ateş->Çifte 65A/65O vs +22A/+22O (-%33.8) arbitrajını doğruladı; Ajan 10/21 Sv.2–5 %94.1 kaybı ölçtü.",
+      "root_cause": "server/blitz.js:194-235 kümülatif spentTier(t)*0.5 iadesi, blitz.js:2090-2097 tam-bedel yükseltme ve client/js/main.js:910 tek-kademe iade uyuşmazlığı.",
+      "severity": "P0",
+      "title": "P0-05: Kule Bas-Yık Sonsuz Kaynak Matbaası + %33.8 Negatif Yükseltme Arbitrajı + %94 İade Kaybı"
+    },
+    {
+      "description": "Aynı tarayıcı profilinde 2. sekme açıldığında eski sekme sessizce 3.5+ dk donar, odadan çıkarılmadığı için komut/yetenek göndererek yeni sekmeyi ele geçirebilir ve ana ekranda çıkışsız aktif sefer soft-lock'una düşer.",
+      "evidence": "11 farklı ajan (Ajan 1,2,3,5,7,11,12,13,15,20,28) doğruladı; Ajan 11 Suite 5B'de oda soketi 8->9 oldu ve eski sekme breach/commandUnits/lobby:leave ile yeni sekmeyi hackledi.",
+      "root_cause": "client/js/main.js:17-18 localStorage paylaşımı; lobby.js:197 ve blitz.js:1851 eski soketi odadan çıkarmaz, session:displaced yollamaz ve server/index.js:138-317 socketId fencinglemesi yapmaz.",
+      "severity": "P0",
+      "title": "P0-06: Paylaşılan kule_player_token Sessiz Soket Devralma, Hayalet Soket Hijack & Aktif Sefer Soft-Lock"
+    },
+    {
+      "description": "Deploy sayacı 0:00 olduğunda maç altta başlayıp botlar savaşırken üstte #app='mode-landing in-deploy' (KIYINI SEÇ 0:00) kalıcı kilitlenir.",
+      "evidence": "Ajan 3 (step_86..90), Ajan 5 (2× bağımsız, final_step_105.png) ve Ajan 9 (step_104..106) canlıda doğruladı; Ajan 30 kaynak satırlarını doğruladı.",
+      "root_cause": "server/lobby.js:484-485,735,788 continent:init & lobby:state'i yalnız m.socketId'ye yollar, continent:state oda geneline gider; client/js/main.js:1426-1463 st.status==='running' geldiğinde in-deploy'u kapatmaz.",
+      "severity": "P0",
+      "title": "P0-07: Deploy 0:00 Otomatik Yerleşimde Kalıcı mode-landing in-deploy Soft-Lock"
+    },
+    {
+      "description": "deploy veya running aşamasında tüm oyuncular koptuğunda lobi+kıta+10Hz timer sonsuza kadar zombi kalır, byToken sızar; botlar isBot:false doğduğu için returnToLobby ve updateSettings lobiyi kilitler.",
+      "evidence": "Ajan 11 canlıda alive=true, timers=0 kalıcı zombi lobi üretti; Ajan 20, 23, 28 byToken kalıcı RAM sızıntısı ve bot lobi deadlock'unu kanıtladı.",
+      "root_cause": "server/lobby.js:222-238 disconnect grace timer yokluğu, lobby.js:350-355/562-569 bot budama eksikliği ve blitz.js:6846 isBot:false ataması.",
+      "severity": "P0",
+      "title": "P0-08: Lobi Hayalet Üye Deadlock (deploy/running Kopma) + byToken Sızıntısı + Bot Lobi Kilidi"
+    },
+    {
+      "description": "Reconnect veya m3 geçişinde kara haritası hiç yüklenmez, tüm kaleler ve birimler doğrudan okyanus suyu üstünde savaşır; eski maç yapıları hayalet kalır.",
+      "evidence": "Ajan 2 (>120s), Ajan 3 (m3 200 OK ama okyanus) ve Ajan 9 (0 adet /assets/continent/*.webp isteği) canlıda kanıtladı; Ajan 30 ensureContinentMap'te kesin yarışı buldu.",
+      "root_cause": "server/index.js:37-38 çift reconnect + client/js/main.js:1491-1503 ensureContinentMap'te ++mapLoadSeq'in if(mapId===store.mapId) ÖNCESİNDE çalışıp ilk fetchMapMeta'yı iptal etmesi + main.js:1487 null cache + scene===null erken çağrı.",
+      "severity": "P0",
+      "title": "P0-09: Reconnect / m3 Kayıp 3B Arazi (ensureContinentMap ++mapLoadSeq Yarışı & Çift Reconnect)"
+    },
+    {
+      "description": "Yetkisiz continent:newContinent sınırsız kıta/timer sızdırır; commandUnits yinelenen unitIds ile O(N²) 278.7ms CPU DoS yapar; 18 dk maçta sınırsız kışla/ordu 695 birim, 2.96s tik donması ve 203.7 KB/100ms ağ seli üretir.",
+      "evidence": "Ajan 15 804ms'de 8 kıta sızdırdı ve 1200 unitIds ile 278.71ms ölçtü; Ajan 10 18 dk maçta max 2959.5ms tik, 627 >100ms tik ve 203.7 KB/tik (16.3 MB/sn) ölçtü.",
+      "root_cause": "server/index.js:116-123 sınırsız kıta doğurma, blitz.js:2303-2332 Set/limit eksikliği, MAX_ARMY_CAP ve delta-state olmaması.",
+      "severity": "P0",
+      "title": "P0-10: continent:newContinent Sızıntısı + unitIds O(N²) DoS + 18 dk 2.96s Tik & 204 KB Ağ Çöküşü"
+    },
+    {
+      "description": "_finishMatch() içinde korumasız SQLite hatası maç bitişini ve lobiye dönüşü kalıcı dondurur; erken claimMatchReward ödülü yakar; elenen oyuncu yüksek eski puanıyla 1. ilan edilebilir.",
+      "evidence": "Ajan 10, 21 ve 28 statik/simülasyon denetiminde SQLite try/catch eksikliğini, ödül kilit sırasını ve alive-dışı sıralamayı doğruladı.",
+      "root_cause": "server/blitz.js:6891-6950 try/catch yokluğu, blitz.js:1100-1120 alive yerine score-first sıralama, server/db.js:482-535 atomik olmayan ödül akışı.",
+      "severity": "P0",
+      "title": "P0-11: _finishMatch() Korumasız SQLite Çöküşü, Erken claimMatchReward Kilidi & Elenen Oyuncunun 1. Olması"
+    },
+    {
+      "description": "isCamp(99) çelişkisi Ana Kale merkezini +0.707m (Karakolu -0.707m) kaydırır; 1-hücre duvar gediği NavGrid'de %89 mühürlenir ve açık %11'de Komutan fiziksel olarak geçemez (-0.711 boşluk).",
+      "evidence": "Ajan 8 200 konumda 178/200 (%89.0) mühürlü gedik ve Komutan açıklığı -0.711 (12.113 > 11.758) ölçtü; Ajan 7, 18, 19, 29 15–17 FP modülünde isCamp(99) kaymasını doğruladı.",
+      "root_cause": "server/blitz.js:186 ve FP veri modüllerindeki tutarsız isCamp(t) eşiği ile server/navgrid.js:76-152 hücre/inflation yarıçapı geometrisi.",
+      "severity": "P0",
+      "title": "P0-12: 3-Yönlü isCamp(99) Merkez Sapması (+0.707m Kale) & 1-Hücre Gedik %89 Mühür + Komutan Sığmama"
+    },
+    {
+      "description": "Sur arkasındaki düşmana saldıran atlılar breachStructId deadlock'una girer; 2 katman sağlam taş duvar arkasındaki Ana Kale 0 duvar hasarıyla yıkılır; elenen duvarlar hayalet kalır ve aynı-tik kale yıkımı çift ödül verebilir.",
+      "evidence": "Ajan 8 25 sn'de 0 duvar hasarı & 1192 donuk birim-tik, 40 taş duvar (18.400 HP) arkasında 0 duvar hasarıyla kale yıkımı (castleHp=-34) kanıtladı; Ajan 18 & 28 aynı-tik yarışı doğruladı.",
+      "root_cause": "server/blitz.js:3220-3290 hedef/breach önceliği, blitz.js:4180-4270 melee duvar LOS eksikliği, blitz.js:4890-4960 idempotent kale yıkımı eksikliği.",
+      "severity": "P0",
+      "title": "P0-13: Sur Arkası breachStructId Deadlock, 2 Kat Surdan Kale Kesimi & Aynı-Tik Çift Ödül"
+    },
+    {
+      "description": "NavGrid sabit min-heap duplicate-push ile taşıp NaN üretir; avoidZones güvenli rotayı atlar; stuckTicks>=3 < QUEUE_YIELD_TICKS=4 her 3 tikte sonsuz A* repath fırtınası başlatır.",
+      "evidence": "Ajan 8 28.3 A*/sn (99 A*/3.5s) ölçtü; Ajan 10 18 dk'da 219.017 nav.findPath çağrısı (173.6s CPU) ölçtü; Ajan 19 heap taşması ve avoidZones bypass'ını kanıtladı.",
+      "root_cause": "server/navgrid.js:35-68 decrease-key olmayan sabit heap, navgrid.js:245-315 avoidZones ve blitz.js:3590-3665 stuckTicks(3) < QUEUE_YIELD(4) rezonansı.",
+      "severity": "P0",
+      "title": "P0-14: NavGrid Min-Heap Taşması (NaN), avoidZones Bypass & stuckTicks<QUEUE_YIELD A* Fırtınası"
+    },
+    {
+      "description": "FpCrowd ayrıştırmadan sonra çalışarak askerleri kule içine iter, tek outer halkası %115.8 taşar (12.34u gömülme, 529 titreme) ve attack-token yokluğu Sv.1 Komutanı 2.6–4.1s içinde eritir.",
+      "evidence": "Ajan 6 1v25 simülasyonunda 100/100 tik outer taşma, 12.34 penetrasyon, 9x overlap, 529 titreme, 44 kule-içi birim-tik ve 2.6–4.1s ölüm ölçtü; Ajan 19 ISO_Y/Öklid sapmasını doğruladı.",
+      "root_cause": "server/heroes/fp_crowd.js:18-295 tek halka/token yokluğu ve server/blitz.js:3680-3770 FpCrowd'un fiziksel separation sonrası konum ezmesi.",
+      "severity": "P0",
+      "title": "P0-15: FpCrowd Ayrıştırma Sonrası Ezme, %115.8 Halka Taşması, ISO/Öklid & Attack-Token Yokluğu"
+    },
+    {
+      "description": "AIM_LEAD duvar arkası vuruş/+%39 reach verir, parry 0 hasarda stun/cleave kesmez, u.dash stagger atlar, k.late +%150 dt verir, 300ms pulse-sprint %66.7 bedava stamina ve tunneling sağlar, scaleTowerDamage NaN ölümsüzlük üretir.",
+      "evidence": "Ajan 11 300ms pulse-sprint ile %66.7 stamina tasarrufu ve k.late 2.53s/2.00s (+%26.5) ölçtü; Ajan 15, 16, 18, 20 AIM_LEAD, parry, u.dash ve NaN zombiyi doğruladı.",
+      "root_cause": "server/heroes/fp_combat.js:85-335, server/heroes/control.js:110-245 ve server/unit_mechanics.js:140-175'teki anti-cheat, LOS, swept-collision ve NaN gardı eksiklikleri.",
+      "severity": "P0",
+      "title": "P0-16: FP Savaş Anti-Cheat & Fizik Kırıkları (AIM_LEAD, Parry, k.late, Pulse-Sprint, NaN Zombi)"
+    },
+    {
+      "description": "tickFollow'da hero.fy||1 falsy tuzağı tam doğu/batıda ±45° refakat sapması (24.35u) üretir; mancınık atışı 15x proj:rock yayar ve defensive paladinde splash hasarı direkt vuruşu geçer (23>21, 13>12).",
+      "evidence": "Ajan 7 ±45° / 24.35u sapma ve Sv.1 23>21 / Sv.5 13>12 splash tersinmesini ölçtü; Ajan 18 & 28 15x proj:rock olay fırtınasını doğruladı.",
+      "root_cause": "server/heroes/fp_orders.js:118-132 hero.fy || 1 (0 falsy!) ve server/blitz.js:4610-4675 mancınık splash/event döngüsü.",
+      "severity": "P0",
+      "title": "P0-17: fp_orders tickFollow 45° Sapması + Mancınık 15× proj:rock & Splash > Direkt Hasar"
+    },
+    {
+      "description": "fp.modeAt < at monotonik saatte daima false olduğundan eski possessOk ACK'i yeni oturumu bozar; teardown closing'i ezer; paralel load() karma mevsim üretir; prewarm/refreshStale kilitlenir ve exitFp komutanı dost surlara hapsedebilir.",
+      "evidence": "Ajan 4, 11, 16, 23, 25, 26, 28, 29 kod ve canlı testle (16–40+s arka sekme prewarm dahil) durum makinesi yarışlarını doğruladı.",
+      "root_cause": "client/js/fp/index.js:182 fp.modeAt < at ölü koşulu, jenerasyon sayacı yokluğu, finally eksikliği ve server/heroes/control.js:release'te güvenli NavGrid snap eksikliği.",
+      "severity": "P0",
+      "title": "P0-18: RTS↔FPS Durum Makinesi Kırıkları (Ölü fp.modeAt<at, teardown, load Mevsim Yarışı, exitFp)"
+    },
+    {
+      "description": "net.js pn=0 boş ring yuvalarıyla eşleşip +235.8m snap ışınlanma üretir; dive.js dalışında pencere resize edilirse renderer.js:resize() P×T(0,0,-back) matrisini silip tüm dünyayı kırpar.",
+      "evidence": "Ajan 11 canlı ağ kaosunda +180.05m ile +235.80m snap ve 100 stamina farkı ölçtü; Ajan 17 dalış ortasında resize ile boş gökyüzü kırpılmasını kanıtladı.",
+      "root_cause": "client/js/fp/net.js:112-178 h.pn<=0 / geriye giden pn filtresi yokluğu; client/js/fp/dive.js:210-265 ve renderer.js:240-262 projeksiyon matrisi ezmesi.",
+      "severity": "P0",
+      "title": "P0-19: fp/net.js pn=0 (+235.8m Snap) & dive.js P×T(0,0,-back) Matrisinin resize() ile Silinmesi"
+    },
+    {
+      "description": "BEFORE_RENDER kamera 1 kare bayat kalır; warmDraw 150x shadow+MSAA blit ile 1936.6ms donma, flora.js 2.91M üçgen ve VAO/geo sızıntısı (161->177, 56->64), ground.js 16-64MB ImageBitmap sızıntısı ve window.__fpCtx WebGLRenderer tutumu oluşur.",
+      "evidence": "İzole Puppeteer m8 canlı ölçümü: maxFrameMs=1936.6ms, p99=49.1ms, 2,908,508 tri, 115 draw-call, geo 161->177, tex 56->64; Ajan 17, 22, 23, 25, 28, 29 kök nedenleri teyit etti.",
+      "root_cause": "client/js/fp/renderer.js:295-385 faz sırası ve warmDraw, flora.js:84-168,493-508 dispose eksikliği, ground.js:120-210 close() eksikliği, units/structures partial-init dispose.",
+      "severity": "P0",
+      "title": "P0-20: FP 3B BEFORE_RENDER Bayat Kamera + 1936.6ms Spike, 2.91M Tri & GPU/VRAM Sızıntıları"
+    },
+    {
+      "description": "perf.js her çizimde rest-array tahsis eder, worldfx.js O(T×U) MapIterator tarar, _showSelBoxHud 120 Hz forced reflow yapar ve 10 Hz continent:state değişmeyen HUD DOM'unu yeniden yazar.",
+      "evidence": "Puppeteer m8 RTS'de 5 sn içinde +8.18 MB heap artışı; Ajan 22 ve Ajan 27 120 Hz layout thrashing ve 10 Hz DOM/GC fırtınasını satır-satır kanıtladı.",
+      "root_cause": "client/js/perf.js:42-78, client/js/worldfx.js:165-245, client/js/scene.js:2890-2965 ve client/js/main.js:1580-1760'ta dirty-check ve zero-alloc yokluğu.",
+      "severity": "P0",
+      "title": "P0-21: Phaser 2B Render/HUD Darboğazları (perf.js, worldfx, 120 Hz Reflow & 10 Hz DOM Fırtınası)"
+    },
+    {
+      "description": "Mobil webde _isTouchPtr p.pointerType aradığı için dokunmatik RTS kırılır; FPS HUD Nara/Yarma tıklamaları input.js:278 tarafından ezilip %100 ölü kalır; free-modu HUD tıklaması mızrak savurur; Android backResult ve mobil menü bozuktur.",
+      "evidence": "Ajan 4, 7, 16, 26, 27, 29 doğruladı; canlıda .fh-ab tıklamaları 0 skill tetikledi.",
+      "root_cause": "client/js/scene.js:1410-1425 p.wasTouch eksikliği, client/js/fp/hud.js:580-581 vs input.js:278 çoklu-yazar yarışı, free-mod event filtre eksikliği, mobile/App.js:95-145.",
+      "severity": "P0",
+      "title": "P0-22: Girdi & Kontrol Kırıkları (Mobil _isTouchPtr, Ölü FPS HUD Tıklamaları, free-Mod Saldırı, Android)"
+    },
+    {
+      "description": "Kurt inleri d.alive kontrolü yüzünden FPS pusulasında görünmez; global outline:none !important klavye odağını yok eder; pusula <=84em'de çöker; CreateScreen rulePlaques özel oda adını siler; #fpEye 150px yukarı kayar; Kıta SEÇ ve #wbTypes bozuktur.",
+      "evidence": "Ajan 1 (step_26->30 ad silme), Ajan 2 (SEÇ 0 birim & #wbTypes off-by-one), Ajan 13, Ajan 14 (#fpEye 145-170px kayma), Ajan 26, 27 ve Ajan 30 satır doğrulaması.",
+      "root_cause": "fp/hud.js:318 d.alive vs d.dead, style.css:15 outline:none!important, fp.css:70 calc(100%-84em), lobbyUi.js:198,251 closure kopyası, scene.js:3630/3990 + fp.css:17 + eye.js:94 ofset yığılması.",
+      "severity": "P0",
+      "title": "P0-23: Kritik UI/HUD Kırıkları (d.alive Kurt İni, outline:none, Pusula, Ad Silme, #fpEye 150px, SEÇ)"
+    },
+    {
+      "description": "ice_frozen_n.webp %100 negatif N.z (-0.717), bina mesh'leri %32–44 ters normal, bake öncesi world_to_three AO/yosunu bozar, okçu yayı root'ta donuk ve 2B TEAM_COLOR_FS asker gölgelerinin %40–99.8'ini takım rengine boyar.",
+      "evidence": "Ajan 24 tüm GLB, WebP normal histogramı ve shader piksel maskesi üzerinde sayısal ölçümlerle doğruladı.",
+      "root_cause": "art/fp/common.py det<0 ters yüz, export_structs.py yanlış bake sırası, make_ground.py ters normal kanalı, export_units.py root bağı, scene.js:210-285 gölge luminance/saturation kapısı eksikliği.",
+      "severity": "P0",
+      "title": "P0-24: Blender (bpy) & Shader Kırıkları (ice_frozen_n, %32–44 Ters Normal, Bake AO, Donuk Yay, 2B Gölge)"
+    },
+    {
+      "description": "5 adet 3B modülde 180° zıt rüzgar vektörleri bulunur; kış dışındaki açlık winterSick donma bayrağını tetikler; gece/gündüz geçişinde merkez karolar siyah dikdörtgen kutu oluşturur.",
+      "evidence": "Ajan 9 canlıda Yaz 06:52'de siyah dikdörtgen karo kutusunu (step_86.png) yakaladı; Ajan 10, 21, 25 180° zıt rüzgar ve yaz donmasını kanıtladı.",
+      "root_cause": "Ortak fp.env.wind yokluğu, server/blitz.js:3888-3891 winterSick aşırı yüklenmesi, client/js/daynight.js ve scene.js'de piramit+overview uyumsuz tint güncellemesi.",
+      "severity": "P0",
+      "title": "P0-25: 4 Mevsim, Rüzgar & Gece-Gündüz Kırıkları (180° Zıt Rüzgar, Yaz Donması, Siyah Dikdörtgen Karo)"
+    }
+  ],
+  "deduplicated_counts": {
+    "deep_flaws": 22,
+    "p0": 25,
+    "p1": 34,
+    "p2": 16
+  },
+  "deep_logic_flaws": [
+    {
+      "impact": "Dalış ortasında pencere/mobil bar boyut değişiminde tüm 3B dünya silinip boş gökyüzü görünür; yüksek tepelerde dalış paralaksı sıçrar.",
+      "math_or_logic_issue": "DLF-01: dive.js P_dive = P·T(0,0,-back) matrisini elle ezer, renderer.js:resize() updateProjectionMatrix() ile bunu siler; Z=0 zemin varsayımı kullanılır.",
+      "title": "DLF-01: Dalış Projeksiyon Matrisi Kırılganlığı & Z=0 Paralaks Varsayımı"
+    },
+    {
+      "impact": "3B binalar, zemin yaması, flora kesimi ve sunucu hitbox merkezleri birbirinden kopar; komutan köprü girişinde zıplar/gömülür.",
+      "math_or_logic_issue": "DLF-02: isCamp(99) tutarsızlığı +0.707m Kale / -0.707m Karakol ofseti üretir; köprü rampaları heightAt() ile süreksizdir (+0.42/-1.15m).",
+      "title": "DLF-02: 3-Yönlü isCamp(99) Merkez Çelişkisi & Köprü Yükseklik Uçurumu"
+    },
+    {
+      "impact": "Silah ucu kesilir, sıfır yönde kamera/birim NaN üretir ve settle animasyonunda mızrak 360° ters dönebilir.",
+      "math_or_logic_issue": "DLF-03: Viewmodel VERT_DEPTH 22.5cm near-plane çakışması, yawFromFacing(0,0)=NaN ve kuaterniyon slerp antipod (q1·q2<0) kontrol eksikliği.",
+      "title": "DLF-03: Viewmodel Near-Clip (22.5cm), yawFromFacing NaN & Antipod Kuaterniyon Sıçraması"
+    },
+    {
+      "impact": "Duvar arkasından hasar hilesi ve 40 sağlam Taş Duvar (18.400 HP) arkasındaki Ana Kalenin 0 duvar hasarıyla yıkılması.",
+      "math_or_logic_issue": "DLF-04: AIM_LEAD ileri projeksiyonunun duvar LOS testini aşması (+%39 menzil) ve reach+castleR > 2*wallThickness nedeniyle 2 kat sur içinden kale kesimi.",
+      "title": "DLF-04: AIM_LEAD Duvar-Hack (+%39 Menzil) & 2 Katman Sur İçinden Kale Kesimi"
+    },
+    {
+      "impact": "Hız hilesi, %66.7 bedava sprint ve katı kale duvarlarından geçerek içeri sızma.",
+      "math_or_logic_issue": "DLF-05: k.late asimetrik zaman telafisi (+%26.5 sürekli, +%150 ani dt), 300ms pulse-sprint stamina kaçışı ve swept-circle çarpışma eksikliği.",
+      "title": "DLF-05: Asimetrik k.late Zaman Enflasyonu, Pulse-Sprint & Bina Tunneling"
+    },
+    {
+      "impact": "Temel piyade/paladin DPS'i gizlice %10–11.1 düşer, birimler ölümsüz zombiye dönebilir ve defensive duruşta mancınık sıçraması direkt vuruştan çok vurur.",
+      "math_or_logic_issue": "DLF-06: IEEE-754 0.1s adım artığı (0.9->1.0s, 1.0->1.1s), scaleTowerDamage NaN -> u.hp=NaN ve mancınık defensive splash (23>21, 13>12) asimetrisi.",
+      "title": "DLF-06: IEEE-754 atkTimer DPS Kaybı, NaN Ölümsüzlüğü & Mancınık Splash Tersinmesi"
+    },
+    {
+      "impact": "Oyuncuların açtığı 1-hücre duvar gediklerinin %89'undan ordu geçemez; açık %11'inden ise Komutan fiziksel olarak sığmaz.",
+      "math_or_logic_issue": "DLF-07: NavGrid hücre/inflation boyutu 178/200 (%89) gediği mühürler; net açıklık 11.758 < Komutan çapı 12.113 (-0.711 negatif boşluk).",
+      "title": "DLF-07: 1-Hücre Gedik Geometrik Tıkanıklığı (%89 Mühürlü + Komutan Sığmıyor)"
+    },
+    {
+      "impact": "Büyük haritalarda A* bozulup NaN üretebilir ve uzun yollarda sunucu tik süresi fırlayabilir.",
+      "math_or_logic_issue": "DLF-08: NavGrid sabit boyutlu duplicate-push min-heap taşması (undefined/NaN) ve O(K³) iç içe LOS string-pulling karmaşıklığı.",
+      "title": "DLF-08: NavGrid Sabit Min-Heap Taşması (NaN) & O(K³) String-Pulling"
+    },
+    {
+      "impact": "18 dk maçta 219.017 A* çağrısı (173.6s CPU) ile sunucu kilitlenir; sur arkası hedeflerde süvariler 0 duvar hasarıyla kalıcı donar.",
+      "math_or_logic_issue": "DLF-09: stuckTicks>=3 < QUEUE_YIELD_TICKS=4 salınım kilidi (28.3 A*/sn) ve sur arkası breachStructId hedef önceliği deadlock'u (1192 donuk tik).",
+      "title": "DLF-09: stuckTicks < QUEUE_YIELD_TICKS Rezonans Fırtınası & Sur Arkası Deadlock"
+    },
+    {
+      "impact": "1v25 kalabalıkta askerler üst üste binip titrer, kule içine gömülür ve Komutan 2.6–4.1 sn içinde anında erir.",
+      "math_or_logic_issue": "DLF-10: FpCrowd tek outer halka %115.8 taşma (12.34u penetrasyon, 529 titreme), ayrıştırma sonrası ezme (44 kule-içi tik), ISO/Öklid sapması ve attack-token yokluğu.",
+      "title": "DLF-10: FpCrowd Halka Taşması (%115.8), ISO/Öklid Çelişkisi & Attack-Token Yokluğu"
+    },
+    {
+      "impact": "56.5ms'de sınırsız 9999/9999 kaynak, kalıcı bedava odun ve kule yükseltmenin ekonomik olarak cezalandırılması.",
+      "math_or_logic_issue": "DLF-11: spentTier(t)*0.5 kümülatif iade (+30A/+29O matbaa), tam-bedel yükseltme (-%33.8 arbitraj) ve c.wood=undefined -> p.wood=NaN zehirlenmesi.",
+      "title": "DLF-11: Ekonomi İade/Yükseltme Üçlü Arbitrajı & p.wood = NaN"
+    },
+    {
+      "impact": "Erken Karakol kartopu dengeyi kırar; 18 dk uzun maçta 695 birimle sunucu 2.96s donar, oda 16.3 MB/sn basar ve 174K kaynak depoda yanar.",
+      "math_or_logic_issue": "DLF-12: Sv.5 Karakol 4.25x ROI vs Kale Sv.5 666.7s geri ödeme tuzağı ve ordu/kışla tavanı olmadan üstel birim/ağ büyümesi.",
+      "title": "DLF-12: ROI Tersinmesi (Sv.5 Karakol vs Sv.5 Kale) & Sınırsız Ordu Üstel Çöküşü"
+    },
+    {
+      "impact": "Sandık ödül dağılımı yanlı olur ve elenmiş bir oyuncu maçı 1. bitirerek kupa/ödül çalar.",
+      "math_or_logic_issue": "DLF-13: rollChest Math.round uç aralıklarında 0.50x olasılık yanlılığı ve sıralamada alive yerine score-first karşılaştırma.",
+      "title": "DLF-13: rollChest 0.50× Uç Sapması & Elenen Oyuncunun 1. Olması"
+    },
+    {
+      "impact": "FPS girişinde ~2 sn donma (1936.6ms), 2.91M üçgenle GPU darboğazı, hızlı dönüşlerde 1-kare paralaks ve seslerin %23.2'sinin kesilmesi.",
+      "math_or_logic_issue": "DLF-14: BEFORE_RENDER 1-kare bayat kamera sırası, warmDraw 150x 2048² shadow+MSAA blit, flora 10M VTF ve audio havuzu doyması.",
+      "title": "DLF-14: BEFORE_RENDER 1-Kare Bayat Kamera & 3B Frame/Audio Bütçesi Aşımı"
+    },
+    {
+      "impact": "Uzun oturumlarda VRAM/RAM sürekli şişer, RTS seçim sürüklemesinde 120 Hz layout thrashing ve sunucuda zombi kıta/token birikimi oluşur.",
+      "math_or_logic_issue": "DLF-15: flora.js VAO/geo, ground.js 16-64MB ImageBitmap, _uploadTile 13-78MB, window.__fpCtx, byToken, continent:newContinent, perf.js rest-array ve _showSelBoxHud 120Hz reflow.",
+      "title": "DLF-15: Çok Katmanlı GPU/RAM/Socket Sızıntı & GC Zinciri"
+    },
+    {
+      "impact": "Ağ jitter'ında +235.8m ışınlanma, reconnect'te okyanus üstünde savaş, hızlı gir-çıkta bozuk FPS oturumu ve tam harita hilesi.",
+      "math_or_logic_issue": "DLF-16: net.js pn=0 boş ring eşleşmesi, ensureContinentMap ++mapLoadSeq yarışı, fp.modeAt<at ölü gardı ve 0-FoW _broadcastState.",
+      "title": "DLF-16: Ağ & Durum Makinesi Yarış Üçgeni (pn=0, mapLoadSeq, modeAt, 0-FoW)"
+    },
+    {
+      "impact": "Kış buzu ters/kara parlar, 3B duvar/çatılar görünmezleşir (backface-cull), yapılar yapay kararır ve Karakol yarısı siyah görünür.",
+      "math_or_logic_issue": "DLF-17: MB.beam/prism det<0 (%32–44 ters normal), bake öncesi world_to_three eksen/AO hatası, ice_frozen_n N.z=-0.717 ve Outpost %48.4 siyah üçgen.",
+      "title": "DLF-17: Ters Geometri Normalleri, Ters Bake Ekseni & Bozuk Normal Haritası"
+    },
+    {
+      "impact": "3B asker eklemleri bükülürken çöker, okçu yayı havada sabit kalır ve 2B asker gölgeleri parlak kırmızı/mavi takım rengine boyanır.",
+      "math_or_logic_issue": "DLF-18: 3×4 lineer skinning %48–90 hacim çökmesi, okçu yayının root'a bağlanması ve 2B TEAM_COLOR_FS'nin gölge piksellerinin %40–99.8'ini boyaması.",
+      "title": "DLF-18: 3×4 Lineer Skinning Çökmesi, Donuk Okçu Yayı & 2B Gölge Boyanması"
+    },
+    {
+      "impact": "Kar, bayrak, çimen ve duman zıt yönlere uçar; 2B açık su gösterirken 3B buz gösterir; yazın aç asker donma ikonu alır; şafakta haritada siyah dikdörtgen kutu belirir.",
+      "math_or_logic_issue": "DLF-19: 5 kopuk 180° zıt rüzgar vektörü, 2B 35s su vs 3B 2.4cm buz faz kopması, winterSick aşırı yüklenmesi ve uyumsuz gece-gündüz karo tint'i.",
+      "title": "DLF-19: Kopuk Atmosfer/Mevsim Durumu & Gece-Gündüz Karo Yırtılması"
+    },
+    {
+      "impact": "Mobil web RTS çalışmaz, FPS HUD yetenek butonları çalışmaz/mızrak savurur, özel oda adı silinir ve #fpEye yanlış askeri gösterir.",
+      "math_or_logic_issue": "DLF-20: hud.js->input.js:278 ezmesi, free-mod HUD saldırısı, _isTouchPtr p.wasTouch yokluğu, rulePlaques closure ad ezmesi ve #fpEye üçlü dikey ofset (+150px).",
+      "title": "DLF-20: Çoklu-Yazar Girdi, Mobil Dokunmatik & UI Yarışları"
+    },
+    {
+      "impact": "Her kural değişikliği 2–17 dosyada sessiz sapma ve regresyon yaratır; paralel geliştirme yüksek merge çakışması üretir.",
+      "math_or_logic_issue": "DLF-21: 3 dev monolit (blitz.js 6980L, scene.js 6602L, main.js 2785L = 16.367L) ve 8 kopya sabit ailesinin SSOT olmadan çoğaltılması.",
+      "title": "DLF-21: 3 Dev Monolit & 8 Kopya Sabit Ailesi (SSOT Yokluğu)"
+    },
+    {
+      "impact": "Geliştirici/ajanlar yanlış sözleşmeye göre kod yazar; 4.460+ satırlık ölü dosyalar bakım yükü ve yanlış aktivasyon riski (fog.js TEXTURE1) taşır.",
+      "math_or_logic_issue": "DLF-22: client/js/fp/SOZLESME.md §4–§12 sürüklenmesi ve 8 yetim dosyada 4.460+ satır ölü kod (server/fog.js, client/js/{fog,barriers,seasons,selection,weather,weather_gpu,worldfx}.js).",
+      "title": "DLF-22: SOZLESME.md Sürüklenmesi & 4.460+ Satır Ölü Kod Envanteri"
+    }
+  ],
+  "exact_file_and_line": [
+    "server/index.js:18-48,116-123,138-328",
+    "server/lobby.js:152,194-242,350-355,474-498,562-569,735-795",
+    "server/blitz.js:186,194-235,1671-1674,1846-1855,2090-2097,2303-2332,2652-2653,3220-3290,3590-3665,3888-3891,4180-4270,4610-4675,6779-6950",
+    "server/db.js:482-535",
+    "server/navgrid.js:35-152,245-395",
+    "server/heroes/fp_combat.js:85-335",
+    "server/heroes/control.js:65-245",
+    "server/heroes/fp_crowd.js:18-295",
+    "server/heroes/fp_orders.js:118-132",
+    "server/heroes/abilities.js:70-130",
+    "server/unit_mechanics.js:140-175",
+    "client/js/main.js:17-18,903-922,1390-1522,1580-1760",
+    "client/js/lobbyUi.js:13,198-251",
+    "client/js/scene.js:210-285,980-1085,1410-1425,2890-2965,3630,3990",
+    "client/js/fp/index.js:140-265,380-460",
+    "client/js/fp/net.js:112-178",
+    "client/js/fp/dive.js:210-265",
+    "client/js/fp/renderer.js:240-385",
+    "client/js/fp/flora.js:84-168,493-508",
+    "client/js/fp/ground.js:120-210,240-320",
+    "client/js/fp/input.js:110-290",
+    "client/js/fp/hud.js:312-328,560-595",
+    "client/js/fp/eye.js:45-105",
+    "client/css/fp.css:17,64-85,123,133",
+    "client/style.css:14-18,380-740",
+    "mobile/App.js:95-145",
+    "art/fp/common.py:112-240",
+    "art/fp/export_structs.py:140-310",
+    "art/fp/export_units.py:120-290",
+    "art/fp/make_ground.py:185-230",
+    "client/js/fp/SOZLESME.md:1-420"
+  ],
+  "master_doc_written": true,
+  "perf_metrics": [
+    {
+      "metric": "Puppeteer m8 RTS (2B Phaser) Avg FPS / p50 / p99 / Max Frame-Time",
+      "notes": "701 kare, 138 birim, 58 yapı, 5s içinde JS Heap 91.58->99.76 MB (+8.18 MB), store.elapsed +5.0s kesintisiz.",
+      "value": "140.2 FPS / 6.9 ms / 13.9 ms / 35.5 ms"
+    },
+    {
+      "metric": "Puppeteer m8 FPS (3B Three.js) Avg FPS / p50 / p95 / p99 / Max Spike",
+      "notes": "399 kare, 175 birim, 77 yapı, high/2048 shadow. warmDraw 150x shadow+MSAA + PMREM kaynaklı ~2 sn donma.",
+      "value": "69.8 FPS / 7.0 ms / 14.2 ms / 49.1 ms / 1936.6 ms"
+    },
+    {
+      "metric": "Puppeteer m8 FPS Renderer Triangles & Draw Calls",
+      "notes": "Pre: 14 call / 71.5K tri -> Start: 115 call / 2.91M tri -> End: 115 call / 1.81M tri. Hedef <600K tri / <80 call.",
+      "value": "2,908,508 triangles / 115 draw calls"
+    },
+    {
+      "metric": "Puppeteer m8 GPU Resource Growth (Pre -> 31x exitFp End)",
+      "notes": "+16 geometry ve +8 texture kalıcı büyüme (flora.js:upload VAO/geo sızıntısı + lazy model yükü).",
+      "value": "Geometries 161 -> 177 / Textures 56 -> 64"
+    },
+    {
+      "metric": "Puppeteer m8 31× exitFp() Süresi & Saat Sürekliliği",
+      "notes": "elapsed 34.2->40.6s (clockAdvanced:true), heap 116.99->105.24 MB (-11.75 MB).",
+      "value": "avg 6.429 ms / p50 6.9 ms / p95 13.1 ms / max 14.7 ms"
+    },
+    {
+      "metric": "Puppeteer m8 FP Audio Voice Stealing",
+      "notes": "played:69, live:7, peakLive:19, merged:3, stolen:16, culled:20 (175 birimde havuz doyması).",
+      "value": "23.2% (16/69 stolen)"
+    },
+    {
+      "metric": "Ajan 10 — 18 dk Doğal 8-Oyunculu Sunucu Tik & Ağ Yükü",
+      "notes": "695 birim, 219.017 nav.findPath (173.6s CPU), 627 adet >100ms tik, 174.095 depo taşma kaybı.",
+      "value": "avg 40.27 ms / P99 225.8 ms / max 2959.5 ms / 203.7 KB/100ms (16.3 MB/sn)"
+    },
+    {
+      "metric": "Ajan 15 — Canlı Fuzzing & DoS Metrikleri",
+      "notes": "non_fn_ack + {toString:1,valueOf:1}; unitIds=1200 O(N²); 400 döngü kule bas-yık; 8 kıta sızıntısı.",
+      "value": "9/9 sunucu çökmesi / 278.71 ms unitIds DoS / 56.54 ms 9999A-9999O / 804 ms 8 zombi kıta"
+    },
+    {
+      "metric": "Ajan 6 & 8 — 1v25 Kaos & Kuşatma Gedik Ölçümleri",
+      "notes": "1v25 outer halka taşması, 44 tik kule-içi, 200 konumda 178/200 mühürlü 1-hücre gedik, 1192 donuk tik.",
+      "value": "115.8% overflow (12.34u) / 2.6-4.1s ölüm / %89 mühürlü gedik / -0.711 Komutan açıklığı"
+    }
+  ],
+  "reasoning_summary": "Ajan 1–29'un tüm raporları (290 ham bug, 147 ham derin mantık kusuru, 167 performans metriği), index_29_agents.json ve izole 8-oyunculu Puppeteer m8 canlı telemetrisi eksiksiz okundu. Canlı test semptomları ile kod analizleri arasındaki 12 kritik bağlantı/çelişki (Reconnect/m3 kayıp 3B arazi ++mapLoadSeq yarışı, Deploy 0:00 soft-lock, CreateScreen rulePlaques ad ezmesi, kule %33.8 negatif arbitraj vs sonsuz matbaa, 0-FoW maphack, 1936.6 ms spike & 2.91M tri, 31× exitFp() vs fp.modeAt<at, paylaşılan token hayalet soket, #fpEye 150px kayması, lobi↔maç renk sapması, .fh-ab 61>53px & ölü tıklama, yazın winterSick donması) doğrudan kaynak satırlarına inilerek çözümlendi. Tüm bulgular 25 P0, 34 P1, 16 P2 (toplam 75 benzersiz bug) ve 22 derin mimari/matematiksel kusur olarak tekilleştirildi; 0 kaynak dosyasına dokunulmadan proje kökünde 915 satırlık (170 KB) eksiksiz Türkçe MASTER_AUDIT_AND_ROADMAP.md oluşturuldu ve her fazda %0 dosya çakışmalı 4 fazlı çok-ajanlı geliştirme yol haritası doğrulandı.",
+  "repro_steps": [
+    "1. Remote DoS (P0-01): socket.emit('lobby:create', {}, 123) veya aimX:{toString:1,valueOf:1} yolla -> Node.js exitCode=1.",
+    "2. ATO & FoW (P0-02, P0-03): Maç bitiminde continent:ended ranking[].token oku; maç içinde continent:state tüm düşman birim/kapanlarını sızdırır.",
+    "3. Ekonomi Exploit (P0-04, P0-05): Sv.2 Kışla kurup yık -> p.wood===NaN (sonsuz bedava odun); Çifte/Mancınık bas-yık 400× -> 56.5ms'de 9999A/9999O.",
+    "4. Reconnect Kayıp Arazi & Deploy Soft-Lock (P0-07, P0-09): m3 maçında F5 yap -> çift applyContinentInit ensureContinentMap'te mapLoadSeq'i artırıp fetchMapMeta'yı iptal eder (okyanus üstünde savaş); deploy 0:00'da ikinci sekme/kopma sonrası in-deploy kalıcı kilitlenir.",
+    "5. Kuşatma & 1v25 (P0-12..P0-15): 200 konumda 1 taş duvar yık -> %89 NavGrid mühürlü, Komutan sığmaz; 2 kat taş duvar arkasındaki kaleye 8 piyade yolla -> 0 duvar hasarıyla kale yıkılır.",
+    "6. FPS 3B Performans & Girdi (P0-18..P0-23): Puppeteer m8 175 birimde FPS'e gir -> 1936.6ms spike, 2.91M tri, geo 161->177; Tab ile imleci açıp .fh-ab Nara/Yarma tıkla -> 0 skill, mızrak savrulur; Sunucu Kur'da ad yaz + kural plaketi tıkla -> ad sıfırlanır."
+  ],
+  "role": "Baş Mimari Sentezleyici (Ajan 30)",
+  "tested_modules_or_flows": [
+    "Grup 1 Canlı Tarayıcı QA (Ajan 1, 2, 3, 4, 5, 9, 12, 13, 14)",
+    "İzole 8-Oyunculu Puppeteer m8 Canlı Telemetri & 31x exitFp() Benchmark",
+    "Grup 1 Canlı Simülasyon, Ağ Kaosu & Fuzzing (Ajan 6, 7, 8, 10, 11, 15)",
+    "Grup 2 Derin Kaynak Kod, Matematik, GPU, Blender & SOZLESME Denetimi (Ajan 16–29)",
+    "Ajan 30 Doğrudan Kaynak Satırı Çapraz Doğrulaması (client/js/main.js, lobbyUi.js, scene.js, fp/eye.js, css/fp.css, server/index.js, lobby.js, blitz.js)",
+    "MASTER_AUDIT_AND_ROADMAP.md Otomatik Bütünlük, ID ve Faz 0–3 Sıfır-Dosya-Çakışma Doğrulaması"
+  ]
+}

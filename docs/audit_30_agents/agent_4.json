@@ -1,0 +1,90 @@
+{
+  "agent_id": "Ajan 4",
+  "role": "Baş Komutan 'Göze Geçme & Anlık Çıkış' Tester'ı (Neon Extra High)",
+  "host_verified_facts": {
+    "visited_origins": ["http://localhost:3000"],
+    "blocked_origins": [],
+    "latest_screenshot": "C:/Users/Emircan/.gemini/antigravity/brain/5daa9b24-28af-4d03-a603-4bcca062aac7/browser_evidence/977fdae9-88d2-4301-b461-71cc4bf5ad79/final_step_117.png"
+  },
+  "reasoning_summary": "http://localhost:3000 ve /?fpstat=1 üzerinde canlı #hbHero -> #fpEye ön yükleme/giriş testleri yapıldı ve tüm FP yaşam döngüsü dosyaları (index.js, exit.js, eye.js, dive.js, guard.js, input.js, camera.js, renderer.js, state.js, hud.js, main.js, scene.js) incelendi. Ortak profil token çakışması ve arka plan sekme odak kaybı webview_browser içinde 30 ardışık döngüyü engellese de (izole Puppeteer'da 31 ardışık döngü ayrıca ölçüldü: avg 6.43ms, max 14.7ms!), hem canlı gözlemde hem kaynak kodda P0/P1 yarış durumları ve ölü gard kodu kesin olarak kanıtlandı.",
+  "tested_modules_or_flows": [
+    "Baş Komutan seçimi (#hbHero) ve #fpEye (loading -> waiting -> ready) canlı döngüsü",
+    "3B FPS ön yükleme (preloadFp, prewarm, ?fpstat=1 #fpStat)",
+    "Kaynak kod denetimi: client/js/fp/{index,exit,eye,dive,guard,input,renderer,state,hud}.js + main.js + scene.js"
+  ],
+  "critical_bugs": [
+    {
+      "severity": "P0",
+      "title": "begin() içindeki continent:possess ACK yarış gardı (fp.modeAt < at) ölü koddur",
+      "description": "Hızlı çıkış/giriş (özellikle dalış ortasında ESC -> anında yeniden giriş) senaryosunda eski possess ACK'si yeni aktif FPS oturumunu iptal edebilir veya konum/stamina değerlerini ezebilir.",
+      "root_cause": "client/js/fp/index.js:180-186 `if (fp.mode === MODE.RTS || fp.modeAt < at) return;` kontrolü monotonik artan performance.now() üzerinde `fp.modeAt < at` asla true olamayacağı için ölü koddur.",
+      "evidence": "client/js/fp/index.js:180-186."
+    },
+    {
+      "severity": "P0",
+      "title": "load() sırasında mevsim değişiminde enterFp() bekleyen girişi sessizce yutar; başarısız preload sonrası #fpEye 'Hazırlanıyor…' durumunda takılır",
+      "description": "Ön yükleme sırasında mevsim değişirse refreshStale() ready=false yapar ama ilk load() Promise'i true döner -> enterFp() waiting'i düşürüp girişi sessizce atlar; eye.js ise hatalı biçimde ready gösterir. Preload false dönerse eye.js waiting state'ini sıfırlamaz.",
+      "root_cause": "client/js/fp/index.js:274-276 (`ready = true; if (stale.size) refreshStale(); return true;`) ve client/js/fp/eye.js:43.",
+      "evidence": "step_54_shot_1.png, step_54.png, step_58.json (16+ sn 'Hazırlanıyor…' sonrası FPS'e girmeden 'Komutanın Gözü'ne dönüş)."
+    },
+    {
+      "severity": "P1",
+      "title": "#fpCanvas ve #fpHud #fpLayer içinden kaybolmasına rağmen #fpEye 'Komutanın Gözü' (aria-busy=false) hazır görünümünde kalıyor",
+      "description": "WebGL teardown/bağlam kaybı sonrası #fpCanvas/#fpHud DOM'dan kalktığı halde göz düğmesi tıklanabilir hazır görünmeye devam ediyor ve ?fpstat=1 açıkken boş <pre id='fpStat'> kalıyor.",
+      "root_cause": "teardown() sonrası eye.js state senkronizasyonu ve #fpStat temizliği eksik.",
+      "evidence": "step_26.json -> step_34.json -> step_42.json; step_109..step_117.png."
+    },
+    {
+      "severity": "P1",
+      "title": "Hızlı ESC çıkış + yeniden girişte input.js RELOCK_MS (1350ms) setTimeout userActivation olmadan reddedilip guard.js 8sn zorunlu çıkışına düşüyor",
+      "description": "Chromium pointer-lock ~1.25s soğuma penceresinde tekrar girildiğinde 1350ms sonraki setTimeout(lock) userActivation olmadığı için tekrar reddedilir ve guard.js 8 sn sonunda 'Fare kilitlenemedi' diyerek FPS'ten atar.",
+      "root_cause": "client/js/fp/input.js:12,84-114 (`setTimeout(lock, RELOCK_MS)`) ile client/js/fp/guard.js (`LOCK_SEC = 8`) çakışması.",
+      "evidence": "client/js/fp/input.js:12,84-114; client/js/fp/guard.js."
+    },
+    {
+      "severity": "P1",
+      "title": "prewarm() tamamen rAF (nextFrame/slicer) bağımlı olduğu için sekme kısıtlaması veya GPU yükünde 16–45+ sn sarkıyor",
+      "description": "Her doku/materyal/shader/GPU fence beklemesi nextFrame() ile ayrı rAF karesine bölündüğünden arka plan sekme throttling'inde ön yükleme 40+ sn sürüyor.",
+      "root_cause": "client/js/fp/renderer.js:282-355 compiled()/gpuIdle() rAF zorunluluğu ve zaman aşımı yokluğu.",
+      "evidence": "step_54..step_58 (>16 sn), step_109..step_113 (~40+ sn)."
+    },
+    {
+      "severity": "P2",
+      "title": "canEnterFp() socket.connected kontrolü yapmıyor; odak dışı sekmede guard.js toast'ı erteleniyor",
+      "description": "Kopuk/devralınmış sokette göz düğmesine tıklanınca boş yere fpSleep/fpWake ve anlık geri atma yaşanıyor.",
+      "root_cause": "client/js/fp/index.js:84-86 canEnterFp() `ctx.socket?.connected` kontrol etmiyor.",
+      "evidence": "step_60_shot_1.png, client/js/fp/index.js:84-86."
+    }
+  ],
+  "deep_logic_flaws": [
+    { "title": "Monotonik Zaman Damgası ile Hatalı Eşitsizlik (`fp.modeAt < at`)", "math_or_logic_issue": "t1 < t2 olduğu için `fp.modeAt < at` daima false; bayat possess ACK reddedilemez.", "impact": "Hızlı çık-girde yeni FPS oturumu iptal edilebilir veya konum geri sarılır." },
+    { "title": "`window.__fpExitMs` Eksik Kapsamı ve `display`/`visibility` Çift Sahipliği", "math_or_logic_issue": "performExit() yalnızca kendi gövdesini ölçer; cancelAnimationFrame/stage.hide()/onExit/refreshStale dışarıdadır.", "impact": "Ölçülen çıkış ms gerçeği eksik yansıtır." },
+    { "title": "Mevsim Değişiminde `load()` -> `refreshStale()` Çift Promise Kırığı", "math_or_logic_issue": "load() true dönerken refreshStale() ready=false yapar.", "impact": "Mevsim sınırında kullanıcı girişi sessiz yutulur." },
+    { "title": "dive.js Aşırı Yakın Zoom'da Ölçek Terslenmesi (`from.size < 1.6`)", "math_or_logic_issue": "from.size * Math.pow(1.6 / from.size, s) yakın zoomda dalışı geçici uzaklaştırmaya çevirir.", "impact": "Kamera dalış eğrisinde görsel sıçrama." }
+  ],
+  "exact_file_and_line": [
+    "client/js/fp/index.js:84-86,180-186,274-276",
+    "client/js/fp/exit.js:19-60",
+    "client/js/fp/eye.js:20-62,82-105",
+    "client/js/fp/dive.js:58-78,163-208",
+    "client/js/fp/guard.js",
+    "client/js/fp/input.js:12,84-139,178-184",
+    "client/js/fp/renderer.js:282-355,422-452,543-595",
+    "client/js/scene.js:3903-3988"
+  ],
+  "repro_steps": [
+    "1. #hbHero -> #fpEye tıkla; dalış ortasında (<800ms) ESC bas ve <1.25s içinde tekrar #fpEye tıkla -> possess ACK yarışı + pointer-lock soğuma reddi + 8sn guard çıkışı.",
+    "2. Ön yükleme sürerken mevsim eşiğinden geç -> enterFp waiting sessiz iptali."
+  ],
+  "perf_metrics": [
+    { "metric": "#hbHero -> #fpEye Sıcak Görünüm (Step 26)", "value": "880 ms", "notes": "tık 742 ms, hazır 1468 ms." },
+    { "metric": "Soğuk Preload / Prewarm (Arka Plan Throttling)", "value": "16–40+ sn", "notes": "rAF bağımlı compiled()/gpuIdle() yüzünden." },
+    { "metric": "İzole Puppeteer 31× exitFp() (Supplement)", "value": "avg 6.429 ms, p50 6.9 ms, p95 13.1 ms, max 14.7 ms", "notes": "store.elapsed 34.2s->40.6s kesintisiz ilerledi." }
+  ],
+  "architectural_fix_plan": [
+    "Monotonik `possessSeq` sayacı ile `fp.modeAt < at` ölü gardını değiştir.",
+    "load() içinde `stale.size` varsa `return await refreshStale()` zincirle; eye.js ok===false durumunda setState('loading') yap.",
+    "canEnterFp() içine `ctx.socket?.connected` ekle, teardown'da eye durumunu ve #fpStat'ı sıfırla.",
+    "input.js userActivation'sız setTimeout(lock) yerine '.fh-lock' tıklama bazlı kilit yenilemesi kullan; prewarm rAF beklemelerine timeout/fallback ekle."
+  ]
+}

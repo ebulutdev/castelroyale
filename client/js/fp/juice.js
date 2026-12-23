@@ -494,6 +494,19 @@ function onAbility(a) {
   if (a.id === 'breach') startDash(-Math.sin(fp.p.yaw), -Math.cos(fp.p.yaw));
 }
 
+function onArmyOrder(o) {
+  if (fp.mode === MODE.RTS) return;
+  const x = Number.isFinite(o.x) ? lx2x(o.x) : fp.p.x;
+  const z = Number.isFinite(o.y) ? ly2z(o.y) : fp.p.z;
+  const d = away(x, z);
+  if (d <= FAR) {
+    const col = o.order === 'charge' ? C.flame : o.order === 'hold' ? C.steel : C.gold;
+    wave(x, z, o.order === 'surround' ? 3.8 : 4.6, o.order === 'surround' ? 3.8 : 4.6, 0.75, col, 0.85);
+    motes(x, height(x, z) + 0.15, z, 1.5, 16);
+  }
+  shake(0.14);
+}
+
 function startDash(x, z) {
   if (J.T < J.dashUntil) return;
   const l = hypot(x, z) || 1, ab = store.config?.heroAbilities?.commander?.breach;
@@ -1093,7 +1106,7 @@ export default {
     hemis = [];
     ctx.scene.traverse((o) => { if (o.isHemisphereLight || o.isAmbientLight) hemis.push(o); });
     J.T = (performance.now() - J.t0) / 1000;
-    offs = [on('hit', onHit), on('hurt', onHurt), on('block', onBlock), on('parry', onParry), on('ability', onAbility), on('event', onEvent)];
+    offs = [on('hit', onHit), on('hurt', onHurt), on('block', onBlock), on('parry', onParry), on('ability', onAbility), on('armyOrder', onArmyOrder), on('event', onEvent)];
   },
 
   /** Paket başına bütçe + çevredeki süvarilerin nal tozu */

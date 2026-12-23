@@ -1,0 +1,191 @@
+{
+  "agent_id": "Ajan 17",
+  "architectural_fix_plan": [
+    "1. [P0 - Dalış İzdüşüm Matrisi Koruması] renderer.js:show() içinde sizeDirty kontrol edilip hemen resize() çalıştırılmalı ve resize() içindeki camera.updateProjectionMatrix() çağrısı, aktif özel izdüşüm (dive now.back > 0) varken ya da resize sonrası dive.reapplyProjection() kancasıyla P × T(0, 0, -back) ötelemesini yeniden uygulamalıdır. Ek olarak dive.js:exit() çıkışta cam.near = NEAR, cam.far = FAR, cam.fov = FOV ile projectionMatrix'i temiz sıfırlamalıdır.",
+    "2. [P1 - Kare İçi Modül Yürütme Sırası (BEFORE_RENDER) Yeniden Tasarımı] index.js:25 ve SOZLESME.md:59 yürütme sırası şu şekilde ayrılmalıdır: (a) input → motion → combat → net; (b) kamera efekt yazarları: viewmodel.stepBob() / juice.updateCamera(); (c) dive → camera (bu karenin kesin pozunu + matrixWorld + projectionMatrix yazar); (d) frustum ve kamera matrisi tüketicileri: ground → sky → water → weather → flora → structures → units → viewmodel.poseAndRender() → juice.updateLight(). Böylece tüm 1-kare bayat frustum/CDLOD/güneş/viewmodel senkron kayıpları kökten biter ve structures.js:653 ile units.js:609'daki yapay küre şişirmeleri kaldırılabilir.",
+    "3. [P1 - Viewmodel Derinlik Sıkıştırması Düzeltmesi] viewmodel.js:50-57 VERT_DEPTH içinde gl_Position.z hesabı OpenGL NDC [-1, 1] aralığına göre yeniden ölçeklenmelidir (ör. z_ndc ∈ [-1.0, -0.94] bandına sıkıştıran `float near = -0.94 * gl_Position.w - 0.0012;` veya ayrı depth-clear geçişi). Böylece w_world ≥ 0.06 m olan hiçbir duvar/yamaç/düşman at başı ve ellerin önünden geçemez; mızrak ucu haricindeki tüm viewmodel parçaları gerçekten dünya önündeyken, mızrak ucu 0.75–1.1 m arasında gerçek derinliğe pürüzsüz geçer.",
+    "4. [P1 - Kamera Yakın Düzlem (Near-Plane) & Dik Yamaç Göz Yüksekliği Koruması] camera.js:eyePose() tek nokta yerine yakın düzlem iz düşümü çevresinde (r ≈ 0.25 m, 5 nokta: merkez + 4 yön) maksimum ground.height() + CLEAR tabanı uygulamalı ve ctx.collide(out.x, out.z, 0.22, ...) ile shake/bob kaynaklı duvar/yapı/ağaç penetrasyonunu kesmelidir. motion.js:279-282'de yokuş çıkarken gecikmeyi sıfırlamak için p.y ≥ ground.height(p.x, p.z) alt tabanı (yalnız aşağı inerken sönümleme, yukarı çıkarken anlık/sert takip) ve yanal eksen örneklemesi eklenmeli; dururken fare dönünce yükseklik zıplamaması için örnekleme yönü kamera yaw'ı yerine gövde/hız yönüne bağlanmalıdır.",
+    "5. [P1 - Çarpıştırıcı Tavanı, Elips İtme Matematiği ve Köprü Yükseklik Sürekliliği] motion.js:37,47'deki sabit 64 sınırını 256'ya veya dinamik uzamsal ızgaraya (spatial hash) çıkarın ve ağaçları ayrı bütçeyle koruyun. motion.js:75'te itme adımını gerçek 1. derece Newton adımına `s = (1 - d * d) / (2 * nl)` düzeltin ve motion.js:91'de `walls[i+2] + grow` / `walls[i+3] + grow` tutarlılığını sağlayın. ground.js:399-409'da `DECK.wide` ↔ `DECK.open` arasındaki ani geçişi ve 784 elips sınırındaki -0.05 ↔ terrainY uçurumunu mesafeye bağlı smoothstep rampasıyla C1 sürekli hale getirin.",
+    "6. [P1 - Dalış Bitiş Sürekliliği, Dinamik Engel Yenilemesi ve Z=0 Paralaks Eşitlemesi] dive.js:29,115'te liftOff CLEAR/w değerlerini camera.js (0.45) ile hizalayın ve k → 1 yaklaşırken liftOff ağırlığını `(1 - last)` ile sıfıra sönümleyin ki arrive() karesinde dikey sıçrama olmasın. index.js:185 possess ACK'sı geldiğinde `p.y = ctx.ground.height(p.x, p.z)` güncellenip gerekirse dive.recheckPath() tetiklenmeli; structures.js:387 topAt() duvar kollarını ve gerçek yapı yarıçapını kapsamalıdır. 2B→3B girişte Z=0 vs ground.height paralaks sıçramasını gidermek için 2B sahnede birim/yapıların veya en azından dalış başlangıç karesinde odak Y'sinin yükseklik ofseti ile dengelenmesi sağlanmalıdır.",
+    "7. [P1 - 2B Kamera Tween Çakışması ve FPS Çıkış Hizalama Düzeltmeleri] scene.js:3522, 4174, 4197, 4220'de hatalı `killTweensOf(proxy)` yerine her yeni kamera tween'i öncesinde `this._camTween?.stop()` çağrılmalı, `panToLogical` ile `_bindResize` başına `if (this._fpAsleep) return;` eklenmeli ve main.js:1548/1565'teki çift `zoomToZone` çağrısı tekilleştirilmelidir. exit.js:23 ve scene.js:3997'de mesafe kontrolleri mantıksal piksel yerine metrik `hypot(dx/LX, dy/LY)` ile yapılmalı, fpSleep() giriş zoom'unu saklayıp iptal/çıkışta (özellikle MODE.ENTERING çıkışında) geri yüklemeli ve `_fpSyncLight()` içinde FPS sırasında `redrawBorders` tetikleyen ağır `_fpFollow()` çağrısı kısıtlanmalıdır.",
+    "8. [P2 - Koordinat Sabitleri, Kuaterniyon Antipod Koruması ve GC Temizliği] coords.js:3 ve control.js:13'te `LX = 9.6 * Math.SQRT2` tam analitik değeri kullanılmalı, iso.js:4 varsayılanı `48 / Math.SQRT2` yapılmalı, coords.js:17 `yawFromFacing`'e `Number.isFinite` koruması eklenmelidir. flora.js:474 ve juice.js:541 yön vektörleri `(LX, LY)` ile ölçeklenmelidir. viewmodel.js:251-270 `settle()` içinde her karede `dot(pose, last) < 0` antipod düzeltmesi yapılmalı ve structures.js:682 `models.values()` düz diziye, dive.js:174 `forest.map` ve dive.js:98 `Math.hypot` ön-ayrılmış havuz ve `mathpool.hypot`'a geçirilmelidir."
+  ],
+  "critical_bugs": [
+    {
+      "description": "Dalış (MODE.ENTERING) sırasında now.back > 0 iken renderer.js:resize() tetiklendiğinde, camera.updateProjectionMatrix() çağrısı dive.js'in kurduğu P × T(0, 0, -back) öteleme matrisini tamamen siler; ancak cam.near = now.back + 1 (tipik olarak 500–950 m) ve üzerine yazılmış eşdeğer cam.fov değerini korur. Fiziksel kamera zeminden yalnız d = from.reach ≈ 40–93 m yukarıda olduğu için tüm ada, yapılar ve birlikler yakın kırpma düzleminin arkasında kalır ve sahne tamamen boş gökyüzüne kırpılır.",
+      "evidence": "client/js/fp/dive.js:80-87 (`writePose(cam, now, now.back + 1, now.back + FAR); for (let i = 0; i < 4; i++) e[12 + i] -= now.back * e[8 + i]; cam.fov = Math.atan(now.size / 2 / d) * 360 / Math.PI;`) + client/js/fp/renderer.js:153,180-181,203,254-255,387-390,422-428 (`if (sizeDirty) resize();` → `camera.aspect = cw / ch; camera.updateProjectionMatrix();`; `stage.show()` sizeDirty'yi temizlemez) + client/js/fp/index.js:174-176,208-216 (dive.update() pre içinde çalışır, hemen ardından stage.render() → draw() resize()'ı çağırır). Ayrıca dive.js:204-208 exit() cam.near/far/fov/projectionMatrix'i hiç sıfırlamaz.",
+      "root_cause": "renderer.js:stage.show() bekleyen sizeDirty bayrağını temizlemeden dive.enter() ve dive.update() çalışır; ardından aynı karedeki stage.render() → draw() içinde resize() çağrılır. resize(), dive.js'in projectionMatrix.elements[12..15] üzerinde yaptığı yerinde -now.back ötelemesini silerek cam.near = now.back + 1 (> 500 m) ile standart perspektif matrisi yeniden üretir. RTS'deyken preloadFp() sonrası pencere boyutu/DPR/kalite değiştiyse dalışın ilk görünür karesi (160 ms 2B→3B geçişi) doğrudan boş gökyüzüne açılır.",
+      "severity": "P0",
+      "title": "renderer.js:resize() Dalış İzdüşüm Matrisi P×T(0,0,-back) Ötelemesini Silip Tüm Dünyayı Near-Plane Arkasında Kırpıyor"
+    },
+    {
+      "description": "BEFORE_RENDER modül yürütme sırasında dive ve camera en son çalıştığı için; ground (CDLOD frustum + uEye), structures (frustum + LOD), units (frustum), flora, sky, juice (uSunV) ve viewmodel (at kökü HP/HQ, flama, uZoom, tip) her karede 1 kare bayat kamera matrisi okur. Üstelik viewmodel.js kendi içinde bile eyePose()'u bob()'dan önce ve juice.updateCamera()'dan önce çağırdığı için at boynu/flama ile gerçek çizilen kamera arasında 1 karelik bob/shake/kick/FOV senkron kaybı (jitter) oluşur.",
+      "evidence": "client/js/fp/index.js:25 (`const BEFORE_RENDER = ['guard', 'input', 'motion', 'combat', 'net', 'ground', 'sky', 'water', 'weather', 'flora', 'structures', 'units', 'viewmodel', 'juice', 'dive', 'camera'];`) + client/js/fp/viewmodel.js:501-510,522-527,552-557 (L501 `eyePose(ctx, eye)` → L510 `bob(motion, dt)` → L522 `camQi`; `mesh` L465'te `ctx.camera` çocuğu olarak ekli) + client/js/fp/ground.js:519-531 (`updateLod` bayat `cam.projectionMatrix * matrixWorldInverse`) + client/js/fp/structures.js:638-654 (`frustum.setFromProjectionMatrix(vp)`, L653 yorumunda bile \"ve bu kare dönen kamera\" yaması) + client/js/fp/units.js:587-610 + client/js/fp/juice.js:872-908.",
+      "root_cause": "Kamerayı yazan modüllerin (dive, camera) ve kamera sarsıntı/tepme yazarlarının (juice, viewmodel:bob) tüm görünürlük/culling ve dünya-kilitli viewmodel dönüşümü yapan modüllerden sonra konumlandırılması. Hızlı fare dönüşünde (flick) veya dalışın ilk karesinde ekran kenarındaki arazi CDLOD yamaları 1 kare boyunca boşluk/yırtık bırakır; vuruş/yarma/koşu karesinde dünya-kilitli at başı `camQi` ters dönüşümü yanlış kamera pozuyla hesaplandığı için titrer.",
+      "severity": "P1",
+      "title": "BEFORE_RENDER Yürütme Sırası Nedeniyle Tüm Sahne Modüllerinde ve Viewmodel'de 1 Kare Bayat Kamera & Sarsıntı Senkron Kaybı"
+    },
+    {
+      "description": "viewmodel.js'in kendi yakın düzlem derinlik sıkıştırması (`near = 0.5 * gl_Position.w - 0.03`), OpenGL NDC [-1, 1] aralığı yerine [0, 1] derinlik tamponu mantığıyla yazıldığı için viewmodel'i z_ndc ≈ +0.44..+0.47 (derinlik tamponu ~0.73) bandına yerleştirir. Gerçek dünyanın `NEAR = 0.06 m` perspektif derinliği w_world < 0.225 m için bundan küçük olduğundan, 22.5 cm'den yakın her duvar, yamaç veya düşman at başı, kalkan ve ellerin İÇİNDEN geçerek kırpılır.",
+      "evidence": "client/js/fp/viewmodel.js:50-57 (`float near = 0.5 * gl_Position.w - 0.03; // kendi yakın düzlemi (2 cm); dünyadaki her şeyin önünde`) + client/js/fp/camera.js:9 (`export const NEAR = 0.06, FAR = 400;`). Matematiksel kanıt: z_ndc,vm = 0.5 - 0.03/w_vm; w_vm = 0.90 m (at başı) için z_ndc,vm = 0.4667. Dünya için z_ndc,world = 1.0003 - 0.120018/w_world. Eşitsizlik z_ndc,world < z_ndc,vm ⇒ w_world < 0.120018 / (0.5003 + 0.03/0.90) = 0.2249 m (el/kalkan w_vm = 0.45 m için w_world < 0.2117 m).",
+      "root_cause": "Klip uzayında `gl_Position.z / gl_Position.w` oranının [-1, +1] aralığında olduğu unutularak +0.5 katsayısı seçilmiştir. Bu değer derinlik tamponunda (0.5+1)/2 = 0.75 üst sınırına karşılık gelir ve 0.06 m..0.24 m arasındaki gerçek dünya geometrisini viewmodel'in önünde bırakır.",
+      "severity": "P1",
+      "title": "Viewmodel Derinlik Sıkıştırma Formülü Hatalı: 22.5 cm'den Yakın Duvar/Yamaç/Düşman At Başı ve Ellerin İçinden Geçiyor"
+    },
+    {
+      "description": "motion.js'deki yakın çarpıştırıcı havuzu sabit 64 girişle sınırlıdır ve önce tüm yapıları sonra ağaçları ekler. 16 m × 16 m toplama penceresinde yoğun kale/sur/kule kümeleri 64 yapıyı kolayca aşar; kalan duvarlar ve TÜM ağaçlar sessizce dışarıda bırakılır. Buna ek olarak camera.js'de sıfır yapı/duvar/ağaç çarpışma denetimi bulunduğundan, komutan taş duvarların ve ağaçların içine girerek doğrudan boşluklu mesh içi near-plane kırpılmasına düşer. Ayrıca elips itme adımı derin penetrasyonda %67 eksik gevşetilir ve stuck kontrolü `+ grow` payını unutur.",
+      "evidence": "client/js/fp/motion.js:25,37,46-59 (`NEAR_M = 6`, `new Float32Array(4 * 64)`, `if (wallCount >= 64 ...) return;`, L57 önce `structures.colliders`, L58 sonra `trees`), motion.js:69-76 (`s = ((1 - d) * Math.max(d, 0.2)) / nl` vs Newton `(1 - d^2)/(2*nl)`), motion.js:91 (`((x - walls[i]) / walls[i + 2]) ** 2 + ... < 0.94` — `+ grow` yok), client/js/fp/camera.js:17-21 (bobX+shakeX/Z ±0.08 m + NEAR 0.06 m köşe yarıçapı 0.13 m için yapı/duvar denetimi yok).",
+      "root_cause": "64'lük sabit kapasitenin taşma durumunda mesafe önceliği/sıralama yapmadan sonraki engelleri sessizce atması, `camera.js`'nin yalnız tek nokta zemin yüksekliği denetleyip duvar/yapı/ağaç çarpışması yapmaması ve elips itme formülünde Newton adımının `(1+d)/2` yerine `max(d, 0.2)` ile çarpılması.",
+      "severity": "P1",
+      "title": "64 Çarpıştırıcı Tavanı Yoğun Üslerde Duvarları ve Tüm Ağaçları Sessizce Düşürüyor + Hatalı Elips İtmesi & Kamera Duvar Kırpılması"
+    },
+    {
+      "description": "camera.js yalnız kameranın tam altındaki tek noktadan `ground.height(out.x, out.z) + 0.45` kontrolü yapar; yakın düzlem iz düşümü kontrol edilmez. Eşzamanlı olarak motion.js:279-282, p.y yüksekliğini ileri/geri 3 noktanın ortalamasıyla λ=20 hızında sönümlediği için dik yamaçlara dörtnal/yarma ile çıkarken p.y zeminin 0.60–0.90 m altında kalır, yanal eğim hiç örneklenmez ve dururken fare döndürdüğünüzde örnekleme noktaları döndüğü için göz yüksekliği dikey olarak zıplar. Dik yamaçlarda (dağ eteği/köprü seti) zemin mesh'i 0.06 m yakın düzlemi delerek arazi altındaki boşluğu gösterir.",
+      "evidence": "client/js/fp/camera.js:9,11,20-21 (`NEAR = 0.06`, `CLEAR = 0.45`, `out.y = Math.max(out.y, ctx.ground.height(out.x, out.z) + CLEAR)`) + client/js/fp/motion.js:277-283 (`sx = -Math.sin(p.yaw) * 0.45`, `y = (front + rear) * 0.3 + ground.height(p.x, p.z) * 0.4`, `p.y = Math.abs(p.y - y) > 3 ? y : damp(p.y, y, 20, dt)`) + client/js/fp/juice.js:889-891 (dash + kick FOV 86°–92°'ye çıkar). Matematik: FOV=86°, aspect=16/9, NEAR=0.06 için yakın düzlem köşe uzaklığı r_near = √(0.06² + 0.056² + 0.0995²) = 0.129 m; rampa gecikmesi Δy = v·s/20 (v=12 m/s, s=1 ⇒ 0.60 m; v=18 m/s yarma ⇒ 0.90 m).",
+      "root_cause": "1. derece alçak geçiren filtrenin (damp λ=20) sabit eğimli rampada v·s/λ kararlı durum hatası üretmesi, 3 noktalı ortalamanın konveks sırtlarda 0.6·Δh çökmesi, örnekleme ekseninin kamera yaw'ına kilitli olması ve camera.js'de frustum near-plane çevresi (yarıçaplı yükseklik) denetiminin bulunmaması.",
+      "severity": "P1",
+      "title": "Dik Yamaçlarda Göz Yüksekliği Gecikmesi (0.60–0.90 m), Yaw-Bağımlı Durgun Zıplama ve Arazi Near-Plane Kırpılması"
+    },
+    {
+      "description": "ground.js:height(x, z) köprü kenarında terrainY = -0.05 eşiğinden geçerken DECK.wide (0.72 m) yerine aniden DECK.open (0.95 m) genişliğine sıçrayarak +0.423 m anlık dikey basamak oluşturur. Köprü tablası dışındaki 784 mantıksal-birim² (2.06 m × 2.92 m) elipsin sınırında ise -0.05 m'den nehir yatağına (~ -1.20 m) veya buza (-0.82 m) anlık 0.77–1.15 m uçurum oluşur. Bu süreksizlikler kamera göz yüksekliğinde sert zıplamalara, ground.normal()'da ~75° sahte duvar normallerine ve motion.slope/viewmodel at boynunda şiddetli yunuslamaya yol açar.",
+      "evidence": "client/js/fp/ground.js:399-409 (`if (h > -0.05) { const d = ... onDeck(G, x, z, DECK.wide) ... } const d = onDeck(G, x, z, DECK.open); if (d) return d; ... if (((x - b.x) * LX) ** 2 + ((z - b.z) * LY) ** 2 < 784) return -0.05;`) + client/js/fp/ground_data.js:12,28-34 (`DECK = { len: 1.72, wide: 0.72, open: 0.95 }`, `0.114 + 0.26 * cos(π * t / 3.4)` = +0.374 m) + client/js/fp/ground.js:419-424 (`normal` sonlu fark `e = 0.3`).",
+      "root_cause": "Köprü tablasının genişliğinin terrainY > -0.05 koşullu dalıyla keskin biçimde iki farklı sabite bağlanması ve sunucunun dairesel köprü yürüyüş alanının yumuşak rampa yerine sabit -0.05 m basamağıyla kesilmesi.",
+      "severity": "P1",
+      "title": "Köprü Kenarlarında +0.42 m ve -1.15 m Anlık Yükseklik Uçurumları (Süreksiz Zemin, Normal ve Kamera Zıplaması)"
+    },
+    {
+      "description": "dive.js'in zemin kaldırma işlevi liftOff() CLEAR = 0.50 m ve yumuşatma penceresi w = 0.45 m kullandığı için y < ground + 0.95 m olan her durumda kamerayı yukarı iter; oysa camera.js CLEAR = 0.45 m sert sınır kullanır. Dalış bitiş karesinde (k >= 1) camera.js devraldığında kamera tek karede 13.9 cm'ye kadar aşağı zıplar. Ayrıca 2B Phaser birim/yapı sprite'ları Z=0 düzleminde çizilirken 3B dalış gerçek ground.height(x, z) üzerinde çizildiği için, dalış başlangıcında komutan ve ordular donmuş gölde +26–32 px aşağı, köprüde -12–15 px yukarı, yüksek sırtlarda -47–118 px yukarı sıçrar. Ek olarak dive.js yol seçimini possess ACK (index.js:185) ve motion.js itmesinden önce tek kez yaptığı ve structures.topAt() duvar kollarını/büyük yarıçapları kırptığı için kamera hareketli başlangıçta veya kale/sur yakınında engellerin içinden geçebilir.",
+      "evidence": "client/js/fp/dive.js:29,114-117,175,188-194 (`CLEAR = 0.5`, `w = 0.45`; `y = g + 0.45` ⇒ `liftOff = g + 0.5889` = `+13.9 cm` fark) vs client/js/fp/camera.js:11,21 (`CLEAR = 0.45`); client/js/scene.js:3579 (`tx = u.x * WORLD_SCALE, ty = u.y * WORLD_SCALE` — Z=0) vs client/js/fp/dive.js:75,199 & client/js/fp/units.js:611 & client/js/fp/structures.js:234 (`ground.height`); client/js/fp/index.js:185 (`if (fp.mode === MODE.ENTERING) { p.x = lx2x(r.x); p.z = ly2z(r.y); }` — p.y ve dive.path yenilenmez); client/js/fp/structures.js:387 (`R = Math.min(r.r, r.code === 99 ? 1.9 : 1.3) + pad`).",
+      "root_cause": "Dalış sonundaki liftOff parametrelerinin camera.js ile eşleşmemesi ve k→1'de sönümlenmemesi; 2B sprite izdüşümünde yükseklik paralaksının (-h · cos45° · pxPerMeter) yokluğu; dalış güzergâhının possess sunucu konum düzeltmesi sonrasında yeniden doğrulanmaması.",
+      "severity": "P1",
+      "title": "Dalış Bitişinde liftOff 13.9 cm Dikey Sıçraması, Girişte Z=0 vs Arazi Paralaks Atlaması ve Bayat Engel Yolu"
+    },
+    {
+      "description": "scene.js:zoomToPoint() ve zoomToZone() metodları önceki kamera tween'ini iptal etmek için `this.tweens.killTweensOf(proxy)` çağırır; ancak `proxy` hemen bir önceki satırda oluşturulan YEPYENİ yerel nesne olduğu için bu çağrı kesinlikle etkisizdir (no-op). Üstelik main.js:applyContinentInit() her maç başında hem enterPlayingMode() (L1548→1575) hem de L1565 üzerinden zoomToZone()'u art arda İKİ KEZ çağırır; iki 1050 ms tween her karede kamerayı çekiştirir ve _fpHalt() yalnız sonuncu `this._camTween`'i durdurabilir. Benzer biçimde panToLogical() önceki tween'i durdurmaz ve `this._fpAsleep` koruması olmadan uyuyan sahnede tween başlatır.",
+      "evidence": "client/js/scene.js:4173-4175 (`const proxy = { x: startX, y: startY, z: cam.zoom }; this.tweens.killTweensOf(proxy);`), scene.js:4195-4198 (aynı no-op hata), scene.js:3522-3542 (`panToLogical` önceki `_camTween`'i durdurmaz ve `_fpAsleep` kontrol etmez), scene.js:4005 (`_fpHalt` yalnız `this._camTween?.stop()` yapar), client/js/main.js:1548,1565,1575 (çift `zoomToZone` çağrısı).",
+      "root_cause": "Önceki tween nesnesi (`this._camTween`) yerine yeni yaratılan yerel `proxy` objesi üzerinde `killTweensOf` çağrılması ve `panToLogical` / `toggleWorldZoom` / `_bindResize` girişlerinde `_fpAsleep` ve önceki tween durdurma kontrollerinin eksikliği.",
+      "severity": "P1",
+      "title": "scene.js Kamera Tween Çakışması: killTweensOf(proxy) No-Op Hatası, Yetim Tween Sızıntısı ve Uyuyan Sahnede panToLogical"
+    },
+    {
+      "description": "coords.js:yawFromFacing(fx, fy) geçersiz/tanımsız (undefined/NaN) girişlerde `NaN` döndürür; index.js:165'te hiçbir koruma olmadığı için `p.yaw = NaN` tüm dalış zamanlayıcısını (`dur = NaN`, `k = NaN`) ve kamera matrisini kilitler, arrive() sonrasında bile `p.yaw += yaw` kalıcı NaN kalır. Ayrıca FPS'ten çıkışta exit.js:23-24 mantıksal birimde anizotropik eşik (60 = X'te 4.42 m, Z'de 6.25 m) uygular, fpSleep() giriş zoom'unu saklamadığı için (MODE.ENTERING iptali dahil) zoom her çıkışta tacticalZoom'a sıfırlanır, kıyı bölgelerinde _applyCamera padX/padY sınırları kamerayı komutandan 5–10 m kaydırır ve _fpSyncLight() FPS sırasında her ~1 sn'de `_fpFollow()` + `redrawBorders()` çalıştırarak ana iş parçacığında gereksiz sınır üçgenlemesi/GC üretir.",
+      "evidence": "client/js/fp/coords.js:17-19 (`return Math.atan2(-fx / LX, -fy / LY);`) + client/js/fp/index.js:165 (`p.yaw = yawFromFacing(h.fx, h.fy);`); client/js/fp/exit.js:19-26,32,53 (`at.left > 60`, `zoom` alanı yok); client/js/scene.js:3928-3967,3997-3998,4021-4050,4346-4369 (`_fpSyncLight` L4049 `n === 8` → `_fpFollow()`, `_applyCamera` `padX/padY` clamp, `_bindResize` `_fpAsleep` koruması yok).",
+      "root_cause": "Giriş yönü doğrulaması eksikliği, 2B→3B→2B köprüsünde metrik mesafe yerine anizotropik mantıksal/dünya piksel eşikleri kullanılması ve FPS uykusundayken Phaser kamera/sınır güncelleme yollarının tamamen yalıtılmaması.",
+      "severity": "P2",
+      "title": "yawFromFacing NaN Korumasızlığı ve FPS Çıkış Hizalama/Zoom Kaybı + FPS Sırasında _fpSyncLight/_bindResize Yan Etkileri"
+    },
+    {
+      "description": "viewmodel.js:settle() kuaterniyon yarımküre (double-cover antipode: dot(shown, pose) < 0) düzeltmesini YALNIZ klip geçiş karesinde (`if (M.blend)`) uygular. Sürekli oynatma sırasında addDelta() (`q1.multiply(q2)`) sonucu `pose` öbür yarımküreye (-q) geçerse, `shown = pose + off` doğrusal toplamı (0,0,0,0) yakınına inerek 360° kemik burkulması/ani sıçrama üretebilir. Ayrıca structures.js:682 `update()` içinde her kare `for (const m of models.values())` kullanarak MapIterator tahsisiyle SOZLESME.md §12 kuralını doğrudan ihlal eder.",
+      "evidence": "client/js/fp/viewmodel.js:171-181 (`addDelta` q1.w işaretini sabitlemez), viewmodel.js:251-270 (`if (M.blend)` bloğu dışında antipod kontrolü yok; L256 aynı `[-12, 12]` hız sınırı hem kuaterniyon hem metre ötelemesine uygulanır); client/js/fp/structures.js:682 (`for (const m of models.values())` — her kare MapIterator tahsisi); client/js/fp/SOZLESME.md:10,131 (`Map/Set üstünde for…of yerine düz liste`); client/js/fp/dive.js:98,174 (`Math.hypot` ve `forest.map` dizi tahsisleri).",
+      "root_cause": "Kuaterniyon yay sönümlemesinin teğet uzay (log/exp) yerine doğrudan 4B Öklid farkı (`pose + off`) ile yapılıp sürekli antipod hizalamasının atlanması ve structures.js/dive.js'de sözleşme performans kurallarının ihmal edilmesi.",
+      "severity": "P2",
+      "title": "viewmodel.js:settle() Kuaterniyon Antipod (360° Burkulma) Açığı ve structures.js/dive.js Kare-İçi GC Sözleşme İhlalleri"
+    }
+  ],
+  "deep_logic_flaws": [
+    {
+      "impact": "worldW = 3100 üzerinde grid2x ile lx2x arasında 0.84 mm (0.057 px) sabit ölçek farkı oluşur; daha kritik olarak manifest.json ağ hatasıyla yüklenemezse 2B ızgara yerleşimleri sunucu ve 3B sahneden %41.4 dikey kayar. Ayrıca flora.js çim ezme ve juice.js geri tepme yönleri köşegenlerde 9.88°'ye kadar şaşar.",
+      "math_or_logic_issue": "Tam 45° paralel izdüşümde TW2=48, WORLD_SCALE=5, TH2_exact=48/√2=33.9411255 olduğundan LX_exact = 9.6·√2 = 13.5764501988 ve LY_exact = 9.6'dır (oran LY/LX = 1/√2 = sin 45°). coords.js:3 ve control.js:13'teki LX = 13.5765 yuvarlaması +3.668 ppm, manifest.json:3739'daki th2 = 33.9411 -0.751 ppm hata taşır; iso.js:4 ise varsayılan TH2 = 24 (30°/2:1) ile başlar (main.js:1336 manifest hatasını yutar). grid2x/grid2z (R(π/4), det=+1) ve yawFromFacing↔facingFromYaw (S¹↔(-π,π]) birebir tersinirdir; ancak flora.js:474 (u.fx, u.fy) ve juice.js:541 (ev.kx, ev.ky) vektörleri LX, LY'ye bölünmeden 3B uzayda kullanıldığından maksimum açı hatası arctan((√2 - 1)/(2·2^(1/4))) = 9.88° olur. art/world/continent.py:1748 m8'de pixel_aspect düzeltmesini atlar (15360/9912 vs 3100/2000 = %0.023 fark) ve scene.js:21,26 (ISO_ELLIPSE=0.62, FORM_ISO_Y=0.82) gerçek sin 45° = 0.7071 yerine ampirik değerler kullanır.",
+      "title": "45° Paralel İzdüşüm Sabitleri, LX/TH2 Sapması ve Anizotropik Yön Vektörü Çarpılması (9.88°)"
+    },
+    {
+      "impact": "Normal FPS'te sert darbe/tepme ile tepeye bakarken (±85.94°) roll ve yaw arasında 14.1× yanal burkulma oluşur; kapalı alanda dik dalış yollarında (`APPROACH[16]` veya `side = ±1.5`) kamera komutanın tepesinde dar sarmal çizerek baş döndürücü 266°→180° geri savrulma yapar.",
+      "math_or_logic_issue": "renderer.js:115 Euler sırası 'YXZ' (R = Ry(yaw)Rx(pitch)Rz(roll)) olduğundan gimbal-lock tekilliği pitch = ±π/2 (±90°)'dedir. input.js:8 p.pitch'i [-65°, +70°] arasında tutar, ancak juice.js:884 kickPitch (±0.118 rad) eklendiğinde camera.js:10,23 üst sınırı LOOK_MAX = 1.5 rad (±85.94°, tekilliğe yalnız 4.06° uzaklık, cos(1.5)=0.0707, tan(1.5)=14.1× roll-yaw kuplajı) olarak bırakır. dive.js:28,71 ise ayrı Euler kanallarında interpolasyon yapar; son çare yolu `APPROACH[16] = [1.4, 0, 1]` pitch'i -1.4 rad'a (-80.2°, cos=0.170) indirirken `turn = smoothstep(0.05, 0.95, s)` yaw'ı eşzamanlı ±π döndürür; `side = ±1.5 rad` yollarında `swing = +π` ile toplam yaw +4.64 rad'a (266°) taşıp son 0.25 sn'de 86° geri kırılır. Ayrıca `tight = 1` yollarında `close = smoothstep(0.45, 0.88, s)` s=0.88'de d=0'a ulaştığından kamera son %12 boyunca sabit noktada bekleyip yalnızca pitch'i düzeltir.",
+      "title": "YXZ Euler Gimbal-Lock Yakınlığı (±85.94° / -80.2°) ve Dalışta Ayrı Kanal Açısal İnterpolasyon Savrulması"
+    },
+    {
+      "impact": "Dalışta 2B'den 3B'ye geçerken donmuş göllerde (+26–32 px), köprülerde (-12–15 px) ve yüksek yamaçlarda (-47–118 px) komutan/birlik/yapıların dikey konumları belirgin biçimde atlar; aynı 160 ms çapraz geçişte zemin örtüşürken aktörler kayar.",
+      "math_or_logic_issue": "2B kıta görseli (continent.py) 45° ORTHO kamera ile gerçek arazi yüksekliği paralaksını piksellere pişirir (1 m yükseklik = -cos 45° · pxPerMeter = -cam.zoom · 48 px yukarı kayar). Oysa scene.js:3579 tüm birlik/yapı sprite'larını Y=0 düzleminde (`u.x * 5, u.y * 5`) sıfır paralaksla çizer. 3B sahnede dive.js:199, units.js:611 ve structures.js:234 aktörleri gerçek `y = ground.height(x, z)` yüksekliğine koyduğundan, dive.js:169'un odak düzlemini Y=0'a hizaladığı ilk karede 2B arazi ile 3B arazi örtüşse bile tüm birim ve yapılar `-h · cam.zoom · 48 px` dikey sıçrama yapar. Ayrıca dive.js:22 FOV0 = 1.5° için köşe perspektif sapması ±tan(0.75°) = ±%1.31'dir (Y=0 düzleminde doğrulandı).",
+      "title": "2B (Z=0 Düzlemi) ↔ 3B (ground.height) 45° Yükseklik Paralaks Uyumsuzluğu"
+    },
+    {
+      "impact": "Oyuncu yoğun yapılı kale içinde duvar/ağaç içinden geçer; duvar/engelin içine itildiğinde 5 yinelemede dışarı çıkamayıp kilitlenir; `r !== BODY` ile ctx.collide çağıran modüller yanlış `out.stuck` sonucu alır.",
+      "math_or_logic_issue": "Elips F(x, z) = (dx/rx)² + (dz/rz)² - 1 = 0 sınırına 1. derece Newton izdüşüm adımı s_Newton = (1 - d²) / (2·nl) = (1 - d)(1 + d) / (2·nl) iken, motion.js:75 s_code = (1 - d)·max(d, 0.2) / nl kullanır. Derin penetrasyonda (d ≤ 0.2) oran s_code / s_Newton = 0.4 / (1 + d) ≈ 0.333'e düşer (%67 eksik gevşetme). motion.js:91 ise `stuck` kontrolünde L69'daki `+ grow` (r - BODY) terimini ihmal eder. Ayrıca ground_data.js:285 deniz taşkın doldurma (flood-fill) döngüsünde `i - 1` ve `i + 1` için satır kenarı kontrolü (`x > 0`, `x < cols - 1`) yoktur.",
+      "title": "Elips Çarpışma Newton Adımında %67 Eksik Gevşetme, stuck `+ grow` Tutarsızlığı ve Flood-Fill Satır Taşması"
+    },
+    {
+      "impact": "Küçük pencerelerde (< 320×400 px) göz düğmesi komutanın başından sapar; çift pan/zoom çağrılarında kamera sarsılır ve çizgisel world-center + çizgisel zoom birleşimi ekran uzayında hedefi doğrusal olmayan yay boyunca çeker.",
+      "math_or_logic_issue": "main.js:1355 Phaser.Scale.RESIZE modunda normal ekranlarda cam.width === app.clientWidth olduğu için scene.js:3983-3993 unitScreenPos() CSS pikselini doğru verir; ancak app.clientHeight < 400 veya app.clientWidth < 320 olduğunda main.js:1361-1362 Phaser tuvalini (320, 400)'e kıstığı için cam.width ≠ CSS genişliği olur ve eye.js:97 translate3d piksel ölçeği şaşar. Ayrıca scene.js:3535-3538 panToLogical() konum (fx, fy) ile zoom'u (fz) aynı `proxy.t` ile bağımsız doğrusal enterpole ettiğinden, 1/z ölçeği nedeniyle ekran ortasındaki görünür hareket başlangıçta/bitişte bükülür (zoom-kompanzasyonlu (1/z) ağırlıklı interpolasyon yoktur).",
+      "title": "unitScreenPos Küçük Viewport Ölçek Sapması ve panToLogical Zoom-Kompanzasyonsuz Doğrusal İnterpolasyon"
+    }
+  ],
+  "exact_file_and_line": [
+    "client/js/fp/dive.js:80-87,163-208 (P×T(0,0,-back) matris ötelemesi, cam.fov üzerine yazma, liftOff L29/L114-117/L194, enter L174-176, exit L204-208)",
+    "client/js/fp/renderer.js:114-115,153,169-184,203,254-255,387-390,422-428 (YXZ sırası, sizeDirty/resize() ile dalış projectionMatrix silinmesi, show() eksikliği)",
+    "client/js/fp/index.js:25,162-186,208-216 (BEFORE_RENDER sırası, yawFromFacing NaN korumasızlığı, possess ACK L182/L185 p.y/path eksikliği)",
+    "client/js/fp/viewmodel.js:50-57,171-181,251-270,465,501-527,552-557 (VERT_DEPTH z_ndc hatası, settle antipod açığı, eyePose↔bob 1-kare senkron kaybı)",
+    "client/js/fp/camera.js:8-36,40-42 (NEAR=0.06, LOOK_MAX=1.5, CLEAR=0.45, tek nokta zemin kontrolü, sıfır duvar/yapı çarpışması)",
+    "client/js/fp/motion.js:23-25,37,46-59,62-96,277-283 (64 çarpıştırıcı tavanı, elips itme adımı L75, stuck +grow eksikliği L91, p.y sönüm gecikmesi & yaw-bağımlı zıplama)",
+    "client/js/fp/ground.js:384-424,519-531 (köprü DECK.wide↔DECK.open +0.42 m / 784 elips -1.15 m uçurumu, normal sapması, bayat kamera updateLod)",
+    "client/js/fp/ground_data.js:12,28-34,270-290 (DECK sabitleri, onDeck kemeri, L285 sea flood-fill satır taşması)",
+    "client/js/fp/coords.js:3-4,7-10,13-14,17-32 (LX=13.5765 vs 9.6√2, grid2x/grid2z, yawFromFacing↔facingFromYaw, angDiff)",
+    "client/js/iso.js:3-14 (TW2=48, TH2=24 varsayılanı, setProj)",
+    "client/js/scene.js:20-26,535,2753-2776,3522-3542,3579,3903-4050,4166-4229,4338-4370 (WORLD_SCALE, ISO_ELLIPSE, panToLogical, killTweensOf(proxy) no-op, fpSleep/fpWake/fpView/unitScreenPos/_fpFollow/_fpSyncLight/_applyCamera/_bindResize)",
+    "client/js/fp/exit.js:19-60 (leftAt anizotropik 60 eşiği, zoom kaybı, performExit)",
+    "client/js/fp/structures.js:332,365-391,638-654,682 (totem 0.62, writeColliders, topAt yarıçap/kol eksikliği, bayat frustum, models.values() her kare GC)",
+    "client/js/fp/units.js:587-611 (bayat frustum culling ve ground height yerleşimi)",
+    "client/js/fp/juice.js:541,872-908 (anizotropik ev.kx/ky, kamera shake/kick/FOV zamanlaması, bayat uSunV)",
+    "client/js/fp/flora.js:474 (anizotropik u.fx/u.fy çim ezme yönü)",
+    "client/js/fp/input.js:8,261-268 (PITCH_MIN=-65°, PITCH_MAX=+70°)",
+    "client/js/main.js:1332-1366,1548,1565,1575 (Phaser.Scale.RESIZE, küçük viewport clamp, çift zoomToZone)",
+    "client/js/fp/eye.js:92-98 (unitScreenPos → CSS translate3d)",
+    "art/world/continent.py:79-86,1743-1760 (_l_to_g/_g_to_l, m8 pixel_aspect atlaması)",
+    "server/blitz.js:104-120 & server/heroes/control.js:13-14,44-47 (sunucu izometrik sabitleri ve push yarıçapları)",
+    "client/js/fp/SOZLESME.md:10,15-19,59,131 (§2 Koordinatlar, kare sırası, §12 Başarım kuralları)"
+  ],
+  "perf_metrics": [
+    {
+      "metric": "Kare-İçi Bellek Tahsisi (structures.js:682)",
+      "notes": "SOZLESME.md §12 (`Map/Set üstünde for…of yerine düz liste`) açık ihlali; düz `modelList[]` dizisiyle sıfırlanabilir.",
+      "value": "Her kare 1× MapIterator (`models.values()`)"
+    },
+    {
+      "metric": "Dalış Girişi Ani Bellek Tahsisi (dive.js:174 & L98)",
+      "notes": "Her enterFp()'de `N + 1` geçici JS dizisi (m8'de ~500–1000 tahsis) + `hits()` içinde `Math.hypot` çağrıları (worst-case 36×17×N_trees).",
+      "value": "N_trees + 1 dizi tahsisi / giriş (senkron)"
+    },
+    {
+      "metric": "FPS Sırasında Phaser Ana İş Parçacığı Yan Etkisi (scene.js:4049, 4034, 2753)",
+      "notes": "_fpSyncLight (n===8) her ~1 sn'de _fpFollow → _updateLodVisibility → redrawBorders tetikler; Object.values().map().join() + Phaser Graphics üçgenlemesi FPS karesinde spike oluşturur.",
+      "value": "~1 Hz string/dizi tahsisi + sınır yeniden çizimi"
+    },
+    {
+      "metric": "Koordinat & Projeksiyon Sayısal Hassasiyeti (coords.js:3, manifest.json:3739)",
+      "notes": "LX=13.5765 vs 9.6√2 (+3.668 ppm, 228 m üzerinde 0.84 mm); manifest th2=33.9411 vs 48/√2 (-0.751 ppm, 0.15 mm); FOV0=1.5° perspektif köşe farkı ±%1.31.",
+      "value": "0.84 mm maks. yatay kayma / ±%1.31 köşe sapması"
+    },
+    {
+      "metric": "Viewmodel Kırpma Mesafesi (viewmodel.js:54) & Near-Plane Yarıçapı (camera.js:9)",
+      "notes": "near = 0.5*w - 0.03 yüzünden w_world < 0.225 m (at başı) ve < 0.212 m (el/kalkan) cisimler viewmodel içinden geçer. camera NEAR=0.06, dash FOV=86°, 16:9 için köşe yarıçapı 0.129 m.",
+      "value": "22.5 cm viewmodel kırpma eşiği / 12.9 cm near-plane köşe yarıçapı"
+    },
+    {
+      "metric": "Dik Yamaç Göz Yüksekliği Gecikmesi (motion.js:281) & Dalış Bitiş Zıplaması (dive.js:116)",
+      "notes": "λ=20 sönümleme ile 45° rampada v=12 m/s'de 0.60 m, v=18 m/s yarmada 0.90 m aşağı gecikme; dive liftOff (CLEAR=0.50, w=0.45) ↔ camera.js (CLEAR=0.45) arası maks. 13.9 cm tek-kare sıçrama.",
+      "value": "0.60–0.90 m yokuş gecikmesi / 13.9 cm dalış bitiş zıplaması"
+    }
+  ],
+  "reasoning_summary": "Salt-okunur modda 3B kamera matematiği, kuaterniyon/Euler dönüşümleri, 2B↔3B koordinat ve 45° paralel izdüşüm uyumluluğu, dalış eğrisi, çıkış hizalaması ve near-plane kırpma sınırları 25'ten fazla gerçek kaynak dosya satır satır okunarak matematiksel olarak doğrulandı. (1) Koordinat dönüşümlerinde grid2x/grid2z (SO(2) 45° rotasyonu, det=+1) ve yawFromFacing↔facingFromYaw birebir tersinir doğrulandı; ancak LX=13.5765 (+3.67 ppm / 0.84 mm), iso.js varsayılan TH2=24 (%41.4 fallback riski), flora.js/juice.js'de LX/LY bölünmeyen yön vektörleri (9.88° açı sapması) ve yawFromFacing NaN korumasızlığı saptandı. (2) P0 seviyesinde, dive.js'in kurduğu P×T(0,0,-back) öteleme matrisinin renderer.js:resize() tarafından silinip cam.near = now.back + 1 (500–950 m) ile bırakılması sonucu tüm dünyanın yakın düzlem arkasında boşluğa kırpıldığı kanıtlandı. (3) BEFORE_RENDER yürütme sırasının (index.js:25) dive ve camera'yı en sona koyması yüzünden tüm culling/CDLOD/güneş ve viewmodel'in 1 kare bayat kamera + bayat bob/shake/kick/FOV okuduğu gösterildi. (4) viewmodel.js VERT_DEPTH derinlik formülünün (0.5*w - 0.03) 22.5 cm'den yakın duvar/yamaç/düşmanların at başı ve ellerin içinden geçmesine yol açtığı, motion.js'deki 64 çarpıştırıcı tavanının yoğun kale/sur kümelerinde duvarları ve tüm ağaçları sessizce düşürdüğü, elips Newton itmesinin %67 eksik gevşetildiği, dik yamaçlarda damp(20) göz gecikmesinin 0.60–0.90 m'ye ulaştığı, ground.js köprü kenarlarında +0.42 m / -1.15 m dikey uçurumlar bulunduğu, dive.js liftOff'un bitişte 13.9 cm sıçrama ve girişte Z=0 vs arazi yüksekliği nedeniyle 12–118 px paralaks atlaması ürettiği, ayrıca scene.js'de killTweensOf(proxy) no-op hatasının her maç açılışında yetim kamera tween'leri oluşturduğu satır kanıtlarıyla belgelendi.",
+  "repro_steps": [
+    "[P0 - Dalışta Boş Gökyüzü / Dünya Kırpılması] 1) Maça girin, komutanı seçip preloadFp()'nin tamamlanmasını bekleyin. 2) RTS modundayken tarayıcı penceresini 10 px yeniden boyutlandırın (veya tarayıcı yakınlaştırmasını/kalite profilini değiştirin → renderer.js sizeDirty = true). 3) Komutanın üstündeki Göz düğmesine basın. Dalışın 1. görünür karesinde (veya dalış sürerken pencere yeniden boyutlandırıldığında her karede) resize() P×T(0,0,-back) ötelemesini siler ve cam.near ≈ 500–950 m ile tüm kıta kaybolur.",
+    "[P1 - 1 Kare Bayat Kamera & Viewmodel Jitter] 1) FPS modunda dörtnala koşarken veya kalkan/darbe sarsıntısı (hit/block/breach) anında fareyi hızla sağa/sola çevirin. 2) index.js:25 sırası nedeniyle ground/structures/units bayat kamera frustum'uyla kırpma yaptığı için kenarlarda 1 karelik arazi/yapı boşlukları, at boynu (HP/HQ) ve mızrakta ise 1 karelik bob/shake/FOV kayması gözlenir.",
+    "[P1 - Viewmodel İçinden Duvar/Düşman Geçmesi] 1) FPS modunda bir taş surun, kale duvarının veya düşman süvarinin tam dibine yaklaşın (w_world < 0.22 m) ya da dik yamaca doğru bakın. 2) viewmodel.js:54'teki `near = 0.5*w - 0.03` (z_ndc ≈ 0.47) nedeniyle duvar/düşman yüzeyi at başının ve kalkan tutan ellerin önünden geçer.",
+    "[P1 - 64 Çarpıştırıcı Taşması & Duvar İçi Kırpılma] 1) Ana Kale çevresine çift sıra taş sur + kuleler (16 m × 16 m alanda >64 yapı) inşa edin ve yakınında ağaç bulunan bir bölgede FPS'e girin. 2) motion.js:47 `wallCount >= 64` sınırına takılır; 64'ten sonraki duvarların ve tüm ağaçların içinden geçerek kamera doğrudan yapı/gövde içine girer.",
+    "[P1 - Dik Yamaç Göz Gecikmesi, Yaw Zıplaması & Köprü Uçurumu] 1) FPS modunda bir köprünün yan kenarında (`0.72 < |lat| < 0.95`) yürüyüp nehir eğimine geçin veya köprü ucunda durup fareyi 180° çevirin: ground.js:401-406 +0.42 m / -1.15 m basamak üretir ve motion.js:279 dururken göz yüksekliğini zıplatır. 2) Yarma (G) veya dörtnal ile dik dağ eteğine çıkarken p.y zeminin 0.60–0.90 m altında kalır ve yamaç 0.06 m near-plane'i deler.",
+    "[P1 - Dalış Bitiş Zıplaması & Z=0 Paralaks Atlaması] 1) Komutanı kışın donmuş bir göl (-0.82 m), köprü (+0.37 m) veya yüksek bir sırt (+1.5 m) üzerine getirin ve FPS'e girin: 2B→3B geçişinin 0. karesinde komutan ve çevre birimler 12–118 px dikey sıçrar. 2) Komutanı dik yamaç/köprü dibinde tutup dalışı tamamlayın: k=1'de liftOff (CLEAR=0.50, w=0.45) → camera.js (CLEAR=0.45) geçişinde kamera aniden aşağı çöker.",
+    "[P1 - Çift/Yetim Kamera Tween'i] 1) Yeni maça girin (main.js:1548 ve 1565 iki zoomToZone başlatır) veya haritada bir uyarıya tıklayıp panToLogical() sürerken hemen başka bir bölgeye zoomToZone() çağırıp FPS'e girin/çıkın. 2) killTweensOf(proxy) etkisiz olduğu için yetim kalan ilk tween _fpHalt() ile durmaz ve kamerayı sarsar."
+  ],
+  "role": "3B Kamera Matematiği, Quaternion & Koordinat Analisti",
+  "tested_modules_or_flows": [
+    "client/js/fp/coords.js (LX/LY, grid2x/grid2z, lx2x/ly2z, yawFromFacing/facingFromYaw, angDiff)",
+    "client/js/fp/camera.js (eyePose, writePose, NEAR/FAR/FOV/LOOK_MAX/CLEAR)",
+    "client/js/fp/dive.js (poseAt, writeCamera P×T(0,0,-back), hits/choosePath, liftOff, enter/update/exit)",
+    "client/js/fp/ground.js & client/js/fp/ground_data.js (terrainY, height, onDeck, distance, normal, updateLod CDLOD)",
+    "client/js/fp/motion.js (gather 64-cap, collide elips Newton itmesi, advance, p.y & slope örneklemesi)",
+    "client/js/fp/viewmodel.js (VERT_DEPTH, buildClips, mix, addDelta, settle kuaterniyon yay, compose, reins, pennon, eyePose/bob sırası)",
+    "client/js/iso.js & client/js/scene.js (TW2/TH2, WORLD_SCALE, ISO_ELLIPSE, panToLogical, zoomToPoint/Zone, fpSleep/fpWake/fpView/unitScreenPos/_fpFollow/_fpSyncLight/_applyCamera)",
+    "client/js/fp/renderer.js & client/js/fp/index.js & client/js/fp/exit.js (BEFORE_RENDER sırası, resize/sizeDirty, possess ACK, leftAt/performExit)",
+    "client/js/fp/input.js, structures.js, units.js, juice.js, flora.js, eye.js & client/js/main.js & client/js/fp/SOZLESME.md",
+    "server/blitz.js, server/heroes/control.js, art/build_assets.py, art/world/continent.py, art/fp/common.py, art/fp/export_map.py, client/assets/manifest.json"
+  ]
+}

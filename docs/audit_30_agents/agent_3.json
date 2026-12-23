@@ -1,0 +1,103 @@
+{
+  "agent_id": "Ajan 3",
+  "role": "Kule, Ana Kale & Voronoi Sınır İnşa Oyuncusu (Canlı Webview QA)",
+  "host_verified_facts": {
+    "visited_origins": ["http://localhost:3000"],
+    "blocked_origins": [],
+    "latest_screenshot": "C:/Users/Emircan/.gemini/antigravity/brain/5daa9b24-28af-4d03-a603-4bcca062aac7/browser_evidence/853a0fe4-6821-4c84-9c67-2fbd40d4823f/final_step_104.png"
+  },
+  "reasoning_summary": "Canlı inşa katalogları (Kışla/Hizmet/Savunma), Ana Kale yükseltme paneli, #demolishBar kule yükseltme/yıkım arayüzü, hayalet yerleşim & menzil halkaları, deploy 0:00 geçişi, m3 haritası render'ı ve elenme HUD'ı canlı test edildi. Kritik P0/P1 hatalar ve kule yükseltmede %33.8 negatif ekonomik arbitraj kanıtlandı.",
+  "tested_modules_or_flows": [
+    "Kışla, Hizmet, Savunma inşa menüsü tam envanteri (İzci Kulesi yok)",
+    "Okçu Kulesi hayalet önizleme, menzil halkaları, dolu alan ve düşman Voronoi reddi",
+    "Ana Kale yükseltme paneli (Sv.2->Sv.3) & #demolishBar (Ateş Kulesi -> Çifte Kule + Yık)",
+    "Deploy 0:00 otomatik geçişi, m3 harita arazi render'ı, elenme HUD'ı ve WS donması"
+  ],
+  "critical_bugs": [
+    {
+      "severity": "P0",
+      "title": "Deploy (Kıyını Seç) 0:00 zaman aşımında deploy katmanı kalıcı kilitleniyor, canlı maç HUD'ı açılmıyor",
+      "description": "Deploy 0:00 olunca sunucu otomatik kale yerleştirip maçı başlatıyor ve botlar fetih yapıyor; fakat 'KIYINI SEÇ 0:00' bandı kapanmıyor, inşa HUD'ı gelmiyor (sadece reload ile açılıyor).",
+      "root_cause": "Deploy overlay kapatma canlı snapshot fazından reaktif türetilmiyor.",
+      "evidence": "step_86.png, step_88.png, step_90.png."
+    },
+    {
+      "severity": "P0",
+      "title": "WebSocket kopması / token devralımında sıfır uyarılı 3.5+ dk sessiz istemci donması",
+      "description": "Saat ve kaynaklar 3.5+ dk donuk kalırken yeşil hayalet önizleme ve #demolishBar yükseltme tıklamaları sıfır hata/toast ile sessizce yutuluyor.",
+      "root_cause": "WS kapanışı/devralımı UI kilidine bağlanmamış; komut göndericisi kapalı sokette sessiz düşüyor.",
+      "evidence": "step_24..step_36 (Yaz 05:39 3.5+ dk sabit), step_57..step_61."
+    },
+    {
+      "severity": "P0",
+      "title": "m3 haritasında kara dokusu HTTP 200 dönmesine rağmen tüm kıta yüzeyi deniz/su dokusu olarak çiziliyor",
+      "description": "m3 haritasında tüm zoom seviyelerinde tüm kara kütlesi okyanus dokusu olarak çizildi (continent_m2 yeşil çizilirken); oyuncu inşa edilebilir çimeni denizden ayıramıyor.",
+      "root_cause": "m3 haritasının arazi dokusu/tile haritalaması yükleme/bağlama yarışına düşüyor.",
+      "evidence": "step_47.png, step_55.png, step_57.png, step_61.png; step_51.json (map_m3_summer.webp 200 OK)."
+    },
+    {
+      "severity": "P1",
+      "title": "Elenen oyuncu için sahte pozitif gelir, aktif inşa menüsü ve gerçeğe aykırı 'Seferden Ayrıl' mesajı",
+      "description": "0 bölge/0 orduda +3/+3/+2.4 sahte gelir, aktif Savunma/Okçu Kulesi hayaleti ve 'Krallığın yok olmaz; sen yokken ordunu yapay zekâ yönetir.' mesajı gösteriliyor.",
+      "root_cause": "HUD gelir, inşa ve ayrılma diyaloğu elenme durumunu denetlemiyor.",
+      "evidence": "step_71.png, step_73_shot_1.png, step_80.png, step_90.png->step_92.png."
+    },
+    {
+      "severity": "P1",
+      "title": "Özel (Davetli) 2 kişilik lobide bot açma kontrolü yok ve HAZIRIM engelli",
+      "description": "6KGVU Davetli 2 kişilik lobide bot seçeneği yok; HAZIRIM no-op, F tuşu 'Şu an hazır verilemez.' veriyor.",
+      "root_cause": "Davetli odada bot doldurma/tek oyuncu başlatma desteği arayüzde yok.",
+      "evidence": "step_14.png, step_16.png, step_18.png."
+    },
+    {
+      "severity": "P1",
+      "title": "#demolishBar kule önizlemeleri ilk açılışta karanlık/boş ve DOM'da 3 adet boş <img src=''> öğesi var",
+      "description": "Ateş Kulesi -> Çifte Kule önizlemeleri ilk karede boş göründü ve #demolishBar içinde 3 adet src='' <img> tespit edildi.",
+      "root_cause": "Sprite'lar preload edilmeden src atanıyor, kullanılmayan şablon img'ler boş src ile DOM'da kalıyor.",
+      "evidence": "step_57.png, step_61.json."
+    },
+    {
+      "severity": "P2",
+      "title": "İzometrik ızgara deniz/kaya/düşman bölgesine taşıyor, dolu alanda hayalet kayboluyor, İzci Kulesi katalogda yok",
+      "description": "Dolu yapıda kırmızı hayalet çıkmıyor (sadece tıkta 'Alan dolu'); düşman bölgesinde menzil halkası gizleniyor; İzci Kulesi (code 15) 3 inşa kategorisinde de mevcut değil.",
+      "root_cause": "İnşa önizleme çizicisi ve CATS kataloğu tutarsız (client/js/main.js CATS içinde 15 çıkarılmış).",
+      "evidence": "step_24.png, step_30.json, step_32_shot_1.png, step_36_shot_1.png, step_73_shot_1.png."
+    }
+  ],
+  "deep_logic_flaws": [
+    {
+      "title": "Kule Yükseltme Maliyetinde %33.8 Negatif Arbitraj (Yükseltme = Sıfırdan Kurulum Bedeli)",
+      "math_or_logic_issue": "Ateş Kulesi 45A/45O, Çifte Kule 65A/65O. #demolishBar yükseltmesi tam 65A/65O istiyor; oysa Yık (+22A/+22O) + Yeniden Kur (-65A/-65O) net 43A/43O tutuyor. Yükseltmek oyuncuyu 22A/22O zarara sokuyor.",
+      "impact": "Optimal strateji her zaman Yık + Yeniden Kur haline geliyor; kule yükseltme mekaniği ekonomik olarak bozuk."
+    },
+    {
+      "title": "Görünmez Depo Tavanı (600) ve Açıklamasız Ocak Kapasitesi Taşması",
+      "math_or_logic_issue": "Altın/Erzak 600 tavanında kesilirken HUD tavanı göstermiyor ve yeşil +3/+2.4 gelir göstermeye devam ediyor; Ocak 16/6..32/20 taşması açıklanmıyor.",
+      "impact": "Oyuncu boşa akan kaynakları fark edemiyor."
+    },
+    {
+      "title": "İstemci Faz/Bağlantı Durum Makinesinin Sunucu SSOT'undan Kopukluğu",
+      "math_or_logic_issue": "Tek olay kaçırıldığında (0:00 deploy / WS kesintisi) istemci kalıcı donuk kalıyor.",
+      "impact": "F5 olmadan oynanamaz durum."
+    }
+  ],
+  "exact_file_and_line": [
+    "client/js/main.js:76-80 (CATS — code 15 İzci Kulesi yok), #demolishBar, #dmSummary",
+    "server/blitz.js (handleUpgradeCell maliyet hesabı vs handleRemoveCell %50 iade)",
+    "client/js/scene.js (m3 harita arazi katmanı yükleme & ızgara maskeleme)"
+  ],
+  "repro_steps": [
+    "1. Ateş Kulesi'ne tıkla -> #demolishBar'da Çifte Kule yükseltmesinin tam 65A/65O, Yık iadesinin +22/+22 olduğunu doğrula.",
+    "2. Deploy 0:00'da kıyı kilitlemeden bekle -> overlay kilitlenmesini gör.",
+    "3. m3 haritasında tüm kıtanın su dokusuyla çizildiğini doğrula."
+  ],
+  "perf_metrics": [
+    { "metric": "HTTP & Konsol Hataları", "value": "0 failed request, 0 console error", "notes": "104 adım." },
+    { "metric": "Sessiz WS Donma Süresi", "value": ">210 sn", "notes": "0 bildirim / 0 reconnect." }
+  ],
+  "architectural_fix_plan": [
+    "Kule yükseltme bedelini net fark veya iade düşülmüş bedel (targetCost - floor(currentCost * 0.5)) olarak sunucu+istemci eşitle.",
+    "Deploy/running/eliminated/disconnected katmanlarını snapshot fazından reaktif yönet; m3 arazi doku bağlamasını düzelt.",
+    "İzometrik ızgarayı yalnızca sahip olunan geçerli Voronoi poligonlarına maskele, #demolishBar sprite'larını preload et ve boş img'leri kaldır."
+  ]
+}

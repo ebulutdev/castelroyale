@@ -146,6 +146,32 @@
 .fh-why { position: absolute; left: 0; right: 0; bottom: 11.4em; text-align: center; opacity: 0; will-change: opacity; }
 .fh-why span { display: inline-block; padding: .3em .9em .35em; border-radius: .3em; font: 700 1.35em/1.2 var(--font-ui); color: #ffd9cd; background: rgba(40, 13, 9, .88); box-shadow: inset 0 0 0 1px rgba(255, 122, 92, .55); }
 
+/* Sağ alt: ordu emirleri. Savaşırken yalnız tuşları gösterir; Tab imleci (.tactical) açıkken emir, sınıf ve yetenek düğmeleri tıklanır */
+.fh-army { position: absolute; right: 1.6em; bottom: 1.5em; width: 15.6em; padding: .55em; border-radius: .5em; background: rgba(14, 22, 31, .72); box-shadow: inset 0 0 0 1px rgba(213, 174, 94, .4); }
+.fh-army.none .fh-ords { opacity: .45; }
+.fh-army button { display: flex; align-items: center; width: 100%; padding: 0; border: 0; border-radius: .3em; font-size: 1em; color: #f1e7cf; background: none; cursor: pointer; }
+.fh-army b { font: 800 1.15em/1 var(--font-ui); color: #ffe9ad; }
+.fh-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: .3em; margin-bottom: .5em; }
+.fh-army .fh-kind { justify-content: space-between; height: 2em; padding: 0 .6em; color: #cfc3a4; background: rgba(48, 66, 84, .6); }
+.fh-kind span { font: 700 1.1em/1 var(--font-ui); }
+.fh-kind.none { opacity: .5; }
+.fh-army .fh-kind.on { color: #2b1d10; background: #ead7ad; opacity: 1; }
+.fh-kind.on b { color: #2b1d10; }
+.fh-army .fh-ord { gap: .55em; height: 2.35em; padding: 0 .4em 0 .25em; }
+.fh-ord svg { flex: none; width: 1.7em; height: 1.7em; color: #f5d88c; }
+.fh-ord span { flex: 1; text-align: left; white-space: nowrap; font: 700 1.15em/1 var(--font-ui); text-shadow: 0 1px 2px #000; }
+.fh-ord.charge svg { color: #ff9478; } .fh-ord.hold svg { color: #9ad8f8; } .fh-ord.follow svg { color: #8ee083; }
+.fh-army .fh-ord.on { background: rgba(213, 174, 94, .3); box-shadow: inset 0 0 0 1px #f5d88c; }
+.fh-army .fh-ord.follow.on { background: rgba(70, 150, 84, .45); box-shadow: inset 0 0 0 1px #8ee083; }
+.fh-army p { display: flex; align-items: center; justify-content: center; gap: .45em; margin: .45em 0 .1em; }
+.fh-army p span { font: 700 1.05em/1 var(--font-ui); color: #d9d0b8; }
+.fh-army p span:nth-of-type(1) { margin-right: .7em; }
+.fh.tactical .fh-army { background: rgba(14, 22, 31, .94); box-shadow: inset 0 0 0 2px #f5d88c; }
+.fh.tactical .fh-army button, .fh.tactical .fh-ab { pointer-events: auto; cursor: pointer; }
+.fh.tactical .fh-army button:hover { filter: brightness(1.2); background-color: rgba(112, 138, 160, .5); }
+.fh.tactical .fh-army .fh-kind.on:hover { background: #ead7ad; }
+.fh.tactical .fh-ab:hover .m { filter: brightness(1.2); }
+
 /* Nişan */
 .fh-mid { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
 .fh-mid > svg { position: absolute; left: -4em; top: -4em; width: 8em; height: 8em; overflow: visible; fill: none; stroke-linecap: round; }
@@ -201,9 +227,13 @@
 .fh.dar .fh-life { bottom: 12em; }
 .fh.dar .fh-loss { bottom: 17em; }
 .fh.dar .fh-abs { gap: .9em; }
-.fh.dar .fh-tips { bottom: 20.5em; }
+.fh.dar .fh-tips { bottom: 20.5em; max-width: calc(100% - 18em); }
 .fh.dar .fh-why { bottom: 20em; }
 .fh.dar .fh-lock div { min-width: 0; margin: 0 1.5em; }
+.fh.dar .fh-army { bottom: 20em; width: 6.4em; }
+.fh.dar .fh-army p, .fh.dar .fh-ord span, .fh.dar .fh-kind:not(.on) { display: none; }
+.fh.dar .fh-kinds { grid-template-columns: 1fr; }
+.fh.dar .fh-kind { flex-direction: column; justify-content: center; gap: .15em; height: 3em; }
 
 @media (prefers-reduced-motion: reduce) {
   .fe-breath, .fh-life.low .fh-face::after { animation: none; }

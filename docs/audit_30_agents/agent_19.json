@@ -1,0 +1,225 @@
+{
+  "agent_id": "agent_19",
+  "architectural_fix_plan": [
+    "1. NavGrid Binary Heap Güvenliği & String-Pulling Optimizasyonu (server/navgrid.js): (a) Decrease-key destekli indeksli binary heap (`_heapPos = new Int32Array(this.size)` ile O(log V) `decreaseKey`, maksimum boyut kesinlikle `<= this.size`) veya dinamik büyüyen TypedArray + sınır denetimi uygula; böylece `NaN` heap yozlaşması imkânsız hâle gelir. (b) Geriye doğru O(K^3) tarayan string-pulling döngüsünü ileri doğru ikili arama (binary search) veya iki-işaretçili (two-pointer) O(K·log K) / O(K) algoritmaya çevir. (c) `toCell`/`cellCenter` nesne tahsislerini kaldırıp satır içi tamsayı aritmetiği (`(wy / CELL | 0) * cols + (wx / CELL | 0)`) kullan. (d) `hasClearLine` içinde omuz ışınlarının uç hücrelerini ve çapraz `idxA`/`idxB` hücrelerinde `avoidZones` maskesini denetle. (e) `lakesFrozen` için iki ön-pişirilmiş `staticDistLand` / `staticDistWinter` ve `staticClearanceLand` / `staticClearanceWinter` tamponu tut. (f) `_ensureZonesReachable` fonksiyonunu yedek Voronoi dağları için de çalıştır, bölge merkezi yerine o bölgedeki herhangi bir yürünebilir hücreyi kontrol et, `hit < 0` olduğunda tüm döngüyü kesmek yerine `continue` ile diğer kopuk bölgeleri işle; `_relaxMountainRim` içinde çapraz boş komşu kontrolü (8-bağlılık sızma koruması) ekle. (g) `wallTeam` tek skalerini bitmask/takım çiftine çevir veya sınır duvar hücrelerini çok-takımlı işaretle.",
+    "2. Repath Fırtınası & `stuckTicks` / `avoidZones` Mimari Düzeltmesi (server/blitz.js, server/unit_mechanics.js): (a) `_stepAlongPath` (`blitz.js:1229, 1248`) ve `_rejoinRoute` (`blitz.js:1197, 1210`) çağrılarına birimin güncel `avoidZones` maskesini (veya `u._route` oluşturulurken saklanan hafif `u._avoidMask` referansını) geçir; `u._routeIdx` değerini `_rejoinRoute` içinde güncelle. (b) `finalizeMotionTick` içindeki `u.path = null` tetikleyicisini `u.repathCd <= 0` şartına bağla ve `_assignUnitPath`/`_rejoinRoute` çağrılarının `u.stuckTicks` sayacını körü körüne sıfırlamasını kaldır (yalnız gerçek ilerleme `netDisp >= minDisp` olduğunda sıfırlansın) — böylece `QUEUE_YIELD_TICKS = 4` ve `bodyBlock` (`stuckTicks >= 3`) erişilebilir ve deterministik olur. (c) `finalizeMotionTick` içindeki `minDisp` hesabını ham `st.speed` yerine birimin o tikte gerçekten kullandığı hız (`u._stepSpeed`: `groupSpeed`, `_holdsCavalry`, kurt devriye hızı vb.) üzerinden yap. (d) Manuel kuşatmada dost kuyruğu için `isManualSiege` kuyruk teslimiyetini tamamen kapatmak yerine, hedefe yaklaşamayıp etrafında düşman `bodyBlock` da bulunmayan arka sıra birimlere 1.2 sn soğumalı pasif bekleme / halka genişletme uygula. (e) `computeStandoffSlot` seçiminde mevcut yuvaya güçlü histerezis (ör. `-28` birim yapışkanlık) ve dolu yuva yük takibi ekleyerek 42 birimlik yuva zıplamasını ve repath döngüsünü kes. (f) Sunucu genelinde tik başına A* çağrı bütçesi (ör. max 8–12 yeni A* / tik + kuyruk) ekle.",
+    "3. Geometri ve Çarpışma Paritesi (server/blitz.js): (a) `isCamp` tanımını `client/js/scene.js:150` ve `fp_combat.js:42` ile eşitle: `const isCamp = (code) => code >= 11 && code <= 17;` (Ana Kale `code === 99` asla `+0.5` kaydırılmaz). (b) 1-hücre duvar kapısı geçişinde `commander` (`rad=11.18`) için duvar yarıçapını `Math.min(8.2 + uRad * 0.35, 11.2)` veya kapı tavanıyla sınırla (`control.js:46` ile senkron) ve A* kapı geçişlerinde duvar merkezlerine göre 1-hücre kapı orta noktasını hizala. (c) `a._narrow` bayrağını yalnız `staticDist` yerine `Math.min(staticDist, dynWallDist)` üzerinden hesapla ki oyuncu kale kapılarında da `softPass` çalışıp arch-lock önlensin. (d) `_settleStall` mantığında `ease` durdurulmasını `_settleStall >= 4` anına al (`< 2` iken durdurup garantili stall üretme). (e) `blitz.js:5563` satırında `Math.min(st.speed, u.groupSpeed)` yerine `Math.min(moveSpeed, u.groupSpeed)` kullan ve zemin yürüyüşünde de `groupSpeed = slowestSpeed` (veya `1.04x`) ile hat bütünlüğünü koru. (f) Kurt devriye/geri çekilme/takip hareketlerini engelli arazide `_stepAlongPath` ile yönlendir.",
+    "4. `fp_crowd.js` Gerçek Attack Token & Çift-Fazlı Steering Ayrımı (server/heroes/fp_crowd.js, server/blitz.js): (a) `FpCrowd` halka atamasını (`front` / `wait` + gerçek aktif saldırı jetonu havuzu, örn. aynı anda en fazla 2–3 aktif saldırgan + vuruş sırası kuyruğu) `_tickUnits` combat/hareket döngüsünden ÖNCE hazırla ki `wait` birimlerine `u._fpWaitSlot` verilsin ve `_tickUnits` onları komutana doğru `-v*dt` sürmek yerine doğrudan `outer` halkasında teğet yürütsün (tug-of-war ve `finalizeMotionTick` çakışması %100 biter). (b) `fp_crowd` ile `blitz.js` mesafe metriklerini eşitle (ya ikisi de ISO_Y ya ikisi de Öklid, ve `outer` her zaman `maxMeleeRange + 8 + margin` dışında olsun). (c) `wait` halkasındaki tüm birimler için ortak dönüş yönü veya komşu-çakışma duyarlı teğet akış kullan (`o.id & 1` kafa kafaya çarpışmasını kaldır) ve dairesel yay (polar döndürme) ile merkezkaç kaymasını yok et. (d) `FpCrowd.tick` sonrası `_resolveStructurePush` yeniden çalıştır veya `nudge()` içine katı yapı/in dışlama testi ekle; `giveWay()` ilk seçilen `s` yönü tıkalıysa `-s` yönünü dene.",
+    "5. `fp_orders.js` Formasyon & Takip Stabilizasyonu (server/heroes/fp_orders.js): (a) `computeSurroundSlots` içinde `placeRing` fonksiyonunun bitiş yarıçapını döndürüp `outer` halkasını `lastInnerR + 17.5` yarıçapından başlat; `outer` halka adımını atlı çapına göre `>= 18.0` yap. (b) `behind` emrinde `centerX, centerY` kırpma ve arazi-dışına çekme işlemini `computeTacticalSlots` çağrısından ÖNCE yap. (c) `follow` modunda `updateFollowEscort` tetiklendiğinde (her 300ms değil, örn. `moved >= 32` ve en az `0.6s` aralıkla, komutan dönerken 180° ani ters çevirmeden kaçınarak) `_assignGroupPaths` veya kaydırmalı ortak koridor (`_slideRouteEnd`) kullan; `destZid` ile `_resolveSlots` bölge kilidini uyumlu yap (bölge sınırı yakınsa müttefik/dost komşu bölgeye taşan yuvaya izin ver). (d) `dispatchCustomFormation` içinde `forceMove=true` ve `forceMove=false` birimlere farklı `allowBreach` koridoru ver. (e) `SpatialGrid` hücre dizileri, `_structById` `Map` önbelleği ve yeniden kullanılabilir `mechCtx` nesneleriyle GC baskısını düşür.",
+    "6. İstemci–Sunucu Formasyon Önizleme Paritesi (client/js/tactics.js, client/js/scene.js, client/js/main.js): (a) `main.js:1950` satırındaki `res.fx || 0, res.fy || 1` hatasını `Number.isFinite(res.fx) ? res.fx : 0, Number.isFinite(res.fy) ? res.fy : 1` olarak düzelt. (b) `tactics.js:69` `halfW` hesabını `Math.max(38 * scale, maxLat + 18 * scale)` yap ve `scene.js` içinde formasyon ok/drag vektörleri ile `FORM_ISO_Y (0.82)` / `ISO_ELLIPSE (0.62)` projeksiyonunu hizala. (c) Normal tıkta da istemcinin hesapladığı `fx, fy` değerini sunucuya gönder veya sunucudaki `_getZoneFrontAngle` mantığını istemci `_defaultFormationFacing` ile eşitle; `store.terrainGrid` ve `store.structures` üzerinden istemci önizlemesine hızlı arazi/bölge/bina kaydırma (snapping) ve FP `flank`/`surround` önizlemelerini ekle."
+  ],
+  "critical_bugs": [
+    {
+      "description": "`NavGrid` A* açık kümesi (open-set) için ayrılan `_heapNodes` (Int32Array) ve `_heapF` (Float32Array) dizileri sabit `this.size` boyutundadır (`m2`: 15.500, `m3`: 25.802, `m8`: 62.000). A* `decrease-key` yerine lazy-duplicate ekleme yapar, `heapPush` içinde sınır kontrolü yoktur ve `blitz.js` `maxExpansions = 45000` geçirir (`m2`'de `this.size`'ın 2.9 katı!). Çoklu re-relaxation sırasında `heapSize >= this.size` olduğunda TypedArray dışına yapılan yazımlar sessizce kaybolur; ardından `heapPop` dizi dışından `undefined` okuyup `hNodes`'a `0`, `hF`'ye `NaN` yazar ve tüm min-heap karşılaştırmalarını bozar.",
+      "evidence": "server/navgrid.js:119-120 (`this._heapNodes = new Int32Array(this.size); this._heapF = new Float32Array(this.size);`), server/navgrid.js:793-824 (`heapPush` sınır kontrolsüz `let i = heapSize++; hNodes[i] = node; hF[i] = f;`, `heapPop` `const lastF = hF[heapSize]` -> `undefined` -> `NaN`), server/navgrid.js:879-884 (lazy re-push + `octile * 1.04` ağırlığı), server/blitz.js:1060,1107 (`maxExpansions: 45000`), server/worldgen.js:42 (`m2`: `1550×1000` -> `this.size = 15500`).",
+      "root_cause": "Non-uniform hücre maliyetleri (`1.0 / 2.2 / 6.0 / 7.0 / 10.0 / 65.0 / 130.0`) ve `%4` inadmisible heuristik (`* 1.04`) nedeniyle aynı hücre heap'ten çıkmadan birden çok kez iyileştirilip tekrar itilir; `decrease-key` veya kapasite büyütme olmadığı için toplam bekleyen kopya sayısı `this.size` tavanını aşar ve TypedArray taşması sessiz `NaN` zehirlenmesine yol açar.",
+      "severity": "P0",
+      "title": "NavGrid Binary Min-Heap Sabit Boyut Taşması ve Sessiz `NaN` Yozlaşması"
+    },
+    {
+      "description": "`_assignGroupPaths` ve `_assignUnitPath` tarafından `avoidZones` maskesiyle düşman bölgelerinin etrafından özenle çizilen güvenli A* rotaları, birim ilk kez takılıp `u.path = null` olduğunda veya köşe atladığında tamamen baypas edilir. `_rejoinRoute`, `_stepAlongPath` ve yakın takip fonksiyonları `hasWideClearLine(...)` ile `findPath(...)` çağrılarına `avoidZones` parametresini hiç geçirmez; birim düşman kulelerinin tam ortasından hedefe düz hat çeker.",
+      "evidence": "server/blitz.js:1197 (`this.nav.hasWideClearLine(u.wx, u.wy, r[j].wx, r[j].wy, rad * 0.7, tIdx, this.lakesFrozen)` — `avoidZones` yok), server/blitz.js:1210-1212 (`findPath` çağrısında `avoidZones` yok), server/blitz.js:1229 & 1248 (`hasWideClearLine` çağrılarında `avoidZones` yok), server/blitz.js:5362 (`clearDirect` `hasWideClearLine` çağrısında `avoidZones` yok); ayrıca server/navgrid.js:692,707-716 (`hasClearLine` omuz ışınlarının uç hücrelerini atlar ve çapraz `idxA`/`idxB` komşularında `avoidZones` denetlemez).",
+      "root_cause": "Ortak koridor (`u._route`) üzerinde `avoidZones` bağlamı saklanmamış ve yeniden katılma / yol kontrolü yardımcılarında `avoidZones` varsayılan `null` bırakılmıştır; böylece güvenli rota ilk kalabalık çarpışmasında iptal edilip düşman topraklarına kesme yol açılır.",
+      "severity": "P0",
+      "title": "`avoidZones` Güvenli Rota Bypass'ı: İlk Repath/Rejoin'de Ordu Düşman Kulelerine Yürür"
+    },
+    {
+      "description": "`FpCrowd.tick` (`blitz.js:5733`) birim AI/savaş döngüsünden SONRA ve `finalizeMotionTick`'ten (`5735`) hemen ÖNCE çalışır. Bu sıra üçlü bir bozulma yaratır: (1) `wait` halkasındaki düşmanları `_tickUnits` her tik `-v·dt` (`-5.6..-9.6`) içeri çekerken `fp_crowd` aynı tikin sonunda `+v·dt·1.3+1` geri `outer`'a iter -> net yer değiştirme yalnızca `prowlSpeed·dt = 1.3` kalır ve `finalizeMotionTick` bunu `minDisp` (`knight=1.728`, `wolf=1.44`, `wolf_alpha=1.512`) altında görüp her tik `'idle'`a düşürür ve 3 tikte bir `u.path = null` yapar. (2) `fp_crowd.js` mesafeyi ISO_Y (`0.82`), `blitz.js:5303` ise saf Öklid ölçer; Kuzey/Güney ekseninde `outer = 38.68` (ISO) noktası Öklid `31.72` birimdir ve kilitli vuruş menzilinin (`knight 34`, `paladin 33`, `wolf_alpha 32`) İÇİNDEDİR. (3) `front` halkasında gerçek attack token (eşzamanlı saldırgan kotası) yoktur; yeni gelen veya `TIME_SCALE > 1.2` (`dt > 0.12s = windup[0]`) altındaki düşmanlar `FpCrowd` çalışmadan önce `blitz.js:5318`'de bedava/token-dışı vuruş yapar.",
+      "evidence": "server/heroes/fp_crowd.js:69 (`y = (o.wy - u.wy) / ISO_Y`), 103-108 (`ring = hr + 6.5 = 17.68`, `front` 6–8 birim alır), 113 (`if (o.state !== 'attack')` — `attack` durumuna geçince bir daha müdahale yok), 124-135 (`outer = 38.68`, `out = Math.min(outer - _fpD, speed*dt*1.3 + 1)`, `o.state = 'walk'`); server/blitz.js:4831, 5303-5366 (`d = Math.hypot(dx, dy)` Öklid, `atkRange = st.range + 8`), 5733-5735 (`FpCrowd.tick` ardından `finalizeMotionTick`); server/unit_mechanics.js:516-525 (`minDisp = st.speed * dt * 0.18`).",
+      "root_cause": "`fp_crowd.js` yapay zekâ hareket niyetini (steering/target) kontrol etmek yerine tik sonunda post-hoc pozisyon düzeltmesi (position override) uygular; ayrıca ISO_Y ve Öklid metrikleri uyumsuzdur ve gerçek bir saldırı jetonu kuyruğu yerine yalnızca ilk girişe sabit `lead(id)` uygulanmıştır.",
+      "severity": "P0",
+      "title": "`fp_crowd.js` Sıra Bekleme Halkasında Tug-of-War Salınımı, Metrik Uyumsuzluğu ve Attack Token Delinmesi"
+    },
+    {
+      "description": "`finalizeMotionTick`, `u.stuckTicks >= 3` olduğunda `u.path = null` yapar (`QUEUE_YIELD_TICKS = 4` henüz tetiklenmeden ve `repathCd` kontrolü olmadan). Hemen sonraki 4. tikte `_stepAlongPath` `!u.path` yüzünden `repathCd` soğumasını atlayarak `_rejoinRoute` veya `_assignUnitPath` çağırır ve bunların her ikisi de `u.stuckTicks = 0` yazar! Sonuç olarak doğrudan görüş hattı tıkalı veya `u._route` taşıyan hiçbir birimde `u.stuckTicks` `4`'e ulaşamaz (`0→1→2→3→0` sonsuz döngüsü). Kalabalık kuşatmalarda (`isManualSiege` kuyruk teslimiyetini de kapatır) takılan onlarca asker her `0.3 sn`'de bir `45.000` genişletmeli A* patlatır.",
+      "evidence": "server/unit_mechanics.js:29 (`QUEUE_YIELD_TICKS: 4`), 521-532 (`if (u.stuckTicks >= 3) { u.path = null; u.pathIdx = 0; }` ve satır 529 `u.stuckTicks >= 4` kontrolü); server/blitz.js:1226 (`if (!u.path || ...)` `repathCd` baypası), 1067 (`_assignUnitPath`: `u.stuckTicks = 0`), 1201 & 1216 (`_rejoinRoute`: `u.stuckTicks = 0`), 1301 (`stuckTicks >= 2` ile erken repath + sıfırlama).",
+      "root_cause": "Yol yenileme eşiği (`stuckTicks >= 3`) ile kuyruk teslimiyeti eşiği (`QUEUE_YIELD_TICKS = 4`) aynı sayacı paylaşır; yol sıfırlandığında yeni yol kurucuların sayacı sıfırlaması üst eşiğin erişilmesini matematiksel olarak imkânsız kılar ve `repathCd` korumasını etkisizleştirir.",
+      "severity": "P0",
+      "title": "`stuckTicks` Reset Kısır Döngüsü: `QUEUE_YIELD_TICKS=4` Erişilemez ve Her 3 Tikte A* Repath Fırtınası"
+    },
+    {
+      "description": "İki bağımsız ama yüksek etkili yapı/kapı çarpışma hatası mevcuttur: (1) İzometrik ızgarada 1-hücre açık kapının duvar merkezinden kapı merkezine yarı genişliği $\\sqrt{9.6^2 + 6.788^2} = 11.758$ mantıksal birimdir. Baş Komutan (`commander.rad = 11.18`) için `_findBlockingWall`, `_resolveStructurePush` ve FP `control.js` duvar dışlama yarıçapı $8.2 + 11.18 \\times 0.35 = 12.113 > 11.758$ çıkar! İki yan duvarın çarpışma diskleri kapı ortasında `0.71` birim örtüşür; NavGrid (`r=8.2`) kapıyı açık sanırken Baş Komutan hiçbir 1-hücre düşman duvar kapısından geçemez. (2) `blitz.js:289` `const isCamp = (code) => code >= 11;` tanımı Ana Kale (`code = 99`) için `true` döner! `structLogicalCenter` Ana Kaleyi 2×2 kamp sanarak `(gx+0.5, gy+0.5)` konumuna — yani gerçek 3×3 ayak izinden, kule ateş noktasından, istemci sprite'ından ve FP savaş/emir koordinatlarından `+6.788` birim (~34 px, 0.71 m) GÜNEYE — kaydırır.",
+      "evidence": "server/blitz.js:105-120 (`isoToLogical` -> $\\Delta = \\sqrt{9.6^2 + 6.7882^2} = 11.7576$), 289 (`const isCamp = (code) => code >= 11`), 299 (`structLogicalCenter`: `isCamp(99)` true -> `isoToLogical(gx+0.5, gy+0.5)`), 5774 & 5857 (`8.2 + uRad * 0.35`), 5953 (`_tickTowers`: `isoToLogical(st.gx, st.gy)`); server/heroes/commander.js:17 (`radMult: 1.3` -> `rad = 11.18`); server/heroes/control.js:46 (`wall: 12.11`); karşılaştırma: server/heroes/fp_combat.js:42 & server/heroes/fp_orders.js:204 (`s.code >= 11 && s.code !== 99`), client/js/scene.js:150 (`c >= 11 && c <= 17`).",
+      "root_cause": "`isCamp` fonksiyonunda üst sınır (`&& code <= 17` veya `!== 99`) unutulmuştur; ayrıca duvar blokaj yarıçapı formülü (`8.2 + uRad * 0.35`) `knight` (`rad=8.6`, `11.21 < 11.76`) için ayarlandıktan sonra daha iri gövdeli `commander` (`rad=11.18`) eklendiğinde 1-hücre kapı geometrisi yeniden doğrulanmamıştır.",
+      "severity": "P0",
+      "title": "Baş Komutan 1-Hücre Kapıdan Fiziksel Olarak Sığmaz (`12.113 > 11.758`) ve `isCamp(99)` Ana Kaleyi 6.79 Birim Kaydırır"
+    },
+    {
+      "description": "`FpCrowd.tick` (`blitz.js:5733`) yapı/kurt-ini dışlama itmesinden (`_resolveStructurePush`, satır `5730`) SONRA çalışır. `fp_crowd.js` içindeki `nudge()` yalnızca duvarları (`_findBlockingWall`, kod 1–2) kontrol eder; `_nudgeUnit` ise yalnızca arazi ve bölge sınırını denetler. Sonuç olarak komutan kale/kule/kışla/kurt-ini yanında at sürerken `giveWay`, `surround` ve at çarpışma itmesi (`88-95`, tek adımda ~18 birime kadar) dost ve düşman askerleri katı binaların ve kurt inlerinin içine gömer (bir sonraki tik dışarı fırlatma / bina içinden ışınlanma). Ayrıca `giveWay` (`151`) tıkalı tarafta karşı `-s` yönünü hiç denemez.",
+      "evidence": "server/blitz.js:5730 (`this._resolveStructurePush(qBuf)`), 5733 (`FpCrowd.tick(this, dt)`), 5740-5755 (`_nudgeUnit` içinde `_isInsideSolidStruct` veya kurt ini kontrolü yok); server/heroes/fp_crowd.js:37-40 (`nudge` yalnız `_findBlockingWall` kontrol eder), 88-95 (at içi tahliye itmesi), 148-155 (`giveWay` tek yön `s` dener ve `o.state = 'walk'` yazar).",
+      "root_cause": "Komutan kalabalık fiziği ana çarpışma çözücüsünün sonrasına eklenmiş ancak katı yapı/kurt-ini dışlama kısıtlarını paylaşmamıştır.",
+      "severity": "P1",
+      "title": "`FpCrowd.tick` Birimleri Katı Binaların ve Kurt İnlerinin İçine İter; `giveWay` Duvar/Dağ Kenarında Kilitlenir"
+    },
+    {
+      "description": "`fp_orders.js` taktik emirlerinde dört somut geometrik/algoritmik kusur vardır: (1) `computeSurroundSlots`: 10+ okçu olduğunda `inner` 2. halkaya ($r = 23 + 16.5 = 39.5$) taşar ve sabit $r = 39.0$'dan başlayan `outer` (piyade/atlı) halkasıyla aynı `baseAng` açısında `0.5` birim mesafeyle doğrudan çakışır; ayrıca `outer` halka adımı `16.5 < 2·knight.rad (17.2)` olduğu için atlı halkaları sürekli itişir. (2) `behind`: `computeTacticalSlots` ham `(cx, cy)` ile çağrılır, ardından `dispatchCustomFormation` `(centerX, centerY)`'yi dağ/göl dışına çeker ancak `slots` eski engelli merkezde kalır ve tüm saf düzeni spiral yedeğe bozulur. (3) `follow`: komutan koşarken (`~41 birim / 300 ms`) `updateFollowEscort` her 300ms'de `u.targetWx/Wy`'yi kaydırıp `_assignGroupPaths` çağırmaz -> `_stepAlongPath` `goalShifted (> 22)` ile `u._route`'ı silip her takipçi için ayrı A* tetikler; ayrıca `heroZid !== centerZid` iken `assignedZoneId` ile `_resolveSlots` (`zz === centerZid`) çatışır. (4) `dispatchCustomFormation` karışık `forceMove` değerleri atarken `_assignGroupPaths` (`blitz.js:1104`) `list.every(u => u.forceMove)` yüzünden `forceMove=true` birimlere gedik (`allowBreach=true`) rotası verir; o birimler düşman duvarını kıramayıp takılır.",
+      "evidence": "server/heroes/fp_orders.js:147-170 (`placeRing(inner, 23, 15.5)` -> 10. okçu `r=39.5`, `placeRing(outer, 39, 17)` -> `r=39.0`), 232-239 & 518-521 (`behind` slotları snap öncesi hesaplanır), 253,280,283 & server/blitz.js:1104 (`anyForce = list.every(...)`), server/heroes/fp_orders.js:296-376 & 424-451 (`moved >= 16`, `initial: false` iken `_assignGroupPaths` yok, `assignZid = heroZid`), server/blitz.js:920-926 (`_resolveValidSlotPos` `zz !== centerZid` kilidi).",
+      "root_cause": "Halka yarıçapları sabit kodlanmış, hedef kırpma/snap işlemi slot hesabından sonraya bırakılmış ve dinamik `follow` güncellemeleri paylaşımlı koridor (`_assignGroupPaths`/`_slideRouteEnd`) sistemine entegre edilmemiştir.",
+      "severity": "P1",
+      "title": "`fp_orders.js` (`surround`, `behind`, `follow`, `flank`) Halka Çakışması, Engelli Merkez Kayması ve Bireysel A* Patlaması"
+    },
+    {
+      "description": "`NavGrid` içinde üç performans ve arazi-geçiş hatası bulunur: (1) `findPath` sonundaki string-pulling (`navgrid.js:905-926`) her `anchor` için `far = rawCells.length - 1`'den geriye tarayıp 3 ışınlı `hasWideClearLine` çağırır -> kıvrımlı/dar geçitlerde $O(K^3)$ zaman ve $6\\cdot O(K^2)$ nesne tahsisi. (2) `staticDist` ve `staticClearance` yalnız harita açılışında `lakesFrozen = false` ile pişirilir; kışın göller donduğunda güncellenmez! Tüm açık buz gölü `staticDist = 0 <= 2` döndüğünden `blitz.js:5664` donmuş göl üstündeki orduları dar geçit (`_narrow = true`, `softPass = 0.55x`) sanıp %45 iç içe yığar ve kıyıda hayalet `2.2` A* maliyeti bırakır. (3) `_ensureZonesReachable` yalnız `terrainGrid` varsa çalışır, bölge merkezi dağ/nehir hücresine denk düşerse (`!walk(idx)`) o izole bölgeyi atlar ve nehir+dağ kombinasyonuyla kopuk bir bölgede `hit < 0` olunca tüm 12 geçişli döngüden `return` ile çıkar. (4) `findNearestWalkable` başarısız olursa bloklu hücreyi aynen döner -> A* ulaşılamaz hedef için her seferinde `maxExpansions` tüketir ve `rawCells.length <= 1` iken duvar/dağ içinden düz hat `[goal]` verir.",
+      "evidence": "server/navgrid.js:297, 300-353 (`_bakeStaticDist` `lakesFrozen=false` sabit), 529 (`if (!walk(idx) || lab[idx] === main) continue`), 548-552 (`if (hit < 0) return`), 649 (bloklu hedef geri dönüşü), 900 (`rawCells.length <= 1`), 905-926 (geriye taramalı $O(K^3)$ string-pulling); server/blitz.js:3996-4005 (`lakesFrozen` değişiminde `staticDist` yenilenmez), 5664 (`clearanceAt <= 2`).",
+      "root_cause": "Statik mesafe alanı mevsimsel arazi geçişini (`lakesFrozen`) modellememekte, string-pulling ters yönlü doğrusal tarama yapmakta ve ulaşılamaz hedef / kopuk bileşen durumları tam savunulmamaktadır.",
+      "severity": "P1",
+      "title": "NavGrid $O(K^3)$ String-Pulling Darboğazı, Kışın Donmuş Göl `staticDist` Çökmesi ve `_ensureZonesReachable` Kör Noktaları"
+    },
+    {
+      "description": "`client/js/tactics.js` ile `server/blitz.js` çekirdek `computeTacticalSlots` matematiği birim testte uyuşsa da gerçek oyun akışında istemci önizlemesi ile sunucu yerleşimi 5 noktada sapar: (1) `main.js:1950` `reformUnits` önizlemesinde `res.fy || 1` yazar — sunucu Doğu `(1, 0)` veya Batı `(-1, 0)` döndürdüğünde `0 || 1` nedeniyle önizleme 45° yanlış döner! (2) Kısa tıkta (`d <= 10 px`) istemci cepheyi hep Güney (`Math.PI/2`) çizer, sunucu ise `_getZoneFrontAngle` (güney kıyılarda Kuzey — 180° ters!) kullanır; normal tıkta istemci `fx, fy` göndermez ve gecikmeli `curX/curY` centroidi kullanır. (3) Sunucu `[80, worldW-80]` kırpma, `nearestWalkablePoint` (260 birime kadar kaydırma) ve `_resolveSlots` (komşu bölge `zz !== centerZid` ve bina reddi) uygularken istemci ham tıklanan yerde engellerin üstüne önizleme çizer. (4) `tactics.js:69` `halfW: Math.max(38, maxLat + 18)` `scale=5` ile çarpılmaz ve `scene.js:5034, 5882, 6103` drag açısında `FORM_ISO_Y (0.82)` / chevron oklarında `ISO_ELLIPSE (0.62)` karışımı `5.65°–7.8°` açısal sapma üretir. (5) FP `flank`/`surround` formasyonlarının istemci önizleme karşılığı yoktur.",
+      "evidence": "client/js/main.js:1950 (`res.fx || 0, res.fy || 1`), client/js/tactics.js:69 (`halfW: Math.max(38, maxLat + 18)` `scale` eksik), client/js/scene.js:4745-4753 (`Math.PI * 0.5`), 4882-4886 (`if (hasCustomFacing)`), 5034-5035 & 5881-5882 & 6103-6108 (`FORM_ISO_Y=0.82` vs `ISO_ELLIPSE=0.62`); karşılaştırma: server/blitz.js:960-974, 2566-2574, 2604-2607.",
+      "root_cause": "`formation_parity.test.js` yalnızca yalın `computeTacticalSlots` fonksiyonunu doğrulamakta, çağıran katmanlardaki (`scene.js`, `main.js`, `blitz.js`) cephe çözümü, arazi/bölge/bina snapping aşamaları ve falsy-zero korumasını kapsamamaktadır.",
+      "severity": "P1",
+      "title": "İstemci Formasyon Önizlemesi (`tactics.js`/`scene.js`/`main.js`) vs Sunucu Yerleşimi (`blitz.js`) 5-Katmanlı Parity Sapması"
+    },
+    {
+      "description": "`blitz.js` hareket/sürü döngüsünde beş ikincil mantık hatası zincirleme titreme ve davranış bozulmasına yol açar: (1) `blitz.js:5563` karışık tabur yürüyüşünde `Math.min(st.speed, u.groupSpeed)` diyerek `u.winterSick` (`* 0.85`) yavaşlatmasını siler; ayrıca normal yürüyüşte `groupSpeed = slowestSpeed * 1.15` olduğu için okçu ve atlılar şövalyeleri ~5 sn içinde sollayıp öne fırlar. (2) `unit_mechanics.js:517` `minDisp = st.speed * dt * 0.18` birimin kısıtlanmış yürüyüş hızını (`groupSpeed=46`, `_holdsCavalry`, kurt devriye `0.44x`) dikkate almaz -> `knight` (`96`) için `minDisp=1.728` gerçek hızının `%38`'i olur ve yalancı sıkışma tetikler. (3) `blitz.js:5589-5601` yerleşme duraksamasında `_settleStall === 2` iken `ease` kapatılır -> 3. ve 4. tikte birim kıpırdayamadığından `_settleStall` garantili olarak `4`'e çıkar ve geçici itişmede formasyon çapası kalıcı bozulur. (4) `blitz.js:5664` `a._narrow` dinamik duvar/binaları görmediğinden kale kapılarında `softPass` çalışmaz (arch-lock). (5) `blitz.js:4881, 4968, 5059` kurtların geri çekilmesi, birim kovalaması ve devriyesi A* kullanmaz; devriye noktası `isTerrainBlocked` testi yapmaz. Ayrıca `navgrid.js:450-452` sınır duvar çakışmalarında tek skaler `wallTeam[idx]` sonraki oyuncu tarafından ezilir.",
+      "evidence": "server/blitz.js:2325 & 2619 (`slowestSpeed * 1.15`), 5556-5563 (`moveSpeed = Math.min(st.speed, u.groupSpeed)`), 5590-5601 (`_settleStall >= 4` vs `< 2`), 5664 (`clearanceAt`), 4881 & 4968 & 5045-5060 (kurtların `_stepAlongPath` ve `isTerrainBlocked` eksikliği); server/unit_mechanics.js:517; server/navgrid.js:450-452 (`this.wallTeam[idx] = teamIdx`).",
+      "root_cause": "Hız kısıtlamaları (`winterSick`, `groupSpeed`, `_holdsCavalry`, devriye çarpanı) tek bir etkin hız alanında birleştirilmemiş, dinamik dar boğazlar `clearanceAt` alanına yansıtılmamış ve kurt hareketi baskın dışındaki evrelerde NavGrid'e bağlanmamıştır.",
+      "severity": "P2",
+      "title": "`groupSpeed` Kış Debuff Ezilmesi, Yalancı `minDisp` Sıkışması, `_settleStall` Erken Çapa Kaybı ve Kurt A* Eksikliği"
+    }
+  ],
+  "deep_logic_flaws": [
+    {
+      "impact": "`m2` (15.500 hücre) veya `m3` (25.802 hücre) haritalarında engelli/yüksek maliyetli aramalarda heap taşar, `hF[]` içine `NaN` girer ve A* ya sonsuz bozuk düğümler üretir ya da tamamen yanlış rota döndürür.",
+      "math_or_logic_issue": "Binary heap kapasitesi $C = \\text{cols}\\times\\text{rows}$ (`this.size`) iken lazy-deletion A* en kötü durumda her düğümü derecesi kadar ($8\\times$ komşu iyileştirmesi) tekrar kuyruğa itebilir; dolayısıyla maksimum heap boyutu $O(8V)$ olup $V = \\text{this.size}$ sınırını aşar. `maxExpansions = 45000` iken $45000 > 15500$ (`m2`) olup `heapPush` taşma koruması içermez; JS TypedArray out-of-bounds okuması `undefined` döndürür ve `Float32Array`'e `NaN` yazar.",
+      "title": "Lazy-Deletion A* Heap Kapasite İhlali ($|H| > V$) ve `NaN` Yayılımı"
+    },
+    {
+      "impact": "Komutanı çevreleyen `wait` düşmanları her tik ileri-geri titrer, animasyonları `walk`/`idle` arasında kırpışır, 3 tikte bir A* repath fırtınası yaratır ve Kuzey/Güney ekseninden sıra beklemeden komutana vurabilir.",
+      "math_or_logic_issue": "`fp_crowd.js` ISO-basık metrikte $d_{\\text{iso}} = \\sqrt{\\Delta x^2 + (\\Delta y / 0.82)^2}$ ile dış halkayı $R_{\\text{out}} = 11.18 + 6.5 + 21 = 38.68$ kurar; fakat `blitz.js:5303` Öklid metrikte $d_{\\text{euc}} = \\sqrt{\\Delta x^2 + \\Delta y^2}$ ölçer. $\\theta = \\pm\\pi/2$ açısında $d_{\\text{euc}} = 0.82 \\cdot 38.68 = 31.72 \\le \\text{atkRange}_{\\text{engaged}} \\in \\{32, 33, 34\\}$. Üstelik her tik $\\Delta r_{\\text{in}} = -v\\cdot dt$ (AI) ve $\\Delta r_{\\text{out}} = +\\min(R_{\\text{out}} - d, 1.3 v dt + 1)$ (`fp_crowd`) vektörleri net radyal yer değiştirmeyi $0$'a indirir; kalan teğet yer değiştirme $13 \\cdot 0.1 = 1.3 < 0.18 \\cdot v \\cdot dt$ (`knight`: $1.728$, `wolf`: $1.44$) olduğundan `finalizeMotionTick` her tik `state='idle'` + `stuckTicks++` basar. Ayrıca `wait` içindeki tek/çift ID birimler `(o.id & 1 ? 1 : -1)` nedeniyle kafa kafaya ters yönde yörüngeye girer ve `slide()` doğrusal teğet adım attığı için her tik $\\sqrt{R^2 + \\text{arc}^2} - R$ kadar merkezkaç sürüklenmesi ekler.",
+      "title": "`fp_crowd.js` vs `blitz.js` Metrik Çelişkisi ($d_{\\text{iso}} \\neq d_{\\text{euc}}$), Vektör İptali ve Karşıt Yörünge Titremesi"
+    },
+    {
+      "impact": "Kalabalık kuşatmalarda veya duvar/bina arkası sıkışmalarda kuyruk teslimiyeti (`settleInPlace`) devreye giremez; onlarca birim her 300ms'de bir 45.000 genişletmeli A* çalıştırarak sunucu tik bütçesini (100ms) boğar.",
+      "math_or_logic_issue": "`finalizeMotionTick` (`unit_mechanics.js:522`) $s = \\text{stuckTicks} \\ge 3$ koşulunda `u.path = null` yapar, ancak kuyruk teslimiyeti (`529`) $s \\ge 4$ ister. Sonraki tikte `_stepAlongPath` (`blitz.js:1226`) `!u.path` yüzünden `repathCd`'yi baypas edip `_rejoinRoute`/`_assignUnitPath` çağırır ve $s \\leftarrow 0$ atar. Dolayısıyla görüş hattı kapalı veya `u._route` aktifken durum makinesi $s \\in \\{0,1,2,3\\}$ kapalı döngüsüne hapsolur: $P(s = 4) = 0$.",
+      "title": "`stuckTicks` Durum Makinesi Erişilemez Durum İspatı ($3 < 4 \\land \\text{repath} \\Rightarrow s := 0$)"
+    },
+    {
+      "impact": "Baş Komutan, NavGrid'in açık gösterdiği 1-hücre düşman duvar kapılarından geçemez ve gereksiz yere yan duvarı yıkmaya zorlanır; atlılar (`knight`) ızgara yuvarlaması yüzünden açık kapı yanındaki duvara takılır; tüm ordular Ana Kaleye kuzeyden 6.8 birim içeri gömülerek, güneyden ise 6.8 birim açıkta kalarak vurur.",
+      "math_or_logic_issue": "İzometrik 1-hücre adımı $\\Delta = \\sqrt{(48/5)^2 + (48/(\\sqrt{2}\\cdot 5))^2} = \\sqrt{92.16 + 46.08} = 11.75755$. İki duvar arası 1-hücre boşluğun yarı genişliği $11.75755$ iken Baş Komutan duvar blokaj yarıçapı $r_{\\text{wall}} = 8.2 + 0.35 \\cdot 11.18 = 12.113 > 11.75755$ olduğundan geçit genişliği negatiftir ($-0.71$ birim). Ana Kale için ise `isCamp(99)` `true` döndüğünden `structLogicalCenter` merkezi $y_{\\text{off}} = 1 \\cdot \\frac{48}{5\\sqrt{2}} = +6.7882$ mantıksal birim güneye kayar.",
+      "title": "1-Hücre Kapı Negatif Açıklık İspatı ($12.113 > 11.758$) ve Ana Kale `+6.788` Birim Merkez Kayması"
+    },
+    {
+      "impact": "10+ okçulu ordularda \"Yanıma Çağır (`surround`)\" emri verildiğinde okçular ile dış koruma piyade/atlı halkası üst üste biner ve `_resolveSlots` tüm koruyucu çemberi rastgele dağıtır; çoklu atlı halkaları sürekli birbirini iter.",
+      "math_or_logic_issue": "`computeSurroundSlots` (`fp_orders.js:147-167`) içinde ilk iç halka kapasitesi $C_0 = \\lfloor 2\\pi \\cdot 23 / 15.5 \\rfloor = 9$. $N_{\\text{archer}} \\ge 10$ için 2. iç halka yarıçapı $r_{\\text{in},1} = 23 + 16.5 = 39.5$, fakat dış halka her zaman $r_{\\text{out},0} = 39.0$ ve aynı başlangıç açısı `baseAng` ile kurulur: $|\\Delta r| = 0.5 \\ll r_{\\text{archer}} + r_{\\text{paladin}} = 13.6$. Benzer şekilde dış halka radyal adımı $16.5 < 2\\cdot r_{\\text{knight}} = 17.2$ olduğundan ardışık atlı halkaları asla dengede duramaz.",
+      "title": "`computeSurroundSlots` Eşmerkezli Halka Çakışması ($r_{\\text{in},1}=39.5 \\approx r_{\\text{out},0}=39.0$)"
+    },
+    {
+      "impact": "Kuşatma sırasında kalabalık itişmesiyle birim iki açısal yuva arasındaki açıortayı 2–3 birim geçtiğinde hedefi aniden 23–43 birim sıçrar; bu da hem `goalShifted (> 22)` ile sürekli A* repath tetikler hem birimi iki yuva arasında salınıma sokar.",
+      "math_or_logic_issue": "`computeStandoffSlot` (`unit_mechanics.js:469-490`) her tik 12 açısal yuvadan mevcut konuma en yakınını seçer (yalnız `k=0` için `-6` bonusu vardır, mevcut aktif yuva için histerezis yoktur). Ana Kale kuşatan okçuda $R = 23 + 0.78 \\cdot 76 = 82.28$ olup komşu iki yuva arası kiriş $2 R \\sin(\\pi/12) = 42.59 > 22$ (`goalShifted` eşiği).",
+      "title": "`computeStandoffSlot` Histerezissiz En-Yakın-Yuva Sıçraması ($42.6 > 22$) ve Kuşatma Salınımı"
+    },
+    {
+      "impact": "Düz çatlaklı sıradağ köşelerinde A* geçit olmadığını varsayarken sürekli hareket eden birimler çapraz köşeden dağın öbür yakasına sızabilir.",
+      "math_or_logic_issue": "`_relaxMountainRim` (`navgrid.js:408-420`) 4-bağlılık basit-nokta (simple-point) testi uygular ve kardinal komşuları tıkalı olan çapraz boş hücreleri (`ne/se/sw/nw`) yoksayar. Bir hücre açıldığında çaprazında başka bir boş hücreye köşeden değen dama deseni oluşursa A* çapraz köşe kesmediği için geçmez, ancak `_stepUnit` nokta örneklemesi yaptığı için adım boyu $5.6\\text{–}9.6$ birimle köşenin üstünden atlayıp dağın öbür yanına geçebilir.",
+      "title": "`_relaxMountainRim` 4-Bağlılık Topoloji Testi vs Sürekli Hareket Çapraz Köşe Sızıntısı"
+    },
+    {
+      "impact": "Komşu bölgelerdeki iki düşman ordu 15 birim mesafede (yakın dövüş menzili 22, okçu menzili 76 içinde) birbirine bakıp emirsizce savaşmadan bekleyebilir; ayrıca `follow` veya `behind` sınır yakınında verildiğinde ordu kalıcı `inTransit` durumuna veya komutanın üstüne yığılma durumuna düşer.",
+      "math_or_logic_issue": "`isInOwnCombatZone` (`unit_mechanics.js:224-229`) ve `canReturnFireAcrossBorder` (`235-240`) simetriktir: iki taraf da emirsiz ve komşu bölgelerdeyse hiçbiri ilk ateşi açmaz (`_hitZone` ve `provokedUntil` oluşmaz). `fp_orders.js:238, 307` `assignedZoneId = heroZid` atarken `_resolveSlots` (`blitz.js:923`) tüm yuvaları `centerZid` içine hapseder; `heroZid !== centerZid` olduğunda `isUnitInTransit` (`u.zoneId !== u.assignedZoneId`) tüm yürüyüş boyunca `true` kalarak normal çatışma algılamasını bastırır.",
+      "title": "Bölge Sınırı Simetrik Ateşsizlik Kilitlenmesi ve `heroZid !== centerZid` `inTransit` Çatışması"
+    }
+  ],
+  "exact_file_and_line": [
+    "server/navgrid.js:119-120",
+    "server/navgrid.js:294-353",
+    "server/navgrid.js:360-423",
+    "server/navgrid.js:450-452",
+    "server/navgrid.js:496-563",
+    "server/navgrid.js:583-650",
+    "server/navgrid.js:684-746",
+    "server/navgrid.js:761-824",
+    "server/navgrid.js:878-929",
+    "server/unit_mechanics.js:28-35",
+    "server/unit_mechanics.js:224-267",
+    "server/unit_mechanics.js:362-370",
+    "server/unit_mechanics.js:469-494",
+    "server/unit_mechanics.js:510-569",
+    "server/blitz.js:289-300",
+    "server/blitz.js:303-334",
+    "server/blitz.js:345-439",
+    "server/blitz.js:910-974",
+    "server/blitz.js:1048-1305",
+    "server/blitz.js:2315-2381",
+    "server/blitz.js:2415-2669",
+    "server/blitz.js:3737-3744",
+    "server/blitz.js:3996-4005",
+    "server/blitz.js:4748-4826",
+    "server/blitz.js:4874-5065",
+    "server/blitz.js:5161-5256",
+    "server/blitz.js:5301-5384",
+    "server/blitz.js:5453-5468",
+    "server/blitz.js:5538-5614",
+    "server/blitz.js:5653-5826",
+    "server/blitz.js:5854-5923",
+    "server/blitz.js:5953",
+    "server/heroes/commander.js:15-21",
+    "server/heroes/control.js:44-47",
+    "server/heroes/fp_combat.js:41-44",
+    "server/heroes/fp_crowd.js:10-20",
+    "server/heroes/fp_crowd.js:37-162",
+    "server/heroes/fp_orders.js:72-172",
+    "server/heroes/fp_orders.js:204-286",
+    "server/heroes/fp_orders.js:293-453",
+    "server/heroes/fp_orders.js:516-558",
+    "client/js/tactics.js:7-71",
+    "client/js/scene.js:150",
+    "client/js/scene.js:4745-4765",
+    "client/js/scene.js:4876-4888",
+    "client/js/scene.js:5030-5038",
+    "client/js/scene.js:5874-5886",
+    "client/js/scene.js:6100-6147",
+    "client/js/main.js:1942-1954"
+  ],
+  "perf_metrics": [
+    {
+      "metric": "NavGrid Boyutu ve A* Bellek Ayak İzi",
+      "notes": "m8 (310×200): 62.000 hücre, kıta başına ~2.05 MB TypedArray. m2 (155×100): 15.500 hücre; ancak maxExpansions=45.000 geçildiği için lazy-duplicate heap kapasitesi (15.500) yetersiz kalıp taşma riski taşır.",
+      "value": "m8: 62.000 hücre (~2.05 MB) | m2: 15.500 hücre vs maxExpansions=45.000"
+    },
+    {
+      "metric": "String-Pulling En Kötü Durum Karmaşıklığı (`navgrid.js:905-926`)",
+      "notes": "Geriye tarayan `far = rawCells.length - 1` döngüsü her adımda 3 Bresenham ışını + 6 `toCell()` nesnesi üretir. 200–300 hücrelik kıvrımlı dağ/duvar geçidinde tek `findPath` çağrısında 100K–3M hücre okuması ve >100K geçici nesne tahsisi oluşur.",
+      "value": "O(K^3) ışın-hücre kontrolü + 6·O(K^2) nesne tahsisi / findPath"
+    },
+    {
+      "metric": "Sıkışmış Kuşatma / `follow` Repath Fırtınası Maliyeti",
+      "notes": "`stuckTicks` 0→1→2→3→0 döngüsü (`unit_mechanics.js:522` + `blitz.js:1067,1201,1226`) nedeniyle 30–40 sıkışmış birim her 300ms'de (3 tikte bir) `repathCd`'yi baypas ederek 45.000 genişletmeye kadar bireysel A* tetikler; `follow` modunda komutan koşarken her 300ms'de 40 takipçi ayrı A* ve 40×52×S yapı çarpışma taraması üretir.",
+      "value": "40 birim × 45K genişletme / 300ms (100ms tik bütçesini aşma riski)"
+    },
+    {
+      "metric": "Tik Başına Gizli GC / Nesne Tahsisleri (`blitz.js`, `navgrid.js`)",
+      "notes": "`SpatialGrid.clear()` tik başına 3 kez çağrılıp tüm hücre dizilerini çöpe atar (`180–360` dizi/tik); `_tickUnits` tik başına 2 kez `[...this.units.values()]`, birim başına `mechCtx`, komşu başına skor opsiyonu nesnesi; `_findBlockingWall` çağrı başına 10 dizi + 9 string; `toCell()` her çağrıda `{cx,cy,idx}` nesnesi tahsis eder. `_findStructureById` O(P·S) lineer tarama yapar.",
+      "value": "~3.000–8.000+ geçici nesne/dizi tahsisi per 100ms tik (30K–80K nesne/sn)"
+    },
+    {
+      "metric": "Komutan Gözü (`fp_orders.js`) Dinamik Takip Yükü",
+      "notes": "`tickFollow` her 300ms'de `[...c.units.values()]` dizisi kurar; hareketli komutanda `updateFollowEscort` 3.3 Hz hızında `_resolveSlots` -> `_isInsideSolidStruct` (O(N·52·S)) çalıştırıp tüm takipçilerin rotasını bozar.",
+      "value": "3.3 Hz tam slot çözümlemesi + O(N) bireysel A* yenileme"
+    }
+  ],
+  "reasoning_summary": "Salt-okunur ve satır-satır kod denetimi kapsamında `server/navgrid.js`, `server/unit_mechanics.js`, `server/blitz.js`, `server/heroes/fp_crowd.js`, `server/heroes/fp_orders.js`, `server/heroes/control.js`, `server/heroes/commander.js`, `server/heroes/fp_combat.js`, `server/worldgen.js`, `client/js/tactics.js`, `client/js/scene.js` ve `client/js/main.js` dosyaları matematiksel ve algoritmik olarak incelendi. Denetim sonucunda 5 adet P0 (NavGrid sabit boyutlu min-heap taşması/`NaN` yozlaşması; `_rejoinRoute`/`_stepAlongPath` üzerinde `avoidZones` güvenli rota baypası; `fp_crowd.js` vs `blitz.js` ISO_Y/Öklid metrik çelişkisi + `wait` halkası radyal tug-of-war salınımı + attack token delinmesi; `stuckTicks >= 3` yol silme ile `QUEUE_YIELD_TICKS = 4` erişilemezliği ve 3-tiklik A* repath fırtınası; Baş Komutanın 1-hücre kapıya sığmaması `12.113 > 11.758` + `isCamp(99)` Ana Kale merkezinin `6.79` birim güneye kayması), 4 adet P1 (`FpCrowd` sonrası bina/kurt-ini içine itme; `fp_orders` `surround` halka çakışması + `behind` snap sırası + `follow` bireysel A* fırtınası; NavGrid O(K^3) string-pulling + kış donmuş göl `staticDist` güncellenmemesi + `_ensureZonesReachable` kör noktaları; istemci `tactics.js`/`scene.js`/`main.js` ile sunucu 5-katmanlı formasyon parity sapması) ve 1 adet birleşik P2 (`groupSpeed` `winterSick` ezilmesi, `minDisp` yalancı sıkışma, `_settleStall` erken çapa kaybı, kapılarda `softPass` yokluğu, kurt A* eksikliği, `wallTeam` ezilmesi) bulgusu satır kanıtlarıyla doğrulandı.",
+  "repro_steps": [
+    "1. NavGrid Heap Taşması (P0): `m2` haritasında (`1550×1000`, `size=15500`) bir birliğe düşman bölgesi (`avoidZones` +6) ve taş/ahşap duvarlar arkasındaki ulaşılamaz (veya tamamen çevrili) bir hedefe `_assignUnitPath` (maxExpansions=45000) emri ver; `heapSize`'ın `15500`'ü aşıp `hF[]` içine `NaN` ve `hNodes[]` içine `0` yazdığını doğrula.",
+    "2. `avoidZones` Güvenli Rota Bypass'ı (P0): İki dost bölge arasında düşman kuleli bir bölge varken 15 birimlik birliği karşı dost bölgeye gönder. `_assignGroupPaths` güvenli dolambaçlı koridoru çizdikten sonra yürüyüş sırasında bir askerin dar/kalabalık noktada 3 tik takılıp `u.path = null` olmasını sağla -> `_rejoinRoute` (`blitz.js:1197`) `avoidZones` olmadan doğrudan düşman bölgesinden düz hat açar.",
+    "3. `fp_crowd` Tug-of-War & Attack Token Delinmesi (P0): Komutan gözüne (FP) girip 12+ düşman `knight`/`wolf` içine gir ve sabit dur. Kuzey/Güneydeki `wait` düşmanlarının her tik `_tickUnits` (-9.6) ile `fp_crowd` (+10) arasında ileri-geri titreyip `finalizeMotionTick` tarafından sürekli `'idle'`a düşürüldüğünü (`1.3 < 1.728`) ve `TIME_SCALE=1.5` veya kilitli menzil (`31.72 <= 34`) altında `wait` birimlerinin komutana vurabildiğini gözlemle.",
+    "4. `stuckTicks` Sonsuz Repath Döngüsü (P0): 16 yakın dövüşçüye tek 1×1 düşman kulesine odak saldırı (`attackStruct`) veya dar bir duvar arkasına yürüyüş emri ver. Ön hat kuleyi sardığında arka sıradaki 4 askerin `stuckTicks` değerini logla: `0→1→2→3→(path=null)→0` döngüsünde kaldığını, `QUEUE_YIELD_TICKS=4` teslimiyetinin hiç tetiklenmediğini ve her 300ms'de A* çağrıldığını doğrula.",
+    "5. Komutan 1-Hücre Kapı & Ana Kale Kayması (P0): Düşman duvarında tam 1 hücre boşluk bırak (`(0,0)` ve `(2,0)` duvar, `(1,0)` boş) ve Baş Komutanı (`commander`, `rad=11.18`) o kapıdan yürüt: `8.2 + 11.18*0.35 = 12.113 > 11.758` nedeniyle kapının tam ortasında durup yan duvara saldırdığını gör. Ana Kale (`code=99`) etrafında `structLogicalCenter(castle)` ile `isoToLogical(castle.gx, castle.gy)` farkının `dy = +6.788` mantıksal birim olduğunu doğrula.",
+    "6. `FpCrowd` Bina İçine İtme (P1): Komutan gözünde kendi kışlanın veya kurt ininin dibinde duran dost/düşman askerlerin yanından atla hızla geç (`giveWay` + `aroundHero:88-95`). Tik sonunda askerlerin `_resolveStructurePush` sonrası binanın/kayaların içine itildiğini ve sonraki tikte dışarı fırladığını gözlemle.",
+    "7. `fp_orders` `surround` Çakışması & `follow` Repath Patlaması (P1): (a) 12 okçu + 12 piyadeyle FP'de `3` (`surround`) emri ver; 10–12. okçuların `r=39.5`'te ilk piyade halkasıyla (`r=39.0`) çakışıp `_resolveSlots` tarafından dağıtıldığını doğrula. (b) 30 askerle `Q` (`follow`) açıp bir dağ sırtı çevresinde tam hız koş; her 300ms'de `updateFollowEscort`'un `u._route`'ı bozup 30 ayrı bireysel A* tetiklediğini doğrula.",
+    "8. Kış Donmuş Göl `staticDist` & İstemci Önizleme Parity (P1): (a) Mevsimi `winter` (`lakesFrozen=true`) yapıp bir orduyu donmuş göl üstünden yürüt; `nav.clearanceAt(u.wx, u.wy)` değerinin `0` döndüğünü ve birliklerin `0.55x` aralıkla iç içe yürüdüğünü doğrula. (b) İstemcide doğu yönlü düşmana karşı `R` (`reformUnits`) basıldığında `res.fy === 0` iken `main.js:1950` `res.fy || 1` nedeniyle önizleme oklarının 45° güneydoğuya döndüğünü ve dağ/sınır üstüne tıklamada sunucu ile istemci yuvalarının tamamen farklı konuma düştüğünü gözlemle."
+  ],
+  "role": "A* Pathfinding, Sürü Fiziği (Flocking) & Çoklu Asker AI Analisti",
+  "tested_modules_or_flows": [
+    "server/navgrid.js (NavGrid A* binary heap, _cellCost, _bakeStaticTerrain, _bakeStaticDist, _relaxMountainRim, _ensureZonesReachable, syncStructures, findNearestWalkable, nearestWalkablePoint, hasClearLine, hasWideClearLine, string pulling)",
+    "server/unit_mechanics.js (MECHANICS_CONFIG, ZoneSovereigntyAI, isInOwnCombatZone, canReturnFireAcrossBorder, canAcquireEnemyUnit, canChaseEnemyUnit, canStepIntoZone, SteeringAndCrowd.computeStandoffSlot, finalizeMotionTick, settleInPlace)",
+    "server/blitz.js (SpatialGrid, computeTacticalSlots, structLogicalCenter, _resolveValidSlotPos, _resolveSlots, _buildAvoidZones, _assignUnitPath, _assignGroupPaths, _slideRouteEnd, _rejoinRoute, _stepAlongPath, _computeCohesiveMarch, _effectiveApproachSpeed, _holdsCavalry, handleCommandUnits, handleReformUnits, _tickUnits, bodyBlock valfi, kurt AI, 2-iterasyon separation, _nudgeUnit, _resolveStructurePush, _findBlockingWall, _stepUnit)",
+    "server/heroes/fp_crowd.js (aroundHero, surround, spreadOut, slide, giveWay, nudge, attack windup & drag)",
+    "server/heroes/fp_orders.js (computeFlankSlots, computeSurroundSlots, findAimedTarget, dispatchCustomFormation, updateFollowEscort, tickFollow, executeHeroOrder)",
+    "server/heroes/control.js & server/heroes/commander.js & server/heroes/index.js & server/heroes/fp_combat.js (hero radius/speed/push, FP coords & structure center parity)",
+    "server/worldgen.js (MAP_LAYOUTS m2/m3/m6/m8 boyutları, nehir/köprü/göl üretimi)",
+    "client/js/tactics.js & client/js/scene.js & client/js/main.js & server/test/formation_parity.test.js (istemci formasyon önizlemesi vs sunucu yuva parity akışı)"
+  ]
+}

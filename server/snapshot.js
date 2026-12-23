@@ -41,6 +41,7 @@ const UNIT_FIELDS = [
   ['sw', (u, c) => (u.wallUntil > c.elapsed ? 1 : undefined)],          // kalkan duvarında (heroes/abilities.js)
   ['br', (u, c) => (u.braceUntil > c.elapsed ? 1 : undefined)],         // hücum karşılama duruşunda (braceUntil'i blitz.js yazar)
   ['ral', (u, c) => (isRallied(c, u) ? 1 : undefined)],                 // Hücum Borusu'nun emrinde
+  ['fl', (u) => (u.followHero ? 1 : undefined)],                       // komutanı takip ediyor (heroes/fp_orders.js)
   ...Control.FIELDS.map(([k, f]) => [k, (u, c) => (u.ctl ? f(u, c) : undefined)]),
 ];
 

@@ -1,0 +1,202 @@
+{
+  "agent_id": "agent_8",
+  "architectural_fix_plan": [
+    "1. [P0] server/blitz.js:5301-5367 — enemyUnit kovalamaca dalında (d > atkRange) duvar engeli/breachStructId önceliği ekle: u.breachStructId aktifse (veya _stepAlongPath duvar engeli yüzünden moved=false dönüp breachStructId atadıysa) `continue;` ile Section 2'yi atlamak yerine doğrudan breachStruct saldırı bloğuna düşür; ayrıca updateAntiKite içinde hedef duvarsal engel arkasında ulaşılamazsa chaseNoHitTime mantığını duvar kırma tamamlanana kadar ayrı yönet.",
+    "2. [P0] server/navgrid.js:464-470, 872-876 & server/blitz.js:5774, 5857 — 1-hücre gedik geometri ve ızgara sızdırmazlığını birleştir: (a) NavGrid'de duvar damgalama yarıçapını `r = 8.2` yerine izometrik komşulukla uyumlu `r = 6.2..6.5` (veya duvar kenarları arası köprü/geçit hücrelerini izometrik `cellOcc` üzerinden açık bırakan hücresel kontrol) yap, ya da `CELL = 5` alt-ızgarasına / izometrik geçit kontrolüne geç; (b) `_findBlockingWall` ve `_resolveStructurePush`'ta `minR = Math.min(10.8, 8.2 + uRad * 0.35)` tavanı koyarak Baş Komutanın (`rad = 11.18`) 1-hücre gediğe (`11.758u` yarı genişlik) net >= 1.9u payla sığmasını sağla; (c) gedik ara noktasında (wp) 1-hücre duvar boşluğu merkezine hizalama ve dar duvar gediğinde `nav.dyn` komşuluğunu da içeren `_narrow` bayrağı tanımla.",
+    "3. [P0] server/blitz.js:4732-4744, 3737-3744, 5864-5870, 2461 — Elenen oyuncu yapı temizliği/tutarlılığı: Ana Kale (code 99) yıkıldığında kalan yapıların ya `_freeStruct` + `owner.structures.length = 0` ile tamamen kaldırılması, ya da karakol devri için tutulacaksa `NavGrid.syncStructures`, `_resolveStructurePush`, `_isInsideSolidStruct`, `_findBlockingWall`, `_findStructureById` ve `handleCommandUnits`'ın tamamında `owner.eliminatedAt` (ve `zoneOwners` durumu) açısından tek bir ortak `isStructureActive(owner, st)` yardımcı fonksiyonu kullanması sağlanmalı.",
+    "4. [P0] server/blitz.js:5125-5135, 5309, 5432 — Yakın dövüşte duvar arkası (through-wall) vuruş yasağı: `canHitPrimaryOverWall` yalnız `if (st.ranged)` birimler için aktif olmalı; yakın dövüş (`!st.ranged`) saldırılarında hem birim-birim (`blitz.js:5309`) hem birim-yapı (`blitz.js:5432`) vuruşundan önce iki nokta arasında düşman duvarı (`cellOcc` / segment duvar kesişimi) varsa vuruşu engelleyip araya giren duvara `breachStructId` atanmalı.",
+    "5. [P1] server/unit_mechanics.js:516-566 & server/blitz.js:5366, 5467, 5524, 5570 — Hareket başarısızlığında `stuckTicks` sıfırlama çelişkisini çöz: Birimin hareket niyeti (`u._wantedMove = true`) olduğu tiklerde `_stepAlongPath` `false` dönse dahi `finalizeMotionTick` bunu `idle` kabul edip `u.stuckTicks = 0` yapmamalı; tersine `stuckTicks++` uygulamalı ki hem `blitz.js:1301` repath hem `bodyBlockUnitId` valfi (`stuckTicks >= 3`) güvenilir tetiklensin.",
+    "6. [P1] server/blitz.js:2218-2312, 2671-2706, 2825-2842, 3204, 3217, 6055 — `_resumeBatch` yarış koşulunu ve `engagedTargetId` sızıntısını gider: (a) `handleStopUnits`, `handleSetStance`, `handleReformUnits` ve `_clearUnitOrders` içinde `u.cmdSeq = this.nextCmdSeq++` artır ve `_releaseManualTarget` içinde `u.engagedTargetId = null` temizle; (b) `_disengageAlliedUnits` ve `_transferZoneStructures` içindeki `_releaseManualTarget` çağrılarına `{ resume: false }` geç ki yeni müttefik üssüne yürüyüş başlatmasın; (c) `handleCommandUnits` içinde `u.followHero = false` ve `nextCmdSeq++` satırlarını hedef/koordinat doğrulaması geçtikten SONRA çalıştır.",
+    "7. [P1] server/blitz.js:5400-5418, 5120-5144, 5440-5444 — `attackMove` duvar önceliği ve bayat `breachStructId` yenilemesi: (a) `u.moveOrder && u.attackMove` iken otomatik yapı taramasında savunma/üretim/kale/karakol yapıları duvarlardan (`code 1, 2`) önce seçilmeli ve açık geçit varken `moveOrder` halindeki asker yol dışı duvarlara sapmamalı; (b) Duvar yıkılınca (`_freeStruct`) `u._route = null` temizlenmeli ve yakında yeni gedik açıldığında (`nav.structDirty` veya 1 sn aralıkla) `breachStructId` tutan birimlerin açık yol varsa gediğe yönelmesi sağlanmalı.",
+    "8. [P1] server/blitz.js:4525-4532, 5926, 5953 & server/unit_mechanics.js:103-128 — Mancınık & Karakol düzeltmeleri: (a) `_tickTowers` satır 5926'daki `if (this.units.size === 0) return;` erken çıkışını kaldır (mancınık haritada birim yokken de menzildeki düşman yapıyı vurabilmeli); (b) satır 5953'te `isoToLogical(st.gx, st.gy)` yerine `structLogicalCenter(st)` kullan (2×2 Sınır Karakolu merkez ofsetini sıfırla); (c) `isCleave` kule/mancınık sıçrama hasarını da `_computeCombatDamage` (paladin `-30%`, kalkan duvarı `-15%`, defensive `-15%`, `starving` debuff) yolundan geçir ki sıçrama hasarı asla doğrudan isabeti aşmasın.",
+    "9. [P1] server/heroes/fp_orders.js:283, 331-367, 435-443 & server/blitz.js:1104-1105 — FPS emir tutarlılığı: (a) `updateFollowEscort` ve `tickFollow` (`dHero > 170`) içinde her zaman `u.breachStructId = null; u.bodyBlockUnitId = null; u.path = null; u._route = null;` temizle; (b) `blitz.js:1104` içinde `list.every((u) => u.forceMove)` yerine karma `forceMove` gruplarını ikiye böl (veya `anyForce = list.some((u) => u.forceMove)` ile duvar içi gedik rotasını `forceMove` birimlere atama); (c) `blitz.js:5175-5178` ve `1226` arasındaki çift A* repath eşiğini (`repathCd` ve `inFormationApproach` eşleşmesi) tek noktada birleştir."
+  ],
+  "critical_bugs": [
+    {
+      "description": "Kapalı ahşap veya taş surun arkasındaki düşman birime `manualTarget='unit'`, `attackMove` veya FPS `charge` emri verildiğinde, saldıran askerler duvara dayanıp `u.breachStructId` kilitlese bile `_tickUnits` içindeki `if (enemyUnit)` bloğu satır 5367'de `continue;` ile döngüyü sonlandırır ve satır 5386'daki `breachStruct` saldırı bloğuna hiç geçemez. Hedef hızı saldırandan küçük/eşitse (`tgtSpd <= mySpd`, örn. Atlı `96` vs Okçu `60`) `updateAntiKite` hiç dolmadığından ordu duvar önünde `state='idle'` kalarak sonsuza kadar donar ve duvara 0 hasar verirken içerideki tek okçu tarafından imha edilir.",
+      "evidence": "sim_agent_8.js Senaryo 1G (`knights_manualUnit_vs_archerBehindWall`): 6 Atlı vs kapalı taş duvar arkasındaki 1 Okçu, 25 sn (250 tik) sonunda `totalWallDmg=0`, `wallsDamaged=0`, `defenderHpLeft=90/90`, `attackersAliveAfter25s=4/6` (2 atlı bedava öldü), hayatta kalan `4/4` atlı hâlâ `breachStructId!=null && state='idle'`, `frozenUnitTicks=1192`. Senaryo 1F (`manualUnit_vs_archerBehindStoneWall`): 8 piyade (Kılıçlı/Şövalye) vs 1 Okçu, anti-kite (`5.5 sn`) dolana dek `frozenUnitTicks=729`, 2 asker bedava öldü. Senaryo 1 (`fpCharge_stone_pureMelee`): `idleWithBreachUnitTicks=554`, `maxFrozenInSingleTick=7`.",
+      "root_cause": "server/blitz.js:5301-5367 `if (enemyUnit)` kolu, hedef menzil dışındayken `_stepAlongPath(..., { allowBreach: true })` çağırıp `_stepUnit` (satır 5892) üzerinden `u.breachStructId` atar ancak `moved=false` olsa bile satır 5367'de `continue;` yaparak satır 5389'daki `if (breachStruct) enemyStruct = breachStruct;` gedik açma kodunu ulaşılamaz kılar. server/unit_mechanics.js:373, 395-396'da `st.ranged` ve `tgtSpd <= mySpd` için `chaseNoHitTime` artmadığından kilit kalıcılaşır.",
+      "severity": "P0",
+      "title": "Sur arkasındaki düşman birime odaklanmada `breachStructId` ulaşılamaz kod / sonsuz kilitlenme (deadlock)"
+    },
+    {
+      "description": "1-hücre genişliğindeki duvar gediği/kapısı, izometrik ızgarada `23.515` birim merkez-merkez açıklığa sahip olmasına karşın `NavGrid.syncStructures` (`CELL=10`, duvar yarıçapı `r=8.2`) ve çapraz köşe kesme yasağı yüzünden test edilen konumların %89'unda A* için tamamen kapalı (mühürlü) görünmektedir. Açık kalan %11 konumda dahi `minR = 8.2 + uRad * 0.35` formülü yüzünden Baş Komutan (`rad=11.18`, `minR=12.113 > 11.758`) net `-0.711` birim negatif boşlukla fiziken 1-hücre gedikten asla geçemez; Kılıçlı, Şövalye ve Atlı da tek başına `forceMove` ile kapalı kutudaki açık 1-hücre gedikten içeri girememektedir.",
+      "evidence": "sim_agent_8.js Senaryo 2 (`scenario2_oneCellBreachGeometry`): 200 farklı `(gx,gy)` ve eksen testinde `navGridSealedCount=178/200` (**%89.0** mühürlü, `navGridOpenCount=22`). Açık 1-hücre gedikli kapalı kutuda (`closedBoxPhysicalPass`): `commander` `wallMinR=12.113`, `clearanceWidth=-0.711`, `blockedAtExactGapCenter=true`, `forceMoveEnteredBox=false` (`63.5u`); `soldier` (`clearance=2.565`, `forceMoveEnteredBox=false`), `paladin` (`clearance=1.795`, `forceMoveEnteredBox=false`, `attackMoveForcedToSmashFlankWall=true`, `190` yan duvar hasarı), `knight` (`clearance=1.095`, `forceMoveEnteredBox=false`, `attackMoveForcedToSmashFlankWall=true`, `100` yan duvar hasarı); yalnız `archer` (`clearance=2.915`) geçti.",
+      "root_cause": "server/navgrid.js:11 (`CELL=10`), 466/469 (`stampDisk(..., 8.2)`), 872-876 (4-bağlı köşe kesme yasağı): iki `r=8.2` diski arası net boşluk `23.515 - 16.4 = 7.115 < CELL=10` olduğundan ızgara merkezleri çoğu paritede geçidi tamamen kapatır. Ayrıca server/heroes/commander.js:17 (`radMult: 1.3`) + server/heroes/index.js:53 (`rad=11.18`) değeri server/blitz.js:5774, 5857'deki `8.2 + uRad * 0.35 = 12.113 > 11.7575` sınırını aşarak 1-hücre geçit değişmezini bozar.",
+      "severity": "P0",
+      "title": "1-hücre duvar gediğinin %89 oranında NavGrid'de mühürlenmesi ve Baş Komutanın fiziken sığmaması"
+    },
+    {
+      "description": "Ana Kalesi yıkılarak elenen (`eliminatedAt != null`) oyuncunun kalan duvar ve kuleleri `owner.structures` ve `cellOcc` içinde kalmaya devam eder. `NavGrid.syncStructures` bu yapıları görmezden geldiği (`dyn=0`) hâlde `_findBlockingWall` ve `_findStructureById` `eliminatedAt` kontrolü yapmaz. Sonuç olarak A* hayalet duvarın içinden düz rota çizer, `forceMove`/geri çekilen birlikler görünmez duvarda sonsuza kadar sıkışır ve oyuncular elenmiş krallığın hayalet kulelerine `manualTarget='struct'` kilitleyebilir.",
+      "evidence": "sim_agent_8.js Senaryo 6 (`scenario6_eliminatedPlayerGhostWalls`): B kalesi yıkıldıktan sonra `playerBEliminatedAt=120`, `remainingStructuresOnEliminatedB=15`, `cellOccStillPresent=true`, `navDynAtGhostWall=0`. `forceMove` birimine A* `1` ara noktalı düz hat çizdi ve 8 sn sonunda duvarın `10.6u` önünde kalıcı takıldı (`forceMoveDistToGoalAfter8s=42.8`, `forceMoveStillMoveOrder=true`). `handleCommandUnits({ targetStructId: 18 })` elenmiş B'nin kulesini `{ ok: true, mode: \"attackStruct\", targetId: 18 }` olarak kabul etti.",
+      "root_cause": "server/blitz.js:4732-4742 kale yıkımında kalan yapıları `_freeStruct` etmez; server/navgrid.js:459, server/blitz.js:5760 ve 879 `if (p.eliminatedAt) continue;` uygularken server/blitz.js:5864-5870 (`_findBlockingWall`), 3737-3744 (`_findStructureById`) ve 2460-2461 (`handleCommandUnits`) `eliminatedAt` kontrolünü unutur.",
+      "severity": "P0",
+      "title": "Elenen oyuncunun hayalet duvarları: NavGrid ile `_findBlockingWall` çelişkisi ve `forceMove` kalıcı kilitlenmesi"
+    },
+    {
+      "description": "Yakın dövüş birimleri (`soldier`, `paladin`, `knight`) sağlam taş surların üzerinden — hatta iki tam katman (40 adet sağlam taş duvar) arkasından bile — düşman Ana Kalesini, kulelerini ve duvarın öbür yüzündeki düşman askerlerini surlara hiç hasar vermeden kesebilmektedir.",
+      "evidence": "sim_agent_8.js Senaryo 7 (`scenario7_meleeThroughStoneWalls`): 7B'de **2 katman 40 sağlam Taş Duvar** (18.400 toplam duvar HP) ile sarılı 1500 HP Ana Kale, 3 yakın dövüşçü tarafından **0 duvar hasarıyla** (`allWallsIntact=true`, `totalWallDamage=0`) tamamen yıkıldı (`castleHpLeft=-34`). 7C'de sağlam taş duvarın iki yanındaki (`23.5u`) yakın dövüşçülerden Şövalye, Kılıçlıyı 0 duvar hasarıyla öldürdü (`defenderKilledThroughWall=true`, `allWallsIntact=true`). 7A'da tek katman taş duvar arkasındaki kule (`460 HP`) duvar yıkılmadan imha edildi (`towerDestroyed=true`).",
+      "root_cause": "server/blitz.js:5125-5135 (`canHitPrimaryOverWall`) okçu için tasarlandığı hâlde `st.ranged` kontrolü yapmaz ve yakın dövüşçülerin `breachStructId`'sini sıfırlar; server/blitz.js:5425-5432 (`effRange = st.range + structPad`, kale için `22..26 + 26 = 48..52u`) ve server/blitz.js:5309 (birim-birim `d <= range`, `21u <= 22..26u`) hiçbir duvar-kesişimi/görüş kontrolü yapmadan hasar uygular.",
+      "severity": "P0",
+      "title": "Yakın dövüşçülerin 1–2 katman sağlam Taş Duvar içinden Ana Kale, kule ve asker kesmesi"
+    },
+    {
+      "description": "Birimin `_stepAlongPath` hareketi engellendiğinde (`moved=false`) `u.state = 'idle'` atanır; ardından `SteeringAndCrowd.finalizeMotionTick` yalnız `'walk'/'run'` durumlarını işleyip `else` dalında `u.stuckTicks = 0` sıfırlar. Bu nedenle tamamen engellenmiş bir birimde `stuckTicks` hiçbir zaman `>= 2` veya `>= 3` olamaz; `_stepAlongPath` satır 1301'deki repath tetiği ölü koda dönüşür ve dar gedikte `bodyBlockUnitId` valfi bastırılır.",
+      "evidence": "sim_agent_8.js Senaryo 4B (`stuckTicksResetProof`): kapalı duvar kutusunda `50` tik sıkışan birimde `stepFalseCount=46`, ancak `maxStuckTicksObserved=1`, `repathCallsDuring50StuckTicks=0`, `unitState=\"idle\"`. Senaryo 4A (`closedBoxBreachClash`): dar gedik çatışmasında `idleAfterFailedStepResetStuckTicks=69`, 16 saldırandan yalnız `4`'ü `bodyBlockUnitId` açabildi, `16` tik boyunca dibindeki düşman yerine yan duvara vuruldu.",
+      "root_cause": "server/blitz.js:5366, 5467, 5524, 5570 `moved=false` olunca `u.state = 'idle'` atar; ardından server/unit_mechanics.js:516, 561-562 `finalizeMotionTick` `else { u.stuckTicks = 0; ... }` çalıştırarak sıkışma sayacını her tik sıfırlar. Bu da server/blitz.js:1301 (`!moved && u.stuckTicks >= 2`) ve 5218/5230 (`u.stuckTicks >= 3` bodyBlock valfi) koşullarını sabote eder.",
+      "severity": "P1",
+      "title": "`_stepAlongPath=false` → `state='idle'` geçişinin `finalizeMotionTick` içinde `stuckTicks`'i sıfırlaması"
+    },
+    {
+      "description": "İttifak kurulması (`_disengageAlliedUnits`) veya karakol devri (`_transferZoneStructures`) tikler arasında `_releaseManualTarget(u)` çağırarak birimleri `_resumeBatch`'e ekler. Oyuncu sonraki tikten önce `stopUnits`, `setStance('defensive')` veya FPS `hold` verse dahi bu komutlar `u.cmdSeq`'i artırmadığı için `_flushResumeBatch` oyuncunun emrini ezip tüm birimleri `stance='aggressive', moveOrder=true` yaparak eski `cmdDest` hedefine yürütür.",
+      "evidence": "sim_agent_8.js Senaryo 5B (`resumeBatchHijacksStopAndDefensive`): `handleStopUnits` + `handleSetStance('defensive')` sonrası tik öncesi `moveOrder=false, stance=\"defensive\", targetWx=2383.6` olan **6/6 birim**, 1 tik sonra `_flushResumeBatch` tarafından `moveOrder=true, stance=\"aggressive\", targetWx=2560.7` yapılarak kaçırıldı (`hijackedCount=6/6`). İlk çalışmada Senaryo 5C (`_transferZoneStructures`) de aynı şekilde `hijackedToMoveOrder=true, hijackedToAggressive=true` doğrulandı.",
+      "root_cause": "server/blitz.js:2266 (`_flushResumeBatch`) yalnızca `(u.cmdSeq || 0) === (u._resumeSeq || 0)` ve `!u.moveOrder` kontrolü yapar; server/blitz.js:2671-2706 (`handleStopUnits`), 2825-2842 (`handleSetStance('defensive')`) ve 3010-3097 (`handleReformUnits`) `u.cmdSeq` değerini güncellemez. Ayrıca 3204, 3217 ve 6055 `_releaseManualTarget`'ı `resume: true` varsayılanıyla çağırır.",
+      "severity": "P1",
+      "title": "`_resumeBatch` yarış koşulu: `stopUnits` ve `defensive` emirlerinin sonraki tikte ezilip ordunun kaçırılması"
+    },
+    {
+      "description": "Düşman bölgesinde açık bir gedik/kapı olmasına rağmen `attackMove` ile içeri yürütülen birlikler bölgeye girdiği an otomatik yapı taramasına takılır ve duvarlar (`code 1, 2`) hariç tutulmadığı için açık gedikten geçmek yerine tüm taş duvar hattını tek tek yıkmaya başlar. Ayrıca dar duvar gediklerinde `nav.clearanceAt()` yalnızca statik dağ/su mesafesini ölçtüğü için `softPass` hiç açılmaz ve `QUEUE_YIELD` arka sırayı sur dışında kalıcı olarak bırakır.",
+      "evidence": "sim_agent_8.js Senaryo 3 (`scenario3_thirtyUnitsNarrowBreach`): Açık 1-hücre gedikli kapalı kutuya 30 asker gönderildiğinde `clearanceAtGap=8`, `narrowSoftPassActivePct=0%`. `enemyZone attackMove`: 30 sn sonunda `13/30` asker dışarıda kaldı, **39 duvarın 32'si (15.406 hasar)** gereksiz yıkıldı, medyan geçiş `2.5 sn` → `11.5 sn`'ye (4.6×) çıktı. `forceMove` ile dahi `5/30` asker `QUEUE_YIELD` ile dışarıda bırakıldı (`droppedByQueueYieldOutside=5`). `manualStruct` sonrası `12/30` dışarıda kaldı ve `29` yan duvar (`14.744` hasar) yıkıldı.",
+      "root_cause": "server/blitz.js:5400-5416 düşman bölgesinde `moveOrder && attackMove` halindeyken `zOwner.structures` döngüsünde duvarları (`code 1, 2`) filtrelemez ve önceliklendirmez; server/blitz.js:5664 + server/navgrid.js:351-353 `clearanceAt` yalnız `staticDist` okur (`dyn` duvarlarını saymaz); server/unit_mechanics.js:528-532, 552-558 `QUEUE_YIELD` duvar dışındaki arka sırayı `settleInPlace` ile iptal eder.",
+      "severity": "P1",
+      "title": "`attackMove`'da açık gedik varken duvar yakma, dar gedikte `_narrow=false` sıkışması ve `QUEUE_YIELD` dışarıda terk etme"
+    },
+    {
+      "description": "Mancınık (code 6) sıçrama (splash) hasarı `isCleave=true` dalından geçtiği için Şövalye ok/kule azaltmasını (`-30%`), Kalkan Duvarı (`-15%`), Mevzi Tut (`-15%`) ve açlık debuff'ını atlar; bu yüzden savunma duruşundaki Şövalyeye sıçrama hasarı doğrudan isabetten DAHA YÜKSEK vurur. Ayrıca `this.units.size === 0` iken `_tickTowers` erken döndüğünden Mancınık menzildeki düşman yapıları hiç vurmaz; Sınır Karakolu (code 17, Sv.2+) ise 2×2 merkez yerine kuzey köşesinden (`6.788u` ofset) ateş eder.",
+      "evidence": "sim_agent_8.js Senaryo 8 (`scenario8_catapultAndOutpost`): Vet1 defensive Paladin `directDmg=21 < splashDmg=23`; Vet5 defensive Paladin `directDmg=12 < splashDmg=13`; aç saldırgan (`starving=true`) `directDmg=32`, `splashDmg=23` (debuff atlandı). `unitsSizeZeroEarlyReturn`: `unitsCount=0` iken 4 sn sonunda `bTowerHpLost=0`, `bEcoHpLost=0`. `outpostCenterOffsetAsymmetry`: `centerOffsetLogicalUnits=6.788` (~34px), güneyde menzil içinde `3u` düşmana `Hit=false`, kuzeyde menzil dışı `3u` düşmana `Hit=true`.",
+      "root_cause": "server/blitz.js:4525-4529 `isCleave` için `_computeCombatDamage` yerine doğrudan `CombatMath.scaleTowerDamage` çağırır (ranged azaltmalar ve `starving` uygulanmaz); server/blitz.js:5926 `if (this.units.size === 0) return;` tüm yapı-yapı mancınık ateşini keser; server/blitz.js:5953 `structLogicalCenter(st)` yerine `isoToLogical(st.gx, st.gy)` kullanır.",
+      "severity": "P1",
+      "title": "Mancınık splash hasarının doğrudan vuruşu aşması, `units.size===0` kilidi ve Sınır Karakolu `6.788u` menzil kayması"
+    },
+    {
+      "description": "Birinci şahıs komutan emirlerinden `follow` / `tickFollow` (`dHero <= 165` ve `dHero > 170` kolları) birimlerin eski `u.breachStructId` kilidini temizlemez. `behind` / `flank` / `surround` emirlerinde ise yakın askerler `forceMove=false`, uzak askerler (`>145u`) `forceMove=true` aldığında `_assignGroupPaths` içindeki `list.every((u) => u.forceMove)` yanlışlıkla `false` döner; uzak `forceMove` askerlere kapalı düşman duvarı içinden gedik rotası atanır ancak `forceMove=true` duvar kırmayı yasakladığı için birlikler duvar dışında takılı kalır.",
+      "evidence": "sim_agent_8.js Senaryo 10 (`scenario10_fpOrders`): 10A'da `breachAfterFollowInitWithHostileNear=5` ve `breachAfterTickFollowFar185u=5` (`forceMoveAfterTickFollowFar185u=true` iken bile temizlenmedi). 10B'de (`behindMixedForceMoveWallTrap`): `nearUnitForceMove=false`, `farUnitsForceMove=[true, true, false]`, `farUnitsAssignedPathThroughHostileWall=[true, true, true]`, 10 sn sonunda `farUnitsStillStuckOutsideAfter10s=3` (`farUnitsStillForceMove=2`).",
+      "root_cause": "server/heroes/fp_orders.js:331-367 (`updateFollowEscort` yalnız `pullOut=true` iken `breachStructId` siler), 435-443 (`tickFollow` `dHero > 170` kolunda `breachStructId`/`path` hiç silinmez); server/heroes/fp_orders.js:253, 283 + server/blitz.js:1104 (`const anyForce = list.every((u) => u.forceMove)` değişken adı `anyForce` olmasına rağmen `every` kullanır).",
+      "severity": "P1",
+      "title": "`fp_orders.js` `follow` bayat `breachStructId` sızıntısı ve `behind` karma `forceMove` duvar tuzağı"
+    },
+    {
+      "description": "İstemci (`client/js/scene.js:4783`) ölmek üzere/yeni ölmüş bir birime tıkladığında `{ unitIds, targetUnitId }` gönderir; `handleCommandUnits` hedefi doğrulamadan önce satır 2398'de `u.followHero = false` yazar ve sonra `{ error: 'Geçersiz hedef.' }` döner (tüm ordunun takip modunu gereksiz bozar). Ayrıca `_releaseManualTarget` `u.engagedTargetId`'yi sıfırlamadığı için hedef öldüğü tik sonunda ölü ID referansı (`state='attack'` ile birlikte) kalır; yakında geniş bir gedik açılsa bile komşu sağlam duvara kilitli `u.breachStructId` bırakılmaz ve `u._route` temizlenmez.",
+      "evidence": "sim_agent_8.js Senaryo 5A (`rapidRetargetAndDeadClick`): `followBeforeDeadClick=10`, `deadClickRes={ error: \"Geçersiz hedef.\" }`, `followAfterDeadClick=0`! Hedef `t1` öldüğü tik sonunda `staleEngagedTargetIdAfterDeathTick=1`, `staleAttackStateWithDeadEngagedId=1`. Senaryo 9B (`staleBreachStructIgnoresNearbyOpenGap`): 2-hücrelik geniş gedik açıldıktan 5 sn sonra bile `stillLockedToIntactWallAfter5s=3`, `wastedDmgOnIntactWallsAfterWideOpenBreach=168`. Senaryo 11 (canlı sunucu `127.0.0.1:3000`): ölü hedef `deadUnitAck={ err: \"Geçersiz hedef.\", ms: 1.3 }`.",
+      "root_cause": "server/blitz.js:2398-2399 (`followHero=false` ve `nextCmdSeq++` doğrulamadan önce çalışır); server/blitz.js:2218-2235 (`_releaseManualTarget` içinde `u.engagedTargetId = null` eksik); server/blitz.js:5120-5144 ve 5440-5444 (`breachStructId` duvar ölmeden yeniden kontrol edilmez ve duvar yıkılınca `u._route` sıfırlanmaz).",
+      "severity": "P2",
+      "title": "Ölü hedef tıklamasında `followHero` yan etkisi, `engagedTargetId` bayat referansı ve açık gediği görmeyen `breachStructId`"
+    }
+  ],
+  "deep_logic_flaws": [
+    {
+      "impact": "1-hücre duvar gediklerinin %89'u A* için tamamen kapalı görünür; açık kalan %11'de bile Baş Komutan (`-0.711u`) fiziken geçemez, Kılıçlı/Şövalye/Atlı tek başına `forceMove` ile geçemeyip yan sağlam duvarlara sapar.",
+      "math_or_logic_issue": "İzometrik komşu duvar merkez aralığı $d_{\\text{cell}} = \\sqrt{9.6^2 + (48/(5\\sqrt{2}))^2} = 11.7575$ birim, 1-hücre boşluk aralığı $2 d_{\\text{cell}} = 23.515$ birimdir. `NavGrid` (`CELL = 10`) her duvara $r = 8.2$ disk damgaladığında kalan koridor $23.515 - 2(8.2) = 7.115 < 10$ olduğundan 4-komşulu açık hücre zinciri geometri gereği %89 olasılıkla kopar. Fiziksel çarpışmada `minR = 8.2 + 0.35 \\cdot \\text{rad}` formülü `commander` (`rad = 11.18`) için $12.113 > 11.7575$ üretir. Ayrıca `CELL=10` ara nokta sapması (`±5u`) `soldier`/`paladin`/`knight` anahtar deliklerinden (`1.1..2.56u`) büyüktür.",
+      "title": "İzometrik 1-hücre geçit geometrisi vs `CELL=10` NavGrid örnekleme ve Komutan yarıçap uyumsuzluğu"
+    },
+    {
+      "impact": "Kapalı sur arkasındaki düşman birime saldıran veya duvarlı bölgeye `attackMove` yapan birlikler (özellikle Atlılar ve okçular) `breachStructId` atamalarına rağmen duvara 0 hasar vererek sonsuz kilitlenmeye girer ve içerideki tek menzilli birim tarafından silinir.",
+      "math_or_logic_issue": "`_tickUnits` karar sırası `1) enemyUnit` → `2) breachStruct/enemyStruct` şeklindedir. `enemyUnit` menzil dışındayken kovalanabildiği sürece `continue;` (satır 5367) ile 2. aşamayı maskeler; oysa `enemyUnit`'e giden yolun üzerinde `breachStructId` set edilmiştir. `updateAntiKite` yalnız `tgtSpd > mySpd && !st.ranged` iken saydığından hızlı saldırganlar (Atlı) ve menzilliler (Okçu) bu döngüden sonsuza dek çıkamaz.",
+      "title": "`_tickUnits` hedef öncelik sıralaması (`enemyUnit` > `breachStruct`) ile `updateAntiKite` hız koşulunun kilitlenme üretmesi"
+    },
+    {
+      "impact": "`blitz.js:1301` sıkışma repath mekanizması ölü koda dönüşür; dar gedikte iki ordu karşılaştığında ön saftaki yakın dövüşçülerin `bodyBlockUnitId` valfi gecikir/bastırılır ve askerler kendilerine vuran düşmanı bırakıp yan duvara döner.",
+      "math_or_logic_issue": "Hareket başarısızlığı (`_stepAlongPath === false`) `u.state = 'idle'` üretir; ancak `SteeringAndCrowd.finalizeMotionTick` sıkışmayı yalnızca `u.state === 'walk' || u.state === 'run'` iken ölçer ve `idle` gördüğü her birimde `u.stuckTicks = 0` yapar. Bu durum, fiziksel engellenme ile durma niyetinin aynı `'idle'` durumunda birleştirilmesinden kaynaklanan bir durum-makinesi çelişkisidir.",
+      "title": "Hareket başarısızlığı (`!moved`) ile durma niyetinin aynı `'idle'` durumuna çökmesi ve `stuckTicks` silinmesi"
+    },
+    {
+      "impact": "Homojen ordularda (`cmdGroupId === 0`) 155u'dan uzaktaki hareketli `manualTarget='unit'` hedefinde ortak A* koridoru (`u._route`) 0.5 sn içinde terk edilip her dış birim için ayrı A* çağrıları başlar (24 asker / 3.5 sn = `99` A* çağrısı).",
+      "math_or_logic_issue": "`blitz.js:5175-5178` `u.targetWx` (formasyon yuvası) ile `u._pathGoalWx` farkı `> 32` ve `repathCd <= 0` iken `_assignUnitPath(u, u.targetWx, ...)` planlarken, satır 5357'de `cmdGroupId === 0` için `inFormationApproach = false` olduğundan `_stepAlongPath` hedef olarak `enemyUnit.wx` verir ve satır 1226'da `repathCd <= 0.35` eşiği `0`'dan büyük olduğu için her seferinde önce tetiklenip `repathCd`'yi `0.55..0.80`'e geri sarar. Satır 5176 hiç çalışmaz, dış slotlar (`56.2u`) sürekli bireysel A* tetikler.",
+      "title": "`repathCd <= 0.35` (`_stepAlongPath`) vs `repathCd <= 0` (`manualTarget='unit'`) eşik çakışması ve homojen ordu A* israfı"
+    },
+    {
+      "impact": "Savunma duruşundaki Şövalyelere (ve açlık debuff'lı saldırganla Kılıçlılara) mancınık sıçrama hasarı doğrudan isabetten fazla hasar verir (`23 > 21` ve `13 > 12`), taktik mevzi/zırh mekaniklerini tersine çevirir.",
+      "math_or_logic_issue": "Doğrudan vuruş: $\\text{round}(\\text{scaleTower}(36) \\times 0.70_{\\text{paladin}} \\times 0.85_{\\text{def}})$ = `21` (Sv.1) / `12` (Sv.5). Sıçrama vuruşu (`isCleave=true`): $\\text{scaleTower}(\\text{round}(36 \\times 0.65))$ = `23` (Sv.1) / `13` (Sv.5), çünkü `0.70 \\times 0.85 = 0.595 < 0.65` ve `isCleave` dalı ranged savunma çarpanları ile `starving` çarpanını tamamen atlar.",
+      "title": "Mancınık hasar formülünde doğrudan vuruş ile sıçrama (`isCleave`) çarpanlarının tutarsızlığı ($0.595 < 0.65$)"
+    },
+    {
+      "impact": "Oyuncu 1–2 sıra taş sur örse bile yakın dövüşçüler surun dışından Kale/Kule/Asker kesebildiği için savunma surlarının fiziksel bariyer değeri sıfırlanır.",
+      "math_or_logic_issue": "Yakın dövüş saldırı menzili `st.range + structPad` (`soldier` kale için `22 + 26 = 48u`, kule için `33u`; `paladin` birim için `25u`), iki taş duvar sırası kalınlığı + durma payı (`23.52 + 11.76 + 10.5 = 45.78u < 48u`) ve tek duvar kalınlığının (`21u < 22..26u`) üstündedir; segment üzerinde duvar engeli denetimi yoktur.",
+      "title": "Yakın dövüş menzil + `structPad` geometrisinin 1–2 katman Taş Duvar kalınlığını aşması ve duvar-kesişim kontrolü eksikliği"
+    }
+  ],
+  "exact_file_and_line": [
+    "server/blitz.js:5301-5367 (if (enemyUnit) kovalamaca bloğunda continue; nedeniyle breachStruct saldırısının ulaşılamaz kalması)",
+    "server/blitz.js:5386-5470 (breachStruct / enemyStruct saldırı bloğu ve satır 5400-5418 attackMove duvar auto-target hatası)",
+    "server/blitz.js:5120-5144 (breachStruct çözümü, satır 5125-5135 canHitPrimaryOverWall st.ranged kontrolü eksikliği, satır 5140-5142 u._route silinmemesi)",
+    "server/blitz.js:5161-5179 (manualTarget='unit' repathCd <= 0 kontrolü ile satır 1226 repathCd <= 0.35 çakışması)",
+    "server/blitz.js:5216-5255 (isManualSiegeActive bodyBlockUnitId valfi ve u.stuckTicks >= 3 bağımlılığı)",
+    "server/blitz.js:5466-5467 (ve 5366, 5524, 5570: _stepAlongPath=false olunca u.state='idle' atanması)",
+    "server/blitz.js:1104-1105 (_assignGroupPaths: anyForce = list.every((u) => u.forceMove) karma forceMove hatası)",
+    "server/blitz.js:1226-1304 (_stepAlongPath repathCd <= 0.35, wpIsBreach ve ölü kod satır 1301 stuckTicks >= 2)",
+    "server/blitz.js:2218-2312 (_releaseManualTarget u.engagedTargetId temizlememesi ve _flushResumeBatch cmdSeq yarışı)",
+    "server/blitz.js:2398-2405 (handleCommandUnits doğrulama öncesi u.followHero=false yan etkisi)",
+    "server/blitz.js:2459-2462 (handleCommandUnits targetStructId elenmiş oyuncu kontrolü eksikliği)",
+    "server/blitz.js:2671-2706 (handleStopUnits u.cmdSeq artırmaması)",
+    "server/blitz.js:2825-2842 (handleSetStance 'defensive' u.cmdSeq artırmaması)",
+    "server/blitz.js:3200-3230 (_disengageAlliedUnits resume=true ile _releaseManualTarget çağırması)",
+    "server/blitz.js:3737-3744 (_findStructureById elenmiş oyuncuları atlamaması)",
+    "server/blitz.js:4525-4532 (_applyUnitDamage isCleave dalının ranged azaltma ve starving debuff'ını atlaması)",
+    "server/blitz.js:4732-4744 (_applyStructureDamage kale yıkımında kalan yapıların cellOcc/structures içinde bırakılması)",
+    "server/blitz.js:5622-5651 (tik sonu hedef temizleme, u._route temizlenmemesi)",
+    "server/blitz.js:5661-5678 (ayrıştırma _narrow = clearanceAt <= 2 yalnızca statik araziye bakması)",
+    "server/blitz.js:5773-5774 (ve 5854-5874: _resolveStructurePush ve _findBlockingWall 8.2 + uRad*0.35 ve eliminatedAt kontrol eksikliği)",
+    "server/blitz.js:5925-6020 (_tickTowers satır 5926 units.size===0 erken dönüş, satır 5953 Outpost isoToLogical ofseti, satır 5979-5992 mancınık splash)",
+    "server/blitz.js:6054-6057 (_transferZoneStructures resume=true ile _releaseManualTarget çağırması)",
+    "server/navgrid.js:11, 351-353, 458-470, 872-876 (CELL=10, clearanceAt=staticDist, eliminatedAt atlama, duvar r=8.2 damgası, köşe kesme yasağı)",
+    "server/unit_mechanics.js:103-128, 372-398, 510-569 (scaleTowerDamage vs computeUnitDamage, updateAntiKite tgtSpd<=mySpd/ranged, finalizeMotionTick idle->stuckTicks=0 ve QUEUE_YIELD)",
+    "server/heroes/fp_orders.js:253, 283, 331-367, 435-443 (dispatchCustomFormation karma forceMove, updateFollowEscort & tickFollow breachStructId sızıntısı)",
+    "server/heroes/commander.js:17 & server/heroes/index.js:53 (commander rad = 8.6 * 1.3 = 11.18 -> wallMinR 12.113 > 11.758)"
+  ],
+  "perf_metrics": [
+    {
+      "metric": "1-hücre duvar gediği NavGrid mühürlenme oranı (200 konum taraması)",
+      "notes": "200 farklı (gx,gy) ve eksende 178'i A* tarafından tamamen kapalı sayıldı (r=8.2, CELL=10, köşe kesme yasağı)",
+      "value": "%89.0 (178/200 mühürlü, 22/200 açık)"
+    },
+    {
+      "metric": "30 asker / 30 sn (300 tik) dar 1-hücre gedik simülasyon CPU süresi",
+      "notes": "Açık gedik forceMove: 200.8 ms (13 A*); tarafsız attackMove: 214.2 ms (84 A*); manualStruct: 343.9 ms (47 A*); enemyZone attackMove: 353.5 ms (6 A*)",
+      "value": "200.8 - 353.5 ms / 300 tik (~0.67 - 1.18 ms/tik)"
+    },
+    {
+      "metric": "30 asker dar gedik medyan geçiş süresi & sur dışında kalma oranı",
+      "notes": "Tarafsız attackMove medyan 2.5 sn (26/30 girdi); enemyZone attackMove duvar yakma yüzünden medyan 11.5 sn (17/30 girdi, 32/39 duvar yıkıldı); forceMove 5/30 QUEUE_YIELD ile dışarıda kaldı",
+      "value": "2.5 sn (temiz) vs 11.5 sn (enemyZone, 4.6x yavaşlama)"
+    },
+    {
+      "metric": "Homojen 24-asker manualTarget='unit' (d>155, hareketli hedef) A* çağrı sıklığı",
+      "notes": "cmdGroupId=0, dış yuva mesafesi 56.2u > 22u; 3.5 sn içinde 99 bireysel _assignUnitPath çağrısı (~28.3 A*/sn)",
+      "value": "99 A* çağrısı / 3.5 sn (28.3 A*/sn)"
+    },
+    {
+      "metric": "Sur arkası düşmana manualTarget='unit' (6 Atlı vs 1 Okçu) donma ölçümü",
+      "notes": "250 tik sonunda totalWallDmg=0, wallsDamaged=0, defenderHp=90/90, 2 Atlı öldü, 4/4 kalan Atlı kalıcı donuk",
+      "value": "1192 donuk birim-tik, 0 duvar hasarı (kalıcı deadlock)"
+    },
+    {
+      "metric": "Canlı sunucu (http://127.0.0.1:3000) Socket.IO komut RTT gecikmesi",
+      "notes": "WebSocket bağlantısı; auth 8.3 ms, ölü targetUnitId ack 1.3 ms, ölü targetStructId ack 0.8 ms, move 1.1 ms, stop 1.0 ms (tüm soketler temiz kapatıldı)",
+      "value": "0.8 - 1.3 ms (commandUnits / stopUnits ack)"
+    },
+    {
+      "metric": "Toplam 11-senaryo simülasyon paketi çalışma süresi (sim_agent_8.js)",
+      "notes": "Node v24.18.0 üzerinde tüm 11 deterministik + canlı Socket.IO senaryosu; repo git working tree 0 değişiklik",
+      "value": "~6.8 sn"
+    }
+  ],
+  "reasoning_summary": "Ajan 8 olarak `server/blitz.js`, `server/unit_mechanics.js`, `server/navgrid.js`, `server/heroes/fp_orders.js`, `server/heroes/commander.js`, `server/heroes/index.js` ve canlı sunucu (`http://127.0.0.1:3000`) üzerinde kuşatma, duvar gediği (`breachStructId`), hedefleme (`manualTarget`), `bodyBlock`, mancınık/karakol hedef önceliği ve 30 askerin dar gedikten geçiş fiziğini kaynak kod + canlı deterministik simülasyonla inceledim. Not: Araç sandbox'ı dosya yazımını bu ajan oturumunun kendi artifact dizinine kısıtladığı için simülasyon betiği `C:\\Users\\Emircan\\.gemini\\antigravity\\brain\\656858ad-dbd5-415e-877d-e00f6df56a34\\scratch\\sim_agent_8.js` konumuna yazılıp çalıştırılmış ve `c:\\Users\\Emircan\\Desktop\\castelroyale-main` deposunda hiçbir dosya değiştirilmeden `git status --porcelain` tamamen temiz bırakılmıştır. Simülasyon 4 adet P0 (sur arkasındaki birime odaklanmada `breachStructId` ulaşılamaz kalıp kalıcı donma; 1-hücre gediğin %89 NavGrid mühürlenmesi + Baş Komutanın fiziken sığmaması; elenmiş oyuncunun hayalet duvarlarında `forceMove` deadlock'u; 2 katman 40 sağlam taş duvar içinden 0 duvar hasarıyla Ana Kale yıkımı), 5 adet P1 (`_stepAlongPath=false` → `idle` ile `stuckTicks` sıfırlanması; `_resumeBatch` yarışının `stopUnits`/`defensive` emirlerini kaçırması; düşman bölgesinde `attackMove`'un açık gedik yerine duvarları yıkması + `_narrow=false` / `QUEUE_YIELD`; mancınık splash > direct hasar tersliği + `units.size===0` kilidi + karakol `6.788u` menzil kayması; `fp_orders.js` `follow` bayat `breachStructId` + `behind` karma `forceMove` duvar tuzağı) ve 1 adet P2 bileşik hedefleme/bayat durum hatasını sayısal kanıtlarla doğruladı.",
+  "repro_steps": [
+    "1. `node \"C:\\Users\\Emircan\\.gemini\\antigravity\\brain\\656858ad-dbd5-415e-877d-e00f6df56a34\\scratch\\sim_agent_8.js\"` komutunu çalıştır (tüm 11 senaryoyu deterministik + canlı Socket.IO smoke testiyle ~6.8 saniyede çalıştırır ve JSON çıktı basar).",
+    "2. P0 Sur Arkası Birim Deadlock repro: Açık bir bölgede B'ye ait R=4 kapalı Taş Duvar kutusu kur, içine 1 Okçu koy, dışına A'ya ait 6 Atlı koy ve `handleCommandUnits(A.id, { unitIds, targetUnitId: archer.id })` ver; 250 tik (25 sn) ilerlet → `totalWallDmg === 0`, `defenderHp === 90`, `4/4` kalan Atlı `breachStructId !== null && state === 'idle'` kalır.",
+    "3. P0 1-Hücre Gedik & Komutan repro: 200 farklı `(gx, gy)` konumunda 9 hücrelik Taş Duvar hattından ortadaki `k=0` hücresini sil ve `nav.findPath(..., { allowBreach: false })` çalıştır → 178/200 (%89) etrafından dolanır. Açık kalan bir 1-hücre gedikli kapalı kutuda `commander` için `_findBlockingWall(u, gapPt.lx, gapPt.ly)` → `true` (`12.113 > 11.758`), `forceMove` ile 8 sn sonunda içeri giremez.",
+    "4. P0 Hayalet Duvar repro: B'nin duvarları ve kulesi varken B'nin Ana Kalesini (`code 99`) `_applyStructureDamage` ile yık (`B.eliminatedAt` atanır). `nav.syncStructures` sonrası duvar hücresinde `nav.dyn[idx] === 0` iken `cellOcc.has` `true` kalır; `forceMove` askeri duvar önünde kalıcı sıkışır ve `handleCommandUnits({ targetStructId: ghostTower.id })` `{ ok: true }` döner.",
+    "5. P0 2 Katman Taş Sur İçinden Kale Kesimi repro: Ana Kale (`code 99`) etrafına `R=2` ve `R=3` (40 sağlam Taş Duvar) ör; dışına (`gx+4`) 3 yakın dövüşçü koyup `targetStructId: castle.id` ver; 250 tik ilerlet → Kale yıkılır (`hp <= 0`), 40 duvarın tamamı `460/460 HP` kalır.",
+    "6. P1 `stuckTicks` Sıfırlama & `_resumeBatch` Yarışı repro: (a) Kapalı duvar kutusu içindeki birime dışarıya `forceMove=true` verip 50 tik çalıştır → `stepFalseCount=46`, `maxStuckTicksObserved=1`, `repathCalls=0`. (b) Uzaktaki düşman kulesine `manualTarget='struct'` verdikten sonra `_disengageAlliedUnits` çağır, ardından tik atmadan `handleStopUnits` + `handleSetStance('defensive')` çağır, 1 tik ilerlet → 6/6 birim `aggressive + moveOrder=true` olarak eski hedefe yürür.",
+    "7. P1 Mancınık & Karakol & `fp_orders` repro: (a) Savunma duruşundaki Sv.1/Sv.5 iki Şövalyeyi mancınık menziline 14u arayla koy → doğrudan vurulan `21`/`12`, sıçrama yiyen `23`/`13` hasar alır; tüm birimleri sil (`units.size=0`) → mancınık menzildeki düşman kuleye 0 hasar verir. (b) Sv.3 Karakoldan gerçek merkez `+117u` güneyde vurulmaz, `-123u` kuzeyde vurulur. (c) `fp_orders` `behind` emrinde yakın asker `forceMove=false`, kapalı duvar dışındaki uzak asker `forceMove=true` iken uzak askerlere duvar içinden rota atanıp 10 sn sıkışması gözlenir."
+  ],
+  "role": "Kuşatma, Gedik & Hedefleme (manualTarget) Oyuncusu",
+  "tested_modules_or_flows": [
+    "server/blitz.js (_tickUnits, handleCommandUnits, _releaseManualTarget, _flushResumeBatch, _assignGroupPaths, _stepAlongPath, _stepUnit, _findBlockingWall, _resolveStructurePush, _applyUnitDamage, _applyStructureDamage, _tickTowers, _findCatapultStructTarget, _disengageAlliedUnits, _transferZoneStructures, handleStopUnits, handleSetStance)",
+    "server/unit_mechanics.js (CombatMath.scaleTowerDamage/computeUnitDamage, ZoneSovereigntyAI.canAcquireEnemyUnit/canChaseEnemyUnit/updateAntiKite, SteeringAndCrowd.computeStandoffSlot/finalizeMotionTick/settleInPlace)",
+    "server/navgrid.js (syncStructures, _cellCost, clearanceAt, isHostileWallAt, findPath, hasWideClearLine)",
+    "server/heroes/fp_orders.js (findAimedTarget, dispatchCustomFormation, updateFollowEscort, tickFollow, executeHeroOrder)",
+    "server/heroes/commander.js & server/heroes/index.js (Baş Komutan rad/menzil etkileşimi)",
+    "Canlı Socket.IO sunucusu http://127.0.0.1:3000 (auth, continent:newContinent, continent:claimSlot, continent:heroOrder, continent:commandUnits, continent:stopUnits)"
+  ]
+}

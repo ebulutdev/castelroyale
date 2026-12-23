@@ -1,0 +1,176 @@
+{
+  "agent_id": "agent_6",
+  "architectural_fix_plan": [
+    "1. Tick Boru Hattı Sırasını Düzelt (server/blitz.js:5654-5736): FpCrowd.tick(this, dt) çağrısını 2. ayrıştırma geçişinin ÖNCESİNE (veya 1. ayrıştırmadan hemen sonraya, ardından ek bir hafif separation + _resolveStructurePush + grid yeniden kurulum geçişi gelecek şekilde) taşı. Böylece (a) FpCrowd'un yarattığı birim-birim çakışmaları (maxPenetration 12.34'e sıçrayan) tik sonu yayımlanmadan temizlenir, (b) birimlerin bina/kule ayak izine (44 birim-tik) itilmesi imkânsızlaşır, (c) _tickUnits sonunda this.grid taze tutularak FpCombat.attack() hayalet ıskaları (stale grid boundary miss) tamamen ortadan kalkar.",
+    "2. Gerçek Saldırı Jetonu (Attack Token) ve Çoklu Bekleme Halkası Ekle (server/heroes/fp_crowd.js:99-137): (a) Ön sıradaki düşmanlar için yalnızca ilk varışta değil saldırı süresince de çalışan küresel eşzamanlı saldırı jeton havuzu (ör. aynı 0.35s pencerede en çok 2 yakın dövüşçü + 1-2 okçu saldırı izni ve DPS tavanı) ekle; okçular için de hafif faz dağıtımı (staggered volley) ve hedef-değişiminde 0-windup önlemi koy (blitz.js:5318 öncesinde veya _tickUnits içinde yeni hedefi ctl olan kahramana ilk tikte lead(u.id) uygula). (b) wait halkasını tek dış çember (outer=38.68) yerine dinamik çoklu katmana (outer_k = ring + k * waitGap, her katman kendi çevre kapasitesi 2π*r / avgDia dolunca k+1'e taşar) ayır. (c) Zıt yönlü kafa kafaya prowl çarpışmasını ((o.id & 1 ? 1 : -1)) tek tutarlı akış yönüne veya boşluk gradyanına çevir. (d) outer yarıçapını Öklid metrikle (veya saldırı menzili kıyasını ISO_Y tutarlı hale getirerek) eşitle ki K/G kutuplarında outer*0.82=31.72 < engagedRange(33-34) çelişkisi kalksın. (e) front birimleri için de o.chaseNoHitTime = 0 (veya updateAntiKite'ta hedefin gerçek hızını ölçme) ekle.",
+    "3. FpCrowd Güvenlik Kalkanları ve Dost Yol Verme İyileştirmeleri (server/heroes/fp_crowd.js:37-95, 148-155): (a) aroundHero() başına if (u.dash) return; ekleyerek Yarma Hücumu sırasında u.ctl.credit'in negatif drenajını kes; abilities.js:63-70 end() içinde if (u.ctl) { u.ctl.gx = u.wx; u.ctl.gy = u.wy; u.ctl.wall = performance.now(); } senkronizasyonu yaparak dash sonrası geri çekilme (rubber-band) ve k.late sıçramasını gider. (b) nudge() içine _resolveStructurePush/bina yarıçapı denetimi ekle. (c) giveWay() içinde ilk seçilen yön (s) duvar/arazi nedeniyle hareket etmezse karşı yönü (-s) dene; yieldAhead değerini komutanın anlık hızına orantılı (ör. Math.max(60, speed * 0.55)) yap ve acil itme eşiğini 0.92 yerine 1.00*(hr+rad) tut. (d) Dost askerler FpCrowd giveWay yüzünden geçici bloklandığında blitz.js:5593 _settleStall'ın anchorWx/anchorWy'yi kalıcı ezmesini engelle (yakında ctl hero varsa stall sayacını artırma). (e) Bölge sınırında emirsiz birimler hero içine hapsolmasın diye hero push-out için sınır-içi teğetsel kaçış vektörü ekle. (f) Yabani kurtların (ownerId === 'wild') gerçek hedefini (o._tgtId = target?.id ?? null) blitz.js:4936'da kaydet ve fp_crowd.js:77'deki tahmin heuristiğini kaldır.",
+    "4. FpCombat Hedefleme, İtme, Parry-Cleave ve Zamanlayıcı Düzeltmeleri (server/heroes/fp_combat.js & server/blitz.js): (a) coneScore() içinde d < 0.3 kestirmesinde bile bakış noktası arkadaysa (cos < 0) puan cezası ver veya koni arkası (ang > PI/2) sınırı ekle; Swing 3'te asin(body/d) payının 90° ötesine (120° arka) taşmasını önle. (b) stun() içindeki geri itme vektörünü (u.fx, u.fy) yerine radyal normalize (o.wx - u.wx, o.wy - u.wy) yap ve bina/kule/kurt ini dışlama yarıçapı denetimi + c.grid güncellemesi ekle. (c) blitz.js:4655 paladin cleave koşuluna dmg > 0 şartı ekleyerek savuşturulan (parry, dmg===0) vuruşun hayalet 1-hasar cleave üretmesini engelle. (d) blitz.js:4831/5318/4953 atkTimer kontrolünü <= 1e-6 (veya kalan borç devri u.atkTimer += cd) ile değiştirerek IEEE-754 1.39e-16 kaymasından doğan tüm oyundaki %10-%11.1 soldier/paladin DPS kaybını düzelt. (e) fp_combat.js:50 clock() ile c.elapsed bazlı guardAt/swingUntil/riposteUntil/staggerUntil saatlerini tek bir tutarlı zaman tabanına bağla."
+  ],
+  "critical_bugs": [
+    {
+      "description": "FpCrowd.tick() 2 geçişli ayrıştırma ve _resolveStructurePush() SONRASINDA çalıştığı için; 1v25 yakın dövüşte tek outer halkası %115.8 dolulukla taşıyor, zıt yönlü (id&1) prowl ve radyal itmeler birim-birim gömülmesini (maxPenetration) 8.74'ten 12.34'e (d=3.86 < 16.20, %76 gövde iç içe geçmesi) ve ağır iç içe binme (< max(rA,rB)) çiftlerini 0.22'den 1.94'e (9 kat, maks 6 çift) çıkarıyor; hareketli 1v25'te minPairIso 3.125'ten 2.020'ye çöküyor. Ayrıca binalara (kule/kamp/kale) çarpışma kontrolü olmadan birim itip tik sonunda 44 birim-tik boyunca askerleri kulenin ayak izinin (d=9.74 < 13.73) içine gömüyor.",
+      "evidence": "sim_agent_6.js (v2) pure_1v25_all_melee_crowdON: Before FpCrowd -> minPairIso=4.265, avgOverlap085=11.516, avgOverlapMaxRad=0.221 (max 1), maxPenetration=8.735; After FpCrowd -> minPairIso=3.175, avgOverlap085=14.621 (max 21), avgOverlapMaxRad=1.937 (max 6), maxPenetration=12.344 (paladin(73)-knight(81): d=3.86<16.20), waitRingOverflowTicks=100/100 (fillRatio=1.158), headOnOppositeParityWaitCollisions=388. pure_1v25_slow_orbit: minPairIso 3.125 -> 2.020. Probe fpCrowdPushesIntoStructure: towerExclMinR=13.73, unitTicksInsideTowerAfterTickEnd=44, deepestDistToTowerCenter=9.74.",
+      "root_cause": "blitz.js:5730 _resolveStructurePush(qBuf) ve 5655-5731 separation bittikten SONRA 5733'te FpCrowd.tick(this, dt) çağrılıyor; fp_crowd.js:38 nudge() yalnızca _findBlockingWall denetliyor (yapı/in dışlaması yok), fp_crowd.js:124-136 tüm bekleyenleri tek outer=38.68 halkasına sıkıştırıyor, fp_crowd.js:51 spreadOut() want <= TAU/n nedeniyle radA+radB altına zorla sıkıştırma yapıyor ve fp_crowd.js:132 (o.id & 1 ? 1 : -1) komşu birimleri kafa kafaya sürüyor.",
+      "severity": "P0",
+      "title": "FpCrowd tik-sonu konumu ve tek bekleme halkası taşması nedeniyle ağır birim üst üste binmesi (stacking) ve bina içine gömülme"
+    },
+    {
+      "description": "Komutan gözünde 1v15 ve 1v25 kalabalık savaşta gerçek bir saldırı sırası/jetonu (attack token) veya küresel DPS tavanı yok. Ön sıradaki 6-8 yakın dövüşçü 'attack' durumuna geçtiği anda tümü tam hızda kesintisiz vuruyor; okçular fp_crowd.js:76 tarafından tamamen dışlandığı için hiç windup/faz dağıtımı olmadan 2-3 okçu aynı tikte kilitli ateş ediyor. 1v15'te ortalama 157-170 DPS (1 sn zirve 206-234 hasar, 12 vuruş/sn), 1v25 hareketli çatışmada 193.7 DPS (1 sn zirve 240 hasar, tek tikte 4 eşzamanlı vuruş) oluşuyor; Sv.1 Komutan (540 HP) pasifte 3.7 sn, kalkanla 4.2 sn (360° çevreleme nedeniyle vuruşların %53.8'i 140° kalkan arkasına düşüyor), aktif kombo+savuşturma ile 3.5 sn içinde ölüyor. Ayrıca hedef değiştiren veya _kiteIgnore'dan dönen düşman aynı tikte 0 windup ile anında hasar veriyor.",
+      "evidence": "sim_agent_6.js (v2): pure_1v15_surround_crowdON -> avgDpsSteady=169.68, peak1sDmg=234, peak1sHits=12, peakHitsSingleTick=3, maxSimultaneousAttackers=11, waitRingHitViolations=5, actualDeathSecLv1=4.1s. pure_1v25_slow_orbit -> avgDpsSteady=193.68, peak1sDmg=240, peak1sHits=15, peakHitsSingleTick=4 (6 tik), peakRangedSingleTick=3 (12 tik), actualDeathSecLv1=2.6s. real1v15SurvivalMatrix Lv.1 (540 HP): passive=3.7s, shield=4.2s (unblockedRatioPct=53.8%, endStamina=0), combat=3.5s (0 kill). sim_agent_6_verify3.js: instantZeroWindupHitOnTargetSwitch=true.",
+      "root_cause": "fp_crowd.js:113 yalnızca o.state !== 'attack' iken ilk varış windup'ı (lead(o.id) ∈ [0.12, 0.42]) uyguluyor, saldırıya geçenler için eşzamanlı vuruş kotası/token mekanizması yok; fp_crowd.js:76 menzilli (st.ranged) birimleri tamamen atlıyor; blitz.js:5318 saldırı hasarı FpCrowd.tick (5733) öncesinde işlendiği için tik içi hedef değişiminde (dost ölünce) 0 windup anlık vuruş engellenemiyor.",
+      "severity": "P0",
+      "title": "Gerçek attack token ve DPS tavanı yokluğu + okçu/hedef-değişimi 0-windup ihlali nedeniyle 1v15/1v25'te 2.6-4.1 sn'de komutan erimesi"
+    },
+    {
+      "description": "Komutanın ağır vuruş/Swing 3 itme mekaniği (fp_combat.js:89 stun) hedefi komutan-hedef radyal ekseni yerine komutanın bakış vektörü (u.fx, u.fy) boyunca itiyor ve yapı/kule ayak izi denetimi yapmıyor. Sonuçta: (1) d<0.3m'deki arkada duran düşman score=0 ile tam nişangâh önündeki hedeften %100 ana hasarı çalıyor; (2) Swing 3 (160° koni) bodyPad açı genişlemesiyle 120° ARKADAKİ düşmanı (d=0.6m) vurup komutanın İÇİNE doğru çekiyor (0.600m -> 0.522m; -0.25m'deki arkadaki düşmanı komutanın gövdesinden geçirip +0.10m öne atıyor); (3) Heavy shove (1.0m) hedefi doğrudan düşman kulesinin merkezine (d=0.58 vs minStructR=14.44) ışınlıyor.",
+      "evidence": "sim_agent_6.js (v1) deep_bug_probes.rearHitAndInvertedShove: swing1PrimaryTarget='SUPER_CLOSE_REAR_BEHIND_HERO', swing3HitOrder=[rear_0.25m:66, front_0deg_1.8m:28, rear_120deg_0.6m:12], rear120degHit=true, rear120degDistBeforeM=0.6 -> rear120degDistAfterM=0.522 (pulledCloserInsteadOfPushedAway=true), superRearMovedAcrossHeroCenter=true (-0.25m -> +0.10m). deep_bug_probes.shoveIntoStructure: structExclMinR=14.44, distToTowerBefore=13.00 -> distToTowerAfter=0.58 (pushedInsideTowerFootprint=true).",
+      "root_cause": "fp_combat.js:69 if (d < 0.3) return 0 satırı yön kontrolü yapmadan arkadaki düşmana en yüksek önceliği veriyor; fp_combat.js:74 A.cone*RAD/2 + Math.asin(body/d) Swing 3'te 80°+41.8°=121.8° ile arka yarımküreyi vuruyor; fp_combat.js:89-91 itmeyi radyal yerine (u.fx, u.fy) boyunca uyguluyor ve yalnızca _findBlockingWall (code 1/2) kontrol edip kule/kamp/kale/in dışlama alanlarını atlıyor.",
+      "severity": "P1",
+      "title": "FpCombat arka-hedef öncelik gaspı, ters yönlü (komutana doğru) shove ve düşmanı kule içine ışınlama hatası"
+    },
+    {
+      "description": "BlitzContinent._tickUnits() içinde this.grid en son 2. ayrıştırma geçişinin BAŞINDA (blitz.js:5656-5657) dolduruluyor; Pass 2 ayrıştırma, _resolveStructurePush ve FpCrowd.tick (5667-5733) birimleri 80 birimlik uzamsal ızgara sınırının ötesine taşıdıktan sonra this.grid yenilenmiyor. Tikler arasında gelen continent:heroAttack (fp_combat.js:140) bayat grid'i sorguladığı için, menzil ve koni tam içinde (3.4978m <= 3.50m) duran düşmanı tamamen ıskalıyor (phantom miss).",
+      "evidence": "Doğrulama komutu çıktısı: edge=1680, heroWx=1632.4, foeWxAtPass2Insert=1680.09 (sağ hücre), foeWxAtTickEnd=1679.8884 (sol hücre, dMeters=3.4978 <= 3.50), staleHits=[], freshHits=[59], phantomMissConfirmed=true.",
+      "root_cause": "blitz.js:5656-5733 arasında grid güncellemesi yapılmadan pozisyonlar değiştiriliyor; fp_combat.js:140 c.grid.query(ox, oy, (A.reach + CONFIG.bodyPad) * Control.LX, buf) bayat hücre indeksinden okuyor.",
+      "severity": "P1",
+      "title": "Bayat SpatialGrid nedeniyle 80-birim hücre sınırlarında FpCombat.attack() hayalet ıska (phantom miss) hatası"
+    },
+    {
+      "description": "Komutan gözündeyken Yarma Hücumu (breach) kullanıldığında iki hata birlikte tetikleniyor: (1) fp_crowd.js:160 u.dash kontrolü yapmadığı için dalış boyunca düşman temaslarından u.ctl.credit negatif (-0.025/-0.0225) drenaja uğruyor; (2) abilities.js:63-70 end() bitişte u.ctl.gx ve u.ctl.gy'yi yeni komutan konumuna eşitlemediği için dalış bittiği ilk tikte tickControl komutanı dalış öncesi eski konumuna doğru GERİ ÇEKİYOR (rubber-banding: wx 2548.3 -> 2543.2).",
+      "evidence": "sim_agent_6.js (v2) exact_probes.breachNegativeCreditLeak: creditBeforeBreach=-0.03; tick 0..4 dashing=true iken credit=-0.025 -> -0.0225 (wentNegativeDuringDash=true); tick 4 bitişte wx=2548.3 -> tick 5 dashing=false iken wx=2543.2 (-5.1 birim geriye çekildi!).",
+      "root_cause": "fp_crowd.js:58/160 aroundHero() çağrısında u.dash atlanmıyor (yalnızca satır 68'de komşular için o.dash atlanıyor); abilities.js:63-70 tickDash bitişindeki end() fonksiyonu u.targetWx/anchorWx'i güncelliyor ama u.ctl.gx/gy ve u.ctl.wall'ı güncellemiyor.",
+      "severity": "P1",
+      "title": "Komutan gözünde Yarma Hücumu (breach) sırasında negatif credit sızıntısı ve dalış bitiminde geriye ışınlanma (rubber-band)"
+    },
+    {
+      "description": "Komutan bir Şövalyenin (paladin) saldırısını başarıyla savuşturduğunda (parry -> modifyIncoming 0 döner, paladin 0.8s sersemler), blitz.js:4655-4672 cleave bloğu dmg > 0 kontrolü yapmıyor ve Math.max(1, Math.round(0 * 0.35)) = 1 hasarla yakındaki en fazla 2 dost askere hayalet cleave vurup hurtUntil, provokedUntil ve zoneAlarmUntil tetikliyor.",
+      "evidence": "sim_agent_6.js (v1) deep_bug_probes.paladinCleaveOnParry: dealtToCommander=0, commanderHpLost=0, paladinStaggered=true, bystanderHpLost=1, bystanderHurtTriggered=true, bugConfirmed=true.",
+      "root_cause": "blitz.js:4533 dmg = FpCombat.modifyIncoming(...) 0 dönmesine rağmen blitz.js:4655 if (!isCleave && !isRanged && attacker && attacker.kind === 'paladin') koşulu dmg > 0 kontrolü içermiyor ve 4658 Math.max(1, ...) 0'ı 1'e yuvarlıyor.",
+      "severity": "P1",
+      "title": "Savuşturulan (Parry, 0 hasar) Paladin saldırısının çevredeki dostlara hayalet cleave (1 hasar) vurması"
+    },
+    {
+      "description": "Emirsiz (moveOrder=false) düşman birimleri bir bölge (zone) sınırının hemen yakınındayken yönetilen komutan (wA=0, itilemez) üstlerine sürdüğünde, _nudgeUnit içindeki canStepIntoZone() hem 2 geçişli ayrıştırmayı hem de FpCrowd acil dışarı itme döngüsünü (fp_crowd.js:88-95) reddediyor; düşman komutanın atının tam içine (%78 gövde gömülmesi: d=3.95 vs 17.68) sıkışıyor. Benzer şekilde dost askerlerin yol verme (giveWay) algoritması seçtiği tek yan yön (s) bir duvar tarafından engellendiğinde karşı yönü (-s) denemiyor ve asker 6 tik boyunca koridorda kilitlenip atla çarpışıyor (minD=16.60 < 17.68); ayrıca komutanın dost blok içinde kısa (1.5s) duraksaması _settleStall >= 4 nedeniyle 12 dost askerden 10'unun anchorWx/anchorWy mevzi koordinatlarını kalıcı (11.37 birim) bozuyor.",
+      "evidence": "sim_agent_6.js (v1) zoneBorderHeroClipping: needSumRad=17.68, minHeroFoeIsoDist=3.95, severeClippingConfirmed=true. sim_agent_6.js (v2) wallSideGiveWayTrap: blockedWhileInCorridorTicks=6, minHeroDistIso=16.60 < 17.68, bugConfirmed=true; friendlyAnchorPermanentDrift: anchorShiftedCount=10/12, maxAnchorShift=11.37, bugConfirmed=true. friendly_giveWay_audit (v1): sprint_vertical heroClipTicks=10/24, heroClipBelow092Count=8, maxReturnErrAfter60Ticks=18.04.",
+      "root_cause": "blitz.js:5745 _nudgeUnit sınır geçişini canStepIntoZone ile reddederken komutan u.ctl wA=0 olduğu için hiç geri itilmiyor; fp_crowd.js:151-153 giveWay duvar engeli halinde -s yedek yönü denemiyor; blitz.js:5590-5597 _settleStall komutan engellemesini kalıcı bina engeli sanıp anchor'ı üzerine yazıyor.",
+      "severity": "P1",
+      "title": "Bölge sınırında komutan içine %78 gömülme, duvar kenarı giveWay kilitlenmesi ve dost mevzi (anchor) kalıcı bozulması"
+    },
+    {
+      "description": "Tüm oyundaki soldier (atkCd=0.9s) ve paladin (atkCd=1.0s) birimleri, 100ms tik adımlarında IEEE-754 kayan nokta çıkarma artığı nedeniyle (0.9 - 9*0.1 = 1.11e-16 > 0; 1.0 - 10*0.1 = 1.39e-16 > 0) her saldırı döngüsünde 1 tam fazladan tik (100ms) bekliyor: soldier fiilen 1.0s (-%11.1 DPS), paladin fiilen 1.1s (-%10.0 DPS) ile vuruyor. Ayrıca kalan süre (remainder) taşınmadığı için knight (0.85->0.9s), wolf (0.85->0.9s), wolf_alpha (0.82->0.9s) ve archer (0.96->1.0s) birimleri 9 ve 10 tiklik tam senkronize dalgalara kilitleniyor.",
+      "evidence": "sim_agent_6.js (v1) deep_bug_probes.cooldownQuantization: soldier(config 0.9) -> measuredIntervalsSec=[1.0]; paladin(config 1.0) -> measuredIntervalsSec=[1.1]; knight(config 0.85) -> [0.9]; wolf_alpha(config 0.82) -> [0.9].",
+      "root_cause": "blitz.js:4831 u.atkTimer = Math.max(0, u.atkTimer - dt) tekrarlı 0.1 çıkarmasında ~1.39e-16 artık bırakıyor ve blitz.js:5318/4953 if (u.atkTimer <= 0) epsilon toleransı (<= 1e-6) olmadan tam 0 aradığı için 1 tik fazladan bekliyor.",
+      "severity": "P1",
+      "title": "IEEE-754 atkTimer <= 0 artığı nedeniyle tüm soldier (-%11.1) ve paladin (-%10.0) birimlerinde gizli global DPS kaybı ve kilitli dalga senkronizasyonu"
+    },
+    {
+      "description": "Yabani kurtların (ownerId==='wild') _tgtId alanı blitz.js kurt yapay zekâsında hiç set edilmediği için fp_crowd.js:77 d < 70 && o.state === 'run' tahminini kullanıyor. Komutanın <70 yakınında başka bir dost askere koşan kurt FpCrowd tarafından komutana saldırıyor sanılıp ele geçiriliyor (hijack) ve dost askere vuracakken atkTimer'ı lead(id)'e zorla yükseltilip (0.077 -> 0.145) geciktiriliyor.",
+      "evidence": "sim_agent_6_verify3.js wolfHijackVerified: wolfId=60, allyId=59 (dAlly=18.6, fx=-0.86, fy=0.51 komutanın tersine koşuyor, eng=null, state='run'), dHeroIso=66.1 < 70; FpCrowd öncesi atkTimer=0.077 -> FpCrowd sonrası atkTimer=0.145 (bugConfirmed=true).",
+      "root_cause": "blitz.js:4936-4972 kurt yapay zekâsı u._tgtId yazmıyor; fp_crowd.js:77 bu eksikliği d < 70 && o.state === 'run' heuristiğiyle kapatmaya çalışırken hedef ayrımı yapamıyor.",
+      "severity": "P2",
+      "title": "FpCrowd kurt heuristiğinin dost askerlere saldıran yabani kurtları yanlışlıkla ele geçirmesi (wolf hijack)"
+    },
+    {
+      "description": "Komutan tamamen sabit dururken bile ön sıradaki (front) yavaş düşmanlar (paladin speed=46, soldier speed=56 < commander speed=88), ayrıştırma/flinch/itme nedeniyle 2.8 sn vuruş menzili dışında kalınca updateAntiKite tarafından 4 saniyeliğine komutanı terk ediyor (_kiteIgnoreId = hero.id). 1v15 sabit kuşatmada 5, 1v25 hareketlide 2 terk olayı ölçüldü.",
+      "evidence": "sim_agent_6.js (v2): pure_1v15_surround_crowdON -> antiKiteAbandonEvents=5 (komutan tamamen sabit!), pure_1v15_cluster_crowdON=1, pure_1v25_mixed_crowdON=1, pure_1v25_all_melee_crowdON=1, pure_1v25_slow_orbit=2.",
+      "root_cause": "unit_mechanics.js:393-396 updateAntiKite hedefin gerçek hızına değil statik targetSt.speed > st.speed (88 > 46/56) kıyaslamasına bakıyor; fp_crowd.js:130 o.chaseNoHitTime = 0 sıfırlamasını yalnız wait halkasına uygulayıp front halkasına uygulamıyor.",
+      "severity": "P2",
+      "title": "Sabit duran komutanı ön sıradaki paladin/soldier birimlerinin anti-kite nedeniyle 4 sn terk etmesi"
+    }
+  ],
+  "deep_logic_flaws": [
+    {
+      "impact": "1v25 tam yakın dövüşte (avgFront=6.64, avgWait=18.36) bekleyen birimlerin çap toplamı (281.4) tek outer halkasının çevresini (2π*38.68=243.0) %115.8 ile aşıyor; tüm 100/100 steady-state tikte fiziksel sığmazlık ve 12.34 birimlik gövde gömülmesi garanti hale geliyor. Ayrıca zıt yönlü prowl (id&1) her tik ~3.9 kafa kafaya çarpışma (388 olay/100 tik) ve 529 walk<->idle animasyon titremesi üretiyor.",
+      "math_or_logic_issue": "Tek dış halka (outer = hr + 6.5 + 21 = 38.68) sabit yarıçaplıdır ve çevresi C = 2π * 38.68 = 243.03 birimdir. spreadOut() (fp_crowd.js:51) want = max(min(even, most), min(need, even)) <= even = 2π/n sınırı koyduğu için ∑(2*r_i) > 243.03 olduğunda açısal pay fiziksel çaptan küçülür (ör. 18 şövalye/atlı için 278 > 243). Ek olarak blitz.js içe doğru speed*dt yürürken fp_crowd.js dışa doğru outer - d iter; net yer değiştirme finalizeMotionTick minDisp eşiğinin (speed*dt*0.18) altında kalınca sürekli walk<->idle salınımı doğar.",
+      "title": "Tek outer halka geometrik kapasite taşması, zıt-parite kafa kafaya prowl ve içe-dışa iptal moonwalk salınımı"
+    },
+    {
+      "impact": "Kuzey/Güney yönündeki bekleyen şövalye ve atlılar, Öklid saldırı mesafesi (knight engaged 34, paladin 33) içinde kalıyor (1v15'te 188, 1v25'te 229-376 birim-tik). Birim tek bir tik wait listesinden düşer düşmez (veya _kiteIgnore sonrası) yürümeden uzaktan anında vurabiliyor.",
+      "math_or_logic_issue": "fp_crowd.js mesafeleri izometrik normalize uzayda d_iso = hypot(dx, dy/0.82) ile ölçerken (outer = 38.68), blitz.js:5303 yakın dövüş menzilini Öklid d_flat = hypot(dx, dy) ile ölçer. K/G ekseninde (dx=0) outer halkasının gerçek Öklid uzaklığı d_flat = 38.68 * 0.82 = 31.72 birimdir; bu değer engaged knight (26+8=34) ve paladin (25+8=33) menzilinden KÜÇÜKTÜR.",
+      "title": "FpCrowd ISO_Y=0.82 halka metriği ile blitz.js Öklid saldırı menzili arasındaki kutup uyumsuzluğu"
+    },
+    {
+      "impact": "Sunucu 500ms GC/lag duraksaması yaşadığında c.elapsed 0 ilerlediği halde clock() +0.5s ileri giderek aynı oyun anında ardışık ikinci vuruşa izin veriyor; buna karşın F.guardAt (kalkan kilidi) ve k.swingUntil c.elapsed'ta donuk kaldığı için kalkan ve animasyon zamanlaması saldırı hızıyla ayrışıyor. Ayrıca timeScale değişikliğinde wall0'dan beri geçen tüm geçmiş süre yeni timeScale ile çarpılarak saat zıplaması yaratır.",
+      "math_or_logic_issue": "fp_combat.js:50 clock(c, F) = Math.max((performance.now() - F.wall0)/1000 * c.timeScale, c.elapsed - F.el0) duvar saatini kullanırken; aynı dosyadaki guardAt (117), swingUntil (118), riposteUntil (136) ve staggerUntil (87, 101) oyun tik saati c.elapsed kullanır. İki farklı saat kaynağının karıştırılması lag ve timeScale geçişlerinde deterministik senkronu bozar.",
+      "title": "FpCombat çift-saat (performance.now vs c.elapsed) senkron kopukluğu"
+    },
+    {
+      "impact": "Komutan yatay sprint atarken (~168.7 mantıksal/sn) yieldAhead=60 koridorunu 0.35 sn'de geçer; yieldSpeed=60 ile dost asker bu sürede en fazla ~14.7 birim kenara açılabilirken gerekli boşluk clear = 11.18 + 8.6 + 4 = 23.78 birimdir. Sonuçta dost askerler sprintte koridoru vaktinde boşaltamıyor (24 tikin 5-10 tikinde hero-dost çakışması) ve 0.92 acil itme payı nedeniyle %8 gömülme kalıcı kabul ediliyor.",
+      "math_or_logic_issue": "control.js:34 baseSpeed = 88 / sqrt(13.5765 * 9.6) = 7.708 m/s; yatay sprintte 7.708 * 1.55 * 1.04 * 13.5765 = 168.7 mantıksal/sn. fp_crowd.js:13 sabit yieldAhead=60, yieldSpeed=60 değerleri hızdan bağımsızdır ve fp_crowd.js:152 uzaklık zayıflatması (1 - 0.6 * along/60) ortalama yana kaçış hızını 42 birim/sn'ye indirir; 42 * 0.35 = 14.7 < 23.78 (şövalye/atlı için fiziksel olarak imkânsız).",
+      "title": "Sprint hızı ile sabit giveWay koridor/hız parametreleri arasındaki kinematik yetersizlik"
+    },
+    {
+      "impact": "2 komutanlı (PvP) yakın meydan savaşında (dualPossessedCommanders) iki komutanın aroundHero() geçişleri aynı düşmanları arka arkaya iterek tik sonu maksimum penetrasyonu 6.372'den 8.037'ye (+1.665) ve minimum mesafeyi 7.628'den 5.963'e bozuyor.",
+      "math_or_logic_issue": "fp_crowd.js:160 for (const u of Control.controlled(c)) aroundHero(c, u, dt) döngüsü her yönetilen komutanı bağımsız sırayla uygular; 2. komutanın nudge/push-out itmeleri 1. komutanın yerleştirdiği birimlerin veya komşu birimlerin içine doğru körlemesine kaydırma yapar.",
+      "title": "Çift yönetilen komutan (2x possess) çakışmasında sıralı aroundHero() ezmesi"
+    }
+  ],
+  "exact_file_and_line": [
+    "server/heroes/fp_crowd.js:37-40 (nudge yalnızca _findBlockingWall kontrolü yapar, bina/kule/in dışlaması yok)",
+    "server/heroes/fp_crowd.js:43-56 (spreadOut want <= TAU/n sınırı taşan tek halkada radA+radB altına sıkıştırır)",
+    "server/heroes/fp_crowd.js:58-96 (aroundHero: u.dash atlanmıyor, satır 76 st.ranged hariç, satır 77 wild kurt heuristiği, satır 84 negatif credit drenajı, satır 88-95 0.92 acil itme)",
+    "server/heroes/fp_crowd.js:99-137 (surround: satır 103 ring=hr+6.5, satır 107/124 tek outer=38.68 halkası, satır 113 attack-token yokluğu, satır 130 chaseNoHitTime sadece wait için, satır 132 id&1 zıt yönlü prowl, satır 135 walk/idle titremesi)",
+    "server/heroes/fp_crowd.js:148-155 (giveWay tek yön s, duvar engeline karşı -s yedeği yok ve sabit yieldAhead=60/yieldSpeed=60)",
+    "server/heroes/fp_combat.js:50,117-118,136 (dual-clock performance.now vs c.elapsed uyumsuzluğu)",
+    "server/heroes/fp_combat.js:67-76 (coneScore d<0.3 arkadaki düşmana score=0 verir, Swing 3 120° arkayı vurur)",
+    "server/heroes/fp_combat.js:79-92 (stun u.fx/u.fy boyunca itme arkadaki düşmanı komutana çeker ve bina/kule denetimi yapmaz)",
+    "server/heroes/fp_combat.js:140 (c.grid.query bayat SpatialGrid nedeniyle hücre sınırında phantom miss)",
+    "server/heroes/abilities.js:63-70 (tickDash end() u.ctl.gx/gy/wall alanlarını sıfırlamıyor -> dash sonrası geri çekilme)",
+    "server/heroes/control.js:134-137,156-166 (k.late duvar saati telafisi ve k.credit negatif sürüklenme etkileşimi)",
+    "server/blitz.js:4533,4655-4672 (parry dmg===0 iken paladin cleave Math.max(1, ...) ile hayalet 1 hasar vurur)",
+    "server/blitz.js:4831,4953,5318-5319 (IEEE-754 atkTimer<=0 kayması soldier 1.0s / paladin 1.1s yavaşlaması ve 0-windup hedef değişim vuruşu)",
+    "server/blitz.js:5589-5597 (_settleStall>=4 dost asker anchorWx/anchorWy koordinatını kalıcı ezer)",
+    "server/blitz.js:5654-5736 (Pass 2 grid insert 5656 -> separation -> _resolveStructurePush 5730 -> FpCrowd.tick 5733 -> finalizeMotionTick 5735 boru hattı sıralama hatası)",
+    "server/blitz.js:5740-5755 (_nudgeUnit canStepIntoZone nedeniyle bölge sınırında hero-düşman iç içe sıkışması)",
+    "server/unit_mechanics.js:372-398,516-560 (updateAntiKite statik hız kıyaslaması ve finalizeMotionTick walk/idle titremesi)"
+  ],
+  "perf_metrics": [
+    {
+      "metric": "1v15 Saf Karma (FpCrowd ON) — Tik CPU & FpCrowd CPU",
+      "notes": "120 tik (5 soldier, 4 paladin, 3 knight, 3 archer); cluster senaryosu. max=26.95ms ilk ısınma/V8 JIT zirvesi; surround senaryosunda avg=1.37ms, p95=1.90ms, max=4.01ms.",
+      "value": "Full tick avg 1.88ms (p50 1.51ms, p95 2.90ms, p99 7.10ms) | FpCrowd avg 0.159ms (p95 0.242ms)"
+    },
+    {
+      "metric": "1v25 Tam Yakın Dövüş & Hareketli — Tik CPU & Çakışma (Stacking)",
+      "notes": "25 yakın dövüşçüde tek outer halkası %115.8 dolulukla 100/100 tik taştı; FpCrowd sonrası <max(rA,rB) ağır üst üste binme 9x arttı (0.22 -> 1.94 çift, maks 6 çift), 529 walk<->idle titremesi, 388 zıt-parite prowl çarpışması. Hareketli 1v25'te minPairIso 2.020'ye düştü.",
+      "value": "Full tick avg 1.53ms (p95 1.95ms) | FpCrowd avg 0.148ms | minPairIso 3.175 (hareketli 2.020) | maxPenetration 12.344 (+3.61 FpCrowd etkisi)"
+    },
+    {
+      "metric": "40 Birim Dost+Düşman Karma Kaos (20v20 + Komutan) — CPU & Çakışma & Kombo",
+      "notes": "41 birim aktif savaşta 120 tik. Kombo 1-2-3-heavy 15/15 başarılı, 30 vuruş; hedef sırasına göre ort. hasar [62.8, 27.7, 10.3, 5.0] (falloff≈0.42 doğrulandı). FpCrowd sonrası minPairIso 9.15'ten 6.85'e, maxPenetration 5.95'ten 8.25'e bozuldu. maxPendingEvents=9 (<72 sınırı, 0 düşen olay).",
+      "value": "Full tick avg 3.96ms (p50 3.96ms, p95 6.16ms, p99 10.12ms, max 10.69ms) | FpCrowd avg 0.074ms | avgOverlapSumRad 24.99 çift (%3.20)"
+    },
+    {
+      "metric": "1v15 & 1v25 Saldırı Sırası / DPS / Hayatta Kalma (TTK)",
+      "notes": "FpCrowd ON vs OFF kıyaslaması: 1v15 cluster DPS 198.7 -> 156.8 (-%21), 1v25 mixed DPS 293.1 -> 182.7 (-%38). Ancak küresel attack-token/DPS tavanı olmadığı için 1v15 surround'da 169.7 DPS (1 sn zirve 234), 1v25 slow_orbit'te 193.7 DPS (1 sn zirve 240, tek tikte 4 eşzamanlı vuruş, 3 kilitli okçu). Sv.1 Komutan (540 HP) pasif 3.7s, kalkanla 4.2s (%53.8 bloksuz yan/arka vuruş), aktif komboyla 3.5s'de ölüyor.",
+      "value": "1v15 surround: 169.7 DPS (9.05 vuruş/sn, TTK Lv.1=4.1s) | 1v25 orbit: 193.7 DPS (11.79 vuruş/sn, TTK Lv.1=2.6s)"
+    },
+    {
+      "metric": "Dost Asker Yol Verme (giveWay) — 20 Yoğun Dost İçinden Geçiş",
+      "notes": "19/20 dost erken çekilmeye başlasa da sprint koridoru kinematik olarak yetersiz (heroClipTicks 5-10/24). Duraksama sonrası 10/12 dostun anchor'ı kalıcı 11.37 birim kaydı; 60 tik dönüş sonrası maxReturnErr=18.04. Duvar kenarında 6 tik koridor kilidi (minHeroDist=16.60 < 17.68).",
+      "value": "minHeroFriendlyIso 15.81 | sprint_vertical clip 10/24 tik | duvar yanı kilit 6 tik | kalıcı anchor kayması 10/12 birim (11.37)"
+    },
+    {
+      "metric": "CPU Ölçekleme (15 / 25 / 40 / 80 / 120 Birim Yoğun Meydan Kümesi)",
+      "notes": "80 tik ölçümü. 100ms tik bütçesine karşı 120 birimde ortalama 13.97ms (%14 CPU); ancak ölçekleme O(N)'den süper-lineere (N=40->120 3x birimde 6.6x süre: 2.11ms -> 13.97ms) kayıyor çünkü tek 80x80 SpatialGrid hücresinde 40+ birim birikince 2-pass separation yerel O(k²) oluyor. FpCrowd tek başına 120 birimde bile 0.102ms ile çok hafif. NaN=0.",
+      "value": "15: 0.83ms | 25: 1.25ms | 40: 2.11ms | 80: 6.32ms | 120: 13.97ms (p99 18.27ms, FpCrowd 0.10ms)"
+    }
+  ],
+  "reasoning_summary": "Komutan gözü (possess) çoklu asker savaş fiziği ve kalabalık yönetimi, server/heroes/fp_crowd.js, server/heroes/fp_combat.js, server/heroes/control.js, server/heroes/abilities.js, server/unit_mechanics.js ve server/blitz.js kaynak kodlarının satır satır incelenmesi ve gerçek BlitzManager/BlitzContinent motoru üzerinde koşulan 3 aşamalı deterministik kaos simülasyonlarıyla (1v15 saf/çift-cephe/kurt, 1v25 karma/tam-yakın-dövüş/hareketli, 40 birim 20v20 karma savaş, 20 dost giveWay testi, 15..120 birim CPU ölçekleme ve 10+ adli hata sondası) doğrulandı. FpCrowd'un tek başına düşük CPU maliyetli (0.07–0.16 ms/tik) ve 1v25'te kuralsız hale göre DPS'i %38 düşürücü katkısı doğrulanmakla birlikte; (1) FpCrowd.tick()'in separation ve _resolveStructurePush SONRASINDA çalışıp tek sabit outer=38.68 halkasına tüm bekleyenleri sıkıştırması nedeniyle 1v25'te %115.8 halka taşması, 12.34 birimlik (%76) gövde gömülmesi, 529 walk<->idle titremesi ve 44 birim-tik bina içine gömülme yarattığı; (2) saldırı başladıktan sonra gerçek attack-token/DPS tavanı bulunmaması ve okçuların/hedef-değiştirenlerin dışlanması yüzünden Sv.1 komutanın 1v15/1v25'te 2.6–4.1 sn'de eridiği; (3) FpCombat'ta bayat SpatialGrid kaynaklı phantom miss, arkadaki düşmana öncelik ve komutana doğru ters shove, kule içine itme, çift-saat ayrışması; (4) breach dalışı sırasında negatif credit drenajı ve bitişte geri çekilme; (5) savuşturulan paladinin hayalet cleave vurması; (6) tüm soldier/paladin birimlerinde IEEE-754 atkTimer kaymasıyla %10–%11.1 global DPS kaybı; (7) bölge sınırında %78 gömülme, duvar kenarı giveWay kilitlenmesi, dost anchor bozulması ve kurt hijack hataları kesin sayısal kanıtlarla saptandı. SALT-TEST kuralı gereği c:\\Users\\Emircan\\Desktop\\castelroyale-main çalışma ağacı tamamen temiz bırakıldı (git status boş).",
+  "repro_steps": [
+    "1. Ana kaos simülasyon paketini çalıştır (1v15/1v25 FpCrowd ON vs OFF, saf kurt, çift cephe, 40 birim karma savaş, 1v15 hayatta kalma matrisi ve kesin hata sondaları): node \"C:\\Users\\Emircan\\.gemini\\antigravity\\brain\\9b4b6be5-3e61-44f6-9e44-3988b4e95dec\\scratch\\sim_agent_6.js\"",
+    "2. Ek adli doğrulama sondalarını çalıştır (wolf hijack izi, 80-birim event sınırı, dual-clock lag ayrışması, 0-windup hedef değişimi): node \"C:\\Users\\Emircan\\.gemini\\antigravity\\brain\\9b4b6be5-3e61-44f6-9e44-3988b4e95dec\\scratch\\sim_agent_6_verify3.js\" ve \"sim_agent_6_forensics.js\"",
+    "3. Bayat SpatialGrid 80-birim sınır phantom miss repro: hero'yu edge-47.6 (+X bakış), staggered soldier foe'yu edge+1.35, staggered paladin pusher'ı edge+12.45 konumlandır; 1 tik çalıştır (foe Pass 2 grid.insert anında edge+0.09, tik sonunda edge-0.1116 = 3.4978m <= 3.50m); hemen ardından handleHeroAttack({step:1}) boş [] dönerken, c.grid yeniden kurulunca aynı konumda [foe.id] vurur.",
+    "4. IEEE-754 atkTimer <= 0 repro: paladin (atkCd=1.0) ve soldier (atkCd=0.9) 100ms tikle 10 sn dövüştürüldüğünde vuruş aralıkları sırasıyla 1.1s ve 1.0s ölçülür (0.1 tekrarlı çıkarımı 1.39e-16 > 0 artığı bırakır).",
+    "5. Repo temizlik doğrulaması: c:\\Users\\Emircan\\Desktop\\castelroyale-main içinde `git status --short` ve `git diff --stat` komutları boş çıktı verir (hiçbir kaynak dosya değiştirilmedi)."
+  ],
+  "role": "Ajan 6: Çoklu Asker (1v15 Meydan Savaşı) Kaos Oyuncusu",
+  "tested_modules_or_flows": [
+    "server/heroes/fp_crowd.js (aroundHero, surround, spreadOut, slide, giveWay, nudge, drag credit, 1v15/1v25/2x-possess)",
+    "server/heroes/fp_combat.js (attack 1-2-3-heavy kombo, falloff=0.42, coneScore hedef sıralama, stun/shove, modifyIncoming block/parry/riposte, clock dual-time, stale SpatialGrid query)",
+    "server/heroes/control.js (possess, heroInput, tickControl hız/stamina/credit/late bütçesi, sprint yön çarpanları)",
+    "server/heroes/abilities.js (breach Yarma Hücumu possess etkileşimi ve bitiş senkronizasyonu)",
+    "server/blitz.js (BlitzManager/BlitzContinent _tick, _tickUnits, _applyUnitDamage + paladin cleave, 2-pass separation, _resolveStructurePush, _nudgeUnit, atkTimer kuantizasyonu, pendingEvents 72 sınırı, 15..120 birim CPU ölçekleme)",
+    "server/unit_mechanics.js (updateAntiKite statik hız karşılaştırması, SteeringAndCrowd.finalizeMotionTick walk/idle titreme ve settleInPlace)"
+  ]
+}

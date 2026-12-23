@@ -1,0 +1,91 @@
+{
+  "agent_id": "Ajan 5",
+  "role": "Göz Modu (FPS) Yakın Dövüş & Hareket Savaşçısı (Canlı Webview Test Ajanı)",
+  "host_verified_facts": {
+    "visited_origins": ["http://localhost:3000"],
+    "blocked_origins": [],
+    "latest_screenshot": "C:/Users/Emircan/.gemini/antigravity/brain/5daa9b24-28af-4d03-a603-4bcca062aac7/browser_evidence/a99241eb-08dd-42c7-884c-cb5fbe27160b/final_step_105.png"
+  },
+  "reasoning_summary": "http://localhost:3000 üzerinde Baş Komutan FPS modu (#fpEye) canlı test edilirken uygulamada 3 kritik P0 durum makinesi hatası canlı olarak yakalandı: (1) Deploy sayacı 0:00 olup otomatik yerleşim yapıldığında istemcinin kalıcı 'mode-landing in-deploy' soft-lock'una girmesi (2 kez bağımsız doğrulandı); (2) Aktif seferden çıkılamayan 'Önce bulunduğun seferden ayrılmalısın.' kilitlenmesi; (3) #fpEye tıklamasında 'Aktif krallık bulunamadı.' hatası ve boş görünür #fpLayer ile zombi mode-playing HUD. Ayrıca webview_browser sandbox'ının evaluate/localStorage kısıtı nedeniyle paralel tarayıcı ajanları arasında ortak kule_player_token çakışması oluştu.",
+  "tested_modules_or_flows": [
+    "Landing & Sunucu Tarayıcı (SUNUCU SEÇ, SUNUCU KUR, KODLA KATIL, Hızlı Sefer)",
+    "Özel/Açık Lobi Akışı (4L929, 9SRCL, 5PN2U, HAZIRIM/F, Ayrıl)",
+    "Deploy (KIYINI SEÇ) 0:00 Otomatik Yerleşim Geçişi (2 kez doğrulandı)",
+    "Canlı Maç RTS->FPS Köprüsü (#hbHero, warcry, breach, #fpEye, #fpLayer)"
+  ],
+  "critical_bugs": [
+    {
+      "severity": "P0",
+      "title": "Deploy sayacı 0:00 olup sunucu otomatik yerleşim yaptıktan sonra istemcinin 'mode-landing in-deploy' durumunda kalıcı soft-lock olması",
+      "description": "Oyuncu kıyı seçmeden deploy sayacı 0:00'a indiğinde sunucu tüm krallıkları otomatik olarak kıyıya yerleştiriyor ve canlı maçı başlatıyor; alttaki canvas üzerinde krallıklar canlı savaşıyor. Buna rağmen istemci #app sınıfını 'mode-landing in-deploy' durumundan 'mode-playing' durumuna geçirmiyor, üstte 'KIYINI SEÇ 0:00' bandı ve disabled 'KIYIYI KİLİTLE' butonu kalıyor, 'F' tuşu 'Önce haritada boş bir kıyıya dokun.' hatası veriyor.",
+      "root_cause": "İstemci tarafında phase='running' veya ilk canlı maç snapshot paketi işlenirken 'in-deploy' / 'mode-landing' overlay kapatma ve oyun HUD'ına geçiş tetiği auto-deploy geçiş olayını kaçırıyor.",
+      "evidence": "2 kez bağımsız tekrarlandı (Adım 18-24 ve Adım 101-105; final_step_105.png)."
+    },
+    {
+      "severity": "P0",
+      "title": "#fpEye ('Komutanın Gözü') tıklamasında 'Aktif krallık bulunamadı.' hatası, boş #fpLayer ve zombi mode-playing HUD",
+      "description": "Canlı maçta #hbHero seçilince #fpEye.on belirdi, ancak maç saati 06:15'te dondu ve #fpEye tıklaması FPS moduna geçmeden #fpLayer'ı görünür+boş (len=0) bırakıp 'Aktif krallık bulunamadı.' hatası verdi.",
+      "root_cause": "Paylaşımlı token / sekme çakışması sonucu sunucuda aktif krallık bağlantısı koptuğu halde istemci zombi HUD'da kalıyor ve #fpLayer'ı temizlemiyor.",
+      "evidence": "Adım 39, 43, 49 (t0=t1='İlkbahar 06:15', fpLayerLen=0, fpLayerVis=true, toast='Aktif krallık bulunamadı.')."
+    },
+    {
+      "severity": "P0",
+      "title": "Aktif seferden çıkışsız soft-lock ('Önce bulunduğun seferden ayrılmalısın.') ve ortak kule_player_token çakışması",
+      "description": "Sayfa yenileme sonrası SUNUCU KUR -> KUR denendiğinde sunucu 'Önce bulunduğun seferden ayrılmalısın.' dönüyor, fakat SUNUCULAR ekranı 'Açık sunucu yok' gösteriyor; mevcut aktif sefere 'Geri Dön' veya 'Seferden Ayrıl' düğmesi yok.",
+      "root_cause": "Oturum kimliği tab-izole değil; aktif sefer kaydı varken istemci açılışta kurtarma/geri dön/terk et UI'ı sunmuyor.",
+      "evidence": "Adım 16 (4L929->KAYPU sıçraması), Adım 55-63 ('Önce bulunduğun seferden ayrılmalısın.', Hızlı Sefer ve Kodla Katıl sessizce tepkisiz)."
+    },
+    {
+      "severity": "P1",
+      "title": "2/2 lobide ev sahibinin HAZIRIM (.ready-btn) ve F/KeyF kısayolunun hazır durumunu değiştirememesi",
+      "description": "5PN2U lobisinde Davetli->Açık değişikliği sunucuda işlenirken .ready-btn ve F kısayolu 6 ardışık denemede tepkisiz kaldı ve hiçbir hata toast'ı göstermedi.",
+      "root_cause": "Ready toggle reddi/sessiz yutulması ve istemcide ACK/hata bildirimi eksikliği.",
+      "evidence": "Adım 69-87 (5PN2U lobisi, toasts=['1 lord bekleniyor'])."
+    },
+    {
+      "severity": "P2",
+      "title": "#fpEye ilk frame 0x0 boundingBox / görsel-DOM tutarsızlığı ve SUNUCU KUR modalında bot seçeneği eksikliği",
+      "description": "#hbHero tıklandığında ilk anda #fpEye width:0 height:0 isVisible:false dönüyor; sonraki adımda 128x94 box bildirmesine karşın ekran görüntüsünde görünmedi, bir adım sonra geri geldi. SUNUCU KUR ekranında bot aç/kapa ayarı yok.",
+      "root_cause": "#fpEye CSS visibility/transform geçişinin render döngüsüyle yarışması; botFill ayarının UI'a bağlanmaması.",
+      "evidence": "Adım 39, 43, 45, 55."
+    }
+  ],
+  "deep_logic_flaws": [
+    {
+      "title": "İstemci-Sunucu Faz Senkronizasyonunda Eksik Durum Geçişi (in-deploy -> mode-playing)",
+      "math_or_logic_issue": "Sunucu deploy t <= 0'da auto-deploy ile phase='running' başlattığında istemci UI durum makinesi 'in-deploy' katmanını zorla sökmediği için canlı maç altta çalışırken giriş katmanı kilitli kalıyor.",
+      "impact": "Kıyı kilitlemeyi kaçıran oyuncu maç başlamasına rağmen tamamen kilitlenir."
+    },
+    {
+      "title": "Tekil localStorage Tokenı ile Çoklu WebSocket Oturum Çarpışması",
+      "math_or_logic_issue": "Aynı origin'deki sekmeler tek token paylaştığında sunucu açık SESSION_TAKEN_OVER hatası vermeden sahipliği kaydırıyor.",
+      "impact": "İki sekmede öngörülemez lobi/maç bozulması ve çıkışsız sefer kilitlenmesi."
+    },
+    {
+      "title": "FPS Giriş Kapısında (#fpEye) Doğrulanmamış Oturum ve Boş #fpLayer",
+      "math_or_logic_issue": "Saat donmuşken bile #fpEye tıklanabilir kalıyor ve başarısız girişte kurtarma akışı tetiklenmiyor.",
+      "impact": "Oyuncu donmuş zombi HUD'da kalıyor."
+    }
+  ],
+  "exact_file_and_line": [
+    "client/js/main.js (mode-landing / in-deploy -> mode-playing geçişi)",
+    "client/js/fp/eye.js:29-35,82-101 (#fpEye ilk frame boundingBox & görünürlük)",
+    "client/js/lobbyUi.js (SUNUCU KUR botFill ayarı & aktif sefer kurtarma UI'ı)",
+    "server/index.js:204-215 (heroCtx / 'Aktif krallık bulunamadı.')"
+  ],
+  "repro_steps": [
+    "1. Hızlı Sefer veya lobi başlat -> KIYINI SEÇ ekranında kıyı kilitlemeden sayacın 0:00'a inmesini bekle -> altta maç başlarken #app='mode-landing in-deploy' soft-lock'unu doğrula.",
+    "2. Aktif sefer varken sayfayı yenile -> SUNUCU KUR -> 'Önce bulunduğun seferden ayrılmalısın.' hatasını gör ve geri dönme/ayrılma butonu olmadığını doğrula.",
+    "3. Canlı maçta #hbHero -> #fpEye tıkla; kopuk oturumda 'Aktif krallık bulunamadı.' ve boş #fpLayer'ı gözlemle."
+  ],
+  "perf_metrics": [
+    { "metric": "Arka Plan Sekme Etkileşim Gecikmesi (~9 paralel 3D sekme)", "value": "20-36 sn / adım", "notes": "Ön planda 4-5 sn'ye düşüyor (background rAF/WebGL throttling)." },
+    { "metric": "Canlı Maç Saati Donması (Adım 39->49)", "value": "0 sn ilerleme (>3 dk boyunca 06:15 sabit)", "notes": "Zombi oturumda kaynaklar 588/828/30'da sabitlendi." },
+    { "metric": "Canvas Boyutu & Konsol Hatası", "value": "1015x914 px, 0 console error", "notes": "HTTP 200." }
+  ],
+  "architectural_fix_plan": [
+    "İstemci sunucudan phase='running' veya canlı snapshot aldığında koşulsuz 'mode-landing'/'in-deploy' temizleyip 'mode-playing' durumuna geçmeli.",
+    "Sekme-bazlı tabSessionId + SESSION_TAKEN_OVER modalı ve 'Aktif Sefere Dön / Seferden Ayrıl' kurtarma UI'ı eklenmeli.",
+    "#fpEye başarısız olduğunda #fpLayer gizlenmeli ve oturum kurtarma akışı başlatılmalı; SUNUCU KUR modalına bot doldurma ayarı eklenmeli."
+  ]
+}

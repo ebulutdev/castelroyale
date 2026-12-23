@@ -1,0 +1,102 @@
+{
+  "agent_id": "Ajan 1",
+  "role": "Lobi, Eşleşme & Maç Akışı Oyuncusu (Canlı Tarayıcı Testi — http://localhost:3000)",
+  "host_verified_facts": {
+    "visited_origins": ["http://localhost:3000"],
+    "blocked_origins": [],
+    "latest_screenshot": "C:/Users/Emircan/.gemini/antigravity/brain/5daa9b24-28af-4d03-a603-4bcca062aac7/browser_evidence/c79e2d70-6f6b-4649-9dce-92a1a8edc3a9/final_step_98.png"
+  },
+  "reasoning_summary": "http://localhost:3000 üzerinde tüm ana ekran kontrolleri (#btnQuickDrop, #btnTreasury, #btnCopyInvite, .trophy-stat, #btnQuickPlay), özel sunucu kurma (P997H ve 8P9ZE), oda içi ayar değiştirme, Hızlı Sefer tam maç akışı (PFZU8: lobby -> countdown -> running), maç ortası sayfa yenileme ile yeniden bağlanma, sıfır toprak/elenme durumu ve Seferden Ayrıl akışı canlı test edildi. Ortak browser profili kule_player_token paylaşımı çoklu-sekme oturum kilitlenmesi hatalarını açığa çıkardı.",
+  "tested_modules_or_flows": [
+    "Ana Ekran (#landingUi), Aylık Sıralama (.trophy-stat), Hazine (#btnTreasury), Kodla Katıl (#btnCopyInvite)",
+    "Sunucu Listesi & Özel Sunucu Kurma (P997H, 8P9ZE), Oda İçi Ayarlar & İyimser UI sapması",
+    "Hızlı Sefer Tam Akışı (PFZU8: lobby -> countdown -> running), Maç içi HUD & Ekonomi Senkronu",
+    "Maç Ortası Yeniden Bağlanma (page.reload), Elenme/Sıfır Toprak Durumu & Maçtan Ayrılma"
+  ],
+  "critical_bugs": [
+    {
+      "severity": "P0",
+      "title": "Paylaşılan Oturum / Çoklu Sekme Çakışmasında ve Sefer Sonrası Tam Soft-Lock ('Önce bulunduğun seferden ayrılmalısın.')",
+      "description": "Ana ekranda/SUNUCU KUR'da aktif maç açık değilken KUR, Hızlı Sefer veya Kodla Katıl tıklandığında 'Önce bulunduğun seferden ayrılmalısın.' dönüyor veya sessiz tepkisiz kalıyor; aktif sefere dönme/ayrılma butonu yok.",
+      "root_cause": "Sunucu aktif oda/maç sahipliğini paylaşılan kule_player_token üzerinden tutuyor ve istemciye zorunlu durum senkronu/kurtarma aksiyonu göndermiyor.",
+      "evidence": "step_96.png, step_20, step_80-84."
+    },
+    {
+      "severity": "P0",
+      "title": "Özel Sunucu Kurulumunda (SUNUCU KUR) Kullanıcının Girdiği Sunucu Adı Siliniyor",
+      "description": "'Ajan1 Test Odası' yazılıp KUR tıklandığında açılan lobi kullanıcı adını yoksayıp 'KurtAvcisi'un Sunucusu' olarak açılıyor.",
+      "root_cause": "input.title-input değeri create_room payload'ına doğru bağlanmıyor veya sunucu başlığı yoksayıyor.",
+      "evidence": "step_26.png -> step_30.png (DAVET P997H)."
+    },
+    {
+      "severity": "P1",
+      "title": "Sunucu Ayar Değişikliğini Reddettiğinde İyimser Lobi UI Geri Alınmıyor (3 kişilik vs 1/2 sapması)",
+      "description": "Harita boyutu '+' basılınca '3 kişilik' oluyor; sunucu 'Sefer başladıktan sonra ayarlar değişmez.' dönüp roster 1/2 kaldığı halde sol plaka '3 kişilik' kalıyor.",
+      "root_cause": "Optimistic DOM güncellemesi hata yanıtında sunucu durumuna rollback edilmiyor.",
+      "evidence": "step_45.png, step_47.png."
+    },
+    {
+      "severity": "P1",
+      "title": "Tüm Topraklar ve Ordu Kaybedildiğinde (0 Bölge, 0/18) Yenilgi Ekranı Yok, Pozitif Gelir ve İnşa Menüsü Aktif Kalıyor",
+      "description": "0 toprak, 0/18 ordu, 0/6 ocak iken +3/+3/+2.4 gelir (600/600/480) ve Kışla/Hizmet/Savunma butonları aktif kalıyor.",
+      "root_cause": "Elenme durumu ekonomi ve HUD'a bağlanmamış.",
+      "evidence": "step_67.png (Yaz 08:22)."
+    },
+    {
+      "severity": "P1",
+      "title": "Geçersiz Davet Kodunda (KODLA KATIL) Hiçbir Hata veya Durum Geri Bildirimi Verilmiyor",
+      "description": "ZZZZZ koduyla 2 kez KATIL tıklandığında sıfır hata/toast üretiliyor.",
+      "root_cause": "Modalda inline hata alanı / join reddi bildirim bağlaması yok.",
+      "evidence": "step_18.json (dialogHtmlBefore === dialogHtmlAfter)."
+    },
+    {
+      "severity": "P1",
+      "title": "Lobi Oyuncu Renkleri ile Maç İçi Krallık Renkleri Eşleşmiyor",
+      "description": "Lobide Demir Bey=Kırmızı, Fiyort Han=Mavi iken maç içinde Demir Bey=Sarı, Fiyort Han=Camgöbeği oluyor.",
+      "root_cause": "Lobi roster renk ataması ile kıyı slotu renk ataması farklı indeks sırası kullanıyor.",
+      "evidence": "step_55_shot_1.png vs step_59_shot_1.png."
+    },
+    {
+      "severity": "P1",
+      "title": "Özel Odada Bot Doldurma Seçeneği Yok ve Hızlı Sefer'de deploy/lockSlot Görünmeden running Başlıyor",
+      "description": "Özel odalarda bot doldurma UI kontrolü yok; PFZU8 Hızlı Sefer'de 0:01 geri sayımından hemen sonra deploy görünmeden İlkbahar 11:48 running başladı.",
+      "root_cause": "Özel lobi UI'da botFill anahtarı yok; Hızlı Sefer'de deploy aşaması kaçırılıyor/atlıyor.",
+      "evidence": "step_34.json, step_55.json -> step_57_shot_1.png, step_98.png."
+    },
+    {
+      "severity": "P2",
+      "title": "Kupa Rozeti (204) vs Aylık Sıralama (12), Menü Butonu Eksikliği, 6 Eşzamanlı Dialog, Erişilebilir Ad & Türkçe Ek ('un)",
+      "description": "Üst kupa 204 vs Aylık 12; maç içi HUD'da tıklanabilir menü butonu yok (sadece ESC); DOM'da 6 [role=dialog] aynı anda mount; SUNUCU KUR erişilebilir adı boş; sabit 'un eki ve alt sınırda disabled olmayan '−' butonu; #btnCopyInvite yanlış ID.",
+      "root_cause": "Modal unmount edilmemesi, HUD menü butonu eksikliği, sabit ek şablonu ve eksik ARIA/disabled nitelikleri.",
+      "evidence": "step_10.png, step_26.json, step_30.json, step_55.json, step_57.json, step_76.png."
+    }
+  ],
+  "deep_logic_flaws": [
+    { "title": "Tekil Token Oturum Sahipliği ve Çoklu Sekme Desenkronizasyonu", "math_or_logic_issue": "Sunucu token->room 1:1 iken istemci N:1 bağlantı açıp zorunlu kurtarma UI'ı almadan soft-lock oluyor.", "impact": "Oda kurulamıyor, butonlar tepkisiz kalıyor." },
+    { "title": "Başlangıç Aş Ocağı Kapasite Aşırı Yükü (11/6 -> 18/6) & Ordu/Tümü Farkı (11 vs 12)", "math_or_logic_issue": "0. saniyede 12 birimle başlayıp #rHearth 6 kapasitede %200-%300 kırmızı uyarıya düşüyor.", "impact": "Oyuncu 0. saniyede cezalı/kafası karışık başlıyor." },
+    { "title": "Elenme Sonrası Ekonomi Tick'i Durmuyor", "math_or_logic_issue": "0 toprak/0 birimde pasif gelir devam ediyor.", "impact": "Hayalet krallık kaynak biriktiriyor." },
+    { "title": "Lobi İyimser Güncellemede Rollback Yokluğu & Renk Eşleme Sapması", "math_or_logic_issue": "Hata sonrası yerel ayar geri alınmıyor; lobi ve maç renk indeksleri ayrık.", "impact": "Tutarsız lobi UI ve yanlış rakip rengi." }
+  ],
+  "exact_file_and_line": [
+    "client/index.html (#btnCopyInvite, #landingUi, #gameHud)",
+    "client/js/lobbyUi.js (title-input, optimistic settings, KODLA KATIL error, 6 mounted dialogs, color mapping)",
+    "server/lobby.js (_sanitizeSettings default name & botFill & color assignment)",
+    "server/blitz.js (eliminated passive income, starting hearth capacity 6 vs 11 units)"
+  ],
+  "repro_steps": [
+    "1. SUNUCU SEÇ -> SUNUCU KUR -> 'Ajan1 Test Odası' yaz -> KUR -> '<Nick>'un Sunucusu' açıldığını gör.",
+    "2. KODLA KATIL -> 'ZZZZZ' -> KATIL -> 0 hata geri bildirimi.",
+    "3. Hızlı Sefer lobisinde bot renklerini not al -> maç başlayınca #rRank renklerinin değiştiğini gör.",
+    "4. Tüm toprakları kaybedince (0 bölge) gelirlerin +3/+3/+2.4 ve inşa butonlarının açık kaldığını gör."
+  ],
+  "perf_metrics": [
+    { "metric": "İlk Yükleme HTTP & Konsol Hataları", "value": "HTTP 200 (50/50), 0 console error", "notes": "98 adım boyunca yakalanmayan JS hatası yok." },
+    { "metric": "Maç Ortası Reload Yeniden Bağlanma", "value": "~1.5 sn tam HUD/saat senkronu", "notes": "Kaynak, birlik, saat kayıpsız döndü (Kıta görünümünde)." },
+    { "metric": "Eşzamanlı Mount Edilen [role=dialog]", "value": "6 dialog aynı anda DOM'da", "notes": "Kapalı modallar unmount edilmiyor." }
+  ],
+  "architectural_fix_plan": [
+    "Tek kaynaklı oturum/sekme yönetimi + 'Aktif Sefere Dön / Seferden Ayrıl' kurtarma banner'ı ekle.",
+    "create_room özel oda adını koru, iyimser lobi ayarlarında hata rollback uygula, KODLA KATIL inline hata göster.",
+    "Lobi-maç krallık renklerini tek slot eşlemesine sabitle, elenme ekonomisini sıfırla ve başlangıç Ocak kapasitesini başlangıç ordusuyla dengele."
+  ]
+}

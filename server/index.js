@@ -185,7 +185,7 @@ io.on('connection', (socket) => {
   }
 
   // Komutan gözü (birinci şahıs). Girdi akışı saniyede ~20 pakettir: fazlası sessizce düşer
-  const inputOk = limiter(30, 15), attackOk = limiter(8, 6), possessOk = limiter(4, 6);
+  const inputOk = limiter(30, 15), attackOk = limiter(8, 6), possessOk = limiter(4, 6), orderOk = limiter(8, 8);
   // Aynı hesap iki sekmede açıksa komutanı yalnız son bağlanan sürer
   const isOwner = (c) => c?.players.get(socket.data.playerId)?.socketId === socket.id;
   const heroCtx = () => { const c = current(); return isOwner(c) ? c : null; };
@@ -209,6 +209,12 @@ io.on('connection', (socket) => {
     if (!c) return ack(NO_KINGDOM);
     if (!attackOk()) return ack({ error: 'Çok hızlı.' });
     ack(c.handleHeroAttack(socket.data.playerId, payload));
+  });
+  on('continent:heroOrder', (payload, ack) => {
+    const c = heroCtx();
+    if (!c) return ack(NO_KINGDOM);
+    if (!orderOk()) return ack(TOO_FAST);
+    ack(c.handleHeroOrder(socket.data.playerId, payload));
   });
 
   // Fark paketinin tabanını kaçıran istemci tam paket ister (client/js/netState.js)

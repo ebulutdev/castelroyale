@@ -63,7 +63,8 @@ Bir modül yoksa ya da hata verirse index.js onu atlar ve konsola bir kez yazar;
 
 ## 6. Olaylar (`emit/on`)
 `mode(yeni, eski)` · `swing(adım)` · `hit({kind:'u'|'s'|'d', id, dmg, kill, x, y, z, heavy})` · `miss()` · `hurt({dmg, dirX, dirZ})` (saldırganın yönü) ·
-`block({x,y,z})` · `parry({attackerId,x,y,z})` · `kill({id, kind})` · `step({foot, run})` · `ability({id})` · `exhausted()` · `event(ev)` (sunucunun ham savaş olayı) · `denied(neden, id)` (id: yalnız sunucunun reddettiği yetenek).
+`block({x,y,z})` · `parry({attackerId,x,y,z})` · `kill({id, kind})` · `step({foot, run})` · `ability({id})` · `exhausted()` · `event(ev)` (sunucunun ham savaş olayı) · `denied(neden, id)` (id: yalnız sunucunun reddettiği yetenek; `'order'`: ordu emri) ·
+`armyOrder({order, filter, count, following, x, y})` (ordu emri sunucuda kabul edildi; yayan hud.js).
 Yük nesneleri yeniden kullanılır: dinleyici saklamak istediğini kopyalar.
 
 ## 7. Ağ
@@ -74,6 +75,7 @@ Yük nesneleri yeniden kullanılır: dinleyici saklamak istediğini kopyalar.
 | `continent:resync` | → ack yok | istemci fark paketinin tabanını kaçırdı: sonraki yayın tam paket olur |
 | `continent:heroAttack` | → ack | `{ n, step, heavy, x, y, fx, fy }` → `{ ok, step, hits:[{k,id,dmg,kill,x,y}], cd, stamina }` ya da `{ error }` |
 | `continent:heroAbility` | → ack | `{ ability, wx?, wy? }`, yollayan skills.js. `breach`: yön = bakış; `rally`: nişangâhtaki hedef ya da yer; ötekiler nişansız |
+| `continent:heroOrder` | → ack | `{ order, filter, x, y, fx, fy }` → `{ ok, order, count, label, following?, x, y }` ya da `{ error }`; yollayan hud.js (server/heroes/fp_orders.js) |
 
 `continent:state.units[]` içinde yönetilen komutan ek alan taşır: `fp:1`, `stm`, `bl:1` (blokta), `pn` (işlenen son sıra no).
 Yeni savaş olayları: `fpSwing {unitId, step, heavy, fx, fy, x, y}`, `block {unitId, x, y}`, `parry {unitId, attackerId, x, y}`, `windup {unitId, targetId, ms}` (yalnız yönetilen komutana saldıranlar; ms: darbeye kalan gerçek süre, 0 = saldırı bozuldu).
@@ -83,7 +85,8 @@ istemci aynı `config.heroControl` değerleriyle öngörür ve yumuşakça düze
 
 ## 8. Kontroller
 Fare: bakış · WASD/oklar: hareket · Shift: koşu (dayanıklılık) · Sol tık: 3 vuruşluk kombo · Sağ tık basılı: kalkan; darbeden hemen önce basılırsa savuşturma ·
-Kalkan açıkken sol tık: ağır saldırı · Q E R F G: yetenek (`fp.in.skill`, tek kare dolu; tablo `AGENTS_CONTRACT.md` §2) · `[` `]`: fare hızı · ESC: kuşbakışına dön (E artık çıkış değil). Komutanın silahı mızrak ve kalkandır (2B modeliyle aynı), atlıdır.
+Kalkan açıkken sol tık: ağır saldırı · Q E R F G: yetenek (`fp.in.skill`, tek kare dolu; tablo `AGENTS_CONTRACT.md` §2) ·
+C ve 1–7: ordu emri (`fp.in.orderEdge`) · T: emri alacak sınıf · Tab: imleç (`fp.in.tactical`; bakış ve silah durur, yürüyüş sürer, düğmeler tıklanır) · `[` `]`: fare hızı · ESC: kuşbakışına dön (E artık çıkış değil). Komutanın silahı mızrak ve kalkandır (2B modeliyle aynı), atlıdır.
 
 ## 9. Dosya sahipliği (eski; geçerlisi `AGENTS_CONTRACT.md` §5)
 | Ajan | Dosyalar |

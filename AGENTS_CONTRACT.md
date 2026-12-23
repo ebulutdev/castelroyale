@@ -35,7 +35,8 @@ interface GameModeState {
 // fp.in.skill: SkillId | ''    bu karede basılan yetenek (Q E R F G); yalnız bir kare dolu. Tek okuyanı fp/skills.js: nişan alır, yollar, beklemeyi tutar
 // fp.c.cd[SkillId]             kalan bekleme (sn), her kare; yazan skills.js
 // on('ability', ({ id }))      basıldığı karede, sunucuyu beklemeden. Efekt, ses, el hareketi buna bağlanır
-// on('denied', (neden, id))    id yalnız sunucu reddettiyse doludur: o yeteneğin öngörülen hareketi geri alınır
+// on('denied', (neden, id))    id yalnız sunucu reddettiyse doludur: o yeteneğin öngörülen hareketi geri alınır. 'order': ordu emri verilemedi
+// fp.in.orderEdge: ArmyOrder | ''    bu karede basılan ordu emri (C, 1–7) · fp.in.filterCycleEdge: T · fp.in.tactical: Tab imleci açık (input.js yazar, hud.js okur)
 // fp.env (yazan sky.js): { season, night, snow, rain, wind, storm, cover }    storm: tipi, cover: birikmiş kar (0..1)
 
 // Komutan yetenekleri: RTS ve FPS aynı olayı yollar, sunucu doğrular
@@ -47,12 +48,18 @@ interface SkillEvent { type: SkillId; ownerId; unitId; x; y; r?: number; dur?: n
 // r mantıksal birimdir; yalnız quake'te yerde dairedir (metre = r / 13,58, iki eksende de). Ad ve açıklama: config…[id].label, .desc
 // Ayar (store.config.heroAbilities.commander[id]): { type, label, desc, cd, dur?, radius?, … }. Bekleme: players[id].heroes.commander
 
+// Komutanın kendi ordusuna FPS'ten verdiği emir (server/heroes/fp_orders.js). Son emir geçerlidir: emir borunun koşusunu, boru takibi bitirir
+type ArmyOrder = 'follow' | 'behind' | 'flank' | 'surround' | 'charge' | 'hold' | 'retreat' | 'reform';
+interface OrderPayload { order: ArmyOrder; filter: 'all'|'infantry'|'archer'|'cavalry'; x; y; fx; fy; on?: boolean }   // → socket 'continent:heroOrder' (en çok 8/sn); on: takibi aç/kapat, yoksa değiştirir
+interface OrderAck { ok?: true; order; filter; count; label; following?: boolean; mode?; x; y; error?: string }            // istemci olayı: on('armyOrder', { order, filter, count, following, x, y })
+
 // Sunucunun yayınladığı birim (snapshot.js → _serializeUnits). Kısa adlar ağ içindir
 interface UnitRenderState {
   id; o: ownerId; t: 'soldier'|'archer'|'paladin'|'knight'|'commander'|'wolf'|'wolf_alpha';
   x; y; fx; fy; hp; mhp; s: state; sq; st: 'd'|'r'|'a'; z: zoneId; vl: vetLvl;
   hr?: 1; cr?: 1;             // kahraman · nara etkisinde
   sw?: 1; br?: 1; ral?: 1;    // YENİ: kalkan duvarında · hücum karşılama (brace) duruşunda · boruyla kilitli
+  fl?: 1;                     // komutanını takip ediyor (fp_orders.js → u.followHero)
   fp?: 1; stm?; bl?: 1; pn?; sg?: 1;  // komutan gözü (yönetilen komutan); sg: sersem, yürüyemez
   fm: 0|1; wk: 0|1; hs;       // zorunlu yürüyüş · kış hastası · iyileşme durumu
 }
@@ -76,7 +83,7 @@ seenAt(c, hero, other, out);  // other'ın, komutanı süren oyuncunun EKRANINDA
 ```
 
 Yeni savaş olayları (sunucu → istemci, `events[]`): `shieldwall`, `quake`, `rally` (yukarıdaki SkillEvent) · `brace {unitId, targetId, x, y}` ·
-`arrowBlock {unitId, x, y}` · `volley {ownerId, x0, y0, x1, y1, n}` · `riposte {unitId, x, y}` ·
+`arrowBlock {unitId, x, y}` · `volley {ownerId, x0, y0, x1, y1, n}` · `riposte {unitId, x, y}` · `fpOrder {ownerId, order, following?, filter, count, x, y}` (istemcide henüz okuyanı yok) ·
 `windup {unitId, targetId, ms}` (yönetilen komutana saldıran; ms: darbeye kalan gerçek süre, 0 = saldırı bozuldu). Bilinmeyen olay türü istemcide sessizce atlanır.
 
 ### Yetenekler ve tuşlar
@@ -87,6 +94,9 @@ Yeni savaş olayları (sunucu → istemci, `events[]`): `shieldwall`, `quake`, `
 | Yer Sarsan Darbe (çevreye hasar, savurma) | `quake` | R | T |
 | Hücum Borusu (yakındaki dostlar nişan alınan hedefe) | `rally` | F | Y |
 | Yarma Hücumu | `breach` | G | G |
+
+Ordu emirleri (yalnız FPS; `continent:heroOrder`): C beni takip et (aç/kapat) · 1 arkama diz · 2 yanıma diz · 3 yanıma çağır · 4 hücum · 5 mevzi tut · 6 üsse çekil · 7 saf hizala
+(sayı takımı da olur) · T emri alacak sınıf (tümü, piyade, okçu, atlı) · Tab imleç: komutan gözünden çıkmadan emir, sınıf ve yetenek düğmelerine tıklanır.
 
 FPS diğer: fare bakış · WASD/oklar yürü · Shift koş (koşarken sol tık = omuz darbesi) · sol tık kombo · sağ tık kalkan/savuşturma · sağ basılı + sol = ağır vuruş ·
 `[` `]` fare hızı · ESC kuşbakışı. **E artık çıkış değildir.** RTS'te dolu tuşlar: Esc Tab R B Space Q A X F G Z C V W S D 1–3; yenisini bunlardan seçme.
@@ -146,7 +156,7 @@ DALGA 1
 17 fp/ground.js fp/ground_data.js fp/flora.js fp/flora_data.js fp/sky.js fp/water.js fp/weather.js sc/world.js client/js/weather.js client/js/weather_gpu.js client/js/seasons.js art/fp/make_ground.py client/assets/fp/map_* client/assets/fp/ground_* client/assets/fx/*
 DALGA 2
 1  fp/index.js fp/state.js fp/exit.js fp/dive.js fp/guard.js fp/jobs.js fp/pack.js sc/fpbridge.js sc/camera.js client/js/scene.js sc/gpu.js client/js/unclaimed_data.js
-2  fp/combat.js fp/input.js fp/motion.js fp/motion_data.js fp/net.js h/fp_combat.js h/control.js t/fp_combat.test.js t/fp_control.test.js t/fp_net.test.js
+2  fp/combat.js fp/input.js fp/motion.js fp/motion_data.js fp/net.js h/fp_combat.js h/fp_orders.js h/control.js t/fp_combat.test.js t/fp_orders.test.js t/fp_control.test.js t/fp_net.test.js
 3  h/abilities.js h/commander.js h/index.js fp/skills.js client/js/heroBar.js server/index.js server/snapshot.js server/net_config.js t/heroes.test.js t/skills.test.js
 4  server/unit_mechanics.js server/unit_abilities.js server/economy_config.js server/blitz.js scripts/test-unit-mechanics.js t/unit_abilities.test.js t/borders.test.js t/unit_orders.test.js
 5  h/fp_crowd.js fp/units.js t/fp_crowd.test.js
@@ -214,6 +224,8 @@ Dalga 2 parça parça koşuyor. **Bitenler:** 3 (yetenekler), 5 (kalabalık), 23
 ### Çalışan akış
 Tuş → `fp/skills.js` (göz) ya da `heroBar.js` (kuşbakışı) → `continent:heroAbility` → `h/abilities.js` → `events[]` + birimde `cr` `sw` `ral` → efekt, ses, yazı → sayaç.
 Hız ve hasar çarpanları tek yerdedir: `h/index.js → moveMult, wallDamage`; `blitz.js` yalnız çağırır. Gözle sürülen komutana hız çarpanı uygulanmaz (istemci de öngörür).
+Ordu emri: tuş ya da Tab imleciyle tıklama → `fp/hud.js → sendOrder` → `continent:heroOrder` → `h/fp_orders.js`. Tek yazan odur; takip eden askerde `followHero` (yayında `fl`) durur, `tickFollow` onu üç tikte bir komutanın arkasına çeker.
+Son emir geçerlidir: kuşbakışından verilen emir ve boru takibi, ordu emri de borunun koşusunu bitirir. Takip açıkken doğan asker kendiliğinden katılmaz; C'ye yeniden basmak onu da katar, herkes takipteyse bırakır.
 Kalabalık: `fp_crowd.js`. Okçular komutana sırayla atar; beşten fazlası başka hedefi varsa ona döner (`CONFIG.bow.most`, `crowded`).
 
 ### Testerlar için

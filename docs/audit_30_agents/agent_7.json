@@ -1,0 +1,260 @@
+{
+  "agent_id": "agent_7",
+  "architectural_fix_plan": [
+    "[P0-1] Socket.IO girdi güvenliği & crash koruması: server/heroes/abilities.js:36 ve server/blitz.js (handleCommandUnits, handleStopUnits, handleSetStance, handleReformUnits, handleSetRallyPoint, handlePlaceTrap) içindeki tüm çıplak Number(...) çağrılarını server/heroes/control.js:110'daki güvenli num = (v) => (typeof v === 'number' ? v : NaN) yardımcısıyla değiştir; server/index.js içindeki tüm continent:* soket işleyicilerini lobbyGuard benzeri merkezi bir try/catch + payload nesne doğrulama + token-bucket rate-limiter sarmalayıcısından geçir.",
+    "[P0-2] tickFollow yön vektörü düzeltmesi: server/heroes/fp_orders.js:414-415 satırlarında falsy 0||1 hatasını kaldır; const rawFx = Number.isFinite(hero.fx) ? hero.fx : 0, rawFy = Number.isFinite(hero.fy) ? hero.fy : 0; const hd = Math.hypot(rawFx, rawFy); const fx = hd > 0.01 ? rawFx / hd : 0, fy = hd > 0.01 ? rawFy / hd : 1; şeklinde birim vektör normunu koru.",
+    "[P0-3] FPS HUD yetenek butonları tek-yazar (SOZLESME §4) uyumu: client/js/fp/hud.js:580-581 satırlarında fp.in.warcryEdge / fp.in.breachEdge alanlarına doğrudan yazmak yerine client/js/fp/input.js içine triggerWarcry()/triggerBreach() (edgeW/edgeG biriktiren) kapısı aç veya hud.js'den doğrudan ability isteği olayını emit edip combat.js'in dinlemesini sağla.",
+    "[P0-4] Token-PlayerID çarpışmasını giderme: server/blitz.js:1792 (claimSlot) ve server/blitz.js:6845 (startFromLobby) satırlarında p_${token.slice(0, 10)} yerine benzersiz artan sayaç (p_${this.nextPlayerId++}) veya tam token SHA-256 özeti (ilk 16 hex + çakışma kontrolü) kullan; _createPlayerEntity içinde aynı id varsa asla sessizce üzerine yazma.",
+    "[P1-1] Yetenek durum & sersemlik korumaları: server/heroes/abilities.js:14-57 (useAbility) başına c.status !== 'running' kontrolü, (u.staggerUntil || 0) > c.elapsed reddi, u.dash varken çift/çakışan eylem kontrolü ekle; server/heroes/fp_orders.js:461 içine isteniyorsa stagger politikası netleştirilsin; server/index.js:187-192 continent:heroAbility handler'ını heroCtx() (çift sekme/eski soket koruması) ve abilityOk = limiter(4, 5) ile koru.",
+    "[P1-2] Breach vs Parry ve FPS (u.ctl) bütünlüğü: server/heroes/abilities.js:87-89'da _applyUnitDamage dönüş değerini (const dealt = c._applyUnitDamage(...)) kontrol et; dealt === 0 (parry edildi) ise knock() çağırma ve saldıran sersemlediyse ((u.staggerUntil || 0) > c.elapsed) u.dash'i anında sonlandır. knock() içinde Math.max(o.staggerUntil || 0, c.elapsed + ab.stagger) kullan ve o.hero için fp_combat.js:31'deki HERO_STAGGER_GAP (2 sn) + 0.5x çarpanını paylaş. tickDash() içinde u.ctl varsa dalış sırasında u.ctl.wall = performance.now(), u.ctl.block = false, stamina regen adımı ve end() anında u.ctl.gx = u.wx, u.ctl.gy = u.wy eşitlemesi yap.",
+    "[P1-3] Possess çık-gir stamina exploit'ini kapatma: server/heroes/control.js:100 release() içinde u.fpRest = { stamina: u.ctl.stamina, at: c.elapsed, restAt: u.ctl.restAt, tired: u.ctl.tired } kaydet; possess() (satır 82-86) içinde yalnızca Math.max(0, c.elapsed - Math.max(rest.at, rest.restAt || 0)) süresi kadar regen uygula ve yeni u.ctl.restAt = Math.max(0, rest.restAt || 0) ile u.ctl.tired = rest.tired && stamina < S.recover değerini koru.",
+    "[P1-4] Mancınık sıçrama hasarı ve Paladin cleave tutarlılığı: server/blitz.js:4525-4532 içinde isCleave && attacker?.kind === 'tower' dalını da CombatMath.computeUnitDamage(attacker, target, rawDmg, { isRanged: true, targetShield }) (ve starving çarpanı) üzerinden geçirerek paladin (-%30), kalkan duvarı (-%15) ve mevzi tut (-%15) dirençlerinin sıçramada da çalışmasını sağla; server/blitz.js:4655 Paladin cleave bloğuna if (dmg <= 0) koşulu ekle ve fp_combat.js:201 modifyIncoming içinde isCleave bayrağını geçirerek ikincil cleave sıçramalarının parry/riposte tetiklemesini önle; fp_combat.js:205 rakip kahraman parry stagger'ında fpStunAt / HERO_STAGGER_GAP kuralını uygula.",
+    "[P1-5] İstemci breach denied izole etme: client/js/fp/combat.js:195 içinde sunucu breach reddi için genel 'denied' olayı yerine özel 'breachDenied' (veya denied payload'ına { source: 'breach' }) gönder; client/js/fp/motion.js:238 yalnızca breach reddedildiğinde dashUntil = 0 yapsın.",
+    "[P2-1] Yapı merkez geometrisi ve sınıf dengesi düzeltmeleri: server/blitz.js:289'da isCamp = (code) => code >= 11 && code !== 99 olarak düzelt ve _tickTowers (satır 5953) içinde isoToLogical(st.gx, st.gy) yerine structLogicalCenter(st) kullan; server/unit_mechanics.js:138'de atlı şarj sönümlemesini tk === 'soldier' && targetShield koşuluna bağla, _hasShieldWall'da müttefik (teamId) piyadelerini dahil et; unit_mechanics.js:566'da u.state === 'attack' iken u.atkTimer > 0 bekleyen atlının runTime'ını silme (yalnızca vuruş gerçekleşince blitz.js:5325 sıfırlasın); fp_combat.js:89-92 ve abilities.js:107 itmelerine _isInsideSolidStruct kontrolü ekle; hud.js:468-470'te filter==='all' follow yanıtında sınıf alt sayaçlarını senkronla ve kahraman öldüğünde takipçilerin followHero bayrağını anında (tickCount % 3 beklemeden) temizle."
+  ],
+  "critical_bugs": [
+    {
+      "description": "abilities.js:36 (breach) ve blitz.js içindeki RTS birlik komuta işleyicileri (handleCommandUnits, handleStopUnits, handleSetStance, handleReformUnits) istemciden gelen değerleri çıplak Number(...) ile dönüştürüyor. Geçerli JSON olarak gönderilebilen {\"toString\":1,\"valueOf\":1} nesnesi Number() içinde yakalanmamış TypeError fırlatıyor. server/index.js:187-192 ve 256-283 satırlarında try/catch bulunmadığı için tek bir kötü niyetli Socket.IO paketi tüm Node.js oyun sunucusunu anında çökertebilir (Remote DoS).",
+      "evidence": "sim_agent_7.js S2 çıktısı: jsonPoison = JSON.parse('{\"toString\":1,\"valueOf\":1}') ile abilities:breach(wx), commandUnits(wx), commandUnits(unitIds), stopUnits(unitIds), setStance(unitIds), reformUnits(unitIds) 6/6 kez TypeError: Cannot convert object to primitive value fırlattı. Karşılaştırma olarak num() kullanan fp_combat:attack ve fp_orders:order çökmeden güvenle işlendi.",
+      "root_cause": "server/heroes/control.js:110 ve server/heroes/fp_combat.js:37'de bu crash bilindiği için güvenli num = (v) => (typeof v === 'number' ? v : NaN) yardımcısı yazılmış, ancak server/heroes/abilities.js:36 ve server/blitz.js:2391, 2403, 2460, 2514, 2564, 2675, 2763, 3013 satırlarında çıplak Number() bırakılmış ve server/index.js continent:* dinleyicileri try/catch ile sarılmamış.",
+      "severity": "P0",
+      "title": "Korumasız Number() Dönüşümü ile Uzaktan Sunucu Çökertme (DoS — abilities.js & RTS Komutları)"
+    },
+    {
+      "description": "'Beni Takip Et' (follow [Q]) modu aktifken komutan tam doğu (fx=1, fy=0) veya tam batı (fx=-1, fy=0) yönünde hareket ettiğinde tickFollow() yön vektörünü 45 derece güneydoğuya/güneybatıya kırıyor. Ordu komutanın arkasına dizilmek yerine 45° çapraz eksene (~24.35 birim kuzeye/güneye kayık) sürükleniyor ve her doğu-batı hareketinde sahte yön değişimi oluşuyor.",
+      "evidence": "sim_agent_7.js S8 çıktısı: heroFacing={fx:1, fy:0} iken followStateFacing={fx:0.7071, fy:0.7071} (angleErrorDeg: +45°, escortCenterYDeltaFromHero: -24.35); heroFacing={fx:-1, fy:0} iken followStateFacing={fx:-0.7071, fy:0.7071} (angleErrorDeg: -45°, escortCenterYDeltaFromHero: -24.35).",
+      "root_cause": "server/heroes/fp_orders.js:415 satırındaki `const fx = (hero.fx || 0) / hd, fy = (hero.fy || 1) / hd;` ifadesinde JavaScript'te sayısal 0 falsy olduğundan hero.fy === 0 iken `hero.fy || 1` ifadesi 1'e düşüyor; (1, 0) vektörü (1, 1)'e dönüşüp updateFollowEscort içinde (0.7071, 0.7071) olarak normalize ediliyor.",
+      "severity": "P0",
+      "title": "tickFollow (fp_orders.js:415) Falsy 0||1 Hatası: Doğu/Batı Hareketinde %100 45° Ordu Sapması"
+    },
+    {
+      "description": "FPS modunda Tab (taktik imleç) açılarak HUD üzerindeki 'Nara [F]' veya 'Yarma [G]' yetenek düğmelerine fare ile tıklandığında yetenek HİÇBİR ZAMAN çalışmıyor. Yalnızca klavyeden F/G basıldığında çalışıyor; ekrandaki tıklanabilir yetenek butonları tamamen ölü durumda.",
+      "evidence": "client/js/fp/index.js:25-26 kare yürütme sırası: BEFORE_RENDER=['guard','input','motion','combat',...] ve AFTER_RENDER=['hud',...]. client/js/fp/hud.js:580-581 tıklamada `fp.in.warcryEdge = true` / `fp.in.breachEdge = true` yazar. Bir sonraki rAF karesinde combat.update() çağrılmadan ÖNCE çalışan input.js:278 `i.warcryEdge = edgeW; i.breachEdge = edgeG;` satırı (edgeW=false, edgeG=false) bayrağı anında false ile ezer. sim_agent_7.js S15 çıktısı: hudClickAbilityLostByInputUpdate: true.",
+      "root_cause": "client/js/fp/SOZLESME.md §4'teki 'her alanın tek yazarı vardır (fp.in.* yazarı input.js)' kuralı hud.js:580-581 tarafından ihlal edilmiş; input.js kendi iç edgeW/edgeG değişkenlerinden her kare fp.in.warcryEdge/breachEdge alanlarını koşulsuz üzerine yazdığı için HUD tıklamaları combat.js'e ulaşamıyor.",
+      "severity": "P0",
+      "title": "FPS HUD 'Nara' ve 'Yarma' Butonlarına Tıklama Her Karede input.js Tarafından Siliniyor (Ölü UI)"
+    },
+    {
+      "description": "Aynı lobide/kıtada token'ının ilk 10 karakteri aynı olan iki oyuncu (db.js:246 istemcinin gönderdiği herhangi bir 64 karakterlik token'ı doğrudan kabul eder) maça başladığında her ikisi de aynı playerId'yi (`p_${token.slice(0,10)}`) alır. 2. oyuncu 1. oyuncunun players Map kaydını ezer, 1. oyuncunun tüm FPS erişimi (`possess`, `heroAttack`, `heroOrder`) kalıcı olarak 'Aktif krallık bulunamadı.' hatasıyla bozulur; buna karşılık `heroCtx` kullanmayan `continent:heroAbility` üzerinden 1. oyuncu 2. oyuncunun komutanının yeteneklerini uzaktan tetikleyebilir!",
+      "evidence": "Canlı sunucu Tur 1 çıktısı (tok1='ag7_mxzw61..._p1', tok2='ag7_mxzw61..._p2'): c1 possessOk=false, 8 liveOrders tümü 'Aktif krallık bulunamadı.', buna rağmen c1 heroAbility('warcry') ok=1 döndü! Deterministik sim_agent_7.js S16 çıktısı: pid1='p_sharedpref', pid2='p_sharedpref', samePlayerIdCollision=true, playersMapSizeExpected2Actual=1, survivingPlayerInMap='Oyuncu2', totalUnitsUnderCollidedId=20 (iki oyuncunun birimleri tek kimlikte karıştı).",
+      "root_cause": "server/blitz.js:1792 (claimSlot) ve server/blitz.js:6845 (startFromLobby) oyuncu kimliğini `p_${String(a.token).slice(0, 10)}` olarak üretiyor ve `this.players.set(id, p)` öncesinde id çakışması denetlemiyor; server/db.js:246 ise istemciden gelen rastgele önekli token dizgelerini kısıtlamadan kabul ediyor.",
+      "severity": "P0",
+      "title": "Token İlk-10-Karakter Çarpışması (p_${token.slice(0,10)}): Krallık Ezme, FPS Kilitlenmesi ve Çapraz Yetenek Erişimi"
+    },
+    {
+      "description": "Rakip ağır saldırısı, savuşturma (parry) veya yarma hücumuyla sersemletilmiş (u.staggerUntil > c.elapsed) bir komutan normal saldırı yapamaz ('Sersemledin.') ve yürüyemezken, sunucu tarafında `warcry` [F] ve `breach` [G] yeteneklerini sorunsuz kullanabiliyor. Daha kritiği, `breach` kullanıldığı anda `tickHeroDash` çalışıp `staggerUntil` kontrolünü tamamen atladığı için sersemlemiş komutan 300 birim/sn hızla 150 birim fırlayıp düşmanlara tam hasar (84 / Lv.5'te 151) vurabiliyor.",
+      "evidence": "sim_agent_7.js S1 çıktısı: staggerUntil = elapsed + 2.0 iken atkBlocked=true ('Sersemledin.'), movedWhileStaggered=0, ancak warcryAcceptedWhileStaggered=true, breachAcceptedWhileStaggered=true, dashDistanceDuringStagger=150, foeDamagedByStaggeredBreach=84, stillStaggeredAfterDash=true. Ayrıca S9'da orderAcceptedWhileStaggered=true doğrulandı.",
+      "root_cause": "server/heroes/abilities.js:14-57 (useAbility) içinde `u.staggerUntil > c.elapsed` denetimi yok. server/blitz.js:5068-5072'de `if (u.dash && Heroes.tickHeroDash(...)) continue;` satırı, `if ((u.staggerUntil || 0) > this.elapsed) ... continue;` (5072) ve `tickControl` (5070) satırlarından ÖNCE yer aldığı için dalış sersemliği tamamen eziyor.",
+      "severity": "P1",
+      "title": "Sersemlemiş Komutan warcry/breach Kullanabiliyor ve breach Stagger Kilidini Tamamen Bypass Ediyor"
+    },
+    {
+      "description": "Yarma Hücumu (`breach`) FP modunda kalkanıyla mükemmel savuşturma (parry) yapan bir rakip komutana çarptığında hasar 0'a inip saldıran komutan parry yüzünden 0.4 sn sersemlemesine rağmen: (1) savunan komutan yine de `knock()` ile 15.78 birim yana fırlatılıp 0.7 sn sersemliyor, (2) saldıranın `u.dash`'i iptal olmuyor ve sonraki tikte parry stagger'ına rağmen 31.08 birim daha dalmaya devam ediyor, (3) `knock()` `Math.max` kullanmadığı için zaten 1.5 sn sersem olan hedefi 0.7 sn'ye düşürerek sersemliği kısaltıyor ve `HERO_STAGGER_GAP` (2 sn) kuralını yok sayıyor.",
+      "evidence": "sim_agent_7.js S3 çıktısı: heroBDamageTaken=0, heroAStaggerFromParry=0.4 (parry gerçekleşti), ancak heroBKnockedDist=15.78, heroBStaggerLeft=0.7, heroADashStillActiveAfterParry=true, heroAMovedOnTick2DespiteParryStagger=31.08; dummyHadStaggerSec=1.5 -> dummyStaggerShortenedByBreachTo=0.7.",
+      "root_cause": "server/heroes/abilities.js:87-88 satırları `_applyUnitDamage` dönüş değerini (parry => 0) kontrol etmeden `if (o.hp > 0) knock(...)` çağırıyor ve saldıranın yeni `u.staggerUntil` durumuna bakıp `u.dash`'i kesmiyor. abilities.js:112 satırı ise `o.staggerUntil = c.elapsed + ab.stagger` ile mevcut daha uzun stagger değerini eziyor.",
+      "severity": "P1",
+      "title": "breach vs FP Parry Çarpışması: 0 Hasarlı Parry'de Savrulma/Stagger, Dalışın Durmaması ve Stagger Kısaltması"
+    },
+    {
+      "description": "FPS modunda (`u.ctl` aktifken) `breach` kullanıldığında 500 ms'lik dalış boyunca `tickControl` hiç çalıştırılmıyor. Sonuçta: (1) dalış bitiminde `u.ctl.gx/gy` hâlâ dalış ÖNCESİ noktada kaldığı için bir sonraki heroInput gecikirse sunucu komutanı 18 birim geriye çekiyor (rubberband), (2) `u.ctl.wall` 500 ms bayatladığı için dalış sonrası ilk tikte `k.late` +0.15s tavanına vurup `dt` 0.10 -> 0.25 sn'ye (2.5×) fırlıyor ve tek tikte 2 yerine 5 stamina sıçrıyor, (3) dalış boyunca sunucuda stamina regen donarken istemci `motion.js:178` regen yaptığı için 10 puan stamina kayması oluşuyor, (4) dalış öncesi açık olan `u.ctl.block` sunucuda temizlenmiyor.",
+      "evidence": "sim_agent_7.js S4 çıktısı: xStart=2309.5, xAfterDash=2459.5 (dashDistance=150), ctlGxStuckAtPreDash=2309.5, ctlBlockStillTrueAfterBreach=true, stmBeforeDash=62, stmAfterDash=62 (expectedClientStmAfterDash=72), xTick3PostDash=2441.5 (rubberbandPullbackUnits=18), stmJumpOnFirstPostDashTick=5 (normal 2.0 yerine 2.5x).",
+      "root_cause": "server/blitz.js:5068 `if (u.dash && tickHeroDash(...)) continue;` dalış süresince satır 5070'teki `tickControl` yürütmesini tamamen atlıyor; server/heroes/abilities.js:63-70 içindeki `end()` fonksiyonu `u.targetWx/Wy`'yi güncellerken `u.ctl.gx/gy/wall/block` alanlarını güncellemiyor.",
+      "severity": "P1",
+      "title": "FPS Modunda breach Sonrası Konum Geri Çekilmesi (Rubberband), dt 2.5× Sıçraması ve Stamina Desync"
+    },
+    {
+      "description": "Ağır saldırı (24 stamina) sonrasında `continent:possess({ on: false })` hemen ardından `continent:possess({ on: true })` (çık-gir) yapan oyuncu, `CONTROL.stamina.regenDelay` (0.7 sn bekleme) cezasını tamamen atlayabiliyor. 15 saniyelik ağır saldırı döngüsünde normal oyuncu 11 ağır saldırı (1122 hasar, 0 stamina) yapabilirken çık-gir yapan oyuncu 14 ağır saldırı (1428 hasar, +%27.3 DPS) yapıp üstüne 64 stamina biriktiriyor (sonsuz ağır saldırı!). Ayrıca `stamina = 15` (koşabilir, `tired = false`) durumundayken çık-gir yapmak komutanı aniden `tired = true` (koşamaz) durumuna kilitliyor.",
+      "evidence": "sim_agent_7.js S5b çıktısı: normal15s={heavies:11, totalDmg:1122, endStamina:0} vs relogExploit15s={heavies:14, totalDmg:1428, endStamina:64} (extraHeaviesPct=+27.3%, extraDmgPct=+27.3%). S5 tiredFlipOnRelog: before={stamina:15, tired:false} -> after={stamina:15, tired:true}.",
+      "root_cause": "server/heroes/control.js:100 `release()` yalnızca `{ stamina, at }` saklayıp `u.ctl.restAt` (regenDelay bitişi) ve `u.ctl.tired` durumunu çöpe atıyor; control.js:83-86 `possess()` geçen sürenin tamamına anında regen ekleyip `restAt: 0` ve `tired: stamina < S.recover (22)` atıyor.",
+      "severity": "P1",
+      "title": "Possess Çık-Gir (Relog) ile Stamina regenDelay (0.7s) Bypass Exploit (+%27.3 Ağır Saldırı / Sonsuz Nefes)"
+    },
+    {
+      "description": "Mancınık (tier 6, `dmg=36`, `splash=32`, sıçrama çarpanı `0.65`) atışında sıçrama hasarı (`isCleave: true`), Şövalye'nin `-%30` menzilli/kule direncini, Kalkan Duvarı'nın `-%15` direncini, Mevzi Tut (`defensive`) duruşunun `-%15` direncini ve saldırganın açlık (`starving`) debuff'ını tamamen atlıyor! Sonuç olarak `defensive` duruştaki bir Şövalye, mancınığın doğrudan isabetinden daha AZ hasar yerken, yanındaki askere düşen sıçramadan daha FAZLA hasar yiyor (Lv.1: Doğrudan 21 vs Sıçrama 23; Lv.5: Doğrudan 12 vs Sıçrama 13)!",
+      "evidence": "sim_agent_7.js S14 çıktısı: lv1DefensivePaladin={directDmg:21, splashDmg:23, splashExceedsDirect:true}; lv5DefensivePaladin={directDmg:12, splashDmg:13, splashExceedsDirect:true}; starvingDefensiveSoldier={directDmg:27 (36*0.85*0.88/starving), splashDmg:23 (starving düşülmemiş)}.",
+      "root_cause": "server/blitz.js:5989 mancınık sıçramasını `{ isCleave: true }` bayrağıyla çağırıyor; server/blitz.js:4525-4529 ise `isCleave` iken `_computeCombatDamage` / `CombatMath.computeUnitDamage` (unit_mechanics.js:122-127) yerine sadece `CombatMath.scaleTowerDamage` çağırarak paladin/shieldWall/defensive/starving azaltmalarının tamamını devre dışı bırakıyor.",
+      "severity": "P1",
+      "title": "Mancınık (code=6) Sıçrama Hasarının Doğrudan Vuruştan Fazla Vurması Paradoksu (23 > 21, 13 > 12)"
+    },
+    {
+      "description": "`continent:heroAbility` soket işleyicisi: (1) HİÇBİR rate-limit uygulamıyor (25 ardışık spam pakette 0 engel; oysa `heroOrder` 7/15, `heroAttack` 7/12 engelliyor), (2) `heroCtx()` (`player.socketId === socket.id`) kontrolü yapmadığı için aynı hesap yeni sekmeden bağlansa bile eski sekme soketinden `breach`/`warcry` ateşlenebiliyor, (3) `blitz.js:634` yalnızca `this.status === 'ended'` durumunu reddettiği için `status === 'open'` ve `status === 'deploy'` fazlarında dahi yetenek kullanımını kabul ediyor.",
+      "evidence": "Canlı sunucu Tur 2 çıktısı: heroAbility25Spam={ok:1, cdErrors:24, rateLimited:0} (heroOrder15Spam rateLimited=7, heroAttack12Spam rateLimited=7). staleSecondTabBypass: staleHeroOrderRejected='Aktif krallık bulunamadı.', staleHeroAttackRejected='Aktif krallık bulunamadı.', stalePossessRejected='Aktif krallık bulunamadı.', ANCAK staleHeroAbilityBreachACCEPTED=true ({ok:true, ability:'breach', cd:28}). Deterministik S11: acceptedInOpenStatus=true, acceptedInDeployStatus=true.",
+      "root_cause": "server/index.js:187-192 satırları `heroCtx()` ve `limiter()` kullanmadan doğrudan `socket.data.playerId` ile `continent.handleHeroAbility` çağırıyor; server/blitz.js:634 ise `this.status !== 'running'` yerine `this.status === 'ended'` kontrolü yapıyor.",
+      "severity": "P1",
+      "title": "continent:heroAbility Rate-Limit Yok, Çift Sekme (Eski Soket) Bypass ve Non-Running Status Açığı"
+    },
+    {
+      "description": "FP savuşturma (parry) ve Şövalye (paladin) %35 cleave etkileşiminde üçlü mantık hatası: (1) Rakip komutanı parry etmek `fpStunAt` yazmadığı için `HERO_STAGGER_GAP = 2 sn` atlanıyor — parry (0.4s) + hemen ardından ağır saldırı (+0.4s) ile 0.75 sn kesintisiz stunlock yapılabiliyor; (2) Düşman Şövalye başka bir dosta vururken %35 cleave sıçraması FP komutana çarpınca komutan bu ikincil sıçramayı PARRY edip şövalyeyi 0.8 sn sersemletiyor ve bedava 1.6× riposte kazanıyor; (3) Şövalye'nin ana saldırısı FP komutan tarafından parry edilip 0 hasar verse bile `Math.max(1, Math.round(0 * 0.35))` nedeniyle yanındaki 2 dosta yine de 1'er cleave hasarı vuruyor.",
+      "evidence": "sim_agent_7.js S6 çıktısı: heroBStaggerFromParry=0.4, heroBFpStunAtAfterParry=null, heavyRiposteDmg=163, heroBStaggerAfterChainedHeavy=0.4, totalContinuousStunlockSec=0.75; paladinStaggeredByOwnCleaveParry=true, heroGotFreeRiposteFromCleave=true; parriedMainDmg=0 -> paladinCleaveDmgDespiteParriedZeroMain=1.",
+      "root_cause": "server/heroes/fp_combat.js:205-206 parry stagger'ında `attacker.fpStunAt` kontrolü ve ataması yok; server/blitz.js:4533 `isCleave` bayrağını `modifyIncoming`'e aktarmıyor; server/blitz.js:4655-4658 `dmg > 0` kontrolü yapmadan `Math.max(1, Math.round(dmg * 0.35))` ile cleave tetikliyor.",
+      "severity": "P1",
+      "title": "Parry HERO_STAGGER_GAP Bypass Stunlock + Paladin Cleave Parry ve 0-Hasarlı Saldırıda Cleave Vuruşu"
+    },
+    {
+      "description": "FPS modunda oyuncu `breach` [G] başlattıktan sonraki 600 ms içinde herhangi bir ilgisiz işlem yüzünden `denied` olayı oluşursa (ör. beklemedeki `warcry` [F] tuşuna basmak veya boş sınıf filtresine ordu emri vermek), istemci hareket motorundaki genel `denied` dinleyicisi aktif `breach` dalışını anında iptal ediyor (`dashUntil = 0`). Sunucu dalışı 150 birim sürdürürken istemci yerinde durduğu için ~11 metrelik sert konum kopması (snap) yaşanıyor. Ayrıca sunucu `breach`'i reddettiğinde `combat.js:195` `dashUntil = 0` yapıyor ama `C.readyAt`'i geri almadığı için komutan 500 ms saldıramıyor.",
+      "evidence": "client/js/fp/motion.js:238 `on('denied', () => { if (fp.now - dashAt < 600) dashUntil = 0; })`, client/js/fp/hud.js:461 `emit('denied', res.error)`, client/js/fp/combat.js:180,188,195. sim_agent_7.js S15 çıktısı: unrelatedDeniedCancelledClientBreachDash=true.",
+      "root_cause": "motion.js:238 genel amaçlı 'denied' olay hattını (ordu emri reddi, beklemedeki yetenek reddi, breach reddi tümü aynı olayı kullanıyor) ayrım yapmadan breach iptali olarak yorumluyor.",
+      "severity": "P1",
+      "title": "Alakasız Herhangi Bir denied Olayı İstemcideki Aktif breach Dalışını Kesiyor (Ağır Desync/Snap)"
+    },
+    {
+      "description": "Ana Kale (`code === 99`) haritada `(gx, gy)` merkezli 3×3 (`dx,dy ∈ {-1,0,+1}`) olarak konumlandığı halde `blitz.js:289` `isCamp(99) === true` döndürdüğü için `structLogicalCenter(castle)` merkezi `+0.5, +0.5` kaydırıp gerçek 3×3 merkezinden 6.79 mantıksal birim (`0.707 m` güneye) saptırıyor. Bu kayma `fp_combat.js:42`, `fp_orders.js:204`, `hud.js:155` ve `_tickTowers` (doğru merkez `gx, gy`) ile çatışıyor. Tersine 2×2 Sınır Karakolu (`code === 17`) için `_tickTowers` (satır 5953) `isoToLogical(st.gx, st.gy)` kullanarak gerçek 2×2 merkezinden 6.79 birim kuzeye kayık ateş ediyor.",
+      "evidence": "sim_agent_7.js S10 çıktısı: castleGxGy=[219,27], blitzStructLogicalCenter={lx:1843.2, ly:1676.69} vs fpCombatAndOrdersCenter={lx:1843.2, ly:1669.9}, castleCenterMismatchLogicalUnits=6.79 (0.707 m), meleeEventOffsetFromTrueCenter=6.8, outpostCode17TowerFireOffsetUnits=6.79.",
+      "root_cause": "server/blitz.js:289 `const isCamp = (code) => code >= 11;` ifadesi `code !== 99` istisnasını unutmuş; server/blitz.js:5953 ise tüm kule/kale/karakollar için `structLogicalCenter(st)` yerine sabit `isoToLogical(st.gx, st.gy)` kullanıyor.",
+      "severity": "P2",
+      "title": "Ana Kale (code=99) ve Sınır Karakolu (code=17) Merkez Koordinat Kayması (6.79 Mantıksal Birim)"
+    },
+    {
+      "description": "Atlı (`knight`) hücum şarjı (`runTime >= 1.1 -> 1.55x`) ve Kılıçlı Kalkan Duvarı (`_hasShieldWall`) mekaniklerinde 4 birleşik kusur: (1) `runTime = 1.6` tam şarjlı atlı menzile girdiğinde `atkTimer > 0` ise `state='attack'` olur ve `finalizeMotionTick` (unit_mechanics.js:566) vuruş gerçekleşmeden `u.runTime = 0` siler (31 yerine 20 hasar); (2) İzole tek bir Kılıçlı (`_hasShieldWall === false`) dahi atlı şarjını `1.55x` (31) yerine `1.20x` (24)'e düşürür çünkü `targetShield` kontrolü yok; (3) `_hasShieldWall` yalnızca `o.ownerId === u.ownerId` sayar, müttefik piyadelerini dışlar; (4) `1.1 sn` koşu eşiği `~110-116` birim kesintisiz koşu gerektirdiğinden atlı kendi aggro mesafesinde (`105u`, maxRunTime `0.7s`) ve piyade eşlikli karma orduda (`160u`, maxRunTime `0.2s`) pratikte hiç şarj tutturamıyor.",
+      "evidence": "sim_agent_7.js S13 & S13b çıktısı: hasShieldSolo=false ama chargeVsSoloSoldierWithoutShieldWall=24 (expected 31); hasShieldWithAlliedTeamInfantry=false; atkTimerWipeBug: runTimeBefore=1.6 -> runTimeAfterWaitTick=0 -> dmgLanded=20 (expected 31); chargeReachability: aggro105u={maxRunTime:0.7, charged:false, dmg:20}, mixed160uWithPaladin={maxRunTime:0.2, charged:false, dmg:20}, solo160uManualTarget={maxRunTime:1.2, charged:true, dmg:31}.",
+      "root_cause": "server/unit_mechanics.js:138 `dmg *= (tk === 'soldier' ? Math.min(baseCharge, 1.2) : baseCharge)` satırında `&& targetShield` eksik; unit_mechanics.js:566 `state !== 'walk' && state !== 'run'` dalında `atkTimer > 0` iken de `u.runTime = 0` sıfırlıyor; server/blitz.js:4503 `o.ownerId !== u.ownerId` kontrolü müttefik takım arkadaşlarını dışlıyor.",
+      "severity": "P2",
+      "title": "Atlı Şarjı (runTime) Sıfırlanma Bugı, Kalkan Duvarı Eksik Kontrolü ve Karma Orduda Şarj İmkânsızlığı"
+    },
+    {
+      "description": "FP modunda tek bir kombo salınımında komutan hem `A.max` kadar düşman birime (ör. 3. adımda 4 birime falloff ile 66, 28, 12, 5) HEM DE aynı vuruşta 5. hedef olarak düşman yapıya/ine HİÇ falloff olmadan tam `power` (46 hasar) vuruyor. Ayrıca açlık (`starving`) debuff'ı FP birim hasarına uygulanırken (41 -> 36 değil, 36; beklenti 0.85/0.75) yapı hasarına (`_applyStructureDamage`) uygulanmıyor. Ek olarak `fp_combat.js:89-91` (`stun` shove) ve `abilities.js:107` (`knock`) yalnızca duvar (`code 1/2`) kontrolü yaptığı için düşmanları katı kule/kamp/kale gövdesinin merkezine (0.42 birim!) itebiliyor.",
+      "evidence": "sim_agent_7.js S7 çıktısı: step3TotalHits=5, step3UnitHits=[66,28,12,5], step3StructHit={k:'s', dmg:46} (expectedFullPowerStructDmg=46); starvingUnitHitDmg=36 vs normalUnitHitExpected=41, starvingStructHitDmg=29 (tam normal hasar); stunShoveDistToTowerBefore=14 -> After=0.42 (towerSolidRadius=13.73, shovedInsideSolidTower=true).",
+      "root_cause": "server/heroes/fp_combat.js:147-155 yapı vuruşunu birim döngüsünden bağımsız tam `power` ile çalıştırıyor; server/blitz.js:4676-4681 `_applyStructureDamage` içinde `starving` debuff kontrolü yok; fp_combat.js:90 ve abilities.js:107 itme hedefinde `c._isInsideSolidStruct` denetimi eksik.",
+      "severity": "P2",
+      "title": "FP Saldırısında Birim+Yapı Çift Hasar, Yapıda Starving Eksikliği ve İtme ile Bina İçine Sokma"
+    },
+    {
+      "description": "`client/js/fp/hud.js:468-470` `filter === 'all'` ile `follow` açıldığında yalnızca `followCnt.all`'u güncelliyor, `infantry/archer/cavalry` sayaçlarını 0 bırakıyor; anında `T` ile sınıf değiştiren oyuncu aktif takibi kapalı görüyor. Ayrıca HUD `cnt > 0` iken 'Takipte' gösterirken sunucu `list.every(u => u.followHero)` ile toggle kararı verdiği için kısmi takipte veya yeni asker doğduğunda 'Takipte' yazan düğmeye basmak takibi kapatmak yerine açıyor. Sunucu tarafında da komutan öldüğünde `tickFollow` sadece `tickCount % 3 === 0` iken çalıştığı için takipçiler 0..2 tik (200 ms) boyunca ölü komutana `followHero=true` kalmaya devam ediyor.",
+      "evidence": "sim_agent_7.js S15 çıktısı: hudFollowCntInfantryStaleAfterAllFollow=true; S9 çıktısı: followingBeforeDeath=4 -> followStillStale1TickAfterHeroDeath=4 -> followClearedAfterTickFollow=0.",
+      "root_cause": "client/js/fp/hud.js:468-470 `res.following === true` iken alt sınıf sayaçlarını mevcut `fp.army.*` sayılarıyla güncellemiyor; server/heroes/fp_orders.js:384 `tickFollow` 3 tikte bir çalıştığından kahraman ölüm temizliği ölüm anında (`_applyUnitDamage` / `tickPlayerHeroes`) anında yapılmıyor.",
+      "severity": "P2",
+      "title": "HUD follow Sınıf Sayacı Senkron Kopması ve Komutan Ölümünde 0-2 Tik Takip Temizlik Gecikmesi"
+    }
+  ],
+  "deep_logic_flaws": [
+    {
+      "impact": "Mancınık (Tier 6) alan hasarının temel oyun tasarım kuralı (doğrudan vuruş > sıçrama) tersine döner; mevzi tutan Şövalye doğrudan isabetten 21 (Lv.5'te 12) yerken sıçramadan 23 (Lv.5'te 13) yer. Oyuncunun kalkanlı/mevzili tankları doğrudan hedef yerine sıçrama alanında daha hızlı erir.",
+      "math_or_logic_issue": "Doğrudan vuruş: D_direct = scaleTowerDamage(36) * 0.70(paladin) * 0.85(defensive) = 36 * 0.595 = 21.42 -> 21 (Lv.5: 20 * 0.595 = 11.9 -> 12). Sıçrama (isCleave: true): D_splash = scaleTowerDamage(round(36 * 0.65)) = scaleTowerDamage(23) = 23 (Lv.5: 23 * 0.68 * 0.80 = 12.51 -> 13). 0.65 > 0.70 * 0.85 (= 0.595) eşitsizliği nedeniyle sıçrama dirençleri atladığında matematiksel olarak her zaman doğrudan vuruşu geçer (D_splash / D_direct = 0.65 / 0.595 = 1.092x).",
+      "title": "Mancınık Sıçrama Hasarı Eşitsizliği (0.65 > 0.70 × 0.85 = 0.595)"
+    },
+    {
+      "impact": "`follow` modunda komutan tam doğu (fx=1, fy=0) veya batı (fx=-1, fy=0) yönüne her baktığında/yürüdüğünde takip eden ordu 45° güneydoğu veya güneybatı eksenine sapar, komutanın arka koridoru yerine yan/çaprazına yığılır.",
+      "math_or_logic_issue": "`fp_orders.js:415` `fy = (hero.fy || 1) / hd` ifadesinde `hero.fx = ±1, hero.fy = 0` iken `hd = 1`, ancak `0 || 1 = 1` olduğundan sonuç vektörü `(±1, 1)` olur (`||v|| = √2`). `updateFollowEscort` bunu normalize ettiğinde `(±1/√2, 1/√2)` elde edilir: `atan2(1/√2, ±1/√2) = ±45°` sabit faz hatası ve `dot(gerçek, hatalı) = cos(45°) = 0.707`.",
+      "title": "tickFollow Yön Vektöründe 0-Falsy Tekilliği ve 45° Sabit Faz Hatası"
+    },
+    {
+      "impact": "Ağır saldırı (24 stamina, 1.15s cd) normalde `1.15 - 0.70 = 0.45s * 20 = +9` stamina geri kazanıp vuruş başına net `-15` stamina eriterek 6-7 vuruşta nefesi tüketirken, çık-gir hilesiyle her vuruş arası `1.15 * 20 = +23` stamina geri kazanılır (net sadece `-1` stamina/vuruş!). Sonuçta oyuncu kesintisiz 100+ ağır saldırı zinciri kurabilir (+%27.3 ölçülen 15s DPS artışı, uzun çatışmada +%100+ ağır saldırı oranı).",
+      "math_or_logic_issue": "`control.js:100` `restAt` zaman damgasını bırakırken kaydetmediği için regen integrali `∫_{t_0 + 0.7}^{t_1} 20 dt` yerine `∫_{t_0}^{t_1} 20 dt` olarak hesaplanır; her çık-gir döngüsü sabit `0.7 * 20 = +14` bedava stamina üretir (`ΔS_normal = -24 + 9 = -15` vs `ΔS_exploit = -24 + 23 = -1`).",
+      "title": "Possess Çık-Gir Döngüsünde RegenDelay İntegral Kaçağı (+14 Bedava Stamina / Döngü)"
+    },
+    {
+      "impact": "Atlı (`knight`) sınıfının imza mekaniği olan 1.55× Hücum Şarjı, kendi doğal aggro yarıçapında ve piyade eşlikli karma ordularda neredeyse hiç tetiklenemez; ayrıca `atkTimer > 0` iken temas eden şarjlı atlının tüm birikimi silinir.",
+      "math_or_logic_issue": "Şarj koşulu `runTime >= 1.1 sn` ve `speed >= 65` gerektirir. Atlı kendi hızıyla (`96` veya sprintli `105.6`) `1.1 sn` biriktirmek için temas menzili (`26`) hariç en az `110..116` birim kesintisiz `run` mesafesi ister -> toplam başlangıç mesafesi `>= 136..142` birim. Ancak atlı aggro yarıçapı `96` (`aggressive` `110`) olduğu için `d_koşu <= 110 - 26 = 84` birim -> `t_run <= 0.79 sn < 1.1 sn`. Karma orduda ise `groupSpeed = 46 * 1.15 = 52.9 < 65` (`walk`) ve `_holdsCavalry` `d = 45`'e kadar yavaşlattığından `t_run <= 0.2 sn`.",
+      "title": "Atlı Şarj Mesafesi (≥136 Birim) vs Aggro (96-110) ve Karma Ordu Kısıtı Çelişkisi"
+    },
+    {
+      "impact": "FP komutan `breach` attığında sunucu 500 ms boyunca `tickControl` işletmediği için dalış bitiş anında `u.ctl.gx/gy` (eski konum) ile `u.wx/wy` (yeni konum, +150 birim) arasında çelişki oluşur ve ilk tikte 2.5× zaman adımıyla komutan geri çekilir. Ayrıca dalış sırasında sunucu stamina yenilemezken istemci yeniler.",
+      "math_or_logic_issue": "`tickControl` çalışmadığı ΔT = 0.5 sn boyunca `k.wall` güncellenmez; dalış bitimindeki ilk tikte `k.late = clamp(k.late + (now - k.wall)/1000 - dt, -0.03, 0.15)` = `+0.15 sn` olur -> efektif `dt_eff = 0.10 + 0.15 = 0.25 sn` (`2.5×` hız ve regen sıçraması). Aynı anda `u.ctl.gx = x_start` kaldığı için `dx = x_start - (x_start + 150) = -150` yönünde geri hareket uygulanır.",
+      "title": "tickHeroDash vs tickControl Durum Makinesi Senkron Kopması (Wall-Clock & Hedef Konum Çelişkisi)"
+    },
+    {
+      "impact": "Aynı maçta ilk 10 karakteri ortak iki token kullanıldığında `players` haritasında 1. oyuncu silinip 2. oyuncuyla birleşir; 20 birim tek sahip kimliğinde toplanır ve 1. oyuncunun eski soketi `heroAbility` ile 2. oyuncunun kahramanını kontrol edebilir.",
+      "math_or_logic_issue": "Token alanı `64` karakter (`db.js:246`), ancak maç içi oyuncu kimliği `slice(0, 10)` (`blitz.js:1792, 6845`) ile `p_<10 char>` anahtarına indirgenir. `tokenToPlayerId` tam token'ı aynı çarpışan `id`'ye eşlediğinden `_attachPlayers` iki farklı sokete aynı `playerId`'yi atar ve ikinci `attachSocket` birincinin `socketId`'sini ezer.",
+      "title": "Oyuncu Kimliği Önek Kırpma (slice(0,10)) Bijection İhlali"
+    }
+  ],
+  "exact_file_and_line": [
+    "server/heroes/abilities.js:14-57 (useAbility: staggerUntil & status kontrolü yok, satır 36 çıplak Number(wx/wy) TypeError crash)",
+    "server/heroes/abilities.js:60-98 (tickDash: satır 63-70 end() u.ctl.gx/gy/wall/block sıfırlamaz; satır 87-88 parry dmg===0 kontrolü olmadan knock() çağırır ve stagger sonrası dash'i kesmez)",
+    "server/heroes/abilities.js:101-113 (knock: satır 107 _isInsideSolidStruct kontrolü yok; satır 112 o.staggerUntil Math.max olmadan uzun stagger'ı kısaltır ve HERO_STAGGER_GAP uygulamaz)",
+    "server/heroes/fp_orders.js:383-453 (tickFollow: satır 384 3 tikte bir çalışma gecikmesi; satır 415 fy = (hero.fy || 1) / hd falsy 0 bugı -> 45° sapma)",
+    "server/heroes/fp_orders.js:459-570 (executeHeroOrder: sersem/dalış kontrolü yok; satır 486 list.every toggle kuralı HUD ile uyumsuz)",
+    "server/heroes/fp_combat.js:46-50 (fightState & clock: wall-clock vs c.elapsed ayrışması)",
+    "server/heroes/fp_combat.js:79-92 (stun: satır 90 _isInsideSolidStruct kontrolü yok -> düşmanı kule/kamp içine iter)",
+    "server/heroes/fp_combat.js:147-155 (attack: A.max birim sonrası nearestStructure ile falloff'suz tam güçte ek yapı/in hasarı)",
+    "server/heroes/fp_combat.js:192-216 (modifyIncoming: satır 201-208 parry'de HERO_STAGGER_GAP/fpStunAt yok ve isCleave ayrımı yok -> paladin cleave parry ediliyor)",
+    "server/heroes/control.js:77-107 (possess/release: satır 100 restAt ve tired kaydedilmiyor -> çık-gir regenDelay 0.7s bypass + stamina=15 iken tired=true bozulması)",
+    "server/heroes/control.js:128-183 (tickControl: satır 135 k.late breach sonrası +0.15s şişerek dt=0.25s sıçraması üretir)",
+    "server/blitz.js:289-300 (isCamp(99) === true nedeniyle Ana Kale structLogicalCenter 6.79 birim güneye kayık)",
+    "server/blitz.js:632-636 (handleHeroAbility: status !== 'running' yerine yalnızca status === 'ended' reddediliyor)",
+    "server/blitz.js:1792 & server/blitz.js:6845 (claimSlot & startFromLobby: p_${token.slice(0,10)} token önek çarpışması)",
+    "server/blitz.js:2391, 2403, 2460, 2514, 2564, 2675, 2763, 3013 (RTS komutlarında çıplak Number() dönüşümü -> bozuk nesneyle TypeError crash)",
+    "server/blitz.js:4497-4510 (_hasShieldWall: satır 4503 yalnızca ownerId eşleşmesi, müttefik piyadeleri dışlar)",
+    "server/blitz.js:4522-4532 & server/blitz.js:5979-5990 (_applyUnitDamage isCleave + _tickTowers mancınık sıçraması: paladin/shieldWall/defensive/starving azaltmaları atlanır -> sıçrama > doğrudan vuruş)",
+    "server/blitz.js:4655-4672 (Paladin %35 cleave: parry ile dmg===0 olduğunda bile Math.max(1,0)=1 hasar uygular)",
+    "server/blitz.js:4676-4681 (_applyStructureDamage: açlık/starving debuff kontrolü yok)",
+    "server/blitz.js:5068-5072 (_tickUnits: tickHeroDash, tickControl ve staggerUntil öncesinde çalışır -> stagger bypass & tickControl donması)",
+    "server/blitz.js:5953 (_tickTowers: code=17 Sınır Karakolu için structLogicalCenter yerine isoToLogical(st.gx, st.gy) -> 6.79 birim kayma)",
+    "server/unit_mechanics.js:135-140 (atlı şarjı soldier sönümlemesi targetShield kontrolü olmadan her izole kılıçlıya uygulanıyor)",
+    "server/unit_mechanics.js:535-567 (finalizeMotionTick: satır 566 u.state === 'attack' ve atkTimer > 0 iken knight u.runTime = 0 silinip şarj yakılıyor)",
+    "server/index.js:187-192 (continent:heroAbility: rate-limit yok, heroCtx çift sekme kontrolü yok, try/catch yok)",
+    "client/js/fp/hud.js:411-415, 466-476, 574-584 (followCnt alt sınıf senkron kopması + satır 580-581 HUD yetenek tıklamalarının input.js:278 tarafından silinmesi)",
+    "client/js/fp/input.js:278 (i.warcryEdge = edgeW; i.breachEdge = edgeG her kare hud.js tıklamalarını ezer)",
+    "client/js/fp/combat.js:180-198 (breach sunucu reddinde C.readyAt geri alınmıyor)",
+    "client/js/fp/motion.js:238 (on('denied') 600 ms içinde herhangi bir alakasız denied olayında aktif breach dalışını iptal eder)",
+    "client/js/heroBar.js:65-72 (cast in-flight kilidi yok, hızlı spamda çoklu paket gönderir)"
+  ],
+  "perf_metrics": [
+    {
+      "metric": "200x FP HeroOrder Ardışık Spam (Sunucu)",
+      "notes": "8 emir × 4 sınıf filtresi rotasyonlu A* + slot çözümleme (sim_agent_7.js S9)",
+      "value": "86.57 ms toplam (0.433 ms / emir)"
+    },
+    {
+      "metric": "Canlı WebSocket Possess & HeroAttack RTT",
+      "notes": "http://127.0.0.1:3000 canlı lobi->maç akışında gerçek Socket.IO ACK gecikmesi",
+      "value": "Possess: 2.4 ms · HeroAttack: 1.2 ms"
+    },
+    {
+      "metric": "Canlı Rate-Limit Denetimi (Burst Spam)",
+      "notes": "continent:heroAbility rate-limit içermez; heroOrder (burst 8) ve heroAttack (burst 6) sınırlar",
+      "value": "heroAbility: 0/25 engellendi · heroOrder: 7/15 engellendi · heroAttack: 7/12 engellendi"
+    },
+    {
+      "metric": "Possess Çık-Gir Stamina Exploit DPS Kazancı (15s)",
+      "notes": "Normal: 11 ağır saldırı (1122 hasar, 0 stm) vs Relog: 14 ağır saldırı (1428 hasar, 64 artan stm)",
+      "value": "+%27.3 ağır saldırı ve hasar (+64 kalan stamina)"
+    },
+    {
+      "metric": "Mancınık Sıçrama vs Doğrudan Hasar Oranı (Defensive Paladin)",
+      "notes": "Sıçrama hasarı dirençleri atladığı için doğrudan vuruştan yüksek çıkıyor",
+      "value": "Lv.1: 23 vs 21 (+%9.5) · Lv.5: 13 vs 12 (+%8.3)"
+    },
+    {
+      "metric": "Okçu Yaylım Overkill Testi (10 Okçu vs 2×10 HP Hedef)",
+      "notes": "_tickUnits sıralı döngü sayesinde ilk 2 ok hedefleri silince kalan 8 okçu boşa ok harcamadı",
+      "value": "2 ok atıldı / 0 boşa giden ok (0% overkill)"
+    },
+    {
+      "metric": "FP Emir × Filtre Matrisi Doğrulama (8×4)",
+      "notes": "Deterministik S9 (32/32) + Canlı Sunucu Tur 2 (8 emir + 3 sınıf filtresi tam geçiş)",
+      "value": "32/32 geçti (0 hata)"
+    },
+    {
+      "metric": "Malformed JSON Number() Crash Oranı",
+      "notes": "{\"toString\":1,\"valueOf\":1} payload'ı ile 6/6 unprotected handler TypeError fırlattı; num() kullanan 2/2 handler sağlam",
+      "value": "6/6 çöktü (abilities:breach + 5 RTS komutu)"
+    }
+  ],
+  "reasoning_summary": "Ajan 7 olarak komutan aktif yetenekleri (`warcry` [F], `breach` [G]), FPS ordu emirleri (`follow`, `behind`, `flank`, `surround`, `charge`, `hold`, `reform`, `retreat` × `all`/`infantry`/`archer`/`cavalry`), birinci şahıs savaş/stamina/parry mekanikleri ve asker sınıf yeteneklerini (okçu, atlı, şövalye/kılıçlı, mancınık) hem kaynak kod düzeyinde (13 sunucu + istemci dosyası) hem de iki turlu deterministik simülasyon (16 senaryo) + canlı `http://127.0.0.1:3000` Socket.IO stres testi (`sim_agent_7.js`) ile doğruladım. Toplamda 4 adet P0, 8 adet P1 ve 4 adet P2 somut, sayısal olarak kanıtlanmış hata tespit edildi: (1) `abilities.js:36` ve RTS komutlarındaki çıplak `Number()` dönüşümü geçerli bir JSON nesnesiyle (`{\"toString\":1,\"valueOf\":1}`) sunucuyu yakalanmamış `TypeError` ile çökertebiliyor; (2) `fp_orders.js:415` `tickFollow` içindeki `hero.fy || 1` falsy hatası doğu/batı hareketinde %100 45° ordu sapmasına yol açıyor; (3) FPS HUD üzerindeki Nara/Yarma tıklamaları her karede `input.js:278` tarafından ezildiği için tamamen işlevsiz; (4) `blitz.js:1792, 6845` `p_${token.slice(0,10)}` kısaltması ortak önekli tokenlarda krallık ezilmesine ve canlı sunucuda FPS kilitlenmesine yol açıyor. Ek olarak sersemlemiş komutanın `breach` ile stagger'ı bypass etmesi, `breach` vs parry çarpışması, FPS `breach` sonrası 18 birim rubberband ve 2.5× `dt` sıçraması, `possess` çık-gir ile `regenDelay` bypass edilerek +%27.3 ağır saldırı/sonsuz stamina kazanımı, mancınık sıçramasının `defensive paladin` üzerinde doğrudan vuruştan fazla hasar vermesi (`23 > 21`, `13 > 12`), `continent:heroAbility`'de rate-limit ve çift sekme (`heroCtx`) koruması eksikliği, parry `HERO_STAGGER_GAP` bypass'ı, paladin cleave parry/0-hasar cleave hatası, atlı şarjının `atkTimer > 0` iken silinmesi ve `isCamp(99)` Ana Kale 6.79 birim merkez kayması kanıtlandı. Olumlu olarak: ölü komutana karşı tüm yetenek/emir/saldırı korumaları sağlam, Kale Sv.5 ölüm-doğuşta yetenek bekleme süresi korunuyor (`40s -> 18.7s`), okçu yaylımında 10 okçu 2 düşük canlı hedefe 0 overkill (tam 2 ok) ile ateş ediyor ve canlı sunucuda 8 FP emri × sınıf filtreleri 1.2–2.4 ms RTT ile tutarlı çalışıyor. Git çalışma ağacı sıfır değişiklikle temiz bırakıldı.",
+  "repro_steps": [
+    "1. Deterministik & canlı tam test paketini (SALT-TEST) çalıştır: `node C:\\Users\\Emircan\\.gemini\\antigravity\\brain\\68355ff5-1298-4c1e-8c59-d05de8c7bbeb\\scratch\\sim_agent_7.js` (canlı sunucu http://127.0.0.1:3000 ayakta iken).",
+    "2. P0 Number() DoS crash repro (izole): `c.handleHeroAbility('pA', { ability: 'breach', wx: JSON.parse('{\"toString\":1,\"valueOf\":1}'), wy: 100 })` çağrısı `TypeError: Cannot convert object to primitive value` fırlatır (server/index.js:191'de try/catch yok).",
+    "3. P0 tickFollow 45° sapma repro: FP modunda komutanı `fx=1, fy=0` yönüne döndürüp `follow` [Q] ver ve 12 tik doğuya sür -> `hero._followState` `{fx:0.7071, fy:0.7071}` olur, ordu 45° çapraza dizilir.",
+    "4. P0 HUD yetenek butonu repro: FPS modunda `Tab` ile taktik imleci açıp ekrandaki `Nara [F]` veya `Yarma [G]` kutusuna tıkla -> `hud.js:580` `fp.in.warcryEdge=true` yazar, sonraki rAF karesinde `input.js:278` bunu `false` ile ezer, yetenek tetiklenmez.",
+    "5. P0 Token-10 çarpışma repro: `startFromLobby([{ token: 'sharedpref_user1', slotIndex: 0 }, { token: 'sharedpref_user2', slotIndex: 1 }])` -> her iki oyuncu `p_sharedpref` olur, `players.size === 1`, 20 birim tek kimlikte karışır; canlı sunucuda 1. sokette `possess`/`heroOrder` 'Aktif krallık bulunamadı.' dönerken `heroAbility` 2. oyuncunun kahramanını tetikler.",
+    "6. P1 Stagger-Bypass & Breach-Parry repro: `heroA.staggerUntil = c.elapsed + 2.0` iken `handleHeroAbility('pA', { ability: 'breach', wx, wy })` çağır ve 6 tik yürüt -> komutan sersemken 150 birim fırlayıp 84 hasar vurur. Rakip FP komutan kalkanla parry penceresindeyken `breach` at -> 0 hasar + parry stagger oluşmasına rağmen savunan 15.78 birim savrulup 0.7s sersemler, saldıran dalmaya devam eder.",
+    "7. P1 Possess çık-gir stamina exploit repro: 150 tik (15s) boyunca her başarılı ağır saldırıdan sonra `handlePossess('pA', { on: false })` + `handlePossess('pA', { on: true })` uygula -> normal 11 ağır saldırı (0 stm) yerine 14 ağır saldırı (64 stm) elde edilir.",
+    "8. P1 Mancınık sıçrama paradoksu repro: `code=6` mancınık menziline 2 adet `defensive` `paladin` (biri 40u, diğeri 52u mesafede) koyup `_tickTowers(0.1)` çalıştır -> doğrudan vurulan 21 (Lv.5'te 12), sıçramayla vurulan 23 (Lv.5'te 13) hasar alır.",
+    "9. P1 Canlı çift sekme & rate-limit repro: Aynı tokenla 2. soketi `auth` ile bağla; eski soketten `continent:heroOrder` ('Aktif krallık bulunamadı.') reddedilirken `continent:heroAbility` (`breach`) `{ ok: true, cd: 28 }` ile kabul edilir; 25 ardışık `heroAbility` spamında 0 rate-limit döner."
+  ],
+  "role": "Komutan Skilleri & Asker Sınıf Yetenekleri Oyuncusu",
+  "tested_modules_or_flows": [
+    "server/heroes/abilities.js (warcry, breach, tickDash, knock, botAbilities, abilityLeft)",
+    "server/heroes/fp_orders.js (follow, behind, flank, surround, charge, hold, reform, retreat × all/infantry/archer/cavalry, tickFollow, findAimedTarget)",
+    "server/heroes/fp_combat.js (3-hit kombo, heavy, stamina, block, parry, riposte, stun, nearestStructure, lineClear, coneScore)",
+    "server/heroes/control.js (possess, release, heroInput, tickControl, spendStamina, regenDelay, tired)",
+    "server/heroes/index.js & server/heroes/commander.js (heroLevelMult, respawn, onCastleLevelUp, heroSummary)",
+    "server/unit_mechanics.js (CombatMath, VET_BALANCE, ZoneSovereigntyAI, SteeringAndCrowd.finalizeMotionTick)",
+    "server/blitz.js (_tick, _tickUnits, _tickTowers, _applyUnitDamage, _applyStructureDamage, _hasShieldWall, Paladin Cleave, Knight Charge, Archer Volley, Catapult Splash, handleHeroAbility/Possess/Attack/Order, handleCommandUnits/Stop/Stance/Reform, startFromLobby/claimSlot)",
+    "server/index.js (Socket.IO continent:heroAbility, continent:possess, continent:heroInput, continent:heroAttack, continent:heroOrder rate-limit ve heroCtx doğrulaması)",
+    "client/js/heroBar.js & client/js/main.js (RTS F/G kısayolları, nişan alma, cast)",
+    "client/js/fp/hud.js, client/js/fp/input.js, client/js/fp/combat.js, client/js/fp/motion.js, client/js/fp/net.js, client/js/fp/index.js (FPS HUD yetenek/emir butonları, Tab taktik imleç, rAF yürütme sırası, breach/denied etkileşimi)",
+    "Canlı Sunucu http://127.0.0.1:3000 (Socket.IO özel lobi -> deploy -> running -> possess -> 8 FP emri × 4 filtre -> spam/rate-limit -> çift sekme bypass)"
+  ]
+}

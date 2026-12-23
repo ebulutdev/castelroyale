@@ -4,12 +4,13 @@
 // Tazeleme: nişan, pusula, yön yayları her kare · hedef listesi, tehdit yönleri ve pusula işaretleri paketle (10 Hz)
 //           küçük harita 5 Hz (aradaki kareler tuvali kaydırır, takılma görünmez).
 // Vurulan yerin üstündeki hasar sayıları sahnenin içindedir (juice.js).
-import { fp, MODE, on } from './state.js';
-import { lx2x, ly2z, grid2x, grid2z, LX } from './coords.js';
+import { fp, MODE, on, emit } from './state.js';
+import { lx2x, ly2z, x2lx, z2ly, grid2x, grid2z, facingFromYaw, LX } from './coords.js';
 import { hypot } from './mathpool.js';
 import { loadPack } from './pack.js';
 import { store } from '../store.js';
 import { compute, nextFrame } from './jobs.js';
+import { pressSkill } from './input.js';
 
 const DIR = new URL('../../assets/fp/', import.meta.url).href;
 const DEG = 180 / Math.PI, RAD = Math.PI / 180;
@@ -23,12 +24,33 @@ const SEASON_PATHS = {
   winter: 'M10 2.5v15M3.5 6.25l13 7.5M16.5 6.25l-13 7.5M8 4l2 2 2-2M8 16l2-2 2 2',
 };
 const STRUCTS = { 1: 'Ahşap duvar', 2: 'Taş duvar', 3: 'Okçu kulesi', 4: 'Ateş kulesi', 5: 'Çift kule', 6: 'Mancınık', 11: 'Atlı kampı', 12: 'Okçu kampı', 13: 'Maden', 14: 'Aşevi', 15: 'Gözcü kulesi', 16: 'Oduncu', 17: 'Karakol', 99: 'Kale' };
-// Üçüncü alan 1: kısa listede de görünür. Yeteneklerin tuşu ve adı çubuğun kendisinde yazar
+// Üçüncü alan 1: kısa listede de görünür. Yeteneklerin ve ordu emirlerinin tuşu kendi düğmesinde yazar
 const TIPS = [['WASD', 'Yürü'], ['Shift', 'Koş'], ['Sol tık', 'Saldır'], ['Sağ tık', 'Kalkan', 1], ['Sağ + Sol', 'Ağır vuruş', 1], ['[ ]', 'Fare hızı'], ['ESC', 'Kuşbakışı', 1]];
 const TIPS_KEY = 'kule_fp_tips';      // kaç kez girildi: ilkinde tam liste, sonra kısası
 // Yetenek çubuğu: tuş sırası klavyedeki gibi. Sunucunun tanımadığı yeteneğin yuvası gizlidir
 const HERO = 'commander';
 const SKILLS = [['warcry', 'Q', 'Nara'], ['shieldwall', 'E', 'Duvar'], ['quake', 'R', 'Darbe'], ['rally', 'F', 'Boru'], ['breach', 'G', 'Yarma']];
+// Ordu emirleri (server/heroes/fp_orders.js) ve emri alacak sınıf. Tuşları input.js okur: C, 1–7, T; Tab imleçle tıklatır
+const ORDERS = [
+  ['follow', 'C', 'Beni Takip Et', 'Ordu sen nereye gidersen arkandan gelir; yeniden basınca bırakır',
+    'M10 2l2.6 3.4H7.4L10 2zM5.5 10.2L10 6.8l4.5 3.4-1.2 1.6L10 9.3l-3.3 2.5-1.2-1.6zm0 4.6L10 11.4l4.5 3.4-1.2 1.6L10 13.9l-3.3 2.5-1.2-1.6z'],
+  ['behind', '1', 'Arkama Diz', 'Arkanda üç sıra saf tutar: piyade önde, okçu geride, atlı kanatta',
+    'M10 3l3 4H7l3-4zm-6 8h12v2H4v-2zm2 4h8v2H6v-2z'],
+  ['flank', '2', 'Yanıma Diz', 'Sağına ve soluna dizilir, önün açık kalır',
+    'M10 5a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM2.5 8h4v2.5h-4V8zm0 4h4v2.5h-4V12zm11-4h4v2.5h-4V8zm0 4h4v2.5h-4V12z'],
+  ['surround', '3', 'Yanıma Çağır', 'Çevrende koruma çemberi kurar',
+    'M10 7.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6zM10 2v2.4M10 15.6V18M2 10h2.4M15.6 10H18M4.3 4.3l1.7 1.7M14 14l1.7 1.7M15.7 4.3L14 6M6 14l-1.7 1.7'],
+  ['charge', '4', 'Hücum!', 'Nişandaki düşmana, yapıya ya da ine saldırır; hedef yoksa baktığın yöne ilerler',
+    'M10 2.2l5.5 6.3H12v9.3H8V8.5H4.5L10 2.2z'],
+  ['hold', '5', 'Mevzi Tut', 'Bulunduğu yerde durur ve savunur',
+    'M10 2.2L16 4.6v4.9c0 4-2.6 6.7-6 8-3.4-1.3-6-4-6-8V4.6l6-2.4z'],
+  ['retreat', '6', 'Üsse Çekil', 'En yakın kalene ya da karakoluna hızla döner',
+    'M4.5 2.5h2.2v15H4.5v-15zm3 1.2H16l-2.6 3.6L16 10.9H7.5V3.7z'],
+  ['reform', '7', 'Saf Hizala', 'Dağınık ordu bulunduğu yerde sıkı safa girer',
+    'M3 5.5h14v2.2H3V5.5zm2 4h10v2.2H5V9.5zm-2 4h14v2.2H3v-2.2z'],
+];
+const KINDS = [['all', 'Tümü'], ['infantry', 'Piyade'], ['archer', 'Okçu'], ['cavalry', 'Atlı']];
+const ORDER_GAP = 135;                // ms: sunucu saniyede en çok 8 emir alır
 
 const COMP_DEG = 150;                 // pusulanın gösterdiği açı
 const SEAM = 8;                       // şeritte 0° bu kadar içeridedir: K harfi dikiş yerinde kesilmesin
@@ -69,11 +91,17 @@ let arcI = 0, rowI = 0, lossI = 0;
 // Son yazılanlar (değişince yaz)
 const last = {};
 let skillCfg = null, pressId = '', pressAt = -1e9, answered = -1;     // son basılan yetenek; answered: yanıtın geldiği kare
+// Ordu: sınıf başına asker sayısı ve komutanı takip edenler (sıra KINDS ile aynı, 0 = toplam)
+const armyN = new Int32Array(4), trailN = new Int32Array(4);
+let kindI = 0, orderAt = 0;
+const orderEv = { order: '', filter: 'all', count: 0, following: true, x: 0, y: 0 };
 let lastYaw = NaN, marksDirty = true, mapAt = 0, mapX = 0, mapZ = 0, lastMx = NaN, lastMz = NaN, tipsUntil = 0, unlockedAt = 0;
 
 const svgIcon = (d) => `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 const two = (d) => `<path class="o" d="${d}"/><path class="l" d="${d}"/>`;
 const skill = ([id, key, name]) => `<div class="fh-ab off" data-id="${id}"><div class="m"><img src="assets/ui/ab_${id}.webp" alt=""><i class="cd"></i><b></b><i class="act"></i><i class="rdy"></i><i class="nope"></i></div><p><kbd>${key}</kbd><span>${name}</span></p></div>`;
+const orderBtn = ([id, key, name, tip, d]) => `<button type="button" class="fh-ord ${id}" data-ord="${id}" title="${tip} [${key}]"><kbd>${key}</kbd>${id === 'surround' ? svgIcon(d) : `<svg viewBox="0 0 20 20" fill="currentColor"><path d="${d}"/></svg>`}<span>${name}</span><b></b></button>`;
+const kindBtn = ([, name], i) => `<button type="button" class="fh-kind" data-kind="${i}" title="Emri alacak sınıf: ${name} [T]"><span>${name}</span><b>0</b></button>`;
 const HTML = `
 <div class="fh-mid"><svg class="fh-threat" viewBox="-150 -150 300 300">${'<path d="M-10 -119L0 -133L10 -119L0 -124Z" opacity="0"/>'.repeat(WEDGES)}</svg></div>
 <div class="fh-arcs fh-mid">${'<svg class="fh-arc" viewBox="-100 -100 200 200"><path d="M-40 -80.6A90 90 0 0 1 40 -80.6A300 300 0 0 0 -40 -80.6Z" fill="#f0432b" stroke="#2a0906" stroke-width="1" stroke-linejoin="round"/></svg>'.repeat(ARCS)}</div>
@@ -108,6 +136,11 @@ const HTML = `
 <div class="fh-loss"><b></b><b></b><b></b></div>
 <div class="fh-why"><span></span></div>
 <div class="fh-abs">${SKILLS.map(skill).join('')}</div>
+<div class="fh-army">
+  <div class="fh-kinds">${KINDS.map(kindBtn).join('')}</div>
+  <div class="fh-ords">${ORDERS.map(orderBtn).join('')}</div>
+  <p><kbd>T</kbd><span>Sınıf</span><kbd>Tab</kbd><span>İmleç</span></p>
+</div>
 <div class="fh-tips">${TIPS.map(([k, t, kisa]) => `<span${kisa ? '' : ' class="u"'}><kbd>${k}</kbd><em>${t}</em></span>`).join('')}</div>
 <div class="fh-lock"><div class="plate"><b>Devam etmek için tıkla</b><span>Savaş sürüyor. Kuşbakışına dönmek için ESC.</span></div></div>`;
 
@@ -425,9 +458,11 @@ function onAbility(e) {
   if (!a?.on) return;
   a.left = a.max; a.hold = fp.now + 800;
   a.press.play();
+  if (e.id === 'rally') markOrder('');      // boru yeni bir emirdir
 }
 
-function onDenied(msg) {
+function onDenied(msg, what) {
+  if (what === 'order') return word(msg);
   const id = fp.in.skill || (fp.now - pressAt < 1500 ? pressId : ''), a = id ? slotOf(id) : null;
   if (!a?.on || typeof msg !== 'string') return word(msg);
   answered = fp.frame;
@@ -443,6 +478,76 @@ function onPress(id, c) {
   if (fp.c.cd) return;                       // skills.js nedeni kendisi bildirir; beklemenin son anındaki basış da onda sıraya girer
   if (a.left > 0.5) refuse(a, `${a.label} ${Math.ceil(a.left)} sn sonra hazır`);
   else if (performance.now() < c.staggerUntil) refuse(a, 'Sersemledin');
+}
+
+// ---------------------------------------------------------------- ordu emirleri
+
+/** Emri alacak sınıfı seç (KINDS sırası) */
+function setKind(i) {
+  kindI = i;
+  fp.army.filter = KINDS[i][0];
+  for (let k = 0; k < E.kinds.length; k++) E.kinds[k].el.classList.toggle('on', k === i);
+  showTrail();
+}
+
+/** Takip düğmesi: seçili sınıftan kaç asker komutanın peşinde */
+function showTrail() {
+  const n = trailN[kindI];
+  cls('trail', E.follow.el, 'on', n > 0);
+  if (last.trailN === n) return;
+  last.trailN = n;
+  E.follow.name.textContent = n ? 'Takipte' : ORDERS[0][2];
+  E.follow.num.textContent = n || '';
+}
+
+/** Son verilen emrin düğmesi yanar (takibinki asker sayısından yanar) */
+function markOrder(id) {
+  for (const o of E.ords) if (o.id !== 'follow') o.el.classList.toggle('on', o.id === id);
+}
+
+function sendOrder(ctx, id) {
+  if (fp.mode !== MODE.FPS || fp.now - orderAt < ORDER_GAP) return;
+  orderAt = fp.now;
+  const btn = E.ords.find((o) => o.id === id), [kind, name] = KINDS[kindI];
+  const x = Math.round(x2lx(fp.p.x) * 10) / 10, y = Math.round(z2ly(fp.p.z) * 10) / 10;
+  btn.press.play();
+  ctx.socket?.emit('continent:heroOrder', { order: id, filter: kind, x, y, ...facingFromYaw(fp.p.yaw) }, (r) => {
+    if (fp.mode === MODE.RTS) return;
+    if (!r?.ok) { btn.shake.play(); emit('denied', String(r?.error || 'Emir verilemedi').replace(/\.$/, ''), 'order'); return; }
+    fp.army.lastOrder = id; fp.army.lastAt = fp.now;
+    markOrder(id);
+    const msg = `${kind === 'all' ? '' : `${name} · `}${r.label} (${r.count})`;
+    word(msg);
+    addRow(OWN, msg);
+    orderEv.order = id; orderEv.filter = kind; orderEv.count = r.count; orderEv.following = r.following !== false;
+    orderEv.x = r.x ?? x; orderEv.y = r.y ?? y;
+    emit('armyOrder', orderEv);
+  });
+}
+
+/** Kendi askerlerim (paketle) */
+function countArmy(px, pz) {
+  const U = store.units, A = fp.army;
+  armyN.fill(0); trailN.fill(0);
+  A.nearby = 0;
+  for (let i = 0; i < U.length; i++) {
+    const u = U[i];
+    if (u.o !== store.myPlayerId || u.hr || u.hp <= 0) continue;
+    const k = u.t === 'archer' ? 2 : u.t === 'knight' ? 3 : 1;
+    armyN[0]++; armyN[k]++;
+    if (u.fl) { trailN[0]++; trailN[k]++; }
+    if (hypot(lx2x(u.x) - px, ly2z(u.y) - pz) < 18) A.nearby++;
+  }
+  A.total = armyN[0]; A.infantry = armyN[1]; A.archer = armyN[2]; A.cavalry = armyN[3];
+  for (let i = 0; i < E.kinds.length; i++) {
+    const k = E.kinds[i];
+    if (k.n === armyN[i]) continue;
+    k.n = armyN[i];
+    k.num.textContent = k.n;
+    k.el.classList.toggle('none', !k.n);
+  }
+  cls('noArmy', E.army, 'none', !A.total);
+  showTrail();
 }
 
 /** Ölçüler pencereden hesaplanır (fp.css'teki yerleşimle aynı sayılar): düzen okunmaz, girişte reflow olmaz */
@@ -549,7 +654,7 @@ export default {
       mapCv: $('.fh-map canvas'), cone: $('.fh-map svg'),
       hp: $('.fh-hp'), hpFill: $('.fh-hp .fill'), hpGhost: $('.fh-hp .ghost'), hpText: $('.fh-hp span'),
       stm: $('.fh-stm'), stmFill: $('.fh-stm .fill'), tips: $('.fh-tips'), lock: $('.fh-lock'), life: $('.fh-life'),
-      range: $('.fh-range'), threat: $('.fh-threat'), wedge: all('.fh-threat path'), bar: $('.fh-abs'), why: $('.fh-why span'),
+      range: $('.fh-range'), threat: $('.fh-threat'), wedge: all('.fh-threat path'), bar: $('.fh-abs'), why: $('.fh-why span'), army: $('.fh-army'),
     };
     comp.cv = document.createElement('canvas');
     comp.g = comp.cv.getContext('2d');
@@ -576,6 +681,13 @@ export default {
       shake: anim(el.querySelector('.m'), [{ transform: 'translateX(-.4em)' }, { transform: 'translateX(.35em)' }, { transform: 'translateX(-.2em)' }, { transform: 'none' }], 240, 'linear'),
       press: anim(el.querySelector('.m'), [{ transform: 'scale(.88)' }, { transform: 'none' }], 180),
     }));
+    E.kinds = all('.fh-kind').map((el) => ({ el, num: el.querySelector('b'), n: -1 }));
+    E.ords = all('.fh-ord').map((el) => ({
+      el, id: el.dataset.ord,
+      press: anim(el, [{ transform: 'scale(.94)' }, { transform: 'none' }], 180),
+      shake: anim(el, [{ transform: 'translateX(-.4em)' }, { transform: 'translateX(.35em)' }, { transform: 'translateX(-.2em)' }, { transform: 'none' }], 240, 'linear'),
+    }));
+    E.follow = { el: E.ords[0].el, name: $('.fh-ord.follow span'), num: $('.fh-ord.follow b') };
     wRot.fill(-1); wOp.fill(0); wCls.fill(0); skillCfg = null; readSkills();
     all('.fh-arc').forEach((el, i) => { arcs[i].el = el; arcs[i].at = -1; });
     all('.fh-feed div').forEach((el, i) => { const r = rows[i]; r.el = el; r.sw = el.firstChild; r.txt = el.lastChild; r.at = r.slot = -1; });
@@ -584,6 +696,14 @@ export default {
     const btn = $('.fh-exit');
     btn.addEventListener('pointerdown', (e) => e.stopPropagation());
     btn.addEventListener('click', (e) => { e.stopPropagation(); ctx.exitFp('düğme'); });
+    // Tab imleciyle tıklananlar (savaşırken fare kilitlidir, tıklama buraya gelmez)
+    const tap = (el, fn) => {
+      el.addEventListener('pointerdown', (e) => e.stopPropagation());
+      el.addEventListener('mousedown', (e) => { e.stopPropagation(); e.preventDefault(); });      // odak düğmeye geçmesin
+      el.addEventListener('click', (e) => { e.stopPropagation(); const b = e.target.closest('button, .fh-ab'); if (b) fn(b.dataset); });
+    };
+    tap(E.army, (d) => { if (d.ord) sendOrder(ctx, d.ord); else setKind(+d.kind); });
+    tap(E.bar, (d) => pressSkill(d.id));
 
     ctx.hudRoot.append(root);
     // Yazı tipi gelmeden şeride harf çizilirse yedek tiple kalır; çevrimdışıyken beklemeden sürer
@@ -617,6 +737,8 @@ export default {
     if (skillCfg !== store.config) readSkills();
     for (const a of E.abs) { a.hold = 0; syncSkill(a, true); }
     pressId = ''; pressAt = -1e9; answered = -1; tipsCounted = false;
+    orderAt = 0; fp.army.lastOrder = ''; fp.army.lastAt = 0;
+    setKind(0); markOrder('');
     wD.fill(1e9); drawThreat();
     cls('kisa', E.tips, 'kisa', seen > 0);
     for (const r of rows) { r.at = r.slot = -1; r.el.style.opacity = '0'; }
@@ -672,6 +794,7 @@ export default {
     }
     marksDirty = true;
     drawThreat();
+    countArmy(px, pz);
     if (skillCfg !== store.config) readSkills();
     for (let i = 0; i < E.abs.length; i++) syncSkill(E.abs[i], false);
 
@@ -727,6 +850,8 @@ export default {
     bar('stm', E.stmFill, p.stamina / (p.staminaMax || 100));
     cls('stmLow', E.stm, 'low', p.stamina < (fp.cfg?.stamina?.recover ?? 22));
     if (fp.in.skill) onPress(fp.in.skill, c);
+    if (fp.in.filterCycleEdge) { setKind((kindI + 1) % KINDS.length); word(`Emri alacak: ${KINDS[kindI][1]}`); }
+    if (fp.in.orderEdge) sendOrder(ctx, fp.in.orderEdge);
     const dt = fp.dt * (store.timeScale || 1);
     for (let i = 0; i < E.abs.length; i++) updateSkill(E.abs[i], dt);
 
@@ -747,6 +872,7 @@ export default {
 
     // İpuçları ve kaybolan fare kilidi
     const fps = fp.mode === MODE.FPS;
+    cls('tac', root, 'tactical', fp.in.tactical);
     cls('tips', E.tips, 'on', fps && now < tipsUntil);
     if (fps && !tipsCounted && now >= tipsUntil) {     // liste sonuna kadar göründüyse sayılır: hemen çıkan, ilk listeyi yeniden görür
       tipsCounted = true; seen++;

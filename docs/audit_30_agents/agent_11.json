@@ -1,0 +1,246 @@
+{
+  "agent_id": "agent_11",
+  "architectural_fix_plan": [
+    "1. (P0) Lobi Hayalet Üye ve Zombi Oda Sızıntısı Kapatması (server/lobby.js): onDisconnect() içinde deploy durumundayken _maybeShortenDeploy() çağır ve bağlı insan kalmazsa (connectedCount() === 0) _finishDeploy() yeni BlitzContinent başlatmak yerine lobiyi temizle/kapat. onMatchEnded() ve returnToLobby() geçişlerinde connected === false olan tüm üyeleri ya hemen çıkar ya da her biri için memberGraceMs zamanlayıcısı başlat. leave() içinde _humans() yerine bağlı insanları (connectedCount()) kontrol et; bağlı insan 0 ise botları temizle ve emptyLobbyTtlMs sayacını mutlaka kur. updateSettings() içinde rulesChanged olduğunda botların (m.isBot) ready bayrağını sıfırlama.",
+    "2. (P0) Hayalet/Eski Soket Yetki Aşımı ve Oda Temizliği (server/index.js, server/blitz.js, server/lobby.js): BlitzContinent.attachSocket() ve Lobby.join() eski socketId'yi io.sockets.sockets.get(oldId) üzerinden bulup continent.roomName ve lobby:${id} odalarından çıkaracak, oldSock.data.continentId / playerId / lobbyId alanlarını temizleyecek ve tek aktif soket (single-session) kuralını zorunlu kılacak. server/index.js içinde TÜM continent:* RTS olayları ve lobbyGuard() (özellikle lobby:leave) için activePlayer.socketId === socket.id / member.socketId === socket.id doğrulaması ekle. Aynı sokette farklı token ile yeniden auth gelirse önce eski token için lobbies.onDisconnect() + continent.handleDisconnect() çalıştır.",
+    "3. (P0) Token İlk-10-Karakter PlayerId Çakışması Kapatması (server/blitz.js, server/db.js): startFromLobby() ve claimSlot() içinde playerId üretimini p_${token.slice(0, 10)} yerine kriptografik özet (örn. p_${crypto.createHash('sha256').update(token).digest('hex').slice(0, 12)}) veya benzersiz monotonic ID + tokenToPlayerId eşlemesi yap; aynı id çakışmasına karşı _createPlayerEntity() içinde benzersizlik kontrolü ekle.",
+    "4. (P0) net.js pn=0 Boş Ring Slot Işınlanması ve Geriye pn Kabulü Kapatması (client/js/fp/net.js, server/heroes/control.js): net.js onState() içinde if (h.pn <= 0 || h.pn <= lastPn || seq[i] !== h.pn) return; kuralını uygula ve enter() sırasında rx/rz/rs dizilerini de sıfırla. control.js possess() + heroInput() protokolüne monotonik possessGen (oturum sayacı) ekle; böylece duplicate possess veya yeniden giriş sonrası geciken eski heroInput paketleri yeni oturumun k.n sayacını zıplatıp kilitleyemez; ayrıca n için Number.isSafeInteger(n) && n > k.n kontrolü koy.",
+    "5. (P1) Stamina Hesabı, Tired Eşiği ve motion.js/net.js Uzlaştırma Senkronizasyonu (server/heroes/control.js, client/js/fp/motion.js, client/js/fp/net.js, client/js/fp/index.js): control.js tickControl() içinde krediyle harcanan gerçek koşu süresini (spentSec = totalWent / speed) ölçüp spendStamina(c, k, S.run * spentSec) uygula (300ms paket aralığıyla %66.7 bedava stamina açığını kapatır). control.js:86'da u.fpRest içine tired bayrağını da kaydet (hiç tükenmemiş komutan 15 nefesle çık-gir yapınca tired=true olmasın) ve possess ack yanıtında tired alanını dönerek motion.js'i güncelle. motion.js:259'da restAt'i sadece saldırı/koşu harcamasında ilerlet (net.js stamina düzeltmesini restAt'ten ayır). motion.js:249'da snap sırasında wroteX = fp.p.x (NaN korumalı) kullan. net.js:54'te ring düzeltmesini fix drenajıyla senkronize et ve urgent=true emit için yeni kopya nesne yolla.",
+    "6. (P1) Reconnect Çift Init, pickSlot Tip Doğrulaması ve Hız/Zaman Korumaları (server/index.js, server/lobby.js, server/heroes/control.js, client/js/main.js, client/js/fp/index.js, client/js/fp/exit.js): auth reconnect yanıtında ya yalnız ack ya yalnız continent:reconnect ile applyContinentInit çalıştır (main.js:1390 + 1416 çift çağrıyı kaldır). lobby.js pickSlot() içinde typeof slotIndex === 'number' && Number.isInteger(slotIndex) kontrolü koy (null/\"\"/false -> 0 dönüşümünü engelle). control.js:135 k.late clamp'ini simetrik yap (örn. [-0.15, +0.15]) veya blitz.js _startClock() telafisiyle çift saymayı kaldır ve breach dash bitiminde k.wall = performance.now() yenile. control.js:140 stopSec sırasında düşürülen kalkanın resume'da bedava parry vermemesi için k.blockAt'i yalnızca istemci b=0 -> b=1 kenarında güncelle. index.js:203 heroInput rate limiter yerine tik başına en son (highest n) paketi tutan coalescing/latest-wins tamponu kullan. index.js:182 fp.modeAt < at ölü korumasını sessionGen ile değiştir. exit.js:24'teki 60 mantıksal birim eşiği RTT/hız ile ölçeklensin."
+  ],
+  "critical_bugs": [
+    {
+      "description": "Deploy veya running aşamasında bağlantısı kopan bir oyuncuya lobi grace zamanlayıcısı (_graceT) hiç kurulmuyor. Maç bitip kalan oyuncu returnToLobby() çağırdığında kopuk üye lobide connected:false, ready:false, _graceT:null halinde sonsuza dek kalıyor. Oda bir daha asla countdown başlatamıyor (kalıcı deadlock); kalan canlı oyuncu da ayrıldığında members.size !== 0 kaldığı için emptyLobbyTtlMs sayacı hiç kurulmuyor ve lobi lobbies / byInvite / byToken haritalarında sonsuza kadar sızıyor (maxLobbies=200 DoS riski). Ayrıca tüm oyuncular deploy'da koparsa sunucu 0 bağlı insan için çalışan 100ms tikli BlitzContinent başlatıyor.",
+      "evidence": "sim_agent_11.js Suite 5C & 5D canlı çıktısı: deployDropChecks={z2GraceTimerNullInDeploy:true, deployEndsAtUnchangedAfterLastUnpickedDisconnected:true, deployRemainingMs:9859}; returnToLobby sonrası deadlockedInLobby=true; z1 ayrıldıktan sonra zombieLeak={lobbyStillExistsInMap:true, byInviteStillHasCode:true, byTokenStillHasGhost:true, ghostMembersSize:1, ghostConnectedCount:0, ghostGraceTimerIsNull:true, emptyTtlTimerIsMissing:true, activeTimersOnZombieLobby:[]}. Suite 5D: allPlayersDisconnectInDeploy={lobbyState:\"running\", connectedHumans:0, runningContinentCreated:true, continentTickTimerActive:true, graceAiPlayersCount:2}.",
+      "root_cause": "server/lobby.js:258 onDisconnect() yalnızca lobby|countdown|ended durumlarında _graceT kuruyor (deploy ve running hariç) ve deploy'da _maybeShortenDeploy() çağırmıyor. onMatchEnded() (489-496) ve returnToLobby() (498-517) önceden kopuk üyeleri temizlemiyor veya _graceT başlatmıyor. leave() (244-247) _humans().length ve members.size kontrolünü connected durumuna bakmadan yaptığı için hayalet üye varken 'empty' zamanlayıcısı asla kurulmuyor.",
+      "severity": "P0",
+      "title": "Deploy/Running Kopması Sonrası Kalıcı Hayalet Üye Deadlock'u ve Zombi Lobi/Kıta Sızıntısı"
+    },
+    {
+      "description": "Aynı hesapla ikinci sekme veya yeniden bağlanma gerçekleştiğinde (ya da mobil ağda 45 sn yarı-açık TCP soket kalırken) eski soket continent.roomName ve lobby:${id} odalarından çıkarılmıyor ve socket.data alanı sıfırlanmıyor. Eski hayalet soket tüm continent:state yayınlarını almaya devam ediyor; üstelik heroCtx() sadece 4 FP olayında (possess, heroInput, heroAttack, heroOrder) kontrol edildiği için eski soket continent:heroAbility (breach dash), continent:commandUnits (exit.js:32 forceMove), continent:setStance vb. 14+ RTS olayını ve lobby:leave'i doğrudan yeni sekmenin canlı krallığı üzerinde çalıştırabiliyor. Eski soketten lobby:leave gönderildiğinde yeni sekmenin krallığı leftByChoice=true & graceAiActive=true oluyor, FPS kalıcı kırılıyor ama yeni soket hâlâ kıta odasında kalıp Grace AI ile aynı ordulara çakışan emirler verebiliyor.",
+      "evidence": "sim_agent_11.js Suite 5B canlı çıktısı: roomSizeBeforeTab2=8 -> roomSizeAfterTab2=9, lobbyRoomSizeBeforeTab2=8 -> lobbyRoomSizeAfterTab2=9, oldSocketStillInContinentRoom=true, oldSocketStillInLobbyRoom=true, oldStillReceivesStates=true, oldPossessBlocked=true, oldBreachBypassedHeroCtx=true, heroForcedIntoDashByOldTab=true, oldCommandUnitsBypassedHeroCtx=true, oldLeaveKickedNewTab=true, c3NewPossessBrokenAfterOldLeave=true, c3NewStillInContinentRoomAfterOldLeave=true, c3NewRtsStillWorksDespiteLeftByChoice=true.",
+      "root_cause": "server/blitz.js:1846-1855 attachSocket() ve server/lobby.js:194-203, 667-673 join() önceki player.socketId / member.socketId soketini odalardan çıkarmıyor. server/index.js:138-192, 235-317 ve lobbyGuard (67-78) socketId === socket.id kontrolü yapmıyor.",
+      "severity": "P0",
+      "title": "Çift Sekme / Yarı-Açık Hayalet Soket Oda Sızıntısı ve RTS/Lobi Yetki Aşımı (Hijack)"
+    },
+    {
+      "description": "İki farklı 64 karakterlik token ilk 10 karakteri paylaştığında (örn. aynı saniyede üretilen UUIDv7 veya ortak önekli kimlikler), lobide 2 ayrı üye olarak eşleşiyorlar fakat startFromLobby() (veya claimSlot()) ikisine de aynı playerId'yi (p_${token.slice(0, 10)}) veriyor. İkinci oyuncu _createPlayerEntity() içinde ilk oyuncunun players Map kaydını eziyor: 2 kişilik maç 1 oyuncu kaydına düşüyor, 2 kale/bölge/komutan tek playerId altında birleşiyor ve ilk oyuncunun soketi heroCtx() tarafından kalıcı olarak dışlanıyor.",
+      "evidence": "sim_agent_11.js Suite 1B canlı çıktısı: tokenlar 'uuidv7_019a_player_alpha' ve 'uuidv7_019a_player_beta' -> lobbyMembersCount=2, continentPlayersSize=1 (expectedPlayersSize=2), pidA='p_uuidv7_019', pidB='p_uuidv7_019', samePlayerIdCollision=true, slotsArray=['p_uuidv7_019','p_uuidv7_019'], ownedZonesForCollidedPid=2, commandersUnderSinglePid=2, colALockedOutOfPossess=true.",
+      "root_cause": "server/db.js:246 token'ı 64 karaktere kadar kabul ediyor, server/lobby.js tam token ile anahtarlıyor, ancak server/blitz.js:6845 ve 1792 playerId'yi yalnızca token.slice(0, 10) ile kırpıyor; _createPlayerEntity() (1729) players.set(id, p) ile önceki oyuncuyu sessizce eziyor.",
+      "severity": "P0",
+      "title": "Token İlk-10-Karakter Kırpması Nedeniyle PlayerId Çakışması ve Krallık Ezilmesi"
+    },
+    {
+      "description": "client/js/fp/net.js onState() fonksiyonu pn geriye gitme kontrolü (h.pn <= lastPn) yerine yalnızca eşitlik kontrolü (h.pn === lastPn) yapıyor ve h.pn === 0 durumunu filtrelemiyor. seq dizisi enter() içinde 0 ile doldurulduğu (seq[0]===0) ve rx[0], rz[0], rs[0] sıfır kaldığı için, lastPn > 0 iken sırası bozulmuş veya başlangıçtan kalma h.pn === 0 bir state paketi geldiğinde seq[0] === 0 === h.pn eşleşmesi geçiyor! Sunucu konumu (160m, 172m) boş (0, 0) ile kıyaslanıp SNAP_M (8m) aşıldığı için oyuncu haritada +180m ila +235.8m uzağa ışınlanıyor ve stamina halkası +100 sapmayla bozuluyor. Ayrıca h.pn > 0 olsa bile daha eski bir pn (örn. 12 -> 10) geldiğinde lastPn geriye sarılıyor ve hatalı geri çekme düzeltmesi yapılıyor.",
+      "evidence": "sim_agent_11.js ilk çalıştırma (task-78) Suite 2 Client 5 canlı çıktısı: netErrMaxM=180.047m, maxStaminaDiff=100, snaps=4, backwardRubberbandFrames=11, outOfOrderStateAccepted=10. İzole doğrulama (task-96) Suite 2G: posBeforePn0=(160.78, 172.48) -> posAfterPn0=(321.56, 344.97), teleportJumpM=235.8m, snapsTriggered=1. Suite 3C: lastPnAfter12=12 -> lastPnAfterBackward10=10, acceptedOlderPn=true, spuriousCorrections=1. Suite 2 genelinde sırasız state alan istemcilerde 7-10 adet eski pn kabul edildi.",
+      "root_cause": "client/js/fp/net.js:94-95 enter() seq.fill(0) yapıp rx/rz/rs dizilerini temizlemiyor; satır 108 if (h.pn === lastPn || seq[i] !== h.pn) return; hem h.pn === 0 (boş slot 0) hem de h.pn < lastPn (sırası bozulmuş eski state) durumlarını geçiriyor.",
+      "severity": "P0",
+      "title": "client/js/fp/net.js pn=0 Boş Halka Eşleşmesi (+235.8m Snap Işınlanma) ve Geriye pn Kabulü"
+    },
+    {
+      "description": "Sunucu tickControl() fonksiyonu gecikmeli paketleri yakalamak için k.credit'i 0.30 sn'ye kadar (3 tiklik koşu mesafesi) biriktirip tek bir 100ms tikte harcıyor, fakat stamina kesintisini harcanan kredi süresi yerine yalnızca tek tiklik dt (S.run * dt) ile yapıyor. 300ms paket aralıklı (veya 150-450ms jitterlı) koşuda oyuncu tam koşu hızında (11.95 m/s) ilerlerken beklenen staminanın yalnızca 1/3'ünü harcıyor (%66.7 bedava stamina istismarı ve 3 sn'de +26 stamina sapması). 150-450ms canlı jitter altında da istemci ile sunucu arasında sürekli 4.3-10.7 puan stamina sapması oluşuyor.",
+      "evidence": "sim_agent_11.js Suite 2F deterministik kanıt: deterministicPacing300ms={intervalMs:300, durationSec:3, serverMovedM:35.84, effectiveSpeedMps:11.95, expectedStaminaSpentForDist:39, actualServerStaminaSpent:13, finalStamina:87} (%66.7 indirim, +26.0 sapma). Canlı soket testi: clientDistM=53.77m, serverDistM=53.76m, expectedStaminaSpent=58.5, actualServerStaminaSpent=49.4 (%15.6 indirim, +9.1 sapma). Canlı 150-450ms jitterlı istemcilerde finalServerStamina - finalClientStamina +0.6 ile +10.7 arası (Client 5: 64.3 vs 53.6).",
+      "root_cause": "server/heroes/control.js:156-165 k.credit (en fazla 0.3s) kadar mesafe yürütürken, satır 177 if (running && v > 8) spendStamina(c, k, S.run * dt) harcanan kredi süresini (went / speed) değil sadece o tikin dt'sini (0.1s) kesiyor; arada bekleyen 2 tikte v === 0 olduğu için stamina hiç kesilmiyor.",
+      "severity": "P1",
+      "title": "Sunucu Stamina Hesabında Kredi-vs-dt Uyumsuzluğu (%66.7 Bedava Koşu İstismarı ve Jitter Sapması)"
+    },
+    {
+      "description": "Aynı soket bağlantısında önce token1 ile auth yapıp lobi oluşturulduktan/katıldıktan sonra soket kopmadan token2 ile yeniden auth yapılırsa, socket.data.profile üzerine yazılıyor fakat token1 lobiden/kıtadan hiç düşürülmüyor. Soket kapandığında disconnect olayı yalnızca token2 için çalışıyor; token1 lobide sonsuza kadar connected:true, _graceT:null ve ölü socketId ile kalıyor; üstelik lobi publicList() içinde hâlâ açık oda gibi listeleniyor.",
+      "evidence": "sim_agent_11.js Suite 5E canlı çıktısı: sameSocketReAuthGhostMember={tok1StillInLobby:true, tok1StillMarkedConnectedTrue:true, tok1SocketActuallyAlive:false, tok1GraceTimerNull:true, lobbyListedInPublicList:true}.",
+      "root_cause": "server/index.js:25-29 socket.on('auth') mevcut socket.data.profile.token farklıysa önceki kimlik için lobbies.onDisconnect() ve continent.handleDisconnect() temizliği çağırmadan socket.data.token / profile alanlarını eziyor.",
+      "severity": "P1",
+      "title": "Aynı Sokette Farklı Token ile Yeniden Auth Sonrası Kalıcı connected:true Hayalet Üye Sızıntısı"
+    },
+    {
+      "description": "Botların katıldığı (botFill:true) bir lobide sunucu sahibi süre/harita/görünürlük ayarı değiştirdiğinde (rulesChanged=true) updateSettings() botlar dahil tüm üyelerin m.ready değerini false yapıyor. Botların ready'sini tekrar true yapacak hiçbir mekanizma yok; _armBotTimer() ise _bots().length > 0 olduğu için erken çıkıp bot döngüsünü yeniden başlatmıyor. Lobi insan oyuncu hazır verse dahi kalıcı olarak 'lobby' durumunda kilitleniyor.",
+      "evidence": "sim_agent_11.js Suite 5F canlı çıktısı: updateSettingsBotReadyDeadlock={botsReadyBefore:true, botsReadyAfterSettings:[false,false], lobbyStateAfterHostReady:\"lobby\", botTimersArmed:[\"bots\"]}.",
+      "root_cause": "server/lobby.js:335 for (const m of this.members.values()) m.ready = false; ifadesi m.isBot kontrolü yapmıyor; server/lobby.js:129 _armBotTimer() _bots().length kontrolü nedeniyle yeniden kurulamıyor ve _evaluateStart() (376) botlar ready=false olduğu için başlamıyor.",
+      "severity": "P1",
+      "title": "Botlu Lobide updateSettings() Botların Ready Durumunu Sıfırlayıp Odayı Kalıcı Kilitliyor"
+    },
+    {
+      "description": "Yenilenen continent:possess {on:true} isteği u.ctl.n sayacını 0'a sıfırlıyor (u.ctl.pn'yi sıfırlamıyor) ve oturum sürümü (gen) kullanmıyor. Sırası bozulmuş veya önceki akıştan gecikmiş yüksek bir heroInput paketi (örn. n=80) hemen sonra ulaşırsa k.n 80'e sıçrıyor; yeni istemcinin n=1..80 arası tüm geçerli paketleri (20Hz'de 4 sn, 5Hz'de 16 sn boyunca) sessizce düşürülüyor, kahraman 0.000m hareket ederek stopSec (1.5s) donmasına ve dropSec (5s) zorunlu çıkışına düşüyor. Ayrıca n=1e100 gibi sonlu fakat IEEE-754 hassasiyetini aşan sayı kabul edilip sonraki n+1 artışını kalıcı kilitliyor.",
+      "evidence": "sim_agent_11.js Suite 3B & 3D canlı çıktısı: rePossessStalePacketLockout={pnNotResetOnDupPossess:25, lockoutServerN:80, packetsIgnored:35, heroMovedMetersDuring35Inputs:0, serverIdleSecAfter1_75sOfValidInputs:2.2}; ieee754LargeNLockout={accepted1e100:true, rejectedNextIncrement:true}. Suite 3A: out-of-order n=25 sonrası gelen n=22 (b:1 kalkan) düşürülerek serverBlockLost=true.",
+      "root_cause": "server/heroes/control.js:90 duplicate possess'te u.ctl.n = 0 yapıp oturum kimliği (gen) ve u.ctl.pn sıfırlaması yapmıyor; satır 116 yalnızca !(n > k.n) || !Number.isFinite(...) kontrolü yapıyor (Number.isSafeInteger sınırı yok).",
+      "severity": "P1",
+      "title": "Re-Possess ve Out-of-Order pn Kilitlenmesi (Oturum Jenerasyonu Eksikliği ve IEEE-754 1e100 Kilidi)"
+    },
+    {
+      "description": "Her aktif maç reconnect'inde sunucu hem continent:reconnect olayını emit ediyor hem de auth ack içinde tüm continent init yükünü dönüyor. İstemci (client/js/main.js) ikisinde de applyContinentInit() çağırdığı için her yeniden bağlanmada tüm kıta sahnesi, FP çıkışı, harita yüklemesi, 3500ms preloadFp zamanlayıcısı ve kamera zoom tween'i iki kez arka arkaya çalışıyor.",
+      "evidence": "sim_agent_11.js Suite 5A canlı çıktısı: doubleInitBug={continentReconnectEvents:1, authAckHasContinent:true, authAckReconnectedFlag:true, applyContinentInitCallsOnRealClient:2, lobbyStateEventsReceived:1}. Doğrulanan istemci kodu: client/js/main.js:1390 ve 1416.",
+      "root_cause": "server/index.js:37 socket.emit('continent:reconnect', { profile, ...init }) ile satır 38 ack?.({ ok: true, reconnected: true, profile, ...init }) aynı init yükünü iki kez yolluyor; client/js/main.js:1390 ve 1416 tekilleştirme olmadan ikisini de applyContinentInit'e geçiriyor.",
+      "severity": "P2",
+      "title": "auth Reconnect Sırasında Çift applyContinentInit Çağrısı"
+    },
+    {
+      "description": "lobby:pickSlot olayında slotIndex olarak null (JSON üzerinden serileşen NaN dahil), boş string '' veya false gönderildiğinde Number(slotIndex) 0'a dönüşüp Number.isInteger(0) kontrolünden geçiyor ve sessizce 0 numaralı kıyıyı seçiyor. Eşzamanlı aynı kıyıya 8 istemci yarışı ise atomik (1 kazanan / 7 red) çalışıyor.",
+      "evidence": "sim_agent_11.js Suite 1 canlı çıktısı: slot3Race={contenders:8, winners:1, losers:7}; ancak invalidPicks testinde {slotIndex:null} -> nullAcceptedAsSlot0=true (slot 0'ı aldı!), {slotIndex:''} ve {slotIndex:false} da 'Geçersiz kıyı.' yerine 'Bu kıyı başka bir lord tarafından alındı.' hatası döndürdü (slot 0'a yönlendirildiklerinin kanıtı).",
+      "root_cause": "server/lobby.js:426-428 const i = Number(slotIndex) ifadesi typeof kontrolü yapmadığı için null, '' ve false değerlerini 0 tam sayısına dönüştürüyor.",
+      "severity": "P2",
+      "title": "lobby:pickSlot null / NaN / '' / false Değerlerini Sessizce Slot 0 Olarak Kabul Ediyor"
+    },
+    {
+      "description": "1.5 saniyelik girdi sessizliğinde (stopSec) sunucu k.block = false yapıyor. İstemci sağ tıkı hiç bırakmadan 1.7 sn sonra gecikmiş paketi b:1 ile tekrar yolladığında sunucu b && !k.block koşulunu doğru görüp k.blockAt = c.elapsed atıyor ve oyuncuya kalkanı bırakıp kaldırmadan bedava yeni savuşturma (parry) penceresi veriyor.",
+      "evidence": "sim_agent_11.js Suite 4A canlı çıktısı: blockBeforeSilence=true, blockAtInitial=16.1, 1.7s sessizlik sonrası blockDropped=true, b:1 ile devam edince blockAtAfterResume=17.8, freeParryWindowGranted=true.",
+      "root_cause": "server/heroes/control.js:140 stopSec sırasında k.block = false yaparken, satır 123 if (b && !k.block) k.blockAt = c.elapsed bunun gerçek bir istemci kenar geçişi (b:0 -> b:1) olup olmadığını ayırt etmiyor.",
+      "severity": "P2",
+      "title": "1.5s Sessizlik (stopSec) Sonrası Basılı Kalkanla Bedava Yeni Parry Penceresi"
+    },
+    {
+      "description": "TCP duraklaması (stall) sonrası istemcide biriken 25 heroInput paketi tek patlamada ulaştığında, server/index.js içindeki limiter(30, 15) jeton kovası en eski 15 paketi (n=1..15) kabul edip en yeni 10 paketi (n=16..25, en güncel konum ve b:1 kalkan bayrağı dahil) sessizce düşürüyor.",
+      "evidence": "sim_agent_11.js Suite 3E canlı çıktısı: tcpStallBurstDropsNewestInputs={sentInBurst:25, serverAcceptedMaxN:15, newestPacketsDropped:10, newestBlockFlagLost:true}.",
+      "root_cause": "server/index.js:203, 216-219 inputOk = limiter(30, 15) FIFO gelen patlamada eski paketlere jeton harcayıp yeni paketleri düşürüyor; en yeni sıra numaralı paketi koruyan coalescing tamponu yok.",
+      "severity": "P2",
+      "title": "TCP Stall Patlamasında inputOk = limiter(30, 15) En Yeni Konum ve Kalkan Paketlerini Düşürüyor"
+    },
+    {
+      "description": "motion.js enter() içinde wroteX = wroteZ = NaN atanıyor. İlk motion.update() karesi çalışmadan önce bir continent:state paketi snap=true ile motion.reconcile() çağırırsa fp.p.x = wroteX = wroteX + dx işlemi NaN üretip komutan konumunu bozuyor.",
+      "evidence": "sim_agent_11.js Suite 2E doğrulaması: motionSnapBeforeFirstFrameNaN=true (wroteX=NaN iken reconcile(10, 0, true) sonrası p.x=NaN, p.z=NaN). Doğrulanan satırlar: client/js/fp/motion.js:229, 249.",
+      "root_cause": "client/js/fp/motion.js:249 snap dalında fp.p.x yerine henüz ilk update çalışmadan NaN olan wroteX üzerinden toplama yapılıyor.",
+      "severity": "P2",
+      "title": "motion.js İlk Kare Öncesi Snap Uzlaştırmasında fp.p Konumunun NaN Olması"
+    }
+  ],
+  "deep_logic_flaws": [
+    {
+      "impact": "Komutan tükenmeden (örn. 15-17 nefesle) FPS'den çıkıp hemen geri girdiğinde sunucu onu yorgun (koşamaz) sayıp nefes yenilerken, istemci tam hızda koşu öngörüp nefes harcıyor; ilk 1.5 sn içinde 1.47m-1.63m konum sapması ve 9.2-11.4 puan stamina sapması oluşuyor.",
+      "math_or_logic_issue": "server/heroes/control.js:86 possess() sırasında tired: stamina < S.recover (22) atıyor (daha önce 0'a hiç düşmemiş olsa bile). Buna karşılık client/js/fp/index.js:168, 176, 184 önce p.stamina=100 ile motion.enter() çağırıp sonra possess ack ile p.stamina'yı güncelliyor ve client/js/fp/motion.js:232 zaten tired = stamina < 22 && stamina <= 0 (daima false) kullanıyor. Ayrıca net.js sunucunun tired bayrağını hiç senkronize etmiyor.",
+      "title": "FP Çık-Gir Sonrası Sunucu-İstemci `tired` Eşiği Uyumsuzluğu (control.js:86 vs motion.js:232)"
+    },
+    {
+      "impact": "Sunucu 20/sn hızla nefes toparlamaya başlamışken istemci nefes yenilenmesi 1 saniyeden uzun süre donuyor, ardından istemci sunucunun gerisine düşüp ters yönde salınım yapıyor.",
+      "math_or_logic_issue": "client/js/fp/net.js:115-120 stamina sapmasını her 100ms pakette *0.3 oranında eksiltirken, client/js/fp/motion.js:259 if (p.stamina < lastStamina - 0.01) restAt = fp.now + 700ms satırı net.js düzeltmesini saldırı harcaması sanıyor ve 4 ardışık pakette restAt'i 1017ms ileri itiyor (Suite 2D kanıtı: restAtResetsCount=4, regenDelayedUntilMsFromStart=1017ms).",
+      "title": "net.js Stamina Düzeltmesinin motion.js:259 Tarafından Saldırı Sanılıp Regen'i Dondurması"
+    },
+    {
+      "impact": "Her event-loop gecikmesinde (veya breach dash sırasında tickControl atlandıktan sonra) sunucu komutan hareket/stamina/idle saatine fazladan zaman ekliyor; 180ms/20ms jitter çiftlerinde gerçek 2.00 sn yerine 2.53 sn (+%26.5) dt kredileniyor, hız sınırı ve idle eşiği kayıyor.",
+      "math_or_logic_issue": "server/heroes/control.js:135 k.late = Math.max(-0.03, Math.min(0.15, k.late + (now - k.wall)/1000 * c.timeScale - dt)). blitz.js:586-596 _startClock() geciken tikten sonra bir sonraki tiki öne çekerek (-80ms) zaten telafi ediyor; ancak control.js:135 geç tikte +0.08s'yi anında dt'ye ekleyip telafi tikindeki -0.08s borcunu -0.03s'de kırparak her döngüde +0.05s hayali zaman üretiyor (Suite 6: 2.00s -> 2.53s, +%26.5).",
+      "title": "control.js:135 k.late Asimetrik Clamp (-0.03..+0.15) ile +%26.5 dt Şişmesi ve Çift Telafi"
+    },
+    {
+      "impact": "150-450ms jitter altında sunucu k.credit=0.30s tavanı nedeniyle 400ms+ dalgalanmalarda 1.65m+ geride kalıyor, SPEED_SLACK=1.04 (0.48 m/s) ile yetişmesi >3.4 sn sürdüğünden net.js'in LATE_PACKETS=20 (2.0s) ve LATE_M=2.5m sınırlarını aşıyor; istemci kavisli koşuda 8.056m max sapma, 1 snap ve 13 geri çekme karesi yaşıyor. Ayrıca net.js:54 rx/rz'yi anında kaydırırken motion.js:251 bunu üstel fix'e ertelediği için yoldaki yeni paketler drenaj öncesi konumu kaydederek faz gecikmeli aşırı düzeltmeye yol açıyor.",
+      "math_or_logic_issue": "11.948 m/s koşu hızında 450ms gecikme sıçraması 5.38m yol üretir; CREDIT_SEC=0.30s sunucuyu en çok 3.73m yürütebilir (1.65m anlık geri kalma). k.pn=k.n (control.js:141) hedefe ulaşmadan hemen yayınlandığı için net.js bu geri kalmayı gerçek hata sayar; üstelik net.js:76-83 correct() sonrası late sayacını sıfırlamaz.",
+      "title": "CREDIT_SEC=0.30s, SPEED_SLACK=1.04 ve net.js/motion.js Faz Gecikmeli Uzlaştırma Çakışması"
+    },
+    {
+      "impact": "5 sn girdi sessizliğinden (dropSec) sonra sunucu komutanı bıraktığı halde sakin yayın periyodu 300ms'ye düştüğünden istemci guard.js bunu ~1.49 sn daha geç fark eder (toplam ~6.42 sn gecikme); 400ms RTT ile koşarken FPS'den çıkıldığında ise exit.js komutanı 5m gerideki eski sunucu konumuna geri zıplatır.",
+      "math_or_logic_issue": "server/blitz.js:4174-4180 son komutan bırakılınca calmBroadcastTicks=3 (~298-303ms) periyoduna düşer; client/js/fp/guard.js:12 LOST_PACKETS=5 bu yüzden 5 * 298ms ≈ 1492ms sonra exitFp('yönetim') tetikler (yanıltıcı 'başka sekme' uyarısı ve exit.js:32 forceMove emri ile). Ayrıca client/js/fp/exit.js:24 at.left > 60 mantıksal birim (4.42m) sınırına sahiptir; 11.948 m/s * 0.40s * LX = 64.9 > 60 olduğundan 400ms RTT'de sprint çıkışında commandUnits iptal edilir.",
+      "title": "dropSec Sonrası 300ms Sakin Yayın Gecikmesi (1.49s guard.js Kör Noktası) ve exit.js 60-Birim Sprint Kırpması"
+    },
+    {
+      "impact": "Ön-yükleme (preloadFp) bitmeden göz düğmesine tıklandığında PointerLock kullanıcı jesti olmadan reddedilir, free-look fallback devreye girmez ve net.js 5Hz idle paketi yollamaya devam ettiği için sunucu 5s dropSec yapmaz; oyuncu 8 sn (veya pointerlockerror tetiklenmezse süresiz) hareketsiz kalır. Ayrıca hızlı çık-girde geciken eski possess ack yeni oturumu iptal edebilir.",
+      "math_or_logic_issue": "client/js/fp/index.js:108-113 preloadFp().then() asenkron olduğundan requestPointerLock() anında navigator.userActivation.isActive === false olur; client/js/fp/input.js:108 isActive !== false şartı nedeniyle free=true açılmaz. Aynı zamanda client/js/fp/index.js:182 if (fp.mode === MODE.RTS || fp.modeAt < at) return; ifadesinde performance.now() monotonik arttığından fp.modeAt < at DAİMA false dönen ölü koddur. client/js/fp/net.js:24, 46 ise urgent=true emit'te paylaşılan msg nesnesini referansla kuyruğa atar.",
+      "title": "input.js Asenkron PointerLock Kilitlenmesi ve index.js:182 Ölü `fp.modeAt < at` Koruması"
+    }
+  ],
+  "exact_file_and_line": [
+    "server/lobby.js:252-277",
+    "server/lobby.js:489-517",
+    "server/lobby.js:244-247",
+    "server/lobby.js:465-486",
+    "server/lobby.js:423-439",
+    "server/lobby.js:334-337",
+    "server/lobby.js:127-139",
+    "server/lobby.js:194-203",
+    "server/lobby.js:667-673",
+    "server/index.js:25-39",
+    "server/index.js:67-78",
+    "server/index.js:110",
+    "server/index.js:138-192",
+    "server/index.js:195-219",
+    "server/index.js:235-317",
+    "server/index.js:337-343",
+    "server/blitz.js:1729-1730",
+    "server/blitz.js:1792",
+    "server/blitz.js:1846-1855",
+    "server/blitz.js:4174-4180",
+    "server/blitz.js:6845",
+    "server/db.js:245-246",
+    "server/heroes/control.js:82-90",
+    "server/heroes/control.js:112-125",
+    "server/heroes/control.js:134-144",
+    "server/heroes/control.js:156-179",
+    "client/js/fp/net.js:24",
+    "client/js/fp/net.js:46",
+    "client/js/fp/net.js:51-56",
+    "client/js/fp/net.js:72-84",
+    "client/js/fp/net.js:90-121",
+    "client/js/fp/motion.js:229-233",
+    "client/js/fp/motion.js:246-266",
+    "client/js/fp/exit.js:19-33",
+    "client/js/fp/input.js:84-114",
+    "client/js/fp/input.js:130-139",
+    "client/js/fp/index.js:103-115",
+    "client/js/fp/index.js:180-186",
+    "client/js/fp/guard.js:10-13",
+    "client/js/fp/guard.js:60-78",
+    "client/js/main.js:1386-1398",
+    "client/js/main.js:1415-1416"
+  ],
+  "perf_metrics": [
+    {
+      "metric": "8-Oyuncu Lobi & Eşzamanlı pickSlot Yarışı (Slot 3)",
+      "notes": "8/8 eşzamanlı istekte 1 kazanan, 7 red ('Bu kıyı başka bir lord tarafından alındı.'); 8/8 benzersiz kıyı, 0 bot, 8/8 canlı komutan; ancak {slotIndex:null} sessizce slot 0'ı aldı.",
+      "value": "1/8 kazanan (yarış güvenli), 5/6 geçersiz giriş reddedildi (null -> slot 0 sızıntısı)"
+    },
+    {
+      "metric": "Sunucu Tik Frekansı (8 Eşzamanlı FP Komutan Altında)",
+      "notes": "4.50 sn boyunca 45 tik; 8 aktif FP kontrol döngüsünde sunucu tik düşüşü olmadı.",
+      "value": "10.00 Hz (100 ms/tik)"
+    },
+    {
+      "metric": "Anlık Duvar-Zamanı Konum Sapması (150-450ms Jitter, 6 İstemci)",
+      "notes": "İstemci tahmin edilen konumu ile sunucunun aynı andaki gerçek konumu arasındaki fark (uçuş gecikmesi + jitter dahil).",
+      "value": "Ortalama 4.609 m | P95 9.785 m | Maks 12.618 m"
+    },
+    {
+      "metric": "net.js Gecikme-Düzeltilmiş Sapma (TCP Sıralı 150-450ms Jitter, Client 0-1)",
+      "notes": "FIFO sıralı 150-450ms jitter altında düz koşu: Client 0 (3 düzeltme, 0 snap), Client 1 (0 düzeltme, 0 snap).",
+      "value": "Ort 0.004-0.359 m | P95 0.006-3.019 m | Maks 0.015-3.385 m"
+    },
+    {
+      "metric": "net.js Sapması (Kavisli Koşu + 150-450ms Jitter + %30 Out-of-Order, Client 5)",
+      "notes": "Sırası bozulmuş paketlerde kavisli koşuda 16 düzeltme, 1 snap (>8m), 13 geri çekme (rubberband) karesi ve 7 geriye pn kabulü.",
+      "value": "Ort 2.128 m | P95 7.779 m | Maks 8.056 m (pn=0 çakışmasında 180.05-235.80 m snap!)"
+    },
+    {
+      "metric": "Stamina Sapması (300ms Paket Aralıklı Sprint vs Canlı Jitter)",
+      "notes": "Deterministik 300ms aralıkta 35.84m (11.95 m/s) için 39.0 yerine 13.0 kesildi (+26.0 sapma); canlı 4.5s soket testinde 53.76m için 58.5 yerine 49.4 (-%15.6, +9.1 sapma); canlı jitter istemcilerinde maks halka farkı 4.29-6.77 (final farkı maks 10.7).",
+      "value": "%66.7 bedava stamina (+26.0/3s) | Canlı 150-450ms jitter: maks 6.77-10.7 puan sapma"
+    },
+    {
+      "metric": "1.5s stopSec / 5.0s dropSec & guard.js Algılama Gecikmesi",
+      "notes": "stopSec 1.7s ölçümünde kalkan/koşuyu kesti; dropSec 4929ms'de komutanı bıraktı (fpHeroes=0). Bırakma sonrası yayın periyodu 100ms'den 298ms'ye düştüğünden guard.js (5 paket) +1492ms gecikmeyle çıkış yapar.",
+      "value": "dropSec=4929 ms | Post-release yayın=298 ms | guard.js ek gecikmesi=1492 ms"
+    },
+    {
+      "metric": "control.js k.late Asimetrik Clamp dt Şişmesi",
+      "notes": "10 çift [180ms geç, 20ms telafi] = 2.00s gerçek sürede 2.53s dt kredilendi.",
+      "value": "+%26.5 fazladan dt (2.53s / 2.00s)"
+    },
+    {
+      "metric": "Hayalet Soket ve Zombi Lobi Sızıntı Sayaçları",
+      "notes": "Çift sekmede kıta/lobi odası 8->9 sokete şişti; deploy/running kopması sonrası returnToLobby+leave ile 1 kalıcı hayalet üye ve 0 zamanlayıcılı zombi lobi kaldı; tüm 8 istemci kopunca 0 bağlı insan için running kıta aktif kaldı.",
+      "value": "Oda soketi 8->9 (+1 hayalet) | Zombi lobi aktif zamanlayıcı=0 (kalıcı sızıntı)"
+    }
+  ],
+  "reasoning_summary": "Gerçek Express + Socket.IO sunucusu (server/index.js) geçici port ve geçici SQLite DB_PATH ile izole biçimde ayağa kaldırılarak client/vendor/socket.io.min.js üzerinden 2 ila 8 eşzamanlı gerçek WebSocket istemcisiyle uçtan uca simülasyon ve ağ kaosu testi (sim_agent_11.js) çalıştırıldı; workspace çalışma ağacı (git status) tamamen temiz bırakıldı. Simülasyonda 8 oyunculu lobi eşleşmesi, countdown iptal/devam, deploy->running geçişi, 8 istemcinin aynı kıyıya (slot 3 ve slot 0) eşzamanlı pickSlot yarışı, 8 eşzamanlı continent:possess altında 150-450ms jitter + %30 out-of-order pn + client/js/fp/motion.js & net.js birebir tahmin/uzlaştırma modeli, 1.5s/5.0s girdi sessizliği, anlık disconnect + auth reconnect ve çift-sekme/yarı-açık hayalet soket senaryoları ölçüldü. Doğrulanan en kritik bulgular: (1) deploy/running kopması sonrası returnToLobby() ile kalıcı hayalet üye deadlock'u ve empty TTL kurulmadığı için kalıcı zombi lobi sızıntısı (P0); (2) çift sekme/reconnect'te eski soketin odalardan çıkarılmaması ve RTS/lobi olaylarında socketId kontrolü olmaması nedeniyle aktif sekmenin breach/commandUnits/lobby:leave ile ele geçirilmesi (P0); (3) p_${token.slice(0,10)} kırpmasıyla farklı tokenların aynı playerId'de çarpışıp 1. oyuncuyu ezmesi (P0); (4) client/js/fp/net.js'te h.pn === lastPn eşitlik kontrolü ve seq[0]===0 nedeniyle pn=0 paketinin +235.8m snap ışınlanmasına yol açması (P0); (5) control.js'te k.credit ile yürütülen mesafenin yalnızca dt üzerinden stamina kesmesiyle 300ms aralıkta %66.7 bedava koşu istismarı ve canlı jitter stamina sapması (P1); ayrıca re-possess pn kilidi, same-socket re-auth hayalet üyesi, botlu lobide updateSettings deadlock'u, çift applyContinentInit, pickSlot null->0 dönüşümü, stopSec sonrası bedava parry, limiter(30,15) yeni paket düşürmesi ve k.late +%26.5 dt şişmesi nicel verilerle kanıtlandı.",
+  "repro_steps": [
+    "1. Çalışma dizini c:\\Users\\Emircan\\Desktop\\castelroyale-main temizken (git status boş) simülasyon betiğini çalıştır: node \"C:\\Users\\Emircan\\.gemini\\antigravity\\brain\\1769cc52-d994-47b7-a997-7ebc93202b93\\scratch\\sim_agent_11.js\" (Not: sandbox kuralı gereği betik bu konuşmanın artifact/scratch klasörüne yazıldı ve geçici DB'sini bitişte siler).",
+    "2. Suite 1: 8 istemci lobby:create/join/ready ile deploy'a geçer, hepsi aynı anda slotIndex=3 için lobby:pickSlot yollar (1 kazanan / 7 red); ayrıca {slotIndex:null} gönderilerek slot 0'a sessiz atama yeniden üretilir. Suite 1B: 'uuidv7_019a_player_alpha' ve 'uuidv7_019a_player_beta' tokenlarıyla 2 kişilik maç başlatılıp players.size===1 çakışması doğrulanır.",
+    "3. Suite 2: 8 istemci continent:possess açar; 6 istemci 150-450ms jitter (+2'sinde %30 out-of-order pn) ile motion.js+net.js modeliyle koşar; istemci 6 ile 300ms/800ms paket aralıklı stamina sapması; istemci 7 ile stamina=15 çık-gir tired uyumsuzluğu; izole testlerle net.js pn=0 (+235.8m snap), motion.js:259 restAt donması (1017ms) ve motion.js:249 NaN snap yeniden üretilir.",
+    "4. Suite 3 & 4: Out-of-order n=25 -> n=22 kalkan kaybı, duplicate possess sonrası gecikmiş n=80 kilidi (35 paket düşüp 0m hareket), n=1e100 IEEE-754 kilidi, 25 paketlik TCP stall patlamasında limiter(30,15) ile en yeni 10 paketin düşmesi, 1.7s sessizlik sonrası b:1 ile bedava parry penceresi ve 4929ms dropSec sonrası 298ms sakin yayın gecikmesi ölçülür.",
+    "5. Suite 5 & 6: FPS'de disconnect + auth reconnect (2x applyContinentInit), aynı tokenla 2. soket bağlanıp eski soketten breach/commandUnits/lobby:leave yetki aşımı, deploy'da kopma -> maç bitimi -> returnToLobby() -> deadlock + empty timersız zombi lobi, tüm oyuncuların deploy'da kopması, aynı sokette farklı tokenla re-auth ve botlu lobide updateSettings() bot deadlock'u + k.late asimetrik clamp (+%26.5 dt) yeniden üretilir."
+  ],
+  "role": "Çok Oyunculu (2-8 Oyuncu) Soket & Gecikme Simülatörü",
+  "tested_modules_or_flows": [
+    "server/index.js (Express + Socket.IO auth, reconnect, lobbyGuard, heroCtx, limiter, continent:* RTS/FP olayları, disconnect)",
+    "server/lobby.js (8-oyuncu lobi yaşam döngüsü: lobby -> countdown -> deploy -> running -> ended -> lobby, eşzamanlı pickSlot yarışı, botFill, updateSettings, grace/empty zamanlayıcıları)",
+    "server/blitz.js (startFromLobby, _createPlayerEntity, attachSocket, handleDisconnect, handleLeave, _tick, _broadcastState sakin/çatışma yayın periyodu)",
+    "server/heroes/control.js (possess, release, heroInput, tickControl, k.credit, k.late, stamina/tired, stopSec=1.5s, dropSec=5.0s)",
+    "client/js/fp/net.js (ring buffer, place, onPath, correct, stamina uzlaştırma, pn=0 ve out-of-order pn davranışı, volatile vs urgent msg)",
+    "client/js/fp/motion.js (120Hz advance, reconcile/fix drenajı, restAt sıfırlaması, tired eşiği, wroteX=NaN snap kenar durumu)",
+    "client/js/fp/input.js & client/js/fp/guard.js & client/js/fp/exit.js & client/js/fp/index.js (PointerLock/Alt+Tab, LOST_PACKETS=5 gecikmesi, leftAt 60-birim kırpması, commandUnits forceMove yarışı, fp.modeAt < at ölü koruması)",
+    "client/js/main.js & client/js/lobbyUi.js (connect/auth reconnect akışı, çift applyContinentInit, deploy/ended lobi geçişleri)"
+  ]
+}

@@ -27,6 +27,7 @@ const {
 const Heroes = require('./heroes');
 const FpCombat = require('./heroes/fp_combat');
 const FpCrowd = require('./heroes/fp_crowd');
+const FpOrders = require('./heroes/fp_orders');
 const { MatchStats } = require('./match_stats');
 const {
   MECHANICS_CONFIG,
@@ -614,6 +615,7 @@ class BlitzContinent {
 
   /** Birimin tüm emir / hedef / rota bilgisini siler (konumu ve duruşu değişmez) */
   _clearUnitOrders(u) {
+    u.followHero = false;
     u.manualTarget = null;
     u.breachStructId = null;
     u.bodyBlockUnitId = null;
@@ -658,6 +660,19 @@ class BlitzContinent {
     const p = this.players.get(playerId);
     const u = p && this.status === 'running' ? Heroes.controlledHero(this, p) : null;
     return u ? FpCombat.attack(this, p, u, payload || {}) : { error: 'Komutanı yönetmiyorsun.' };
+  }
+
+  computeTacticalSlots(units, cx, cy, fwdX, fwdY, opts) {
+    return computeTacticalSlots(units, cx, cy, fwdX, fwdY, opts);
+  }
+
+  handleHeroOrder(playerId, payload) {
+    const p = this.players.get(playerId);
+    if (!p || p.eliminatedAt || this.status !== 'running') return { error: 'Aktif krallık bulunamadı.' };
+    const hero = Heroes.controlledHero(this, p)
+      || [...this.units.values()].find((u) => u.ownerId === p.id && u.kind === 'commander' && u.hp > 0);
+    if (!hero) return { error: 'Baş Komutan şu an savaş alanında değil.' };
+    return FpOrders.executeHeroOrder(this, p, hero, payload || {});
   }
 
   _isHostile(ownerA, teamA, ownerB, teamB) {
@@ -2538,6 +2553,7 @@ class BlitzContinent {
       for (const u of this.units.values()) if (u.ownerId === playerId && !u.ctl) list.push(u);
     }
     if (!list.length) return { error: 'Seçili birlik bulunamadı.' };
+    for (const u of list) u.followHero = false;
     const cmdSeq = this.nextCmdSeq++;
 
     // 1) Doğrudan düşman birliğe veya yabani kurda odak saldırı emri (manualTarget = 'unit')
@@ -2822,6 +2838,7 @@ class BlitzContinent {
     for (const u of this.units.values()) {
       if (u.ownerId !== playerId || u.ctl) continue;
       if (idSet && !idSet.has(u.id)) continue;
+      u.followHero = false;
       u.targetWx = u.wx;
       u.targetWy = u.wy;
       u.anchorWx = u.wx;
@@ -2913,6 +2930,7 @@ class BlitzContinent {
       list.push(u);
     }
     if (!list.length) return { error: 'Seçili birlik bulunamadı.' };
+    for (const u of list) u.followHero = false;
 
     if (norm === 'retreat') {
       // En yakın kendi Ana Kale / Sınır Karakoluna acil geri çekilme (+%12 hız, forceMove=true)
@@ -3162,6 +3180,7 @@ class BlitzContinent {
       list.push(u);
     }
     if (!list.length) return { error: 'Hizalanacak birlik seçilmedi.' };
+    for (const u of list) u.followHero = false;
 
     let mx = 0, my = 0;
     for (const u of list) { mx += u.wx; my += u.wy; }
@@ -4268,6 +4287,7 @@ class BlitzContinent {
       this._tickTraps();
 
       // 3) Tüm bireysel birliklerin hareketi, sürü ayrışması ve gerçek zamanlı savaş
+      FpOrders.tickFollow(this);
       this._tickUnits(dt);
 
       // 3.5) Sancak şifası (kara = yeşil artış) & donma bölgesi soğuğu (buz = kırmızı azalış)
