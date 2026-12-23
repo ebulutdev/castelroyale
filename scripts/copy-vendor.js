@@ -10,6 +10,9 @@ fs.mkdirSync(out, { recursive: true });
 const files = [
   ['node_modules/phaser/dist/phaser.min.js', 'phaser.min.js'],
   ['node_modules/socket.io/client-dist/socket.io.min.js', 'socket.io.min.js'],
+  // Komutan gözü (birinci şahıs) sahnesi: yalnız göze basınca indirilir
+  ['node_modules/three/build/three.module.js', 'three.module.js'],
+  ['node_modules/three/build/three.core.js', 'three.core.js'],
 ];
 
 for (const [src, dst] of files) {

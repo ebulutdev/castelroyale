@@ -1,0 +1,111 @@
+# Komutan Gözü — Ortak Veri Sözleşmesi
+
+Oyuncu kendi Baş Komutanına dokunur → üstünde göz düğmesi çıkar → düğmeye basınca kamera komutanın gözüne dalar
+(0,7–1,0 sn) → oyuncu haritanın içinde savaşır → ESC / göz / ölüm: **aynı karede** kuşbakışına dönülür.
+
+## 1. Değişmez kurallar
+1. **Oyun saati durmaz.** Simülasyon sunucudadır (`server/blitz.js`, 100 ms tik). İstemci `store.elapsed`, `timeScale`,
+   socket dinleyicileri ve `continent:state` işleyişini hiçbir modda durdurmaz, yavaşlatmaz, atlamaz. Hit-stop yalnız `fp.hitStop`.
+2. **Çıkış animasyonsuzdur** ve tek karede biter; çağıran kim olursa olsun tek kapı `exitFp(sebep)` (exit.js).
+3. **Karede bellek ayırma yok.** `update` yollarında `new`, `{}`/`[]` sabitleri, `map/filter/spread`, metin birleştirme, kapanış yok.
+   Geçici değerler modül düzeyinde bir kez kurulur (`mathpool.js`). Efektler sabit boyutlu havuzdan (`mathpool.js → Pool`).
+4. Her modül yalnız kendi dosyasını yazar. Ortak dosyada değişiklik gerekiyorsa sahibine raporla, dokunma.
+5. Kod yorumları ve ekrandaki yazılar Türkçe. Mevcut kaydedilmemiş değişiklikler kullanıcınındır: silme, geri alma, commit etme.
+
+## 2. Koordinatlar (`coords.js`)
+Sahne metredir: X = ekranda sağ, Y = yukarı, Z = ekranda aşağı. 1 ızgara hücresi = 1 m. Sunucu birimi `(wx, wy)`:
+`x = wx / 13.5765`, `z = wy / 9.6`. Hücre: `x = (gx-gy)/√2`, `z = (gx+gy)/√2`. Phaser pikseli = mantıksal × 5 (`WORLD_SCALE`).
+2B görüntü tam olarak 45° yükseklikten, +Z tarafından -Z'ye bakan paralel izdüşümdür (sahne yaw'ı 0).
+Dünya oyuncak ölçeğindedir: insan ≈ 1,0 m, atlı komutanın gözü ≈ 1,5 m. Su yüzeyi `y = -0.85`.
+
+## 3. Varlıklar (`client/assets/fp/`, `pack.js → loadPack(url)` → `{ meta, get(ad) }`)
+Bağlantı önce three.js için hazırdır (eksen çevirme gerekmez).
+- **Birlik** `unit_<soldier|archer|paladin|knight|commander|wolf|wolf_alpha>.kfp`. `meta.units[ad] = { hi, lo: {ext,verts,tris},
+  bones:[ad…], frames, clips:{ idle|walk|run|attack|skill|hurt|death|idle2: { at, n, loop, dur, hit } }, speed:{walk,run} }`.
+  Diziler `<ad>.<hi|lo>.pos` (i2×3, değer/32767×ext), `.nrm` (i1×3/127), `.col` (u1×3 sRGB), `.ext` (u1×4: kemik no, metal, pürüz, takım maskesi), `.idx`;
+  `<ad>.anim` = f4, `frames × kemik × 12` (satır düzeninde 3×4 matris). Klip karesi = `at + i` (i < n = 20). Model önü -Z.
+  Komutan kemikleri: root, hbody, hneck, hhead, htail, h_fl/fr/bl/br, hk_*, r_spine, r_head, r_cape, r_shR, r_elR, r_wrR (mızrak), r_shL, r_elL (kalkan).
+- **Yapı** `struct_<ad>.kfp` + `.webp`: `pos` (i2×3/32767×`meta.ext`), `nrm`, `ext` (u1×4: metal, pürüz, takım maskesi, ışıma), `uv` (u2×2/65535, v yukarı), `idx`; `meta.top`, `meta.rad`.
+  Merkez = hücre merkezi (2×2 kamplarda gx+0.5, gy+0.5). Adlar: `tower_1..5` (kale, kod 99), `camp_{knight,archer,mine,cook}_{1..5}` (11–14), `scout_1..5` (15), `lumber_1..5` (16),
+  `outpost_1..5` (17), `wall_{wood,stone}_{post,px,nx,py,ny}` (kod 1, 2), `def_{archer,fire,double,catapult}` (kod 3–6), `den`, `den_ruined`, `totem`, `trap`, `trap_sprung`.
+  Kale, kamp, duvar, savunma kulesi ölçek 1; diğerleri 2B oyundaki ölçek × `manifest.blitz_structures[ad].k`.
+  Takım rengi: maske > 0 VE doku maviyse `lum(doku)/lum(ref) × sahip rengi` (doğrusal ref: kumaş .035,.11,.48 · çatı .075,.14,.36 · boya .05,.13,.40).
+- **Harita** `map_<m2|m3|m6|m8>.kfp`: `meta {waterY,hScale=4000,cols,rows,x0,x1,z0,z1,trees:[[x,z,ölçek]]}`, `height` (i2, satır = Z, sütun = X, m = değer/4000).
+  `map_<id>_<spring|summer|autumn|frost|winter>.webp` = tepeden zemin rengi (x0..x1 × z0..z1). Aynı adlı `.kfp` = ağaç/kaya/köprü ağı (`pos` f4×3 dünya, `nrm`, `col` sRGB, `idx` u4).
+- Zemin ayrıntı dokuları: `client/assets/biomes/*.webp` + `_n.webp`.
+
+## 4. Durum makinesi
+`RTS_MODE → ENTERING_FPS → COMMANDER_FPS_MODE → (aynı kare) RTS_MODE`. ENTERING sırasında ESC de anında RTS'e döner.
+`index.js` dışarıya verir: `setupFp({ socket, toast, … })`, `canEnterFp()`, `enterFp()`, `exitFp(sebep)`, `isFpActive()`, `preloadFp()`.
+Durum `state.js → fp` nesnesindedir; her alanın tek yazarı oradaki açıklamadadır.
+
+## 5. Modül arayüzü
+Her modül `export default` ile şu nesneyi verir (kullanmadığı işlevi yazmaz):
+```js
+{ name,
+  async init(ctx),     // bir kez: varlık yükle, GPU nesnesi kur, ctx.root'a ekle. Tekrar girişte ÇAĞRILMAZ.
+  enter(ctx),          // moda girerken: dinleyici ekle, görünür yap, durumu sıfırla
+  onState(st, ctx),    // her continent:state paketinde (yalnız ENTERING/FPS'de)
+  update(ctx),         // her kare; zaman fp.dt / fp.now
+  exit(ctx),           // eşzamanlı ve ucuz: dinleyici/zamanlayıcı bırak. GPU nesnesi bellekte sıcak kalır
+  dispose(ctx) }       // maç bitince / harita değişince: GPU belleğini bırak
+```
+`ctx = { THREE, renderer, scene, root, camera, canvas, hudRoot, store, socket, toast, quality, ground, collide, pools }`
+- `ctx.ground.height(x, z)` → yürünebilir zemin yüksekliği (köprü ve buz dahil); `ctx.ground.blocked(x, z)` → arazi engeli.
+- `ctx.collide(x, z, r, out)` → itilmiş konum `out.x/out.z` (yapı, ağaç, arazi).
+- `ctx.quality = { tier:'high'|'balanced'|'eco', pixelRatio, shadows, shadowSize, grass (0..1), drawDist, unitHiDist }`
+
+Kare sırası: input → motion → combat → net → ground → sky → flora → structures → units → viewmodel → juice → dive/camera → render → hud → audio.
+Bir modül yoksa ya da hata verirse index.js onu atlar ve konsola bir kez yazar; diğerleri çalışmayı sürdürür.
+
+## 6. Olaylar (`emit/on`)
+`mode(yeni, eski)` · `swing(adım)` · `hit({kind:'u'|'s'|'d', id, dmg, kill, x, y, z, heavy})` · `miss()` · `hurt({dmg, dirX, dirZ})` (saldırganın yönü) ·
+`block({x,y,z})` · `parry({attackerId,x,y,z})` · `kill({id, kind})` · `step({foot, run})` · `ability({id})` · `exhausted()` · `event(ev)` (sunucunun ham savaş olayı) · `denied(neden)`.
+Yük nesneleri yeniden kullanılır: dinleyici saklamak istediğini kopyalar.
+
+## 7. Ağ
+| Olay | Yön | İçerik |
+|---|---|---|
+| `continent:possess` | → ack | `{ on }` → `{ ok, unitId, x, y, fx, fy, stamina }` ya da `{ error }` |
+| `continent:heroInput` | → ack yok, ≤ 20 Hz | `{ n, x, y, fx, fy, r, b }`: sıra no, tahmin edilen konum (mantıksal), bakış yönü, koşu, blok |
+| `continent:heroAttack` | → ack | `{ n, step, heavy, x, y, fx, fy }` → `{ ok, step, hits:[{k,id,dmg,kill,x,y}], cd, stamina }` ya da `{ error }` |
+| `continent:heroAbility` | var olan | nara `warcry`, yarma `breach` (yön = bakış) |
+
+`continent:state.units[]` içinde yönetilen komutan ek alan taşır: `fp:1`, `stm`, `bl:1` (blokta), `pn` (işlenen son sıra no).
+Yeni savaş olayları: `fpSwing {unitId, step, heavy, fx, fy, x, y}`, `block {unitId, x, y}`, `parry {unitId, attackerId, x, y}`.
+Sunucu yetkilidir: hız sınırı (yer ölçüsü `hypot(dx/13.5765, dy/9.6)`), `timeScale`, arazi/duvar engeli, saldırı konisi, bekleme ve dayanıklılık sunucuda denetlenir;
+istemci aynı `config.heroControl` değerleriyle öngörür ve yumuşakça düzeltir.
+
+## 8. Kontroller
+Fare: bakış · WASD/oklar: hareket · Shift: koşu (dayanıklılık) · Sol tık: 3 vuruşluk kombo · Sağ tık basılı: kalkan; darbeden hemen önce basılırsa savuşturma ·
+Kalkan açıkken sol tık: ağır saldırı · F: nara · G: yarma · ESC ya da E: kuşbakışına dön. Komutanın silahı mızrak ve kalkandır (2B modeliyle aynı), atlıdır.
+
+## 9. Dosya sahipliği
+| Ajan | Dosyalar |
+|---|---|
+| 1 Mimari | `fp/index.js`, `main.js`, `store.js`, `heroBar.js`, `server/heroes/control.js`, `server/heroes/index.js`, `server/index.js`, `server/blitz.js`, `server/test/fp_control.test.js` |
+| 2 Arayüz | `fp/hud.js`, `fp/eye.js`, `client/css/fp.css`, `client/index.html` |
+| 3 Dalış + yapılar | `fp/dive.js`, `fp/camera.js`, `fp/structures.js` |
+| 4 Girdi + bitki örtüsü | `fp/input.js`, `fp/flora.js` |
+| 5 Hareket + zemin | `fp/motion.js`, `fp/ground.js` |
+| 6 Savaş | `fp/combat.js`, `server/heroes/fp_combat.js`, `server/heroes/commander.js`, `server/test/fp_combat.test.js` |
+| 7 Silah/gövde | `fp/viewmodel.js`, `art/fp/export_viewmodel.py`, `assets/fp/fp_rider*` |
+| 8 Atmosfer | `fp/sky.js`, `fp/water.js`, `fp/weather.js` |
+| 9 Vuruş hissi | `fp/juice.js` (kamera etkileri, parçacık, mermi, iz) |
+| 10 Birlikler | `fp/units.js`, `server/heroes/fp_crowd.js`, `server/test/fp_crowd.test.js` |
+| 11 Ses | `fp/audio.js`, `sfx.js` |
+| 12 Ağ + koruma | `fp/net.js`, `fp/guard.js`, `server/test/fp_net.test.js` |
+| 13 Başarım | `fp/mathpool.js`, `fp/renderer.js`, `perf.js`; son aşamada bütün `fp/` |
+| 14 Anlık çıkış | `fp/exit.js`, `scene.js` |
+
+## 10. Aşama 1'de netleşenler
+- `ctx.arrive()`: dive.js dalış bitince çağırır (çağırmazsa 2,5 sn sonra kendiliğinden FPS moduna geçilir).
+- `ctx.season`: zemin görünümü (spring, summer, autumn, frost, winter). Mevsime bağlı modül (ground, flora, water, sky, weather) `onSeason(ctx)` yazar ve görünümü oyuncu içerideyken değiştirir.
+- `ctx.state`: son `continent:state` paketi. `eye.updateRts(ctx)`: kuşbakışında her Phaser karesinde.
+- `units[].sg = 1`: komutan sersem, yürüyemez.
+- `ctx.ground`'u ground.js, `ctx.collide`'ı motion.js kurar; yapı verisini `structures.colliders`, ağaçları harita paketinin `trees` listesinden alır.
+  Yapı itme yarıçapları `config.heroControl.push` (mantıksal birimde daire = metrede elips). Komutan kendi/müttefik duvarından sunucuda geçebilir; istemci duvar ağının içinden geçirmez, kapı gibi açık bırakmaz.
+- net.js oyuncu dururken de girdi yollar: 1,5 sn sessizlikte sunucu durdurur, 5 sn sonra bırakır; paketteki `fp` alanının kaybolduğunu guard.js izler.
+- Sunucuda komutanı kalabalık itmez; düşman safının direnci fp_crowd.js'in işidir.
+- Mevsim ağlarındaki (`map_<id>_<mevsim>.kfp`) siyah `col` hatası GİDERİLDİ; 20 dosya yeniden aktarıldı, renkler dolu. Yeniden araştırmaya gerek yok.
+- Işık/son işlem kuralları (`ctx.sun`, `ctx.sunDir`, `ctx.post`, `ctx.uRes`, malzeme kısıtları) `renderer.js` dosyasının başındadır; ona uy.
