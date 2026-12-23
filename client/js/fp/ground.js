@@ -944,6 +944,7 @@ export default {
     mesh.frustumCulled = false;
     mesh.receiveShadow = true;
     stakes = buildStakes();
+    mesh.castShadow = stakes.castShadow = ctx.quality.tier === 'high';     // gölge programı ısıtmada derlensin
     ctx.root.add(mesh, stakes);
     qVersion = -1;
     syncOwners(); ownerNow.set(ownerWant); moveOwners(1);

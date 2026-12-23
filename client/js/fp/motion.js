@@ -161,7 +161,7 @@ function advance(C, ts) {
           vx -= (nx / l) * vn; vz -= (nz / l) * vn;
           const side = (vx * -nz + vz * nx) / l;  // ağaca ya da köşeye dümdüz gelince at kendiliğinden yana kayar
           if (Math.abs(side) < -vn * 0.3 && len > 0) { const s = (side < 0 ? -1 : 1) * -vn * 0.3 / l; vx += -nz * s; vz += nx * s; }
-          if (dashing && -vn > 8) dashUntil = 0;
+          if (dashing && -vn > 0.9 * Math.hypot(dashX, dashZ)) dashUntil = 0;   // sunucu gibi: sıyırıyorsa kayarak sürer
         }
       }
     }
