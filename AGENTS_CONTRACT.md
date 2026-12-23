@@ -129,7 +129,7 @@ Listede olmayan dosya o dalgada **donuktur**. Tabloyu push denetimi okur; deÄŸiÅ
 DALGA 1
 7  server/net_config.js server/snapshot.js server/index.js h/control.js client/js/netState.js fp/net.js t/fp_net.test.js t/fp_control.test.js t/snapshot.test.js
 8  server/blitz.js server/navgrid.js server/lobby.js server/fog.js server/worldgen.js client/js/main.js client/js/store.js client/js/lobbyUi.js client/js/selection.js client/js/buildLimits.js client/js/tactics.js client/js/barriers.js client/js/config.js client/js/iso.js sc/select.js sc/build.js t/unit_orders.test.js t/borders.test.js t/zones.test.js t/traps.test.js t/match_flow.test.js t/lobby.test.js t/map_layouts.test.js t/formation_parity.test.js t/rts_bugs.test.js
-9  fp/input.js fp/guard.js fp/camera.js fp/dive.js fp/motion.js fp/exit.js fp/eye.js sc/fpbridge.js
+9  fp/input.js fp/guard.js fp/camera.js fp/dive.js fp/motion.js fp/motion_data.js fp/exit.js fp/eye.js sc/fpbridge.js
 10 fp/units.js fp/cull.js fp/renderer.js
 11 fp/mathpool.js fp/juice.js fp/audio.js fp/audio_synth.js fp/combat.js fp/hud.js fp/hud_data.js client/js/unitfx.js client/js/worldfx.js client/js/battlefeel.js client/js/sfx.js sc/combat.js
 12 fp/index.js fp/jobs.js fp/pack.js fp/state.js fp/coords.js client/js/perf.js client/js/scene.js sc/camera.js sc/borders.js sc/gpu.js client/js/unclaimed_data.js client/js/mapTiles.js client/js/daynight.js client/js/fog.js
@@ -140,7 +140,7 @@ DALGA 1
 17 fp/ground.js fp/ground_data.js fp/flora.js fp/flora_data.js fp/sky.js fp/water.js fp/weather.js sc/world.js client/js/weather.js client/js/weather_gpu.js client/js/seasons.js art/fp/make_ground.py client/assets/fp/map_* client/assets/fp/ground_* client/assets/fx/*
 DALGA 2
 1  fp/index.js fp/state.js fp/exit.js fp/dive.js fp/guard.js fp/jobs.js fp/pack.js sc/fpbridge.js sc/camera.js client/js/scene.js sc/gpu.js client/js/unclaimed_data.js
-2  fp/combat.js fp/input.js fp/motion.js fp/net.js h/fp_combat.js h/control.js t/fp_combat.test.js t/fp_control.test.js t/fp_net.test.js
+2  fp/combat.js fp/input.js fp/motion.js fp/motion_data.js fp/net.js h/fp_combat.js h/control.js t/fp_combat.test.js t/fp_control.test.js t/fp_net.test.js
 3  h/abilities.js h/commander.js h/index.js fp/skills.js client/js/heroBar.js server/index.js server/snapshot.js server/net_config.js t/heroes.test.js t/skills.test.js
 4  server/unit_mechanics.js server/unit_abilities.js server/economy_config.js server/blitz.js scripts/test-unit-mechanics.js t/unit_abilities.test.js t/borders.test.js t/unit_orders.test.js
 5  h/fp_crowd.js fp/units.js t/fp_crowd.test.js
