@@ -53,15 +53,43 @@ export const CHIMNEYS = {
 
 // ---------------------------------------------------------------- hazırlık
 
+/** Köşenin malzeme kodu (aExt.w): sınıf × 8 + damar ekseni × 2 + örgü taş yüz mü. Sınıflar: art/fp/export_structs.py → SINIF */
+const codeOf = (T, k) => T[k * 8] * 8 + Math.min(T[k * 8 + 1], 2) * 2 + (T[k * 8 + 2] ? 1 : 0);
+
 /** Ham paket → köşe listesi; kaynakta kameradan görünmediği için boş kalan yerler tamamlanır */
 function readArrays(pack, name) {
-  const { ext } = pack.meta, pos = pack.get('pos'), nrm = pack.get('nrm'), ex = pack.get('ext'), uv = pack.get('uv'), src = pack.get('idx');
-  const V = { p: [], n: [], e: [], u: [], i: [] };
+  const { ext, top } = pack.meta, part = pack.get('part') || new Uint16Array(1e5), T = pack.get('prt') || new Uint8Array(8), pos = pack.get('pos'), nrm = pack.get('nrm'), ex = pack.get('ext'), uv = pack.get('uv'), src = pack.get('idx');
+  const V = { p: [], n: [], e: [], u: [], k: [] };          // k: köşenin parçası
   const n = pos.length / 3;
   const fires = FIRES[name] || [];
   const P = new Float32Array(pos.length);
   for (let i = 0; i < pos.length; i++) P[i] = pos[i] / 32767 * ext;
-  const idx = [];
+  // İnin düz çamur tabanı zeminin altına iner: kenarını eriten saydamlık dışa aktarımda yok, keskin koyu bir daire kalıyordu
+  if (name.startsWith('den')) for (let i = 1; i < P.length; i += 3) if (Math.abs(P[i] - 0.005) < 0.0025) P[i] = -0.4;
+  const idx = [], owner = new Int32Array(n).fill(-1), twins = new Map();
+  /** İki parçanın paylaştığı köşe ikilenir: malzeme ve kopma bilgisi üçgen boyunca tek olmalı */
+  const own = (v, k) => {
+    if (owner[v] < 0) owner[v] = k;
+    if (owner[v] === k) return v;
+    const key = v * 65536 + k;
+    let w = twins.get(key);
+    if (w === undefined) {
+      twins.set(key, (w = n + V.k.length));
+      V.p.push(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]); V.n.push(nrm[v * 3], nrm[v * 3 + 1], nrm[v * 3 + 2]);
+      V.u.push(uv[v * 2] / 65535, uv[v * 2 + 1] / 65535); V.e.push(ex[v * 4], ex[v * 4 + 1], ex[v * 4 + 2], codeOf(T, k)); V.k.push(k);
+    }
+    return w;
+  };
+  const backs = new Map();
+  const back = (v, k) => {
+    let w = backs.get(v);
+    if (w === undefined) {
+      backs.set(v, (w = n + V.k.length));
+      V.p.push(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]); V.n.push(-nrm[v * 3], -nrm[v * 3 + 1], -nrm[v * 3 + 2]);
+      V.u.push(uv[v * 2] / 65535, uv[v * 2 + 1] / 65535); V.e.push(ex[v * 4], ex[v * 4 + 1], ex[v * 4 + 2], codeOf(T, k)); V.k.push(k);
+    }
+    return w;
+  };
   for (let t = 0; t < src.length; t += 3) {
     const a = src[t] * 3, b = src[t + 1] * 3, c = src[t + 2] * 3;
     if (name.startsWith('trap')) {                       // toprak pedi: 3B'de arazi zaten var
@@ -73,15 +101,17 @@ function readArrays(pack, name) {
       for (const f of fires) if (f[4] && Math.hypot(x - f[0], y - f[1] - f[4] * 0.55, z - f[2]) < f[4]) cut = true;
       if (cut) continue;
     }
-    idx.push(src[t], src[t + 1], src[t + 2]);
+    const k = part[t / 3], A = own(src[t], k), B = own(src[t + 1], k), C = own(src[t + 2], k);
+    idx.push(A, B, C);
+    if (T[k * 8] === 5) idx.push(back(src[t], k), back(src[t + 2], k), back(src[t + 1], k));      // tek yüzlü sancak arkadan da görünsün
   }
-  const quad = (pts, normal, uvs) => {
+  const quad = (pts, normal, uvs, code) => {
     const o = n + V.p.length / 3;
     for (let i = 0; i < pts.length; i++) {
       const [gx, gy, h] = pts[i];
       V.p.push((gx - gy) * R2, h, (gx + gy) * R2);
       V.n.push((normal[0] - normal[1]) * R2 * 127, normal[2] * 127, (normal[0] + normal[1]) * R2 * 127);
-      V.u.push(uvs[i][0], uvs[i][1]); V.e.push(0, 215, 0, 0);
+      V.u.push(uvs[i][0], uvs[i][1]); V.e.push(0, 215, 0, code); V.k.push(-1);
     }
     // Sarım yönü normale uysun
     const [A, B, C] = pts, e1 = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], e2 = [C[0] - A[0], C[1] - A[1], C[2] - A[2]];
@@ -90,7 +120,7 @@ function readArrays(pack, name) {
   };
   /** Kutunun içinde kalan en geniş düz yüzün doku bölgesi: { u, v, r } iç çember */
   const wallUv = (x0, y0, x1, y1, z0, z1) => {
-    let best = { u: 0.5, v: 0.5, r: 0 };
+    let best = { u: 0.5, v: 0.5, r: 0, code: 0 };
     for (let t = 0; t < idx.length; t += 3) {
       const [a, b, c] = [idx[t], idx[t + 1], idx[t + 2]];
       if (a >= n || ex[a * 4 + 2] || ex[a * 4] || Math.abs(nrm[a * 3 + 1]) > 30) continue;
@@ -104,7 +134,7 @@ function readArrays(pack, name) {
       const l = [Math.hypot(q[1][0] - q[2][0], q[1][1] - q[2][1]), Math.hypot(q[0][0] - q[2][0], q[0][1] - q[2][1]), Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1])];
       const s = l[0] + l[1] + l[2], area = Math.abs((q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[0][0])) / 2;
       const r = s ? 2 * area / s : 0;
-      if (r > best.r) best = { r, u: (l[0] * q[0][0] + l[1] * q[1][0] + l[2] * q[2][0]) / s, v: (l[0] * q[0][1] + l[1] * q[1][1] + l[2] * q[2][1]) / s };
+      if (r > best.r) best = { r, code: codeOf(T, owner[a]), u: (l[0] * q[0][0] + l[1] * q[1][0] + l[2] * q[2][0]) / s, v: (l[0] * q[0][1] + l[1] * q[1][1] + l[2] * q[2][1]) / s };
     }
     return best;
   };
@@ -114,11 +144,11 @@ function readArrays(pack, name) {
     const map = (s, t) => [w.u + s / half * w.r * 0.7, w.v + (t - mid) / half * w.r * 0.7];
     for (const [x, nx] of [[x0, -1], [x1, 1]]) {
       const pts = [[x, y0, zt], [x, y1, zt], [x, y1, roof(y1)], [x, cy, roof(cy)], [x, y0, roof(y0)]];
-      quad(pts, [nx, 0, 0], pts.map((p) => map(p[1] - (y0 + y1) / 2, p[2])));
+      quad(pts, [nx, 0, 0], pts.map((p) => map(p[1] - (y0 + y1) / 2, p[2])), w.code);
     }
     for (const [y, ny] of [[y0, -1], [y1, 1]]) {
       const pts = [[x0, y, zt], [x1, y, zt], [x1, y, roof(y)], [x0, y, roof(y)]];
-      quad(pts, [0, ny, 0], pts.map((p) => map((p[0] - (x0 + x1) / 2) * 0.8, p[2])));
+      quad(pts, [0, ny, 0], pts.map((p) => map((p[0] - (x0 + x1) / 2) * 0.8, p[2])), w.code);
     }
   }
   for (const [x, y, z0, z1, r] of POSTS[name] || []) {                          // eksik direkler
@@ -126,7 +156,7 @@ function readArrays(pack, name) {
     for (let k = 0; k < 4; k++) {
       const [ax, ay] = c[k], [bx, by] = c[(k + 1) % 4], d = r * 2;
       quad([[x + ax, y + ay, z0], [x + bx, y + by, z0], [x + bx, y + by, z1], [x + ax, y + ay, z1]], [(ax + bx) / d, (ay + by) / d, 0],
-        [[w.u - w.r * 0.5, w.v - w.r * 0.5], [w.u + w.r * 0.5, w.v - w.r * 0.5], [w.u + w.r * 0.5, w.v + w.r * 0.5], [w.u - w.r * 0.5, w.v + w.r * 0.5]]);
+        [[w.u - w.r * 0.5, w.v - w.r * 0.5], [w.u + w.r * 0.5, w.v - w.r * 0.5], [w.u + w.r * 0.5, w.v + w.r * 0.5], [w.u - w.r * 0.5, w.v + w.r * 0.5]], 26);            // dik damarlı ahşap
     }
   }
   const m = n + V.p.length / 3;
@@ -138,6 +168,15 @@ function readArrays(pack, name) {
   for (let i = 0; i < n * 2; i++) out.uv[i] = uv[i] / 65535;
   out.uv.set(V.u, n * 2);
   out.wave = waveWeights(out, name);
+  for (let i = 0; i < n; i++) out.ext[i * 4 + 3] = owner[i] < 0 ? 0 : codeOf(T, owner[i]);
+  // Dalga ağırlığının yanına: küçük parçanın taban yüksekliği (m × 255/8; büyük gövdede 0), kopma sırası, tohumu
+  for (let i = 0; i < m; i++) {
+    const k = i < n ? owner[i] : V.k[i - n];
+    if (k < 0) continue;
+    const lo = T[k * 8 + 3] / 255 * top, hi = T[k * 8 + 4] / 255 * top;
+    out.wave[i * 4 + 1] = lo > 0.12 && hi - lo < 0.9 && !T[k * 8 + 2] ? Math.min(255, lo * 255 / 8) : 0;
+    out.wave[i * 4 + 2] = T[k * 8 + 5]; out.wave[i * 4 + 3] = T[k * 8 + 6];
+  }
   return out;
 }
 
@@ -257,21 +296,70 @@ function decimate(A, size, texels, tw) {
       out.nrm[v * 4 + k] = N[v * 3 + k] / l * 127;
       out.col[v * 4 + k] = C[v * 3 + k] / count[v];
     }
-    for (let k = 0; k < 4; k++) out.ext[v * 4 + k] = E[v * 4 + k] / count[v];
+    for (let k = 0; k < 3; k++) out.ext[v * 4 + k] = E[v * 4 + k] / count[v];
     out.wave[v * 4] = W[v] / count[v];
   }
   return out;
+}
+
+const FOOT = 64;
+/** Yapının yere oturduğu iz: [dar temas karartısı, geniş gölgeleme] × 64². Kare, merkezden ±half metre */
+function footprint(A, half) {
+  const S = FOOT, px = half * 2 / S, a = new Float32Array(S * S), b = new Float32Array(S * S), P = A.pos;
+  for (let t = 0; t < A.idx.length; t += 3) {
+    const i = A.idx[t] * 3, j = A.idx[t + 1] * 3, k = A.idx[t + 2] * 3;
+    if (Math.min(P[i + 1], P[j + 1], P[k + 1]) > 1.1 || Math.max(P[i + 1], P[j + 1], P[k + 1]) < -0.3) continue;
+    const n = Math.min(40, 1 + Math.ceil(Math.max(Math.hypot(P[j] - P[i], P[j + 2] - P[i + 2]), Math.hypot(P[k] - P[i], P[k + 2] - P[i + 2]), Math.hypot(P[k] - P[j], P[k + 2] - P[j + 2]), Math.abs(P[j + 1] - P[i + 1]) * 0.5, Math.abs(P[k + 1] - P[i + 1]) * 0.5) / px * 1.5));
+    for (let u = 0; u <= n; u++) for (let v = 0; v <= n - u; v++) {
+      const s = u / n, w = v / n, q = 1 - s - w, y = q * P[i + 1] + s * P[j + 1] + w * P[k + 1];
+      const x = Math.floor((q * P[i] + s * P[j] + w * P[k] + half) / px), z = Math.floor((q * P[i + 2] + s * P[j + 2] + w * P[k + 2] + half) / px);
+      if (y > 1.1 || x < 0 || z < 0 || x >= S || z >= S) continue;
+      const o = z * S + x;
+      a[o] = Math.max(a[o], 1 - y / 0.16); b[o] = Math.max(b[o], 1 - y / 1.1);
+    }
+  }
+  const tmp = new Float32Array(S * S);
+  const blur = (f, m) => {                                // üç kutu geçişi ≈ Gauss
+    const r = Math.max(1, Math.round(m / px));
+    for (let pass = 0; pass < 3; pass++) for (const [d, e] of [[1, S], [S, 1]]) {
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { let c = 0; for (let k = -r; k <= r; k++) if (x + k >= 0 && x + k < S) c += f[y * e + (x + k) * d]; tmp[y * e + x * d] = c / (2 * r + 1); }
+      f.set(tmp);
+    }
+  };
+  blur(a, 0.07); blur(b, 0.24);
+  const out = new Uint8Array(S * S * 2);
+  for (let i = 0; i < S * S; i++) { out[i * 2] = clamp01(a[i] * 1.5) * 255; out[i * 2 + 1] = clamp01(b[i] * 1.25) * 255; }
+  return out;
+}
+
+/** Döşenen yakın ayrıntı: gri yaprak (sol yükseklik, sağ renk çarpanı) → katman başına [normal u, normal v, renk çarpanı, yükseklik] */
+const SLOPE = [11, 13, 8, 8, 4.5, 6, 8, 15];
+async function detail(url) {
+  const bmp = await loadBitmap(url), S = bmp.width / 2, layers = bmp.height / S, g = new OffscreenCanvas(S * 2, S).getContext('2d', { willReadFrequently: true });
+  const data = new Uint8Array(S * S * 4 * layers);
+  for (let l = 0; l < layers; l++) {
+    g.drawImage(bmp, 0, -l * S);
+    const px = g.getImageData(0, 0, S * 2, S).data, H = (x, y) => px[((y & (S - 1)) * S * 2 + (x & (S - 1))) * 4] / 255, k = SLOPE[l] * S / 512;
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const nx = (H(x - 1, y) - H(x + 1, y)) * k, ny = (H(x, y - 1) - H(x, y + 1)) * k, q = 1 / Math.sqrt(nx * nx + ny * ny + 1), o = ((l * S + y) * S + x) * 4;
+      data[o] = (nx * q * 0.5 + 0.5) * 255; data[o + 1] = (ny * q * 0.5 + 0.5) * 255;
+      data[o + 2] = px[(y * S * 2 + x + S) * 4]; data[o + 3] = px[(y * S * 2 + x) * 4];
+    }
+  }
+  bmp.close();
+  return { data, size: S, layers };
 }
 
 async function prepare(dir, name) {
   const [pack, bmp] = await Promise.all([loadPack(`${dir}${name}.kfp`), loadBitmap(`${dir}${name}.webp`, { imageOrientation: 'flipY', ...(name.startsWith('wall') ? {} : { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'medium' }) })]);
   const { top, rad } = pack.meta, A = readArrays(pack, name), tw = bmp.width, g = new OffscreenCanvas(tw, tw).getContext('2d', { willReadFrequently: true });
   g.drawImage(bmp, 0, 0); bmp.close();
-  return { hi: A, lo: decimate(A, Math.max(top, rad * 2), g.getImageData(0, 0, tw, tw).data, tw), burn: burnSpots(A, top), top, rad };
+  return { hi: A, lo: decimate(A, Math.max(top, rad * 2), g.getImageData(0, 0, tw, tw).data, tw), burn: burnSpots(A, top), foot: footprint(A, rad + 0.5), top, rad };
 }
 
-/** { dir, names } → { ad: { hi, lo, burn, top, rad } ya da { fail } } */
-export async function build({ dir, names }) {
+/** { dir, names } → { ad: { hi, lo, burn, foot, top, rad } ya da { fail } } · { detail: adres } → { data, size, layers } */
+export async function build({ dir, names, detail: sheet }) {
+  if (sheet) return detail(sheet);
   const out = {};
   for (const n of names) out[n] = await prepare(dir, n).catch((e) => ({ fail: String(e?.stack || e) }));
   return out;
