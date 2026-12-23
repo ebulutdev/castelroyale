@@ -1,0 +1,174 @@
+/* Komutan gözü: göz düğmesi (#fpEye) ve birinci şahıs arayüzü (#fpHud .fh). Betikler: js/fp/eye.js, js/fp/hud.js
+   Sürekli değişen her şey yalnız transform/opacity ile oynar; ölçüler .fh'nin yazı boyuna (em) bağlıdır. */
+
+/* ---- RTS arayüzü birinci şahısta gizlenir ----
+   Girişte kısa solma yalnız .mode-fp altındadır: sınıf kalkınca (çıkış) animasyonsuz, aynı karede geri gelir.
+   content-visibility: gizliyken düzen/boyama yapılmaz ama sonucu saklanır, dönüş ucuz olur. */
+@keyframes fpRtsOut { to { opacity: 0; content-visibility: hidden; } }
+#app.mode-fp #gameHud { animation: fpRtsOut .2s ease-out both; pointer-events: none; }
+#app.mode-fp #gameHud * { pointer-events: none !important; }
+#app.mode-fp #toast { top: calc(48px + 7.4vh); }
+
+/* ============================ GÖZ DÜĞMESİ ============================ */
+#fpEye { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 24; pointer-events: none; visibility: hidden; will-change: transform; }
+#fpEye.on { visibility: visible; }
+#app:not(.mode-playing) #fpEye, #app.mode-fp #fpEye { visibility: hidden; }
+#fpEye button {
+  position: absolute; left: -64px; bottom: 20px; width: 128px; padding: 0; border: 0; background: none; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center;
+  opacity: 0; transform: translateY(8px) scale(.8); transform-origin: 50% 100%;
+}
+#fpEye.on button { opacity: 1; transform: none; pointer-events: auto; transition: transform .2s cubic-bezier(.22, 1.4, .36, 1), opacity .14s ease; }
+#fpEye.on button:active { transform: scale(.94); }
+.fe-label {
+  margin-bottom: 5px; padding: 3px 9px 4px; white-space: nowrap; border-radius: 4px;
+  font: 800 13px/1 var(--font-display); letter-spacing: .4px; color: #fbeed0; text-shadow: 0 1px 2px #000;
+  background: #16212d; box-shadow: 0 0 0 1px #0a1119, inset 0 0 0 1px rgba(213, 174, 94, .75), 0 3px 8px rgba(0, 0, 0, .5);
+}
+.fe-medal { position: relative; width: 58px; height: 58px; }
+.fe-medal svg { position: relative; display: block; width: 58px; height: 58px; border-radius: 50%; box-shadow: 0 5px 12px rgba(3, 8, 16, .7); }
+.fe-breath { position: absolute; inset: -1px; border-radius: 50%; border: 2px solid #f5d88c; opacity: 0; animation: feBreath 2.4s ease-out infinite; }
+#fpEye:not(.on) .fe-breath, #fpEye:not(.on) .fe-prog { animation: none; }
+@keyframes feBreath { 0% { opacity: .85; transform: scale(1); } 75%, 100% { opacity: 0; transform: scale(1.42); } }
+.fe-stem { width: 0; height: 0; margin-top: 2px; border: 7px solid transparent; border-bottom: 0; border-top: 9px solid #d5ae5e; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .6)); }
+.fe-prog { opacity: 0; }
+#fpEye .loading .fe-prog, #fpEye .waiting .fe-prog { opacity: 1; }
+#fpEye .known .fe-prog { transition: stroke-dashoffset .3s linear; }
+/* İlerleme bilinmiyorsa yayın bir bölümü döner */
+#fpEye button:not(.known) .fe-prog { stroke-dashoffset: 128 !important; }
+#fpEye .loading:not(.known) svg .fe-prog, #fpEye .waiting:not(.known) svg .fe-prog { transform-origin: 32px 32px; animation: feSpin 1.1s linear infinite; }
+#fpEye .loading .fe-breath, #fpEye .waiting .fe-breath { animation: none; }
+@keyframes feSpin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+#fpEye button:hover .fe-medal svg { filter: brightness(1.16); }
+#fpEye button:hover .fe-label { color: #ffe9ad; }
+#fpEye button:focus-visible .fe-medal svg { box-shadow: 0 0 0 3px #fff3cf, 0 0 0 5px #16212d, 0 5px 12px rgba(3, 8, 16, .7); }
+
+/* ============================ BİRİNCİ ŞAHIS ARAYÜZÜ ============================ */
+.fh {
+  position: absolute; inset: 0; opacity: 0; pointer-events: none; overflow: hidden;
+  font-size: clamp(8px, min(calc(5px + .7vh), .8vw), 24px);        /* 1em: 720p'de 10 px, 1080p'de 12,6 px */
+  font-family: var(--font-ui); color: var(--norse-ivory); font-variant-numeric: tabular-nums;
+}
+.fh.on { opacity: 1; transition: opacity .25s ease; }
+.fh b, .fh span, .fh i, .fh em { font-style: normal; }
+.fh .plate { border: solid transparent; border-width: .9em 1.7em; border-image: url('../assets/ui/hud_plate.webp') 28 56 28 56 fill stretch; }
+
+/* Pusula */
+.fh-comp { position: absolute; left: 50%; top: .8em; width: min(48em, calc(100% - 84em)); height: 5.2em; transform: translateX(-50%); }
+.fh-comp canvas { position: absolute; left: -.6em; top: -.35em; width: calc(100% + 1.2em); height: calc(100% + .7em); }
+.fh-comp::after { content: ''; position: absolute; left: 50%; top: -.85em; margin-left: -.6em; border: .6em solid transparent; border-top-color: #f5d88c; border-bottom: 0; filter: drop-shadow(0 1px 1px #000); }
+.fh-aim { position: absolute; left: 0; right: 0; top: 100%; margin-top: .2em; text-align: center; font: 700 1.25em/1 var(--font-ui); color: #fbeed0; text-shadow: 0 1px 2px #000, 0 0 4px #000; opacity: 0; }
+.fh-aim.on { opacity: 1; }
+
+/* Sol üst: süre, mevsim, kuşbakışı */
+.fh-tl { position: absolute; z-index: 1; left: 1.4em; top: .8em; display: flex; align-items: center; gap: .9em; }
+.fh-clock { display: flex; align-items: center; gap: .7em; height: 4.4em; white-space: nowrap; }
+.fh-clock svg { width: 1.9em; height: 1.9em; }
+.fh-clock span { font: 800 1.4em/1 var(--font-display); letter-spacing: .03em; }
+.fh-clock b { min-width: 3em; font: 800 1.6em/1 var(--font-ui); color: #fff8e2; text-align: right; }
+.fh-clock.finale b { color: #ff9b86; }
+.fh .s-spring { color: #8ee083; } .fh .s-summer { color: #f4c85b; } .fh .s-autumn { color: #eb8947; } .fh .s-winter { color: #9ad8f8; }
+.fh-clock span, .fh-clock b { text-shadow: 0 1px 2px #000; }
+.fh-clock span { color: #f6ebd0; }
+.fh-exit {
+  pointer-events: auto; cursor: pointer; display: flex; align-items: center; gap: .7em; height: 3.2em; padding: 0 .8em 0 1.1em; border: 0; border-radius: .5em;
+  color: #fbeed0; background: #16212d; box-shadow: 0 0 0 1px #0a1119, inset 0 0 0 1px rgba(213, 174, 94, .7), 0 .3em .8em rgba(0, 0, 0, .45);
+}
+.fh-exit span { font: 800 1.3em/1 var(--font-display); letter-spacing: .02em; }
+.fh-exit:hover, .fh-exit:focus-visible { background: #263747; box-shadow: 0 0 0 1px #0a1119, inset 0 0 0 2px #f5d88c; }
+
+/* Tuş başlığı: parşömen renkli taş */
+.fh kbd {
+  display: inline-grid; place-items: center; min-width: 1.9em; height: 1.75em; padding: 0 .45em; border-radius: .3em; white-space: nowrap;
+  font: 800 1.1em/1 var(--font-ui); color: #2b1d10; background: #ead7ad; box-shadow: inset 0 0 0 1px rgba(92, 60, 26, .6), 0 .16em 0 #7d5d33;
+}
+
+/* Sağ üst: küçük harita ve altında akış */
+.fh-map { position: absolute; right: 1.6em; top: 1.2em; width: 17em; height: 17em; border-radius: 50%; overflow: hidden; background: #16303f; }
+.fh-map canvas { position: absolute; left: -1.5em; top: -1.5em; width: 20em; height: 20em; will-change: transform; }
+.fh-map svg { position: absolute; left: 50%; top: 50%; width: 10em; height: 10em; margin: -5em; will-change: transform; }
+.fh-rim { position: absolute; right: 1.6em; top: 1.2em; width: 17em; height: 17em; border-radius: 50%; box-shadow: inset 0 0 0 .18em #0b131b, inset 0 0 0 .5em #a8803d, inset 0 0 0 .62em #0b131b, 0 0 0 .55em #243344, 0 0 0 .7em #0b131b, 0 .5em 1em .5em rgba(0, 0, 0, .4); }
+.fh-rim i { position: absolute; left: 50%; top: -.75em; width: 1.6em; margin-left: -.8em; border-radius: .25em; background: #d5ae5e; color: #1b130a; font: 800 1.1em/1.35 var(--font-ui); text-align: center; }
+.fh-feed { position: absolute; right: 1.6em; top: 20.2em; width: 26em; height: 14em; }
+.fh-feed div {
+  position: absolute; right: 0; top: 0; display: flex; align-items: center; gap: .6em; height: 2.2em; max-width: 100%; padding: 0 .9em; white-space: nowrap; opacity: 0;
+  background: rgba(14, 22, 31, .82); border-right: .3em solid #d5ae5e; will-change: transform, opacity; transition: transform .16s ease-out, opacity .3s ease;
+}
+.fh-feed i { flex: none; width: .9em; height: .9em; border-radius: .15em; box-shadow: 0 0 0 1px rgba(255, 244, 214, .8); }
+.fh-feed span { overflow: hidden; text-overflow: ellipsis; font: 700 1.25em/1.5 var(--font-ui); }
+
+/* Sol alt: can ve dayanıklılık */
+.fh-life { position: absolute; left: 1.6em; bottom: 1.6em; display: flex; align-items: center; gap: .8em; }
+.fh-face { position: relative; width: 6.6em; height: 6.6em; background: url('../assets/ui/frame_medal.webp') center / contain no-repeat; }
+.fh-face img { position: absolute; left: 1.3em; top: 1.1em; width: 4em; height: 4.2em; object-fit: contain; }
+.fh-bars { width: 25em; }
+.fh-bar { position: relative; overflow: hidden; border-radius: .25em; background: #0d151e; box-shadow: 0 0 0 .12em #0a1119, 0 0 0 .26em #a8803d, 0 0 0 .38em #0a1119; }
+.fh-bar i { position: absolute; inset: 0; transform-origin: 0 50%; will-change: transform; }
+.fh-hp { height: 2em; }
+.fh-hp .ghost { background: #e9d7a8; transition: transform .45s ease-in .25s; }
+.fh-hp .fill { background: linear-gradient(#63c65c, #3a9a3e 55%, #2b7d33); }
+.fh-hp.mid .fill { background: linear-gradient(#e9b64a, #cf8f2a 55%, #a96d1c); }
+.fh-hp.low .fill { background: linear-gradient(#e8604b, #c43a2a 55%, #97271b); }
+.fh-hp span { position: absolute; inset: 0; text-align: center; font: 800 1.25em/1.62 var(--font-ui); color: #fff; text-shadow: 0 1px 2px #000, 0 0 2px #000; }
+.fh-stm { height: .8em; margin-top: 1em; }
+.fh-stm .fill { background: linear-gradient(#cfe3f2, #7fb0d2 55%, #5a8db1); }
+.fh-stm.low .fill { background: #c98a3a; }
+.fh-stm .nope { background: #ff7a5c; opacity: 0; }
+.fh-loss { position: absolute; left: 30em; bottom: 6.6em; }
+.fh-loss b { position: absolute; right: 0; bottom: 0; font: 800 1.9em/1 var(--font-ui); color: #ff8a72; text-shadow: 0 1px 2px #000, 0 0 3px #000; opacity: 0; will-change: transform, opacity; }
+
+.fh-loss b:nth-child(2) { right: 4.2em; } .fh-loss b:nth-child(3) { right: 8.4em; }
+
+/* Sağ alt: yetenekler */
+.fh-abs { position: absolute; right: 1.6em; bottom: 1.4em; display: flex; gap: 1.2em; }
+.fh-ab { position: relative; width: 6.6em; padding-bottom: 2.1em; text-align: center; }
+.fh-ab .m { position: relative; height: 6.6em; background: url('../assets/ui/frame_medal.webp') center / contain no-repeat; }
+.fh-ab.hot .m { background-image: url('../assets/ui/frame_medal_active.webp'); }
+.fh-ab img { position: absolute; left: 1.15em; top: 1.15em; width: 4.3em; height: 4.3em; object-fit: contain; }
+.fh-ab.cool img { opacity: .38; }
+.fh-ab .cd { position: absolute; inset: 1.05em; contain: strict; background: conic-gradient(rgba(5, 11, 18, .72) calc(var(--cd, 0) * 360deg), transparent 0); }
+.fh-ab b { position: absolute; inset: 0; display: grid; place-items: center; font: 800 2.2em/1 var(--font-ui); color: #fff3cf; text-shadow: 0 1px 3px #000, 0 0 4px #000; }
+.fh-ab .rdy { position: absolute; inset: .2em; border: .25em solid #ffe39a; border-radius: 1.2em; opacity: 0; }
+.fh-ab p { position: absolute; left: -1em; right: -1em; bottom: 0; display: flex; align-items: center; justify-content: center; gap: .5em; }
+.fh-ab p span { font: 800 1.25em/1 var(--font-display); letter-spacing: .04em; color: #fbeed0; text-shadow: 0 1px 2px #000, 0 0 3px #000; }
+.fh-ab kbd { font-size: 1em; }
+
+/* Nişan */
+.fh-mid { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+.fh-mid > svg { position: absolute; left: -4em; top: -4em; width: 8em; height: 8em; overflow: visible; fill: none; stroke-linecap: round; }
+.fh-ret g { transition: transform .1s ease-out, opacity .1s linear; transform-origin: 0 0; }
+.fh-ret .o { stroke: rgba(8, 13, 19, .75); stroke-width: 5; }
+.fh-ret .l { stroke: #f7ecd0; stroke-width: 2.4; }
+.fh-ret .dot { fill: #f7ecd0; stroke: rgba(8, 13, 19, .75); stroke-width: 1.2; }
+.fh-ret.foe .t { transform: scale(.78); }
+.fh-ret.foe .l { stroke: #ff6a4d; } .fh-ret.foe .dot { fill: #ff6a4d; }
+.fh-ret .sh { opacity: 0; transform: scale(1.25); }
+.fh-ret.guard .sh { opacity: 1; transform: none; }
+.fh-ret.guard .t { opacity: 0; }
+.fh-x, .fh-par { opacity: 0; will-change: transform, opacity; }
+.fh-x .o { stroke: rgba(8, 13, 19, .7); stroke-width: 5.4; } .fh-x .l { stroke: #fff; stroke-width: 2.8; }
+.fh-x.kill .l { stroke: #ff5a3c; stroke-width: 3.4; }
+.fh-par circle { stroke: #ffe9ad; stroke-width: 3; } .fh-par path { stroke: #fff8e2; stroke-width: 2.4; }
+.fh-pips { position: absolute; left: -2.6em; top: 4.6em; width: 5.2em; display: flex; justify-content: space-between; opacity: 0; transition: opacity .25s; }
+.fh-pips.on { opacity: 1; }
+.fh-pips i { width: 1.5em; height: .36em; background: rgba(247, 236, 208, .35); box-shadow: 0 0 0 1px rgba(8, 13, 19, .7); }
+.fh-pips i.lit { background: #f5d88c; }
+.fh-pips.heavy i { background: #ff9d5c; }
+.fh-word { position: absolute; left: -10em; top: 4.2em; width: 20em; text-align: center; font: 800 1.5em/1 var(--font-display); letter-spacing: .03em; color: #ffe9ad; text-shadow: 0 1px 2px #000, 0 0 4px #000; opacity: 0; will-change: transform, opacity; }
+.fh-mid > .fh-arc { position: absolute; left: -17em; top: -17em; width: 34em; height: 34em; opacity: 0; will-change: transform, opacity; }
+
+/* Kontrol ipuçları ve kilit uyarısı */
+.fh-tips { position: absolute; left: 50%; bottom: 1.6em; width: 56em; margin-left: -28em; display: flex; flex-wrap: wrap; justify-content: center; gap: .9em 1.8em; padding: 1.1em 1em; background: rgba(14, 22, 31, .84); box-shadow: inset 0 0 0 1px rgba(213, 174, 94, .55); border-radius: .5em; opacity: 0; transform: translateY(1em); transition: opacity .35s ease, transform .35s ease; }
+.fh-tips.on { opacity: 1; transform: none; }
+.fh-tips span { display: inline-flex; align-items: center; gap: .55em; font-size: 1em; white-space: nowrap; }
+.fh-tips em { font: 700 1.25em/1 var(--font-ui); }
+.fh-lock { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(6, 11, 17, .5); opacity: 0; visibility: hidden; }
+.fh-lock.on { opacity: 1; visibility: visible; transition: opacity .18s ease; }
+.fh-lock div { min-width: 34em; padding: 1.2em 1.4em 1.4em; text-align: center; }
+.fh-lock b { display: block; font: 800 2.3em/1.2 var(--font-display); color: #fff1cc; text-shadow: 0 2px 3px #000; }
+.fh-lock span { display: block; margin-top: .7em; font: 600 1.3em/1.3 var(--font-ui); color: #d9d0b8; }
+.fh.locked .fh-tips, .fh.locked .fh-mid { visibility: hidden; }
+
+@media (prefers-reduced-motion: reduce) {
+  .fe-breath { animation: none; }
+}

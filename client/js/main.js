@@ -1,11 +1,16 @@
 // Kule İttifakı — Dikey (9:16) Saf Northgard 3D Kıta & 1v1 Kart Yelpazesi Kontrolcüsü
 import { SERVER_URL } from './config.js';
-import { BlitzScene } from './scene.js';
+import { BlitzScene, WORLD_SCALE } from './scene.js';
 import { store, IS_MOBILE } from './store.js';
 import { getSavedProfile } from './perf.js';
 import { sfx, unlockAudio } from './sfx.js';
 import { LobbyUi } from './lobbyUi.js';
 import { zoneTypeLimit, zoneLimitMessage } from './buildLimits.js';
+import { setupHeroBar, updateHeroBar, pressAbility, cancelAim } from './heroBar.js';
+import { setupTreasury, refreshTreasury } from './treasury.js';
+import { renderEndSummary } from './endSummary.js';
+import { setupGuide, startGuide, updateGuide } from './guide.js';
+import { setupFp, isFpActive, preloadFp, exitFp, closeFp, fpState } from './fp/index.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -148,6 +153,33 @@ store.onWolfRaid = (ev) => {
       }
     },
   });
+};
+
+const panTo = (ev) => () => store.scene?.panToLogical?.(ev.x, ev.y);
+store.onUnderAttack = (ev) => {
+  const who = store.players?.[ev.by]?.nickname || 'Bir krallık';
+  haptic('medium');
+  sfx.horn?.();
+  showToast(ev.castle ? `${who} Ana Kalene saldırıyor! Görmek için dokun` : `${who} toprağına saldırıyor! Görmek için dokun`, { dur: 5000, onClick: panTo(ev) });
+};
+store.onZoneChanged = (ev) => {
+  const me = store.myPlayerId;
+  if (!me) return;
+  if (ev.ownerId === me) { haptic('medium'); sfx.reveal?.(); if (ev.dbl) showToast('Final fethi: bu bölge çift puan', { dur: 2600 }); }
+  else if (ev.prevId === me) { haptic('medium'); showToast('Bir bölgeni kaybettin. Görmek için dokun', { dur: 5000, onClick: panTo(ev) }); }
+};
+let finaleTimer = null;
+store.onFinale = (ev) => {
+  const el = $('finaleBanner');
+  if (!el || store.mode !== 'playing') return;
+  const lead = store.players?.[ev.leaderId || store.leaderId];
+  const min = Math.round((ev.dur / Math.max(0.1, store.timeScale || 1)) / 60);
+  el.querySelector('b').textContent = min >= 1 ? `SON ${min} DAKİKA` : 'SON DÜZLÜK';
+  el.querySelector('span').textContent = `Yeni fetihler çift puan${lead ? ` · Önde: ${lead.id === store.myPlayerId ? 'sen' : lead.nickname}` : ''}`;
+  el.classList.remove('hidden');
+  sfx.horn?.(); haptic('heavy');
+  clearTimeout(finaleTimer);
+  finaleTimer = setTimeout(() => el.classList.add('hidden'), 4500);
 };
 
 const cardEls = [];
@@ -1277,10 +1309,13 @@ function refreshSelectionUi() {
 
   syncBottomBars();
   store.scene?.syncSelectionVisuals?.();
+  // Komutan seçildi: birinci şahıs sahnesi arka planda yüklenmeye başlasın
+  if (selByKind.commander > 0) preloadFp();
 }
 store.onSelectionChanged = refreshSelectionUi;
 
 window.__handleMobileBack = () => {
+  if (exitFp('geri')) return true;
   if (window.__handleAllianceBack?.()) return true;
   if (openCat) { store.closeTray(); return true; }
   if (store.rallyPlacementMode) { setRallyMode(false); return true; }
@@ -1396,6 +1431,7 @@ function connectServer() {
     store.players = st.players || {}; store.structures = st.structures || [];
     store.units = st.units || []; store.wolfDens = st.wolfDens || [];
     store.alliances = st.alliances || [];
+    store.finale = !!st.finale;
     store.allianceProposals = st.allianceProposals || [];
     // Devam eden yükseltmelerin yerel bitiş zamanı (oyun hızına göre gerçek saniye) — sayaçlar buna göre akar
     {
@@ -1406,7 +1442,11 @@ function connectServer() {
       }
     }
     updateLandingMeta();
-    if (store.mode === 'playing') {
+    if (store.mode === 'playing' && isFpActive()) {
+      // Birinci şahısta RTS arayüzü görünmez: pahalı paneller saniyede bir, saat her pakette
+      $('matchClock').textContent = formatClock(store.timeLeft ?? 720);
+      if (performance.now() - rtsUiAt > 1000) refreshRtsUi();
+    } else if (store.mode === 'playing') {
       updateGameHud();
       refreshSelectionUi();
       if (store.demolishMode || store.selectedStructIds.size > 0) refreshDemolishUi();
@@ -1416,12 +1456,14 @@ function connectServer() {
     }
     store.scene?.syncState();
     if (st.events?.length) store.scene?.handleCombatEvents?.(st.events);
+    fpState(st);
   });
 
   socket.on('continent:ended', (ev) => {
     if (ev.continentId !== store.continentId) return;
     if (!store.myPlayerId) return; // yer seçimi/izleyici: sonuç kartı yalnız oyunculara
-    store.mode = 'ended'; setTool(0); setDemolishMode(false); store.selectedUnitIds.clear(); refreshSelectionUi(); store.closeTray(); showEndModal(ev);
+    closeFp();
+    store.mode = 'ended'; setTool(0); setDemolishMode(false); store.selectedUnitIds.clear(); refreshSelectionUi(); store.closeTray(); store.finale = false; cancelAim(); updateHeroBar(); updateGuide(); showEndModal(ev);
   });
 }
 
@@ -1457,7 +1499,16 @@ function ensureContinentMap(mapId) {
   });
 }
 
+let rtsUiAt = 0;
+function refreshRtsUi() {
+  rtsUiAt = performance.now();
+  updateGameHud();
+  refreshSelectionUi();
+}
+
 function applyContinentInit(data, isReconnect) {
+  // Yeni bağlantı hep kuşbakışında başlar (sunucu komutanı bırakır); başka maça geçildiyse sahne de boşaltılır
+  if (data.continentId === store.continentId) exitFp('yeniden bağlanma'); else closeFp('maç değişti');
   store.profile = data.profile || store.profile;
   store.continentId = data.continentId; store.inviteCode = data.inviteCode;
   store.continent = data.continent; store.config = data.config;
@@ -1497,7 +1548,10 @@ function applyContinentInit(data, isReconnect) {
     store.showcase = !!data.showcase;
     app.classList.remove('mode-playing'); app.classList.add('mode-landing');
     $('gameHud')?.setAttribute('aria-hidden', 'true');
+    refreshTreasury();
   }
+  store.finale = false; store.abilityAim = null;
+  $('finaleBanner')?.classList.add('hidden');
 
   updateLandingMeta();
   store.scene?.loadContinent(store.continent);
@@ -1517,6 +1571,7 @@ function enterPlayingMode(homeZoneId, cinematic = true) {
     store.selectedZoneId = homeZoneId;
     if (cinematic) store.scene?.zoomToZone(homeZoneId, null, 1050);
   }
+  startGuide();
   updateGameHud();
   refreshSelectionUi();
 }
@@ -1629,6 +1684,9 @@ function updateGameHud() {
   }
   $('seasonName').textContent = SEASON_LABELS[store.season] || 'İlkbahar';
   $('matchClock').textContent = formatClock(store.timeLeft ?? 720);
+  $('seasonBadge')?.classList.toggle('finale', !!store.finale);
+  updateHeroBar();
+  updateGuide();
 
   refreshCardStates();
 }
@@ -1641,26 +1699,32 @@ function showEndModal(ev) {
   if (!modal) return;
   modal.classList.remove('hidden');
   const myRw = ev.rewardsByPlayer?.[store.myPlayerId];
-  $('endTitle').textContent = myRw?.rank === 1 ? 'ZAFER! KITA FATİHİ' : `KITA BİTTİ · #${myRw?.rank || '-'}`;
-  const rawRarity = String(myRw?.chestRarity || 'gold').toLowerCase();
-  const chestKey = `chest_${rawRarity}`;
-  const chestImg = `assets/ui/${['chest_wood','chest_silver','chest_gold','chest_royal'].includes(chestKey) ? chestKey : 'chest_gold'}.webp`;
-  const chestArt = modal.querySelector('.end-chest-art');
-  if (chestArt) chestArt.src = chestImg;
-  const chestLabel = CHEST_LABELS[rawRarity] || 'Sandık';
+  const rank = myRw?.rank || 0;
+  $('endTitle').textContent = rank === 1 ? 'Zafer! Kıta Senin' : 'Sefer Bitti';
+  $('endRank').textContent = rank ? String(rank) : '';
+  $('endRank').title = rank ? `${rank}. oldun` : '';
+  const rarity = ['wood', 'silver', 'gold', 'royal'].includes(myRw?.chestRarity) ? myRw.chestRarity : null;
   $('endRewardRow').innerHTML = myRw
-    ? `<span class="end-rw-chip">${TROPHY_SVG} ${myRw.trophyDelta >= 0 ? '+' : ''}${myRw.trophyDelta} Kupa</span><span class="end-rw-chip"><img src="assets/ui/ui_gold.webp" alt=""> +${myRw.goldDelta} Altın</span>${myRw.chestRarity ? `<span class="end-rw-chip"><img src="${chestImg}" alt=""> ${chestLabel}</span>` : ''}`
+    ? `<span class="end-coin">${TROPHY_SVG}<b>+${myRw.trophyDelta}</b><i>kupa</i></span><span class="end-coin"><img src="assets/ui/ui_gold.webp" alt=""><b>+${myRw.goldDelta}</b><i>altın</i></span>`
+      + (rarity ? `<button type="button" class="end-chest" data-open-treasury><img src="assets/ui/chest_${rarity}.webp" alt=""><span><b>${CHEST_LABELS[rarity]}</b><i>Dokun, aç</i></span></button>` : '')
     : '';
-  $('endStandings').innerHTML = (ev.standings || [])
-    .map((s, i) => {
-      const isMe = s.id === store.myPlayerId || s.playerId === store.myPlayerId;
-      return `<div class="st-row${isMe ? ' me' : ''}"><span class="st-left"><b class="st-rank">#${i + 1}</b><span class="st-dot" style="background:${s.color}"></span><span>${escHtml(s.nickname)}</span></span><span class="st-meta">${s.score} puan · ${s.zones} bölge</span></div>`;
-    })
-    .join('');
+  renderEndSummary($('endStory'), ev, { myId: store.myPlayerId, esc: escHtml });
+  (myRw?.rank === 1 ? sfx.victory : myRw && myRw.rank > (ev.standings || []).length / 2 ? sfx.defeat : sfx.reveal)?.();
+  refreshTreasury();
 }
 
 function setupUiHandlers() {
   setupMonthlyModal();
+  setupTreasury({ socket: () => socket, toast: showToast, esc: escHtml });
+  setupGuide();
+  setupFp({
+    socket: () => socket, toast: showToast,
+    onExit: () => { if (store.mode === 'playing') refreshRtsUi(); },
+  });
+  setupHeroBar({
+    socket: () => socket, toast: showToast, refreshSelection: refreshSelectionUi, worldScale: WORLD_SCALE,
+    beforeAim: () => { if (store.tool) setTool(0); if (store.selectMode === 'box') setSelectMode('pan'); if (store.demolishMode) setDemolishMode(false); if (store.rallyPlacementMode) setRallyMode(false); },
+  });
   const nickInput = $('nickInput');
   // Takma ad: yazıldıkça (kısa gecikmeyle), Enter'a basınca ve odaktan çıkınca sunucuya kaydedilir.
   // Sunucu profile kalıcı yazar; sunucu/lobi/sıralama/maç sonu ekranlarında tüm oyuncular bu adı görür.
@@ -1801,6 +1865,7 @@ function setupUiHandlers() {
     unlockAudio();
     socket?.emit('continent:commandUnits', payload, (res) => {
       if (res?.error) return showToast(res.error);
+      if (res?.mode === 'attackDen') store.guideAttacked = true;
       if (res?.mode === 'attackUnit' || res?.mode === 'attackStruct' || res?.mode === 'attackDen') sfx.attack?.();
       else sfx.order?.();
     });
@@ -2017,6 +2082,7 @@ function setupUiHandlers() {
   window.addEventListener('contextmenu', (e) => {
     if (store.mode === 'playing') {
       e.preventDefault();
+      if (isFpActive()) return;
       if (store.tool) setTool(0);
     }
   });
@@ -2026,9 +2092,14 @@ function setupUiHandlers() {
     if (store.mode !== 'playing') return;
     if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
     const k = e.key.toLowerCase();
+    // Birinci şahısta bütün RTS kısayolları kapalıdır (tuşlar: fp/input.js). ESC her durumda kuşbakışına döndürür;
+    // aynı ESC seçimi bozmasın diye çıkışı hemen izleyen basış da yutulur.
+    if (isFpActive()) { if (k === 'escape') exitFp('esc'); return; }
+    if (k === 'escape' && performance.now() - (store._escConsumedAt || 0) < 80) return;
     if (k === 'escape') {
-      const busy = isStandingsModalOpen() || isAllianceModalOpen() || store.rallyPlacementMode || store.selectMode === 'box' || store.demolishMode || store.selectedStructIds.size > 0 || store.tool || store.selectedUnitIds.size > 0;
+      const busy = !!store.abilityAim || isStandingsModalOpen() || isAllianceModalOpen() || store.rallyPlacementMode || store.selectMode === 'box' || store.demolishMode || store.selectedStructIds.size > 0 || store.tool || store.selectedUnitIds.size > 0;
       if (busy) store._escConsumedAt = performance.now();
+      if (cancelAim()) return;
       if (isStandingsModalOpen()) closeStandingsModal();
       else if (isAllianceModalOpen()) closeAllianceModal();
       else if (store.rallyPlacementMode) setRallyMode(false);
@@ -2070,6 +2141,8 @@ function setupUiHandlers() {
       store.stopUnits([...store.selectedUnitIds]);
       sfx.click?.();
       showToast('Seçili birlikler durduruldu');
+    } else if ((k === 'f' || k === 'g') && !e.repeat && !e.ctrlKey && !e.metaKey) {
+      pressAbility(k === 'f' ? 'warcry' : 'breach', { quick: true });
     } else if (k === 'z' && store.selectedUnitIds.size > 0) {
       store.setStance('aggressive');
     } else if (k === 'c' && store.selectedUnitIds.size > 0) {
@@ -2683,7 +2756,7 @@ function renderStandingsModal() {
             <div class="lb-kg-cell">
               <span class="lb-k-swatch" style="background:${p.color || '#4ca4ff'}"></span>
               <div class="lb-kg-meta">
-                <span class="lb-kg-name">${escHtml(p.nickname)}${isMe ? ' <em class="lb-you">sen</em>' : ''}</span>
+                <span class="lb-kg-name">${escHtml(p.nickname)}${p.title ? ` <em class="lord-title">${escHtml(p.title)}</em>` : ''}${isMe ? ' <em class="lb-you">sen</em>' : ''}</span>
                 ${dead ? '<span class="lb-pact-txt dead">elendi</span>' : pactTxt}
               </div>
             </div>

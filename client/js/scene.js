@@ -13,6 +13,9 @@ import { sfx, battleSound, setSoundscape } from './sfx.js';
 import { ContinentTileStreamer } from './mapTiles.js';
 import { DayNight } from './daynight.js';
 import { zoneLimitMessage, zoneLimitShort } from './buildLimits.js';
+import { computeTacticalSlots } from './tactics.js';
+import { heavyHit, tickUnitFeel, knockCorpse, tickCorpse } from './battlefeel.js';
+import { LX } from './fp/coords.js';
 
 export const WORLD_SCALE = 5;
 const ISO_ELLIPSE = 0.62;
@@ -107,6 +110,7 @@ function createTeamColorPipeline(game) {
 const UNIT_LABELS = { soldier: 'Kılıçlı', archer: 'Okçu', knight: 'Atlı', paladin: 'Şövalye', wolf: 'Kurt', wolf_alpha: 'Alfa Kurt', commander: 'Baş Komutan' };
 // Kahraman birlikleri (server/heroes/): haritada daha iri gölge/halka ve altın taç nişanı
 const HERO_KINDS = new Set(['commander']);
+const isHeroKind = (k) => HERO_KINDS.has(k);
 const ROMAN_SQUAD = ['', 'I', 'II', 'III'];
 
 // Seçim kutusu HUD için fırçalanmış altın/fildişi (#ebd5a7) 1.75px inline SVG mikro ikonlar (sıfır sistem emojisi!)
@@ -119,100 +123,6 @@ const BOX_SVG = {
   horse: '<svg class="sb-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 14.5v-4.2l3.2-4.8 3.3-2 3 2.5-1.8 2.6-2.7-.4-1.5 2.4h4.5v3.9"/></svg>',
   recycle: '<svg class="sb-svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 4.2L9 2.5l2.8 1.7M14.2 8.2l1.3 3-2.3 2.3M3.8 8.2l-1.3 3 2.3 2.3M5.8 14.2h6.4"/></svg>',
 };
-
-// Sunucuyla birebir 3-Hat Savaş & Toplanma Meydanı Formasyonu (yönlü V-okları ve ön cephe yayı için)
-function computeClientTacticalSlots(units, cx, cy, fwdX, fwdY, { tight = false } = {}) {
-  const fLen = Math.hypot(fwdX, fwdY) || 1;
-  const fx = fwdX / fLen, fy = fwdY / fLen;
-  const rightX = -fy, rightY = fx;
-  const front = [], flanks = [], back = [];
-  for (const u of units) {
-    if (u.kind === 'archer') back.push(u);
-    else if (u.kind === 'knight') flanks.push(u);
-    else front.push(u);
-  }
-  front.sort((a, b) => (a.kind === 'paladin' ? 0 : 1) - (b.kind === 'paladin' ? 0 : 1) || a.id - b.id);
-  const orderedFront = [];
-  front.forEach((u, idx) => (idx % 2 === 0 ? orderedFront.push(u) : orderedFront.unshift(u)));
-  back.sort((a, b) => a.id - b.id);
-  flanks.sort((a, b) => a.id - b.id);
-
-  const sp = (tight ? 15.5 : 16.5) * WORLD_SCALE;
-  const rowSp = 15.5 * WORLD_SCALE;
-  const knightSp = 19.5 * WORLD_SCALE;
-  const knightRowSp = 19.5 * WORLD_SCALE;
-
-  const calcGrid = (n) => {
-    if (!n) return { rows: 0, cols: 0 };
-    const idealCols = Math.max(5, Math.ceil(Math.sqrt(n * 2.5)));
-    const rows = Math.ceil(n / idealCols);
-    const cols = Math.ceil(n / rows);
-    return { rows, cols };
-  };
-
-  const fg = calcGrid(orderedFront.length);
-  const bg = calcGrid(back.length);
-  const lineGap = (fg.rows > 0 && bg.rows > 0) ? (tight ? 17.5 : 21.0) * WORLD_SCALE : 0;
-  const frontSpan = fg.rows > 0 ? (fg.rows - 1) * rowSp : 0;
-  const backSpan = bg.rows > 0 ? (bg.rows - 1) * rowSp : 0;
-  const totalSpan = frontSpan + lineGap + backSpan;
-  const frontDepth = fg.rows > 0 ? (totalSpan * 0.5) : 0;
-  const backDepth = bg.rows > 0 ? (fg.rows > 0 ? (frontDepth - frontSpan - lineGap) : (backSpan * 0.5)) : 0;
-
-  const out = [];
-  let maxAbsLat = sp * 0.6;
-  const placeBlock = (arr, grid, depthOffset, role) => {
-    if (!arr.length) return;
-    arr.forEach((u, i) => {
-      const r = Math.floor(i / grid.cols);
-      const inRow = r === grid.rows - 1 ? arr.length - r * grid.cols : grid.cols;
-      const lat = ((i % grid.cols) - (inRow - 1) / 2) * sp;
-      const dep = depthOffset - r * rowSp;
-      if (Math.abs(lat) > maxAbsLat) maxAbsLat = Math.abs(lat);
-      out.push({
-        wx: cx + rightX * lat + fx * dep,
-        wy: cy + (rightY * lat + fy * dep) * FORM_ISO_Y,
-        kind: u.kind,
-        role,
-        fx,
-        fy,
-      });
-    });
-  };
-
-  placeBlock(orderedFront, fg, frontDepth, 'front');
-  placeBlock(back, bg, backDepth, 'back');
-
-  const coreCols = Math.max(fg.cols, bg.cols);
-  const wingBase = coreCols > 0 ? ((coreCols - 1) * 0.5 * sp + knightSp) : (knightSp * 0.5);
-  const flankStartDep = fg.rows > 0 ? frontDepth : (bg.rows > 0 ? backDepth : 0);
-  flanks.forEach((u, i) => {
-    const side = i % 2 === 0 ? 1 : -1;
-    const rank = Math.floor(i / 2);
-    const lat = side * (wingBase + (rank % 2) * knightSp);
-    const dep = flankStartDep - Math.floor(rank / 2) * knightRowSp;
-    if (Math.abs(lat) > maxAbsLat) maxAbsLat = Math.abs(lat);
-    out.push({
-      wx: cx + rightX * lat + fx * dep,
-      wy: cy + (rightY * lat + fy * dep) * FORM_ISO_Y,
-      kind: u.kind,
-      role: 'flank',
-      fx,
-      fy,
-    });
-  });
-
-  const leadDep = fg.rows > 0 ? frontDepth : (bg.rows > 0 ? backDepth : 0);
-  out.arcInfo = {
-    cx,
-    cy,
-    fx,
-    fy,
-    frontDep: leadDep + 12 * WORLD_SCALE,
-    halfW: Math.max(38, maxAbsLat + 18),
-  };
-  return out;
-}
 
 function dirToFace(dx, dy) {
   if (Math.hypot(dx, dy) < 0.01) return { face: 'front', flip: false };
@@ -434,6 +344,7 @@ export class BlitzScene extends Phaser.Scene {
     this.wolfDenSprites = new Map();
     this.trapSprites = new Map();
     this.raidAlerts = [];
+    this.shockwaves = [];
     this.unitUiGfx = null;
     this.selBoxGfx = null;
     this.selBoxHudEl = null;
@@ -485,6 +396,8 @@ export class BlitzScene extends Phaser.Scene {
     this._lastBorderSig = '';
     this._lastBorderZoom = 0;
     this.power = null;
+
+    this._fpAsleep = false;     // Komutan gözü: Phaser çizimi ve girdisi kapalı (fpSleep/fpWake)
   }
 
   /** Etkin haritanın küçük (2048) overview'larını yükleme kuyruğuna ekler; eklenen sayıyı döner */
@@ -1405,6 +1318,7 @@ export class BlitzScene extends Phaser.Scene {
 
   syncState() {
     if (!store.continent) return;
+    if (this._fpAsleep) { this._fpSyncLight(); return; }
     this._syncSoftSeasonLayers(0.05, true);
     this.redrawBorders(false);
     this._syncSlotLabels();
@@ -1605,7 +1519,7 @@ export class BlitzScene extends Phaser.Scene {
     if (!this._structLvMap) this._structLvMap = new Map();
     const prev = this._structLvMap.get(structId);
     this._structLvMap.set(structId, lv);
-    if (prev === undefined || lv <= prev) return;
+    if (prev === undefined || lv <= prev || this._fpAsleep) return;
     // Yükseltme dönüşüm efekti: yumuşak scale pop + altın ışık halesi + kıvılcım partikülleri!
     const tx = img.scaleX, ty = img.scaleY;
     img.setScale(tx * 0.84, ty * 0.84);
@@ -3595,7 +3509,7 @@ export class BlitzScene extends Phaser.Scene {
     const startX = cam.scrollX + cam.width / 2, startY = cam.scrollY + cam.height / 2;
     const startZ = cam.zoom;
     const proxy = { t: 0 };
-    this.tweens.add({
+    this._camTween = this.tweens.add({
       targets: proxy, t: 1, duration: 700, ease: 'Cubic.easeOut',
       onUpdate: () => {
         const fx = Phaser.Math.Linear(startX, tx, proxy.t);
@@ -3653,6 +3567,9 @@ export class BlitzScene extends Phaser.Scene {
         const isBig = isHero || u.t === 'knight' || u.t === 'wolf' || u.t === 'wolf_alpha';
         const shadowW = isHero ? 66 : u.t === 'wolf_alpha' ? 54 : isBig ? 44 : 34;
         const shadow = this.add.ellipse(tx, ty + 4, shadowW, shadowW * 0.54, 0x06100a, 0.34).setDepth(82);
+        // Hazineden takılan komutan halkası (yalnız görünüm)
+        const cosRing = isHero && store.players?.[u.o]?.ring;
+        if (cosRing) shadow.setStrokeStyle(5, hexToInt(cosRing), 0.95);
         const selRing = this.add.graphics().setPosition(tx, ty + 2).setDepth(84).setVisible(false);
         const rw = isHero ? 72 : isBig ? 52 : 38, rh = rw * ISO_ELLIPSE;
         selRing.fillStyle(0xe5c168, 0.14).fillEllipse(0, 0, rw, rh);
@@ -3679,6 +3596,7 @@ export class BlitzScene extends Phaser.Scene {
           hp: u.hp, mhp: u.mhp, state: u.s || 'idle', squad: u.sq || 0,
           stance: u.st || 'a',
           winterSick: !!u.wk,
+          heroic: isHeroKind(u.t), cry: !!u.cr,
           vetLvl: u.vl || 1,
           hs: u.hs || 0,
           hpShown: u.hp,
@@ -3709,11 +3627,13 @@ export class BlitzScene extends Phaser.Scene {
           this._applyTeamShader(rec.spr, u.o);
         }
         rec.targetX = tx; rec.targetY = ty;
+        if (rec.fpHold) this._fpKeepHold(rec);
         rec.hp = u.hp; rec.mhp = u.mhp;
         rec.state = u.s || 'idle';
         rec.squad = u.sq || 0;
         rec.stance = u.st || 'a';
         rec.winterSick = !!u.wk;
+        rec.cry = !!u.cr;
         rec.vetLvl = u.vl || 1;
         rec.hs = u.hs || 0;
         if (Math.hypot(u.fx || 0, u.fy || 0) > 0.05) { rec.fx = u.fx; rec.fy = u.fy; }
@@ -3740,6 +3660,7 @@ export class BlitzScene extends Phaser.Scene {
   }
 
   handleCombatEvents(events) {
+    if (this._fpAsleep) { this._fpNotify(events); return; }
     const cam = this.cameras.main;
     const view = cam.worldView;
     const inView = (wx, wy) => wx >= view.x - 240 && wx <= view.right + 240 && wy >= view.y - 240 && wy <= view.bottom + 240;
@@ -3770,6 +3691,7 @@ export class BlitzScene extends Phaser.Scene {
           this.spawnBurst(x1, y1, isWolf ? 0xd93838 : 0xffe4a0, isWolf ? 5 : 4);
           if (isWolf) this._playSfxThrottled('wolfBite', 180);
           else battleSound('melee', near(x1, y1));
+          if (ev.hv) { this.spawnBurst(x1, y1, 0xffffff, 5); heavyHit(this, ev); }
         }
       } else if (ev.type === 'death') {
         const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
@@ -3784,7 +3706,9 @@ export class BlitzScene extends Phaser.Scene {
               .setDepth(990 + (wy / TH2) * 10);
             if (ev.o !== 'wild') this._applyTeamShader(sp, ev.o);
             if (deathAnim) sp.play({ key: deathAnim, repeat: 0 });
-            this.corpses.push({ spr: sp, t: 0, dur: 4.0 });
+            const cp = { spr: sp, t: 0, dur: 4.0 };
+            knockCorpse(cp, ev);
+            this.corpses.push(cp);
           }
         }
       } else if (ev.type === 'winterPoison') {
@@ -3876,14 +3800,49 @@ export class BlitzScene extends Phaser.Scene {
         if (inView(wx, wy)) {
           this.spawnRipple(wx, wy, 0xfde047);
           this.spawnBurst(wx, wy - 18, 0xfef08a, 10);
-          this._playSfxThrottled('attack', 350);
+          this._playSfxThrottled('warcry', 5000);
         }
       } else if (ev.type === 'structDestroyed') {
         const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
         if (inView(wx, wy)) {
           this.spawnBurst(wx, wy - 26, 0xd8b47c, 16);
           this.cameras.main.shake(120, 0.0025);
+          this._playSfxThrottled('crumble', 350);
         }
+      } else if (ev.type === 'warcry') {
+        const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
+        if (inView(wx, wy)) {
+          this.shockwaves.push({ x: wx, y: wy, r: ev.r * WORLD_SCALE, t: 0, dur: 0.7 });
+          this._spawnFloatText(wx, wy - 84, 'Savaş Narası!', '#fde68a');
+          this._playSfxThrottled('warcry', 600);
+        }
+      } else if (ev.type === 'breach') {
+        const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
+        if (inView(wx, wy)) {
+          this.spawnBurst(wx, wy - 8, 0xd8c39a, 14);
+          this.spawnRipple(wx, wy, 0xfde047);
+          this._playSfxThrottled('attack', 350);
+          const rec = this.unitSprites.get(ev.unitId);
+          if (rec) rec.dustUntil = this.time.now + 550;
+        }
+      } else if (ev.type === 'underAttack') {
+        if (ev.ownerId === store.myPlayerId) {
+          const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
+          this.raidAlerts.push({ x: wx, y: wy, t: 0, dur: 4.5 });
+          // Oyuncu zaten oraya bakıyorsa yalnız haritadaki halka yeter
+          const seen = cam.zoom >= 0.14 && wx > view.x && wx < view.right && wy > view.y && wy < view.bottom;
+          if (!seen) store.onUnderAttack?.(ev);
+        }
+      } else if (ev.type === 'zoneChanged') {
+        const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
+        if (ev.ownerId === store.myPlayerId && inView(wx, wy)) {
+          this.shockwaves.push({ x: wx, y: wy, r: 420, t: 0, dur: 0.9 });
+          this.spawnBurst(wx, wy - 20, 0xf5d068, 22);
+          this._spawnFloatText(wx, wy - 90, ev.dbl ? 'Bölge fethedildi! Çift puan' : 'Bölge fethedildi!', '#fde68a');
+        }
+        store.onZoneChanged?.(ev);
+      } else if (ev.type === 'finale') {
+        store.onFinale?.(ev);
       } else if (ev.type === 'upgradeDone') {
         const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
         if (inView(wx, wy)) {
@@ -3916,6 +3875,207 @@ export class BlitzScene extends Phaser.Scene {
     this.floatTexts.push({ tx, t: 0, dur: 1.35 });
   }
 
+  // ==================== KOMUTAN GÖZÜ KÖPRÜSÜ (client/js/fp) ====================
+  // Birinci şahıstayken Phaser ne çizer ne girdi okur; store ve sahne kayıtları sunucu paketleriyle güncel kalır.
+  // Oyun saatine (store.elapsed) dokunulmaz.
+
+  /** Phaser çizimini ve girdisini durdur. Tuval son kareyi göstermeyi sürdürür (dalış geçişi bunun üstünde başlar). */
+  fpSleep() {
+    if (this._fpAsleep) return;
+    this._fpAsleep = true;
+    this._fpHalt();
+    this.input.manager.enabled = false;
+    // rAF döner ama kare işlenmez. loop.sleep() kullanılmaz: sekme görünür olunca perf.js/Phaser onu kendiliğinden
+    // uyandırır; ayrıca karo yükleme kuyruğu (mapTiles.js) loop.frame'in ilerlemesine bakar.
+    const loop = this.game.loop;
+    this._fpLoopCb = loop.callback;
+    loop.callback = () => {};
+    this._fpPack = 0;
+    this._fpLast = [];         // komutanın ölüm olayları: fpWake oynatır
+    this._fpSeasonAt = performance.now();
+    this._fpUploads = this.tileStreamer?.uploadsPerFrame ?? 1;
+    // Gece ışık haritasının ilk kurulumu ve ilk çizimi ~25 ms: gece birinci şahıstayken çökerse dönüş karesine kalmasın
+    const dn = this.dayNight;
+    if (dn?._lmOk && !dn.lm) dn._ensureLightmap(this.cameras.main).stamp('dn_lm', undefined, 0, 0, { alpha: 0 });
+  }
+
+  /**
+   * Aynı çağrı içinde kuşbakışına dön: birikmiş durum uygulanır, birlikler güncel konuma oturur, kamera komutana
+   * ortalanır ve bir kare hemen çizilir. x, y mantıksal; verilmezse kendi komutanımız, zoom verilmezse standart zoom.
+   * x, y verilirse id numaralı birim de tam orada ve fx, fy yönünde durur: sunucu birkaç yüz ms geriden yetişir,
+   * komutan bu sürede geri kaymaz.
+   */
+  fpWake({ x, y, zoom, id, fx, fy } = {}) {
+    if (!this._fpAsleep) return;
+    this._fpAsleep = false;
+    // Önce döngü ve girdi: aşağıda bir şey hata verse bile kuşbakışı donuk kalmaz
+    const loop = this.game.loop;
+    loop.callback = this._fpLoopCb;
+    this._fpLoopCb = null;
+    loop.resetDelta();
+    for (const p of this.input.manager.pointers) { p.buttons = 0; p.isDown = false; p.primaryDown = false; }
+    this.input.manager.enabled = true;
+    this.power?.markActive(3000);
+    this._fpHalt();
+    this._clearTransientFx();
+    const ts = this.tileStreamer;
+    if (ts) ts.uploadsPerFrame = 0;   // bekleyen karolar sonraki karelere kalsın
+    try {
+      if (store.continent) {
+        this._syncUnits();
+        for (const u of this.unitSprites.values()) {
+          u.curX = u.targetX; u.curY = u.targetY; u.vMs = 0;
+          u.hpShown = u.hp;
+          u.combatUntil = u.hitFlashUntil = u.healFlashUntil = u.dustUntil = 0;
+        }
+        const hero = this.unitSprites.get(id);
+        if (hero) {
+          hero.fx = fx; hero.fy = fy;
+          hero.fpHold = { x: x * WORLD_SCALE, y: y * WORLD_SCALE, d: Infinity, until: performance.now() + 1000 };
+          this._fpKeepHold(hero);
+          hero.curX = hero.targetX; hero.curY = hero.targetY;
+        }
+        this._syncStructures();
+        this._syncWolfDens();
+        this._syncTraps();
+        this._recalcZoomBounds();
+        this._fpFollow(x, y, zoom);
+        // Komutan düştüyse ölümü dönüş karesinde görünür
+        if (this._fpLast.length) this.handleCombatEvents(this._fpLast);
+      }
+      // perf.js'in kare atlayan sarmalayıcısını beklemeden doğrudan çiz: dönüş bu karede görünür
+      this.game.step(performance.now(), 16);
+    } finally {
+      if (ts) ts.uploadsPerFrame = this._fpUploads;
+    }
+  }
+
+  /** Dalışın kuşbakışıyla hizalanması için kamera (fpSleep'ten sonra oku: süren kamera kayması orada durur) */
+  fpView() {
+    const cam = this.cameras.main;
+    return {
+      centerX: (cam.scrollX + cam.width / 2) / WORLD_SCALE,
+      centerY: (cam.scrollY + cam.height / 2) / WORLD_SCALE,
+      zoom: cam.zoom,
+      pxPerMeter: cam.zoom * WORLD_SCALE * LX,   // ekranda yatay 1 m; dikey 1 m bunun sin 45° katı
+      width: cam.width,
+      height: cam.height,
+    };
+  }
+
+  /** Birimin baş hizasının tuvale göre ekran konumu (CSS px). Hep aynı nesneyi döner; yer ayırmaz. */
+  unitScreenPos(id) {
+    const out = this._fpScr || (this._fpScr = { x: 0, y: 0, visible: false });
+    const u = this.unitSprites.get(id);
+    if (!u) { out.visible = false; return out; }
+    const cam = this.cameras.main;
+    const hw = cam.width / 2, hh = cam.height / 2;
+    out.x = (u.curX - cam.scrollX - hw) * cam.zoom + hw;
+    out.y = (u.curY - u.h - cam.scrollY - hh) * cam.zoom + hh;
+    out.visible = !this._fpAsleep && cam.zoom >= 0.11 && out.x >= 0 && out.x <= cam.width && out.y >= 0 && out.y <= cam.height;
+    return out;
+  }
+
+  /** Dönüşten sonra komutanı bırakıldığı yerde tut; sunucu oraya varınca, uzaklaşınca (yeni emir) ya da süre dolunca bırak */
+  _fpKeepHold(rec) {
+    const h = rec.fpHold, d = Math.hypot(rec.targetX - h.x, rec.targetY - h.y);
+    if (d < 12 || d > h.d + 20 || performance.now() > h.until) { rec.fpHold = null; return; }
+    h.d = Math.min(h.d, d);
+    rec.targetX = h.x; rec.targetY = h.y;
+  }
+
+  /** Süren jestleri, kamera hareketini ve basılı tuşları bırak */
+  _fpHalt() {
+    this._camTween?.stop();
+    this._camTween = null;
+    this.zoomingTween = false;
+    this.vel.x = 0; this.vel.y = 0;
+    this.power?.setState({ hasInertia: false });
+    for (const k in this.camKeys) this.camKeys[k] = false;
+    this.pressId++;            // bekleyen uzun basış zamanlayıcıları geçersiz
+    this.dragging = false; this.dragMoved = false; this.panBtn = 0;
+    this.pinchDist = 0; this.pinchMid = null;
+    this.formAim = null;
+    this._clearHold();
+    if (this.edit) this.cancelEdit();
+    if (this.selBox) this._cancelSelBox();
+  }
+
+  /** Kamerayı komutana ortala ve o görünümün karolarını/görünürlüğünü hazırla */
+  _fpFollow(x, y, zoom = this.tacticalZoom) {
+    let wx = x * WORLD_SCALE, wy = y * WORLD_SCALE;
+    if (!Number.isFinite(wx) || !Number.isFinite(wy)) {
+      wx = this.focusWx; wy = this.focusWy;
+      for (const u of this.unitSprites.values()) {
+        if (u.heroic && u.ownerId === store.myPlayerId) { wx = u.targetX; wy = u.targetY; break; }
+      }
+    }
+    this._applyCamera(wx, wy, zoom);
+    this.cameras.main.preRender();   // worldView çizim beklemeden güncellensin (görünürlük ve karolar buna bakar)
+    const now = performance.now();
+    this._syncSoftSeasonLayers((now - this._fpSeasonAt) / 1000);
+    this._fpSeasonAt = now;
+    this._updateLodVisibility();
+  }
+
+  /**
+   * Birinci şahıstaki hafif eşitleme: iş 10 pakete (~1 sn) bölünür, her pakete tek parça düşer.
+   * Böylece kare bütçesi yenmez, fpWake'e de yalnız son saniyenin farkı kalır.
+   */
+  _fpSyncLight() {
+    this._fpTiles();
+    const n = this._fpPack = (this._fpPack + 1) % 10;
+    if (n === 1 || n === 6) {
+      this._syncUnits();
+      for (const u of this.unitSprites.values()) { u.curX = u.targetX; u.curY = u.targetY; }
+    } else if (n === 3) this._syncStructures();
+    else if (n === 5) { this._syncWolfDens(); this._syncTraps(); }
+    else if (n === 8) this._fpFollow();
+  }
+
+  /**
+   * Komutanın çevresindeki harita karolarını dönüşe hazır tut. <img>'den doku yüklemek 30-60 ms kilitliyordu;
+   * Dosyadan (önbellek) ImageBitmap ayrı iş parçacığında çözülür ve ~3 ms'de yüklenir. Paket başına en fazla bir karo.
+   */
+  _fpTiles() {
+    const ts = this.tileStreamer;
+    if (!ts) return;
+    for (const q of ts._uploadQ) {
+      if (q.bmp !== undefined) continue;
+      q.bmp = false;
+      fetch(q.e.url).then((r) => r.blob()).then(createImageBitmap).then((b) => { q.img = b; q.bmp = true; }, () => { q.bmp = true; });
+    }
+    if (ts._uploadQ[0]?.bmp) { ts.uploadsPerFrame = 1; ts._drainUploads(); }
+    ts.uploadsPerFrame = 0;   // _fpFollow ve dönüş karesi doku yüklemesin
+  }
+
+  /** Birinci şahısta ses/efekt üretilmez; yalnız oyuncunun bilmesi gereken bildirimler iletilir */
+  _fpNotify(events) {
+    const me = store.myPlayerId;
+    for (const ev of events) {
+      switch (ev.type) {
+        case 'wolfRaid': if (ev.targetPlayerId === me) store.onWolfRaid?.(ev); break;
+        case 'underAttack': if (ev.ownerId === me) store.onUnderAttack?.(ev); break;
+        case 'zoneChanged': store.onZoneChanged?.(ev); break;
+        case 'finale': store.onFinale?.(ev); break;
+        case 'heroDown': if (ev.ownerId === me) this._fpLast.push(ev); break;   // aynı pakette index.js çıkışı başlatır
+        case 'death': if (ev.o === me && isHeroKind(ev.kind)) this._fpLast.push(ev); break;
+        case 'allianceProposed': case 'allianceFormed': case 'allianceBroken': case 'allianceRejected':
+          store.onDiplomacyEvent?.(ev); break;
+      }
+    }
+  }
+
+  /** Uçuşan geçici efektleri at: dönüşte eski savaşın kalıntısı oynamasın */
+  _clearTransientFx() {
+    for (const c of this.corpses) c.spr.destroy();
+    for (const f of this.floatTexts) f.tx.destroy();
+    this.corpses.length = this.floatTexts.length = 0;
+    this.projectiles.length = this.slashes.length = this.bursts.length = this.ripples.length = 0;
+    this.shockwaves.length = this.raidAlerts.length = this.ghostSlots.length = this.ghostArcs.length = 0;
+    this.focusTargetFx = null;
+  }
+
   _clearDynamicSprites() {
     for (const o of this.structObjs) o.destroy();
     this.structObjs = [];
@@ -3935,6 +4095,7 @@ export class BlitzScene extends Phaser.Scene {
     for (const t of this.trapSprites.values()) t.img.destroy();
     this.trapSprites.clear();
     this.raidAlerts = [];
+    this.shockwaves = [];
     for (const c of this.corpses) c.spr.destroy();
     this.corpses = [];
     for (const f of this.floatTexts) f.tx.destroy();
@@ -3984,7 +4145,7 @@ export class BlitzScene extends Phaser.Scene {
     const startX = cam.scrollX + cam.width / 2, startY = cam.scrollY + cam.height / 2;
     const proxy = { x: startX, y: startY, z: cam.zoom };
     this.tweens.killTweensOf(proxy);
-    this.tweens.add({
+    this._camTween = this.tweens.add({
       targets: proxy, x: wx, y: wy, z: goalZoom, duration, ease: 'Cubic.easeOut',
       onUpdate: () => { this._applyCamera(proxy.x, proxy.y, proxy.z); this._updateLodVisibility(); },
       onComplete: () => {
@@ -4007,7 +4168,7 @@ export class BlitzScene extends Phaser.Scene {
     const proxy = { x: startX, y: startY, z: cam.zoom };
 
     this.tweens.killTweensOf(proxy);
-    this.tweens.add({
+    this._camTween = this.tweens.add({
       targets: proxy, x: tx, y: ty, z: goalZoom, duration, ease: 'Cubic.easeInOut',
       onUpdate: () => { this._applyCamera(proxy.x, proxy.y, proxy.z); this._updateLodVisibility(); },
       onComplete: () => {
@@ -4029,7 +4190,7 @@ export class BlitzScene extends Phaser.Scene {
       const startX = cam.scrollX + cam.width / 2, startY = cam.scrollY + cam.height / 2;
       const proxy = { x: startX, y: startY, z: cam.zoom };
       this.zoomingTween = true;
-      this.tweens.add({
+      this._camTween = this.tweens.add({
         targets: proxy, x: this.tacticalW / 2, y: this.tacticalH / 2, z: this.fitZoom, duration: 650, ease: 'Cubic.easeInOut',
         onUpdate: () => { this._applyCamera(proxy.x, proxy.y, proxy.z); this._updateLodVisibility(); },
         onComplete: () => {
@@ -4567,7 +4728,7 @@ export class BlitzScene extends Phaser.Scene {
   spawnFormationPreview(wx, wy, fx, fy, { tight = false, dur = 0.90 } = {}) {
     const selList = this._getSelectedUnitSprites();
     if (!selList.length) return;
-    const slots = computeClientTacticalSlots(selList, wx, wy, fx, fy, { tight });
+    const slots = computeTacticalSlots(selList, wx, wy, fx, fy, { tight, scale: WORLD_SCALE });
     this.ghostSlots = slots.map((s) => ({
       wx: s.wx, wy: s.wy, kind: s.kind, role: s.role, fx: s.fx, fy: s.fy, t: 0, dur,
     }));
@@ -4706,6 +4867,8 @@ export class BlitzScene extends Phaser.Scene {
 
     // Masaüstü WASD / Ok tuşlarıyla akıcı kamera kaydırma
     const setKey = (ev, down) => {
+      // Komutan gözünden W basılıyken dönülürse tuş tekrarı kuşbakışı kamerayı kaydırmasın
+      if (down && (this._fpAsleep || ev.repeat)) return;
       if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
       const k = ev.key.toLowerCase();
       if (k === 'w') this.camKeys.w = down;
@@ -4752,7 +4915,7 @@ export class BlitzScene extends Phaser.Scene {
       this.vel = { x: 0, y: 0 };
 
       const cam = this.cameras.main;
-      if (store.mode === 'playing' && !store.tool && !store.demolishMode && store.selectMode === 'pan' && cam.zoom >= 0.14) {
+      if (store.mode === 'playing' && !store.tool && !store.abilityAim && !store.demolishMode && store.selectMode === 'pan' && cam.zoom >= 0.14) {
         const wp = cam.getWorldPoint(p.x, p.y);
         const hit = this.pickOwn(wp.x, wp.y);
         const id = ++this.pressId;
@@ -4983,6 +5146,13 @@ export class BlitzScene extends Phaser.Scene {
       if (store.selectMode === 'box') store.setSelectMode('pan');
 
       const wp = this.cameras.main.getWorldPoint(p.x, p.y);
+
+      // Komutan yeteneği nişanı: dokunulan yöne dalar, sağ tık vazgeçer
+      if (store.mode === 'playing' && store.abilityAim) {
+        if (btn === 2) store.cancelAbilityAim();
+        else store.castAbility(store.abilityAim, wp.x / WORLD_SCALE, wp.y / WORLD_SCALE);
+        return;
+      }
 
       // Kısa sağ tık: yıkım/sancak modundaysa kapat; birlik seçiliyse emir ver; Ana Kale seçiliyse Toplanma Sancağını taşı!
       if (btn === 2) {
@@ -5232,6 +5402,7 @@ export class BlitzScene extends Phaser.Scene {
         night: this.dayNight?.night || 0,
         zoom: this.cameras.main.zoom,
         inMatch: store.mode === 'playing',
+        finale: store.mode === 'playing' && !!store.finale,
         coast: this._coastNearness(time),
       });
     }
@@ -5333,7 +5504,10 @@ export class BlitzScene extends Phaser.Scene {
       const dx = u.targetX - u.curX, dy = u.targetY - u.curY;
       const dist = Math.hypot(dx, dy);
       const px0 = u.curX, py0 = u.curY;
-      if (dist > 1.5) {
+      const frozen = tickUnitFeel(this, u, time);   // ağır vuruşta kısa donma
+      if (frozen) {
+        // yerinde kalır; sonraki karelerde yumuşakça yetişir
+      } else if (dist > 1.5) {
         u.curX += dx * lerpAlpha;
         u.curY += dy * lerpAlpha;
       } else {
@@ -5416,6 +5590,11 @@ export class BlitzScene extends Phaser.Scene {
         u.spr.anims.timeScale += (ts - u.spr.anims.timeScale) * Math.min(1, dtLoco * 6);
       } else if (u.spr.anims.timeScale !== 1) {
         u.spr.anims.timeScale = 1;
+      }
+      if (frozen) u.spr.anims.timeScale = 0.02;
+      if (time < (u.dustUntil || 0) && Math.random() < 0.5) this.spawnBurst(u.curX, u.curY, 0xcdb98f, 2);
+      if (u.cry && uig && camZoom >= 0.16) {
+        uig.lineStyle(2, 0xfbbf24, 0.4 + 0.3 * Math.sin(time * 0.012 + u.id)).strokeEllipse(u.curX, u.curY + 2, 36, 36 * ISO_ELLIPSE);
       }
 
       // Sıfır gürültülü 24×3.5 px mikro can çubuğu:
@@ -5577,6 +5756,15 @@ export class BlitzScene extends Phaser.Scene {
       }
     }
 
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i];
+      sw.t += dtSec;
+      if (sw.t >= sw.dur) { this.shockwaves.splice(i, 1); continue; }
+      const p = sw.t / sw.dur, w = sw.r * 2 * (1 - (1 - p) * (1 - p));
+      this.fxGfx.lineStyle(9 * (1 - p) + 2, 0xfcd34d, 0.75 * (1 - p)).strokeEllipse(sw.x, sw.y, w, w * ISO_ELLIPSE);
+    }
+    if (store.abilityAim) this._drawAbilityAim();
+
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
       pr.t += dtSec;
@@ -5658,7 +5846,7 @@ export class BlitzScene extends Phaser.Scene {
     if (this.formAim && store.selectedUnitIds.size > 0) {
       const selList = this._getSelectedUnitSprites();
       if (selList.length > 0) {
-        const liveSlots = computeClientTacticalSlots(selList, this.formAim.wx, this.formAim.wy, this.formAim.fx, this.formAim.fy);
+        const liveSlots = computeTacticalSlots(selList, this.formAim.wx, this.formAim.wy, this.formAim.fx, this.formAim.fy, { scale: WORLD_SCALE });
         if (liveSlots.arcInfo) this._drawFrontArc(this.fxGfx, liveSlots.arcInfo, 0.96);
         for (const ls of liveSlots) this._drawDirectionalSlot(this.fxGfx, ls, 0.95, 1.0);
         if (this.formAim.aimed) {
@@ -5695,6 +5883,7 @@ export class BlitzScene extends Phaser.Scene {
     for (let i = this.corpses.length - 1; i >= 0; i--) {
       const cp = this.corpses[i];
       cp.t += dtSec;
+      tickCorpse(cp);
       if (cp.t > cp.dur - 1.2) cp.spr.setAlpha(Math.max(0, (cp.dur - cp.t) / 1.2));
       if (cp.t >= cp.dur) { cp.spr.destroy(); this.corpses.splice(i, 1); }
     }
@@ -5850,9 +6039,28 @@ export class BlitzScene extends Phaser.Scene {
     this.dayNight?.update(time, dtSec, this.nightMapSeason || this.activeMapSeason);
   }
 
+  /** Yarma Hücumu nişanı: menzil halkası ve (farede) imlece doğru dalış şeridi */
+  _drawAbilityAim() {
+    const ab = store.config?.heroAbilities?.commander?.[store.abilityAim];
+    const h = [...this.unitSprites.values()].find((u) => u.ownerId === store.myPlayerId && u.heroic);
+    if (!ab || !h) return;
+    const r = ab.range * WORLD_SCALE, w = ab.width * WORLD_SCALE;
+    const g = this.fxGfx, inv = Phaser.Math.Clamp(1 / this.cameras.main.zoom, 1, 4);
+    g.lineStyle(1.6 * inv, 0xfcd34d, 0.55).strokeCircle(h.curX, h.curY, r);
+    if (IS_MOBILE) return;
+    const p = this.input.activePointer, wp = this.cameras.main.getWorldPoint(p.x, p.y);
+    const d = Math.hypot(wp.x - h.curX, wp.y - h.curY) || 1;
+    const dx = (wp.x - h.curX) / d, dy = (wp.y - h.curY) / d;
+    g.fillStyle(0xfcd34d, 0.18).fillPoints([
+      { x: h.curX - dy * w, y: h.curY + dx * w }, { x: h.curX + dx * r - dy * w, y: h.curY + dy * r + dx * w },
+      { x: h.curX + dx * r + dy * w, y: h.curY + dy * r - dx * w }, { x: h.curX + dy * w, y: h.curY - dx * w },
+    ], true);
+    g.lineStyle(2.4 * inv, 0xfcd34d, 0.9).lineBetween(h.curX, h.curY, h.curX + dx * r, h.curY + dy * r);
+  }
+
   /** Yönlü izometrik mevzi elipsi + bakış açısını gösteren V-oku (chevron) */
   _drawDirectionalSlot(g, gs, a, sc = 1.0) {
-    const roleCol = gs.role === 'back' ? 0x9ec5e8 : gs.role === 'flank' ? 0xe89b48 : 0xe5c168;
+    const roleCol = gs.role === 'command' ? 0xfff0b0 : gs.role === 'back' ? 0x9ec5e8 : gs.role === 'flank' ? 0xe89b48 : 0xe5c168;
     const isBig = gs.kind === 'knight' || gs.kind === 'paladin' || HERO_KINDS.has(gs.kind);
     const rw = (HERO_KINDS.has(gs.kind) ? 46 : isBig ? 36 : 28) * sc;
     const rh = rw * ISO_ELLIPSE;

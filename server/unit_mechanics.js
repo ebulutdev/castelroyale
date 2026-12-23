@@ -12,6 +12,14 @@ const MECHANICS_CONFIG = {
   PROVOKED_WINDOW_SEC: 2.0,
   HOME_ALARM_WINDOW_SEC: 5.0,
   ANTI_KITE_SEC: 2.8,
+  // Hücum duruşu: yakın dövüşçü düşmana son koşuda bu çarpanla hızlanır (bu mesafenin içinde)
+  ASSAULT_SPRINT_MULT: 1.10,
+  ASSAULT_SPRINT_DIST: 90,
+  // Karma orduda atlı, piyade temas kurduktan bu kadar sonra dalar (tek başına önden gidip erimez)
+  CAVALRY_HOLD_SEC: 0.7,
+  CAVALRY_HOLD_MAX_SEC: 5,
+  // Yetişemediği düşmanı bırakan asker onu bu süre boyunca yeniden kovalamaz (menziline girerse yine vurur)
+  KITE_IGNORE_SEC: 4,
   MANUAL_ANTI_KITE_SEC: 5.5,
   MANUAL_KITE_ENGAGE_DIST: 135,
   MANUAL_CHASE_MAX_DIST: 380,
@@ -44,7 +52,8 @@ const MECHANICS_CONFIG = {
     paladin:    { range: 25, aggro: 78,  rad: 7.6, speed: 46 },
     soldier:    { range: 22, aggro: 82,  rad: 6.5, speed: 56 },
     knight:     { range: 26, aggro: 96,  rad: 8.6, speed: 96 },
-    archer:     { range: 96, aggro: 112, rad: 6.0, speed: 60 },
+    // Okçu: arka sıradan ön hattın üstünden atabilecek en kısa mesafe (72) + küçük pay. Komşu bölgenin içlerini dövemez.
+    archer:     { range: 76, aggro: 92,  rad: 6.0, speed: 60 },
     wolf:       { range: 22, aggro: 130, rad: 7.0, speed: 80 },
     wolf_alpha: { range: 24, aggro: 145, rad: 8.4, speed: 84 },
   },
@@ -242,8 +251,13 @@ function canAcquireEnemyUnit(u, other, st, { elapsed, homeAlarm, zoneBattle, zon
   // Sınır çizgisi: komşu bölgedeki düşmana kendiliğinden saldırılmaz (yalnız saldırana, menzildeyse karşılık)
   if (!isInOwnCombatZone(u, other)) return canReturnFireAcrossBorder(u, other, st, d, elapsed);
 
+  // Az önce yetişemeyip bıraktığı hızlı düşmanın peşine hemen yeniden düşmez
+  if (u._kiteIgnoreId === other.id && (u._kiteIgnoreUntil || 0) > elapsed && d > st.range) return false;
+
   // Temas: aynı bölgede dibindeki düşman her zaman karşılık görür
-  if (d <= st.range + MECHANICS_CONFIG.CONTACT_PAD) return true;
+  // (Yoldaki okçunun uzun menzili temas sayılmaz; yoksa yol kenarındaki her düşman orduyu emrinden koparır.
+  //  Varacağı bölgedeki düşmana ise sınıra gelir gelmez atış açar.)
+  if (d <= st.range + MECHANICS_CONFIG.CONTACT_PAD && !(inTransit && st.ranged && other.zoneId !== assignedZid)) return true;
 
   if (inTransit) {
     if (d <= MECHANICS_CONFIG.TRANSIT_CORRIDOR_R) return true;

@@ -23,14 +23,14 @@ function makeFreshContinent() {
 
 function run() {
   // 0) Parametre Hiyerarşisi & Matematik Kontrolleri
-  assert.strictEqual(BLITZ_CONFIG.unitStats.archer.range, 96, 'Archer range must be 96');
-  assert.strictEqual(BLITZ_CONFIG.unitStats.archer.aggro, 112, 'Archer aggro must be 112');
+  assert.strictEqual(BLITZ_CONFIG.unitStats.archer.range, 76, 'Archer range must be 76');
+  assert.strictEqual(BLITZ_CONFIG.unitStats.archer.aggro, 92, 'Archer aggro must be 92');
   assert.strictEqual(BLITZ_CONFIG.unitStats.paladin.aggro, 78, 'Paladin aggro must be 78');
   assert.strictEqual(BLITZ_CONFIG.unitStats.soldier.aggro, 82, 'Soldier aggro must be 82');
   assert.strictEqual(BLITZ_CONFIG.unitStats.knight.aggro, 96, 'Knight aggro must be 96');
   assert.strictEqual(
     getUnitAggroRadius({ kind: 'archer', stance: 'aggressive' }, BLITZ_CONFIG.unitStats.archer),
-    112,
+    92,
     'Archer must NOT receive aggressive x1.15 aggro boost'
   );
   assert(COMBAT_MATH.UNIT_RANGES.archer.range < COMBAT_MATH.TOWER_RANGES.archer);
@@ -93,6 +93,13 @@ function run() {
     assert(zoneB >= 0 && zoneC >= 0, 'Must find A -> B(wolfDen) -> C(wild) chain');
     const denB = cont.wolfDens.find((d) => d.zoneId === zoneB);
     const denBStartHp = denB.hp;
+    // Yalnız kendi ordumuzun vuruşları sayılır (aynı bölgedeki botlar ini kendileri yıkabilir)
+    let myDenHits = 0;
+    const applyDen = cont._applyDenDamage.bind(cont);
+    cont._applyDenDamage = (attacker, den, ...rest) => {
+      if (den === denB && myUnitIds.includes(attacker?.id)) myDenHits++;
+      return applyDen(attacker, den, ...rest);
+    };
     const zC = cont.continent.zones[zoneC];
 
     const myUnitIds = [...cont.units.values()].filter((u) => u.ownerId === myId).map((u) => u.id);
@@ -111,7 +118,7 @@ function run() {
       if (curInC > everReachedC) everReachedC = curInC;
     }
 
-    assert.strictEqual(denB.hp, denBStartHp, `Army in transit must NOT attack Zone B wolf den (hp ${denB.hp}/${denBStartHp})`);
+    assert.strictEqual(myDenHits, 0, `Army in transit must NOT attack Zone B wolf den (own hits ${myDenHits})`);
     assert(everReachedC > 0, `Army must reach Zone C (everReachedC=${everReachedC}/${myUnitIds.length})`);
     console.log(`[PASS] 2) A(${zoneA})->B(${zoneB})->C(${zoneC}) intikalinde B kurt inine sapılmadı (denB HP=${denB.hp}/${denBStartHp}), C'ye ulaşan=${everReachedC}/${myUnitIds.length}.`);
   }

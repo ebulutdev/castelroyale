@@ -28,6 +28,11 @@ module.exports = {
   // İaşe ve ordu sınırı
   upkeep: 0,
   countsTowardArmy: false,
+  // Oyuncunun kullandığı yetenekler (davranışlar: abilities.js) — süreler sn, uzaklıklar mantıksal birim
+  abilities: {
+    warcry: { type: 'warcry', label: 'Savaş Narası', cd: 40, dur: 6, radius: 130, atkSpeed: 1.30 },
+    breach: { type: 'breach', label: 'Yarma Hücumu', cd: 28, range: 150, speed: 300, width: 22, dmgMult: 1.4, knock: 16, stagger: 0.7 },
+  },
   // Öldürene ödül
   bounty: { gold: 60, food: 30, score: 80 },
 };

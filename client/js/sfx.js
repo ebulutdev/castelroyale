@@ -28,6 +28,10 @@ const GAIN = {                 // efekt başına ince ayar (genel denge)
   victory: 1.0, defeat: 1.0, season: 0.85,
   clash: 0.55, shield: 0.6, grunt: 0.45, volley: 0.7, warcry: 0.55,
 };
+// Komutan gözündeyken (fp/audio.js) savaş sesleri üç boyutlu çalınır: 2B karşılıkları susar
+const FP_OWNS = new Set(['attack', 'bow', 'sword', 'clash', 'shield', 'grunt', 'volley', 'death', 'warcry', 'horn', 'crumble', 'spawn',
+  'wolfBite', 'wolfHowl', 'wolfPackHowl', 'denCollapse']);
+const FP_MUSIC = 0.65;         // birinci şahısta müzik geri çekilir
 const DUCK = { attack: 0.55, victory: 0.35, defeat: 0.35, denCollapse: 0.7, wolfPackHowl: 0.7 };
 
 let ctx = null;
@@ -42,6 +46,7 @@ const lastAt = new Map();
 let music = null;              // { src, gain }
 let musicWanted = true;
 let musicStarting = false;
+let fpOn = false;
 
 const prefs = (() => {
   try {
@@ -131,19 +136,21 @@ function preloadAll() {
   });
 }
 
+const musicVol = () => MUSIC_VOL * (fpOn ? FP_MUSIC : 1);
+
 function duckMusic(amount, sec = 2.2) {
   if (!ctx || !musicBus || prefs.musicOff) return;
   const t = ctx.currentTime;
   const g = musicBus.gain;
   g.cancelScheduledValues(t);
   g.setValueAtTime(g.value, t);
-  g.linearRampToValueAtTime(MUSIC_VOL * amount, t + 0.25);
-  g.linearRampToValueAtTime(MUSIC_VOL, t + sec);
+  g.linearRampToValueAtTime(musicVol() * amount, t + 0.25);
+  g.linearRampToValueAtTime(musicVol(), t + sec);
 }
 
 function play(name, file = name, vol = 1) {
   const c = ensureCtx();
-  if (!c || prefs.muted) return;
+  if (!c || prefs.muted || (fpOn && FP_OWNS.has(name))) return;
   if (!index) { loadIndex(); return; }
   const n = index.sfx?.[file] || 0;
   if (!n) return;
@@ -245,16 +252,24 @@ function stopMusic(fade = 1.5) {
 //  • yakın dövüş → kılıç çarpışması ya da kalkan darbesi, ara sıra bir asker nidası
 //  • ses ekran merkezine yakınlıkla ölçeklenir; ekran dışı savaş duyulmaz, yalnız uzak uğultu olarak kalır
 const PLAY_BATTLE_SFX = false;
+// Tek istisna: büyük okçu yaylımı, seyrek ve kısık (tek ok sesi yok)
+const VOLLEY_MIN = 7, VOLLEY_GAP_MS = 2600;
 const battle = { arrows: 0, arrowNear: 0, melee: 0, meleeNear: 0, timer: null, intensity: 0, lastT: 0 };
 
 function flushBattle() {
   battle.timer = null;
-  if (battle.arrows > 0) {
+  if (!PLAY_BATTLE_SFX) {
+    const now = performance.now();
+    if (battle.arrows >= VOLLEY_MIN && now - (battle.volleyAt || 0) > VOLLEY_GAP_MS) {
+      battle.volleyAt = now;
+      play('volley', 'volley', battle.arrowNear * 0.45);
+    }
+  } else if (battle.arrows > 0) {
     const v = battle.arrowNear;
     if (battle.arrows >= 3) play('volley', 'volley', v * Math.min(1, 0.65 + 0.08 * battle.arrows));
     else play('bow', 'bow', v * 0.8);
   }
-  if (battle.melee > 0) {
+  if (PLAY_BATTLE_SFX && battle.melee > 0) {
     const v = battle.meleeNear * Math.min(1, 0.7 + 0.06 * battle.melee);
     play(Math.random() < 0.6 ? 'clash' : 'shield', undefined, v);
     if (Math.random() < 0.22) play('grunt', 'grunt', v * 0.8);
@@ -269,7 +284,7 @@ export function battleSound(kind, near = 1) {
   if (kind === 'arrow') { battle.arrows++; battle.arrowNear = Math.max(battle.arrowNear, near); }
   else { battle.melee++; battle.meleeNear = Math.max(battle.meleeNear, near); }
   // Kılıç, ok ve asker sesleri kapalı (gürültü olmasın): olaylar yalnız müziğin gerilim katmanını besler
-  if (PLAY_BATTLE_SFX && !battle.timer) battle.timer = setTimeout(flushBattle, 200);
+  if ((PLAY_BATTLE_SFX || kind === 'arrow') && !battle.timer) battle.timer = setTimeout(flushBattle, 200);
 }
 
 // ---------------------------------------------------------------- ortam: mevsim rüzgârı, yağmur, tipi, savaş uğultusu
@@ -314,15 +329,15 @@ function drift(t, seed, period) {
   return 0.5 + 0.5 * (0.6 * Math.sin(t / period + seed) + 0.4 * Math.sin(t / (period * 0.37) + seed * 2.3));
 }
 
-/** Her karede çağrılır (içeride ~4 Hz'e kısılır) */
-export function setSoundscape({ season = 'spring', progress = 0, night = 0, zoom = 0.5, inMatch = true, coast = 0 } = {}) {
+/** Her karede çağrılır (içeride ~4 Hz'e kısılır). war: birinci şahısta savaş yoğunluğu (0..1), fp/audio.js verir */
+export function setSoundscape({ season = 'spring', progress = 0, night = 0, zoom = 0.5, inMatch = true, coast = 0, finale = false, war: fpWar = 0 } = {}) {
   const now = performance.now();
   if (now - scapeT < 250 || !ctx || !unlocked || prefs.muted) return;
   const dt = Math.min(1, (now - scapeT) / 1000);
   scapeT = now;
   if (!ambBus) {
     ambBus = ctx.createGain();
-    ambBus.gain.value = AMB_VOL;
+    ambBus.gain.value = fpOn ? 0 : AMB_VOL;
     ambBus.connect(master);
   }
   const t = now / 1000;
@@ -358,7 +373,7 @@ export function setSoundscape({ season = 'spring', progress = 0, night = 0, zoom
 
   // savaş yoğunluğu: olaylardan beslenir, yavaşça söner
   battle.intensity *= Math.exp(-dt / 4);
-  const war = Math.min(1, battle.intensity / 6);
+  const war = Math.max(fpWar, Math.min(1, battle.intensity / 6));
   setAmb('battle', PLAY_BATTLE_SFX ? war * 0.55 * lvl : 0);
 
   // gerilim müziği: savaşta yükselir; savaş yoksa da ara sıra kısa bir gerilim dalgası gelir
@@ -368,12 +383,51 @@ export function setSoundscape({ season = 'spring', progress = 0, night = 0, zoom
       tension.nextSwell = now + 150000 + Math.random() * 120000;
     }
     const swellOn = now < tension.swellUntil ? 0.35 : 0;
-    const target = inMatch ? Math.min(0.85, Math.max(swellOn, war * 0.9)) : 0;
+    const target = inMatch ? Math.min(0.85, Math.max(swellOn, finale ? 0.7 : 0, war * 0.9)) : 0;
     tension.gain.gain.setTargetAtTime(target, ctx.currentTime, target > tension.level ? 1.6 : 4.5);
     tension.level = target;
     // gerilim açıkken ana müzik biraz geri çekilir (toplam ses artmasın)
     if (music) music.gain.gain.setTargetAtTime(1 - 0.25 * target, ctx.currentTime, 2);
   }
+}
+
+// ---------------------------------------------------------------- komutan gözü (fp/audio.js) köprüsü
+/** Ortak ses bağlamı ve ana çıkış (ses ayarı bu çıkışta uygulanır); ses yoksa null */
+export function fpCore() {
+  const ac = ensureCtx();
+  return ac && { ac, out: master };
+}
+export const isMuted = () => prefs.muted;
+
+/** Bir efektin çözülmüş bütün varyantları */
+export async function fpSamples(name) {
+  const n = (await loadIndex()).sfx?.[name] || 0;
+  const all = Array.from({ length: n }, (_, v) => loadBuffer(`${name}_${v}`, `${BASE}sfx/${name}_${v}.mp3`));
+  return (await Promise.all(all)).filter(Boolean);
+}
+
+/** Döngülü ortam kaydı (wind_soft, sea, rain, battle…); 2B ortamla aynı belleği paylaşır */
+export async function fpAmbient(name) {
+  if ((await loadIndex()).amb?.[name] === undefined) return null;
+  const ogg = new Audio().canPlayType('audio/ogg; codecs="vorbis"') !== '';
+  return loadBuffer('amb_' + name, `${BASE}amb_${name}${ogg ? '.ogg' : '.m4a'}`);
+}
+
+/** Birinci şahsa girerken 2B savaş sesi ve ortamı sustur, müziği kıs; çıkarken aynı karede geri aç.
+ *  2B ortam içeride de güncel kalır (setSoundscape sürer), yalnız duyulmaz: dönüşte beklemeden doğru yerdedir. */
+export function setFpAudio(on) {
+  fpOn = on;
+  if (!ctx) return;
+  const t = ctx.currentTime, sec = on ? 0.3 : 0.01;
+  const ramp = (bus, v) => {
+    if (!bus) return;
+    const g = bus.gain;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(g.value, t);
+    g.linearRampToValueAtTime(v, t + sec);
+  };
+  ramp(ambBus, on ? 0 : AMB_VOL);
+  if (!prefs.musicOff) ramp(musicBus, musicVol());
 }
 
 let unlocked = false;
@@ -398,7 +452,7 @@ export function setMuted(m) {
 export function setMusicEnabled(on) {
   prefs.musicOff = !on;
   try { localStorage.setItem('ki_music_off', on ? '0' : '1'); } catch { /* yok */ }
-  if (musicBus && ctx) musicBus.gain.setTargetAtTime(on ? MUSIC_VOL : 0, ctx.currentTime, 0.3);
+  if (musicBus && ctx) musicBus.gain.setTargetAtTime(on ? musicVol() : 0, ctx.currentTime, 0.3);
   musicWanted = !!on;
   if (on) startMusic(); else stopMusic();
 }
@@ -433,6 +487,8 @@ export const sfx = {
   clash: () => play('clash'),
   shield: () => play('shield'),
   volley: () => play('volley'),
+  warcry: () => play('warcry'),
+  horn: () => play('horn'),
 };
 
 // Tarayıcılar sesi ancak bir kullanıcı hareketinden sonra açar. Yalnız belirli düğmelere bağlı kalmasın:

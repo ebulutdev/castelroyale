@@ -25,6 +25,9 @@ const {
   UPKEEP_PER_UNIT,
 } = require('./economy_config');
 const Heroes = require('./heroes');
+const FpCombat = require('./heroes/fp_combat');
+const FpCrowd = require('./heroes/fp_crowd');
+const { MatchStats } = require('./match_stats');
 const {
   MECHANICS_CONFIG,
   COMBAT_MATH,
@@ -438,7 +441,7 @@ function computeTacticalSlots(units, cx, cy, fwdX, fwdY, { tight = false } = {})
 // • Atlı (knight)    : En hızlı (96), 1.1 sn koşu sonrası 1.55x Hücum, Okçuya +%35
 // • Şövalye (paladin): Ağır tank (46), Ok/Kule -%30, %35 Cleave, Binalara +%35
 // • Kılıçlı (soldier): Dengeli piyade (56), >=2 dost piyadeyle Kalkan Duvarı (Ok -%15, Hücum sönümleme)
-// • Okçu (archer)    : Menzilli (155), Kurt/Atlı +%25, Yapıya -%35, overkill koruması
+// • Okçu (archer)    : Menzilli (76), Kurt/Atlı +%25, Yapıya -%35
 // • Kurt (wolf)      : Hızlı sürü avcısı (80)
 const UNIT_STATS = {
   knight:     { label: 'Atlı',      speed: 96, rad: 8.6, range: COMBAT_MATH.UNIT_RANGES.knight.range,  aggro: COMBAT_MATH.UNIT_RANGES.knight.aggro,  hp: 180, dmg: 20, atkCd: 0.85, food: 3, ranged: false },
@@ -490,6 +493,11 @@ function makeInviteCode() {
   return out;
 }
 
+// Öldürme / yıkım puanı kalıcıdır; asker öldürme payı küçük tutulur ki asıl puan toprak ve krallıktan gelsin
+const KILL_SCORE_MULT = 0.3;
+// Final: maçın son bölümü (12 dk'lık maçta 2 dk). Bu sürede fethedilen bölge iki kat puan verir.
+const FINALE_SEC = 120;
+
 class BlitzContinent {
   constructor({ id, seed, inviteCode, league = 1, timeScale = BLITZ_CONFIG.timeScale, io, dbStore, onArchive, lobbyId = null, opts = {}, onEnded = null, players = 8 }) {
     this.id = id;
@@ -503,6 +511,7 @@ class BlitzContinent {
       matchDur,
       peaceDur: Math.round(BLITZ_CONFIG.peaceDur * k),
       seasonDurs: SEASON_DURS.map((d) => d * k),
+      finaleDur: Math.round(FINALE_SEC * k),
       botFillDelay: BLITZ_CONFIG.botFillDelay,
       tempo: Math.max(0.5, Math.min(2, Number(opts.tempo) || 1)),
       botFill: opts.botFill !== false,
@@ -532,6 +541,8 @@ class BlitzContinent {
     this.players = new Map();
     this.tokenToPlayerId = new Map();
     this.units = new Map();       // unitId -> Unit
+    this.unitStats = UNIT_STATS;  // server/heroes/ modülleri için
+    this.fpHeroes = new Set();    // oyuncusunun birinci şahıs sürdüğü komutanlar (heroes/control.js)
     this.grid = new SpatialGrid(80);
     this.nav = new NavGrid(this.continent, zoneAtLogical);
     this.wolfDens = [];           // [{ zoneId, denWx, denWy, maxWolves, respawnTimer, howlCd }]
@@ -544,6 +555,9 @@ class BlitzContinent {
     this._resumeBatch = new Map(); // manuel hedefi biten ve emir bölgesine devam edecek birlikler
 
     this.status = 'open';
+    this.stats = new MatchStats();
+    this.finaleActive = false;
+    this.finaleZones = new Map(); // finalde fethedilen bölge -> sahibi (iki kat puan)
     this.elapsed = 0;
     this.botsSpawned = false;
     this.tickCount = 0;
@@ -567,8 +581,61 @@ class BlitzContinent {
     this._timer = setInterval(() => this._tick(), BLITZ_CONFIG.tickMs);
   }
 
-  _pushEvent(ev) {
-    if (this.pendingEvents.length < 72) this.pendingEvents.push(ev);
+  /** important: kalabalık savaşta olay sınırı dolsa da gönderilir (uyarı, fetih, yetenek, final) */
+  _pushEvent(ev, important = false) {
+    if (important || this.pendingEvents.length < 72) this.pendingEvents.push(ev);
+  }
+
+  _zoneAt(x, y, hint) {
+    return zoneAtLogical(this.continent, x, y, hint);
+  }
+
+  /** Birimin tüm emir / hedef / rota bilgisini siler (konumu ve duruşu değişmez) */
+  _clearUnitOrders(u) {
+    u.manualTarget = null;
+    u.breachStructId = null;
+    u.bodyBlockUnitId = null;
+    u.targetUnitId = null;
+    u.targetStructId = null;
+    u.targetDenZoneId = null;
+    u.engagedTargetId = null;
+    u.cmdGroupId = 0;
+    u.groupSpeed = 0;
+    u.cmdMixed = 0;
+    u.forceMove = false;
+    u.attackMove = true;
+    u.path = null;
+    u.pathIdx = 0;
+    u._route = null;
+  }
+
+  /** Saldırı arası (sn): Savaş Narası etkisindeyken kısalır */
+  _atkCd(u, st) {
+    return (u.cryUntil || 0) > this.elapsed ? st.atkCd / Heroes.CRY_ATK_SPEED : st.atkCd;
+  }
+
+  handleHeroAbility(playerId, payload) {
+    const p = this.players.get(playerId);
+    if (!p || p.eliminatedAt || this.status === 'ended') return { error: 'Geçersiz oyuncu.' };
+    return Heroes.useHeroAbility(this, p, payload || {});
+  }
+
+  // ---- Komutan gözü (birinci şahıs): server/heroes/control.js, fp_combat.js, fp_crowd.js ----
+  handlePossess(playerId, { on } = {}) {
+    const p = this.players.get(playerId);
+    if (!p || p.eliminatedAt || (on && this.status !== 'running')) return { error: 'Geçersiz oyuncu.' };
+    return Heroes.possessHero(this, p, !!on);
+  }
+
+  handleHeroInput(playerId, payload) {
+    const p = this.players.get(playerId);
+    if (p && this.status === 'running') Heroes.heroInput(this, Heroes.controlledHero(this, p), payload || {});
+  }
+
+  handleHeroAttack(playerId, payload) {
+    const p = this.players.get(playerId);
+    const u = p && this.status === 'running' ? Heroes.controlledHero(this, p) : null;
+    return u ? FpCombat.attack(this, p, u, payload || {}) : { error: 'Komutanı yönetmiyorsun.' };
   }
 
   _isHostile(ownerA, teamA, ownerB, teamB) {
@@ -831,7 +898,7 @@ class BlitzContinent {
     };
     const isOk = (x, y) => free(x, y) && isOkBase(x, y);
     const out = (pos) => { if (taken) taken.push(pos); return pos; };
-    if (isOkBase(slotWx, slotWy)) return out({ wx: slotWx, wy: slotWy });
+    if (isOk(slotWx, slotWy)) return out({ wx: slotWx, wy: slotWy });
     // Engelli yuva: önce yuvanın kendi çevresinde boş bir nokta ara (merkeze çekip başka yuvanın üstüne yığma)
     for (let ring = 1; ring <= 3; ring++) {
       const r = ring * 9;
@@ -856,6 +923,26 @@ class BlitzContinent {
     }
     const near = this.nav.findNearestWalkable(cx, cy, this.lakesFrozen, teamId, 12);
     return out({ wx: near.wx, wy: near.wy });
+  }
+
+  /**
+   * Tüm birliğin yuvalarını üst üste binmeyecek biçimde yerleştirir: önce yuvası boş olanlar yerini alır,
+   * sonra dağa / binaya / sınır ötesine düşenler kalan boşluklara dağıtılır. Dönen: birim id -> { wx, wy }
+   */
+  _resolveSlots(list, slots, cx, cy, ownerId, teamId, pad = 2) {
+    const centerZid = zoneAtLogical(this.continent, cx, cy);
+    const taken = [], out = new Map(), blocked = [];
+    list.forEach((u, idx) => {
+      const s = slots.get(u.id) || { wx: cx, wy: cy };
+      const zz = zoneAtLogical(this.continent, s.wx, s.wy);
+      const open = zz >= 0 && (centerZid < 0 || zz === centerZid)
+        && !this.nav.isTerrainBlocked(s.wx, s.wy, this.lakesFrozen)
+        && !this._isInsideSolidStruct(s.wx, s.wy, ownerId, teamId, pad);
+      if (open) out.set(u.id, this._resolveValidSlotPos(cx, cy, s.wx, s.wy, ownerId, teamId, pad, idx, taken));
+      else blocked.push([u, s, idx]);
+    });
+    for (const [u, s, idx] of blocked) out.set(u.id, this._resolveValidSlotPos(cx, cy, s.wx, s.wy, ownerId, teamId, pad, idx, taken));
+    return out;
   }
 
   /** Belirtilen bölgede oyuncunun aktif Ana Kalesi (99) veya Sınır Karakolu (17) var mı? */
@@ -962,7 +1049,7 @@ class BlitzContinent {
     this.nav.syncStructures(this.players, this.wolfDens, structLogicalCenter, structExclRadius);
     const tIdx = this.nav._teamIdx(teamId);
     const lf = this.lakesFrozen;
-    for (const u of list) { u._route = null; u._routeIdx = 0; u._rejoinAt = -1; u._rejoinCount = 0; }
+    for (const u of list) { u._route = null; u._routeIdx = 0; u._rejoinAt = -1; u._rejoinCount = 0; u._routeSlide = 0; }
 
     if (list.length === 1) {
       const u = list[0];
@@ -1044,6 +1131,19 @@ class BlitzContinent {
       }
       finish(pts);
     }
+  }
+
+  /** Odak hedefi az kıpırdadıysa ortak koridorun yalnız son noktası kayar (tüm tabur ayrı ayrı yeni A* çizmez) */
+  _slideRouteEnd(u, dist) {
+    const r = u._route;
+    if (!r || !r.length || !(dist > 0)) return;
+    u._routeSlide = (u._routeSlide || 0) + dist;
+    if (u._routeSlide > 90) return; // hedef gerçekten yer değiştirdi: olağan rota yenileme devreye girsin
+    const old = r[r.length - 1], end = { wx: u.targetWx, wy: u.targetWy };
+    if (u.path && u.path !== r && u.path[u.path.length - 1] === old) u.path[u.path.length - 1] = end;
+    r[r.length - 1] = end;
+    u._pathGoalWx = end.wx;
+    u._pathGoalWy = end.wy;
   }
 
   /**
@@ -1284,7 +1384,8 @@ class BlitzContinent {
     const garrisonUnits = [];
     let frontCount = 0, backCount = 0;
     for (const u of this.units.values()) {
-      if (u.ownerId === p.id && u.isGarrisoned && u.hp > 0) {
+      // Geri çekilen asker yoldayken yeniden dizilmez: emri bozulup düşmana dönmesin
+      if (u.ownerId === p.id && u.isGarrisoned && u.hp > 0 && u.stance !== 'retreat') {
         garrisonUnits.push(u);
         if (u.kind === 'archer') backCount++;
         else if (u.kind !== 'knight') frontCount++;
@@ -1314,9 +1415,9 @@ class BlitzContinent {
 
     if (!garrisonUnits.length) return;
     const slots = computeTacticalSlots(garrisonUnits, p.rallyWx, p.rallyWy, p.rallyFx, p.rallyFy, { tight: true });
-    garrisonUnits.forEach((u, idx) => {
-      const slot = slots.get(u.id) || { wx: p.rallyWx, wy: p.rallyWy };
-      const pos = this._resolveValidSlotPos(p.rallyWx, p.rallyWy, slot.wx, slot.wy, p.id, p.teamId, 2.2, idx);
+    const places = this._resolveSlots(garrisonUnits, slots, p.rallyWx, p.rallyWy, p.id, p.teamId, 2.2);
+    garrisonUnits.forEach((u) => {
+      const pos = places.get(u.id);
       u.targetWx = pos.wx;
       u.targetWy = pos.wy;
       u.anchorWx = pos.wx;
@@ -1367,15 +1468,15 @@ class BlitzContinent {
 
     const locals = [];
     for (const other of this.units.values()) {
-      if (other.ownerId === p.id && other.hp > 0 && other.homeCampId === st.id && !other.targetUnitId && !other.targetStructId) {
+      if (other.ownerId === p.id && other.hp > 0 && other.homeCampId === st.id && !other.targetUnitId && !other.targetStructId && other.stance !== 'retreat') {
         locals.push(other);
       }
     }
     if (!locals.length) return;
     const slots = computeTacticalSlots(locals, rallyCx, rallyCy, fx, fy, { tight: true });
-    locals.forEach((lu, idx) => {
-      const slot = slots.get(lu.id) || { wx: rallyCx, wy: rallyCy };
-      const pos = this._resolveValidSlotPos(rallyCx, rallyCy, slot.wx, slot.wy, p.id, p.teamId, 2.0, idx);
+    const places = this._resolveSlots(locals, slots, rallyCx, rallyCy, p.id, p.teamId, 2.0);
+    locals.forEach((lu) => {
+      const pos = places.get(lu.id);
       lu.targetWx = pos.wx;
       lu.targetWy = pos.wy;
       lu.anchorWx = pos.wx;
@@ -1566,6 +1667,8 @@ class BlitzContinent {
       _winterFxCd: 0,
       scoutLvl: 1,
       score: 100,
+      battleScore: 0,
+      cosmetics: (!isBot && token && this.dbStore?.getEquipped?.(token)) || null,
       structures: [castleSt],
       socketId: null,
       connected: !isBot,
@@ -1713,6 +1816,7 @@ class BlitzContinent {
   }
 
   attachSocket(player, socket) {
+    Heroes.releaseHero(this, player); // yeni bağlantı hep kuşbakışında başlar
     player.socketId = socket.id;
     player.connected = true;
     player.disconnectedAt = null;
@@ -1725,6 +1829,7 @@ class BlitzContinent {
   handleDisconnect(playerId) {
     const p = this.players.get(playerId);
     if (!p || p.isBot || this.status === 'ended') return;
+    Heroes.releaseHero(this, p);
     p.connected = false;
     p.socketId = null;
     p.disconnectedAt = Date.now();
@@ -2149,11 +2254,10 @@ class BlitzContinent {
       const destZid = zoneAtLogical(this.continent, cx, cy);
       const { cmdGroupId, groupSpeed } = this._computeCohesiveMarch(list);
       const slots = computeTacticalSlots(list, cx, cy, fwdX, fwdY);
-      const taken = [];
+      const places = this._resolveSlots(list, slots, cx, cy, b.ownerId, b.teamId, 2);
       const seq = this.nextCmdSeq++;
-      list.forEach((u, idx) => {
-        const slot = slots.get(u.id) || { wx: cx, wy: cy };
-        const pos = this._resolveValidSlotPos(cx, cy, slot.wx, slot.wy, u.ownerId, u.teamId, 2, idx, taken);
+      list.forEach((u) => {
+        const pos = places.get(u.id);
         u.cmdSeq = seq;
         u.assignedZoneId = destZid >= 0 ? destZid : u.zoneId;
         u.stance = 'aggressive';
@@ -2169,6 +2273,7 @@ class BlitzContinent {
         u.cmdFx = fwdX; u.cmdFy = fwdY;
         u.cmdGroupId = cmdGroupId;
         u.groupSpeed = groupSpeed;
+        u.cmdMixed = groupSpeed;
         u.moveOrder = true;
         u.attackMove = true;
         u.forceMove = false;
@@ -2210,6 +2315,29 @@ class BlitzContinent {
     return { wx: walk.wx, wy: walk.wy, fwdX, fwdY, mx, my };
   }
 
+  /** Bölge birimin kendi ya da müttefik toprağı mı? */
+  _isFriendlyZone(u, zid) {
+    const oid = zid >= 0 ? this.zoneOwners[zid] : null;
+    if (!oid) return false;
+    if (oid === u.ownerId) return true;
+    const o = this.players.get(oid);
+    return !!(o && o.teamId === u.teamId);
+  }
+
+  /**
+   * Karma orduda atlı, önündeki piyade düşmana değene (+CAVALRY_HOLD_SEC) kadar tabur hızında bekler; sonra tam hızla dalar.
+   * Piyade kalmadıysa ya da çok uzun sürerse beklemez.
+   */
+  _holdsCavalry(u, foot, dist) {
+    if (u.kind !== 'knight' || !(u.cmdMixed > 0) || !u.cmdSeq || dist < 45) return false;
+    const k = `${u.ownerId}:${u.cmdSeq}`;
+    const contactAt = foot.get(k);
+    if (contactAt === undefined) return false;
+    if (contactAt >= 0) return this.elapsed - contactAt < COMBAT_MATH.CAVALRY_HOLD_SEC;
+    if (u._cavHoldSeq !== u.cmdSeq) { u._cavHoldSeq = u.cmdSeq; u._cavHoldAt = this.elapsed; }
+    return this.elapsed - u._cavHoldAt < COMBAT_MATH.CAVALRY_HOLD_MAX_SEC;
+  }
+
   /** Senkron tabur hızı kilidi: hedefe >155 uzakta ve çatışma başlamamışken tankların sollanmasını önler */
   _effectiveApproachSpeed(u, st, distToGoal, engagedGroups) {
     let spd = st.speed * (u.winterSick ? 0.85 : 1.0);
@@ -2233,10 +2361,10 @@ class BlitzContinent {
     if (Array.isArray(unitIds) && unitIds.length) {
       for (const id of unitIds) {
         const u = this.units.get(Number(id));
-        if (u && u.ownerId === playerId) list.push(u);
+        if (u && u.ownerId === playerId && !u.ctl) list.push(u);
       }
     } else {
-      for (const u of this.units.values()) if (u.ownerId === playerId) list.push(u);
+      for (const u of this.units.values()) if (u.ownerId === playerId && !u.ctl) list.push(u);
     }
     if (!list.length) return { error: 'Seçili birlik bulunamadı.' };
     const cmdSeq = this.nextCmdSeq++;
@@ -2255,11 +2383,9 @@ class BlitzContinent {
         const fwdY = dC > 1 ? (tgt.wy - my) / dC : 0;
         const slots = computeTacticalSlots(list, tgt.wx, tgt.wy, fwdX, fwdY);
 
-        list.forEach((u, idx) => {
-          const slot = slots.get(u.id) || { wx: tgt.wx, wy: tgt.wy };
-          const pos = dC > 155
-            ? this._resolveValidSlotPos(tgt.wx, tgt.wy, slot.wx, slot.wy, p.id, p.teamId, 2, idx)
-            : { wx: tgt.wx, wy: tgt.wy };
+        const places = dC > 155 ? this._resolveSlots(list, slots, tgt.wx, tgt.wy, p.id, p.teamId, 2) : null;
+        list.forEach((u) => {
+          const pos = places ? places.get(u.id) : { wx: tgt.wx, wy: tgt.wy };
           u.stance = 'aggressive';
           u.assignedZoneId = tgtZid >= 0 ? tgtZid : u.zoneId;
           u.chaseNoHitTime = 0;
@@ -2289,6 +2415,7 @@ class BlitzContinent {
           u.cmdGroupId = cmdGroupId;
           u.cmdSeq = cmdSeq;
           u.groupSpeed = groupSpeed;
+          u.cmdMixed = groupSpeed;
           u.moveOrder = true;
           u.attackMove = true;
           u.forceMove = false;
@@ -2311,11 +2438,9 @@ class BlitzContinent {
         const dArmy = Math.hypot(sp.lx - appr.mx, sp.ly - appr.my);
         const slots = computeTacticalSlots(list, appr.wx, appr.wy, appr.fwdX, appr.fwdY);
 
-        list.forEach((u, idx) => {
-          const slot = slots.get(u.id) || { wx: appr.wx, wy: appr.wy };
-          const pos = dArmy > 155
-            ? this._resolveValidSlotPos(appr.wx, appr.wy, slot.wx, slot.wy, p.id, p.teamId, 2, idx)
-            : { wx: appr.wx, wy: appr.wy };
+        const places = dArmy > 155 ? this._resolveSlots(list, slots, appr.wx, appr.wy, p.id, p.teamId, 2) : null;
+        list.forEach((u) => {
+          const pos = places ? places.get(u.id) : { wx: appr.wx, wy: appr.wy };
           u.stance = 'aggressive';
           u.assignedZoneId = stZid >= 0 ? stZid : u.zoneId;
           u.chaseNoHitTime = 0;
@@ -2344,6 +2469,7 @@ class BlitzContinent {
           u.cmdGroupId = cmdGroupId;
           u.cmdSeq = cmdSeq;
           u.groupSpeed = groupSpeed;
+          u.cmdMixed = groupSpeed;
           u.moveOrder = true;
           u.attackMove = false;
           u.forceMove = false;
@@ -2363,11 +2489,9 @@ class BlitzContinent {
         const dArmy = Math.hypot(den.denWx - appr.mx, den.denWy - appr.my);
         const slots = computeTacticalSlots(list, appr.wx, appr.wy, appr.fwdX, appr.fwdY);
 
-        list.forEach((u, idx) => {
-          const slot = slots.get(u.id) || { wx: appr.wx, wy: appr.wy };
-          const pos = dArmy > 155
-            ? this._resolveValidSlotPos(appr.wx, appr.wy, slot.wx, slot.wy, p.id, p.teamId, 2, idx)
-            : { wx: appr.wx, wy: appr.wy };
+        const places = dArmy > 155 ? this._resolveSlots(list, slots, appr.wx, appr.wy, p.id, p.teamId, 2) : null;
+        list.forEach((u) => {
+          const pos = places ? places.get(u.id) : { wx: appr.wx, wy: appr.wy };
           u.stance = 'aggressive';
           u.assignedZoneId = den.zoneId;
           u.chaseNoHitTime = 0;
@@ -2396,6 +2520,7 @@ class BlitzContinent {
           u.cmdGroupId = cmdGroupId;
           u.cmdSeq = cmdSeq;
           u.groupSpeed = groupSpeed;
+          u.cmdMixed = groupSpeed;
           u.moveOrder = true;
           u.attackMove = false;
           u.forceMove = false;
@@ -2425,8 +2550,10 @@ class BlitzContinent {
     const isFriendlyDest = destOwner === p.id || !!(destOwnerP && destOwnerP.teamId === p.teamId);
     let hostileNearDest = false;
     for (const other of this.units.values()) {
-      if (this._isHostile(p.id, p.teamId, other.ownerId, other.teamId)) {
-        if ((other.wx - cx) ** 2 + (other.wy - cy) ** 2 < 115 * 115) { hostileNearDest = true; break; }
+      if (other.hp > 0 && this._isHostile(p.id, p.teamId, other.ownerId, other.teamId)) {
+        // Kendi bölgende düşman varsa bölge "temiz" değildir: asker yürürken de savaşır (çift tık yine zorla yürütür)
+        if ((destOwner === p.id && other.zoneId === destZid)
+          || (other.wx - cx) ** 2 + (other.wy - cy) ** 2 < 115 * 115) { hostileNearDest = true; break; }
       }
     }
     // Kendi temiz bölgene tıklanırsa veya açık forceMove (çift tık) gelirse dövüşten çıkıp kesin hareket et!
@@ -2463,11 +2590,10 @@ class BlitzContinent {
     const groupSpeed = isMixedSpeed ? slowestSpeed * 1.15 : 0;
 
     const slots = computeTacticalSlots(list, cx, cy, fwdX, fwdY);
-    const takenSlots = [];
+    const places = this._resolveSlots(list, slots, cx, cy, p.id, p.teamId, 2);
 
-    list.forEach((u, idx) => {
-      const slot = slots.get(u.id) || { wx: cx, wy: cy };
-      const pos = this._resolveValidSlotPos(cx, cy, slot.wx, slot.wy, p.id, p.teamId, 2, idx, takenSlots);
+    list.forEach((u) => {
+      const pos = places.get(u.id);
       u.assignedZoneId = destZid >= 0 ? destZid : u.zoneId;
       if (!forceMove) {
         u.stance = (destOwner === p.id) ? 'defensive' : 'aggressive';
@@ -2493,6 +2619,7 @@ class BlitzContinent {
       u.cmdGroupId = cmdGroupId;
       u.cmdSeq = cmdSeq;
       u.groupSpeed = groupSpeed;
+      u.cmdMixed = groupSpeed;
       u.moveOrder = true;
       u.attackMove = isAttackMove;
       u.forceMove = isForceMove;
@@ -2518,12 +2645,17 @@ class BlitzContinent {
     let count = 0;
     const idSet = Array.isArray(unitIds) && unitIds.length ? new Set(unitIds.map(Number)) : null;
     for (const u of this.units.values()) {
-      if (u.ownerId !== playerId) continue;
+      if (u.ownerId !== playerId || u.ctl) continue;
       if (idSet && !idSet.has(u.id)) continue;
       u.targetWx = u.wx;
       u.targetWy = u.wy;
       u.anchorWx = u.wx;
       u.anchorWy = u.wy;
+      // Durduğu bölge yeni görev yeridir: orada savaşır ve kuşatır (eski hedef bölgeye bağlı kalmaz)
+      if (u.zoneId >= 0) u.assignedZoneId = u.zoneId;
+      u.path = null;
+      u.pathIdx = 0;
+      u._route = null;
       u.manualTarget = null;
       u.breachStructId = null;
       u.bodyBlockUnitId = null;
@@ -2601,7 +2733,7 @@ class BlitzContinent {
     const idSet = Array.isArray(unitIds) && unitIds.length ? new Set(unitIds.map(Number)) : null;
     const list = [];
     for (const u of this.units.values()) {
-      if (u.ownerId !== playerId) continue;
+      if (u.ownerId !== playerId || u.ctl) continue;
       if (idSet && !idSet.has(u.id)) continue;
       list.push(u);
     }
@@ -2629,11 +2761,15 @@ class BlitzContinent {
       const rFx = usePlaza ? p.rallyFx : Math.cos(frontAng);
       const rFy = usePlaza ? p.rallyFy : Math.sin(frontAng);
       const slots = computeTacticalSlots(list, rCx, rCy, rFx, rFy, { tight: true });
+      const safeZid = zoneAtLogical(this.continent, rCx, rCy);
 
-      list.forEach((u, idx) => {
-        const slot = slots.get(u.id) || { wx: rCx, wy: rCy };
-        const pos = this._resolveValidSlotPos(rCx, rCy, slot.wx, slot.wy, p.id, p.teamId, 2, idx);
+      const places = this._resolveSlots(list, slots, rCx, rCy, p.id, p.teamId, 2);
+      list.forEach((u) => {
+        const pos = places.get(u.id);
         u.isGarrisoned = usePlaza;
+        u.homeCampId = null;
+        // Yeni yeri güvenli üs: eski bölgesine (düşmanın yanına) geri dönmesin
+        if (safeZid >= 0) u.assignedZoneId = safeZid;
         u.stance = 'retreat';
         u.forceMove = true;
         u.attackMove = false;
@@ -2660,11 +2796,14 @@ class BlitzContinent {
         u.stance = 'defensive';
         u.forceMove = false;
         u.attackMove = true;
+        // Elle verilmiş saldırı hedefine yürürken "savun" denirse olduğu yerde mevzi alır
+        if (u.manualTarget) { u.moveOrder = false; u.targetWx = u.wx; u.targetWy = u.wy; if (u.zoneId >= 0) u.assignedZoneId = u.zoneId; }
         u.manualTarget = null;
         u.breachStructId = null;
         u.bodyBlockUnitId = null;
         u.targetUnitId = null;
         u.targetStructId = null;
+        u.targetDenZoneId = null;
         if (!u.moveOrder) {
           u.anchorWx = u.wx;
           u.anchorWy = u.wy;
@@ -2843,7 +2982,7 @@ class BlitzContinent {
     const idSet = Array.isArray(unitIds) && unitIds.length ? new Set(unitIds.map(Number)) : null;
     const list = [];
     for (const u of this.units.values()) {
-      if (u.ownerId !== playerId || u.hp <= 0) continue;
+      if (u.ownerId !== playerId || u.hp <= 0 || u.ctl) continue;
       if (idSet && !idSet.has(u.id)) continue;
       list.push(u);
     }
@@ -2853,11 +2992,8 @@ class BlitzContinent {
     for (const u of list) { mx += u.wx; my += u.wy; }
     mx /= list.length; my /= list.length;
 
-    const cleanCenter = this._resolveValidSlotPos(
-      Number.isFinite(p.rallyWx) ? p.rallyWx : mx,
-      Number.isFinite(p.rallyWy) ? p.rallyWy : my,
-      mx, my, p.id, p.teamId, 6, 0
-    );
+    // Ordu olduğu yerde hizalanır (toplanma sancağına geri yollanmaz)
+    const cleanCenter = this._resolveValidSlotPos(mx, my, mx, my, p.id, p.teamId, 6, 0);
     mx = cleanCenter.wx;
     my = cleanCenter.wy;
     const zid = zoneAtLogical(this.continent, mx, my);
@@ -2889,9 +3025,9 @@ class BlitzContinent {
 
     const nearPlaza = Number.isFinite(p.rallyWx) && Math.hypot(mx - p.rallyWx, my - p.rallyWy) < 34;
     const slots = computeTacticalSlots(list, mx, my, fwdX, fwdY, { tight: true });
-    list.forEach((u, idx) => {
-      const slot = slots.get(u.id) || { wx: mx, wy: my };
-      const pos = this._resolveValidSlotPos(mx, my, slot.wx, slot.wy, p.id, p.teamId, 2.2, idx);
+    const places = this._resolveSlots(list, slots, mx, my, p.id, p.teamId, 2.2);
+    list.forEach((u) => {
+      const pos = places.get(u.id);
       u.isGarrisoned = nearPlaza;
       if (u.stance === 'retreat') u.stance = 'defensive';
       u.manualTarget = null;
@@ -3790,10 +3926,11 @@ class BlitzContinent {
     let zoneScore = 0;
     for (const zid of ownedZones) {
       const b = this.continent.zones[zid].biome;
-      zoneScore += b === 'rune' ? 160 : b === 'mine' || b === 'lake_fish' ? 120 : 90;
+      const zs = b === 'rune' ? 160 : b === 'mine' || b === 'lake_fish' ? 120 : 90;
+      zoneScore += this.finaleZones.get(zid) === p.id ? zs * 2 : zs;
     }
     const structScore = p.structures.reduce((acc, s) => acc + (s.code === 99 ? s.level * 110 : isBarracks(s.code) ? 35 + ((s.level || 1) - 1) * 32 : isCamp(s.code) ? 35 : s.code * 12), 0);
-    p.score = Math.round(zoneScore + structScore + p.army * 6);
+    p.score = Math.round(zoneScore + structScore + p.army * 6 + (p.battleScore || 0));
   }
 
   _tick() {
@@ -3946,6 +4083,7 @@ class BlitzContinent {
           if (p._botNextAct <= 0) {
             p._botNextAct = p.isBot ? (1.5 + Math.random() * 0.9) : 3.5;
             this._runBotStep(p, p.graceAiActive);
+            Heroes.botUseAbilities(this, p);
           }
         }
       }
@@ -3967,6 +4105,13 @@ class BlitzContinent {
       // 4.5) İttifak oylamaları, süre aşımı ve bot diplomasi motoru
       this._tickAlliances(dt);
 
+      // 4.6) Final başlangıcı ve el değiştiren bölgeler
+      if (!this.finaleActive && this.elapsed >= this.cfg.matchDur - this.cfg.finaleDur) {
+        this.finaleActive = true;
+        this._pushEvent({ type: 'finale', dur: this.cfg.finaleDur, leaderId: this.leaderId }, true);
+      }
+      this.stats.trackZones(this);
+
       // 5) Puan, liderlik ve kıta fetih zaferi hesabı
       if (this.tickCount % 10 === 0) {
         let topScore = -1, topId = null;
@@ -3979,6 +4124,7 @@ class BlitzContinent {
           if (p.score > topScore) { topScore = p.score; topId = p.id; }
         }
         this.leaderId = topId;
+        this.stats.sample(this);
         // Kıtada hayatta kalan tüm krallıklar tek bir müttefik pakt altında birleşip tüm düşmanları elediyse maç zaferle tamamlanır!
         if (this.botsSpawned && this.elapsed >= BLITZ_CONFIG.peaceDur && anyEliminated && aliveTeams.size === 1) {
           this._finishMatch();
@@ -4295,7 +4441,8 @@ class BlitzContinent {
       if (killer && !killer.eliminatedAt) {
         killer.gold = Math.min(9999, killer.gold + 55);
         killer.food = Math.min(9999, killer.food + 40);
-        killer.score += 60;
+        killer.battleScore += 60;
+        this.stats.add(killer.id, 'dens');
       }
       this._pushEvent({
         type: 'denDestroyed',
@@ -4350,14 +4497,16 @@ class BlitzContinent {
     } else {
       dmg = this._computeCombatDamage(attacker, target, rawDmg, isRanged, charged);
     }
+    if (target.ctl) dmg = FpCombat.modifyIncoming(this, attacker, target, dmg, isRanged); // kalkan / savuşturma
     target.hp -= dmg;
-    target.hurtUntil = this.elapsed + 0.25;
+    if (dmg > 0) target.hurtUntil = this.elapsed + 0.25;
     target.provokedUntil = this.elapsed + COMBAT_MATH.PROVOKED_WINDOW_SEC;
     if (attacker && attacker.id) target.lastAttackerId = attacker.id;
     if (target.ownerId && target.ownerId !== 'wild' && target.zoneId >= 0) {
       const zOwnerId = this.zoneOwners[target.zoneId];
       const zOwner = zOwnerId ? this.players.get(zOwnerId) : null;
       if (zOwnerId === target.ownerId) {
+        this.stats.onHomeHit(this, attacker, target.ownerId, target.zoneId, target.wx, target.wy);
         this.zoneAlarmUntil.set(`${target.ownerId}:${target.zoneId}`, this.elapsed + COMBAT_MATH.HOME_ALARM_WINDOW_SEC);
       }
       if (zOwner && zOwner.teamId === target.teamId) {
@@ -4394,17 +4543,24 @@ class BlitzContinent {
         x1: Number(target.wx.toFixed(1)),
         y1: Number(target.wy.toFixed(1)),
         o: attacker.ownerId,
+        // Ağır vuruş (hücum ya da kahraman): istemci bu iki birimi kısa süre dondurur
+        ...(charged || attacker.hero ? { hv: 1, a: attacker.id, v: target.id } : null),
       });
     }
 
     if (target.hp <= 0) {
+      const heavy = charged || !!attacker?.hero;
+      const kd = heavy ? Math.hypot(target.wx - attacker.wx, target.wy - attacker.wy) || 1 : 1;
       this._pushEvent({
         type: 'death',
         kind: target.kind,
         o: target.ownerId,
         x: Number(target.wx.toFixed(1)),
         y: Number(target.wy.toFixed(1)),
+        // Ağır vuruşla ölen geriye savrulur (yön)
+        ...(heavy ? { kx: Number(((target.wx - attacker.wx) / kd).toFixed(2)), ky: Number(((target.wy - attacker.wy) / kd).toFixed(2)) } : null),
       });
+      this.stats.onUnitDeath(this, attacker, target, { charged });
       if (target.ownerId === 'wild' && attacker && attacker.ownerId && attacker.ownerId !== 'wild') {
         const isAlpha = target.kind === 'wolf_alpha';
         const bGold = isAlpha ? 32 : 14;
@@ -4414,7 +4570,7 @@ class BlitzContinent {
         if (killer && !killer.eliminatedAt) {
           killer.gold = Math.min(9999, killer.gold + bGold);
           killer.food = Math.min(9999, killer.food + bFood);
-          killer.score += bScore;
+          killer.battleScore += bScore;
           this._pushEvent({
             type: 'bounty',
             ownerId: killer.id,
@@ -4440,7 +4596,7 @@ class BlitzContinent {
           const sCap = getStorageCap(killer.castleLvl);
           killer.gold = Math.min(sCap, killer.gold + kb.gold);
           killer.food = Math.min(sCap, killer.food + kb.food);
-          killer.score += kb.score;
+          killer.battleScore += kb.score * KILL_SCORE_MULT;
           this._pushEvent({
             type: 'bounty',
             ownerId: killer.id,
@@ -4496,6 +4652,7 @@ class BlitzContinent {
     }
     this.hasBurst = true;
     const sp = structLogicalCenter(st);
+    if (owner && st.zoneId >= 0) this.stats.onHomeHit(this, attacker, owner.id, st.zoneId, sp.lx, sp.ly, st.code === 99);
     if (isRanged && attacker) {
       this._pushEvent({
         type: 'proj', kind: projKind,
@@ -4526,7 +4683,8 @@ class BlitzContinent {
       const killer = attacker ? this.players.get(attacker.ownerId) : null;
       if (killer && !killer.eliminatedAt) {
         killer.gold = Math.min(9999, killer.gold + (st.code === 99 ? 120 : 18));
-        killer.score += (st.code === 99 ? 200 : 30);
+        killer.battleScore += (st.code === 99 ? 200 : 30);
+        this.stats.add(killer.id, st.code === 99 ? 'castles' : 'structs');
       } else if (attacker && attacker.ownerId === 'wild') {
         // Kurtlar bir kampı yağmaladığında doyar!
         const den = this.wolfDens.find((d) => d.zoneId === attacker.denZoneId);
@@ -4570,6 +4728,8 @@ class BlitzContinent {
     // Yakın dövüş yük haritası (hedef başına kaç dövüşçü) & emir grubu başına çatışma noktası (intikaldekiler yardıma koşsun)
     const meleeLoad = new Map();
     const assistPts = new Map();
+    // Emir grubu başına piyade: değer = ilk temas anı (sn), henüz temas yoksa -1
+    const footContact = new Map();
     for (let i = 0; i < allUnits.length; i++) {
       const o = allUnits[i];
       if (o.hp <= 0) continue;
@@ -4587,6 +4747,13 @@ class BlitzContinent {
       }
       if (o.ownerId === 'wild') continue;
       if (o._tgtId && !(UNIT_STATS[o.kind] || UNIT_STATS.soldier).ranged) meleeLoad.set(o._tgtId, (meleeLoad.get(o._tgtId) || 0) + 1);
+      if (o.cmdMixed > 0 && o.cmdSeq && (o.kind === 'soldier' || o.kind === 'paladin')) {
+        if (o.state === 'attack' && o._contactSeq !== o.cmdSeq) { o._contactSeq = o.cmdSeq; o._contactAt = this.elapsed; }
+        const k = `${o.ownerId}:${o.cmdSeq}`;
+        const cur = footContact.get(k);
+        const at = o._contactSeq === o.cmdSeq ? o._contactAt : -1;
+        if (cur === undefined || (at >= 0 && (cur < 0 || at < cur))) footContact.set(k, at);
+      }
       if (o.cmdSeq && o.state === 'attack' && o.engagedTargetId > 0) {
         const k = `${o.ownerId}:${o.cmdSeq}`;
         if (!assistPts.has(k)) assistPts.set(k, { x: o.wx, y: o.wy });
@@ -4617,9 +4784,12 @@ class BlitzContinent {
       if (bestU) denIntruder.set(den.zoneId, bestU);
     }
 
-    // 3) Senkron yürüyüş (Cohesive March): çatışmaya giren grupların hız kilidini aç + Okçu overkill koruması
+    // 3) Senkron yürüyüş (Cohesive March): çatışmaya giren grupların hız kilidini aç
+    // (Geçen tik vuruşan gruplar baştan eklenir: sonuç birim sırasına bağlı kalmasın, saf birlikte açılsın)
     const engagedGroups = new Set();
-    const pendingDmg = new Map();
+    for (let i = 0; i < allUnits.length; i++) {
+      if (allUnits[i].cmdGroupId > 0 && allUnits[i].state === 'attack') engagedGroups.add(allUnits[i].cmdGroupId);
+    }
 
     for (let idx = 0; idx < allUnits.length; idx++) {
       const u = allUnits[idx];
@@ -4860,6 +5030,13 @@ class BlitzContinent {
         continue;
       }
 
+      // Yarma Hücumu: dalıştaki kahraman bu tik yalnız ileri atılır
+      if (u.dash && Heroes.tickHeroDash(this, u, st, dt)) continue;
+      // Komutan gözü: birimi oyuncu sürüyor, yapay zekâ ve emirler atlanır
+      if (u.ctl && Heroes.tickControl(this, u, st, dt)) continue;
+      // Savrulan asker kısa süre sersemler
+      if ((u.staggerUntil || 0) > this.elapsed) { u.state = 'hurt'; continue; }
+
       // ---- B) OYUNCU / BOT ASKERİ YAPAY ZEKASI (Voronoi Bölge Egemenliği + Focus Fire & Gedik Motoru) ----
       const isForceMove = !!u.forceMove;
       const isDefensive = u.stance === 'defensive';
@@ -4869,9 +5046,12 @@ class BlitzContinent {
       const ownZid = (u.assignedZoneId !== null && u.assignedZoneId !== undefined && u.assignedZoneId >= 0) ? u.assignedZoneId : u.zoneId;
       // Bölge savaşı: birim kendi bölgesinde, emirsiz (ya da saldırarak ilerle) ve bu bölgede çatışma sürüyor
       // (Emirsiz asker yuvası sınırın öbür yanına düşmüş olsa bile durduğu bölgedeki savaşa katılır)
-      const zoneBattle = !isForceMove && !inTransit && (!u.moveOrder || u.attackMove)
+      // Savunma duruşu yabancı topraktaysa hattını tutar: bölgenin öbür ucundaki savaşa koşmaz, yalnız tasma mesafesinde
+      // dövüşür. (Kendi / müttefik toprağında bütün bölgeyi savunur.)
+      const holdsLine = isDefensive && !this._isFriendlyZone(u, u.zoneId);
+      const zoneBattle = !isForceMove && !inTransit && !holdsLine && (!u.moveOrder || u.attackMove)
         && u.zoneId >= 0 && (u.zoneId === ownZid || !u.moveOrder) && this._battleZones.has(u.zoneId);
-      const homeAlarm = zoneBattle || isZoneUnderHomeAlarm(u, this.elapsed, this.zoneAlarmUntil, this.zoneOwners);
+      const homeAlarm = zoneBattle || (!holdsLine && isZoneUnderHomeAlarm(u, this.elapsed, this.zoneAlarmUntil, this.zoneOwners));
       // İntikaldeki birlik: aynı emirdeki dostları çatışmaya girdiyse onlara yardım eder (ordu parça parça erimez)
       const assist = (inTransit && !isForceMove && u.cmdSeq) ? (assistPts.get(`${u.ownerId}:${u.cmdSeq}`) || null) : null;
       const mechCtx = { elapsed: this.elapsed, homeAlarm, zoneBattle, zoneOwners: this.zoneOwners, zones: this.continent.zones, assist };
@@ -4907,7 +5087,7 @@ class BlitzContinent {
           const bFound = this._findStructureById(u.breachStructId);
           if (bFound && bFound.st.hp > 0 && this._isHostile(u.ownerId, u.teamId, bFound.owner.id, bFound.owner.teamId)) {
             // İNCE DETAY #2: Asıl hedef kule veya Kurt İni zaten birimin kendi vuruş menzili içindeyse
-            // (ör. 96 menzilli Okçu duvarın arkasındaki Mancınığı vurabiliyorsa) duvara ok harcama, doğrudan asıl hedefi vur!
+            // (ör. menzilli Okçu duvarın arkasındaki Mancınığı vurabiliyorsa) duvara ok harcama, doğrudan asıl hedefi vur!
             let canHitPrimaryOverWall = false;
             if (primaryStruct) {
               const psp = structLogicalCenter(primaryStruct.st);
@@ -4945,14 +5125,22 @@ class BlitzContinent {
             if (dTgt <= st.range || canChaseEnemyUnit(u, t, st, dTgt, mechCtx)) {
               enemyUnit = t;
               if (isManualUnit) {
-                u.targetWx = t.wx;
-                u.targetWy = t.wy;
+                // Uzaktan yaklaşırken saf düzeni korunur: yuva, hedefle birlikte kayar. Yakında doğrudan hedefe.
+                if (dTgt > 155) {
+                  const sx = t.wx - u.cmdDestWx, sy = t.wy - u.cmdDestWy;
+                  u.targetWx += sx;
+                  u.targetWy += sy;
+                  this._slideRouteEnd(u, Math.hypot(sx, sy));
+                } else {
+                  u.targetWx = t.wx;
+                  u.targetWy = t.wy;
+                }
                 u.cmdDestWx = t.wx;
                 u.cmdDestWy = t.wy;
                 if (Number.isFinite(u._pathGoalWx)
-                  && Math.hypot(t.wx - u._pathGoalWx, t.wy - u._pathGoalWy) > COMBAT_MATH.MANUAL_UNIT_REPATH_SHIFT
+                  && Math.hypot(u.targetWx - u._pathGoalWx, u.targetWy - u._pathGoalWy) > COMBAT_MATH.MANUAL_UNIT_REPATH_SHIFT
                   && (u.repathCd || 0) <= 0) {
-                  this._assignUnitPath(u, t.wx, t.wy, { allowBreach: true });
+                  this._assignUnitPath(u, u.targetWx, u.targetWy, { allowBreach: true });
                   u.repathCd = COMBAT_MATH.MANUAL_UNIT_REPATH_CD;
                 }
               }
@@ -5054,7 +5242,6 @@ class BlitzContinent {
 
             let bestScore = Infinity;
             const curTgt = u._tgtId || null;
-            let fallbackUnit = null, fallbackD2 = Infinity;
             for (let i = 0; i < qBuf.length; i++) {
               const other = qBuf[i];
               if (other.ownerId === u.ownerId || other.teamId === u.teamId || other.hp <= 0) continue;
@@ -5062,11 +5249,6 @@ class BlitzContinent {
               if (!canAcquireEnemyUnit(u, other, st, mechCtx)) continue;
 
               const d2 = (other.wx - u.wx) ** 2 + (other.wy - u.wy) ** 2;
-              // Okçu Overkill Koruması: halihazırda ölecek hedefe fazladan ok atmak yerine canlı hedefe yönel
-              if (st.ranged && (other.hp - (pendingDmg.get(other.id) || 0)) <= 0) {
-                if (d2 < fallbackD2) { fallbackD2 = d2; fallbackUnit = other; }
-                continue;
-              }
               if (d2 > maxQueryR * maxQueryR) continue;
               // Stratejik skor: sınıf avantajı, bitirici vuruş, misilleme, yığılma cezası, hedef yapışkanlığı
               const isCur = curTgt === other.id;
@@ -5077,7 +5259,6 @@ class BlitzContinent {
                 enemyUnit = other;
               }
             }
-            if (!enemyUnit && fallbackUnit) enemyUnit = fallbackUnit;
           }
         }
       }
@@ -5101,12 +5282,9 @@ class BlitzContinent {
           u.state = 'attack';
           updateAntiKite(u, enemyUnit, st, enemySt, dt, true, d);
           if (u.atkTimer <= 0) {
-            u.atkTimer = st.atkCd;
+            u.atkTimer = this._atkCd(u, st);
             const charged = u.kind === 'knight' && u.runTime >= 1.1;
-            const dealt = this._applyUnitDamage(u, enemyUnit, st.dmg, st.ranged, 'arrow', { charged });
-            if (st.ranged && dealt > 0) {
-              pendingDmg.set(enemyUnit.id, (pendingDmg.get(enemyUnit.id) || 0) + dealt);
-            }
+            this._applyUnitDamage(u, enemyUnit, st.dmg, st.ranged, 'arrow', { charged });
             if (isBodyBlockSwing && enemyUnit.hp <= 0) {
               u.bodyBlockUnitId = null;
             }
@@ -5139,7 +5317,9 @@ class BlitzContinent {
                 ux = gdx / gd; uy = gdy / gd;
               }
             }
-            const approachSpd = this._effectiveApproachSpeed(u, st, d, engagedGroups);
+            let approachSpd = this._effectiveApproachSpeed(u, st, d, engagedGroups);
+            if (this._holdsCavalry(u, footContact, d)) approachSpd = Math.min(approachSpd, u.cmdMixed);
+            else if (isAggressive && !st.ranged && d <= COMBAT_MATH.ASSAULT_SPRINT_DIST) approachSpd *= COMBAT_MATH.ASSAULT_SPRINT_MULT;
             const inFormationApproach = d > 155 && u.cmdGroupId > 0 && u.groupSpeed > 0 && !engagedGroups.has(u.cmdGroupId);
             const chaseGoalX = inFormationApproach ? u.targetWx : enemyUnit.wx;
             const chaseGoalY = inFormationApproach ? u.targetWy : enemyUnit.wy;
@@ -5160,6 +5340,10 @@ class BlitzContinent {
             } else {
               u.targetUnitId = null;
               u.chaseNoHitTime = 0;
+              if (kiteTimedOut) {
+                u._kiteIgnoreId = enemyUnit.id;
+                u._kiteIgnoreUntil = this.elapsed + COMBAT_MATH.KITE_IGNORE_SEC;
+              }
             }
           }
         }
@@ -5216,7 +5400,7 @@ class BlitzContinent {
           u.engagedTargetId = -s.id;
           u.state = 'attack';
           if (u.atkTimer <= 0) {
-            u.atkTimer = st.atkCd;
+            u.atkTimer = this._atkCd(u, st);
             this._applyStructureDamage(u, enemyStruct.owner, s, st.dmg, st.ranged);
             if (s.hp <= 0) {
               if (u.breachStructId === s.id) {
@@ -5237,7 +5421,7 @@ class BlitzContinent {
           const distToGroupDest = Math.hypot((u.cmdDestWx ?? sp.lx) - u.wx, (u.cmdDestWy ?? sp.ly) - u.wy);
           const approachSpd = this._effectiveApproachSpeed(u, st, distToGroupDest, engagedGroups);
           let goalPt;
-          if (d > 140 && breachStruct === null && Number.isFinite(u.targetWx) && Number.isFinite(u.targetWy)) {
+          if (d > 140 && primaryStruct && breachStruct === null && Number.isFinite(u.targetWx) && Number.isFinite(u.targetWy)) {
             // Uzak yaklaşmada 3-hat formasyon yuvalarıyla ortak A* omurgasını koru (okçular tankların arkasında yürür!)
             goalPt = { wx: u.targetWx, wy: u.targetWy };
           } else {
@@ -5286,7 +5470,7 @@ class BlitzContinent {
           u.engagedTargetId = -(100000 + targetDen.zoneId);
           u.state = 'attack';
           if (u.atkTimer <= 0) {
-            u.atkTimer = st.atkCd;
+            u.atkTimer = this._atkCd(u, st);
             this._applyDenDamage(u, targetDen, st.dmg, st.ranged);
             if (targetDen.destroyed && u.manualTarget === 'den') {
               u.targetDenZoneId = null;
@@ -5298,7 +5482,7 @@ class BlitzContinent {
           u.engagedTargetId = null;
           const distToGroupDest = Math.hypot((u.cmdDestWx ?? targetDen.denWx) - u.wx, (u.cmdDestWy ?? targetDen.denWy) - u.wy);
           const approachSpd = this._effectiveApproachSpeed(u, st, distToGroupDest, engagedGroups);
-          const goalPt = (d > 140 && Number.isFinite(u.targetWx) && Number.isFinite(u.targetWy))
+          const goalPt = (d > 140 && primaryDen && Number.isFinite(u.targetWx) && Number.isFinite(u.targetWy))
             ? { wx: u.targetWx, wy: u.targetWy }
             : SteeringAndCrowd.computeStandoffSlot(u, targetDen.denWx, targetDen.denWy, 22, st.range, this.nav, this.lakesFrozen, u.teamId);
           const step = Math.min(Math.max(0, d - effRange * 0.78), approachSpd * dt);
@@ -5481,6 +5665,8 @@ class BlitzContinent {
               if (aAnchored && !bAnchored) { wA = 0.15; wB = 0.85; }
               else if (bAnchored && !aAnchored) { wA = 0.85; wB = 0.15; }
             }
+            // Oyuncunun sürdüğü komutan itilmez (görüşü titremesin): kalabalık atın önünden açılır
+            if (a.ctl) { wA = 0; wB = 1; } else if (b.ctl) { wA = 1; wB = 0; }
             const totalPush = (minSep - d) * 0.84;
             if (totalPush > 0.01) {
               let nxA = ux * totalPush * wA, nyA = uy * totalPush * wA * FORM_ISO_Y;
@@ -5510,6 +5696,7 @@ class BlitzContinent {
         this._resolveStructurePush(qBuf);
       }
     }
+    FpCrowd.tick(this, dt); // yönetilen komutanı saran kalabalık
     // 5) Fizik Sonrası Net Yer Değiştirme Denetimi (Moonwalk & Sahte Şarj %100 Engeli + Kuyruk Teslimiyeti!)
     SteeringAndCrowd.finalizeMotionTick(this.units, UNIT_STATS, dt);
     this._flushResumeBatch();
@@ -5559,7 +5746,7 @@ class BlitzContinent {
           let uy = d > 0.01 ? dy / d : Math.sin(u.id * 1.3);
           // Binaya radyal çarpan yürüyen asker her tik aynı noktaya geri itilip kilitlenmesin:
           // hedefine doğru bina çeperinde teğet kaydır (binanın etrafından dolanır)
-          if (!isWall && (u.moveOrder || u.state === 'walk' || u.state === 'run') && Number.isFinite(u.targetWx)) {
+          if (!isWall && !u.ctl && (u.moveOrder || u.state === 'walk' || u.state === 'run') && Number.isFinite(u.targetWx)) {
             const gx = u.targetWx - sp.lx, gy = u.targetWy - sp.ly;
             const tnx = -uy, tny = ux;
             const side = (gx * tnx + gy * tny) >= 0 ? 1 : -1;
@@ -6394,23 +6581,37 @@ class BlitzContinent {
     }
   }
 
+  /** Sıraya göre ödül: en iyi üç sıra ayrı değerlidir, kimse eski taban ödülün (12 kupa) altına düşmez */
+  _rewardForRank(rank, n) {
+    if (rank === 1) return { trophyDelta: 30, goldDelta: 150, chestRarity: 'gold' };
+    if (rank === 2 && n >= 3) return { trophyDelta: 22, goldDelta: 110, chestRarity: 'silver' };
+    if (rank === 3 && n >= 5) return { trophyDelta: 17, goldDelta: 85, chestRarity: 'silver' };
+    return { trophyDelta: 12, goldDelta: 60, chestRarity: 'wood' };
+  }
+
   _finishMatch() {
+    for (const p of this.players.values()) {
+      Heroes.releaseHero(this, p);
+      if (!p.eliminatedAt) this._recalcPlayerStats(p);
+    }
     this.status = 'ended';
     clearInterval(this._timer);
     const standings = [...this.players.values()].map((p) => ({
       id: p.id, token: p.token, nickname: p.nickname, color: p.color, isBot: p.isBot,
-      score: p.score, zones: this.zoneOwners.filter((o) => o === p.id).length,
+      score: p.score, zones: this.zoneOwners.filter((o) => o === p.id).length, title: p.cosmetics?.title || null,
     })).sort((a, b) => b.score - a.score);
+    const summary = this.stats.summary(this, standings);
     const rewardsByPlayer = {};
     for (let i = 0; i < standings.length; i++) {
       const p = this.players.get(standings[i].id);
       if (!p || p.isBot || p.rewardClaimed) continue;
-      const rw = i === 0 ? { trophyDelta: 30, goldDelta: 150, chestRarity: 'gold' } : { trophyDelta: 12, goldDelta: 60, chestRarity: 'wood' };
+      const rw = this._rewardForRank(i + 1, standings.length);
+      try { this.dbStore.applyQuestStats?.(p.token, { ...this.stats.of(p.id), matches: 1, top3: i < 3 ? 1 : 0 }); } catch (e) { console.error('[blitz] görev', e); }
       const res = this.dbStore.claimMatchReward({ matchId: this.id, token: p.token, rank: i + 1, ...rw });
       p.rewardClaimed = true;
       rewardsByPlayer[p.id] = { rank: i + 1, ...rw, profile: res.profile };
     }
-    this.io.to(this.roomName).emit('continent:ended', { continentId: this.id, standings, rewardsByPlayer, lobbyId: this.lobbyId });
+    this.io.to(this.roomName).emit('continent:ended', { continentId: this.id, standings, rewardsByPlayer, summary, lobbyId: this.lobbyId });
     try { this.onEnded?.(this); } catch (e) { console.error('[blitz] onEnded', e); }
   }
 
@@ -6427,6 +6628,7 @@ class BlitzContinent {
       allianceMembers: teamMembers.map((m) => m.id),
       allianceArmy,
       castleLvl: p.castleLvl, score: p.score, army: p.army, armyCap: p.armyCap,
+      ring: p.cosmetics?.ring || null, title: p.cosmetics?.title || null,
       winterHearthCap: p.winterHearthCap || 8,
       winterStatus: p.winterStatus || 'warm',
       cookCount: p.cookCount || 0,
@@ -6490,6 +6692,8 @@ class BlitzContinent {
         vl: u.vetLvl || 1,
         z: u.zoneId,
         ...(u.hero ? { hr: 1 } : null),
+        ...((u.cryUntil || 0) > this.elapsed ? { cr: 1 } : null),
+        ...(u.ctl ? Heroes.controlFields(this, u) : null),
       });
     }
     return out;
@@ -6516,6 +6720,8 @@ class BlitzContinent {
         tiers: TIERS,
         camps: CAMPS,
         unitStats: UNIT_STATS,
+        heroAbilities: Heroes.abilityConfig(),
+        heroControl: Heroes.heroControlConfig(UNIT_STATS, structExclRadius),
         maxAllianceMembers: MAX_ALLIANCE_MEMBERS,
         castleUpgradeCost: BLITZ_CONFIG.castleUpgradeCost,
         maxZonesByCastle: BLITZ_CONFIG.maxZonesByCastle,
@@ -6577,6 +6783,7 @@ class BlitzContinent {
       elapsed: Number(this.elapsed.toFixed(2)),
       timeLeft: Math.max(0, Number((this.cfg.matchDur - this.elapsed).toFixed(1))),
       peaceLeft: Math.max(0, Number((this.cfg.peaceDur - this.elapsed).toFixed(1))),
+      finale: this.finaleActive ? 1 : 0,
       season: this.season, seasonProgress: Number(this.seasonProgress.toFixed(3)),
       lakesFrozen: this.lakesFrozen, stormRing: this.stormRing, leaderId: this.leaderId,
       slots: this.slots, zoneOwners: this.zoneOwners, contestedZones: [...this.contestedZones],
@@ -6639,6 +6846,7 @@ class BlitzContinent {
   handleLeave(playerId) {
     const p = this.players.get(playerId);
     if (!p || p.isBot || this.status === 'ended') return;
+    Heroes.releaseHero(this, p);
     p.connected = false;
     p.socketId = null;
     p.disconnectedAt = Date.now();

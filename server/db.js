@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { DatabaseSync } = require('node:sqlite');
+const Rewards = require('./rewards');
 
 const DEFAULT_DB_PATH = path.join(__dirname, '..', 'data', 'kule.db');
 // Maksimum algısal kontrastlı (CIELAB) 8 Krallık Rengi:
@@ -110,6 +111,23 @@ function createDb(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
       PRIMARY KEY (month, token)
     );
     CREATE INDEX IF NOT EXISTS idx_monthly_rank ON monthly_scores (month, points DESC, wins DESC);
+
+    -- Görünüm koleksiyonu (maç içi güç vermez) ve günlük görevler
+    CREATE TABLE IF NOT EXISTS player_cosmetics (
+      token TEXT NOT NULL,
+      item_id TEXT NOT NULL,
+      equipped INTEGER NOT NULL DEFAULT 0,
+      acquired_at INTEGER NOT NULL,
+      PRIMARY KEY (token, item_id)
+    );
+    CREATE TABLE IF NOT EXISTS player_quests (
+      token TEXT NOT NULL,
+      day TEXT NOT NULL,
+      quest_id TEXT NOT NULL,
+      progress INTEGER NOT NULL DEFAULT 0,
+      claimed INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (token, day, quest_id)
+    );
   `);
 
   const stmtGetProfile = db.prepare('SELECT * FROM profiles WHERE token = ?');
@@ -325,6 +343,119 @@ function createDb(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     });
   }
 
+  // ---------------------------------------------------------------- hazine: sandık, görünüm, günlük görev
+  const stmtAddGold = db.prepare('UPDATE profiles SET crown_gold = crown_gold + ? WHERE token = ?');
+  const stmtGetChest = db.prepare('SELECT id, rarity FROM player_chests WHERE id = ? AND token = ? AND opened = 0');
+  const stmtOpenChest = db.prepare('UPDATE player_chests SET opened = 1 WHERE id = ? AND token = ? AND opened = 0');
+  const stmtItems = db.prepare('SELECT item_id, equipped FROM player_cosmetics WHERE token = ?');
+  const stmtAddItem = db.prepare('INSERT OR IGNORE INTO player_cosmetics (token, item_id, equipped, acquired_at) VALUES (?, ?, 0, ?)');
+  const stmtEquip = db.prepare('UPDATE player_cosmetics SET equipped = ? WHERE token = ? AND item_id = ?');
+  const stmtQuests = db.prepare('SELECT quest_id, progress, claimed FROM player_quests WHERE token = ? AND day = ?');
+  const stmtQuestAdd = db.prepare(`
+    INSERT INTO player_quests (token, day, quest_id, progress, claimed) VALUES (?, ?, ?, ?, 0)
+    ON CONFLICT(token, day, quest_id) DO UPDATE SET progress = MIN(?, progress + excluded.progress)
+  `);
+  const stmtQuestClaim = db.prepare('UPDATE player_quests SET claimed = 1 WHERE token = ? AND day = ? AND quest_id = ? AND claimed = 0 AND progress >= ?');
+
+  /** Gün anahtarı (Türkiye saati): 00:00'da yeni görevler */
+  function dayKey(ts = Date.now()) {
+    return new Date(ts + 3 * 3600 * 1000).toISOString().slice(0, 10);
+  }
+
+  function getQuests(token, day = dayKey()) {
+    const rows = new Map(stmtQuests.all(String(token), day).map((r) => [r.quest_id, r]));
+    return Rewards.dailyQuestIds(String(token), day).map((id) => {
+      const q = Rewards.QUESTS[id], r = rows.get(id);
+      return { id, label: q.label, target: q.target, gold: q.gold, progress: Math.min(q.target, Number(r?.progress || 0)), claimed: !!r?.claimed };
+    });
+  }
+
+  /** Maç istatistiklerini o günün görevlerine işler */
+  function applyQuestStats(token, stats, day = dayKey()) {
+    return withImmediateTx(() => {
+      for (const id of Rewards.dailyQuestIds(String(token), day)) {
+        const q = Rewards.QUESTS[id];
+        const n = Math.max(0, Math.floor(Number(stats?.[q.stat]) || 0));
+        if (n > 0) stmtQuestAdd.run(String(token), day, id, Math.min(q.target, n), q.target);
+      }
+      return true;
+    });
+  }
+
+  function claimQuest(token, questId, day = dayKey()) {
+    return withImmediateTx(() => {
+      const q = Rewards.QUESTS[questId];
+      if (!q || !Rewards.dailyQuestIds(String(token), day).includes(questId)) return { error: 'Bu görev bugün geçerli değil.' };
+      if (!Number(stmtQuestClaim.run(String(token), day, questId, q.target).changes)) return { error: 'Görev henüz bitmedi ya da ödülü alındı.' };
+      stmtAddGold.run(q.gold, String(token));
+      return { ok: true, gold: q.gold };
+    });
+  }
+
+  function openChest(token, chestId, rnd = Math.random) {
+    return withImmediateTx(() => {
+      const ch = stmtGetChest.get(String(chestId), String(token));
+      if (!ch || !Number(stmtOpenChest.run(ch.id, String(token)).changes)) return { error: 'Sandık bulunamadı.' };
+      const owned = new Set(stmtItems.all(String(token)).map((r) => r.item_id));
+      const res = Rewards.rollChest(ch.rarity, owned, rnd);
+      stmtAddGold.run(res.gold, String(token));
+      if (res.item && !res.duplicate) stmtAddItem.run(String(token), res.item, Date.now());
+      return { ok: true, rarity: ch.rarity, ...res };
+    });
+  }
+
+  function buyCosmetic(token, itemId) {
+    return withImmediateTx(() => {
+      const it = Object.hasOwn(Rewards.COSMETICS, itemId) ? Rewards.COSMETICS[itemId] : null;
+      const prof = stmtGetProfile.get(String(token));
+      if (!it || !prof) return { error: 'Görünüm bulunamadı.' };
+      const price = Rewards.PRICE[it.rarity];
+      if (stmtItems.all(String(token)).some((r) => r.item_id === itemId)) return { error: 'Bu görünüm zaten sende.' };
+      if (prof.crown_gold < price) return { error: `${price} altın gerekli.` };
+      stmtAddGold.run(-price, String(token));
+      stmtAddItem.run(String(token), itemId, Date.now());
+      return { ok: true, item: itemId, price };
+    });
+  }
+
+  /** Görünümü tak; zaten takılıysa çıkar (aynı türden yalnız biri takılı olur) */
+  function equipCosmetic(token, itemId) {
+    return withImmediateTx(() => {
+      const items = stmtItems.all(String(token));
+      const cur = items.find((r) => r.item_id === itemId);
+      if (!cur) return { error: 'Önce bu görünümü kazanmalısın.' };
+      const type = Rewards.COSMETICS[itemId]?.type;
+      for (const r of items) if (Rewards.COSMETICS[r.item_id]?.type === type) stmtEquip.run(0, String(token), r.item_id);
+      if (!cur.equipped) stmtEquip.run(1, String(token), itemId);
+      return { ok: true, item: itemId, equipped: !cur.equipped };
+    });
+  }
+
+  /** Takılı görünümler: { ring: '#f97316' | null, title: 'Kurt Avcısı' | null } */
+  function getEquipped(token) {
+    const out = { ring: null, title: null };
+    for (const r of stmtItems.all(String(token))) {
+      const it = Rewards.COSMETICS[r.item_id];
+      if (it && r.equipped) out[it.type] = it.type === 'ring' ? it.color : it.label;
+    }
+    return out;
+  }
+
+  function getTreasury(token) {
+    const prof = stmtGetProfile.get(String(token));
+    const items = new Map(stmtItems.all(String(token)).map((r) => [r.item_id, r]));
+    return {
+      ok: true,
+      gold: Number(prof?.crown_gold || 0),
+      chests: stmtGetChests.all(String(token)).map((c) => ({ id: c.id, slot: c.slot, rarity: c.rarity })),
+      quests: getQuests(token),
+      cosmetics: Object.entries(Rewards.COSMETICS).map(([id, it]) => ({
+        id, type: it.type, label: it.label, rarity: it.rarity, color: it.color || null, price: Rewards.PRICE[it.rarity],
+        owned: items.has(id), equipped: !!items.get(id)?.equipped,
+      })),
+    };
+  }
+
   function saveMatchHistory({ id, seed, league = 1, durationSec = 720, winnerToken = null, standings = [] }) {
     return withImmediateTx(() => {
       stmtSaveMatch.run(
@@ -351,6 +482,13 @@ function createDb(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH) {
     getMonthlyLeaderboard,
     monthKey,
     saveMatchHistory,
+    getTreasury,
+    openChest,
+    claimQuest,
+    applyQuestStats,
+    buyCosmetic,
+    equipCosmetic,
+    getEquipped,
     close,
   };
 }

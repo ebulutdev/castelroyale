@@ -1,0 +1,376 @@
+// Komutan gözü — giriş kapısı: durum makinesi, modül yükleyici ve tek kare döngüsü (bkz. SOZLESME.md §4-5).
+//
+//   RTS_MODE → enterFp() → ENTERING_FPS → ctx.arrive() [dive.js iniş bitince çağırır] → COMMANDER_FPS_MODE → exitFp() → RTS_MODE
+//
+// Modüllerin bilmesi gerekenler:
+//  * ctx = renderer.js'in sahnesi (THREE, renderer, scene, root, camera, canvas, hudRoot, quality, sun, sunDir, post, uRes, stats…)
+//      + { store, socket, toast, stage, layer, season, state, ground, collide, pools, modules }
+//      + { arrive(), enterFp(), exitFp(sebep), canEnterFp(), preloadFp() }.
+//  * ctx.season: zemin/bitki varlığının mevsimi (spring|summer|autumn|frost|winter; 2B haritanın 5 duraklı geçişiyle uyumlu).
+//    Değişince: modülde onSeason(ctx) varsa hemen çağrılır (çapraz geçiş yapabilir); yoksa ground, flora ve water
+//    kuşbakışına dönülünce dispose + init edilir.
+//  * ctx.state: son continent:state paketi. init sıra ile değil aynı anda çalışır; yalnız ground'un init'i ötekilerden önce BİTER.
+//  * Isıtma için modüllerin onState'i yükleme sonunda bir kez, enter'dan önce çağrılır.
+//  * fp.now = karenin zaman damgası (performance.now() ile aynı saat, ama ondan birkaç ms geri olabilir: farkı 0'a kıs).
+//  * eye.js ötekilerden önce, setupFp'te yüklenir: init'inde sahne (THREE, renderer…) YOKTUR. Kuşbakışında her Phaser
+//    karesinde eye.updateRts(ctx) çağrılır.
+import { fp, MODE, emit } from './state.js';
+import { performExit, FP_CLASS } from './exit.js';
+import { lx2x, ly2z, yawFromFacing } from './coords.js';
+import { clearPacks } from './pack.js';
+import { store, IS_MOBILE } from '../store.js';
+
+const HERO = 'commander';
+const BEFORE_RENDER = ['guard', 'input', 'motion', 'combat', 'net', 'ground', 'sky', 'water', 'weather', 'flora', 'structures', 'units', 'viewmodel', 'juice', 'dive', 'camera'];
+const AFTER_RENDER = ['hud', 'eye', 'audio'];
+const NAMES = [...BEFORE_RENDER, ...AFTER_RENDER];
+const REINIT_ON_SEASON = ['ground', 'flora', 'water'];
+const DIVE_MAX_MS = 2500;       // dive.js takılırsa oyuncu dalışta kalmasın
+const MAX_ERRORS = 120;         // art arda bu kadar hata veren modül maç sonuna kadar susturulur
+
+let deps = {};
+let stage = null;
+let job = null;                 // süren ya da bitmiş yükleme (Promise<boolean>)
+let closing = Promise.resolve(); // önceki maçın kapanışı; yeni yükleme bunu bekler
+let gen = 0;                    // maç bitince artar: yarım yükleme kendini bırakır
+let ready = false, progress = 0, waiting = 0;
+let retryAt = 0;                // yükleme bozulduysa bundan önce yeniden denenmez
+let raf = 0, lastT = 0;
+const mods = new Map();         // ad -> modül (bu maçta init'i başarılı olanlar)
+const stale = new Set();        // mevsimi eskiyen, kuşbakışında yenilenecek modüller
+const errors = new Map();       // modül adı -> art arda hata sayısı
+const warned = new Set();
+let pre = [], post = [];        // çizimden önce / sonra güncellenenler
+
+const ctx = {
+  store, modules: [], ground: null, collide: null, pools: {}, stage: null, layer: null, season: 'spring', state: null,
+  get socket() { return deps.socket?.() || null; },
+  toast: (msg, opt) => deps.toast?.(msg, opt),
+  arrive, enterFp, exitFp, canEnterFp, preloadFp,
+};
+
+// ---------------------------------------------------------------- dışarıya açık
+
+/** { socket: () => socket, toast, onExit(sebep), only: [modül adları] (geliştirme), afterInput(ctx) (geliştirme) } */
+export function setupFp(d) {
+  deps = d;
+  ctx.layer = document.createElement('div');
+  ctx.layer.id = 'fpLayer';
+  // RTS arayüzünün (#gameHud, 20) üstünde; bildirim (#toast, 50) ve maç sonu (#endModal, 70) onun da üstünde
+  ctx.layer.style.cssText = 'position:absolute;inset:0;z-index:30;overflow:hidden;pointer-events:none';
+  document.getElementById('app').append(ctx.layer);
+  importModule('eye').then(async (eye) => {
+    if (!eye) return;
+    await eye.init?.(ctx);
+    mods.set('eye', eye);
+    relist();
+    window.game?.events?.on('poststep', () => { if (fp.mode === MODE.RTS) call(eye, 'updateRts'); });
+  }).catch((e) => warn('eye', 'init', e));
+  window.__fpCtx = ctx;         // geliştirme: konsoldan bakmak için
+}
+
+export const isFpActive = () => fp.mode !== MODE.RTS;
+
+/** Oyuncunun sahadaki komutanı ya da null */
+export function myHero() {
+  const us = store.units || [];
+  for (let i = 0; i < us.length; i++) if (us[i].t === HERO && us[i].o === store.myPlayerId) return us[i];
+  return null;
+}
+
+/** Kontroller fare + klavyedir: dokunmatik cihazda açılmaz */
+export function canEnterFp() {
+  return fp.mode === MODE.RTS && !IS_MOBILE && store.mode === 'playing' && store.status !== 'ended' && !!myHero();
+}
+
+/** Arka planda yükle ve ısıt. Göz düğmesi görününce çağrılır; yinelenen çağrı bedavadır. */
+export function preloadFp() {
+  if (job) return job;
+  if (IS_MOBILE || store.mode !== 'playing' || performance.now() < retryAt) return Promise.resolve(false);
+  const id = gen;
+  progress = 0;
+  const mine = closing.then(() => load(id)).catch((e) => {
+    console.error('[fp] yüklenemedi', e);
+    if (id === gen) { retryAt = performance.now() + 20000; teardown(); }
+    return false;
+  });
+  return (job = mine);
+}
+
+/** Göz düğmesi. Hazır değilse ilerlemeyi bildirir, hazır olunca (komutan hâlâ seçiliyse) kendiliğinden dalar. */
+export function enterFp() {
+  if (!canEnterFp()) return false;
+  if (ready) { begin(); return true; }
+  if (waiting) return false;
+  const tell = () => ctx.toast(`Komutan gözü hazırlanıyor… %${Math.round(progress * 100)}`, { dur: 1500 });
+  tell();
+  waiting = setInterval(tell, 400);
+  preloadFp().then((ok) => {
+    const wanted = waiting && store.selectedUnitIds.has(myHero()?.id);
+    stopWaiting();
+    if (!ok) return ctx.toast('Komutan gözü bu cihazda açılamadı', { dur: 2600 });
+    if (wanted && ready && canEnterFp()) begin();
+  });
+  return false;
+}
+
+/** Kuşbakışına dönüşün TEK kapısı; eşzamanlıdır, aynı karede biter. Zaten kuşbakışındaysa etkisiz. */
+export function exitFp(why = '') {
+  stopWaiting();
+  if (!performExit(ctx, why)) return false;
+  cancelAnimationFrame(raf);
+  stage?.hide();
+  fp.heroId = null;
+  deps.onExit?.(why);
+  if (stale.size) refreshStale();
+  return true;
+}
+
+/** Maç bitti ya da başka maça geçildi: çık ve bütün GPU belleğini bırak */
+export function closeFp(why = 'maç sonu') {
+  exitFp(why);
+  stopWaiting();
+  if (job) teardown();
+  ctx.state = null;
+}
+
+/** Her continent:state paketinden sonra (store güncellendikten sonra) main.js çağırır */
+export function fpState(st) {
+  ctx.state = st;
+  const s = mapSeason();
+  if (s !== ctx.season) { ctx.season = s; if (job) seasonChanged(); }
+  if (fp.mode === MODE.RTS) return;
+  const h = myHero();
+  if (!h || h.id !== fp.heroId) { exitFp('ölüm'); return; }
+  fp.p.hp = h.hp; fp.p.maxHp = h.mhp;
+  for (const m of ctx.modules) call(m, 'onState', st);
+  const evs = st.events;
+  if (evs) for (let i = 0; i < evs.length && fp.mode !== MODE.RTS; i++) {
+    try { emit('event', evs[i]); } catch (e) { warn('olay', evs[i].type, e); }
+  }
+}
+
+// ---------------------------------------------------------------- durum makinesi
+
+function begin() {
+  const h = myHero(), p = fp.p;
+  const old = fp.mode;
+  fp.mode = MODE.ENTERING;
+  fp.modeAt = performance.now();
+  fp.heroId = h.id;
+  fp.cfg = store.config?.heroControl || null;
+  fp.hitStop = 0;
+  p.x = lx2x(h.x); p.z = ly2z(h.y);
+  p.y = ctx.ground ? ctx.ground.height(p.x, p.z) : 0;
+  p.vx = p.vz = p.speed = 0;
+  p.yaw = yawFromFacing(h.fx, h.fy); p.pitch = 0;
+  p.eye = fp.cfg?.eye ?? 1.5;
+  p.run = p.dead = false;
+  p.stamina = p.staminaMax = fp.cfg?.stamina?.max ?? 100;
+  p.hp = h.hp; p.maxHp = h.mhp;
+
+  store.scene?.fpSleep?.();                    // önce: dalış, duran kuşbakışı kamerasını okur
+  document.getElementById('app').classList.add(FP_CLASS);
+  ctx.canvas.style.display = ctx.hudRoot.style.display = '';
+  stage.show();
+  errors.clear();
+  for (const m of ctx.modules) call(m, 'enter');
+  emit('mode', fp.mode, old);
+  if (ctx.state) for (const m of ctx.modules) call(m, 'onState', ctx.state);
+
+  const at = fp.modeAt;
+  ctx.socket?.emit('continent:possess', { on: true }, (r) => {
+    if (fp.mode === MODE.RTS || fp.modeAt < at) return;     // bu arada çıkıldı
+    if (!r?.ok) { ctx.toast(r?.error || 'Komutan yönetilemiyor'); exitFp('ret'); return; }
+    p.stamina = r.stamina;
+    if (fp.mode === MODE.ENTERING) { p.x = lx2x(r.x); p.z = ly2z(r.y); }
+  });
+  lastT = 0;
+  raf = requestAnimationFrame(frame);
+}
+
+/** Dalış bitti: kamera komutanın gözünde, oyun girdisi açılır */
+function arrive() {
+  if (fp.mode !== MODE.ENTERING) return;
+  fp.mode = MODE.FPS;
+  fp.modeAt = performance.now();
+  emit('mode', MODE.FPS, MODE.ENTERING);
+}
+
+function frame(t) {
+  if (fp.mode === MODE.RTS) return;
+  raf = requestAnimationFrame(frame);
+  stage.begin();
+  fp.dt = lastT ? Math.min(0.05, Math.max(0, (t - lastT) / 1000)) : 1 / 60;
+  lastT = t;
+  fp.now = t;
+  fp.frame++;
+  if (fp.mode === MODE.ENTERING && (!mods.has('dive') || t - fp.modeAt > DIVE_MAX_MS)) arrive();
+  for (let i = 0; i < pre.length; i++) {
+    call(pre[i], 'update');
+    if (fp.mode === MODE.RTS) return;          // modül çıkışı istedi
+  }
+  if (!mods.has('camera') && fp.mode === MODE.FPS) {
+    ctx.camera.position.set(fp.p.x, fp.p.y + fp.p.eye, fp.p.z);
+    ctx.camera.rotation.set(fp.p.pitch, fp.p.yaw, 0);
+  }
+  stage.render();
+  for (let i = 0; i < post.length; i++) {
+    call(post[i], 'update');
+    if (fp.mode === MODE.RTS) return;
+  }
+}
+
+// ---------------------------------------------------------------- yükleme
+
+async function importModule(name) {
+  if (deps.only && !deps.only.includes(name)) return null;
+  try {
+    const m = (await import(`./${name}.js`)).default;
+    if (!m) throw new Error('varsayılan export yok');
+    if (m.name !== name) m.name = name;
+    return m;
+  } catch (e) { warn(name, 'yükleme', e); return null; }
+}
+
+async function load(id) {
+  const alive = () => id === gen;
+  const { createStage } = await import('./renderer.js');
+  if (!alive()) return false;
+  stage = createStage({ hudParent: ctx.layer });
+  stage.onContextLost = () => {
+    if (exitFp('ekran kartı')) ctx.toast('Ekran kartı bağlantısı koptu, kuşbakışına dönüldü', { dur: 3200 });
+    retryAt = performance.now() + 3000;
+    teardown();                                 // sonraki istekte baştan kurulur
+  };
+  stage.canvas.style.pointerEvents = 'auto';
+  Object.defineProperties(ctx, Object.getOwnPropertyDescriptors(stage));
+  ctx.stage = stage;
+  ctx.season = mapSeason();
+  progress = 0.05;
+
+  const found = (await Promise.all(NAMES.filter((n) => n !== 'eye').map(importModule))).filter(Boolean);
+  progress = 0.15;
+  const step = 0.7 / Math.max(1, found.length);
+  const start = async (m) => {
+    if (!alive()) return;
+    if (await init(m)) mods.set(m.name, m);
+    progress += step;
+  };
+  const ground = found.find((m) => m.name === 'ground');
+  if (ground) await start(ground);
+  await Promise.all(found.filter((m) => m !== ground).map(start));
+  if (!alive()) return false;
+  relist();
+  await warm();
+  if (!alive()) return false;
+  progress = 1;
+  ready = true;
+  if (stale.size) refreshStale();               // yüklerken mevsim değişti
+  return true;
+}
+
+/** Son paketle nesneleri kur, sonra doku ve gölgelendiricileri ekran kartına yükle */
+async function warm() {
+  if (ctx.state) for (const m of ctx.modules) if (m.name !== 'eye') call(m, 'onState', ctx.state);
+  await stage.prewarm();
+}
+
+async function init(m) {
+  try { await m.init?.(ctx); return true; } catch (e) { warn(m.name, 'init', e); return false; }
+}
+
+/** Modül listelerini kare sırasında yeniden kur */
+function relist() {
+  const pick = (names) => names.map((n) => mods.get(n)).filter(Boolean);
+  ctx.modules = pick(NAMES);
+  pre = pick(BEFORE_RENDER).filter((m) => m.update);
+  if (deps.afterInput) pre.splice(pick(['guard', 'input']).filter((m) => m.update).length, 0, { name: 'geliştirme', update: deps.afterInput });
+  post = pick(AFTER_RENDER).filter((m) => m.update);
+}
+
+/** GPU belleğini bırak. Süren yükleme varsa onun durmasını bekler; eye yaşamayı sürdürür. */
+function teardown() {
+  gen++;
+  ready = false;
+  const running = job;
+  job = null;
+  closing = Promise.resolve(running).catch(() => {}).then(() => {
+    for (const [name, m] of mods) if (name !== 'eye') { call(m, 'dispose'); mods.delete(name); }
+    relist();
+    stale.clear(); errors.clear();
+    ctx.ground = ctx.collide = null; ctx.pools = {};
+    stage?.dispose();
+    stage = ctx.stage = null;
+    clearPacks();
+  });
+}
+
+// ---------------------------------------------------------------- mevsim
+
+/** 2B haritanın 5 duraklı geçişinde şu an baskın olan görünüm (scene.js _computeSoftSeasonState ile aynı duraklar) */
+function mapSeason() {
+  const s = store.season || 'spring', p = Number(store.seasonProgress) || 0;
+  if (s === 'spring') return p > 0.725 ? 'summer' : 'spring';
+  if (s === 'summer') return p > 0.725 ? 'autumn' : 'summer';
+  if (s === 'autumn') return p > 0.71 ? 'frost' : 'autumn';
+  return p > 0.325 ? 'winter' : 'frost';
+}
+
+function seasonChanged() {
+  for (const m of ctx.modules) {
+    if (m.onSeason) call(m, 'onSeason');
+    else if (REINIT_ON_SEASON.includes(m.name)) stale.add(m);
+  }
+  if (stale.size && fp.mode === MODE.RTS) refreshStale();
+}
+
+/** Mevsimi eskiyen modülleri kuşbakışındayken yeniden kur; bitene kadar giriş bekler */
+function refreshStale() {
+  if (!ready) return;             // süren iş bitince bakar
+  const id = gen;
+  ready = false;
+  progress = 0.5;
+  job = (async () => {
+    while (stale.size && id === gen) {
+      const list = [...stale];
+      stale.clear();
+      for (const m of list) {
+        call(m, 'dispose');
+        if (!(await init(m))) mods.delete(m.name);
+        if (id !== gen) return false;
+      }
+      relist();
+      await warm();
+    }
+    return (ready = id === gen);
+  })();
+}
+
+// ---------------------------------------------------------------- yardımcılar
+
+function stopWaiting() {
+  clearInterval(waiting);
+  waiting = 0;
+}
+
+/** Bir modülün hatası ötekileri ve oyunu durdurmaz */
+function call(m, fn, arg) {
+  if (!m[fn]) return;
+  const n = errors.get(m.name);
+  if (n > MAX_ERRORS) return;
+  try {
+    if (arg === undefined) m[fn](ctx); else m[fn](arg, ctx);
+    if (n && fn === 'update') errors.delete(m.name);
+  } catch (e) {
+    errors.set(m.name, (n || 0) + 1);
+    warn(m.name, fn, e);
+  }
+}
+
+function warn(name, what, e) {
+  const k = `${name}.${what}`;
+  if (warned.has(k)) return;
+  warned.add(k);
+  console.warn(`[fp] ${k} atlandı:`, e?.stack || e);
+}

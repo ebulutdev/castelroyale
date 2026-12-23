@@ -93,6 +93,13 @@ export const store = {
   onDemolishChanged: () => {},
   onZoneSelected: () => {},
   onWolfRaid: () => {},
+  onUnderAttack: () => {},
+  onZoneChanged: () => {},
+  onFinale: () => {},
+  finale: false,
+  abilityAim: null,          // nişan alınan komutan yeteneği (heroBar.js)
+  castAbility: () => {},
+  cancelAbilityAim: () => {},
   onToast: () => {},
   haptic: () => {},
 };

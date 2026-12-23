@@ -54,9 +54,11 @@ export class PowerManager {
     this._tryInstallLoopHook();
   }
 
+  /** Aboneliği bırakan işlevi döner */
   onTierChange(fn) {
     this._listeners.push(fn);
     fn(this._tierConfig());
+    return () => { const i = this._listeners.indexOf(fn); if (i >= 0) this._listeners.splice(i, 1); };
   }
 
   _tierConfig() {

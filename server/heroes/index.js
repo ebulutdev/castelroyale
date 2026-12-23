@@ -11,6 +11,10 @@
 
 const HERO_FILES = ['./commander'];
 
+const Abilities = require('./abilities');
+const Control = require('./control');
+const FpCombat = require('./fp_combat');
+
 const HERO_DEFS = {};
 
 function registerHero(def) {
@@ -180,12 +184,71 @@ function heroSummary(c, p) {
       unitId: u ? u.id : null,
       respawnLeft: !u && rec ? Math.max(0, Math.ceil(rec.respawnAt - c.elapsed)) : 0,
       lvl: Math.max(1, Math.min(5, p.castleLvl || 1)),
+      // Yetenek bekleme süreleri (sn): { warcry: 0, breach: 12 }
+      ab: Object.fromEntries(Object.keys(HERO_DEFS[kind].abilities || {}).map((id) => [id, Math.ceil(Abilities.abilityLeft(c, rec, id))])),
     };
   }
   return out;
 }
 
+/** Oyuncu yetenek düğmesine bastı */
+function useHeroAbility(c, p, { kind = 'commander', ability, wx, wy } = {}) {
+  const def = HERO_DEFS[kind];
+  if (!def) return { error: 'Kahraman bulunamadı.' };
+  return Abilities.useAbility(c, p, def, _liveHeroUnit(c, p, kind), _heroRec(p, kind), ability, { wx, wy });
+}
+
+/** Dalıştaki kahramanı ilerletir; true dönerse birimin olağan yapay zekâsı bu tik atlanır */
+function tickHeroDash(c, u, st, dt) {
+  return u.dash ? Abilities.tickDash(c, u, st, HERO_DEFS[u.kind]?.abilities?.[u.dash.id], dt) : false;
+}
+
+// ---- Komutan gözü (control.js, fp_combat.js) ----
+const FP_KIND = 'commander';
+
+/** Oyuncu komutanının gözüne geçti (on) ya da çıktı */
+function possessHero(c, p, on) {
+  if (on) return Control.possess(c, p, _liveHeroUnit(c, p, FP_KIND));
+  releaseHero(c, p);
+  return { ok: true };
+}
+/** Yönetimi bırak (çıkış, kopma, ayrılma, maç sonu); yönetilmiyorsa etkisiz */
+function releaseHero(c, p) {
+  Control.release(c, _liveHeroUnit(c, p, FP_KIND));
+}
+/** Oyuncunun şu an sürdüğü komutan ya da null */
+function controlledHero(c, p) {
+  const u = _liveHeroUnit(c, p, FP_KIND);
+  return u?.ctl ? u : null;
+}
+/** İstemcinin öngörü değerleri (init → config.heroControl) */
+const heroControlConfig = (unitStats, radius) => ({ ...Control.controlConfig(unitStats[FP_KIND], radius), combat: FpCombat.CONFIG });
+
+/** Bot ve bağlantısı kopan oyuncu adına yetenek kullanımı */
+function botUseAbilities(c, p) {
+  for (const kind of heroKinds()) Abilities.botAbilities(c, p, HERO_DEFS[kind], _liveHeroUnit(c, p, kind), _heroRec(p, kind));
+}
+
+/** Nara etkisindeki askerin saldırı hızı çarpanı (en güçlü nara tanımı) */
+const CRY_ATK_SPEED = Math.max(1, ...Object.values(HERO_DEFS).flatMap((d) => Object.values(d.abilities || {}))
+  .filter((a) => a.type === 'warcry').map((a) => a.atkSpeed || 1));
+
+/** İstemci arayüzü için yetenek tanımları: { commander: { warcry: {...}, breach: {...} } } */
+const abilityConfig = () => Object.fromEntries(heroKinds().map((k) => [k, HERO_DEFS[k].abilities || {}]));
+
 module.exports = {
+  useHeroAbility,
+  tickHeroDash,
+  possessHero,
+  releaseHero,
+  controlledHero,
+  heroControlConfig,
+  heroInput: Control.heroInput,
+  tickControl: Control.tickControl,
+  controlFields: Control.controlFields,
+  botUseAbilities,
+  abilityConfig,
+  CRY_ATK_SPEED,
   HERO_DEFS,
   registerHero,
   heroKinds,

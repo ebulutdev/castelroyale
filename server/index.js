@@ -96,6 +96,16 @@ io.on('connection', (socket) => {
       page: p.page, pageSize: p.pageSize, token: profile.token,
     }),
   })));
+  // Hazine: sandıklar, günlük görevler ve görünümler (maç içi güç vermez)
+  const treasury = (fn) => lobbyGuard((profile, p) => {
+    const r = fn ? fn(profile.token, p) : { ok: true };
+    return r.error ? r : { ...r, treasury: dbStore.getTreasury(profile.token) };
+  });
+  socket.on('treasury:get', treasury(null));
+  socket.on('treasury:openChest', treasury((token, p) => dbStore.openChest(token, String(p.id || ''))));
+  socket.on('treasury:claimQuest', treasury((token, p) => dbStore.claimQuest(token, String(p.id || ''))));
+  socket.on('treasury:buy', treasury((token, p) => dbStore.buyCosmetic(token, String(p.id || ''))));
+  socket.on('treasury:equip', treasury((token, p) => dbStore.equipCosmetic(token, String(p.id || ''))));
   socket.on('lobby:quickPlay', lobbyGuard((profile) => lobbies.quickPlay(profile, socket)));
   socket.on('lobby:leave', lobbyGuard((profile) => lobbies.leaveCurrent(profile.token, socket)));
   socket.on('lobby:ready', lobbyGuard((profile, p) => inLobby(profile)?.setReady(profile.token, !!p.ready) || { error: 'Bir sunucuda değilsin.' }));
@@ -172,6 +182,46 @@ io.on('connection', (socket) => {
     const pid = socket.data.playerId;
     if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
     ack?.(continent.handleSetStance(pid, payload || {}));
+  });
+
+  socket.on('continent:heroAbility', (payload, ack) => {
+    const continent = manager.continents.get(socket.data.continentId);
+    const pid = socket.data.playerId;
+    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
+    ack?.(continent.handleHeroAbility(pid, payload || {}));
+  });
+
+  // Komutan gözü (birinci şahıs). Girdi akışı saniyede ~20 pakettir: fazlası sessizce düşer (jeton kovası).
+  const limiter = (perSec, burst) => {
+    let left = burst, at = Date.now();
+    return () => {
+      const now = Date.now();
+      left = Math.min(burst, left + ((now - at) / 1000) * perSec); at = now;
+      return left >= 1 ? (left -= 1, true) : false;
+    };
+  };
+  const inputOk = limiter(30, 15), attackOk = limiter(8, 6), possessOk = limiter(4, 6);
+  const heroCtx = () => {
+    const continent = manager.continents.get(socket.data.continentId);
+    return continent && socket.data.playerId ? continent : null;
+  };
+  socket.on('continent:possess', (payload, ack) => {
+    const c = heroCtx(), on = !!payload?.on;
+    const reply = typeof ack === 'function' ? ack : () => {};
+    if (!c) return reply({ error: 'Aktif krallık bulunamadı.' });
+    if (on && !possessOk()) return reply({ error: 'Çok hızlı işlem yapıyorsun, biraz bekle.' }); // bırakma hiç sınırlanmaz
+    reply(c.handlePossess(socket.data.playerId, { on }));
+  });
+  socket.on('continent:heroInput', (payload) => {
+    const c = inputOk() && heroCtx();
+    if (c) c.handleHeroInput(socket.data.playerId, payload && typeof payload === 'object' ? payload : {});
+  });
+  socket.on('continent:heroAttack', (payload, ack) => {
+    const c = heroCtx();
+    const reply = typeof ack === 'function' ? ack : () => {};
+    if (!c) return reply({ error: 'Aktif krallık bulunamadı.' });
+    if (!attackOk()) return reply({ error: 'Çok hızlı.' });
+    reply(c.handleHeroAttack(socket.data.playerId, payload && typeof payload === 'object' ? payload : {}));
   });
 
   socket.on('continent:setRallyPoint', (payload, ack) => {
@@ -255,7 +305,7 @@ io.on('connection', (socket) => {
     const continent = manager.continents.get(socket.data.continentId);
     const pid = socket.data.playerId;
     if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.claimEarlyReward(pid));
+    ack?.(continent.claimEarlyReward?.(pid) || { error: 'Ödüller maç bitince verilir.' });
   });
 
   // Eski akış (lobi öncesi): yalnız lobiye bağlı olmayan oyuncular için korunur
