@@ -3,6 +3,7 @@
 import { store, IS_MOBILE } from '../store.js';
 
 const CHECK_MS = 400;           // girilebilir mi / yükleme sürüyor mu: bu aralıkla bakılır
+const SIDE = 138;               // düğmenin ortası ekran kenarına en çok bu kadar yaklaşır (şerit + yarım etiket)
 const RING = 2 * Math.PI * 29;  // index.html'deki ilerleme halkasının çevresi
 
 let ctx, box, btn, label, ring;
@@ -23,6 +24,7 @@ function setState(s) {
   btn.classList.toggle('loading', s === 'loading');
   btn.classList.toggle('waiting', s === 'waiting');
   btn.setAttribute('aria-busy', String(s !== 'ready'));
+  lastPct = -1;
   label.textContent = s === 'waiting' ? 'Hazırlanıyor…' : 'Komutanın Gözü';
 }
 
@@ -52,6 +54,7 @@ function drawProgress() {
   lastPct = pct;
   btn.classList.add('known');
   ring.style.strokeDashoffset = (RING * (1 - p)).toFixed(1);
+  if (state === 'waiting') label.textContent = `Hazırlanıyor %${pct}`;
 }
 
 function press(e) {
@@ -91,7 +94,8 @@ export default {
     }
     const s = allowed ? store.scene?.unitScreenPos?.(id) : null;
     if (!s?.visible) { show(false); return; }
-    const x = Math.round(s.x), y = Math.max(212, Math.round(s.y));   // üst çubuk ve bildirim düğmenin üstüne binmesin
+    // Üst çubuk, bildirim ve iki kenardaki şerit düğmenin üstüne binmesin
+    const w = store.scene.cameras.main.width, x = Math.max(SIDE, Math.min(w - SIDE, Math.round(s.x))), y = Math.max(212, Math.round(s.y));
     if (x !== lastX || y !== lastY) {
       lastX = x; lastY = y;
       box.style.transform = `translate3d(${x}px,${y}px,0)`;

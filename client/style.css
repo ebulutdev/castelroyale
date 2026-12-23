@@ -1239,8 +1239,9 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
     max-width: calc(100% - 12px);
     border-width: 8px 13px;
   }
-  #tacticalDock .td-inner { gap: 5px; justify-content: space-between; }
-  #tacticalDock .td-left { flex: 1 1 100%; justify-content: center; }
+  #tacticalDock .td-inner { gap: 5px; justify-content: space-between; flex-wrap: nowrap; }
+  #tacticalDock .td-left { flex: 1 1 auto; min-width: 0; justify-content: center; }      /* kapatma düğmesi çiplerin yanında kalır */
+  #tacticalDock .td-chips { justify-content: center; }
   #tacticalDock .td-chip { height: 28px; padding: 0 7px 0 6px; font-size: 11px; }
   #tacticalDock .td-stance-seg { grid-template-columns: repeat(3, minmax(56px, 1fr)); }
   #tacticalDock .td-stance { height: 28px; padding: 0 5px; font-size: 10.5px; gap: 3px; }
@@ -3299,18 +3300,28 @@ button.norse-rank:active { transform: scale(0.94); }
   background: url('assets/ui/frame_medal.webp') center / contain no-repeat; color: #fff3cf;
 }
 .hb-btn img { width: 30px; height: 30px; object-fit: contain; pointer-events: none; }
+.hb-btn[data-ability] img { width: 37px; height: 37px; margin-top: -5px; }
+.hb-btn kbd {
+  position: absolute; z-index: 1; left: -3px; top: -2px; min-width: 16px; height: 16px; border-radius: 3px; pointer-events: none;
+  font: 800 10.5px/16px var(--font-ui); text-align: center; color: #2b1d10; background: #ead7ad; box-shadow: inset 0 0 0 1px rgba(92, 60, 26, .6), 0 1px 0 #7d5d33, 0 2px 4px rgba(0, 0, 0, .5);
+}
+@media (hover: none) { .hb-btn kbd { display: none; } }
+/* Bekleme bitince bir kez parlar: halka beklerken saydam renktedir, .cooling kalkınca altın olup söner (betik gerekmez) */
+.hb-btn[data-ability]::before { content: ''; position: absolute; inset: 2px; border-radius: 13px; pointer-events: none; border: 3px solid #ffe39a; opacity: 0; transition: opacity .8s ease-in; }
+.hb-btn[data-ability].cooling::before { border-color: transparent; opacity: 1; transition: none; }
 .hb-btn span {
   position: absolute; bottom: -2px; left: 50%; transform: translateX(-50%); font: 800 9.5px/1 var(--font-ui); letter-spacing: .4px;
   padding: 2px 5px; border-radius: 5px; background: #16212d; box-shadow: 0 0 0 1px var(--norse-brass);
 }
 .hb-num { position: absolute; inset: 0; display: grid; place-items: center; font: 800 18px/1 var(--font-ui); text-shadow: 0 1px 3px #000, 0 0 6px #000; pointer-events: none; }
-.hb-btn.cooling img { filter: grayscale(.9) brightness(.55); }
+.hb-btn.cooling img { filter: grayscale(.6) brightness(.8); }
 .hb-btn.cooling::after {
-  content: ''; position: absolute; inset: 5px; border-radius: 50%; pointer-events: none;
-  background: conic-gradient(rgba(5, 11, 18, .62) calc(var(--cd, 0) * 360deg), transparent 0);
+  content: ''; position: absolute; inset: 7px; border-radius: 9px; pointer-events: none;
+  background: conic-gradient(rgba(5, 11, 18, .56) calc(var(--cd, 0) * 360deg), transparent 0);
 }
 .hb-btn .hb-num, .hb-btn span { z-index: 1; }
-.hb-btn.aiming { filter: brightness(1.3) drop-shadow(0 0 7px #fcd34d); }
+.hb-btn.aiming { background-image: url('assets/ui/frame_medal_active.webp'); filter: brightness(1.2) drop-shadow(0 0 5px rgba(252, 211, 77, .8)); }
+.hb-btn[data-ability]:hover { filter: brightness(1.14); }
 .hb-btn:active { transform: scale(.95); }
 .hb-btn:focus-visible { outline: 2px solid #fcd34d; outline-offset: 1px; }
 .hb-hero::before {
@@ -3493,17 +3504,18 @@ button.norse-rank:active { transform: scale(0.94); }
 
 @media (max-width: 780px) {
   #heroBar { top: calc(var(--st) + 74px); }
-  #guideCard { top: calc(var(--st) + 240px); left: max(8px, var(--sl)); width: min(250px, calc(100vw - 84px)); }
+  #guideCard { top: calc(var(--st) + 78px); }
 }
 @media (max-width: 640px) {
   .hb-btn { width: 48px; height: 48px; }
   .hb-btn img { width: 26px; height: 26px; }
+  .hb-btn[data-ability] img { width: 32px; height: 32px; }
   .hb-hero::before { -webkit-mask: radial-gradient(circle, transparent 20px, #000 20.5px); mask: radial-gradient(circle, transparent 20px, #000 20.5px); }
   .land-actions { flex-wrap: wrap; justify-content: center; }
 }
 @media (max-height: 460px) {
-  #heroBar { top: calc(var(--st) + 44px); gap: 4px; }
-  #guideCard { top: calc(var(--st) + 46px); left: calc(var(--sl) + 66px); }
+  #heroBar { top: calc(var(--st) + 44px); display: grid; grid-template-columns: auto auto; gap: 5px 6px; }
+  #guideCard { top: calc(var(--st) + 46px); left: calc(var(--sl) + 122px); }
 }
 @media (max-height: 520px) {
   /* Yatay telefon: tomar genişler, ödül ve düğme tek satıra iner */

@@ -26,6 +26,7 @@ const SEASON_SVGS = {
   winter: '<svg viewBox="0 0 20 20" fill="none"><path d="M10 2.5v15M3.5 6.25l13 7.5M16.5 6.25l-13 7.5M8 4l2 2 2-2M8 16l2-2 2 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 let _lastSeasonSvg = '';
+const ABILITY_KEYS = { f: 'warcry', h: 'shieldwall', t: 'quake', y: 'rally', g: 'breach' };   // kuşbakışı; göz modunun tuşları fp/input.js
 const KINDS = ['wood', 'stone', 'archer', 'fire', 'double', 'catapult'];
 const CAMP_KIND_MAP = { 11: 'knight', 12: 'archer', 13: 'mine', 14: 'cook', 15: 'scout', 16: 'lumber', 17: 'outpost' };
 const CARD_META = {
@@ -377,9 +378,29 @@ function buildPalette() {
   refreshCardStates();
 }
 
+// Kart durumunun son tam taraması: bölge sınırları (kart × bölge × yapı) pahalıdır, bunlar değişmedikçe yinelenmez
+const cardScan = { at: 0, zone: -2, structs: -1, castle: -1, owned: -1 };
+const focusZone = (me) => store.scene?.getFocusedZoneId?.() ?? store.selectedZoneId ?? me?.homeZoneId;
+
+/** Paket başına: hazine değişir, yer sınırı değişmez. Yalnız "param yetiyor mu" yenilenir; tam tarama saniyede bir ya da değişince */
+function refreshCardsLight(me, owned) {
+  const S = cardScan;
+  if (performance.now() - S.at > 1000 || focusZone(me) !== S.zone || (store.structures?.length || 0) !== S.structs || me.castleLvl !== S.castle || owned !== S.owned) {
+    refreshCardStates();
+    S.owned = owned;
+    return;
+  }
+  for (let i = 0; i < cardEls.length; i++) {
+    const el = cardEls[i], c = el._cost;
+    if (c) setPoor(el, me.gold < c.gold || me.food < c.food || me.wood < c.wood || el._barred);
+  }
+}
+function setPoor(el, v) { if (el._poor !== v) { el._poor = v; el.classList.toggle('poor', v); } }
+
 function refreshCardStates() {
   const me = store.players[store.myPlayerId];
-  const zid = store.scene?.getFocusedZoneId?.() ?? store.selectedZoneId ?? me?.homeZoneId;
+  const zid = focusZone(me);
+  cardScan.at = performance.now(); cardScan.zone = zid; cardScan.structs = store.structures?.length || 0; cardScan.castle = me?.castleLvl;
   const myZoneIds = me
     ? store.zoneOwners.reduce((acc, o, idx) => { if (o === me.id) acc.push(idx); return acc; }, [])
     : [];
@@ -427,8 +448,8 @@ function refreshCardStates() {
     }
     const reqCastle = (tier >= 1 && tier <= 6) ? (store.config?.tiers?.[tier]?.reqCastle || 1) : 1;
     const locked = (me.castleLvl || 1) < reqCastle;
-    const poor = me.gold < (cost.gold || 0) || me.food < (cost.food || 0) || me.wood < (cost.wood || 0) || locked || fullEverywhere;
-    el.classList.toggle('poor', poor);
+    el._cost = cost; el._barred = locked || fullEverywhere;
+    setPoor(el, me.gold < cost.gold || me.food < cost.food || me.wood < cost.wood || el._barred);
     el.classList.toggle('full', fullHere);
     // MAX rozeti: yalnızca sahip olunan TÜM bölgelerde artık inşa edilemiyorsa gösterilir
     el.classList.toggle('maxed', fullEverywhere);
@@ -917,8 +938,8 @@ store.structRefund = structRefund;
 function setText(el, v) {
   if (!el) return;
   const s = String(v), n = el.firstChild;
-  if (n ? n.nodeType === 3 && !n.nextSibling && n.data === s : s === '') return;
-  el.textContent = s;
+  if (n && n.nodeType === 3 && !n.nextSibling) { if (n.data !== s) n.data = s; }   // tek yazı düğümü: yenisi kurulmaz, içi değişir
+  else if (n || s !== '') el.textContent = s;
 }
 const setTitle = (el, s) => { if (el && el.title !== s) el.title = s; };
 
@@ -1443,10 +1464,10 @@ function connectServer() {
   socket.on('continent:state', (packet) => {
     const st = receiveState(packet, socket);
     if (!st) return;
-    updateLandingMeta();
+    if (store.mode !== 'playing') updateLandingMeta();
     if (store.mode === 'playing' && isFpActive()) {
       // Birinci şahısta RTS arayüzü görünmez: pahalı paneller saniyede bir, saat her pakette
-      setText($('matchClock'), formatClock(store.timeLeft ?? 720));
+      putClock();
       if (performance.now() - rtsUiAt > 1000) refreshRtsUi();
     } else if (store.mode === 'playing') {
       updateGameHud();
@@ -1595,6 +1616,16 @@ function applyContinentInit(data, isReconnect) {
   }
 }
 
+/** Sunucunun tanıdığı yeteneklerin düğmeleri görünür (ayarı gelmeyen gizli kalır); basmayı ve beklemeyi heroBar.js yönetir */
+function syncAbilityButtons() {
+  const defs = store.config?.heroAbilities?.commander;
+  for (const b of document.querySelectorAll('#heroBar [data-ability]')) {
+    const ab = defs?.[b.dataset.ability];
+    b.classList.toggle('hidden', !ab);
+    if (ab?.desc) b.title = `${ab.label} [${b.querySelector('kbd')?.textContent}]: ${ab.desc}`;
+  }
+}
+
 function enterPlayingMode(homeZoneId, cinematic = true) {
   store.mode = 'playing';
   app.classList.remove('mode-landing'); app.classList.add('mode-playing');
@@ -1604,6 +1635,7 @@ function enterPlayingMode(homeZoneId, cinematic = true) {
     if (cinematic) store.scene?.zoomToZone(homeZoneId, null, 1050);
   }
   startGuide();
+  syncAbilityButtons();
   updateGameHud();
   refreshSelectionUi();
   // Komutan gözü: açılış süzülmesi bitince, savaş kızışmadan arka planda hazırlansın (düşük kademede komutan seçilince)
@@ -1621,108 +1653,118 @@ function formatClock(sec) {
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
+// Üst çubuk. Paket yolunda (saniyede 10) çalışır: düğümler bir kez bulunur, değişmeyen sayı için yazı bile kurulmaz,
+// ipucu metinleri (title) ancak fare çubuğun üstüne gelince yazılır.
+let bar = null;
+function buildBar() {
+  const at = (id, cls) => $(id).querySelector(cls);
+  const res = (id, key, label) => ({ el: $(id), key, label, val: at(id, '.val'), rate: at(id, '.rate'), v: null, r: null, full: false });
+  bar = {
+    res: [res('rGold', 'gold', 'Altın'), res('rFood', 'food', 'Yemek'), res('rWood', 'wood', 'Odun')],
+    army: at('rArmy', '.val'), armyCap: at('rArmy', '.cap'), ally: $('rAllyArmy'), allyVal: at('rAllyArmy', '.val'),
+    hearth: $('rHearth'), hearthVal: at('rHearth', '.val'), hearthCap: at('rHearth', '.cap'),
+    zones: at('rZones', '.val'), rank: at('rRank', '.val'), swatch: $('myKingdomSwatch'), top: $('topBar'),
+    emblem: $('seasonEmblem'), season: $('seasonName'), clock: $('matchClock'), badge: $('seasonBadge'),
+    was: {},           // son yazılan sayılar ve sınıflar
+  };
+  bar.hearth.classList.remove('hidden'); $('sepHearth').classList.remove('hidden');   // Aş Ocağı bütün mevsimlerde görünür: kışa hazırlık
+  $('rZones').querySelector('.cap').textContent = '';
+  bar.top.addEventListener('pointerover', barTips);
+}
+/** Değişince yaz: sayı aynıysa metin kurulmaz */
+function put(key, el, v, pre = '') { if (bar.was[key] !== v) { bar.was[key] = v; setText(el, pre + v); } }
+function flag(key, el, name, v) { if (bar.was[key] !== v) { bar.was[key] = v; el.classList.toggle(name, v); } }
+
+const clockAt = { sec: -1 };
+function putClock() {
+  const sec = Math.max(0, Math.ceil(store.timeLeft ?? 720));
+  if (sec !== clockAt.sec) { clockAt.sec = sec; setText($('matchClock'), formatClock(sec)); }
+}
+
+const hearthCap = (me) => me.winterHearthCap ?? 8;
+const allied = (me) => !!(me.allianceId && (me.allianceMembers?.length || 1) >= 2);
+function myProposal(me) {
+  const l = store.allianceProposals;
+  for (let i = 0; l && i < l.length; i++) if (l[i].senderId === me.id) return l[i];
+  return null;
+}
+
+/** Üst çubuğun fare ipuçları */
+function barTips() {
+  const me = store.players[store.myPlayerId];
+  if (!me || !bar) return;
+  const sCap = me.storageCap || 600;
+  for (const r of bar.res) setTitle(r.el, r.full ? `${r.label} deposu dolu (${r.v}/${sCap}) — Ana Kaleyi yükselt` : `${r.label} (${r.v}/${sCap})`);
+  const cap = hearthCap(me), over = (me.army ?? 0) > cap, starving = me.winterStatus === 'starving';
+  setTitle(bar.hearth, store.season === 'winter'
+    ? (starving ? 'AÇLIK & ZEHİRLENME! Yemek bitti — Hemen Aşçı Kampı kur!'
+      : over ? `Kış Ocağı Yetersiz (${me.army}/${cap})! Fazla askerler donup can kaybediyor — Aşçı Kampı kur!`
+        : `Kış Aş Ocağı Yeterli (${me.army}/${cap}) — Ordu kışı rahat geçiriyor.`)
+    : (over ? `Kışa Hazırlık: Aş Ocağı yetersiz (${me.army}/${cap}) — Kış gelmeden Aşçı Kampı kur!`
+      : `Kışa Hazırlık: Aş Ocağı ${me.army}/${cap} askere yetiyor.`));
+  if (allied(me)) setTitle(bar.ally, `${me.allianceName || 'İttifak'} · Ortak Askeri Birlik: ${bar.was.ally} (${me.allianceMembers.length}/3 Krallık)`);
+  else if (myProposal(me)) setTitle(bar.ally, `Davet Onayı Bekleniyor · Ortak Askeri Birlik Öngörüsü: ${bar.was.ally}`);
+}
+
 function updateGameHud() {
   const me = store.players[store.myPlayerId];
   if (!me) return;
-  const sCap = me.storageCap || 600;
-  const setRes = (id, val, rate, label) => {
-    const el = $(id);
-    if (!el) return;
-    const num = val ?? 0;
-    setText(el.querySelector('.val'), num);
-    const rEl = el.querySelector('.rate');
-    if (rEl && rate !== undefined) {
-      setText(rEl, `${rate >= 0 ? '+' : ''}${rate}`);
-      rEl.classList.toggle('neg', rate < 0);
-    }
-    const isFull = num >= sCap * 0.95;
-    el.classList.toggle('cap-full', isFull);
-    setTitle(el, isFull ? `${label} deposu dolu (${num}/${sCap}) — Ana Kaleyi yükselt` : `${label} (${num}/${sCap})`);
-  };
-  setRes('rGold', me.gold, me.rates?.gold ?? 0, 'Altın');
-  setRes('rFood', me.food, me.rates?.food ?? 0, 'Yemek');
-  setRes('rWood', me.wood, me.rates?.wood ?? 0, 'Odun');
-
-  const armyEl = $('rArmy');
-  if (armyEl) { setText(armyEl.querySelector('.val'), me.army ?? 0); setText(armyEl.querySelector('.cap'), `/${me.armyCap ?? 24}`); }
+  if (!bar) buildBar();
+  const full = (me.storageCap || 600) * 0.95, army = me.army ?? 0;
+  for (let i = 0; i < 3; i++) {
+    const r = bar.res[i], v = me[r.key] ?? 0, rate = me.rates?.[r.key] ?? 0;
+    if (r.v !== v) { r.v = v; setText(r.val, v); }
+    if (r.full !== v >= full) { r.full = !r.full; r.el.classList.toggle('cap-full', r.full); }
+    if (r.r !== rate) { r.r = rate; setText(r.rate, `${rate >= 0 ? '+' : ''}${rate}`); r.rate.classList.toggle('neg', rate < 0); }
+  }
+  put('army', bar.army, army); put('armyCap', bar.armyCap, me.armyCap ?? 24, '/');
 
   // Ortak İttifak Askeri Birliği Rozeti (aktif ittifak veya davet gönderilmiş ortak öngörü!)
-  const allyArmyEl = $('rAllyArmy');
-  if (allyArmyEl) {
-    const myOutProp = (store.allianceProposals || []).find((pr) => pr.senderId === me.id);
-    const hasActiveAlly = !!(me.allianceId && (me.allianceMembers?.length || 1) >= 2);
-    if (hasActiveAlly || myOutProp) {
-      const jointVal = hasActiveAlly ? (me.allianceArmy ?? me.army ?? 0) : (myOutProp.jointArmy ?? me.army ?? 0);
-      allyArmyEl.classList.toggle('hidden', false);
-      setText(allyArmyEl.querySelector('.val'), jointVal);
-      allyArmyEl.style.setProperty('--pact-col', me.allianceColor || '#5effd8');
-      setTitle(allyArmyEl, hasActiveAlly
-        ? `${me.allianceName || 'İttifak'} · Ortak Askeri Birlik: ${jointVal} (${me.allianceMembers.length}/3 Krallık)`
-        : `Davet Onayı Bekleniyor · Ortak Askeri Birlik Öngörüsü: ${jointVal}`);
-    } else {
-      allyArmyEl.classList.toggle('hidden', true);
-    }
+  const pact = allied(me), prop = pact ? null : myProposal(me);
+  flag('noAlly', bar.ally, 'hidden', !pact && !prop);
+  if (pact || prop) {
+    put('ally', bar.allyVal, pact ? (me.allianceArmy ?? army) : (prop.jointArmy ?? army));
+    const col = me.allianceColor || '#5effd8';
+    if (bar.was.pact !== col) { bar.was.pact = col; bar.ally.style.setProperty('--pact-col', col); }
   }
 
   // Kış Aş Ocağı besleme & ısınma göstergesi: TÜM mevsimlerde görünür (kışa hazırlık için!)
-  const hearthEl = $('rHearth');
-  const sepHearth = $('sepHearth');
-  if (hearthEl) {
-    hearthEl.classList.toggle('hidden', false);   // toggle: değişiklik yoksa özniteliğe dokunmaz (remove her çağrıda yazar)
-    sepHearth?.classList.toggle('hidden', false);
-    const hCap = me.winterHearthCap ?? 8;
-    const ws = me.winterStatus || 'warm';
-    const overHearth = (me.army ?? 0) > hCap;
-    setText(hearthEl.querySelector('.val'), me.army ?? 0);
-    setText(hearthEl.querySelector('.cap'), `/${hCap}`);
-    hearthEl.classList.toggle('warn', ws === 'hungry' || overHearth);
-    hearthEl.classList.toggle('danger', store.season === 'winter' && (ws === 'starving' || overHearth));
-    setTitle(hearthEl, store.season === 'winter'
-      ? (ws === 'starving'
-          ? 'AÇLIK & ZEHİRLENME! Yemek bitti — Hemen Aşçı Kampı kur!'
-          : overHearth
-          ? `Kış Ocağı Yetersiz (${me.army}/${hCap})! Fazla askerler donup can kaybediyor — Aşçı Kampı kur!`
-          : `Kış Aş Ocağı Yeterli (${me.army}/${hCap}) — Ordu kışı rahat geçiriyor.`)
-      : (overHearth
-          ? `Kışa Hazırlık: Aş Ocağı yetersiz (${me.army}/${hCap}) — Kış gelmeden Aşçı Kampı kur!`
-          : `Kışa Hazırlık: Aş Ocağı ${me.army}/${hCap} askere yetiyor.`));
-    if (store.season === 'winter' && ws !== 'warm' && store._lastWinterWarn !== ws) {
-      store._lastWinterWarn = ws;
-      showToast(
-        ws === 'starving'
-          ? 'KIŞ AÇLIĞI! Erzak tükendi — Aşçı Kampı kur!'
-          : `Kış soğuğu! Aş Ocağı (${me.army}/${hCap}) yetersiz — Aşçı Kampı kur!`,
-        { dur: 4500 }
-      );
-    } else if (store.season !== 'winter') {
-      store._lastWinterWarn = '';
-    }
+  const hCap = hearthCap(me), ws = me.winterStatus || 'warm', winter = store.season === 'winter', over = army > hCap;
+  put('hearth', bar.hearthVal, army); put('hearthCap', bar.hearthCap, hCap, '/');
+  flag('hWarn', bar.hearth, 'warn', ws === 'hungry' || over);
+  flag('hDanger', bar.hearth, 'danger', winter && (ws === 'starving' || over));
+  if (!winter) store._lastWinterWarn = '';
+  else if (ws !== 'warm' && store._lastWinterWarn !== ws) {
+    store._lastWinterWarn = ws;
+    showToast(ws === 'starving' ? 'KIŞ AÇLIĞI! Erzak tükendi — Aşçı Kampı kur!' : `Kış soğuğu! Aş Ocağı (${army}/${hCap}) yetersiz — Aşçı Kampı kur!`, { dur: 4500 });
   }
 
-  const ownedCount = store.zoneOwners.filter((o) => o === me.id).length;
-  const zEl = $('rZones');
-  if (zEl) { setText(zEl.querySelector('.val'), ownedCount); setText(zEl.querySelector('.cap'), ''); }
+  let owned = 0;
+  for (let i = 0; i < store.zoneOwners.length; i++) if (store.zoneOwners[i] === me.id) owned++;
+  put('zones', bar.zones, owned);
 
-  const sorted = Object.values(store.players).sort((a, b) => (b.score || 0) - (a.score || 0));
-  const rankEl = $('rRank');
-  if (rankEl) setText(rankEl.querySelector('.val'), `#${Math.max(1, sorted.findIndex((p) => p.id === me.id) + 1)}`);
-  const swatchEl = $('myKingdomSwatch');
-  if (swatchEl && me.color && swatchEl._col !== me.color) { swatchEl._col = me.color; swatchEl.style.background = me.color; }
+  // Sıra: benden çok puanlı olanlar (eşitlikte listede önce gelen öndedir)
+  let rank = 1, past = false;
+  const score = me.score || 0;
+  for (const id in store.players) {
+    if (id === me.id) { past = true; continue; }
+    const s = store.players[id].score || 0;
+    if (s > score || (s === score && !past)) rank++;
+  }
+  put('rank', bar.rank, rank, '#');
+  if (me.color && bar.was.color !== me.color) { bar.was.color = me.color; bar.swatch.style.background = me.color; }
 
-  const topBar = $('topBar');
-  if (topBar && topBar.className !== `s-${store.season}`) topBar.className = `s-${store.season}`;
   if (_lastSeasonSvg !== store.season) {
     _lastSeasonSvg = store.season;
-    const emb = $('seasonEmblem');
-    if (emb) emb.innerHTML = SEASON_SVGS[store.season] || SEASON_SVGS.spring;
+    bar.top.className = `s-${store.season}`;
+    bar.emblem.innerHTML = SEASON_SVGS[store.season] || SEASON_SVGS.spring;
+    setText(bar.season, SEASON_LABELS[store.season] || 'İlkbahar');
   }
-  setText($('seasonName'), SEASON_LABELS[store.season] || 'İlkbahar');
-  setText($('matchClock'), formatClock(store.timeLeft ?? 720));
-  $('seasonBadge')?.classList.toggle('finale', !!store.finale);
+  putClock();
+  flag('finale', bar.badge, 'finale', !!store.finale);
   updateHeroBar();
   updateGuide();
-
-  refreshCardStates();
+  refreshCardsLight(me, owned);
 }
 
 const CHEST_LABELS = { wood: 'Ahşap Sandık', silver: 'Gümüş Sandık', gold: 'Altın Sandık', royal: 'Kraliyet Sandığı' };
@@ -2176,8 +2218,8 @@ function setupUiHandlers() {
       store.stopUnits([...store.selectedUnitIds]);
       sfx.click?.();
       showToast('Seçili birlikler durduruldu');
-    } else if ((k === 'f' || k === 'g') && !e.repeat && !e.ctrlKey && !e.metaKey) {
-      pressAbility(k === 'f' ? 'warcry' : 'breach', { quick: true });
+    } else if (ABILITY_KEYS[k] && !e.repeat && !e.ctrlKey && !e.metaKey) {
+      pressAbility(ABILITY_KEYS[k], { quick: true });      // sunucu yeteneği tanımıyorsa heroBar.js sessizce döner
     } else if (k === 'z' && store.selectedUnitIds.size > 0) {
       store.setStance('aggressive');
     } else if (k === 'c' && store.selectedUnitIds.size > 0) {

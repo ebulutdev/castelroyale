@@ -159,8 +159,12 @@
     <!-- SOL KENAR: BAŞ KOMUTAN VE YETENEKLERİ -->
     <aside id="heroBar" class="hidden" aria-label="Baş Komutan">
       <button type="button" id="hbHero" class="hb-btn hb-hero" title="Baş Komutanı seç ve göster"><img src="assets/icons/helmet.png" alt="Baş Komutan"><b class="hb-num"></b></button>
-      <button type="button" class="hb-btn" data-ability="warcry" title="Savaş Narası [F]: çevredeki askerlerin 6 sn daha hızlı vurur"><img src="assets/ui/btn_horn.webp" alt=""><b class="hb-num"></b><span>NARA</span></button>
-      <button type="button" class="hb-btn" data-ability="breach" title="Yarma Hücumu [G]: seçtiğin yöne dalar, düşmanları savurur"><img src="assets/ui/btn_attack.webp" alt=""><b class="hb-num"></b><span>YARMA</span></button>
+      <!-- Görünürlük: sunucunun yetenek ayarına göre (main.js → syncAbilityButtons) -->
+      <button type="button" class="hb-btn hidden" data-ability="warcry" title="Savaş Narası [F]: çevredeki askerlerin bir süre daha hızlı vurur"><img src="assets/ui/ab_warcry.webp" alt=""><b class="hb-num"></b><kbd>F</kbd><span>NARA</span></button>
+      <button type="button" class="hb-btn hidden" data-ability="shieldwall" title="Kalkan Duvarı [H]: yakındaki dostlarını korur"><img src="assets/ui/ab_shieldwall.webp" alt=""><b class="hb-num"></b><kbd>H</kbd><span>DUVAR</span></button>
+      <button type="button" class="hb-btn hidden" data-ability="quake" title="Yer Sarsan Darbe [T]: çevredeki düşmanları sarsar ve savurur"><img src="assets/ui/ab_quake.webp" alt=""><b class="hb-num"></b><kbd>T</kbd><span>DARBE</span></button>
+      <button type="button" class="hb-btn hidden" data-ability="rally" title="Hücum Borusu [Y]: yakındaki dostlarını hedefe sürer"><img src="assets/ui/ab_rally.webp" alt=""><b class="hb-num"></b><kbd>Y</kbd><span>BORU</span></button>
+      <button type="button" class="hb-btn hidden" data-ability="breach" title="Yarma Hücumu [G]: seçtiğin yöne dalar, düşmanları savurur"><img src="assets/ui/ab_breach.webp" alt=""><b class="hb-num"></b><kbd>G</kbd><span>YARMA</span></button>
     </aside>
     <div id="finaleBanner" class="hidden" role="status"><b></b><span></span></div>
     <div id="guideCard" class="hidden" role="status">
