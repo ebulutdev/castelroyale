@@ -3,7 +3,8 @@ const TYPES = { f4: Float32Array, u4: Uint32Array, u2: Uint16Array, i2: Int16Arr
 const cache = new Map();
 
 /** { meta, get(ad) -> TypedArray | null }. Aynı adres ikinci kez indirilmez. */
-export function loadPack(url) {
+export function loadPack(address) {
+  const url = new URL(address, self.document?.baseURI || location.href).href;    // göreli ve tam adres aynı kopyayı verir (iş parçacığında belge yok)
   if (cache.has(url)) return cache.get(url);
   const job = fetch(url).then(async (r) => {
     if (!r.ok) throw new Error(`${url}: ${r.status}`);

@@ -5,12 +5,12 @@
 // Modüllerin bilmesi gerekenler:
 //  * ctx = renderer.js'in sahnesi (THREE, renderer, scene, root, camera, canvas, hudRoot, quality, sun, sunDir, post, uRes, stats…)
 //      + { store, socket, toast, stage, layer, season, state, ground, collide, pools, modules }
-//      + { arrive(), enterFp(), exitFp(sebep), canEnterFp(), preloadFp() }.
+//      + { progress (yükleme 0..1), arrive(), enterFp(), exitFp(sebep), canEnterFp(), preloadFp() }.
 //  * ctx.season: zemin/bitki varlığının mevsimi (spring|summer|autumn|frost|winter; 2B haritanın 5 duraklı geçişiyle uyumlu).
 //    Değişince: modülde onSeason(ctx) varsa hemen çağrılır (çapraz geçiş yapabilir); yoksa ground, flora ve water
 //    kuşbakışına dönülünce dispose + init edilir.
 //  * ctx.state: son continent:state paketi. init sıra ile değil aynı anda çalışır; yalnız ground'un init'i ötekilerden önce BİTER.
-//  * Isıtma için modüllerin onState'i yükleme sonunda bir kez, enter'dan önce çağrılır.
+//  * Isıtma için modüllerin onState'i yükleme sonunda bir kez, enter'dan önce çağrılır; ardından varsa warm(ctx).
 //  * fp.now = karenin zaman damgası (performance.now() ile aynı saat, ama ondan birkaç ms geri olabilir: farkı 0'a kıs).
 //  * eye.js ötekilerden önce, setupFp'te yüklenir: init'inde sahne (THREE, renderer…) YOKTUR. Kuşbakışında her Phaser
 //    karesinde eye.updateRts(ctx) çağrılır.
@@ -33,7 +33,7 @@ let stage = null;
 let job = null;                 // süren ya da bitmiş yükleme (Promise<boolean>)
 let closing = Promise.resolve(); // önceki maçın kapanışı; yeni yükleme bunu bekler
 let gen = 0;                    // maç bitince artar: yarım yükleme kendini bırakır
-let ready = false, progress = 0, waiting = 0;
+let ready = false, progress = 0, waiting = false;   // waiting: düğmeye basıldı, hazır olunca girilecek
 let retryAt = 0;                // yükleme bozulduysa bundan önce yeniden denenmez
 let raf = 0, lastT = 0;
 const mods = new Map();         // ad -> modül (bu maçta init'i başarılı olanlar)
@@ -45,6 +45,7 @@ let pre = [], post = [];        // çizimden önce / sonra güncellenenler
 const ctx = {
   store, modules: [], ground: null, collide: null, pools: {}, stage: null, layer: null, season: 'spring', state: null,
   get socket() { return deps.socket?.() || null; },
+  get progress() { return progress; },
   toast: (msg, opt) => deps.toast?.(msg, opt),
   arrive, enterFp, exitFp, canEnterFp, preloadFp,
 };
@@ -97,17 +98,15 @@ export function preloadFp() {
   return (job = mine);
 }
 
-/** Göz düğmesi. Hazır değilse ilerlemeyi bildirir, hazır olunca (komutan hâlâ seçiliyse) kendiliğinden dalar. */
+/** Göz düğmesi. Hazır değilse (ilerlemeyi düğme gösterir) hazır olunca, komutan hâlâ seçiliyse, kendiliğinden dalar. */
 export function enterFp() {
   if (!canEnterFp()) return false;
   if (ready) { begin(); return true; }
   if (waiting) return false;
-  const tell = () => ctx.toast(`Komutan gözü hazırlanıyor… %${Math.round(progress * 100)}`, { dur: 1500 });
-  tell();
-  waiting = setInterval(tell, 400);
+  waiting = true;
   preloadFp().then((ok) => {
     const wanted = waiting && store.selectedUnitIds.has(myHero()?.id);
-    stopWaiting();
+    waiting = false;
     if (!ok) return ctx.toast('Komutan gözü bu cihazda açılamadı', { dur: 2600 });
     if (wanted && ready && canEnterFp()) begin();
   });
@@ -116,7 +115,7 @@ export function enterFp() {
 
 /** Kuşbakışına dönüşün TEK kapısı; eşzamanlıdır, aynı karede biter. Zaten kuşbakışındaysa etkisiz. */
 export function exitFp(why = '') {
-  stopWaiting();
+  waiting = false;
   if (!performExit(ctx, why)) return false;
   cancelAnimationFrame(raf);
   stage?.hide();
@@ -129,7 +128,6 @@ export function exitFp(why = '') {
 /** Maç bitti ya da başka maça geçildi: çık ve bütün GPU belleğini bırak */
 export function closeFp(why = 'maç sonu') {
   exitFp(why);
-  stopWaiting();
   if (job) teardown();
   ctx.state = null;
 }
@@ -254,7 +252,12 @@ async function load(id) {
   const step = 0.7 / Math.max(1, found.length);
   const start = async (m) => {
     if (!alive()) return;
-    if (await init(m)) mods.set(m.name, m);
+    let ok = await init(m);
+    if (!ok && alive()) {                       // geçici indirme / çözme hatası: temizleyip bir kez daha dene
+      call(m, 'dispose');
+      ok = await init(m);
+    }
+    if (ok) mods.set(m.name, m); else if (m.name === 'ground') throw new Error('zemin kurulamadı');
     progress += step;
   };
   const ground = found.find((m) => m.name === 'ground');
@@ -274,6 +277,7 @@ async function load(id) {
 async function warm() {
   if (ctx.state) for (const m of ctx.modules) if (m.name !== 'eye') call(m, 'onState', ctx.state);
   await stage.prewarm();
+  for (const m of ctx.modules) if (m.warm) try { await m.warm(ctx); } catch (e) { warn(m.name, 'warm', e); }
 }
 
 async function init(m) {
@@ -348,11 +352,6 @@ function refreshStale() {
 }
 
 // ---------------------------------------------------------------- yardımcılar
-
-function stopWaiting() {
-  clearInterval(waiting);
-  waiting = 0;
-}
 
 /** Bir modülün hatası ötekileri ve oyunu durdurmaz */
 function call(m, fn, arg) {

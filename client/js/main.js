@@ -155,18 +155,21 @@ store.onWolfRaid = (ev) => {
   });
 };
 
-const panTo = (ev) => () => store.scene?.panToLogical?.(ev.x, ev.y);
+/** Yeri olan haber: dokununca oraya kayar. Komutan gözündeyken harita olmadığından yalnız haber verilir. */
+const toastAt = (msg, ev) => (isFpActive()
+  ? showToast(msg, { dur: 5000 })
+  : showToast(`${msg}. Görmek için dokun`, { dur: 5000, onClick: () => store.scene?.panToLogical?.(ev.x, ev.y) }));
 store.onUnderAttack = (ev) => {
   const who = store.players?.[ev.by]?.nickname || 'Bir krallık';
   haptic('medium');
   sfx.horn?.();
-  showToast(ev.castle ? `${who} Ana Kalene saldırıyor! Görmek için dokun` : `${who} toprağına saldırıyor! Görmek için dokun`, { dur: 5000, onClick: panTo(ev) });
+  toastAt(ev.castle ? `${who} Ana Kalene saldırıyor` : `${who} toprağına saldırıyor`, ev);
 };
 store.onZoneChanged = (ev) => {
   const me = store.myPlayerId;
   if (!me) return;
   if (ev.ownerId === me) { haptic('medium'); sfx.reveal?.(); if (ev.dbl) showToast('Final fethi: bu bölge çift puan', { dur: 2600 }); }
-  else if (ev.prevId === me) { haptic('medium'); showToast('Bir bölgeni kaybettin. Görmek için dokun', { dur: 5000, onClick: panTo(ev) }); }
+  else if (ev.prevId === me) { haptic('medium'); toastAt('Bir bölgeni kaybettin', ev); }
 };
 let finaleTimer = null;
 store.onFinale = (ev) => {
@@ -1574,6 +1577,8 @@ function enterPlayingMode(homeZoneId, cinematic = true) {
   startGuide();
   updateGameHud();
   refreshSelectionUi();
+  // Komutan gözü: açılış süzülmesi bitince, savaş kızışmadan arka planda hazırlansın (düşük kademede komutan seçilince)
+  setTimeout(() => { if (store.mode === 'playing' && store.scene?.power?.tier !== 'eco') preloadFp(); }, 3500);
 }
 
 function updateLandingMeta() {

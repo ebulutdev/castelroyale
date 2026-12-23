@@ -153,7 +153,7 @@
 .fh-pips i { width: 1.5em; height: .36em; background: rgba(247, 236, 208, .35); box-shadow: 0 0 0 1px rgba(8, 13, 19, .7); }
 .fh-pips i.lit { background: #f5d88c; }
 .fh-pips.heavy i { background: #ff9d5c; }
-.fh-word { position: absolute; left: -10em; top: 4.2em; width: 20em; text-align: center; font: 800 1.5em/1 var(--font-display); letter-spacing: .03em; color: #ffe9ad; text-shadow: 0 1px 2px #000, 0 0 4px #000; opacity: 0; will-change: transform, opacity; }
+.fh-word { position: absolute; left: -10em; top: 6em; width: 20em; text-align: center; font: 800 1.5em/1 var(--font-display); letter-spacing: .03em; color: #ffe9ad; text-shadow: 0 1px 2px #000, 0 0 4px #000; opacity: 0; will-change: transform, opacity; }
 .fh-mid > .fh-arc { position: absolute; left: -17em; top: -17em; width: 34em; height: 34em; opacity: 0; will-change: transform, opacity; }
 
 /* Kontrol ipuçları ve kilit uyarısı */

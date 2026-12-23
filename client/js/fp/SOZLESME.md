@@ -45,7 +45,8 @@ Her modül `export default` ile şu nesneyi verir (kullanmadığı işlevi yazma
 { name,
   async init(ctx),     // bir kez: varlık yükle, GPU nesnesi kur, ctx.root'a ekle. Tekrar girişte ÇAĞRILMAZ.
   enter(ctx),          // moda girerken: dinleyici ekle, görünür yap, durumu sıfırla
-  onState(st, ctx),    // her continent:state paketinde (yalnız ENTERING/FPS'de)
+  async warm(ctx),     // isteğe bağlı: yükleme sonunda, gölgelendirici derlemesinden sonra bir kez (ilk görünüşteki takılmayı önden öder)
+  onState(st, ctx),    // her continent:state paketinde (yalnız ENTERING/FPS'de; ısıtma için yükleme sonunda da bir kez)
   update(ctx),         // her kare; zaman fp.dt / fp.now
   exit(ctx),           // eşzamanlı ve ucuz: dinleyici/zamanlayıcı bırak. GPU nesnesi bellekte sıcak kalır
   dispose(ctx) }       // maç bitince / harita değişince: GPU belleğini bırak
@@ -85,15 +86,15 @@ Kalkan açıkken sol tık: ağır saldırı · F: nara · G: yarma · ESC ya da 
 |---|---|
 | 1 Mimari | `fp/index.js`, `main.js`, `store.js`, `heroBar.js`, `server/heroes/control.js`, `server/heroes/index.js`, `server/index.js`, `server/blitz.js`, `server/test/fp_control.test.js` |
 | 2 Arayüz | `fp/hud.js`, `fp/eye.js`, `client/css/fp.css`, `client/index.html` |
-| 3 Dalış + yapılar | `fp/dive.js`, `fp/camera.js`, `fp/structures.js` |
-| 4 Girdi + bitki örtüsü | `fp/input.js`, `fp/flora.js` |
+| 3 Dalış + yapılar | `fp/dive.js`, `fp/camera.js`, `fp/structures.js`, `fp/structures_data.js` |
+| 4 Girdi + bitki örtüsü | `fp/input.js`, `fp/flora.js`, `fp/flora_data.js` |
 | 5 Hareket + zemin | `fp/motion.js`, `fp/ground.js` |
 | 6 Savaş | `fp/combat.js`, `server/heroes/fp_combat.js`, `server/heroes/commander.js`, `server/test/fp_combat.test.js` |
 | 7 Silah/gövde | `fp/viewmodel.js`, `art/fp/export_viewmodel.py`, `assets/fp/fp_rider*` |
 | 8 Atmosfer | `fp/sky.js`, `fp/water.js`, `fp/weather.js` |
 | 9 Vuruş hissi | `fp/juice.js` (kamera etkileri, parçacık, mermi, iz) |
 | 10 Birlikler | `fp/units.js`, `server/heroes/fp_crowd.js`, `server/test/fp_crowd.test.js` |
-| 11 Ses | `fp/audio.js`, `sfx.js` |
+| 11 Ses | `fp/audio.js`, `fp/audio_synth.js`, `sfx.js` |
 | 12 Ağ + koruma | `fp/net.js`, `fp/guard.js`, `server/test/fp_net.test.js` |
 | 13 Başarım | `fp/mathpool.js`, `fp/renderer.js`, `perf.js`; son aşamada bütün `fp/` |
 | 14 Anlık çıkış | `fp/exit.js`, `scene.js` |
@@ -109,3 +110,15 @@ Kalkan açıkken sol tık: ağır saldırı · F: nara · G: yarma · ESC ya da 
 - Sunucuda komutanı kalabalık itmez; düşman safının direnci fp_crowd.js'in işidir.
 - Mevsim ağlarındaki (`map_<id>_<mevsim>.kfp`) siyah `col` hatası GİDERİLDİ; 20 dosya yeniden aktarıldı, renkler dolu. Yeniden araştırmaya gerek yok.
 - Işık/son işlem kuralları (`ctx.sun`, `ctx.sunDir`, `ctx.post`, `ctx.uRes`, malzeme kısıtları) `renderer.js` dosyasının başındadır; ona uy.
+
+## 11. Birleştirmede netleşenler
+- `ctx` ekleri: `sun`, `sunDir`, `post`, `uRes`, `stats`, `begin()` (renderer.js) · `progress` (yükleme 0..1) · `motion` (motion.js; alanları dosyanın başında) ·
+  `ground.distance(x, z)` (araziye uzaklık, m; eksi = içeride) ve `ground.normal` · `collide` ayrıca `out.hit` (itildi) ve `out.stuck` (hâlâ engelin içinde) yazar.
+- `ctx.post` yazarları: `saturation` sky.js · `hurt` juice.js · `blur` dalışta dive.js, savaşta juice.js. `fp.hitStop`'u juice.js kurar ve azaltır, viewmodel.js okur.
+- sky.js'in `ATMO` gölgelendirici parçasını kullanan malzemede `fog: false` kalır (aynı işlevler iki kez tanımlanmasın).
+- Dalışta görüş `camera.fov` ile değil izdüşüm matrisiyle değişir: ekran konumu hesaplayan `camera.projectionMatrix` kullanır.
+- `map.meta.trees` o anki mevsimin listesidir: flora.js aynı diziyi yerinde yeniler, sayılarını saklayan modül `enter`'da tazeler.
+- `loadPack` adresi mutlak adrese çevirir; aynı dosyayı isteyen herkes aynı paketi (ve aynı `meta`yı) alır.
+- `on()`'un döndürdüğü bırakma işlevi olay sürerken de çağrılabilir; sıradaki abone atlanmaz.
+- Sunucuda komutan girdisinin sayıları `control.js → num` ile süzülür (sayı olmayan yok sayılır). `holdUntil` kaldırıldı.
+- Sınır kuralı komutan gözünde de geçerlidir: emirsiz düşman bölge çizgisinin ötesindeki komutanı kovalamaz, yalnız menzilindeyse karşılık verir.

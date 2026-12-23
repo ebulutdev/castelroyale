@@ -578,7 +578,20 @@ class BlitzContinent {
     this._botDiplomacyCd = 26;
 
     this._initWolfDens();
-    this._timer = setInterval(() => this._tick(), BLITZ_CONFIG.tickMs);
+    this._startClock();
+  }
+
+  /** Oyun saati gerçek zamanda akar: setInterval(100) Windows'ta ~108 ms sürer, geciken tik bir sonrakini öne çeker */
+  _startClock() {
+    const ms = BLITZ_CONFIG.tickMs;
+    let due = performance.now() + ms;
+    const run = () => {
+      const now = performance.now();
+      due = Math.max(due + ms, now - ms);          // uzun duraklamadan sonra en çok iki tik peş peşe
+      this._timer = setTimeout(run, Math.max(1, due - now));
+      this._tick();
+    };
+    this._timer = setTimeout(run, ms);
   }
 
   /** important: kalabalık savaşta olay sınırı dolsa da gönderilir (uyarı, fetih, yetenek, final) */
@@ -4808,6 +4821,7 @@ class BlitzContinent {
           u.state = 'trapped';
           continue;
         }
+        if ((u.staggerUntil || 0) > this.elapsed) { u.state = 'hurt'; continue; }   // savuşturulan kurt sersemler
         const den = this.wolfDens.find((d) => d.zoneId === u.denZoneId);
         const raidState = den ? den.raidState : 'idle';
         const isHowlBuff = Math.max(u.howlBuffUntil || 0, den?.howlBuffUntil || 0) > this.elapsed;
@@ -6595,7 +6609,7 @@ class BlitzContinent {
       if (!p.eliminatedAt) this._recalcPlayerStats(p);
     }
     this.status = 'ended';
-    clearInterval(this._timer);
+    clearTimeout(this._timer);
     const standings = [...this.players.values()].map((p) => ({
       id: p.id, token: p.token, nickname: p.nickname, color: p.color, isBot: p.isBot,
       score: p.score, zones: this.zoneOwners.filter((o) => o === p.id).length, title: p.cosmetics?.title || null,
@@ -6855,7 +6869,7 @@ class BlitzContinent {
   }
 
   destroy() {
-    clearInterval(this._timer);
+    clearTimeout(this._timer);
     this._timer = null;
     this.status = 'ended';
     this.units.clear();
@@ -6922,7 +6936,7 @@ class BlitzManager {
     if (this._showcase && this.continents.get(this._showcase.id) === this._showcase) return this._showcase;
     const c = this.createContinent({ lobbyId: '__showcase' });
     c.status = 'deploy';
-    clearInterval(c._timer);
+    clearTimeout(c._timer);
     this._showcase = c;
     return c;
   }

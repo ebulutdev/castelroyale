@@ -444,6 +444,19 @@ export default {
     loadMap(ctx.season).catch((e) => console.warn('[fp] küçük harita zemini yok:', e.message));
   },
 
+  /** İlk görünüşteki boyama (yazı tipi, simge, süzgeç) dalışın sonunda ~80 ms sürüyordu: görünmez denecek saydamlıkta bir kez çizdir */
+  async warm(ctx) {
+    if (fp.mode !== MODE.RTS) return;
+    const h = ctx.hudRoot, frame = () => new Promise((r) => (document.hidden ? setTimeout(r, 0) : requestAnimationFrame(r)));
+    h.inert = true;
+    h.style.cssText += ';visibility:visible;opacity:.004';
+    root.classList.add('on');
+    for (let i = 0; i < 4 && fp.mode === MODE.RTS; i++) await frame();
+    h.inert = false;
+    h.style.opacity = '';
+    if (fp.mode === MODE.RTS) { h.style.visibility = 'hidden'; root.classList.remove('on'); }
+  },
+
   enter() {
     root.classList.remove('on');
     foeN = mkN = 0;

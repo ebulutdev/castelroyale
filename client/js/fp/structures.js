@@ -59,8 +59,8 @@ const FRAG_PARS = /* glsl */`
 #ifdef LOW
 varying vec3 vBase;
 #endif
-uniform float uGlow, uSnow; varying vec4 vExt, vTeam, vFx; varying vec3 vObj; varying float vUp;
-float sGlow;
+uniform float uGlow, uSnow, uNight; varying vec4 vExt, vTeam, vFx; varying vec3 vObj; varying float vUp;
+float sGlow, sTeam;
 float h3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float n3(vec3 x) {
   vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
@@ -85,6 +85,7 @@ diffuseColor.rgb = pow(max(vBase, 0.0), vec3(2.2));
     float k = smoothstep(1.02 - vFx.y, 1.32 - vFx.y, s + 0.18);
     c = mix(c, c * vec3(0.18, 0.16, 0.14), k * 0.9); sGlow *= 1.0 - k;
   }
+  sTeam = blue;                            // gölgede de takım rengi okunsun diye biraz ışır
   if (uSnow > 0.001) c = mix(c, vec3(0.80, 0.85, 0.92), uSnow * smoothstep(0.35, 0.75, vUp + (n3(vObj * 7.0) - 0.5) * 0.35) * (1.0 - sGlow));
   diffuseColor.rgb = c;
 }`;
@@ -96,7 +97,7 @@ function patchShader(sh) {
     .replace('#include <map_fragment>', FRAG_MAIN)
     .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(vExt.y, 0.3, 1.0);')
     .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vExt.x * 0.45;')
-    .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = diffuseColor.rgb * sGlow * uGlow + vec3(1.0, 0.62, 0.34) * vFx.x * 0.4;');
+    .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = diffuseColor.rgb * (sGlow * uGlow + sTeam * mix(0.3, 0.04, uNight)) + vec3(1.0, 0.62, 0.34) * vFx.x * 0.4;');
 }
 
 function makeMaterial(map) {

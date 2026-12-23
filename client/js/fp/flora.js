@@ -58,6 +58,10 @@ vec3 lush(vec3 c) {
   c *= mix(vec3(1.0), vec3(1.06, 1.0, 0.74), smoothstep(1.1, 1.6, c.g / max(c.b, 0.001)));
   return max(mix(vec3(dot(c, vec3(0.3, 0.6, 0.1))), c, 1.14), 0.0) * 0.68;
 }
+vec3 under(vec3 c, float cover) {      // yaprak kümelerinin altındaki gövde: koyu; karlı çamda koyu yeşil
+  float snowy = smoothstep(0.7, 0.85, min(c.r, min(c.g, c.b)) / max(max(c.r, max(c.g, c.b)), 0.001));
+  return mix(lush(c) * mix(1.0, 0.36, cover), vec3(0.045, 0.075, 0.055), snowy * cover * 0.85);
+}
 vec3 stone(vec3 c) { return mix(c, dot(c, vec3(0.3, 0.6, 0.1)) * vec3(1.1, 1.0, 0.88), 0.85 * smoothstep(1.02, 1.2, c.b / max(c.r, 0.001))); }
 `;
 
@@ -202,6 +206,9 @@ const DETAIL = /* glsl */`
 }
 `;
 
+/** Göze çok yakın dal ve yaprak piksel piksel açılır: görüşü kapatmaz */
+const CLOSE = 'if (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > smoothstep(0.3, 1.2, vViewPosition.z)) discard;\n';
+
 /** Bir mevsimin ağaç ve yaprak malzemesi; geçişte iki takım aynı anda çizilir */
 function makeTreeSet() {
   const keep = new THREE.Vector2(0, 1);
@@ -210,11 +217,11 @@ function makeTreeSet() {
     Object.assign(sh.uniforms, U, { uKeep: { value: keep } });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>\n${TREE_VERT}${SRGB}`)
-      .replace('#include <color_vertex>', 'vec3 baked = lin(color); vColor = vec4(aLeaf.z > 0.5 ? lush(baked) * mix(0.36, 1.0, max(1.0 - aLeaf.w, smoothstep(uCardFar * 0.62, uCardFar, distance(position, cameraPosition)))) : stone(baked), 1.0);')
+      .replace('#include <color_vertex>', 'vec3 baked = lin(color); vColor = vec4(aLeaf.z > 0.5 ? under(baked, aLeaf.w * (1.0 - smoothstep(uCardFar * 0.62, uCardFar, distance(position, cameraPosition)))) : stone(baked), 1.0);')
       .replace('#include <begin_vertex>', 'vec3 transformed = sway(position); vRest = position; vLeaf = aLeaf.z; vThin = aLeaf.z * 0.45; vPhase = aLeaf.y;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform sampler2D uNoise, uRock; uniform vec2 uKeep; varying vec3 vRest; varying float vLeaf, vThin, vPhase;')
-      .replace('#include <color_fragment>', `${KEEP}#include <color_fragment>\n${DETAIL}`);
+      .replace('#include <color_fragment>', `${KEEP}${CLOSE}#include <color_fragment>\n${DETAIL}`);
     leafLight(sh);
   };
   tree.customProgramCacheKey = () => 'fpTree';
@@ -235,7 +242,7 @@ function makeTreeSet() {
         vThin = 0.75; vPhase = iDir.w;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform sampler2D uLeafTex; uniform vec2 uKeep; varying vec2 vCard; varying vec3 vTint; varying float vThin, vPhase;')
-      .replace('#include <color_fragment>', `${KEEP}vec4 leaf = texture2D(uLeafTex, vCard); diffuseColor.rgb = vTint * leaf.r * 1.65; diffuseColor.a = leaf.a;`)
+      .replace('#include <color_fragment>', `${KEEP}${CLOSE}vec4 leaf = texture2D(uLeafTex, vCard); diffuseColor.rgb = vTint * leaf.r * 1.65; diffuseColor.a = leaf.a;`)
       .replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
     leafLight(sh);
   };

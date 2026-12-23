@@ -203,7 +203,8 @@ io.on('connection', (socket) => {
   const inputOk = limiter(30, 15), attackOk = limiter(8, 6), possessOk = limiter(4, 6);
   const heroCtx = () => {
     const continent = manager.continents.get(socket.data.continentId);
-    return continent && socket.data.playerId ? continent : null;
+    // Aynı hesap iki sekmede açıksa komutanı yalnız son bağlanan sürer
+    return continent?.players.get(socket.data.playerId)?.socketId === socket.id ? continent : null;
   };
   socket.on('continent:possess', (payload, ack) => {
     const c = heroCtx(), on = !!payload?.on;
@@ -331,7 +332,7 @@ io.on('connection', (socket) => {
     if (token && lobbies.onDisconnect(token, socket.id)) return; // lobi, kıtadaki kopmayı da yönetir
     const continent = manager.continents.get(socket.data.continentId);
     const pid = socket.data.playerId;
-    if (continent && pid) continent.handleDisconnect(pid);
+    if (continent?.players.get(pid)?.socketId === socket.id) continent.handleDisconnect(pid);
   });
 });
 

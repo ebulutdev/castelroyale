@@ -228,6 +228,7 @@ function packVerts(pack, pre, scale) {
   for (let i = 0, a = 0, b = 0; i < n; i++, a += 3, b += 4) {
     P[b] = pos[a] * scale; P[b + 1] = pos[a + 1] * scale; P[b + 2] = pos[a + 2] * scale; P[b + 3] = ext[b];
     N[b] = nrm[a]; N[b + 1] = nrm[a + 1]; N[b + 2] = nrm[a + 2];
+    if (!nrm[a] && !nrm[a + 1] && !nrm[a + 2]) N[b + 1] = 127;     // sıfır normal = NaN renk
     N[b + 3] = Math.max(1, ext[b + 2] >> 1) * (ext[b + 3] > 127 ? -1 : 1);     // pürüz; eksi = takım kumaşı
     C[b] = col[a]; C[b + 1] = col[a + 1]; C[b + 2] = col[a + 2]; C[b + 3] = ext[b + 1];
   }
@@ -270,7 +271,7 @@ function makeRec() {
     def: null, own: null, seen: 0, rnd: 0, top: 9,                                    // top: inanılır en yüksek hız, m/sn
     sx: 0, sz: 0, sYaw: 0, tvx: 0, tvz: 0, at: 0, ex: 0, ez: 0,          // sunucu konumu, hızı, geldiği an; kapatılan konum farkı
     clip: '', phase: 0, A0: 0, A1: 0, tA: 0, B0: 0, B1: 0, tB: 0, w: 0, wk: 0, at01: 0,   // oynayan klip ve ondan önceki donuk poz
-    hitAt: -1e9, cd: 900, striking: false, hurt: 0, skill: 0, flash: 0, hpGhost: 1, barT: 0,
+    hitAt: -1e9, hurtAt: 0, stunAt: 0, cd: 900, striking: false, hurt: 0, skill: 0, flash: 0, hpGhost: 1, barT: 0,
     dead: false, deadAt: 0, kx: 0, kz: 0, lod: 0, dist: 0, show: false, cast: false,
   };
 }
@@ -279,11 +280,12 @@ function spawnRec(u) {
   const r = free.pop() || makeRec(), def = defs[u.t], st = ctxRef.store.unitStats?.[u.t];
   r.id = u.id; r.kind = u.t; r.def = def; r.rnd = hash(u.id);
   r.h = def.h; r.r = (st?.rad ?? 7) / 11.4;
-  r.cd = (st?.atkCd ?? 0.9) * 1000;
+  r.cd = (st?.atkCd ?? 0.9) * 1200;            // gerçek aralık tik yuvarlamasıyla uzar; strike() tam değeri öğrenir
   r.top = (st?.speed ?? 56) / LY * (u.t === 'commander' ? 1.7 : 1.2);
   r.x = r.sx = lx2x(u.x); r.z = r.sz = ly2z(u.y); r.yaw = r.sYaw = yawFromFacing(u.fx, u.fy);
   r.vx = r.vz = r.tvx = r.tvz = r.speed = r.ex = r.ez = 0;
   if (u.s === 'walk' || u.s === 'run') { r.tvx = u.fx * (st?.speed ?? 56) / LX; r.tvz = u.fy * (st?.speed ?? 56) / LY; }
+  r.hurtAt = r.stunAt = 0;
   r.clip = ''; r.w = 0; r.phase = r.rnd; r.hitAt = r.atkAt = -1e9; r.striking = r.dead = false; r.state = '';
   r.hurt = r.skill = r.flash = r.barT = 0; r.lod = 0;
   r.hpGhost = u.mhp > 0 ? u.hp / u.mhp : 1;
@@ -379,7 +381,10 @@ function onState(st, ctx) {
     } else if (isNew) r.at = now;
     r.sYaw = yawFromFacing(u.fx, u.fy);
     if (u.s !== r.state) {
-      if (u.s === 'attack' && now - r.hitAt > r.cd * 1.6) r.hitAt = now - r.cd + strikeLead(r);      // vuruştan önce silahını kaldırır
+      if (u.s === 'hurt') r.hurtAt = now;
+      const stun = r.state === 'hurt' && now - r.hurtAt > 450;      // sersemlikten kalktı: sunucu da hazırlık payı verir (recover)
+      if (stun) r.stunAt = now;
+      if (u.s === 'attack' && (stun || now - r.hitAt > r.cd * 1.6)) r.hitAt = now - r.cd + strikeLead(r);      // vuruştan önce silahını kaldırır
       if (u.s === 'hurt' && r.hurt <= 0 && now - r.hitAt > r.cd * 1.2) startHurt(r);
       r.state = u.s;
     }
@@ -409,8 +414,8 @@ function closest(kind, own, lx, ly, max, gone) {
 }
 
 function strike(r) {
-  const now = performance.now(), since = now - r.hitAt;
-  if (since > r.cd * 0.6 && since < r.cd * 1.5 && since > 300) r.cd += (since - r.cd) * 0.3;     // gerçek vuruş aralığı (tik yuvarlaması, nara)
+  const now = performance.now(), since = now - r.hitAt, gap = now - r.atkAt;
+  if (r.stunAt < r.atkAt && gap > r.cd * 0.6 && gap < r.cd * 1.6 && gap > 300) r.cd += (gap - r.cd) * 0.5;     // gerçek vuruş aralığı (tik yuvarlaması, nara)
   r.hitAt = now + (r.striking || Math.abs(since) < 120 ? 0 : 60);        // hazırlıksız yakalandıysa silah 60 ms'de iner
   r.atkAt = now;
 }
@@ -482,7 +487,7 @@ function animate(r, every) {
   // Vuruş çevrimi: darbe karesi olay anına, sonraki hazırlık bir sonraki darbeye oturur; arada gardını tutar
   const a = C.attack, dur = Math.min(a.dur * 1000, r.cd);
   let s = now - r.hitAt;
-  if (r.state === 'attack' && s > r.cd * 1.06) { r.hitAt += r.cd; s -= r.cd; }
+  if (r.state === 'attack' && s > r.cd * 1.4) { r.hitAt += r.cd; s -= r.cd; }
   const follow = s < (1 - a.hit) * dur, ready = r.state === 'attack' && r.cd - s < a.hit * dur;
   r.striking = follow || ready;
   if (r.striking || (r.state === 'attack' && r.speed < 0.8)) {

@@ -21,7 +21,7 @@ import { clamp, clamp01, damp, lerp } from './mathpool.js';
 
 const H = 1 / 120;
 const BODY = 0.42;                  // atın çarpışma yarıçapı (m); yapı elipsleri komutanı zaten içerir
-const TRUNK = 0.13;                 // ağaç gövdesi (ölçek 1)
+const TRUNK = 0.24;                 // ağacın itme yarıçapı (ölçek 1): gövde + alt dallar, göz yaprağın içine girmesin
 const NEAR_M = 6;                   // karede bir ayıklanan engel çevresi
 const ACCEL = 17, BRAKE = 24, COAST = 6.5;   // m/sn²
 const GRIP_SLOW = 10, GRIP_FAST = 4.6;       // yana savrulmanın sönmesi (1/sn): hızlıyken geniş döner

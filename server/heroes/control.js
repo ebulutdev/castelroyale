@@ -6,7 +6,7 @@
 //             gx, gy, fx, fy,   istenen konum ve bakış yönü (mantıksal)
 //             run, block, blockAt,   koşu isteği; kalkan ve kalktığı an (c.elapsed)
 //             stamina, restAt, tired, dayanıklılık; toparlanmanın başlayacağı an; tükendi mi
-//             credit, idle, wall, holdUntil,
+//             credit, idle, wall, late,   kullanılmamış yol payı; girdisiz süre; son tikin gerçek anı ve gecikmesi
 //             swingUntil }      saldırı sürerken birimin 'attack' görünmesi (yazan: fp_combat.js)
 // Süreler oyun saatiyledir (c.elapsed, timeScale'li); yalnız stopSec/dropSec gerçek saniyedir.
 
@@ -83,7 +83,7 @@ function possess(c, p, u) {
     const stamina = rest ? Math.min(S.max, rest.stamina + (c.elapsed - rest.at) * S.regen) : S.max;
     u.ctl = {
       n: 0, pn: 0, gx: u.wx, gy: u.wy, fx: u.fx, fy: u.fy, run: false, block: false, blockAt: 0,
-      stamina, restAt: 0, tired: stamina < S.recover, credit: 0, idle: 0, wall: performance.now(), holdUntil: 0, swingUntil: 0,
+      stamina, restAt: 0, tired: stamina < S.recover, credit: 0, idle: 0, wall: performance.now(), late: 0, swingUntil: 0,
     };
     c.fpHeroes.add(u);
     c.hasBurst = true;
@@ -106,17 +106,18 @@ function release(c, u) {
   c.hasBurst = true;
 }
 
+/** Yalnız gerçek sayı: Number() bozuk nesnede fırlatır ve sunucuyu düşürür */
+const num = (v) => (typeof v === 'number' ? v : NaN);
+
 function heroInput(c, u, m) {
   const k = u?.ctl;
   if (!k) return;
-  const n = Number(m.n), x = Number(m.x), y = Number(m.y), fx = Number(m.fx), fy = Number(m.fy);
+  const n = num(m.n), x = num(m.x), y = num(m.y), fx = num(m.fx), fy = num(m.fy);
   if (!(n > k.n) || !Number.isFinite(n + x + y + fx + fy)) return;   // eski / bozuk paket
   k.n = n; k.idle = 0;
   const fl = Math.hypot(fx, fy);
-  if (fl > 0.01) { k.fx = fx / fl; k.fy = fy / fl; }
-  // Yarma dalışını sunucu sürer: istemci yetişene kadar dalış öncesinden kalan uzak konumlar onu geri çekmez
-  if (u.dash) k.holdUntil = c.elapsed + 0.5 * c.timeScale;
-  if (c.elapsed >= k.holdUntil || ground(x - u.wx, y - u.wy) < 2) { k.gx = x; k.gy = y; }
+  if (fl > 0.01 && fl < 1e6) { k.fx = fx / fl; k.fy = fy / fl; }
+  k.gx = x; k.gy = y;                // paketler sıralıdır ve istemci dalışı kendisi de sürer: en son konum hep geçerli
   k.run = !!m.r;
   const b = !!m.b;
   if (b && !k.block) k.blockAt = c.elapsed;
@@ -128,11 +129,12 @@ function tickControl(c, u, st, dt) {
   const k = u.ctl;
   if (!k) return false;
   const S = CONTROL.stamina;
-  // setInterval gecikir (Windows'ta 100 ms'lik tik ~108 ms sürer): istemci gerçek zamanda koştuğu için tikin gerçek
-  // süresi sayılır, yoksa sunucu hep geride kalır ve oyuncu geri çekilir
+  // Tik geç geldiyse (yük, zamanlayıcı kayması) aradaki gerçek süre de yürünür: istemci gerçek zamanda koşuyor,
+  // yoksa oyuncu geri çekilir
   const now = performance.now();
-  dt = Math.max(dt, Math.min(0.25, (now - k.wall) / 1000) * c.timeScale);
+  k.late = Math.max(-0.03, Math.min(0.15, k.late + (now - k.wall) / 1000 * c.timeScale - dt));
   k.wall = now;
+  if (k.late > 0) { dt += k.late; k.late = 0; }
   k.idle += dt / c.timeScale;
   if (k.idle >= CONTROL.dropSec) { release(c, u); return true; }
   if (k.idle >= CONTROL.stopSec) { k.gx = u.wx; k.gy = u.wy; k.run = false; k.block = false; }
@@ -186,4 +188,4 @@ const controlFields = (c, u) => ({
   ...(u.ctl.block ? { bl: 1 } : null), ...((u.staggerUntil || 0) > c.elapsed ? { sg: 1 } : null),
 });
 
-module.exports = { CONTROL, LX, LY, ground, controlConfig, controlled, spendStamina, possess, release, heroInput, tickControl, controlFields };
+module.exports = { num, CONTROL, LX, LY, ground, controlConfig, controlled, spendStamina, possess, release, heroInput, tickControl, controlFields };

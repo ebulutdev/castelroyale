@@ -62,7 +62,8 @@ export function on(type, fn) {
   let l = subs.get(type);
   if (!l) subs.set(type, (l = []));
   l.push(fn);
-  return () => { const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); };
+  // Liste yerinde kısaltılmaz: olay sürerken ayrılan abone, sıradakinin atlanmasına yol açardı
+  return () => subs.set(type, subs.get(type).filter((f) => f !== fn));
 }
 
 export function emit(type, a, b) {

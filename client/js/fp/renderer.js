@@ -37,6 +37,7 @@ uniform sampler2D tex; uniform vec2 px, uvMax; uniform float cut; varying vec2 v
 vec3 s(vec2 o) { return texture2D(tex, min(vUv * uvMax + o * px, uvMax - px * 0.5)).rgb; }
 void main() {
   vec3 c = (s(vec2(-1.0)) + s(vec2(1.0, -1.0)) + s(vec2(-1.0, 1.0)) + s(vec2(1.0))) * 0.25;
+  if (!(dot(c, c) < 1e8)) c = vec3(0.0);            // tek bozuk piksel (NaN) bloom'da leke olmasın
   float l = max(c.r, max(c.g, c.b));
   if (cut > 0.0) c *= smoothstep(cut, cut * 2.5, l) * min(1.0, 6.0 / max(l, 1e-4));
   gl_FragColor = vec4(c, 1.0);
@@ -453,7 +454,7 @@ export function createStage({ hudParent }) {
       hdr.dispose(); bloomRt.forEach((rt) => rt.dispose());
       sun.dispose(); tri.dispose(); down.dispose(); up.dispose(); final.dispose(); depthMat.dispose(); depthMats.forEach((m) => m.dispose());
       renderer.dispose();
-      renderer.forceContextLoss();                    // tarayıcının bağlam sınırına takılmayalım
+      if (!gl.isContextLost()) renderer.forceContextLoss();   // tarayıcının bağlam sınırına takılmayalım
       stats.dispose();
       canvas.remove(); hudRoot.remove();
     },
