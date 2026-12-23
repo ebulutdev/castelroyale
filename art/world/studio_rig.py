@@ -5,9 +5,16 @@ import time as _st_time
 
 RESUME_MODE = '--resume' in ARGS
 FORCE_RENDER = '--force' in ARGS
-ULTRA_STATE_PATH = os.path.join(ROOT, 'art', 'ultra_manifest_state.json')
-ULTRA_LOG_PATH = os.path.join(ROOT, 'art', 'ultra_render.log')
-MASTER_2K_DIR = os.path.join(ROOT, 'client', 'assets_master_2k')
+# --since=UNIX: bu andan önce tamamlananları yeniden çizer. --force'tan farkı: yarıda kesilirse aynı değerle kaldığı yerden sürer
+RENDER_SINCE = float(next((a[8:] for a in ARGS if a.startswith('--since=')), 0) or 0)
+_STATE_DIR = TRIAL_DIR or os.path.join(ROOT, 'art')      # --trial denemesi asıl devam kaydına yazmaz
+ULTRA_STATE_PATH = os.path.join(_STATE_DIR, 'ultra_manifest_state.json')
+ULTRA_LOG_PATH = os.path.join(_STATE_DIR, 'ultra_render.log')
+MASTER_2K_DIR = os.path.join(TRIAL_DIR or os.path.join(ROOT, 'client'), 'assets_master_2k')
+
+# Ortak görünüm sürümü (malzeme, ışık, gölge). Değişince --resume eski görünümdeki varlıkları tamamlanmış saymaz;
+# böylece yarıda kesilen toplu yenileme --force olmadan kaldığı yerden sürer.
+LOOK_REV = 'g2' if NEW_LOOK else ''
 
 # --quality=ultra profilini RENDER_PROFILES'a ekle
 RENDER_PROFILES['ultra'] = {
@@ -86,9 +93,9 @@ def apply_ultra_cycles_lock(volumetric=False):
             continue
 
     sc.render.use_persistent_data = True
+    configure_denoise()
     if QUALITY == 'ultra':
-        samples = 1536 if volumetric else 1280
-        c.samples = samples
+        c.samples = 1536 if volumetric else 1280
         c.use_adaptive_sampling = True
         c.adaptive_threshold = 0.003
         c.adaptive_min_samples = 64
@@ -96,24 +103,15 @@ def apply_ultra_cycles_lock(volumetric=False):
                      ('max_bounces', 16), ('diffuse_bounces', 6), ('glossy_bounces', 6),
                      ('transmission_bounces', 12), ('volume_bounces', 4), ('transparent_max_bounces', 32),
                      ('sample_clamp_direct', 0.0), ('sample_clamp_indirect', 6.0),
-                     ('pixel_filter_type', 'BLACKMAN_HARRIS'), ('filter_width', 1.15),
-                     ('use_denoising', True), ('denoiser', 'OPENIMAGEDENOISE'),
-                     ('denoising_prefilter', 'ACCURATE'), ('denoising_input_passes', 'RGB_ALBEDO_NORMAL')):
+                     ('pixel_filter_type', 'BLACKMAN_HARRIS'), ('filter_width', 1.15)):
             if hasattr(c, k):
-                try:
-                    setattr(c, k, v)
-                except Exception:
-                    pass
+                setattr(c, k, v)
     elif QUALITY == 'final':
         c.samples = 160
         c.use_adaptive_sampling = True
         c.adaptive_threshold = 0.008
-        for k, v in (('filter_width', 1.15), ('sample_clamp_indirect', 6.0), ('use_denoising', True)):
-            if hasattr(c, k):
-                try:
-                    setattr(c, k, v)
-                except Exception:
-                    pass
+        c.filter_width = 1.15
+        c.sample_clamp_indirect = 6.0
     else:
         c.samples = 32 if FAST else 64
         c.use_adaptive_sampling = True
@@ -124,7 +122,6 @@ def apply_ultra_cycles_lock(volumetric=False):
 _ULTRA_STATE = None
 _ULTRA_RUN_T0 = _st_time.time()
 _ULTRA_DONE_CNT = 0
-_ULTRA_TOTAL_EST = 32
 
 
 def _load_ultra_state():
@@ -135,21 +132,85 @@ def _load_ultra_state():
         try:
             _ULTRA_STATE = json.load(open(ULTRA_STATE_PATH, encoding='utf-8'))
             return _ULTRA_STATE
-        except Exception:
-            pass
+        except ValueError as e:
+            # Sessizce sıfırdan başlamak saatlerce yeniden çizim demektir: bozuk kaydı sakla ve bildir
+            bad = ULTRA_STATE_PATH + '.bozuk'
+            safe_replace(ULTRA_STATE_PATH, bad)
+            print(f'[resume] devam kaydı okunamadı ({e}); {bad} olarak saklandı, baştan başlanıyor')
     _ULTRA_STATE = {'completed': {}}
     return _ULTRA_STATE
 
 
-def checkpoint_skip(asset_id, sig, out_path):
+def _output_ok(p):
+    """Dosya gerçekten çözülüyor ve içi dolu mu? (yarım yazılmış WebP de 100 bayttan büyüktür)"""
+    if not p or not os.path.exists(p) or os.path.getsize(p) < 100:
+        return False
+    try:
+        im = bpy.data.images.load(p)
+        ok = min(im.size) > 0 and len(im.pixels) > 0
+        if ok:
+            a = np.empty(im.size[0] * im.size[1] * im.channels, np.float32)
+            im.pixels.foreach_get(a)
+            ok = bool(a.reshape(-1, im.channels)[:, :3].max() > 0.03)
+        bpy.data.images.remove(im)
+        return ok
+    except RuntimeError:
+        return False
+
+
+def checkpoint_skip(asset_id, sig, out_path, normal_path=None):
+    """--resume: imza (kalite + görünüm sürümü) aynı ve çıktı sağlamsa atla."""
     if FORCE_RENDER or not RESUME_MODE:
         return False
-    st = _load_ultra_state()
-    rec = st.get('completed', {}).get(asset_id)
-    if rec and rec.get('sig') == sig and os.path.exists(out_path) and os.path.getsize(out_path) > 100:
-        print(f'[resume] atlandı (tamamlanmış): {asset_id}')
-        return True
-    return False
+    rec = _load_ultra_state().get('completed', {}).get(asset_id)
+    if not rec:
+        return False
+    if rec.get('sig') != sig or rec.get('look', '') != LOOK_REV:
+        print(f"[resume] yeniden: {asset_id} (kayıt {rec.get('sig')}/{rec.get('look', '') or 'eski görünüm'}, istenen {sig}/{LOOK_REV})")
+        return False
+    if rec.get('ts', 0) < RENDER_SINCE:
+        return False
+    for p in (out_path, normal_path):
+        if p and not _output_ok(p):
+            print(f'[resume] yeniden: {asset_id} ({os.path.basename(p)} eksik ya da bozuk)')
+            return False
+    print(f'[resume] atlandı (tamamlanmış): {asset_id}')
+    return True
+
+
+def src_hash(*files, extra=''):
+    """Kaynak dosyaların kısa özeti: tek tek kaydı olmayan toplu hedeflerde kod değişince yeniden çizilsin."""
+    import hashlib
+    h = hashlib.md5(extra.encode())
+    for f in files:
+        h.update(open(os.path.join(_ART, 'world', f), 'rb').read())
+    return h.hexdigest()[:10]
+
+
+# Tek parça çizilen hedefler: ad → (kaynak dosya, manifest anahtarı, varlığı denetlenen çıktı)
+STAGES = {
+    'icons': ('icons.py', 'icons', 'icons/coin.png'), 'ui': ('ui.py', 'ui', 'ui/btn_attack.webp'),
+    'clouds': ('clouds.py', 'clouds', 'clouds/fog_noise.webp'), 'flames': ('flames.py', 'fx', 'fx/torch_flame.webp'),
+    'snowfx': ('snow_fx.py', 'fx', 'fx/snow_atlas.webp'), 'cards': ('cards.py', 'cards', 'cards/camp_knight_red.webp'),
+}
+
+
+def run_stage(name, fn, man, profile):
+    """Hedefi --resume kaydıyla çalıştırır; --only ile seçim yapıldıysa kayıt tutulmaz (eksik küme tamamlanmış sayılmasın)."""
+    src, key, out = STAGES[name]
+    out = os.path.join(OUT, *out.split('/'))
+    part = any(a.startswith('--only=') for a in ARGS)
+    sig = f'hedef:{QUALITY}:{src_hash(src)}'
+    if not part and key in man and checkpoint_skip('hedef_' + name, sig, out):
+        return
+    t0 = _st_time.time()
+    render_profile(profile)
+    fn(man)
+    n = sc.cycles.samples
+    render_profile('world')
+    save_manifest(man)
+    if not part:
+        checkpoint_record('hedef_' + name, sig, 0, 0, n, _st_time.time() - t0, out)
 
 
 def checkpoint_record(asset_id, sig, w, h, samples, elapsed_s, out_path):
@@ -157,7 +218,7 @@ def checkpoint_record(asset_id, sig, w, h, samples, elapsed_s, out_path):
     _ULTRA_DONE_CNT += 1
     st = _load_ultra_state()
     st.setdefault('completed', {})[asset_id] = {
-        'sig': sig, 'w': w, 'h': h, 'samples': samples,
+        'sig': sig, 'look': LOOK_REV, 'w': w, 'h': h, 'samples': samples,
         'elapsed_s': round(elapsed_s, 2), 'file': rel(out_path), 'ts': int(_st_time.time()),
     }
     tmp_s = ULTRA_STATE_PATH + '.tmp'
@@ -165,9 +226,8 @@ def checkpoint_record(asset_id, sig, w, h, samples, elapsed_s, out_path):
         json.dump(st, fh, indent=1)
     safe_replace(tmp_s, ULTRA_STATE_PATH)
 
-    avg = max(0.5, (_st_time.time() - _ULTRA_RUN_T0) / max(1, _ULTRA_DONE_CNT))
-    rem_min = max(0.0, (_ULTRA_TOTAL_EST - _ULTRA_DONE_CNT) * avg / 60.0)
-    line = f'[{_ULTRA_DONE_CNT}/{_ULTRA_TOTAL_EST}] {os.path.basename(out_path)} | {w}x{h} @ {samples} samples | Süre: {elapsed_s:.1f}s | Tahmini Kalan: {rem_min:.1f} dk'
+    total = (_st_time.time() - _ULTRA_RUN_T0) / 60.0
+    line = f'[{_ULTRA_DONE_CNT}. çıktı] {os.path.basename(out_path)} | {w}x{h} @ {samples} samples | Süre: {elapsed_s:.1f}s | Toplam: {total:.1f} dk'
     print(line)
     try:
         with open(ULTRA_LOG_PATH, 'a', encoding='utf-8') as lf:
@@ -215,22 +275,31 @@ def lanczos_downscale(arr, target_w, target_h, unsharp=True):
     xi, xw = _lanczos_weights(w, target_w, a=3)
     tmp = np.einsum('hwkc,wk->hwc', work[:, xi, :], xw)
     yi, yw = _lanczos_weights(h, target_h, a=3)
-    out = np.einsum('ykc,yk->yc', tmp[yi, :, :].reshape(target_h, -1, ch), yw) if False else np.einsum('ykxc,yk->yxc', tmp[yi, :, :], yw)
+    out = np.einsum('ykxc,yk->yxc', tmp[yi, :, :], yw)
 
     if has_a:
-        a_ch = np.clip(out[..., 3:4], 0.0, 1.0)
-        out[..., :3] = np.where(a_ch > 1e-4, np.clip(out[..., :3] / np.maximum(a_ch, 1e-4), 0.0, 1.0), 0.0)
+        # Ham alfaya bölünür: Lanczos taşması renkte ve alfada aynı orandadır, kırpılmış alfaya bölmek kenarı parlatır
+        a_raw = out[..., 3:4].copy()
+        a_ch = np.clip(a_raw, 0.0, 1.0)
+        out[..., :3] = np.where(a_raw > 1e-4, np.clip(out[..., :3] / np.maximum(a_raw, 1e-4), 0.0, 1.0), 0.0)
         out[..., 3:4] = a_ch
     else:
         out = np.clip(out, 0.0, 1.0)
 
     if unsharp:
         # 3x3 hafif UnsharpMask (radius~0.8, percent~45, threshold=2/255)
+        # Bulanık kopya alfa ağırlıklıdır: saydam siyah dışarısı hesaba katılırsa siluette açık renkli hale kalıyordu
         rgb = out[..., :3]
-        pad = np.pad(rgb, ((1, 1), (1, 1), (0, 0)), mode='edge')
-        blur = (pad[:-2, :-2] + 2 * pad[:-2, 1:-1] + pad[:-2, 2:]
-                + 2 * pad[1:-1, :-2] + 4 * pad[1:-1, 1:-1] + 2 * pad[1:-1, 2:]
-                + pad[2:, :-2] + 2 * pad[2:, 1:-1] + pad[2:, 2:]) / 16.0
+        blur3 = lambda p: (p[:-2, :-2] + 2 * p[:-2, 1:-1] + p[:-2, 2:]
+                           + 2 * p[1:-1, :-2] + 4 * p[1:-1, 1:-1] + 2 * p[1:-1, 2:]
+                           + p[2:, :-2] + 2 * p[2:, 1:-1] + p[2:, 2:]) / 16.0
+        grow = lambda x: np.pad(x, ((1, 1), (1, 1), (0, 0)), mode='edge')
+        if has_a:
+            wa = out[..., 3:4]
+            bw = blur3(grow(wa))
+            blur = np.where(bw > 1e-4, blur3(grow(rgb * wa)) / np.maximum(bw, 1e-4), rgb)
+        else:
+            blur = blur3(grow(rgb))
         diff = rgb - blur
         mask = (np.abs(diff) > (2.0 / 255.0)).astype(np.float32)
         out[..., :3] = np.clip(rgb + diff * 0.45 * mask, 0.0, 1.0)
@@ -279,11 +348,7 @@ def studio_render_asset(asset_id, out_webp, colls, anchor, target_px=512, ultra_
        • --quality=ultra: 2048/2560 master -> assets_master_2k/ arşivi + Lanczos3 -> target_px WebP + _n.webp!
        • --resume atomik checkpoint desteği."""
     sig = f'{QUALITY}:{target_px}:{ultra_px}:{foliage}:{volumetric}'
-    if checkpoint_skip(asset_id, sig, out_webp):
-        return {'file': rel(out_webp), 'normal': rel(os.path.splitext(out_webp)[0] + '_n.webp') if emit_normal else '', 'w': target_px, 'h': target_px}
-
     t0 = _st_time.time()
-    apply_ultra_cycles_lock(volumetric=volumetric)
     show_only(colls, shadow)
     bpy.context.view_layer.update()
 
@@ -298,6 +363,18 @@ def studio_render_asset(asset_id, out_webp, colls, anchor, target_px=512, ultra_
     half_m = 0.5 * span + pad_m
     sq_bbox = [cx_m - half_m, cx_m + half_m, cy_m - half_m, cy_m + half_m]
 
+    # Çapa ve ölçek yalnız geometriden çıkar: atlanan varlık da manifestte tam kayıt bırakır
+    n_dst = os.path.splitext(out_webp)[0] + '_n.webp' if emit_normal else ''
+    entry = {
+        'file': rel(out_webp), 'normal': rel(n_dst) if emit_normal else '', 'nfmt': 2 if emit_normal else 0,
+        'w': target_px, 'h': target_px,
+        'ax': round(target_px * (0.5 - cx_m / (2 * half_m)), 2), 'ay': round(target_px * (0.5 - cy_m / (2 * half_m)), 2),
+        'k': round(target_px / (2 * half_m * PPU1), 4),
+    }
+    if checkpoint_skip(asset_id, sig, out_webp, n_dst):
+        return entry
+
+    apply_ultra_cycles_lock(volumetric=volumetric)
     render_px = ultra_px if QUALITY == 'ultra' else target_px
     k_eff = render_px / ((sq_bbox[1] - sq_bbox[0]) * PPU1)
 
@@ -318,7 +395,6 @@ def studio_render_asset(asset_id, out_webp, colls, anchor, target_px=512, ultra_
     if os.path.exists(tmp_png):
         os.remove(tmp_png)
 
-    norm_rel = ''
     if emit_normal:
         stem_tmp = os.path.splitext(tmp_png)[0]
         n_src = None
@@ -326,24 +402,17 @@ def studio_render_asset(asset_id, out_webp, colls, anchor, target_px=512, ultra_
             if os.path.exists(cand):
                 n_src = cand
                 break
-        n_dst = os.path.splitext(out_webp)[0] + '_n.webp'
-        if n_src:
-            n_arr = _read_img_arr(n_src)
-            if n_arr.shape[0] != target_px or n_arr.shape[1] != target_px:
-                n_arr = lanczos_downscale(n_arr, target_px, target_px, unsharp=False)
-            save_rgba_webp(n_arr, n_dst, quality=98, mode='RGBA')
-            os.remove(n_src)
-            norm_rel = rel(n_dst)
+        if not n_src:
+            raise RenderBroken(f'{asset_id}: normal haritası çıkmadı')
+        n_arr = _read_img_arr(n_src)
+        if n_arr.shape[0] != target_px or n_arr.shape[1] != target_px:
+            n_arr = lanczos_downscale(n_arr, target_px, target_px, unsharp=False)
+        save_rgba_webp(n_arr, n_dst, quality=98, mode='RGBA')
+        os.remove(n_src)
 
     elapsed = _st_time.time() - t0
     checkpoint_record(asset_id, sig, render_px, render_px, sc.cycles.samples, elapsed, out_webp)
-    ax_sc = target_px * 0.5 - (cx_m / (2 * half_m)) * target_px
-    ay_sc = target_px * 0.5 - (cy_m / (2 * half_m)) * target_px
-    return {
-        'file': rel(out_webp), 'normal': norm_rel, 'nfmt': 2 if norm_rel else 0,
-        'w': target_px, 'h': target_px, 'ax': round(ax_sc, 2), 'ay': round(ay_sc, 2),
-        'k': round(target_px / ((sq_bbox[1] - sq_bbox[0]) * PPU1), 4),
-    }
+    return entry
 
 
 def studio_render_anim_sheet(asset_id, out_webp, build_frame_fn, anchor, frame_px=256, frames=16, cols=4, volumetric=False):

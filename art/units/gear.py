@@ -31,6 +31,20 @@ UNIT_MATS = {
     'lamp':    (dict(rough=0.3, namt=0.0, bump=0, emission=16.0),                                   0.0, 0.0, {}),
 }
 
+# Mikro katmanlar (layer_detail) ve boşluk kiri. Birlikler oyunda metre başına ~120 piksel: örgü aralığı 3–4 piksel,
+# daha incesi titrer. Kürk, deri (ten) ve ışıyan malzemeler kendi düğümlerinde kalır.
+# rough/set: parlak çelikte beyaza patlayan leke ve kumaşı pembeye çeviren kadife parlaması azalır; takım rengi okunur.
+UNIT_DETAIL = {
+    'cloth':   {'weave': (0.026, 0.035, 0.12), 'fade': (5.0, 0.09), 'grime': 0.40, 'set': {'Sheen Weight': 0.34}},
+    'steel':   {'dents': (24.0, 0.20), 'scratch': 0.16, 'grime': 0.60, 'rough': 0.27, 'set': {'Coat Weight': 0.14, 'Coat Roughness': 0.16}},
+    'metal':   {'dents': (24.0, 0.18), 'scratch': 0.18, 'grime': 0.60, 'rough': 0.30, 'set': {'Coat Weight': 0.12, 'Coat Roughness': 0.16}},
+    'gold':    {'scratch': 0.09, 'grime': 0.60},
+    'mail':    {'grime': 0.50},
+    'leather': {'crease': (30.0, 0.22, 0.30), 'fade': (6.0, 0.10), 'grime': 0.40},
+    'wood':    {'fade': (4.0, 0.10), 'grime': 0.40},
+    'woodh':   {'fade': (4.0, 0.10), 'grime': 0.40},
+}
+
 def _make_wolf_fur_mat(name, is_alpha=False):
     """3-Bantlı Agouti (kök kömür -> orta sıcak boz -> uç koruyucu koyu kıl) + Anatomik Ters Gölgeleme
     (sırt koyu arduvaz -> yanlar boz -> karın/boğaz buz kremi) + Alfa gümüş-beyaz savaş yelesi Cycles kürk materyali."""
@@ -139,9 +153,16 @@ def ensure_materials():
     """Birlik malzemelerini kurar ve genel adları u_* malzemelerine yönlendirir."""
     if 'u_steel' not in MAT:
         for name, (kw, cavity, edge, extra) in UNIT_MATS.items():
+            det = dict(UNIT_DETAIL.get(name, {})) if NEW_LOOK else {}
+            grime = det.pop('grime', 0.0)
+            if 'rough' in det:
+                kw = {**kw, 'rough': det.pop('rough')}
+            extra = {**extra, **det.pop('set', {})}
             m = mat_base('u_' + name, **kw)
+            if det:
+                layer_detail(m, **det)
             if cavity > 0 or edge > 0:
-                layer_wear(m, cavity, edge)
+                layer_wear(m, cavity, edge, grime=grime)
             bs = next(n for n in m.node_tree.nodes if n.bl_idname == 'ShaderNodeBsdfPrincipled')
             for k, v in extra.items():
                 set_in(bs, k, v)

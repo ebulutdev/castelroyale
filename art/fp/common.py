@@ -10,6 +10,7 @@ _ART = os.path.dirname(_HERE)
 _src = open(os.path.join(_ART, 'build_assets.py'), encoding='utf-8').read().rstrip()
 assert _src.endswith('\nmain()'), 'build_assets.py beklenen main() çağrısıyla bitmiyor'
 __file__ = os.path.join(_ART, 'build_assets.py')
+SURFACE_DETAIL = False      # köşeye pişirilen renkte dokuma/çizik leke olur (build_assets.py → NEW_LOOK)
 exec(compile(_src[:-len('main()')], __file__, 'exec'))
 
 FP_OUT = os.path.join(OUT, 'fp')

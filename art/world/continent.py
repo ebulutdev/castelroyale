@@ -959,12 +959,13 @@ def _export_nav_obstacles(geo, gx, gy, z_arr, mtn_final, lake_depth, water_z):
     enc = lambda g: base64.b64encode(np.packbits(g.ravel()).tobytes()).decode('ascii')
     map_id = geo.get('mapId', 'm8')
     fname = f"terrain_obstacles_{int(geo['seed'])}.json" if map_id == 'm8' else f"terrain_obstacles_{map_id}_{int(geo['seed'])}.json"
-    out_p = os.path.join(ROOT, 'server', fname)
+    out_p = os.path.join(TRIAL_DIR or os.path.join(ROOT, 'server'), fname)      # deneme, sunucunun engel ızgarasını ezmesin
     data = json.load(open(out_p, encoding='utf-8')) if os.path.exists(out_p) else {'seed': int(geo['seed']), 'mapId': map_id}
     data['grid'] = {'cell': CELLN, 'cols': cols, 'rows': rows, 'encoding': 'base64-packbits-rowmajor',
                     'mountain': enc(mtn), 'lake': enc(lake)}
-    with open(out_p, 'w', encoding='utf-8') as fh:
+    with open(out_p + '.tmp', 'w', encoding='utf-8') as fh:
         json.dump(data, fh)
+    safe_replace(out_p + '.tmp', out_p)
     print(f'[continent nav] engel ızgarası yazıldı: {cols}x{rows}, dağ hücresi={int(mtn.sum())}, göl hücresi={int(lake.sum())} -> {out_p}')
 
 
@@ -1898,6 +1899,14 @@ def render_continent(man):
     for s_name in pick:
         if s_name not in SEASON_LOOK:
             continue
+        # Mevsim başına devam kaydı: harita verisi ya da bu dosya değişince imza değişir, eski kayıt sayılmaz
+        pre = s_name + ('_n' if night else '')
+        sect = 'nights' if night else 'seasons'
+        ov = os.path.join(out_dir, f'{pre}_overview.webp')
+        sig = f"kita:{QUALITY}:{full_w}x{full_h}:{samples}:{src_hash('continent.py', extra=json.dumps(geo, sort_keys=True, default=str))}"
+        if s_name in meta.get(sect, {}) and checkpoint_skip(f'continent_{layout_id}_{pre}', sig, ov):
+            continue
+        t0 = _st_time.time()
         res = _render_continent_season(
             geo, season=s_name, out_dir=out_dir, full_w=full_w, full_h=full_h, samples=samples, night=night,
             layout_id=layout_id, url_dir=url_dir,
@@ -1908,14 +1917,12 @@ def render_continent(man):
         for k in ('seed', 'worldW', 'worldH', 'worldScale', 'transparent', 'mapId', 'players'):
             if k in meta:
                 cur[k] = meta[k]
-        sect = 'nights' if night else 'seasons'
         cur.setdefault(sect, {})[s_name] = res
         meta = cur
-        with open(meta_path, 'w', encoding='utf-8') as fh:
-            json.dump(meta, fh, indent=1)
+        save_manifest(meta, meta_path)
+        checkpoint_record(f'continent_{layout_id}_{pre}', sig, full_w, full_h, samples, _st_time.time() - t0, ov)
 
-    with open(meta_path, 'w', encoding='utf-8') as fh:
-        json.dump(meta, fh, indent=1)
+    save_manifest(meta, meta_path)
     if layout_id == 'm8':
         man['continent3d'] = 'assets/continent/meta.json'
     else:

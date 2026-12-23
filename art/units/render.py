@@ -9,6 +9,9 @@ UNIT_LIGHT = {
     'fill': 1.65, 'fill_cam': 0.85,   # gölgesiz dolgu: yüz ve tabard detayları karanlıkta kaybolmasın
     'rim': 3.1,                       # güçlü serin kuzey kontur ışığı: çelik zırh, miğfer ve kılıç kenarlarını parlatır
     'samples': 288,
+    # Yeni görünüm: kontur çeliği beyaza patlatmayacak kadar kısılır, farkı geniş açılı tepe ışığı alır
+    # (miğfer, omuz ve at sırtı üstten bakışta zeminden ayrılır, takım rengi solmaz)
+    'rim_new': 2.0, 'top': 0.45,
 }
 
 def no_shadow(light):
@@ -32,7 +35,7 @@ def add_sun(name, toward, energy, angle=8, color=(1, 1, 1), shadow=True):
 def add_rim():
     """Birliklere arkadan serin bir kontur ışığı (gölgesiz: önde ikinci bir gölge bırakmaz)."""
     toward = Vector((-D.x, -D.y, 0.75)).normalized()
-    return add_sun('Rim', (toward.y, toward.x, toward.z), UNIT_LIGHT['rim'], 8, (0.82, 0.9, 1.0), shadow=False)
+    return add_sun('Rim', (toward.y, toward.x, toward.z), UNIT_LIGHT['rim_new' if NEW_LOOK else 'rim'], 8, (0.82, 0.9, 1.0), shadow=False)
 
 def unit_lights():
     """Birlik render ışığını kurar; eski sahne ışığına dönmek için geri alma fonksiyonu döndürür."""
@@ -46,19 +49,22 @@ def unit_lights():
     sun.angle = math.radians(UNIT_LIGHT['key_angle'])
     fill = add_sun('Fill', SUNB.normalized() + D.normalized() * UNIT_LIGHT['fill_cam'], UNIT_LIGHT['fill'], 30, (1.0, 0.97, 0.92), shadow=False)
     rim = add_rim()
+    extra = [add_sun('Top', (0, 0, 1), UNIT_LIGHT['top'], 40, (0.93, 0.96, 1.0), shadow=False)] if NEW_LOOK else []
 
     def restore():
         release_materials()
         sun.energy, sun.angle = saved
         if srim:
             srim.hide_render = saved_rim
-        for o in (fill, rim):
+        for o in (fill, rim, *extra):
             bpy.data.objects.remove(o, do_unlink=True)
     return restore
 
 # Gölge düzeltme: her karenin yanında gölgesiz bir maske render edilir (birimin kendi alfası). Fark gölgedir;
 # gölge yoğunluğu yumuşakça sınırlanır (temas noktası bile siyah leke olmaz) ve gökyüzü ışığı rengine boyanır.
-SHADOW = {'floor': 0.07, 'gain': 1.25, 'cap': 0.42, 'tint': (0.05, 0.07, 0.13), 'mask_samples': 4}
+# Yön gölgesini istemci çizer (scene/units.js); burada yalnız ayak dibindeki temas kalır. Soluk geniş iz atlas karesini
+# ~%40 büyüttüğü için floor'un altında kalan atılır.
+SHADOW = {'floor': 0.115 if NEW_LOOK else 0.07, 'gain': 1.25, 'cap': 0.42, 'contact': 0.14, 'tint': (0.05, 0.07, 0.13), 'mask_samples': 4}
 
 def read_px(p):
     img = bpy.data.images.load(p)
@@ -75,6 +81,9 @@ def shadow_fix(a, mask):
     As = np.where(Au > 0.995, 0.0, As)
     As = np.clip((As - SHADOW['floor']) / (1.0 - SHADOW['floor']), 0.0, 1.0)   # gökyüzü örtmesinden gelen çok soluk geniş halo: kare kenarında kesik görünmesin
     As2 = SHADOW['cap'] * (1.0 - np.exp(-As * SHADOW['gain'] / SHADOW['cap']))
+    if NEW_LOOK:                                  # ayak dibi: yalnız en koyu temas yeri, birim yere bassın
+        t = np.clip((As - 0.01) / 0.09, 0.0, 1.0)
+        As2 = As2 + SHADOW['contact'] * t * t * (3.0 - 2.0 * t)
     A2 = Au + (1.0 - Au) * As2
     unit = a[..., :3] * A[..., None]   # gölge siyahtır: önçarpımlı renk yalnızca birimden gelir
     pre = unit + ((1.0 - Au) * As2)[..., None] * np.array(SHADOW['tint'], np.float32)
@@ -154,8 +163,7 @@ def load_trim(p, scale=1.0, thr=0.03):
     ys = np.where(on.any(1))[0]
     xs = np.where(on.any(0))[0]
     if not len(ys):
-        empty_n = np.zeros((2, 2, 4), np.float32) if n_enc is not None else None
-        return a[:2, :2], empty_n, 0, 0, w, h
+        raise RenderBroken(f'{os.path.basename(p)}: boş kare atlasa konmaz')
     y0, y1, x0, x1 = int(ys[0]), int(ys[-1]) + 1, int(xs[0]), int(xs[-1]) + 1
     nc = n_enc[y0:y1, x0:x1] if n_enc is not None else None
     return a[y0:y1, x0:x1], nc, x0, y0, w, h
@@ -164,27 +172,17 @@ WEBP_QUALITY = 92   # atlaslar WebP olarak da yazılır (PNG'nin ~%30'u); istemc
 
 def to_webp(png):
     """PNG'yi renk dönüşümü uygulamadan (Standard) WebP'ye çevirir; WebP yolunu döndürür."""
-    vs, s = sc.view_settings, sc.render.image_settings
-    saved = (vs.view_transform, vs.look, vs.exposure, s.file_format, s.color_mode, s.quality)
-    vs.view_transform, vs.look, vs.exposure = 'Standard', 'None', 0.0
+    s = sc.render.image_settings
+    saved = (s.file_format, s.color_mode, s.quality)
     s.file_format, s.color_mode, s.quality = 'WEBP', 'RGBA', WEBP_QUALITY
     im = bpy.data.images.load(png)
     out = png[:-4] + '.webp'
     tmp_out = os.path.join(TMP, f'_webp_{os.path.basename(out)}')
-    im.save_render(tmp_out, scene=sc)
+    with standard_view():
+        im.save_render(tmp_out, scene=sc)
     bpy.data.images.remove(im)
-    for attempt in range(6):
-        try:
-            os.replace(tmp_out, out)
-            break
-        except PermissionError:
-            import time as _time
-            _time.sleep(0.15 * (attempt + 1))
-    else:
-        import shutil as _shutil
-        _shutil.copyfile(tmp_out, out)
-        os.remove(tmp_out)
-    vs.view_transform, vs.look, vs.exposure, s.file_format, s.color_mode, s.quality = saved
+    safe_replace(tmp_out, out)
+    s.file_format, s.color_mode, s.quality = saved
     return out
 
 def _blit_extrude(sheet, a, px, py):
@@ -382,6 +380,61 @@ def shadow_compositor(prefix):
         bpy.data.node_groups.remove(tree)
     return restore
 
+def _units_src_hash():
+    """Model ya da hareket kodu değiştiyse yarım kalmış kareler kullanılmaz (aynı atlasta iki sürüm karışmasın)."""
+    import hashlib
+    h = hashlib.md5()
+    for part in UNIT_PARTS:
+        h.update(open(os.path.join(_UNIT_DIR, part + '.py'), 'rb').read())
+    return h.hexdigest()[:10]
+
+def _frame_paths(name, fr):
+    return [os.path.join(TMP, f'b_{name}_{fr:04d}.png'), os.path.join(TMP, f'b_{name}_s{fr:04d}.exr'), os.path.join(TMP, f'b_{name}_n{fr:04d}.exr')]
+
+def _frame_bad(name, fr):
+    """Diskteki karenin kusuru ya da None. Yarım kalmış PNG/EXR de burada yakalanır."""
+    try:
+        for i, p in enumerate(_frame_paths(name, fr)):
+            if not os.path.exists(p) or os.path.getsize(p) < 100:
+                return 'eksik'
+            a, _, _ = read_px(p)
+            why = frame_fault(a) if i == 0 else (None if np.isfinite(a).all() else 'NaN')
+            if why:
+                return why
+    except RuntimeError:
+        return 'okunamadı'
+    return None
+
+def render_unit_frames(name, n, sig):
+    """Kareleri çizer. --resume: aynı imzayla yarıda kalmış birlik, son sağlam kareden sürer (birlik başına 3–13 dk).
+    Bitince bütün kareler denetlenir; bozuk olanlar bir kez daha tek tek çizilir."""
+    mark = os.path.join(TMP, f'b_{name}.imza')
+    have = open(mark, encoding='utf-8').read() if os.path.exists(mark) else ''
+    start = 1
+    if RESUME_MODE and not FORCE_RENDER and have == sig and os.path.getmtime(mark) >= RENDER_SINCE:
+        while start <= n and not _frame_bad(name, start):
+            start += 1
+        if start > 1:
+            print(f'[resume] {name}: {start - 1}/{n} kare hazır')
+    if start == 1:
+        for f in os.listdir(TMP):
+            if f.startswith(f'b_{name}_'):
+                os.remove(os.path.join(TMP, f))
+    with open(mark, 'w', encoding='utf-8') as fh:
+        fh.write(sig)
+    if start <= n:
+        sc.frame_start, sc.frame_end = start, n
+        bpy.ops.render.render(animation=True)
+    bad = [fr for fr in range(start, n + 1) if _frame_bad(name, fr)]
+    for fr in bad:
+        print(f'[denetim] {name} kare {fr}: {_frame_bad(name, fr)}, yeniden çiziliyor')
+        sc.frame_start = sc.frame_end = fr
+        bpy.ops.render.render(animation=True)
+    still = {fr: w for fr in bad for w in [_frame_bad(name, fr)] if w}
+    if still:
+        raise RenderBroken(f'{name}: {len(still)} kare bozuk: {list(still.items())[:5]}')
+    os.remove(mark)
+
 def render_unit2(man, name, builder, anims, k, ko, facings=None):
     """Birliğin tüm yön ve animasyon karelerini tek Cycles oturumunda render eder (persistent data: sahne GPU'da kalır),
     gölge yakalayıcı geçişi aynı geçişte EXR'a yazılır; ardından kareler eski adlarına taşınıp paketlenir."""
@@ -407,13 +460,11 @@ def render_unit2(man, name, builder, anims, k, ko, facings=None):
     prof = render_profile('units')
     samples = sc.cycles.samples
     info = render_view(os.path.join(TMP, f'b_{name}_'), [coll], (0, 0, 0), k=k, bbox=bbox, pad=6, render=False)
-    sc.frame_start, sc.frame_end = 1, len(order)
-    for f in os.listdir(TMP):
-        if f.startswith(f'b_{name}_'):
-            os.remove(os.path.join(TMP, f))
     restore = shadow_compositor(os.path.join(TMP, f'b_{name}_'))
-    bpy.ops.render.render(animation=True)
-    restore()
+    try:
+        render_unit_frames(name, len(order), f"{QUALITY}:{LOOK_REV}:{samples}:{info['w']}x{info['h']}:{len(order)}:{_units_src_hash()}")
+    finally:
+        restore()
     sc.frame_start, sc.frame_end = 1, 1
     sc.frame_set(1)
     for fr, (facing, anim, f) in enumerate(order, start=1):
@@ -440,20 +491,16 @@ def render_units(man):
             continue
         out_webp = os.path.join(OUT, 'sprites', f'unit_{name}.webp')
         sig = f'unit_v4:{QUALITY}:{k:.2f}:{ko:.2f}'
-        if 'checkpoint_skip' in globals() and checkpoint_skip(f'unit_{name}', sig, out_webp):
+        # Manifest kaydı yoksa atlama: atlas diskte olsa da oyun onu bulamaz
+        if name in man.get('units', {}) and checkpoint_skip(f'unit_{name}', sig, out_webp, out_webp[:-5] + '_n.webp'):
             print(f'[RESUME SKIP] unit_{name}.webp ({QUALITY})')
             continue
         t0 = _utime.time()
         render_unit2(man, name, builder, anims, k, ko)
-        try:
-            with open(os.path.join(OUT, 'manifest.json'), 'w') as _mf:
-                json.dump(man, _mf, indent=1)
-        except Exception:
-            pass
-        if 'checkpoint_record' in globals():
-            u_ent = man.get('units', {}).get(name, {})
-            checkpoint_record(f'unit_{name}', sig, u_ent.get('fw', 0), u_ent.get('fh', 0),
-                              sc.cycles.samples, _utime.time() - t0, out_webp)
+        save_manifest(man)
+        u_ent = man.get('units', {}).get(name, {})
+        checkpoint_record(f'unit_{name}', sig, u_ent.get('fw', 0), u_ent.get('fh', 0),
+                          sc.cycles.samples, _utime.time() - t0, out_webp)
     man.get('units', {}).pop('goblin', None)
     restore()
 
@@ -564,6 +611,54 @@ def render_poses(man):
         assemble(rows, os.path.join(TMP, f'poses_{name}.png'), info['w'], info['h'], cols)
         drop_coll(coll)
     sc.cycles.samples = samples
+    restore()
+
+
+def render_trial(man):
+    """Deneme sayfası için birkaç kare: --only=soldier_red,archer_red --poses=idle:front:0,walk:side:4,attack:front:6
+    Çıktı <--trial>/trial/<birim>_<anim>_<yön>_<kare>.png; oyundaki gölge ve renk hattının aynısı, paketleme yok."""
+    restore = unit_lights()
+    U = unit_table()
+    pick = next((a[7:].split(',') for a in ARGS if a.startswith('--only=')), ['soldier_red'])
+    poses = next((a[8:] for a in ARGS if a.startswith('--poses=')), 'idle:front:0,walk:side:4,attack:front:6')
+    out_dir = os.path.join(TRIAL_DIR or TMP, 'trial')
+    os.makedirs(out_dir, exist_ok=True)
+    rz = dict(COMBAT_FACINGS)
+    for name in [n for n in pick if n in U]:
+        builder, anims, k, ko = U[name]
+        coll = new_coll('tr_' + name)
+        root, J = builder(coll)
+        P = Pose(J)
+        objs = list(coll.all_objects)
+        for spec in poses.split(','):
+            anim, fc, f = spec.split(':')
+            if anim not in anims:
+                continue
+            P.reset()
+            root.rotation_euler.z = rz[fc]
+            anims[anim][0](P, int(f), anims[anim][1])
+            bpy.context.view_layer.update()
+            P.finish()
+            render_profile('units')
+            prefix = os.path.join(TMP, f'tr_{name}_')
+            render_view(prefix, [coll], (0, 0, 0), k=k, bbox=proj_bbox(objs, (0, 0, 0), True), pad=10, render=False)
+            undo = shadow_compositor(prefix)
+            try:
+                sc.frame_start = sc.frame_end = 1
+                bpy.ops.render.render(animation=True)
+            finally:
+                undo()
+            stem = os.path.join(TMP, f'tr_{name}_{anim}_{fc}_{f}')
+            for a, b in (('0001.png', '.png'), ('s0001.exr', '_s.exr'), ('n0001.exr', '_n.exr')):
+                safe_replace(prefix + a, stem + b)
+            c, _, _, _, _, _ = load_trim(stem + '.png', ko / k)
+            im = bpy.data.images.new('_tr', c.shape[1], c.shape[0], alpha=True)
+            im.pixels.foreach_set(np.ascontiguousarray(c[::-1]).ravel())
+            im.filepath_raw = os.path.join(out_dir, f'{name}_{anim}_{fc}_{f}.png')
+            im.file_format = 'PNG'
+            im.save()
+            bpy.data.images.remove(im)
+        drop_coll(coll)
     restore()
 
 

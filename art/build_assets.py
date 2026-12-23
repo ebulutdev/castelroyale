@@ -4,6 +4,8 @@
 #
 # Kullanım:
 #   blender -b -P art/build_assets.py -- [all|ground|props|towers|units|icons|cards|clouds|poses|closeup|repack] [--fast] [--only=soldier,knight_red]
+#   --trial=KLASÖR deneme çıktısı: oyunun varlıklarına, manifestine ve devam kaydına dokunmaz
+#   --look=eski    yüzey ayrıntısı ve temas gölgesi olmadan (önce/sonra karşılaştırması)
 
 import bpy, bmesh, math, json, os, sys, random
 import numpy as np
@@ -31,8 +33,12 @@ RENDER_PROFILES = {
 }
 TARGETS = [a for a in ARGS if not a.startswith('--')] or ['all']
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-OUT = os.path.join(ROOT, 'client', 'assets')
-TMP = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.join(ROOT, 'art'), 'Temp', 'kule_ittifaki_art_tmp')
+TRIAL_DIR = next((os.path.abspath(a.split('=', 1)[1]) for a in ARGS if a.startswith('--trial=')), None)
+OUT = os.path.join(TRIAL_DIR, 'assets') if TRIAL_DIR else os.path.join(ROOT, 'client', 'assets')
+TMP = os.path.join(TRIAL_DIR, '_tmp') if TRIAL_DIR else os.path.join(os.environ.get('LOCALAPPDATA') or os.path.join(ROOT, 'art'), 'Temp', 'kule_ittifaki_art_tmp')
+# Yüzey ayrıntısı (dokuma, çizik, kir, aşınma) ve temas gölgesi. fp/common.py bunu kapatır: göz modu rengi köşelere
+# pişirir, ince desen orada leke olur; mikro dokuyu istemcinin kendi malzemesi verir.
+NEW_LOOK = globals().get('SURFACE_DETAIL', True) and '--look=eski' not in ARGS
 os.makedirs(os.path.join(OUT, 'sprites'), exist_ok=True)
 os.makedirs(os.path.join(OUT, 'icons'), exist_ok=True)
 os.makedirs(TMP, exist_ok=True)
@@ -108,6 +114,28 @@ def setup_gpu():
         return 'CPU'
     raise RuntimeError('RTX OptiX/CUDA GPU cihazı bulunamadı (CPU fallback kapalı)!')
 
+def configure_denoise(dev=None, device_gpu=True):
+    """Gürültü giderme: albedo + normal kılavuzlu. OIDN 'ACCURATE' kılavuzları önceden temizler (dokuma ve derz korunur)."""
+    c = sc.cycles
+    c.use_denoising = True
+    for k, v in (('denoiser', 'OPENIMAGEDENOISE'), ('denoising_use_gpu', device_gpu), ('denoising_prefilter', 'ACCURATE'),
+                 ('denoising_quality', 'HIGH'), ('denoising_input_passes', 'RGB_ALBEDO_NORMAL')):
+        if hasattr(c, k):
+            try:
+                setattr(c, k, v)
+            except TypeError as e:
+                print('gürültü giderme ayarı atlandı:', k, e)
+
+class standard_view:
+    """Kayıtta ton eşlemesini kapatır; istisna olsa bile sahne ayarını geri koyar."""
+    def __enter__(self):
+        vs = sc.view_settings
+        self.old = (vs.view_transform, vs.look, vs.exposure)
+        vs.view_transform, vs.look, vs.exposure = 'Standard', 'None', 0.0
+    def __exit__(self, *_):
+        vs = sc.view_settings
+        vs.view_transform, vs.look, vs.exposure = self.old
+
 def configure_gpu_render():
     """RTX 5070 Ti OptiX için üst düzey Cycles ayarları:
     Blackman-Harris keskin piksel filtresi, Filter Glossy 0.5, RGB_ALBEDO_NORMAL denoiser,
@@ -122,8 +150,7 @@ def configure_gpu_render():
                  ('glossy_bounces', 6 if is_ultra else 6), ('transmission_bounces', 8 if is_ultra else 4),
                  ('transparent_max_bounces', 24 if is_ultra else 16), ('volume_bounces', 4 if is_ultra else 2),
                  ('use_auto_tile', True), ('tile_size', 4096 if is_ultra else 2048),
-                 ('caustics_reflective', False), ('caustics_refractive', False),
-                 ('denoising_input_passes', 'RGB_ALBEDO_NORMAL')):
+                 ('caustics_reflective', False), ('caustics_refractive', False)):
         if hasattr(c, k):
             setattr(c, k, v)
     sc.render.use_persistent_data = True
@@ -143,19 +170,18 @@ def setup_scene():
     dev = setup_gpu()
     render_profile('world')
     sc.cycles.use_denoising = True
-    try:
-        sc.cycles.denoiser = 'OPTIX' if dev == 'OPTIX' else 'OPENIMAGEDENOISE'
-    except Exception:
-        pass
+    configure_denoise(dev)
     configure_gpu_render()
     sc.render.resolution_percentage = 100
     sc.render.film_transparent = True
-    try:
-        sc.view_settings.view_transform = 'AgX'
-        sc.view_settings.look = 'AgX - Medium High Contrast'
-    except Exception:
-        sc.view_settings.view_transform = 'Filmic'
+    # Çizim her zaman AgX ile 8 bite iner; sonraki bütün kayıtlar standard_view() ile (ikinci ton eşlemesi yok).
+    # Ayar bulunamazsa sessizce başka eğriye düşme: varlıklar arasında renk farkı oluşur.
+    sc.display_settings.display_device = 'sRGB'
+    sc.view_settings.view_transform = 'AgX'
+    sc.view_settings.look = 'AgX - Medium High Contrast'
     sc.view_settings.exposure = 0.0
+    sc.view_settings.gamma = 1.0
+    sc.view_settings.use_curve_mapping = False
 
     # Fiziksel kuzey gökyüzü (Multiple Scattering Nishita modeli fiziksel W/sr/m² ölçeğindedir → 0.045 ile
     # sahne parlaklığına normalize edilerek derin Northgard gölgeleri ve doygun renkler korunur!)
@@ -273,7 +299,10 @@ def mul_color(nt, a, b):
     m.blend_type = 'MULTIPLY'
     sock(m, 'Factor', typ='VALUE').default_value = 1.0
     nt.links.new(a, sock(m, 'A', typ='RGBA'))
-    nt.links.new(b, sock(m, 'B', typ='RGBA'))
+    if isinstance(b, tuple):
+        sock(m, 'B', typ='RGBA').default_value = (*b, 1)
+    else:
+        nt.links.new(b, sock(m, 'B', typ='RGBA'))
     return sock(m, 'Result', 'outputs', 'RGBA')
 
 def mix_color(nt, fac, a, b):
@@ -483,10 +512,125 @@ def mat_ground():
     Lk.new(bs.outputs[0], out.inputs['Surface'])
     return m
 
-def layer_wear(m, cavity, edge, moss=0.0, ao_dist=0.06, edge_dist=0.006, coat=0.0):
+def nmath(nt, op, a, b=None, c=None, clamp=False):
+    """Math düğümü; soket ya da sayı alır."""
+    n = nt.nodes.new('ShaderNodeMath')
+    n.operation = op
+    n.use_clamp = clamp
+    for i, v in enumerate((a, b, c)):
+        if v is None:
+            continue
+        if isinstance(v, (int, float)):
+            n.inputs[i].default_value = v
+        else:
+            nt.links.new(v, n.inputs[i])
+    return n.outputs[0]
+
+def ramp01(nt, val, lo, hi, a=0.0, b=1.0):
+    """val lo→hi arasında yumuşak a→b (dışında sabit)."""
+    m = nt.nodes.new('ShaderNodeMapRange')
+    m.interpolation_type = 'SMOOTHSTEP'
+    nt.links.new(val, m.inputs['Value'])
+    for k, v in (('From Min', lo), ('From Max', hi), ('To Min', a), ('To Max', b)):
+        m.inputs[k].default_value = v
+    return m.outputs['Result']
+
+def tex_vec(nt, scale=(1, 1, 1)):
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    mp = nt.nodes.new('ShaderNodeMapping')
+    mp.inputs['Scale'].default_value = scale
+    nt.links.new(tc.outputs['Object'], mp.inputs['Vector'])
+    return mp.outputs['Vector']
+
+def add_rough(nt, bs, delta):
+    """Pürüze ekler (0.03–1 arasında tutar)."""
+    r = bs.inputs['Roughness']
+    base = r.links[0].from_socket if r.is_linked else r.default_value
+    v = nmath(nt, 'ADD', base, delta) if not isinstance(base, float) else nmath(nt, 'ADD', delta, base)
+    nt.links.new(nmath(nt, 'MINIMUM', nmath(nt, 'MAXIMUM', v, 0.03), 1.0), r)
+
+def add_bump(nt, bs, height, strength, dist):
+    """Var olan kabartmanın üstüne ikinci bir kabartma bindirir."""
+    n = bs.inputs['Normal']
+    bp = nt.nodes.new('ShaderNodeBump')
+    bp.inputs['Strength'].default_value = strength
+    set_in(bp, 'Distance', dist)
+    nt.links.new(height, bp.inputs['Height'])
+    if n.is_linked:
+        nt.links.new(n.links[0].from_socket, bp.inputs['Normal'])
+    nt.links.new(bp.outputs['Normal'], n)
+
+def layer_detail(m, weave=None, dents=None, scratch=0.0, crease=None, fade=None, streak=0.0, pits=None):
+    """Mikro yüzey katmanları. Ortalama rengi değiştirmez (çarpanlar 1 çevresinde), sanat dili aynı kalır.
+      weave  (iplik aralığı m, renk payı, kabartma): atkı-çözgü örgüsü
+      dents  (ölçek, kabartma): dövme çelik ezikleri · scratch: tek yönlü ince çizikte pürüz farkı
+      crease (ölçek, renk payı, kabartma): deri kırışığı · fade (ölçek, pay): güneş/yıkama solması
+      streak: taş ve sıvada yukarıdan aşağı akan yağmur izi · pits (ölçek, kabartma): taş gözenekleri"""
+    nt = m.node_tree
+    bs = next(n for n in nt.nodes if n.bl_idname == 'ShaderNodeBsdfPrincipled')
+    inp = bs.inputs['Base Color']
+    if not inp.is_linked:
+        return
+    col = inp.links[0].from_socket
+    if weave:
+        step, amt, bump = weave
+        k = 2.0 * math.pi / step
+        sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+        nt.links.new(tex_vec(nt), sep.inputs[0])
+        x, y, z = sep.outputs
+        # u = x+y, v = z+(x-y)/2: dikey ve yatay yüzeyde iki bağımsız eksen, UV gerekmez
+        u = nmath(nt, 'SINE', nmath(nt, 'MULTIPLY', nmath(nt, 'ADD', x, y), k))
+        v = nmath(nt, 'SINE', nmath(nt, 'MULTIPLY', nmath(nt, 'MULTIPLY_ADD', nmath(nt, 'SUBTRACT', x, y), 0.5, z), k))
+        h = nmath(nt, 'MULTIPLY', u, v)
+        col = mul_color(nt, col, nmath(nt, 'MULTIPLY_ADD', h, amt, 1.0))
+        add_bump(nt, bs, h, bump, step * 0.18)
+    if crease:
+        scale, amt, bump = crease
+        vo = nt.nodes.new('ShaderNodeTexVoronoi')
+        vo.feature = 'DISTANCE_TO_EDGE'
+        vo.inputs['Scale'].default_value = scale
+        nt.links.new(tex_vec(nt), vo.inputs['Vector'])
+        c = ramp01(nt, vo.outputs['Distance'], 0.0, 0.16)
+        col = mul_color(nt, col, nmath(nt, 'MULTIPLY_ADD', c, 1.25 * amt, 1.0 - amt))
+        add_bump(nt, bs, c, bump, 0.006)
+    if dents:
+        scale, bump = dents
+        vo = nt.nodes.new('ShaderNodeTexVoronoi')
+        vo.feature = 'SMOOTH_F1'
+        vo.inputs['Scale'].default_value = scale
+        set_in(vo, 'Smoothness', 0.8)
+        nt.links.new(tex_vec(nt), vo.inputs['Vector'])
+        add_bump(nt, bs, vo.outputs['Distance'], bump, 0.010)
+    if scratch > 0:
+        s = ramp01(nt, noise(nt, tex_vec(nt, (3.0, 46.0, 9.0)), 6.0, detail=3), 0.54, 0.70)
+        add_rough(nt, bs, nmath(nt, 'MULTIPLY', s, scratch))
+    if fade:
+        scale, amt = fade
+        f = ramp01(nt, noise(nt, tex_vec(nt), scale, detail=3), 0.32, 0.68, 1.0 - amt, 1.0 + amt)
+        col = mul_color(nt, col, f)
+    if pits:
+        scale, bump = pits
+        vo = nt.nodes.new('ShaderNodeTexVoronoi')
+        vo.inputs['Scale'].default_value = scale
+        nt.links.new(tex_vec(nt), vo.inputs['Vector'])
+        p = ramp01(nt, vo.outputs['Distance'], 0.10, 0.30)
+        col = mul_color(nt, col, nmath(nt, 'MULTIPLY_ADD', p, 0.11, 0.90))
+        add_bump(nt, bs, p, bump, 0.008)
+    if streak > 0:
+        s = ramp01(nt, noise(nt, tex_vec(nt, (5.5, 5.5, 0.55)), 2.2, detail=5), 0.50, 0.70)
+        geo = nt.nodes.new('ShaderNodeNewGeometry')
+        sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+        nt.links.new(geo.outputs['Normal'], sep.inputs[0])
+        wall = ramp01(nt, nmath(nt, 'ABSOLUTE', sep.outputs['Z']), 0.35, 0.65, 1.0, 0.0)     # yalnız dik yüzey
+        f = nmath(nt, 'MULTIPLY', nmath(nt, 'MULTIPLY', s, wall), streak)
+        col = mix_color(nt, f, col, mul_color(nt, col, (0.50, 0.46, 0.38)))
+    nt.links.new(col, inp)
+
+def layer_wear(m, cavity, edge, moss=0.0, ao_dist=0.06, edge_dist=0.006, coat=0.0, grime=0.0):
     """Principled'in Base Color girişine fiziksel yıpranma katmanları ekler:
       cavity: AO tabanlı girinti/derz kirlenmesi (ao_dist: arama mesafesi, metre)
       edge:   dış bükey kenarlarda aşınma parlaması (içten AO; edge_dist kenar genişliği)
+      grime:  boşlukta düz karartma yerine sıcak kahve kir + pürüz artışı (yalnız yeni görünüm)
       moss:   dünya Z'sine göre (0..0.4 m) bina diplerinde nem/yosun koyulaşması, gürültüyle düzensiz
       coat:   ince vernik/ıslaklık parlaması (Coat Weight)"""
     nt = m.node_tree
@@ -501,6 +645,13 @@ def layer_wear(m, cavity, edge, moss=0.0, ao_dist=0.06, edge_dist=0.006, coat=0.
         ao.only_local = True
         ao.inputs['Distance'].default_value = ao_dist
         col = mul_color(nt, col, maprange(nt, ao.outputs['AO'], 1.0 - cavity, 1.0))
+        if grime > 0 and NEW_LOOK:
+            # Kir derzde ve bindirme altında birikir, lekeli olur; kırmızı ≥ mavi kalır (TeamColorShader maviyi boyar)
+            hole = ramp01(nt, ao.outputs['AO'], 0.30, 0.86, 1.0, 0.0)
+            spot = ramp01(nt, noise(nt, tex_vec(nt), 0.9 / ao_dist, detail=4), 0.36, 0.62, 0.35, 1.0)
+            dirt = nmath(nt, 'MULTIPLY', nmath(nt, 'MULTIPLY', hole, spot), grime)
+            col = mix_color(nt, dirt, col, mul_color(nt, col, (0.60, 0.48, 0.34)))
+            add_rough(nt, bs, nmath(nt, 'MULTIPLY', dirt, 0.30))
     if edge > 0:
         ed = nt.nodes.new('ShaderNodeAmbientOcclusion')
         ed.samples = 8
@@ -512,6 +663,11 @@ def layer_wear(m, cavity, edge, moss=0.0, ao_dist=0.06, edge_dist=0.006, coat=0.
         mr = mask.node
         mr.clamp = True
         mr.inputs['From Max'].default_value = 0.55   # yalnız gerçekten keskin kenarlar (ince parçaların tüm yüzü değil)
+        if NEW_LOOK:
+            # Aşınma kesintisiz beyaz kontur değil, parça parça çentik: gürültüyle kırılır, açıkta kalan yer parlar
+            chip = ramp01(nt, noise(nt, tex_vec(nt), 0.22 / edge_dist, detail=4), 0.36, 0.60, 0.25, 1.30)
+            mask = nmath(nt, 'MULTIPLY', mask, chip, clamp=True)
+            add_rough(nt, bs, nmath(nt, 'MULTIPLY', mask, -0.10 if bs.inputs['Metallic'].default_value > 0.5 else 0.08))
         light = nt.nodes.new('ShaderNodeMix')
         light.data_type = 'RGBA'
         light.blend_type = 'SCREEN'
@@ -577,6 +733,19 @@ WORLD_MATS = {
     'grass':   ({'rough': 0.55, 'namt': 0.0, 'bump': 0, 'translucent': 0.3}, {'cavity': 0.3}),
     'water':   ({'rough': 0.14, 'nscale': 4, 'namt': 0.14, 'bump': 0.18}, {}),
     'eye':     ({'rough': 0.3, 'namt': 0.0, 'bump': 0, 'emission': 1.2}, {}),
+}
+
+# Dünya malzemelerinin mikro katmanları (layer_detail) ve boşluk kiri. Ölçek metre: oyunda 1 piksel ≈ 0.7–1.4 cm.
+WORLD_DETAIL = {
+    'stone':   {'pits': (17.0, 0.35), 'streak': 0.42, 'grime': 0.55},
+    'rock':    {'pits': (15.0, 0.30), 'streak': 0.26, 'grime': 0.50},
+    'plaster': {'streak': 0.55, 'fade': (1.7, 0.07), 'grime': 0.45},
+    'wood':    {'fade': (2.2, 0.10), 'grime': 0.45},
+    'woodh':   {'fade': (2.2, 0.10), 'grime': 0.45},
+    'tile':    {'fade': (1.5, 0.11), 'grime': 0.40},
+    'cloth':   {'weave': (0.045, 0.02, 0.07), 'fade': (2.0, 0.08), 'grime': 0.25},
+    'metal':   {'dents': (16.0, 0.18), 'scratch': 0.16, 'grime': 0.45},
+    'gold':    {'scratch': 0.08, 'grime': 0.55},
 }
 
 def mat_ground_pad():
@@ -646,8 +815,12 @@ def make_materials():
     MAT.clear()
     for name, (kw, wear) in WORLD_MATS.items():
         m = mat_base(name, **kw)
+        det = dict(WORLD_DETAIL.get(name, {})) if NEW_LOOK else {}
+        grime = det.pop('grime', 0.0)
+        if det:
+            layer_detail(m, **det)
         if wear:
-            layer_wear(m, wear.get('cavity', 0), wear.get('edge', 0), wear.get('moss', 0), coat=wear.get('coat', 0), **WEAR_W)
+            layer_wear(m, wear.get('cavity', 0), wear.get('edge', 0), wear.get('moss', 0), coat=wear.get('coat', 0), grime=grime, **WEAR_W)
         MAT[name] = m
     MAT['ground'] = mat_ground()
     MAT['ground_pad'] = mat_ground_pad()
@@ -902,18 +1075,18 @@ def save_rgba_webp(arr_bottom_up, out_webp, quality=92, mode='RGBA'):
         rgba = np.ones((h, w, 4), np.float32)
         rgba[..., :3] = arr_bottom_up
         arr_bottom_up = rgba
-    vs, st = sc.view_settings, sc.render.image_settings
-    saved = (vs.view_transform, vs.look, vs.exposure, st.file_format, st.color_mode, st.quality)
-    vs.view_transform, vs.look, vs.exposure = 'Standard', 'None', 0.0
+    st = sc.render.image_settings
+    saved = (st.file_format, st.color_mode, st.quality)
     st.file_format, st.color_mode, st.quality = 'WEBP', mode, quality
     im = bpy.data.images.new('_w_tmp', w, h, alpha=(mode == 'RGBA'))
     im.colorspace_settings.name = 'sRGB'
-    im.pixels.foreach_set(np.clip(arr_bottom_up, 0.0, 1.0).astype(np.float32).ravel())
+    im.pixels.foreach_set(np.clip(np.nan_to_num(arr_bottom_up), 0.0, 1.0).astype(np.float32).ravel())
     tmp_out = os.path.join(TMP, f'_webp_{os.path.basename(out_webp)}')
-    im.save_render(tmp_out, scene=sc)
+    with standard_view():
+        im.save_render(tmp_out, scene=sc)
     bpy.data.images.remove(im)
     safe_replace(tmp_out, out_webp)
-    vs.view_transform, vs.look, vs.exposure, st.file_format, st.color_mode, st.quality = saved
+    st.file_format, st.color_mode, st.quality = saved
     return out_webp
 
 def save_linear_rgba_lossless(arr_bottom_up, out_path):
@@ -928,8 +1101,14 @@ def save_linear_rgba_lossless(arr_bottom_up, out_path):
             Image.fromarray(u8, mode='RGBA').save(tmp_out, format='WEBP', lossless=True, exact=True, quality=100, method=6)
             safe_replace(tmp_out, out_path)
             return out_path
-        except Exception:
-            out_path = os.path.splitext(out_path)[0] + '.png'
+        except ImportError:
+            # Blender Python'unda Pillow yok: eskiden burada _n.png yazılıyor, eski _n.webp de yanında kalıyordu.
+            # Kalite 100 = kayıpsız WebP; standard_view() ile değerler olduğu gibi gider.
+            stale = os.path.splitext(out_path)[0] + '.png'
+            save_rgba_webp(arr_bottom_up, out_path, quality=100, mode='RGBA')
+            if os.path.exists(stale):
+                os.remove(stale)
+            return out_path
     im = bpy.data.images.new('_lin_tmp', w, h, alpha=True)
     im.colorspace_settings.name = 'Non-Color'
     im.pixels.foreach_set(np.clip(arr_bottom_up, 0.0, 1.0).astype(np.float32).ravel())
@@ -1059,12 +1238,69 @@ def _read_img_arr(p):
     bpy.data.images.remove(im)
     return arr.reshape(h, w, 4)
 
+class RenderBroken(RuntimeError):
+    """Çizim siyah, boş ya da NaN çıktı; dosya yazılmaz."""
+
+def frame_fault(a):
+    """Bozuk kare sebebi ya da None. a: (H, W, 4) ham çizim."""
+    if not np.isfinite(a).all():
+        return 'NaN'
+    vis = a[..., 3] > 0.5
+    if vis.sum() < 12:
+        return 'boş'
+    c = a[..., :3][vis]
+    if float(np.percentile(c.max(-1), 99)) < 0.03:
+        return 'siyah'
+    if float(c.std(0).max()) < 0.002 and vis.sum() > 400:
+        return 'tek renk'
+    return None
+
+def render_checked(path, tries=2):
+    """Çizer ve kareyi hemen denetler. İlk bozuk karede kalıcı GPU verisi bırakılıp yeniden denenir (OptiX bellek
+    taşmasında sonraki çizimler sessizce siyah dönebiliyor); yine bozuksa istisna, oyundaki dosya yerinde kalır."""
+    keep = sc.render.use_persistent_data
+    try:
+        for t in range(tries):
+            bpy.ops.render.render(write_still=True)
+            why = frame_fault(_read_img_arr(path)) if os.path.exists(path) else 'dosya yazılmadı'
+            if not why:
+                return
+            print(f'[denetim] {os.path.basename(path)}: {why}, deneme {t + 1}/{tries}')
+            sc.render.use_persistent_data = False
+    finally:
+        sc.render.use_persistent_data = keep
+    raise RenderBroken(f'{os.path.basename(path)}: {why}')
+
+# Yumuşak gölge ve gök örtmesi, izdüşüm sınırının dışına taşar; paysız kare altta düz çizgi hâlinde keser.
+def shadow_spill(bbox):
+    """Temel çevresindeki yumuşak halkanın payı (metre). Halka yükseklikle büyür: kampta ~0.17, kalede 0.34."""
+    return float(np.clip(0.07 * (bbox[3] - bbox[2]), 0.08, 0.34))
+
+def edge_fade(h, w, px):
+    """Kare kenarına px kala 1'den 0'a yumuşak inen çarpan."""
+    r = lambda n: np.clip((np.minimum(np.arange(n), np.arange(n)[::-1]) + 0.5) / max(1.0, px), 0.0, 1.0)
+    f = np.minimum(r(h)[:, None], r(w)[None, :]).astype(np.float32)
+    return f * f * (3.0 - 2.0 * f)
+
+def shadow_alpha(sh, fade_px):
+    """Gölge miktarı (0..1) → alfa. Geniş güneş gölgesi yarı saydam kalır; yalnız temas yeri koyulaşır ki yapı yere otursun."""
+    a = 0.54 * (1.0 - np.exp(-sh * 1.35 / 0.54))
+    if NEW_LOOK:
+        t = np.clip((sh - 0.66) / 0.30, 0.0, 1.0)
+        a = a + 0.13 * t * t * (3.0 - 2.0 * t)
+        a = a * edge_fade(*sh.shape, fade_px)
+    return a
+
 def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=None, transparent=True, fmt='PNG', render=True, emit_normal=False, normal_v2=None, foliage=False):
     show_only(colls, shadow)
     bpy.context.view_layer.update()
     if bbox is None:
         objs = [o for c in colls for o in c.all_objects]
         bbox = proj_bbox(objs, anchor, shadow)
+        if shadow and NEW_LOOK:
+            g = proj_bbox(objs, anchor, False)       # gövdenin kendi sınırı: halka gölge izdüşümüne değil gövdeye eklenir
+            s = shadow_spill(g)
+            bbox = [min(bbox[0], g[0] - s), max(bbox[1], g[1] + s), min(bbox[2], g[2]), max(bbox[3], g[3] + s)]
     if fit:
         k = (fit - 2 * pad) / max(bbox[1] - bbox[0], bbox[3] - bbox[2]) / PPU1
     ppu = PPU1 * k
@@ -1110,7 +1346,7 @@ def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=N
             sc.render.filepath = tmp_raw
             restore = _single_pass_compositor(pref, want_shadow=shadow, want_normal=True, want_snow_v2=use_v2)
             try:
-                bpy.ops.render.render(write_still=True)
+                render_checked(tmp_raw)
             finally:
                 restore()
             # 1) Saf nesne alfası (gölge yok) + Shadow Catcher'dan temiz soğuk temas gölgesini beauty PNG'ye işle
@@ -1120,7 +1356,7 @@ def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=N
                 s_arr = _read_img_arr(s_exr)
                 lum = 0.2126 * s_arr[..., 0] + 0.7152 * s_arr[..., 1] + 0.0722 * s_arr[..., 2]
                 sh = np.clip((1.0 - lum - 0.04) / 0.96, 0.0, 1.0)
-                sh_a = 0.54 * (1.0 - np.exp(-sh * 1.35 / 0.54))
+                sh_a = shadow_alpha(sh, 0.9 * shadow_spill(bbox) * ppu * ss)
                 A2 = obj_alpha + (1.0 - obj_alpha) * sh_a
                 tint = np.array([0.04, 0.06, 0.11], np.float32)
                 pre = b_arr[..., :3] * obj_alpha[..., None] + ((1.0 - obj_alpha) * sh_a)[..., None] * tint
@@ -1135,11 +1371,9 @@ def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=N
                 im_b = bpy.data.images.new('_b_comp', resx, resy, alpha=True)
                 im_b.colorspace_settings.name = 'sRGB'
                 im_b.pixels.foreach_set(np.clip(comp, 0.0, 1.0).astype(np.float32).ravel())
-                vs_s = (sc.view_settings.view_transform, sc.view_settings.look, sc.view_settings.exposure)
-                sc.view_settings.view_transform, sc.view_settings.look, sc.view_settings.exposure = 'Standard', 'None', 0.0
                 sc.render.resolution_x, sc.render.resolution_y = resx, resy
-                im_b.save_render(tmp_comp, scene=sc)
-                sc.view_settings.view_transform, sc.view_settings.look, sc.view_settings.exposure = vs_s
+                with standard_view():
+                    im_b.save_render(tmp_comp, scene=sc)
                 bpy.data.images.remove(im_b)
                 safe_replace(tmp_comp, path)
                 if os.path.exists(tmp_raw):
@@ -1173,18 +1407,16 @@ def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=N
         else:
             tmp_out = os.path.join(TMP, f'_rv_{os.path.basename(path)}')
             sc.render.filepath = tmp_out
-            bpy.ops.render.render(write_still=True)
+            render_checked(tmp_out)
             if ss > 1:
                 arr_o = lanczos_downscale(_read_img_arr(tmp_out), resx, resy, unsharp=True)
                 im_o = bpy.data.images.new('_rv_ss', resx, resy, alpha=(fmt == 'PNG'))
                 im_o.colorspace_settings.name = 'sRGB'
                 im_o.pixels.foreach_set(np.clip(arr_o, 0.0, 1.0).astype(np.float32).ravel())
-                vs_s = (sc.view_settings.view_transform, sc.view_settings.look, sc.view_settings.exposure)
-                sc.view_settings.view_transform, sc.view_settings.look, sc.view_settings.exposure = 'Standard', 'None', 0.0
                 sc.render.resolution_x, sc.render.resolution_y = resx, resy
                 tmp_ds = os.path.join(TMP, f'_rvds_{os.path.basename(path)}')
-                im_o.save_render(tmp_ds, scene=sc)
-                sc.view_settings.view_transform, sc.view_settings.look, sc.view_settings.exposure = vs_s
+                with standard_view():
+                    im_o.save_render(tmp_ds, scene=sc)
                 bpy.data.images.remove(im_o)
                 if os.path.exists(tmp_out):
                     os.remove(tmp_out)
@@ -1194,7 +1426,7 @@ def render_view(path, colls, anchor, k=2.0, shadow=True, pad=8, bbox=None, fit=N
     return out_info
 
 def rel(p):
-    return os.path.relpath(p, os.path.join(ROOT, 'client')).replace('\\', '/')
+    return os.path.relpath(p, os.path.dirname(OUT)).replace('\\', '/')      # her zaman 'assets/…'
 
 def assemble(grid, out_path, fw, fh, cols):
     rows = len(grid)
@@ -1223,43 +1455,24 @@ for _part in WORLD_PARTS:
         exec(compile(open(_p, encoding='utf-8').read(), _p, 'exec'))
 
 # ================================================================ main
+def save_manifest(man, mpath=None):
+    """Önce yanına yaz, sonra yerine geçir: çizim yarıda öldürülürse manifest bozulmaz."""
+    mpath = mpath or os.path.join(OUT, 'manifest.json')
+    with open(mpath + '.tmp', 'w') as fh:
+        json.dump(man, fh, indent=1)
+    safe_replace(mpath + '.tmp', mpath)
+
 def main():
     setup_scene()
     mpath = os.path.join(OUT, 'manifest.json')
     man = json.load(open(mpath)) if os.path.exists(mpath) else {}
     man['ppu'] = PPU1
     def _flush():
-        with open(mpath, 'w') as fh:
-            json.dump(man, fh, indent=1)
-    if want('icons'):
-        render_profile('icons')
-        render_icons(man)
-        render_profile('world')
-        _flush()
-    if want('ui'):
-        render_profile('icons')
-        render_ui(man)
-        render_profile('world')
-        _flush()
-    if want('clouds'):
-        render_profile('world')
-        render_clouds(man)
-        _flush()
-    if want('flames'):
-        render_profile('flames')
-        render_flames(man)
-        render_profile('world')
-        _flush()
-    if want('snowfx'):
-        render_profile('snowfx')
-        render_snow_fx(man)
-        render_profile('world')
-        _flush()
-    if want('cards'):
-        render_profile('icons')
-        render_cards(man)
-        render_profile('world')
-        _flush()
+        save_manifest(man, mpath)
+    for name, fn, prof in (('icons', render_icons, 'icons'), ('ui', render_ui, 'icons'), ('clouds', render_clouds, 'world'),
+                           ('flames', render_flames, 'flames'), ('snowfx', render_snow_fx, 'snowfx'), ('cards', render_cards, 'icons')):
+        if want(name):
+            run_stage(name, fn, man, prof)
     if want('units'):
         render_units(man)
         _flush()
@@ -1292,10 +1505,13 @@ def main():
         render_arena(man)
     if 'biomes' in TARGETS:
         render_biomes(man)
+        _flush()
     if 'props3d' in TARGETS:
         render_props3d(man)
+        _flush()
     if 'blitz_structures' in TARGETS:
         render_blitz_structures(man)
+        _flush()
     if 'continent' in TARGETS:
         render_continent(man)
     if 'torchkit' in TARGETS:
@@ -1306,8 +1522,9 @@ def main():
     if 'handtrack' in TARGETS:
         hand_track(man)
         _flush()
-    with open(mpath, 'w') as fh:
-        json.dump(man, fh, indent=1)
+    if 'trial' in TARGETS:
+        render_trial(man)
+    _flush()
     print('DONE', mpath)
 
 # Birlik iskeletleri ve animasyonları (render_units / render_troops / render_poses / closeup / repack)
