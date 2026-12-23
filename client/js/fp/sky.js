@@ -1,0 +1,481 @@
+// Komutan gözü: gökyüzü, ışık ve sis. fp.env'in tek yazarı.
+//
+//  * SİS bütün modüllerde ortaktır: three'nin fog_* parçaları burada, modül yüklenirken değiştirilir. fog: true olan her malzeme
+//    (ShaderMaterial'da uniforms'a THREE.UniformsLib.fog eklenmeli) uzaklık + alçak zemin sisi alır; rengi bakılan yöndeki
+//    ufkun rengidir, bu yüzden uzak nesne gökyüzüne karışır.
+//  * Gölgelendirici yazan modül: ATMO (GLSL) + atmo (paylaşılan uniform nesneleri) → fpHaze(yön), fpFogAmount(ışın), fpSky(yön).
+//    ATMO kullanan malzemede fog: false kalmalı (aynı işlevler iki kez tanımlanmasın).
+//  * Gece değeri kuşbakışıyla aynıdır (scene.dayNight.night, yoksa nightFromSeason).
+//  * Ortam yansıması (scene.environment) yalnız ışık gözle görülür değişince, 7 kareye bölünerek yenilenir.
+import * as THREE from '../../vendor/three.module.js';
+import { fp } from './state.js';
+import { clamp01, lerp, damp, smoothstep, noise1, fbm2 } from './mathpool.js';
+import { nightFromSeason } from '../daynight.js';
+import { store } from '../store.js';
+import { loadPack } from './pack.js';
+
+// ---------------------------------------------------------------- ortak sis (malzemeler derlenmeden önce)
+
+const fogData = new Float32Array(12);   // [0] ışık yönü, w: ışığa doğru parlama · [1] parlama rengi, w: yükseklik sönümü · [2] x: zemin sisi yoğunluğu, y: taban yüksekliği
+const HAZE = /* glsl */`
+uniform vec3 fogColor; uniform float fogDensity;
+uniform vec4 fpFog[3];
+vec3 fpHaze(vec3 d) {
+  float m = max(dot(d, fpFog[0].xyz), 0.0);
+  return mix(fogColor, fpFog[1].rgb, clamp(fpFog[0].w * (m * m * 0.45 + pow(m, 10.0) * 0.55), 0.0, 1.0));
+}
+// ray: kameradan noktaya. Uzaklık sisi + yere yakın yoğunlaşan alçak sis (üstel yoğunluğun kapalı çözümü)
+float fpFogAmount(vec3 ray) {
+  float l2 = dot(ray, ray), k = fpFog[1].w * ray.y;
+  float low = fpFog[2].x * exp(-fpFog[1].w * (cameraPosition.y - fpFog[2].y)) * sqrt(l2) * (abs(k) > 0.001 ? (1.0 - exp(-k)) / k : 1.0);
+  return 1.0 - exp(-fogDensity * fogDensity * l2 - low);
+}`;
+const C = THREE.ShaderChunk;
+C.fog_pars_vertex = '#ifdef USE_FOG\n\tvarying vec3 vFogRay;\n#endif';
+C.fog_vertex = '#ifdef USE_FOG\n\tvFogRay = mvPosition.xyz * mat3(viewMatrix);\n#endif';   // kameradan noktaya, dünya ekseninde
+C.fog_pars_fragment = `#ifdef USE_FOG\n${HAZE}\nvarying vec3 vFogRay;\n#endif`;
+C.fog_fragment = '#ifdef USE_FOG\n\tfloat fogFactor = fpFogAmount(vFogRay);\n\tgl_FragColor.rgb = mix(gl_FragColor.rgb, fpHaze(normalize(vFogRay)), fogFactor);\n#endif';
+const fogUniform = { value: fogData };  // tiplenmiş dizi: three'nin uniform kopyaları aynı diziyi gösterir
+THREE.UniformsLib.fog.fpFog = fogUniform;
+for (const k in THREE.ShaderLib) if (THREE.ShaderLib[k].uniforms.fogColor) THREE.ShaderLib[k].uniforms.fpFog = fogUniform;
+
+// ---------------------------------------------------------------- paylaşılan uniform'lar
+
+const fog = new THREE.FogExp2(0xffffff, 0.01);
+const v3 = () => ({ value: new THREE.Vector3() }), col = () => ({ value: new THREE.Color() }), num = (v = 0) => ({ value: v });
+export const atmo = {
+  fogColor: { value: fog.color }, fogDensity: num(fog.density), fpFog: fogUniform,
+  uZenith: col(), uLow: col(), uGlow: col(),       // gök tepesi, ufuk üstü, güneş çevresi parlaması
+  uSunDir: v3(), uMoonDir: v3(),                   // gökteki daireler
+  uLightDir: v3(), uLight: col(), uAmbient: col(), // yüzeye düşen ışık (renk × şiddet)
+  uCloudLit: col(), uCloudDark: col(),
+  uCover: num(), uNight: num(), uSnow: num(), uTime: num(), uWind: { value: new THREE.Vector2() },
+  uNoise: { value: null },                         // döşenebilir gürültü: r iri küme, g ince ayrıntı, b tel bulut, a dalga yüksekliği
+};
+export const ATMO = /* glsl */`
+${HAZE}
+uniform vec3 uZenith, uLow, uGlow, uSunDir, uMoonDir, uLightDir, uLight, uAmbient, uCloudLit, uCloudDark;
+uniform float uCover, uNight, uSnow, uTime; uniform vec2 uWind; uniform sampler2D uNoise;
+vec3 fpSky(vec3 d) {
+  float y = max(d.y, 0.0), m = max(dot(d, uSunDir), 0.0);
+  vec3 c = mix(uLow, uZenith, 1.0 - exp(-y * 2.7));
+  c += uGlow * (0.16 * pow(m, 5.0) + 0.5 * pow(m, 60.0));
+  return mix(c, fpHaze(d), exp(-y * 12.0));
+}`;
+
+// ---------------------------------------------------------------- gürültü dokusu (ekran kartında bir kez pişer)
+
+const FULL = 'varying vec2 vUv; void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+const NOISE = /* glsl */`
+varying vec2 vUv;
+vec2 h2(vec2 p) { p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3))); return fract(sin(p) * 43758.5453); }
+float vn(vec2 p, vec2 n) {                        // n hücrede bir döşenen değer gürültüsü
+  vec2 i = floor(p), f = fract(p); f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  #define H(a, b) h2(mod(i + vec2(a, b), n)).x
+  return mix(mix(H(0., 0.), H(1., 0.), f.x), mix(H(0., 1.), H(1., 1.), f.x), f.y);
+}
+float wo(vec2 p, float n) {
+  vec2 i = floor(p), f = fract(p); float d = 1.0;
+  for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) { vec2 g = vec2(x, y), r = g + h2(mod(i + g, n)) - f; d = min(d, dot(r, r)); }
+  return 1.0 - sqrt(d);
+}
+void main() {
+  float f = 0.0, a = 0.5, n = 5.0;
+  for (int o = 0; o < 6; o++) { f += a * vn(vUv * n + float(o) * 7.0, vec2(n)); a *= 0.5; n *= 2.0; }
+  float w = wo(vUv * 7.0, 7.0) * 0.6 + wo(vUv * 14.0, 14.0) * 0.28 + wo(vUv * 28.0, 28.0) * 0.12;
+  float e = wo(vUv * 12.0, 12.0) * 0.5 + wo(vUv * 26.0, 26.0) * 0.3 + wo(vUv * 52.0, 52.0) * 0.2;
+  float c = 0.0; a = 0.5; n = 4.0;
+  for (int o = 0; o < 5; o++) { c += a * vn(vUv * vec2(n, n * 4.0) + float(o) * 3.0, vec2(n, n * 4.0)); a *= 0.55; n *= 2.0; }
+  float s = 0.0; a = 0.5; n = 6.0;
+  for (int o = 0; o < 5; o++) { s += a * (1.0 - abs(vn(vUv * n + 11.0 * float(o), vec2(n)) * 2.0 - 1.0)); a *= 0.5; n *= 2.0; }
+  gl_FragColor = vec4(clamp(f * 0.62 + w * 0.5 - 0.12, 0.0, 1.0), e, c, s);
+}`;
+
+function bakeNoise(renderer) {
+  const rt = new THREE.WebGLRenderTarget(512, 512, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy: 4 });
+  const mat = new THREE.ShaderMaterial({ vertexShader: FULL, fragmentShader: NOISE, depthTest: false, depthWrite: false });
+  const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+  const m = new THREE.Mesh(geo, mat);
+  m.frustumCulled = false;
+  renderer.setRenderTarget(rt);
+  renderer.render(m, new THREE.Camera());
+  renderer.setRenderTarget(null);
+  geo.dispose(); mat.dispose();
+  return rt;
+}
+
+// ---------------------------------------------------------------- kubbe
+
+const DOME_VERT = /* glsl */`
+varying vec3 vDir;
+void main() {
+  vDir = position;
+  gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
+  gl_Position.z = gl_Position.w;                 // en uzak derinlik: önünde bir şey olan piksel hiç hesaplanmaz
+}`;
+const DOME = /* glsl */`
+${ATMO}
+varying vec3 vDir;
+#ifndef ENV
+float h3(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+vec3 stars(vec3 d) {
+  vec3 p = d * 95.0, i = floor(p), f = fract(p) - 0.5;
+  float h = h3(i);
+  if (h < 0.94) return vec3(0.0);
+  float s = h3(i + 7.0), r = length(f - (vec3(h3(i + 1.0), h3(i + 2.0), h3(i + 3.0)) - 0.5) * 0.5);
+  float tw = 0.72 + 0.28 * sin(uTime * (1.5 + s * 3.0) + h * 900.0);
+  return mix(vec3(0.62, 0.75, 1.0), vec3(1.0, 0.86, 0.7), s * s) * smoothstep(0.24, 0.02, r) * (0.35 + 2.6 * pow(s, 5.0)) * tw;
+}
+// Yumuşak hacimli bulut: kalınlığı değişen bir katmanın içinde kısa yürüyüş. İri küme (bulanık mip) nerede bulut olduğunu,
+// ince gürültü yalnız kenarın kıvrımını belirler; ışığa doğru bir örnek kendi gölgesini verir.
+// Dönen: rgb = ışık (geçirgenlikle çarpılmış), a = geçirgenlik
+vec4 clouds(vec3 d) {
+  vec2 dir = d.xz / (max(d.y, 0.0) + 0.13), sun = uLightDir.xz * 0.03;
+  float lod = clamp(log2(length(fwidth(dir)) * 52.0), 0.0, 6.0);          // döngüde türev alınmaz
+  if (d.y < 0.015) return vec4(0.0, 0.0, 0.0, 1.0);
+  float thr = mix(0.62, 0.36, uCover) - 0.14 * smoothstep(0.7, 1.0, uCover), T = 1.0, lit = 0.0, sum = 0.0;
+  float jit = fract(52.9829 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584))));
+  for (int s = 0; s < CLOUD_STEPS; s++) {
+    float h = (float(s) + jit) / float(CLOUD_STEPS);
+    vec2 p = dir * (1.0 + h * 0.05) * 0.10 + uWind;
+    float n = textureLod(uNoise, p, max(lod, 3.5)).r + (textureLod(uNoise, p * 2.6 + 0.37, lod + 1.4).r - 0.46) * 0.42
+            + (textureLod(uNoise, p * 4.3 + uWind * 1.5 + h * 0.03, lod + 2.1).g - 0.5) * 0.17;
+    float edge = thr + h * h * 0.16 + (1.0 - h) * (1.0 - h) * (1.0 - h) * 0.05;       // düz taban, kubbeli tepe
+    float den = smoothstep(0.0, 0.16, n - edge);
+    if (den > 0.0) {
+      float sh = max(textureLod(uNoise, p + sun, max(lod, 3.0)).r - edge + 0.04, 0.0);
+      float a = 1.0 - exp(-den * 9.0 / float(CLOUD_STEPS));
+      lit += T * a * exp(-sh * 9.0) * (0.45 + 0.65 * h);
+      sum += T * a;
+      T *= 1.0 - a;
+      if (T < 0.03) break;
+    }
+  }
+  vec2 cp = d.xz / (d.y + 0.35) * 0.26 + uWind * 0.4;                       // yüksek tel bulut: yalnız kimi bölgede
+  float ci = smoothstep(0.42, 0.80, texture2D(uNoise, cp).b) * smoothstep(0.42, 0.60, texture2D(uNoise, cp.yx * 0.45 + 0.6).r) * 0.13 * T;
+  float m = max(dot(d, uLightDir), 0.0);
+  vec3 c = uCloudDark * sum + uCloudLit * (lit + ci) * (1.0 + 1.6 * pow(m, 9.0) * T);
+  float a = sum + ci, fade = smoothstep(0.015, 0.20, d.y), low = smoothstep(0.0, 0.07, d.y);
+  return vec4(mix(fpHaze(d) * a, c, fade) * low, 1.0 - a * low);
+}
+#endif
+void main() {
+  vec3 d = normalize(vDir), c = fpSky(d);
+  #ifdef ENV                                      // yansıma haritası: bulut ortalaması + aşağıda yerden seken ışık
+    c = mix(c, uCloudDark + uCloudLit * 0.35, uCover * 0.55 * smoothstep(0.05, 0.4, d.y));
+    c = mix(c, uAmbient * uGround + uLight * uGround * max(uLightDir.y, 0.0) * 0.32, smoothstep(0.03, -0.12, d.y));
+  #else
+    vec4 cl = clouds(d);
+    if (uNight > 0.01) {
+      float up = smoothstep(0.02, 0.35, d.y) * uNight;
+      vec3 s = stars(d);
+      float off = dot(d, normalize(vec3(0.62, 0.30, -0.72)));           // samanyolu: ince yapılı, ortası tozlu kuşak
+      float dust = texture2D(uNoise, d.xy * 1.1 + 0.2).r * 0.6 + texture2D(uNoise, d.zy * 2.3).g * 0.4;
+      float band = exp(-off * off * 26.0) * smoothstep(0.34, 0.78, dust) * (1.0 - 0.55 * exp(-off * off * 260.0));
+      c += (s * (1.0 + 1.5 * band) + vec3(0.085, 0.10, 0.155) * band) * up;
+      float a = acos(clamp(dot(d, uMoonDir), -1.0, 1.0)), R = 0.040;
+      vec3 e = normalize(cross(uMoonDir, vec3(0.0, 1.0, 0.0)));
+      vec2 q = vec2(dot(d, e), dot(d, cross(e, uMoonDir))) / R;
+      float disc = smoothstep(R, R * 0.95, a);
+      float sea = texture2D(uNoise, q * 0.13 + 0.31).r;
+      vec3 moon = vec3(1.0, 0.96, 0.86) * mix(0.42, 1.15, smoothstep(0.36, 0.66, sea)) * (1.0 - 0.35 * dot(q, q)) * smoothstep(-1.15, 0.2, q.x * 0.8 + q.y * 0.4 + 0.25);
+      c = mix(c, moon * 1.9, disc * uNight);
+      c += vec3(0.42, 0.56, 0.95) * uNight * (0.20 * exp(-a * 9.0) + 0.30 * exp(-a * 32.0)) * (1.0 - disc);
+    }
+    float sa = acos(clamp(dot(d, uSunDir), -1.0, 1.0));
+    c += uGlow * 14.0 * smoothstep(0.030, 0.024, sa) * smoothstep(-0.02, 0.01, d.y);
+    c = c * cl.a + cl.rgb;
+  #endif
+  gl_FragColor = vec4(c, 1.0);
+}`;
+
+// ---------------------------------------------------------------- ufuktaki dağlar (denizin ötesinde, pusun içinden yükselir)
+
+const RANGE_VERT = /* glsl */`
+attribute vec3 nrm; varying vec3 vP, vN; varying float vH;
+void main() {
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vP = w.xyz - cameraPosition; vN = nrm; vH = position.y;
+  gl_Position = projectionMatrix * viewMatrix * w;
+  gl_Position.z = gl_Position.w * 0.99999;       // görüş uzaklığının ötesinde ama göğün önünde
+}`;
+const RANGE = /* glsl */`
+${ATMO}
+varying vec3 vP, vN; varying float vH;
+uniform vec3 uForest;
+void main() {
+  vec3 d = normalize(vP), w = vP + cameraPosition;
+  float t = texture2D(uNoise, w.xz * 0.0045 + w.y * 0.003).g, t2 = texture2D(uNoise, vec2(atan(w.z, w.x) * 9.0, w.y * 0.012)).a;
+  vec3 n = normalize(vN + vec3(t - 0.5, 0.0, t2 - 0.5) * 1.3);
+  float slope = n.y, line = mix(125.0, 8.0, uSnow) + (t - 0.5) * 60.0;
+  vec3 c = mix(vec3(0.115, 0.115, 0.13) * (0.6 + t2 * 0.8), uForest * (0.6 + t * 0.7), smoothstep(0.35, 0.62, slope) * smoothstep(95.0, 35.0, vH));
+  c = mix(c, vec3(0.78, 0.82, 0.90), smoothstep(line - 10.0, line + 14.0, vH) * smoothstep(0.22, 0.5, slope + 0.12));
+  c *= uAmbient * (0.55 + 0.45 * n.y) + uLight * max(dot(n, uLightDir), 0.0);
+  float far = smoothstep(700.0, 1500.0, length(w.xz));
+  float f = mix(0.46, 0.76, far) + uCover * 0.10;
+  f = mix(1.0, f, smoothstep(-6.0, 70.0, vH));   // etekler pusa gömülü
+  gl_FragColor = vec4(mix(c, mix(fpHaze(d), fpSky(vec3(d.x, d.y + 0.05, d.z)), 0.35 * smoothstep(0.0, 90.0, vH)), min(f, 1.0)), 1.0);
+}`;
+
+function buildRange() {
+  const N = 540, M = 26, R0 = 700, R1 = 1600;
+  const pos = new Float32Array((N + 1) * M * 3), idx = new Uint32Array(N * (M - 1) * 6);
+  for (let j = 0, k = 0; j < M; j++) for (let i = 0; i <= N; i++) {
+    const a = ((i % N) / N) * Math.PI * 2, f = j / (M - 1), r = lerp(R0, R1, f);
+    const x = Math.cos(a) * r, z = Math.sin(a) * r, n = fbm2(x * 0.0034 + 40, z * 0.0034 + 40, 6);
+    const ridge = 1 - Math.abs(n * 2 - 1);                               // sivri sırtlar
+    const mass = smoothstep(0.36, 0.62, fbm2(Math.cos(a) * 1.9 + 9, Math.sin(a) * 1.9 + 9, 2));   // kimi yönde açık deniz
+    const env = 0.30 * Math.exp(-(((f - 0.16) / 0.12) ** 2)) + 0.72 * Math.exp(-(((f - 0.5) / 0.15) ** 2)) + Math.exp(-(((f - 0.86) / 0.13) ** 2));
+    pos[k++] = x; pos[k++] = -26 + env * (26 + (45 + 190 * ridge ** 2.4) * mass); pos[k++] = z;
+  }
+  for (let j = 0, k = 0; j < M - 1; j++) for (let i = 0; i < N; i++) {
+    const a = j * (N + 1) + i, b = a + N + 1;
+    idx[k++] = a; idx[k++] = a + 1; idx[k++] = b; idx[k++] = a + 1; idx[k++] = b + 1; idx[k++] = b;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.computeVertexNormals();
+  g.setAttribute('nrm', g.getAttribute('normal'));
+  g.deleteAttribute('normal');
+  return g;
+}
+
+// ---------------------------------------------------------------- renk düzeni
+
+const c3 = (h) => new THREE.Color(h);
+const S5 = ['spring', 'summer', 'autumn', 'frost', 'winter'];
+// Gündüz: gök tepesi, ufuk üstü, pus, güneş rengi/şiddeti/yüksekliği (derece), yerden seken renk, bulut örtüsü, sis çarpanı, zemin sisi
+const DAY = [
+  { zenith: c3('#2c6fcb'), low: c3('#86bfec'), haze: c3('#a3c6e2'), sun: c3('#fff0d4'), I: 3.5, el: 43, ground: c3('#5d7038'), cover: 0.46, fog: 0.95, mist: 0.0016, forest: c3('#3d5c33') },
+  { zenith: c3('#1f62c4'), low: c3('#7db9ea'), haze: c3('#b0cce0'), sun: c3('#ffe8bd'), I: 3.9, el: 50, ground: c3('#6d7436'), cover: 0.34, fog: 0.85, mist: 0.0010, forest: c3('#465e30') },
+  { zenith: c3('#3f74b4'), low: c3('#a5c3d4'), haze: c3('#d3bd9b'), sun: c3('#ffd193'), I: 3.6, el: 27, ground: c3('#7d6232'), cover: 0.50, fog: 1.05, mist: 0.0030, forest: c3('#76542a') },
+  { zenith: c3('#4f739f'), low: c3('#8fabc4'), haze: c3('#a9b9c6'), sun: c3('#ffe2c0'), I: 2.9, el: 26, ground: c3('#6b6f62'), cover: 0.62, fog: 1.15, mist: 0.0040, forest: c3('#5a6152') },
+  { zenith: c3('#5585bf'), low: c3('#93b8da'), haze: c3('#b2c8dc'), sun: c3('#fff0dc'), I: 2.9, el: 29, ground: c3('#aab8c8'), cover: 0.54, fog: 1.15, mist: 0.0030, forest: c3('#6d7f86') },
+];
+const DUSK = { zenith: c3('#284a78'), low: c3('#9f8c8e'), haze: c3('#9a8786'), sun: c3('#ff9a50'), glow: c3('#ff9648') };   // güneşin yanı turuncu, karşısı soğuk
+const NIGHT = { zenith: c3('#0a1226'), low: c3('#1a2b48'), haze: c3('#243752'), moon: c3('#b8cdf6') };
+const GRAY = c3('#8d99a4');
+
+const w5 = new Float32Array(5), target5 = new Float32Array(5);
+const day = { zenith: c3(0), low: c3(0), haze: c3(0), sun: c3(0), ground: c3(0), forest: c3(0) }, dayN = { I: 0, el: 0, cover: 0, fog: 0, mist: 0 };
+const tmp = c3(0);
+const AZ_SUN = Math.atan2(0.52, -0.45), AZ_MOON = Math.atan2(-0.80, 0.50);
+
+/** scene.js _computeSoftSeasonState ile aynı geçiş eğrileri */
+function seasonTarget() {
+  const s = store.season || 'spring', p = clamp01(Number(store.seasonProgress) || 0);
+  target5.fill(0);
+  let a = 0, b = 0;
+  if (s === 'winter') { a = 3; b = p < 0.65 ? smoothstep(0, 0.65, p) : 1; }
+  else { a = S5.indexOf(s); b = s === 'autumn' ? smoothstep(0.42, 1, p) : smoothstep(0.45, 1, p); }
+  target5[a] = 1 - b; target5[a + 1] = b;
+}
+const bump = (p, a, b, k) => smoothstep(a, a + k, p) * (1 - smoothstep(b - k, b, p));
+/** Hava olayı oyun saatinden hesaplanır: bütün oyuncularda aynı anda yağar. Yağmur yalnız gündüz pencerelerinde. */
+function rainTarget() {
+  const s = store.season, p = Number(store.seasonProgress) || 0;
+  return s === 'spring' ? 0.8 * bump(p, 0.40, 0.66, 0.05) : s === 'autumn' ? bump(p, 0.46, 0.72, 0.05) : 0;
+}
+function nightTarget() {
+  const s = store.scene, f = s?._forceNight, n = s?.dayNight?.night;
+  return Number.isFinite(f) ? f : Number.isFinite(n) ? n : nightFromSeason(store.season || 'spring', clamp01(Number(store.seasonProgress) || 0));
+}
+
+/** out = a·x + b·y + c·z */
+function mix3(out, a, x, b, y, c, z) {
+  return out.setRGB(a.r * x + b.r * y + c.r * z, a.g * x + b.g * y + c.g * z, a.b * x + b.b * y + c.b * z);
+}
+function dirTo(out, az, el) {
+  const e = el * Math.PI / 180, c = Math.cos(e);
+  return out.set(Math.cos(az) * c, Math.sin(e), Math.sin(az) * c);
+}
+
+let dome, range, hemi, noiseRt, cubeRt, cubeCam, envScene, pmrem, envRt, envMat;
+let envStep = -1, qualityVersion = -1, tierFog = 0.0106;
+let night = 0, rain = 0;
+const envKey = new Float32Array(8), envNow = new Float32Array(8);
+
+/** Bütün ışık ve gök renklerini anlık duruma göre yazar. Bellek ayırmaz. */
+function paint(ctx) {
+  const env = fp.env, U = atmo;
+  for (const k in day) {
+    let r = 0, g = 0, b = 0;
+    for (let i = 0; i < 5; i++) { const c = DAY[i][k], w = w5[i]; r += c.r * w; g += c.g * w; b += c.b * w; }
+    day[k].setRGB(r, g, b);
+  }
+  for (const k in dayN) { let v = 0; for (let i = 0; i < 5; i++) v += DAY[i][k] * w5[i]; dayN[k] = v; }
+
+  const n = night, wNight = smoothstep(0.45, 1, n), wDay = 1 - smoothstep(0, 0.42, n), wDusk = Math.max(0, 1 - wDay - wNight);
+  const over = clamp01(rain * 0.95 + env.snow * 0.45);          // kapalı hava
+  const clear = 1 - over;
+
+  mix3(U.uZenith.value, day.zenith, wDay, DUSK.zenith, wDusk, NIGHT.zenith, wNight);
+  mix3(U.uLow.value, day.low, wDay, DUSK.low, wDusk, NIGHT.low, wNight);
+  mix3(fog.color, day.haze, wDay, DUSK.haze, wDusk, NIGHT.haze, wNight);
+  // Kapalı havada gök griye döner ve kararır
+  tmp.copy(GRAY).multiplyScalar(wDay + wDusk * 0.45 + wNight * 0.035);
+  U.uZenith.value.lerp(tmp, over * 0.72).multiplyScalar(1 - over * 0.12);
+  U.uLow.value.lerp(tmp, over * 0.7);
+  fog.color.lerp(tmp, over * 0.55);
+
+  // Gökteki güneş alacakaranlıkta ufka iner, ay karşı yönden yükselir
+  dirTo(U.uSunDir.value, AZ_SUN, lerp(dayN.el, -7, smoothstep(0, 0.55, n)));
+  dirTo(U.uMoonDir.value, AZ_MOON, lerp(4, 25, smoothstep(0.45, 1, n)));
+  const sunI = dayN.I * (1 - smoothstep(0.26, 0.5, n)) * (1 - over * 0.72), moonI = 1.65 * smoothstep(0.5, 0.85, n) * (1 - over * 0.5);
+  const moon = n > 0.5;
+  // Işık en çok 11° alçalır; altında gölgeler sonsuza uzar
+  if (moon) dirTo(ctx.sunDir, AZ_MOON, 44); else dirTo(ctx.sunDir, AZ_SUN, Math.max(11, lerp(dayN.el, 6, smoothstep(0, 0.5, n))));
+  ctx.sun.intensity = moon ? moonI : sunI;
+  if (moon) ctx.sun.color.copy(NIGHT.moon); else ctx.sun.color.copy(day.sun).lerp(DUSK.sun, smoothstep(0.02, 0.34, n));
+  U.uLightDir.value.copy(ctx.sunDir);
+  U.uLight.value.copy(ctx.sun.color).multiplyScalar(ctx.sun.intensity / Math.PI);
+
+  // Güneş çevresi ve ufuk parlaması
+  U.uGlow.value.copy(day.sun).lerp(DUSK.glow, smoothstep(0, 0.3, n)).multiplyScalar((1 - smoothstep(0.4, 0.62, n)) * clear * clear);
+  const L = moon ? U.uMoonDir.value : U.uSunDir.value;
+  fogData[0] = L.x; fogData[1] = L.y; fogData[2] = L.z;
+  fogData[3] = (moon ? 0.35 * wNight : lerp(0.5, 0.95, smoothstep(0.05, 0.35, n)) * (1 - smoothstep(0.42, 0.5, n))) * clear;
+  if (moon) tmp.copy(NIGHT.haze).multiplyScalar(2.1); else tmp.copy(day.haze).lerp(day.sun, 0.55).multiplyScalar(1.12).lerp(DUSK.glow, smoothstep(0, 0.3, n));
+  fogData[4] = tmp.r; fogData[5] = tmp.g; fogData[6] = tmp.b;
+
+  // Sis: yüksekten bakarken (dalış) incelir ki 2B haritadan geçiş kesintisiz olsun
+  const cy = ctx.camera.position.y, high = 1 / (1 + Math.max(0, cy - 5) * 0.09);
+  fog.density = tierFog * lerp(dayN.fog, 1.12, n) * (1 + rain * 0.35 + env.snow * 0.45) * high;
+  U.fogDensity.value = fog.density;
+  fogData[7] = 0.42;
+  fogData[8] = (dayN.mist + 0.0045 * wDusk + 0.0040 * wNight + 0.004 * rain) * (1 + env.snow * 0.5) * high;
+  fogData[9] = 0;
+
+  // Ortam ışığı: gökten gelen + yerden seken. Yansıma haritası (scene.environment) bunun üstüne biner.
+  const amb = 0.80 * (1 + 0.55 * wDusk) * (1 + over * 0.35) * (1 - w5[4] * 0.30);   // kar kendi zemininden zaten çok ışık alır
+  hemi.color.copy(U.uLow.value).lerp(U.uZenith.value, 0.35);
+  hemi.color.lerp(tmp.setScalar(hemi.color.g), 0.35);              // gölgeler lacivert değil, serin gri
+  if (n > 0) hemi.color.lerp(tmp.setRGB(0.29, 0.37, 0.53), wNight * 0.8);
+  hemi.groundColor.copy(day.ground).multiplyScalar(lerp(0.75, 0.22, n));
+  hemi.intensity = amb;
+  U.uAmbient.value.copy(hemi.color).multiplyScalar(amb * 0.75);
+  ctx.scene.environmentIntensity = lerp(0.60, 1.2, wNight);
+  ctx.post.saturation = lerp(1.08, 0.84, wNight);                  // göz ay ışığında rengi az seçer
+
+  U.uCloudLit.value.copy(ctx.sun.color).multiplyScalar(moon ? 0.16 * wNight : lerp(1.05, 1.15, wDusk) * (1 - smoothstep(0.34, 0.5, n)) * (1 - over * 0.62));
+  U.uCloudDark.value.copy(U.uLow.value).lerp(U.uZenith.value, 0.45).multiplyScalar(lerp(0.78, 0.6, n) * (1 - rain * 0.30)).lerp(fog.color, 0.25);
+  U.uCover.value = clamp01(lerp(dayN.cover, dayN.cover * 0.75, wNight) + over * 0.55);
+  U.uNight.value = wNight * (1 - over * 0.75);
+  U.uSnow.value = w5[4] + w5[3] * 0.55 + w5[2] * 0.12;
+  range.material.uniforms.uForest.value.copy(day.forest);
+  envMat.uniforms.uGround.value.copy(day.ground);
+}
+
+/** Yansıma haritası: 6 yüz + süzme = 7 kare; step < 0 iken boşta */
+function envTick(ctx) {
+  envNow[0] = night; envNow[1] = rain; envNow[2] = fp.env.snow;
+  for (let i = 0; i < 5; i++) envNow[3 + i] = w5[i];
+  if (envStep < 0) {
+    let d = 0;
+    for (let i = 0; i < 8; i++) d = Math.max(d, Math.abs(envNow[i] - envKey[i]));
+    if (d < 0.05) return;
+    envKey.set(envNow);
+    envStep = 0;
+  }
+  if (envStep < 6) {
+    ctx.renderer.setRenderTarget(cubeRt, envStep);
+    ctx.renderer.render(envScene, cubeCam.children[envStep]);
+    ctx.renderer.setRenderTarget(null);
+    envStep++;
+  } else {
+    pmrem.fromCubemap(cubeRt.texture, envRt);
+    envStep = -1;
+  }
+}
+
+function applyQuality(ctx) {
+  qualityVersion = ctx.quality.version;
+  // Görüş uzaklığının sonunda nesne bütünüyle pusta: sınırda "belirme" görünmez
+  tierFog = 1.75 / ctx.quality.drawDist;
+  const steps = ctx.quality.tier === 'high' ? 10 : ctx.quality.tier === 'balanced' ? 7 : 4;
+  if (dome.material.defines.CLOUD_STEPS !== steps) { dome.material.defines.CLOUD_STEPS = steps; dome.material.needsUpdate = true; }
+}
+
+/** Hedef değerlere yaklaş; dt = sonsuz ise hemen otur */
+function settle(dt) {
+  seasonTarget();
+  for (let i = 0; i < 5; i++) w5[i] = damp(w5[i], target5[i], 0.8, dt);
+  night = damp(night, nightTarget(), 1.2, dt);
+  rain = damp(rain, rainTarget(), 0.35, dt);
+  const env = fp.env, t = (store.elapsed || 0);
+  env.night = night;
+  env.rain = rain;
+  env.snow = damp(env.snow, clamp01((w5[4] * 0.95 + w5[3] * 0.30) * (0.72 + 0.28 * noise1(t / 23, 5))), 0.5, dt);
+  env.wind = damp(env.wind, 0.28 + 0.14 * noise1(t / 7, 2) + 0.10 * noise1(t / 2.3, 3) + rain * 0.25 + env.snow * 0.18, 1.5, dt);
+}
+
+export default {
+  name: 'sky',
+
+  async init(ctx) {
+    ctx.scene.fog = fog;
+    noiseRt = bakeNoise(ctx.renderer);
+    atmo.uNoise.value = noiseRt.texture;
+
+    const ball = new THREE.IcosahedronGeometry(1, 3);
+    dome = new THREE.Mesh(ball, new THREE.ShaderMaterial({ vertexShader: DOME_VERT, fragmentShader: DOME, uniforms: { ...atmo }, defines: { CLOUD_STEPS: 10 }, side: THREE.BackSide, depthWrite: false }));
+    dome.name = 'fpSky';
+    dome.frustumCulled = false;
+    dome.renderOrder = 1000;            // opakların en sonuncusu: yalnız boş kalan pikseller boyanır
+    range = new THREE.Mesh(buildRange(), new THREE.ShaderMaterial({ vertexShader: RANGE_VERT, fragmentShader: RANGE, uniforms: { ...atmo, uForest: col() } }));
+    range.name = 'fpRange';
+    range.frustumCulled = false;
+    range.renderOrder = 999;
+    const { meta: M } = await loadPack(`assets/fp/map_${store.mapId}.kfp`);
+    range.position.set((M.x0 + M.x1) / 2, M.waterY, (M.z0 + M.z1) / 2);
+    hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1);
+    ctx.root.add(range, dome, hemi);
+
+    envScene = new THREE.Scene();
+    envMat = new THREE.ShaderMaterial({ vertexShader: DOME_VERT, fragmentShader: DOME.replace('varying vec3 vDir;', 'varying vec3 vDir; uniform vec3 uGround;'), uniforms: { ...atmo, uGround: col() }, defines: { ENV: 1 }, side: THREE.BackSide, depthWrite: false, depthTest: false });
+    const envDome = new THREE.Mesh(ball, envMat);
+    envDome.frustumCulled = false;
+    envScene.add(envDome);
+    cubeRt = new THREE.WebGLCubeRenderTarget(64, { type: THREE.HalfFloatType, generateMipmaps: false, depthBuffer: false });
+    cubeCam = new THREE.CubeCamera(0.1, 10, cubeRt);
+
+    applyQuality(ctx);
+    settle(1e9);
+    paint(ctx);
+    cubeCam.update(ctx.renderer, envScene);
+    pmrem = new THREE.PMREMGenerator(ctx.renderer);
+    envRt = pmrem.fromCubemap(cubeRt.texture);
+    ctx.scene.environment = envRt.texture;
+    envKey[0] = night; envKey[1] = rain; envKey[2] = fp.env.snow; envKey.set(w5, 3);
+  },
+
+  enter(ctx) {
+    settle(1e9);                        // kuşbakışında geçen süreyi atla
+    paint(ctx);
+  },
+
+  onSeason(ctx) { fp.env.season = ctx.season; },
+
+  update(ctx) {
+    const dt = fp.dt, env = fp.env;
+    if (qualityVersion !== ctx.quality.version) applyQuality(ctx);
+    env.season = ctx.season;
+    settle(dt);
+    atmo.uTime.value = (atmo.uTime.value + dt) % 3600;
+    const wv = atmo.uWind.value;
+    wv.x = (wv.x + dt * (0.0011 + env.wind * 0.0022)) % 1000;
+    wv.y = (wv.y + dt * (0.0005 + env.wind * 0.0009)) % 1000;
+    paint(ctx);
+    envTick(ctx);
+  },
+
+  dispose(ctx) {
+    ctx.scene.fog = ctx.scene.environment = null;
+    ctx.root.remove(range, dome, hemi);
+    dome.geometry.dispose(); dome.material.dispose(); range.geometry.dispose(); range.material.dispose(); envMat.dispose();
+    hemi.dispose(); noiseRt.dispose(); cubeRt.dispose(); envRt.dispose(); pmrem.dispose();
+    atmo.uNoise.value = null;
+    envStep = -1;
+  },
+};
