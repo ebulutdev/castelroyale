@@ -1,6 +1,7 @@
 // Kule İttifakı — Dikey (9:16) Saf Northgard 3D Kıta & 1v1 Kart Yelpazesi Kontrolcüsü
 import { SERVER_URL } from './config.js';
 import { BlitzScene, WORLD_SCALE } from './scene.js';
+import { receiveState } from './netState.js';
 import { store, IS_MOBILE } from './store.js';
 import { getSavedProfile } from './perf.js';
 import { sfx, unlockAudio } from './sfx.js';
@@ -1423,27 +1424,9 @@ function connectServer() {
     store.scene?.syncState();
   });
 
-  socket.on('continent:state', (st) => {
-    if (st.continentId !== store.continentId) return;
-    store.lastSrvTs = st.srvTs || Date.now();
-    store.lastDtMs = st.dtMs || 300;
-    store.status = st.status; store.elapsed = st.elapsed; store.timeLeft = st.timeLeft; store.peaceLeft = st.peaceLeft;
-    store.season = st.season; store.seasonProgress = st.seasonProgress; store.lakesFrozen = st.lakesFrozen;
-    store.stormRing = st.stormRing; store.leaderId = st.leaderId; store.slots = st.slots;
-    store.zoneOwners = st.zoneOwners; store.contestedZones = st.contestedZones || [];
-    store.players = st.players || {}; store.structures = st.structures || [];
-    store.units = st.units || []; store.wolfDens = st.wolfDens || [];
-    store.alliances = st.alliances || [];
-    store.finale = !!st.finale;
-    store.allianceProposals = st.allianceProposals || [];
-    // Devam eden yükseltmelerin yerel bitiş zamanı (oyun hızına göre gerçek saniye) — sayaçlar buna göre akar
-    {
-      const nowMs = performance.now();
-      const ts = Math.max(0.1, store.timeScale || 1);
-      for (const s of store.structures) {
-        if (s.ug) s.ugEnd = nowMs + (Number(s.ug[1]) / ts) * 1000;
-      }
-    }
+  socket.on('continent:state', (packet) => {
+    const st = receiveState(packet);
+    if (!st) return;
     updateLandingMeta();
     if (store.mode === 'playing' && isFpActive()) {
       // Birinci şahısta RTS arayüzü görünmez: pahalı paneller saniyede bir, saat her pakette

@@ -5,6 +5,7 @@
 //   u.fpAtk = { wall0, el0, readyAt, step, guardAt, parryAt, parryBlock, riposteUntil }
 const Control = require('./control');
 const { abilities: { warcry } } = require('./commander');
+const { BODY_PAD, lineClear, unitsInCone, nearestStructure } = require('./hitscan');
 
 // Saldırı dengesi (istemciye config.heroControl.combat olarak gider). Süreler oyun saniyesi, reach metre, cone tam açı (derece).
 //   hit: basıştan darbeye · dur: salınımın görünen süresi · max: en çok hedef · dmg: komutanın temel hasarının katı
@@ -20,7 +21,7 @@ const CONFIG = {
   falloff: 0.42,          // sıradaki her hedefe bir öncekinin bu katı
   tiredMult: 0.6,         // nefes yetmezse hafif vuruşun gücü (ağır saldırı hiç yapılamaz)
   struct: 0.7, castle: 0.5,    // yapı ve ine / Ana Kaleye hasar katı
-  bodyPad: 0.4,           // hedef gövdesinin yarıçapı (m): menzile eklenir
+  bodyPad: BODY_PAD,      // hedef gövdesinin yarıçapı (m): menzile eklenir
   guard: 0.12,            // darbeden bu kadar sonra kalkan yeniden kalkar
   block: { arc: 140, reduce: 0.75, reduceRanged: 0.85, stamina: 4, perDmg: 0.35, tiredReduce: 0.35 },
   parry: { window: 0.25, stagger: 0.8, recover: 0.35, rearm: 0.6, riposte: 1.6, riposteSec: 2.5 },
@@ -31,49 +32,14 @@ const AIM_LEAD = 1.2;     // istemcinin bildirdiği konum sunucununkinden en ço
 const HERO_STAGGER_GAP = 2;   // rakip komutan arka arkaya sersemletilemez
 const RAD = Math.PI / 180;
 
-const buf = [], cands = [];
 const r1 = (v) => Number(v.toFixed(1));
 /** İstemciden gelen sayı: Number() ilkel değere çevrilemeyen nesnede ({toString:1}) fırlatır */
 const num = (v) => (typeof v === 'number' ? v : NaN);
-/** blitz.js structExclRadius ile aynı (mantıksal birim) */
-const structRadius = (code) => (code === 99 ? 23 : code >= 11 ? 15.5 : 9.5);
-/** blitz.js structLogicalCenter ile aynı */
-const structCenter = (s) => {
-  const o = s.code >= 11 && s.code !== 99 ? 0.5 : 0, gx = s.gx + o, gy = s.gy + o;
-  return [(gx - gy) * Math.SQRT1_2 * Control.LX, (gx + gy) * Math.SQRT1_2 * Control.LY];
-};
-
 const fightState = (c, u) => u.fpAtk || (u.fpAtk = {
   wall0: performance.now(), el0: c.elapsed, readyAt: -9, step: 0, guardAt: 0, parryAt: -9, parryBlock: -1, riposteUntil: 0,
 });
 /** Saldırı saati: c.elapsed tik tik atlar ve gerçek saatten yavaştır; bekleme süresi ikisinin ilerisiyle ölçülür */
 const clock = (c, F) => Math.max((performance.now() - F.wall0) / 1000 * c.timeScale, c.elapsed - F.el0);
-
-const occAt = (c, x, z) => c.cellOcc.get(`${Math.round((x + z) * Math.SQRT1_2)},${Math.round((z - x) * Math.SQRT1_2)}`);
-
-/** (wx, wy) → (tx, ty) arasında yapı var mı? Uçların durduğu hücre ve hedefin kendisi sayılmaz. */
-function lineClear(c, wx, wy, tx, ty, targetId = null) {
-  const x0 = wx / Control.LX, z0 = wy / Control.LY, dx = tx / Control.LX - x0, dz = ty / Control.LY - z0;
-  const n = Math.ceil(Math.hypot(dx, dz) / 0.2);
-  const from = occAt(c, x0, z0)?.structId, to = targetId ?? occAt(c, x0 + dx, z0 + dz)?.structId;
-  for (let i = 1; i < n; i++) {
-    const o = occAt(c, x0 + dx * i / n, z0 + dz * i / n);
-    if (o && o.structId !== from && o.structId !== to) return false;
-  }
-  return true;
-}
-
-/** Koni içindeyse sıralama puanı (nişana ve göze yakın olan küçük), değilse -1. radius: hedefin mantıksal yarıçapı (yapılar) */
-function coneScore(A, u, ox, oy, tx, ty, radius) {
-  const dx = (tx - ox) / Control.LX, dz = (ty - oy) / Control.LY, d = Math.hypot(dx, dz);
-  if (d < 0.3) return 0;
-  const body = radius ? d * Math.min(1, radius / Math.hypot(tx - ox, ty - oy)) : CONFIG.bodyPad;
-  if (d - body > A.reach) return -1;
-  const cos = (dx * u.fx / Control.LX + dz * u.fy / Control.LY) / (d * Control.ground(u.fx, u.fy));
-  const ang = Math.acos(Math.max(-1, Math.min(1, cos)));
-  if (ang > A.cone * RAD / 2 + Math.asin(Math.min(1, body / d))) return -1;
-  return Math.max(0, d - body) + ang * 1.2;
-}
 
 /** Vurulan birimi sersemlet ve geriye it (araziye, duvara ya da komşu bölgeye itmez) */
 function stun(c, u, o, A) {
@@ -136,14 +102,7 @@ function attack(c, p, u, payload) {
   if (F.riposteUntil > c.elapsed) { power *= CONFIG.parry.riposte; F.riposteUntil = 0; }
   const hits = [];
 
-  cands.length = 0;
-  c.grid.query(ox, oy, (A.reach + CONFIG.bodyPad) * Control.LX, buf);
-  for (const o of buf) {
-    if (o.hp <= 0 || !c.units.has(o.id) || !c._isHostile(u.ownerId, u.teamId, o.ownerId, o.teamId)) continue;
-    const s = coneScore(A, u, ox, oy, o.wx, o.wy, 0);
-    if (s >= 0 && lineClear(c, ox, oy, o.wx, o.wy)) cands.push({ o, s });
-  }
-  cands.sort((a, b) => a.s - b.s);
+  const cands = unitsInCone(c, u, A, ox, oy);
   for (let i = 0, m = power; i < cands.length && i < A.max; i++, m *= CONFIG.falloff) {
     const o = cands[i].o, x = r1(o.wx), y = r1(o.wy);
     const dmg = c._applyUnitDamage(u, o, m);
@@ -154,30 +113,8 @@ function attack(c, p, u, payload) {
   const s = nearestStructure(c, u, A, ox, oy);
   if (s) hits.push(hitStructure(c, u, s, power, ox, oy));
   if (hits.length && u.zoneId >= 0) c.contestedZones.add(u.zoneId);
-  cands.length = buf.length = 0;
+  cands.length = 0;
   return { ok: true, step, hits, cd: Number((A.cd / haste).toFixed(3)), stamina: Math.round(k.stamina) };
-}
-
-/** Konideki en yakın düşman yapı ya da in: { owner, st } | { den } (+ x, y, radius) */
-function nearestStructure(c, u, A, ox, oy) {
-  let best = null, bestS = Infinity;
-  const reach = (A.reach + 3) * Control.LX;          // kale yarıçapı payıyla kaba eleme
-  for (const p of c.players.values()) {
-    if (p.eliminatedAt || !c._isHostile(u.ownerId, u.teamId, p.id, p.teamId)) continue;
-    for (const st of p.structures) {
-      if (st.hp <= 0) continue;
-      const [x, y] = structCenter(st);
-      if (Math.abs(x - ox) > reach || Math.abs(y - oy) > reach) continue;
-      const radius = structRadius(st.code), s = coneScore(A, u, ox, oy, x, y, radius);
-      if (s >= 0 && s < bestS && lineClear(c, ox, oy, x, y, st.id)) { bestS = s; best = { owner: p, st, x, y, radius }; }
-    }
-  }
-  for (const den of c.wolfDens) {
-    if (den.destroyed || den.hp <= 0) continue;
-    const s = coneScore(A, u, ox, oy, den.denWx, den.denWy, 22);
-    if (s >= 0 && s < bestS && lineClear(c, ox, oy, den.denWx, den.denWy)) { bestS = s; best = { den, x: den.denWx, y: den.denWy, radius: 22 }; }
-  }
-  return best;
 }
 
 function hitStructure(c, u, { owner, st, den, x, y, radius }, power, ox, oy) {

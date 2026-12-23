@@ -5,7 +5,8 @@
   "description": "2 kişilik co-op izometrik kule savunma oyunu (iOS/Android hedefli)",
   "scripts": {
     "start": "node server/index.js",
-    "test": "node --test server/test/lobby.test.js",
+    "test": "node --test \"server/test/*.test.js\" && node scripts/test-unit-mechanics.js",
+    "check": "node --expose-internals --no-warnings scripts/check.js",
     "dev": "node --watch server/index.js",
     "mobile": "node scripts/dev-mobile.js",
     "mobile:tunnel": "node scripts/dev-mobile.js --tunnel",
