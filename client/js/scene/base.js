@@ -14,6 +14,17 @@ export const MIN_BUILD_ZOOM = 0.10;
 // GPU Seçici Hanedan Renk Gölgelendiricisi (Phaser 3.90 WebGL MultiPipeline):
 // Blender `_blue` takım kumaşını, kalkanını, kale çatısını ve sancağını sıfır ek VRAM ile
 // her oyuncunun sunucu-otoriteli kanonik `p.color` rengine çevirir (çelik zırh, deri, ahşap ve ten %100 korunur!).
+//
+// Aynı çizimde görsel sınıfı da taşınır: sprite.tintFill bir sayıdır (FX_* + kesir), tepe verisiyle gider, ek çizim açmaz.
+//   0/1/2 Phaser'ın kendi anlamı (çarpma, parlama, düz renk). Kesir kısmı birimde ton farkı, yapıda is deseninin tohumu.
+export const FX_UNIT = 4;        // birim, takım renkli
+export const FX_HEAVY = 5;       // ağır zırhlı birim (Şövalye): çeliği koyu, Kılıçlı'dan ayrılsın
+export const FX_WILD = 6;        // takım rengi olmayan birim/efekt (kurt, gölge, duman)
+export const FX_STRUCT = 7;      // yapı: +1 hasarlı, +2 ağır hasarlı
+export const FX_ABANDONED = 10;  // sahipsiz yapı: +1, +2 aynı
+export const FX_PLAIN = 13;      // takım rengi olmayan yapı (duvar, kurt ini): +1, +2 aynı
+// Şövalye ağır zırhlıdır: Kılıçlı'dan belirgin iri durur (yalnız görüntü)
+export const KIND_SCALE = { paladin: 1.13 };
 export const TEAM_COLOR_FS = [
   '#define SHADER_NAME TEAM_COLOR_FS',
   '#ifdef GL_FRAGMENT_PRECISION_HIGH',
@@ -27,6 +38,17 @@ export const TEAM_COLOR_FS = [
   'varying float outTintEffect;',
   'varying vec4 outTint;',
   'uniform vec3 uNightMul;',
+  'uniform float uRimDark;',   // gündüz/kar: siluetin iç kenarındaki koyuluk
+  'uniform vec3 uRimLight;',   // gece: siluetin iç kenarına düşen soluk ay ışığı
+  'uniform float uNight;',     // 0 gündüz … 1 gece
+  'uniform float uTime;',
+  'float gSoft;',
+  // Mip zincirinden iki okuma: hafif keskin renk + bulanık alfa (kenarın ekrandaki kalınlığı yakınlıktan bağımsız)
+  'vec4 readSprite(sampler2D s, vec2 uv) {',
+  '  gSoft = texture2D(s, uv, 2.0).a;',
+  '  return texture2D(s, uv, -0.9);',
+  '}',
+  '#define texture2D(s, uv) readSprite(s, uv)',
   'vec3 rgb2hsv(vec3 c) {',
   '  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);',
   '  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));',
@@ -37,6 +59,11 @@ export const TEAM_COLOR_FS = [
   'vec3 hsv2rgb(vec3 c) {',
   '  vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);',
   '  return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);',
+  '}',
+  'float hash(vec2 p) { p = fract(p * vec2(0.1031, 0.1137)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }',
+  'float noise(vec2 p) {',
+  '  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);',
+  '  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);',
   '}',
   'void main() {',
   '  vec4 texture;',
@@ -50,26 +77,68 @@ export const TEAM_COLOR_FS = [
   '    gl_FragColor = vec4(0.0);',
   '    return;',
   '  }',
-  '  vec3 src = texture.rgb / a;',
+  '  vec3 src = min(texture.rgb / a, vec3(1.0));',
   '  vec3 teamRgb = outTint.bgr;',
   '  if (outTintEffect == 1.0) {',
   '    vec3 filled = mix(src, teamRgb, a) * uNightMul;',
   '    gl_FragColor = vec4(filled * (a * outTint.a), a * outTint.a);',
   '    return;',
   '  }',
+  '  float fx = floor(outTintEffect + 0.01);',
+  '  float seed = max(0.0, outTintEffect - fx);',
   '  vec3 hsv = rgb2hsv(src);',
-  '  float hDist = abs(hsv.x - 0.605);',
-  '  hDist = min(hDist, 1.0 - hDist);',
-  '  float hueMask = 1.0 - smoothstep(0.085, 0.148, hDist);',
-  '  float satMask = smoothstep(0.18, 0.36, hsv.y);',
-  '  float blueDom = smoothstep(0.025, 0.11, src.b - max(src.r, src.g * 0.94));',
-  '  float mask = hueMask * satMask * blueDom;',
-  '  vec3 tHsv = rgb2hsv(teamRgb);',
-  '  float newSat = clamp(hsv.y * clamp(tHsv.y / 0.66, 0.04, 1.35), 0.0, 1.0);',
-  '  float newVal = clamp(hsv.z * mix(0.84, 1.24, tHsv.z), 0.0, 1.0);',
-  '  vec3 recolored = hsv2rgb(vec3(tHsv.x, newSat, newVal));',
-  '  vec3 finalRgb = mix(src, recolored, mask) * uNightMul;',
-  '  float outA = a * outTint.a;',
+  '  vec3 col;',
+  '  float mask = 0.0;',
+  '  if (fx == 6.0 || fx > 12.5) {',
+  '    col = src * teamRgb;',
+  '  } else {',
+  '    float hDist = abs(hsv.x - 0.605);',
+  '    hDist = min(hDist, 1.0 - hDist);',
+  '    float hueMask = 1.0 - smoothstep(0.085, 0.148, hDist);',
+  // Güneş gören kiremit/kumaş soluk mavidir (doygunluk 0,2–0,3), gölgedeki taş ise koyu ve mavimsidir: eşik parlaklığa göre kayar
+  '    float lit = fx > 6.5 ? smoothstep(0.26, 0.56, hsv.z) : 0.0;',
+  '    float satMask = fx > 6.5 ? smoothstep(mix(0.52, 0.08, lit), mix(0.72, 0.21, lit), hsv.y) : smoothstep(0.18, 0.36, hsv.y);',
+  '    float blueDom = smoothstep(0.025, 0.11, src.b - max(src.r, src.g * 0.94));',
+  '    if (fx > 6.5) blueDom *= smoothstep(0.05, 0.13, src.b - src.r);',
+  '    mask = hueMask * satMask * blueDom;',
+  '    vec3 tHsv = rgb2hsv(teamRgb);',
+  // Soluk kumaş (düşük doygunluk) uzakta griye kaçıyordu: eğri açık tonları takım rengine yaklaştırır
+  '    float newSat = clamp(pow(hsv.y, 0.68) * clamp(tHsv.y / 0.70, 0.04, 1.25), 0.0, 0.90);',
+  '    float newVal = clamp(hsv.z * mix(0.84, 1.20, tHsv.z), 0.0, 1.0);',
+  '    col = mix(src, hsv2rgb(vec3(tHsv.x, newSat, newVal)), mask);',
+  '  }',
+  '  float solid = smoothstep(0.60, 0.97, a);',
+  '  if (fx > 3.5 && fx < 6.5) {',
+  // Birim: Şövalye koyu dövme çelik; her asker çok hafif farklı ton (kopya hissi kırılır)
+  '    if (fx == 5.0) col = mix(col, col * vec3(0.56, 0.61, 0.72), (1.0 - smoothstep(0.10, 0.28, hsv.y)) * (1.0 - mask));',
+  // Gece ışık haritası her şeyi koyultur: takım kumaşı biraz daha az koyulur ki dost/düşman seçilsin
+  '    col *= (0.92 + 0.15 * seed) * (1.0 + uNight * (0.10 + 0.65 * mask));',
+  '    col *= mix(vec3(1.05, 1.0, 0.94), vec3(0.96, 1.0, 1.05), fract(seed * 7.0));',
+  '  } else if (fx > 6.5) {',
+  '    float dmg = fx > 12.5 ? fx - 13.0 : fx > 9.5 ? fx - 10.0 : fx - 7.0;',
+  // Pişmiş gölge: biraz daha belirgin, ama dokunun alt/sağ kenarında yumuşakça biter (kesik çizgi kalmaz)
+  '    float shade = 1.0 - smoothstep(0.55, 0.92, a);',
+  '    vec2 q = clamp((1.0 - outTexCoord) / vec2(0.10, 0.09), 0.0, 1.0);',
+  '    a *= mix(1.0, 1.28 * q.x * q.y, shade);',
+  '    if (fx > 9.5 && fx < 12.5) col = mix(col, vec3(dot(col, vec3(0.30, 0.55, 0.15))) * vec3(0.90, 0.88, 0.84), 0.72) * 0.86;',
+  '    if (dmg > 0.5) {',
+  // İs ve yanık: hasar arttıkça yayılır; ağır hasarda is kenarında kor
+  '      vec2 np = outTexCoord * vec2(9.0, 8.0) + seed * 57.0;',
+  '      float n = noise(np) * 0.62 + noise(np * 2.7) * 0.38;',
+  '      float th = dmg > 1.5 ? 0.32 : 0.46;',
+  '      n += (noise(np * 7.3) - 0.5) * 0.16;',
+  '      float soot = smoothstep(th, th + 0.24, n) * solid;',
+  '      col = mix(col, vec3(0.085, 0.072, 0.062) + col * 0.16, soot * 0.92);',
+  '      if (dmg > 1.5) {',
+  '        col *= 0.88;',
+  '        float em = smoothstep(0.80, 0.96, noise(np * 6.3 + 31.0)) * smoothstep(0.70, 0.90, soot);',
+  '        col += vec3(0.80, 0.27, 0.07) * em * (0.55 + 0.35 * sin(uTime * 2.6 + n * 40.0 + seed * 20.0));',
+  '      }',
+  '    }',
+  '  }',
+  '  float edge = fx > 3.5 ? solid * (1.0 - smoothstep(0.42, 0.90, gSoft)) : 0.0;',
+  '  vec3 finalRgb = col * (1.0 - edge * uRimDark) * uNightMul + uRimLight * edge;',
+  '  float outA = min(a, 1.0) * outTint.a;',
   '  gl_FragColor = vec4(finalRgb * outA, outA);',
   '}',
 ].join('\n');
@@ -83,13 +152,107 @@ export function createTeamColorPipeline(game) {
       // Gece: birlik/bina sprite'ları gündüz ışığında render edildi; zemin ise ay ışıklı gece render'ı.
       // Bu çarpan onları zeminle aynı ay ışığı seviyesine indirir (karanlıkta "parlayan asker" olmaz).
       this.nightMul = [1, 1, 1];
+      this.snow = 0;
     }
     onPreRender() {
       super.onPreRender?.();
-      this.set3f('uNightMul', this.nightMul[0], this.nightMul[1], this.nightMul[2]);
+      const m = this.nightMul;
+      const night = store.scene?.dayNight?.night || 0;
+      this.snow += ((store.season === 'winter' ? 1 : store.season === 'frost' ? 0.5 : 0) - this.snow) * 0.03;
+      this.set3f('uNightMul', m[0], m[1], m[2]);
+      // Uzakta sprite zaten birkaç piksel: kenar koyuluğu bütün askeri karartmasın
+      const z = store.scene?.cameras?.main?.zoom || 1, near = Math.min(1, Math.max(0.25, (z - 0.12) / 0.4));
+      this.set1f('uRimDark', (0.42 + 0.16 * this.snow) * (1 - 0.7 * night) * near);
+      this.set3f('uRimLight', 0.26 * night, 0.32 * night, 0.44 * night);
+      this.set1f('uNight', night);
+      this.set1f('uTime', (this.game.loop.time * 0.001) % 628.3185);
     }
   }
-  return new TeamColorPipeline(game);
+  const pipe = new TeamColorPipeline(game);
+  queueSpriteMips(game);
+  return pipe;
+}
+
+// ---------------------------------------------------------------- mip zinciri
+// Atlaslar ekrandakinden 2–9 kat büyük; mip'siz küçültme uzakta pırpır ve kırık siluet üretiyordu. WebGL1 yalnız 2'nin
+// kuvveti dokuda mip yapar: doku ekran kartında (bikübik) uygun boya çizilir, UV'ler oransal olduğundan kareler değişmez.
+const MIP_KEYS = /^(u_|tower_blue_|b_|c_.*_blue|bs_)(?!.*_n$)/;
+const pot = (n) => { const up = 2 ** Math.ceil(Math.log2(n)); return n / (up / 2) <= 1.2 ? up / 2 : up; };
+
+function queueSpriteMips(game) {
+  const gl = game.renderer?.gl;
+  if (!gl) return;
+  let keys = null, prog = null, buf = null, uTex, uSize, aPos;
+  const compile = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+  const setup = () => {
+    prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, 'attribute vec2 p; varying vec2 uv; void main() { uv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }'));
+    // Catmull-Rom (16 okuma): büyütme çift doğrusal bulanıklık bırakmaz
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, `precision highp float; varying vec2 uv; uniform sampler2D t; uniform vec2 sz;
+      vec4 w(float x) { float x2 = x * x, x3 = x2 * x; return vec4(-0.5 * x3 + x2 - 0.5 * x, 1.5 * x3 - 2.5 * x2 + 1.0, -1.5 * x3 + 2.0 * x2 + 0.5 * x, 0.5 * x3 - 0.5 * x2); }
+      vec4 row(vec2 b, float y, vec4 wx) { return texture2D(t, (b + vec2(-0.5, y)) / sz) * wx.x + texture2D(t, (b + vec2(0.5, y)) / sz) * wx.y + texture2D(t, (b + vec2(1.5, y)) / sz) * wx.z + texture2D(t, (b + vec2(2.5, y)) / sz) * wx.w; }
+      void main() { vec2 p = uv * sz - 0.5, b = floor(p), f = p - b; vec4 wx = w(f.x), wy = w(f.y);
+        vec4 c = clamp(row(b, -0.5, wx) * wy.x + row(b, 0.5, wx) * wy.y + row(b, 1.5, wx) * wy.z + row(b, 2.5, wx) * wy.w, 0.0, 1.0);
+        gl_FragColor = vec4(min(c.rgb, vec3(c.a)), c.a); }`));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return false;
+    uTex = gl.getUniformLocation(prog, 't'); uSize = gl.getUniformLocation(prog, 'sz'); aPos = gl.getAttribLocation(prog, 'p');
+    buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+    return true;
+  };
+  const upgrade = (wrap, w, h) => {
+    const W = pot(w), H = pot(h), max = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    if (W > max || H > max) return;
+    const tex = gl.createTexture(), fb = gl.createFramebuffer();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+      gl.viewport(0, 0, W, H);
+      gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.DEPTH_TEST); gl.disable(gl.STENCIL_TEST); gl.disable(gl.CULL_FACE);
+      gl.useProgram(prog);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.enableVertexAttribArray(aPos);
+      gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+      gl.bindTexture(gl.TEXTURE_2D, wrap.webGLTexture);
+      gl.uniform1i(uTex, 0); gl.uniform2f(uSize, w, h);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.deleteTexture(wrap.webGLTexture);
+      wrap.webGLTexture = tex;   // bağlam kaybında Phaser kaynaktan yeniden kurar (yalnız mip gider, görüntü kalır)
+    } else gl.deleteTexture(tex);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fb);
+  };
+  // Çizim bittikten sonra karede bir doku: açılışta tek uzun kare oluşmaz
+  const step = () => {
+    if (gl.isContextLost()) return;
+    if (!keys) {
+      keys = game.textures.getTextureKeys().filter((k) => MIP_KEYS.test(k));
+      // Takım rengi shader'dan geldiği için _red kopyaları hiç çizilmez: ekran kartı belleğini boşalt (~120 MB)
+      for (const k of game.textures.getTextureKeys()) if (/^(u_|tower_|c_|b_).*_?red(_|$)/.test(k)) { const g = game.textures.get(k).source[0]?.glTexture; if (g?.webGLTexture) { gl.bindTexture(gl.TEXTURE_2D, g.webGLTexture); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); } }
+      keys = keys.filter((k) => !/_red(_|$)/.test(k));
+    }
+    const k = keys.shift();
+    if (k === undefined) { game.events.off('postrender', step); if (buf) gl.deleteBuffer(buf); if (prog) gl.deleteProgram(prog); return; }
+    const src = game.textures.get(k)?.source[0], wrap = src?.glTexture;
+    if (!wrap?.webGLTexture) return;
+    const P = game.renderer.pipelines, scissor = gl.isEnabled(gl.SCISSOR_TEST);
+    P.clear();
+    if (prog || setup()) upgrade(wrap, src.width, src.height);
+    gl.enable(gl.BLEND); if (scissor) gl.enable(gl.SCISSOR_TEST);
+    P.rebind();
+  };
+  game.events.on('postrender', step);
 }
 
 export const UNIT_LABELS = { soldier: 'Kılıçlı', archer: 'Okçu', knight: 'Atlı', paladin: 'Şövalye', wolf: 'Kurt', wolf_alpha: 'Alfa Kurt', commander: 'Baş Komutan' };

@@ -4301,56 +4301,92 @@
   "pine_cluster_a": {
    "file": "assets/props/pine_cluster_a.webp",
    "normal": "assets/props/pine_cluster_a_n.webp",
+   "nfmt": 2,
    "w": 512,
-   "h": 512
+   "h": 512,
+   "ax": 215.29,
+   "ay": 308.26,
+   "k": 1.561
   },
   "node_mine_gold": {
    "file": "assets/props/node_mine_gold.webp",
    "normal": "assets/props/node_mine_gold_n.webp",
+   "nfmt": 2,
    "w": 512,
-   "h": 512
+   "h": 512,
+   "ax": 195.61,
+   "ay": 281.62,
+   "k": 1.5785
   },
   "pine_cluster_b": {
    "file": "assets/props/pine_cluster_b.webp",
    "normal": "assets/props/pine_cluster_b_n.webp",
+   "nfmt": 2,
    "w": 512,
-   "h": 512
+   "h": 512,
+   "ax": 181.26,
+   "ay": 317.65,
+   "k": 2.061
   },
   "birch_cluster_autumn": {
    "file": "assets/props/birch_cluster_autumn.webp",
    "normal": "assets/props/birch_cluster_autumn_n.webp",
+   "nfmt": 2,
    "w": 512,
-   "h": 512
+   "h": 512,
+   "ax": 200.54,
+   "ay": 333.66,
+   "k": 1.7748
   },
   "cliff_ridge_a": {
    "file": "assets/props/cliff_ridge_a.webp",
    "normal": "assets/props/cliff_ridge_a_n.webp",
+   "nfmt": 2,
    "w": 512,
-   "h": 512
+   "h": 512,
+   "ax": 243.18,
+   "ay": 255.79,
+   "k": 1.2868
   },
   "cliff_ridge_b": {
    "file": "assets/props/cliff_ridge_b.webp",
    "normal": "assets/props/cliff_ridge_b_n.webp",
+   "nfmt": 2,
    "w": 512,
-   "h": 512
+   "h": 512,
+   "ax": 236.3,
+   "ay": 252.77,
+   "k": 1.2671
   },
   "node_fertile_mill": {
    "file": "assets/props/node_fertile_mill.webp",
    "normal": "assets/props/node_fertile_mill_n.webp",
+   "nfmt": 2,
    "w": 512,
-   "h": 512
+   "h": 512,
+   "ax": 213.16,
+   "ay": 299.53,
+   "k": 1.9852
   },
   "node_lake_dock": {
    "file": "assets/props/node_lake_dock.webp",
    "normal": "assets/props/node_lake_dock_n.webp",
+   "nfmt": 2,
    "w": 512,
-   "h": 512
+   "h": 512,
+   "ax": 235.72,
+   "ay": 269.51,
+   "k": 2.8398
   },
   "node_rune_monolith": {
    "file": "assets/props/node_rune_monolith.webp",
    "normal": "assets/props/node_rune_monolith_n.webp",
+   "nfmt": 2,
    "w": 512,
-   "h": 512
+   "h": 512,
+   "ax": 206.37,
+   "ay": 296.21,
+   "k": 1.7802
   },
   "node_fertile_mill_anim": {
    "file": "assets/props/node_fertile_mill_anim.webp",
@@ -4373,20 +4409,32 @@
   "castle_keep_1": {
    "file": "assets/props/castle_keep_1.webp",
    "normal": "assets/props/castle_keep_1_n.webp",
+   "nfmt": 2,
    "w": 512,
-   "h": 512
+   "h": 512,
+   "ax": 203.61,
+   "ay": 303.1,
+   "k": 1.3172
   },
   "castle_keep_3": {
    "file": "assets/props/castle_keep_3.webp",
    "normal": "assets/props/castle_keep_3_n.webp",
+   "nfmt": 2,
    "w": 512,
-   "h": 512
+   "h": 512,
+   "ax": 200.5,
+   "ay": 297.71,
+   "k": 1.0689
   },
   "castle_keep_5": {
    "file": "assets/props/castle_keep_5.webp",
    "normal": "assets/props/castle_keep_5_n.webp",
+   "nfmt": 2,
    "w": 768,
-   "h": 768
+   "h": 768,
+   "ax": 291.24,
+   "ay": 472.3,
+   "k": 1.3098
   },
   "outpost_frontier": {
    "file": "assets/props/outpost_frontier.webp",
@@ -4401,26 +4449,42 @@
   "scout_tower_1": {
    "file": "assets/props/scout_tower_1.webp",
    "normal": "assets/props/scout_tower_1_n.webp",
+   "nfmt": 2,
    "w": 512,
-   "h": 512
+   "h": 512,
+   "ax": 160.59,
+   "ay": 350.86,
+   "k": 1.9292
   },
   "scout_tower_2": {
    "file": "assets/props/scout_tower_2.webp",
    "normal": "assets/props/scout_tower_2_n.webp",
+   "nfmt": 2,
    "w": 512,
-   "h": 512
+   "h": 512,
+   "ax": 168.99,
+   "ay": 337.51,
+   "k": 1.7629
   },
   "scout_tower_3": {
    "file": "assets/props/scout_tower_3.webp",
    "normal": "assets/props/scout_tower_3_n.webp",
+   "nfmt": 2,
    "w": 512,
-   "h": 512
+   "h": 512,
+   "ax": 179.74,
+   "ay": 345.66,
+   "k": 1.5798
   },
   "scout_tower_4": {
    "file": "assets/props/scout_tower_4.webp",
    "normal": "assets/props/scout_tower_4_n.webp",
+   "nfmt": 2,
    "w": 512,
-   "h": 512
+   "h": 512,
+   "ax": 138.48,
+   "ay": 360.26,
+   "k": 1.926
   },
   "scout_tower_5": {
    "file": "assets/props/scout_tower_5.webp",
@@ -4438,9 +4502,9 @@
    "nfmt": 2,
    "w": 512,
    "h": 512,
-   "ax": 216.04,
-   "ay": 321.17,
-   "k": 2.5779
+   "ax": 219.72,
+   "ay": 337.33,
+   "k": 2.3551
   },
   "camp_goblin": {
    "file": "assets/props/camp_goblin.webp",

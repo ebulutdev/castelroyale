@@ -2,9 +2,72 @@
 import { store } from '../store.js';
 import { UnitArt } from '../unitfx.js';
 import { TH2 } from '../iso.js';
-import { WORLD_SCALE, ISO_ELLIPSE, HERO_KINDS, isHeroKind, ROMAN_SQUAD, hexToInt } from './base.js';
+import { WORLD_SCALE, ISO_ELLIPSE, HERO_KINDS, isHeroKind, ROMAN_SQUAD, hexToInt, FX_UNIT, FX_HEAVY, FX_WILD, KIND_SCALE } from './base.js';
+
+// Temas gölgesi dokusu: ayağın altında koyu çekirdek + pişmiş yapı gölgeleriyle aynı yöne (sağa, hafif yukarı) uzanan yumuşak iz
+const SH_W = 176, SH_H = 88, SH_X = 58, SH_Y = 52;
+
+const FREE_MAX = 160;           // bekleyen birim görseli tavanı (her biri 4 Phaser nesnesi)
+
+/** Ara sıra oynayan bekleme klibi (otlama, esneme) bitti: birim olağan klibine döner */
+function altDone(anim) { const u = this._rec; if (u && anim.key === u.altKey) u.animKey = ''; }
 
 export default {
+  _shadowTexture(ring = null) {
+    const key = ring ? `unit_shadow_${ring}` : 'unit_shadow';
+    if (this.textures.exists(key)) return key;
+    const c = document.createElement('canvas'); c.width = SH_W; c.height = SH_H;
+    const g = c.getContext('2d');
+    const blob = (x, y, rx, ry, rot, a) => {
+      g.save(); g.translate(x, y); g.rotate(rot); g.scale(rx, ry);
+      const gr = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+      gr.addColorStop(0, `rgba(5,12,10,${a})`); gr.addColorStop(0.5, `rgba(5,12,10,${a * 0.8})`); gr.addColorStop(0.8, `rgba(5,12,10,${a * 0.28})`); gr.addColorStop(1, 'rgba(5,12,10,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(0, 0, 1, 0, Math.PI * 2); g.fill(); g.restore();
+    };
+    blob(SH_X + 40, SH_Y - 10, 70, 21, -0.2, 0.66);
+    blob(SH_X, SH_Y, 42, 24, 0, 0.80);
+    // Hazineden takılan komutan halkası (yalnız görünüm)
+    if (ring) { g.strokeStyle = ring; g.lineWidth = 5; g.beginPath(); g.ellipse(SH_X, SH_Y, 50, 30, 0, 0, Math.PI * 2); g.stroke(); }
+    this.textures.addCanvas(key, c);
+    return key;
+  },
+
+  /** Seçim ve önizleme halkası bir kez dokuya çizilir: birim başına iki Graphics her karede yeniden üçgenlenmesin */
+  _ringTexture(rw, preview) {
+    const key = `unit_ring_${preview ? 'p' : 's'}${rw}`;
+    if (this.textures.exists(key)) return key;
+    const S = 2, w = (rw + 14) * S, h = Math.ceil(rw * ISO_ELLIPSE + 14) * S, x = w / 2, y = h / 2, rh = rw * ISO_ELLIPSE;
+    const g = this.make.graphics({ x: 0, y: 0 }, false);
+    if (preview) {
+      const e = rw + 3;
+      g.fillStyle(0xe5c168, 0.10).fillEllipse(x, y, e * S, e * ISO_ELLIPSE * S);
+      g.lineStyle(2.2 * S, 0xf2d68a, 0.94).strokeEllipse(x, y, e * S, e * ISO_ELLIPSE * S, 48);
+    } else {
+      g.fillStyle(0xe5c168, 0.14).fillEllipse(x, y, rw * S, rh * S);
+      g.lineStyle(3.2 * S, 0x070d14, 0.56).strokeEllipse(x, y + 1.2 * S, (rw + 1.5) * S, (rh + 1) * S, 48);
+      g.lineStyle(2.0 * S, 0xe5c168, 0.96).strokeEllipse(x, y, rw * S, rh * S, 48);
+      g.lineStyle(1.0 * S, 0xfff3cf, 0.58).strokeEllipse(x, y, (rw - 7) * S, (rw - 7) * ISO_ELLIPSE * S, 48);
+    }
+    g.generateTexture(key, w, h);
+    g.destroy();
+    return key;
+  },
+
+  /** Uzak bakışta birim biraz irileşir: siluet ve takım rengi okunur kalsın (yakında gerçek ölçek) */
+  _unitLod(camZoom) {
+    const k = Math.round(Phaser.Math.Clamp(1 + (0.44 - camZoom) * 1.25, 1, 1.3) * 20) / 20;
+    if (k === this._unitLodK) return;
+    this._unitLodK = k;
+    for (const u of this.unitSprites.values()) this._applyUnitScale(u);
+  },
+
+  _applyUnitScale(u) {
+    const k = this._unitLodK || 1;
+    u.spr.setScale(u.baseSc * k);
+    u.shadow.setScale(u.shSc * k);
+    u.h = Math.round(u.baseH * k);
+  },
+
   _resolveUnitKey(kind, ownerId) {
     if (kind === 'wolf_alpha') {
       if (store.manifest?.units?.wolf_alpha && this.textures.exists('u_wolf_alpha')) return 'wolf_alpha';
@@ -20,49 +83,69 @@ export default {
     return `soldier_${team}`;
   },
 
+  /** Ölen birimin görselleri bekleyen listeye döner: savaşta saniyede onlarca Phaser nesnesi kurup yıkılmaz */
+  _takeUnitSprites() {
+    const free = this._unitFree || (this._unitFree = []);
+    if (free.length) {
+      const f = free.pop();
+      f.spr.setVisible(true).setActive(true); f.shadow.setVisible(true).setActive(true);
+      return f;
+    }
+    const key = this._shadowTexture();
+    const shadow = this.add.image(0, 0, key).setDepth(82);
+    if (this.hasTeamShader) { shadow.setPipeline('TeamColor'); shadow.tintFill = FX_WILD; }
+    const selRing = this.add.image(0, 0, key).setScale(0.5).setDepth(84).setVisible(false);
+    const prevRing = this.add.image(0, 0, key).setScale(0.5).setDepth(85).setVisible(false);
+    selRing.type = prevRing.type = 'UnitRing';   // arayüz işareti: gece tonu (daynight → Image/Sprite) uygulanmaz
+    const spr = this.add.sprite(0, 0, key);
+    spr.on('animationcomplete', altDone, spr);
+    return { spr, shadow, selRing, prevRing };
+  },
+
+  _freeUnitSprites(rec) {
+    const { spr, shadow, selRing, prevRing } = rec;
+    spr._rec = null;
+    if (this._unitFree.length >= FREE_MAX) { spr.destroy(); shadow.destroy(); selRing.destroy(); prevRing.destroy(); return; }
+    spr.anims.stop();
+    spr.anims.timeScale = 1;
+    spr.setVisible(false).setActive(false); shadow.setVisible(false).setActive(false);
+    selRing.setVisible(false); prevRing.setVisible(false);
+    this._unitFree.push({ spr, shadow, selRing, prevRing });
+  },
+
   _syncUnits() {
-    const seen = new Set();
-    const U = store.manifest?.units || {};
+    const tick = this._unitTick = (this._unitTick || 0) + 1;
     const units = store.units || [];
 
     for (const u of units) {
-      seen.add(u.id);
       const tx = u.x * WORLD_SCALE, ty = u.y * WORLD_SCALE;
-      const uKey = this._resolveUnitKey(u.t, u.o);
-      const um = U[uKey];
-      if (!um || !this.textures.exists('u_' + uKey)) continue;
-
       let rec = this.unitSprites.get(u.id);
       if (!rec) {
+        const uKey = this._resolveUnitKey(u.t, u.o), um = store.manifest?.units?.[uKey];
+        if (!um || !this.textures.exists('u_' + uKey)) continue;
         const isHero = HERO_KINDS.has(u.t);
         const isBig = isHero || u.t === 'knight' || u.t === 'wolf' || u.t === 'wolf_alpha';
-        const shadowW = isHero ? 66 : u.t === 'wolf_alpha' ? 54 : isBig ? 44 : 34;
-        const shadow = this.add.ellipse(tx, ty + 4, shadowW, shadowW * 0.54, 0x06100a, 0.34).setDepth(82);
-        // Hazineden takılan komutan halkası (yalnız görünüm)
+        const shadowW = isHero ? 66 : u.t === 'wolf_alpha' ? 54 : isBig ? 44 : u.t === 'paladin' ? 38 : 34;
         const cosRing = isHero && store.players?.[u.o]?.ring;
-        if (cosRing) shadow.setStrokeStyle(5, hexToInt(cosRing), 0.95);
-        const selRing = this.add.graphics().setPosition(tx, ty + 2).setDepth(84).setVisible(false);
-        const rw = isHero ? 72 : isBig ? 52 : 38, rh = rw * ISO_ELLIPSE;
-        selRing.fillStyle(0xe5c168, 0.14).fillEllipse(0, 0, rw, rh);
-        selRing.lineStyle(3.2, 0x070d14, 0.56).strokeEllipse(0, 1.2, rw + 1.5, rh + 1);
-        selRing.lineStyle(2.0, 0xe5c168, 0.96).strokeEllipse(0, 0, rw, rh);
-        selRing.lineStyle(1.0, 0xfff3cf, 0.58).strokeEllipse(0, 0, rw - 7, (rw - 7) * ISO_ELLIPSE);
-
-        const prevRing = this.add.graphics().setPosition(tx, ty + 2).setDepth(85).setVisible(false);
-        prevRing.fillStyle(0xe5c168, 0.10).fillEllipse(0, 0, rw + 3, (rw + 3) * ISO_ELLIPSE);
-        prevRing.lineStyle(2.2, 0xf2d68a, 0.94).strokeEllipse(0, 0, rw + 3, (rw + 3) * ISO_ELLIPSE);
-
-        const spr = this.add.sprite(tx, ty, 'u_' + uKey, UnitArt.firstFrame(uKey))
-          .setOrigin(um.ax / um.fw, um.ay / um.fh)
-          .setScale(1 / (um.k || 1.8))
-          .setDepth(1000 + (ty / TH2) * 10 + 3);
+        const rw = isHero ? 72 : isBig ? 52 : 38;
+        const { spr, shadow, selRing, prevRing } = this._takeUnitSprites();
+        shadow.setTexture(this._shadowTexture(cosRing || null)).setOrigin(SH_X / SH_W, SH_Y / SH_H).setPosition(tx, ty + 4);
+        selRing.setTexture(this._ringTexture(rw, false)).setPosition(tx, ty + 2);
+        prevRing.setTexture(this._ringTexture(rw, true)).setPosition(tx, ty + 2);
+        spr.setTexture('u_' + uKey, UnitArt.firstFrame(uKey)).setFlipX(false).setOrigin(um.ax / um.fw, um.ay / um.fh)
+          .setPosition(tx, ty).setDepth(1000 + (ty / TH2) * 10 + 3);
+        spr._ox = undefined;                          // UnitArt.flip ilk çağrıda bu görselin orijinini öğrenir
         const ownerCol = this._ownerColorInt(u.o);
-        if (u.o !== 'wild') this._applyTeamShader(spr, u.o);
+        // Kimlikten sabit ton ve boy farkı: aynı sınıf yan yana kopya gibi durmaz; komutan hep aynı görünür
+        const vary = isHero ? 8 : (Math.imul(u.id | 0, 2654435761) >>> 0) >> 24;
+        const fxCode = (u.o === 'wild' ? FX_WILD : u.t === 'paladin' ? FX_HEAVY : FX_UNIT) + (vary & 15) / 16;
+        const baseSc = ((KIND_SCALE[u.t] || 1) * (isHero ? 1 : 0.965 + (vary >> 4) * 0.0047)) / (um.k || 1.8);
+        this._applyFx(spr, u.o, fxCode);
         const idleKey = UnitArt.key(uKey, 'idle', 'front');
         if (idleKey) spr.play({ key: idleKey, startFrame: Math.floor(Math.random() * 6) });
 
         rec = {
-          id: u.id, ownerId: u.o, ownerColor: ownerCol, kind: u.t, uKey,
+          id: u.id, seen: tick, ownerId: u.o, ownerColor: ownerCol, kind: u.t, uKey,
           curX: tx, curY: ty, targetX: tx, targetY: ty,
           hp: u.hp, mhp: u.mhp, state: u.s || 'idle', squad: u.sq || 0,
           stance: u.st || 'a',
@@ -78,11 +161,15 @@ export default {
           spr, shadow, selRing, prevRing,
           animKey: idleKey || '', face: 'front', flip: false,
           idleAltT: 2.5 + Math.random() * 5.5,
-          h: Math.round((um.fh / (um.k || 1.8)) * 0.56),
+          h: 0, baseH: um.fh * 0.56 * baseSc,
+          baseSc, shSc: shadowW / 80, fxCode,
         };
+        spr._rec = rec;
+        this._applyUnitScale(rec);
         this.unitSprites.set(u.id, rec);
       } else {
         const now = this.time.now;
+        rec.seen = tick;
         if (u.hp < rec.hp) {
           rec.hitFlashUntil = now + 135;
           rec.combatUntil = now + 2400;
@@ -95,7 +182,9 @@ export default {
         const nextCol = this._ownerColorInt(u.o);
         if (u.o !== 'wild' && rec.ownerColor !== nextCol) {
           rec.ownerColor = nextCol;
-          this._applyTeamShader(rec.spr, u.o);
+          this._applyFx(rec.spr, u.o, rec.fxCode);
+        } else if (!rec.flashUntil && rec.spr.tintFill !== rec.fxCode) {
+          this._applyFx(rec.spr, u.o, rec.fxCode);   // vuruş parlaması bitince (kurtta) görsel sınıf geri gelir
         }
         rec.targetX = tx; rec.targetY = ty;
         if (rec.fpHold) this._fpKeepHold(rec);
@@ -107,25 +196,22 @@ export default {
         rec.cry = !!u.cr;
         rec.vetLvl = u.vl || 1;
         rec.hs = u.hs || 0;
-        if (Math.hypot(u.fx || 0, u.fy || 0) > 0.05) { rec.fx = u.fx; rec.fy = u.fy; }
+        const fx = u.fx || 0, fy = u.fy || 0;
+        if (fx * fx + fy * fy > 0.0025) { rec.fx = fx; rec.fy = fy; }
       }
     }
 
-    for (const [id, rec] of this.unitSprites.entries()) {
-      if (!seen.has(id)) {
-        rec.spr.destroy();
-        rec.shadow.destroy();
-        rec.selRing.destroy();
-        rec.prevRing.destroy();
-        this.unitSprites.delete(id);
-      }
+    for (const rec of this.unitSprites.values()) {
+      if (rec.seen === tick) continue;
+      this._freeUnitSprites(rec);
+      this.unitSprites.delete(rec.id);
     }
     this.syncSelectionVisuals();
   },
 
   syncSelectionVisuals() {
-    for (const [id, rec] of this.unitSprites.entries()) {
-      const sel = rec.ownerId === store.myPlayerId && store.selectedUnitIds.has(id);
+    for (const rec of this.unitSprites.values()) {
+      const sel = rec.ownerId === store.myPlayerId && store.selectedUnitIds.has(rec.id);
       rec.selRing.setVisible(sel && rec.spr.visible);
     }
   },
@@ -226,6 +312,7 @@ export default {
   /** Harita uzaklaştırıldığında (kıta görünümü) askerlerin kaybolmasını önleyen Stratejik Ordu Önizleme Sancakları */
   _updateStrategicArmyMarkers(camZoom, time) {
     this._armyMarkerHits.length = 0;
+    this._unitLod(camZoom);
     if (!this.armyMarkers?.length) return;
     if (store.mode !== 'playing' || camZoom >= 0.175) {
       for (const m of this.armyMarkers) m.cont.setVisible(false);

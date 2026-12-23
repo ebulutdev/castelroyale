@@ -4,7 +4,7 @@ import { UnitArt } from '../unitfx.js';
 import { iso, TH2 } from '../iso.js';
 import {
   WORLD_SCALE, ISO_ELLIPSE, DEN_SCALE, ARMS, TIER_KIND, TOWER_TORCH_MOUNTS, CAMP_KIND, isCamp, campCells, ckey, NEUTRAL_OWNER,
-  hexToInt,
+  hexToInt, FX_UNIT, FX_STRUCT, FX_ABANDONED, FX_PLAIN, FX_WILD,
 } from './base.js';
 
 export default {
@@ -28,7 +28,94 @@ export default {
   _applyTeamShader(obj, ownerId) {
     if (!this.hasTeamShader || !obj || !ownerId || ownerId === 'wild') return obj;
     obj.setPipeline('TeamColor').setTint(this._ownerColorInt(ownerId));
+    obj.tintFill = obj._fxCode || FX_UNIT;   // setTint sıfırlar: görsel sınıf her renklemeden sonra yeniden yazılır
     return obj;
+  },
+
+  /** Takım rengi + görsel sınıf (base.js → FX_*). Sahipsiz/yabani nesnede ton beyaz kalır. */
+  _applyFx(obj, ownerId, code) {
+    if (!this.hasTeamShader || !obj) return obj;
+    obj._fxCode = code;
+    if (ownerId && ownerId !== 'wild') return this._applyTeamShader(obj, ownerId);
+    obj.setPipeline('TeamColor').setTint(0xffffff);
+    obj.tintFill = code;
+    return obj;
+  },
+
+  /** Yapı görselinin sınıfı: temel (takım / sahipsiz / sade) + hasar basamağı + yapıya özgü is deseni */
+  _applyStructFx(obj, ownerId, base, structId) {
+    let h = 0;
+    const id = String(structId || '');
+    for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) & 1023;
+    obj._fxBase = base + (h & 15) / 16;
+    return this._applyFx(obj, ownerId, obj._fxBase + (this._dmgStage?.get(structId)?.stage || 0));
+  },
+
+  /** Duman: ağır hasarlı yapının çatısından tüten 16 karelik döngü (tek doku, birimlerle aynı çizim grubu) */
+  _smokeSprite(x, y, scale, depth) {
+    const key = 'dmg_smoke', N = 16, W = 96, H = 160;
+    if (!this.textures.exists(key)) {
+      const c = document.createElement('canvas'); c.width = W * 8; c.height = H * 2;
+      const g = c.getContext('2d');
+      const puff = (px, py, rad, col, al) => {
+        const gr = g.createRadialGradient(px, py, 0, px, py, rad);
+        gr.addColorStop(0, `rgba(${col},${al})`); gr.addColorStop(0.55, `rgba(${col},${al * 0.5})`); gr.addColorStop(1, `rgba(${col},0)`);
+        g.fillStyle = gr; g.fillRect(px - rad, py - rad, rad * 2, rad * 2);
+      };
+      for (let f = 0; f < N; f++) {
+        const ox = (f % 8) * W, oy = (f >> 3) * H;
+        g.save(); g.beginPath(); g.rect(ox, oy, W, H); g.clip();
+        const fl = 0.75 + 0.25 * Math.sin((f / N) * Math.PI * 6);
+        puff(ox + 30, oy + H - 12, 11, '255,122,38', 0.5 * fl);
+        for (let j = 0; j < 9; j++) {
+          const t = (f / N + j / 9) % 1, sh = 74 + 78 * t;
+          puff(ox + 30 + Math.sin(j * 2.1 + t * 3) * 4 + t * 26, oy + H - 20 - t * 108, 11 + 22 * t, `${sh | 0},${(sh * 0.97) | 0},${(sh * 0.95) | 0}`, (0.95 * Math.min(1, t * 6) * Math.pow(1 - t, 0.7)).toFixed(3));
+        }
+        g.restore();
+      }
+      const tex = this.textures.addCanvas(key, c);
+      const frames = [];
+      for (let f = 0; f < N; f++) { tex.add(f, 0, (f % 8) * W, (f >> 3) * H, W, H); frames.push({ key, frame: f }); }
+      this.anims.create({ key: 'dmg_smoke_loop', frames, frameRate: 9, repeat: -1 });
+    }
+    const sp = this.add.sprite(x, y, key, 0).setOrigin(30 / W, (H - 12) / H).setScale(scale).setDepth(depth);
+    this._applyFx(sp, null, FX_WILD);
+    return sp.play({ key: 'dmg_smoke_loop', startFrame: Math.floor(Math.random() * N) });
+  },
+
+  /**
+   * Can oranından hasar basamağı: 0 sağlam, 1 isli (< %66), 2 yanık ve dumanlı (< %33). Her pakette bakılır,
+   * görsele yalnız basamak değişince dokunulur; onarımda eşik biraz geride kalır ki gidip gelmesin.
+   */
+  _syncStructDamage(structs) {
+    const D = this._dmgStage || (this._dmgStage = new Map());
+    if (this._dmgFor !== this._structRec) {   // sahne temizlendi: eski kayıtlar geçersiz
+      for (const d of D.values()) d.smoke?.destroy();
+      D.clear();
+      this._dmgFor = this._structRec;
+    }
+    for (const st of structs) {
+      const d = D.get(st.id), was = d ? d.stage : 0;
+      const f = st.maxHp > 0 ? st.hp / st.maxHp : 1;
+      const stage = f < (was === 2 ? 0.38 : 0.33) ? 2 : f < (was ? 0.71 : 0.66) ? 1 : 0;
+      if (stage === was) continue;
+      const rec = d || { stage: 0, smoke: null };
+      rec.stage = stage;
+      D.set(st.id, rec);
+      const camp = isCamp(st.code), half = camp ? 0.5 : 0;
+      const objs = this._cellObjs?.get(ckey(st.gx + half, st.gy + half))?.objs;
+      if (objs) for (const o of objs) if (o._fxBase) { o._fxCode = o._fxBase + stage; o.tintFill = o._fxCode; }
+      if (stage === 2 && !rec.smoke && st.code > 2) {
+        const p = iso(st.gx + half, st.gy + half);
+        const up = st.code === 99 ? 112 : st.code === 17 ? 26 : camp ? 62 : 80;
+        rec.smoke = this._smokeSprite(p.x + (st.code === 99 ? 22 : camp ? 8 : 0), p.y - up, st.code === 99 ? 1.6 : camp ? 1.1 : 0.9, 1000 + (st.gx + st.gy + half * 2) * 10 + 6);
+        this.structObjs.push(rec.smoke);
+      } else if (stage < 2 && rec.smoke) {
+        const i = this.structObjs.indexOf(rec.smoke);
+        if (i >= 0) this.structObjs.splice(i, 1);
+        rec.smoke.destroy(); rec.smoke = null;
+      }
+    }
   },
 
   _checkUpgradePop(structId, lv, img, gx, gy) {
@@ -99,20 +186,22 @@ export default {
     const objs = [];
     const hits = [];
 
-    for (const [k, c] of cellsMap.entries()) {
-      if (onlyKeys && !onlyKeys.has(k)) continue;
+    for (const k of onlyKeys || cellsMap.keys()) {
+      const c = cellsMap.get(k);
+      if (!c) continue;
       const [gx, gy] = k.split(',').map(Number);
       const d = depthBase + (gx + gy) * 10;
 
       const useTeamColor = tint === null && alpha >= 0.99 && !!c.ownerId && c.ownerId !== 'wild';
       const shadeOwner = c.neutral ? NEUTRAL_OWNER : c.ownerId;
+      const fxBase = c.neutral ? FX_ABANDONED : FX_STRUCT;
 
       if (c.code === 99) {
         const cLv = Math.min(5, Math.max(1, c.level || 1));
         const tk = `tower_${c.team}_${cLv}`;
         const img = this._placeIsoSprite(tk, gx, gy, d + 2, alpha, tint);
         if (img) {
-          if (useTeamColor) this._applyTeamShader(img, shadeOwner);
+          if (useTeamColor) this._applyStructFx(img, shadeOwner, fxBase, c.structId);
           this._checkUpgradePop(c.structId, cLv, img, gx, gy);
           objs.push(img);
           if (collectHits) hits.push({ img, gx, gy, structId: c.structId });
@@ -129,9 +218,10 @@ export default {
         if (c.code === 16 && this.textures.exists(lumberKey)) {
           const p = iso(gx, gy);
           const baseSc = lv >= 5 ? 0.30 : lv >= 4 ? 0.31 : 0.32;
-          const img = this.add.image(p.x, p.y + 8, lumberKey).setOrigin(0.5, 0.68).setScale(baseSc * (1 + (lv - 1) * 0.025)).setDepth(d + 2).setAlpha(alpha);
+          const lm = store.manifest?.blitz_structures?.[lumberKey.slice(3)];   // zemin çapası: kulübe hücrenin ortasında, komutan gözündekiyle aynı yerde
+          const img = this.add.image(p.x, p.y + (lm?.ax ? 0 : 8), lumberKey).setOrigin(lm?.ax ? lm.ax / lm.w : 0.5, lm?.ay ? lm.ay / lm.h : 0.68).setScale(baseSc * (1 + (lv - 1) * 0.025)).setDepth(d + 2).setAlpha(alpha);
           if (tint !== null) img.setTint(tint);
-          else if (useTeamColor) this._applyTeamShader(img, shadeOwner);
+          else if (useTeamColor) this._applyStructFx(img, shadeOwner, fxBase, c.structId);
           this._checkUpgradePop(c.structId, lv, img, gx, gy);
           objs.push(img);
           if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
@@ -149,16 +239,19 @@ export default {
             img = this.add.image(p.x, p.y + 8, outpostKey).setOrigin(0.5, 0.68).setScale(baseSc * (1 + (lv - 1) * 0.025)).setDepth(d + 2).setAlpha(alpha);
           }
           if (tint !== null) img.setTint(tint);
-          else if (useTeamColor) this._applyTeamShader(img, shadeOwner);
+          else if (useTeamColor) this._applyStructFx(img, shadeOwner, fxBase, c.structId);
           this._checkUpgradePop(c.structId, lv, img, gx, gy);
           objs.push(img);
           if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
         } else if (c.code === 15 && this.textures.exists(`bs_scout_tower_${lv}`)) {
           const p = iso(gx, gy);
           const sk = `bs_scout_tower_${lv}`;
-          const img = this.add.image(p.x, p.y + 8, sk).setOrigin(0.5, 0.72).setScale(0.33 * (1 + (lv - 1) * 0.025)).setDepth(d + 2).setAlpha(alpha);
+          // Kule karenin solunda duruyor: manifestteki taban çapası kullanılır (rozet, ışık ve halka kuleyle hizalı)
+          const sm = store.manifest?.blitz_structures?.[sk.slice(3)];
+          const img = this.add.image(p.x, p.y + 8, sk).setOrigin(sm?.ax ? sm.ax / sm.w : 0.5, sm?.ay ? sm.ay / sm.h : 0.72)
+            .setScale(0.40 * (1 + (lv - 1) * 0.025)).setDepth(d + 2).setAlpha(alpha);
           if (tint !== null) img.setTint(tint);
-          else if (useTeamColor) this._applyTeamShader(img, shadeOwner);
+          else if (useTeamColor) this._applyStructFx(img, shadeOwner, fxBase, c.structId);
           this._checkUpgradePop(c.structId, lv, img, gx, gy);
           objs.push(img);
           if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
@@ -200,7 +293,7 @@ export default {
             : C[kind][c.team];
           const img = this._placeIsoSprite(tieredKey, gx, gy, d + 2, alpha, tint);
           if (img) {
-            if (useTeamColor) this._applyTeamShader(img, shadeOwner);
+            if (useTeamColor) this._applyStructFx(img, shadeOwner, fxBase, c.structId);
             this._checkUpgradePop(c.structId, lv, img, gx, gy);
             objs.push(img);
             if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
@@ -218,13 +311,13 @@ export default {
           if (nb && nb.ownerId === c.ownerId && nb.code >= 1 && nb.code <= 6) {
             armCount++;
             const armImg = this._placeIsoSprite(wallDef.arms[arm], gx, gy, d + dd * 10, alpha, tint);
-            if (armImg) objs.push(armImg);
+            if (armImg) { if (useTeamColor) this._applyStructFx(armImg, null, FX_PLAIN, c.structId); objs.push(armImg); }
           }
         }
       }
       if (c.code <= 2 && wallDef) {
         const post = this._placeIsoSprite(wallDef.post, gx, gy, d, alpha, tint);
-        if (post) { objs.push(post); if (collectHits) hits.push({ img: post, gx, gy, structId: c.structId }); }
+        if (post) { if (useTeamColor) this._applyStructFx(post, null, FX_PLAIN, c.structId); objs.push(post); if (collectHits) hits.push({ img: post, gx, gy, structId: c.structId }); }
       } else {
         // Duvar kollarını içine alan izometrik sekizgen taş burç soketi (duvar-kule boşluksuz birleşim!)
         if (armCount > 0) {
@@ -245,7 +338,7 @@ export default {
         if (tk) {
           const img = this._placeIsoSprite(tk, gx, gy, d + 1, alpha, tint);
           if (img) {
-            if (useTeamColor) this._applyTeamShader(img, shadeOwner);
+            if (useTeamColor) this._applyStructFx(img, shadeOwner, fxBase, c.structId);
             objs.push(img);
             if (collectHits) hits.push({ img, gx, gy, structId: c.structId });
           }
@@ -266,14 +359,23 @@ export default {
     const sh = new Set();
     for (const s of structs) if (s.sh) sh.add(s.id);
     this._outpostSelfHeal = sh;
+    if (!this._cellObjs) this._cellObjs = new Map();   // hücre anahtarı -> { sig, objs, hits }
+    if (!this._structRec) this._structRec = new Map(); // yapı id -> { sig, objs, torch, workers, badges }
+    this._syncStructDamage(structs);
     const zo = store.zoneOwners || [];
     // Bölge sahipliği de imzada: karakol yıkılınca o bölgedeki yapılar anında tarafsız görünüme geçer
     const isNeutral = (s) => s.code !== 99 && s.zoneId >= 0 && zo.length > 0 && zo[s.zoneId] !== s.ownerId;
-    const sig = structs.map((s) => `${s.id}:${s.code}:${s.level}:${s.gx},${s.gy}:${s.ownerId}:${store.players?.[s.ownerId]?.color || ''}:${isNeutral(s) ? 'n' : ''}`).join('|');
+    // Her pakette sorulur: yazı birleştirmek yerine tek sayıya karılır (bellek ayrılmaz)
+    let sig = structs.length;
+    for (const s of structs) {
+      const id = String(s.id);
+      for (let i = 0; i < id.length; i++) sig = Math.imul(sig ^ id.charCodeAt(i), 16777619);
+      sig = Math.imul(sig ^ (s.code * 16 + (s.level || 0) + (isNeutral(s) ? 8 : 0)), 16777619);
+      sig = Math.imul(sig ^ (s.gx * 4096 + s.gy), 16777619);
+      sig = Math.imul(sig ^ this._ownerColorInt(s.ownerId), 16777619);
+    }
     if (sig === this._lastStructSig) return;
     this._lastStructSig = sig;
-    if (!this._cellObjs) this._cellObjs = new Map();   // hücre anahtarı -> { sig, objs, hits }
-    if (!this._structRec) this._structRec = new Map(); // yapı id -> { sig, objs, torch, workers, badges }
 
     this.allOcc.clear();
     this.ownOcc.clear();
@@ -327,7 +429,8 @@ export default {
       const towerKind = st.code >= 3 && st.code <= 6 ? TIER_KIND[st.code] : null;
       const thM = store.manifest?.fx?.torch_held;
       const useHeld = !!thM && this.textures.exists('torch_held');
-      if (towerKind && TOWER_TORCH_MOUNTS[towerKind] && (useHeld || this.textures.exists('dn_torch'))) {
+      // Sahipsiz (terk edilmiş) yapıda ateş ve pencere ışığı yanmaz
+      if (!neutral && towerKind && TOWER_TORCH_MOUNTS[towerKind] && (useHeld || this.textures.exists('dn_torch'))) {
         TOWER_TORCH_MOUNTS[towerKind].forEach(([tx, ty], ti) => {
           // Blender meşalesi: korkuluk köşesine tutamağından oturur (ölçek: 1/k → yapılarla aynı metre/piksel)
           const torch = useHeld
@@ -350,7 +453,7 @@ export default {
         });
       }
 
-      if ((st.code === 99 || (isCamp(st.code) && st.code !== 17 && (st.level || 1) >= 3)) && this.textures.exists('torch_glow')) {
+      if (!neutral && (st.code === 99 || (isCamp(st.code) && st.code !== 17 && (st.level || 1) >= 3)) && this.textures.exists('torch_glow')) {
         const sLv = st.level || 1;
         const pts = st.code === 99
           ? (sLv >= 4 ? [[-52, -30], [50, -26], [-32, -88], [32, -88], [0, -124]] : [[-48, -28], [46, -24], [0, -108]])
@@ -385,7 +488,7 @@ export default {
           const wp = iso(st.gx + 1.05, st.gy + 0.95);
           const worker = this.add.sprite(wp.x, wp.y, 'u_' + uKey, UnitArt.firstFrame(uKey))
             .setOrigin(um.ax / um.fw, um.ay / um.fh).setScale(1 / (um.k || 1.8)).setDepth(baseD + 5);
-          if (this.hasTeamShader) this._applyTeamShader(worker, st.ownerId);
+          if (this.hasTeamShader) this._applyFx(worker, st.ownerId, FX_UNIT + 0.5);
           else if (st.code === 16) worker.setTint(0xe8d0a8);
           const animKey = UnitArt.key(uKey, 'work', 'front') || UnitArt.key(uKey, 'idle', 'front');
           if (animKey) worker.play(animKey);
@@ -395,7 +498,8 @@ export default {
 
       // Yükseltilmiş tüm yapılar (Kale, Kışlalar, Maden/Aşçı/Oduncu, İzci, Karakol · Sv.2..Sv.5) üzerinde zarif seviye rozeti
       if ((st.code === 99 || isCamp(st.code)) && (st.level || 1) >= 2) {
-        const yOff = st.code === 99 ? -128 - (st.level - 1) * 10 : st.code === 17 ? -this._outpostTopY(st.level) - 6 : -84;
+        // Can çubuğunun (scene.js) hemen üstünde durur: hasarlı yapıda ikisi üst üste binmez
+        const yOff = st.code === 99 ? -157 - Math.max(0, st.level - 3) * 8 : st.code === 17 ? -this._outpostTopY(st.level) - 6 : -111;
         const bCont = this.add.container(p.x, p.y + yOff).setDepth(baseD + 12);
         const kCol = this._ownerColorInt(neutral ? NEUTRAL_OWNER : st.ownerId);
         // Rozet zemini bir kez dokuya pişirilir (Graphics her karede yeniden üçgenlenmez → kare başı ~0.2 ms/rozet kazanç)
@@ -412,13 +516,15 @@ export default {
         const txt = this.add.text(3, 0, `Sv.${st.level}`, {
           fontFamily: "'Alegreya Sans', system-ui, sans-serif", fontSize: '12.5px', fontStyle: '800',
           color: st.level >= 5 ? '#ffe896' : '#fef0c7',
-        }).setOrigin(0.5, 0.5);
-        bCont.add([bg, txt]);
+        }).setOrigin(0.5, 0.5).setResolution(2);
+        bCont.add([bg, txt]).setScale(this._badgeK || 1);
         ex.badges.push(bCont);
       }
     }
     for (const [id, ex] of this._structRec) {
-      if (!liveIds.has(id)) { this._destroyStructExtras(ex); this._structRec.delete(id); }
+      if (liveIds.has(id)) continue;
+      this._destroyStructExtras(ex); this._structRec.delete(id);
+      this._dmgStage.get(id)?.smoke?.destroy(); this._dmgStage.delete(id);
     }
 
     // Hücre görselleri: değişen hücreler + ±1 komşuları (duvar bağlantı parçaları komşuya bakar)
@@ -443,7 +549,7 @@ export default {
       if (prev) { for (const o of prev.objs) o.destroy(); this._cellObjs.delete(k); }
       const c = cellsMap.get(k);
       if (!c) continue;
-      const res = this._composeStructures(cellsMap, { onlyKeys: new Set([k]), depthBase: 1000, alpha: 1, collectHits: true });
+      const res = this._composeStructures(cellsMap, { onlyKeys: [k], depthBase: 1000, alpha: 1, collectHits: true });
       this._cellObjs.set(k, { sig: cellSig(c), objs: res.objs, hits: res.hits });
     }
 
@@ -455,6 +561,7 @@ export default {
       for (const w of ex.workers) workers.push(w);
       for (const t of ex.torch) torch.push(t);
     }
+    for (const d of this._dmgStage.values()) if (d.smoke) objs.push(d.smoke);
     for (const ce of this._cellObjs.values()) {
       for (const o of ce.objs) objs.push(o);
       for (const h of ce.hits) hits.push(h);
@@ -500,13 +607,14 @@ export default {
         const img = this.add.image(wx, wy, texKey)
           .setOrigin(ox, oy)
           .setScale(sc)
-          .setTint(denTint)
           .setDepth(1000 + (wy / TH2) * 10 + 1);
+        this._denLook(img, denTint, den);
         rec = { zoneId: den.z, wx, wy, key: texKey, img, dead: !!den.dead, totems: this._makeDenTotems(den.z, wx, wy) };
         this.wolfDenSprites.set(den.z, rec);
       } else {
         rec.wx = wx; rec.wy = wy;
-        rec.img.setPosition(wx, wy).setTint(denTint).setDepth(1000 + (wy / TH2) * 10 + 1);
+        rec.img.setPosition(wx, wy).setDepth(1000 + (wy / TH2) * 10 + 1);
+        this._denLook(rec.img, denTint, den);
         if (rec.key !== texKey) {
           rec.key = texKey;
           rec.dead = !!den.dead;
@@ -524,6 +632,17 @@ export default {
         this.wolfDenSprites.delete(zid);
       }
     }
+  },
+
+  /** İn: takım rengi yok, mevsim tonu çarpan; kenar, gölge ve hasar basamağı yapılarla ortak */
+  _denLook(img, tint, den) {
+    if (!this.hasTeamShader) { img.setTint(tint); return; }
+    const f = den.dead || !den.mhp ? 1 : den.hp / den.mhp;
+    const code = FX_PLAIN + (f < 0.33 ? 2 : f < 0.66 ? 1 : 0) + 0.25;
+    if (img._fxCode === code && img.tintTopLeft === tint) return;
+    img._fxCode = code;
+    img.setPipeline('TeamColor').setTint(tint);
+    img.tintFill = code;
   },
 
   /** Küçük kurt bölgesi sprite'ları için manifest çapası + inle aynı metre/piksel ölçeği (k tabanlı) */
@@ -553,6 +672,7 @@ export default {
           .setScale(tm.sc)
           .setFlipX(i % 2 === 1)
           .setDepth(1000 + (ty / TH2) * 10 + 1);
+        this._applyFx(img, null, FX_PLAIN);
         out.push(img);
         break;
       }
@@ -591,6 +711,9 @@ export default {
   /** Yükseltilmekte olan dost yapıların üzerinde kalan süre (N sn) ve ilerleme çubuğu rozeti */
   _updateUpgradeBadges(camZoom, time) {
     if (!this.upgradeBadges) this.upgradeBadges = [];
+    // Kademe rozeti orta uzaklıkta küçülüp okunmaz olmasın
+    const bk = Math.round(Phaser.Math.Clamp(0.62 / Math.max(0.1, camZoom), 1, 1.9) * 10) / 10;
+    if (bk !== this._badgeK) { this._badgeK = bk; for (const b of this.structBadges) b.setScale(bk); }
     if (store.mode !== 'playing' || camZoom < 0.16) {
       for (const ub of this.upgradeBadges) ub.cont.setVisible(false);
       return;
@@ -637,7 +760,8 @@ export default {
       if (ub.txt.text !== secText) ub.txt.setText(secText);
 
       const p = isCamp(st.code) ? iso(st.gx + 0.5, st.gy + 0.5) : iso(st.gx, st.gy);
-      const yOff = st.code === 99 ? 164 : st.code === 17 ? this._outpostTopY(st.level) + 40 : isCamp(st.code) ? 114 : 98;
+      const yOff = (st.code === 99 ? 172 + Math.max(0, st.level - 3) * 8 : st.code === 17 ? this._outpostTopY(st.level) + 22 : isCamp(st.code) ? 126 : 98)
+        + (st.level >= 2 && (st.code === 99 || isCamp(st.code)) ? 11 * (this._badgeK || 1) : 0) + 4 * badgeScale;
       const w = 56, h = 22;
 
       ub.bg.clear();
