@@ -243,6 +243,16 @@ function lineOrRect(a, b) {
   return pruneWallLumps(gridLine4(a, b));
 }
 
+/** Bölge kenarının dünya pikseli cinsinden kutusu */
+function edgeBox(path) {
+  const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  for (const [x, y] of path || []) {
+    b.x0 = Math.min(b.x0, x * WORLD_SCALE); b.x1 = Math.max(b.x1, x * WORLD_SCALE);
+    b.y0 = Math.min(b.y0, y * WORLD_SCALE); b.y1 = Math.max(b.y1, y * WORLD_SCALE);
+  }
+  return b;
+}
+
 function hexToInt(hex) {
   return parseInt(String(hex || '#3b82f6').replace('#', ''), 16) || 0x3b82f6;
 }
@@ -1260,7 +1270,6 @@ export class BlitzScene extends Phaser.Scene {
     this.tacticalH = continent.worldH * WORLD_SCALE;
 
     if (this.overviewImg) this.overviewImg.setDisplaySize(this.tacticalW, this.tacticalH);
-    this._drawSubtleZoneEdges(continent);
     this._populateLivingLandmarks(continent);
 
     if (!preserveCamera) {
@@ -1278,15 +1287,15 @@ export class BlitzScene extends Phaser.Scene {
   }
 
   /** Çift katmanlı gravür haritacı bölge sınırları (oyuk koyu gölge + ince sıcak parşömen ışıltısı) */
-  _drawSubtleZoneEdges(continent, px = 5) {
+  _drawSubtleZoneEdges(edges, px = 5) {
     const g = this.zoneEdgesGfx;
-    if (!g || !continent) return;
+    if (!g) return;
     g.clear();
     const dashLen = 9.5 * px;
     const gapLen = 7.5 * px;
     const drawDashedPass = (lineW, col, alpha, ox, oy) => {
       g.lineStyle(lineW, col, alpha);
-      for (const e of continent.edges) {
+      for (const e of edges) {
         if (e.zoneB === -1 || !e.path || e.path.length < 2) continue;
         let carry = 0;
         let drawing = true;
@@ -2750,12 +2759,23 @@ export class BlitzScene extends Phaser.Scene {
       .map((p) => `${p.id}:${p.teamId || ''}:${p.allianceId || ''}:${p.allianceColor || ''}`)
       .join(';');
     const sig = `${store.zoneOwners.join(',')}|${store.leaderId}|${this.hoverZoneId}|${store.mode}|${allySig}`;
-    if (!force && !zoomShifted && sig === this._lastBorderSig) return;
+    // Phaser çizgileri her karede yeniden üçgenler: yakınken yalnız görünümün çevresindeki kenarlar çizilir,
+    // görünüm çizilen alandan çıkınca yenilenir. Uzak haritada hepsi görünür, ayıklama yapılmaz.
+    const v = this.cameras.main.worldView, cov = this._borderCover;
+    const near = z >= 0.22 && store.mode === 'playing';
+    const covered = near ? cov && v.x >= cov.x0 && v.y >= cov.y0 && v.right <= cov.x1 && v.bottom <= cov.y1 : !cov;
+    if (!force && !zoomShifted && covered && sig === this._lastBorderSig) return;
     this._lastBorderSig = sig;
     this._lastBorderZoom = z;
+    const area = this._borderCover = near
+      ? { x0: v.x - v.width * 0.6, y0: v.y - v.height * 0.6, x1: v.right + v.width * 0.6, y1: v.bottom + v.height * 0.6 } : null;
+    const edges = area ? c.edges.filter((e) => {
+      const b = e.box || (e.box = edgeBox(e.path));
+      return b.x1 >= area.x0 && b.x0 <= area.x1 && b.y1 >= area.y0 && b.y0 <= area.y1;
+    }) : c.edges;
 
     const px = Phaser.Math.Clamp(1 / z, 1.2, 44);
-    this._drawSubtleZoneEdges(c, px);
+    this._drawSubtleZoneEdges(edges, px);
 
     const g = this.tacticalBorderGfx;
     const sg = this.strategicBorderGfx;
@@ -2859,7 +2879,7 @@ export class BlitzScene extends Phaser.Scene {
       const isMe = pid === store.myPlayerId;
       const isMyAlly = this._isAllyOwner(pid);
       const isLeader = pid === store.leaderId;
-      const borderEdges = c.edges.filter((e) => (ownerOf(e.zoneA) === pid) !== (ownerOf(e.zoneB) === pid));
+      const borderEdges = edges.filter((e) => (ownerOf(e.zoneA) === pid) !== (ownerOf(e.zoneB) === pid));
       if (!borderEdges.length) continue;
 
       const landEdges = [];
@@ -2881,7 +2901,7 @@ export class BlitzScene extends Phaser.Scene {
           }
         }
         // Aynı oyuncunun kendi iç bölge dikişlerine zarif haritacı eyalet çizgisi
-        const internalOwnEdges = c.edges.filter((e) => e.zoneB >= 0 && ownerOf(e.zoneA) === pid && ownerOf(e.zoneB) === pid);
+        const internalOwnEdges = edges.filter((e) => e.zoneB >= 0 && ownerOf(e.zoneA) === pid && ownerOf(e.zoneB) === pid);
         if (internalOwnEdges.length) {
           g.lineStyle(1.1 * px, 0x050a11, stratT * 0.28);
           for (const ie of internalOwnEdges) strokeScaled(g, ie.path);
@@ -3893,7 +3913,7 @@ export class BlitzScene extends Phaser.Scene {
     this._fpPack = 0;
     this._fpLast = [];         // komutanın ölüm olayları: fpWake oynatır
     this._fpSeasonAt = performance.now();
-    this._fpUploads = this.tileStreamer?.uploadsPerFrame ?? 1;
+    for (const u of this.unitSprites.values()) u.fpHold = null;   // önceki dönüşün tutması yenisine karışmasın
     // Gece ışık haritasının ilk kurulumu ve ilk çizimi ~25 ms: gece birinci şahıstayken çökerse dönüş karesine kalmasın
     const dn = this.dayNight;
     if (dn?._lmOk && !dn.lm) dn._ensureLightmap(this.cameras.main).stamp('dn_lm', undefined, 0, 0, { alpha: 0 });
@@ -3918,36 +3938,32 @@ export class BlitzScene extends Phaser.Scene {
     this.power?.markActive(3000);
     this._fpHalt();
     this._clearTransientFx();
-    const ts = this.tileStreamer;
-    if (ts) ts.uploadsPerFrame = 0;   // bekleyen karolar sonraki karelere kalsın
-    try {
-      if (store.continent) {
-        this._syncUnits();
-        for (const u of this.unitSprites.values()) {
-          u.curX = u.targetX; u.curY = u.targetY; u.vMs = 0;
-          u.hpShown = u.hp;
-          u.combatUntil = u.hitFlashUntil = u.healFlashUntil = u.dustUntil = 0;
-        }
-        const hero = this.unitSprites.get(id);
-        if (hero) {
-          hero.fx = fx; hero.fy = fy;
-          hero.fpHold = { x: x * WORLD_SCALE, y: y * WORLD_SCALE, d: Infinity, until: performance.now() + 1000 };
-          this._fpKeepHold(hero);
-          hero.curX = hero.targetX; hero.curY = hero.targetY;
-        }
-        this._syncStructures();
-        this._syncWolfDens();
-        this._syncTraps();
-        this._recalcZoomBounds();
-        this._fpFollow(x, y, zoom);
-        // Komutan düştüyse ölümü dönüş karesinde görünür
-        if (this._fpLast.length) this.handleCombatEvents(this._fpLast);
+    if (this.tileStreamer) this.tileStreamer._uploadFrame = loop.frame;   // bu kare karo yüklemesin
+    if (store.continent) {
+      this._syncUnits();
+      for (const u of this.unitSprites.values()) {
+        u.curX = u.targetX; u.curY = u.targetY; u.vMs = 0;
+        u.hpShown = u.hp;
+        u.combatUntil = u.hitFlashUntil = u.healFlashUntil = u.dustUntil = 0;
       }
-      // perf.js'in kare atlayan sarmalayıcısını beklemeden doğrudan çiz: dönüş bu karede görünür
-      this.game.step(performance.now(), 16);
-    } finally {
-      if (ts) ts.uploadsPerFrame = this._fpUploads;
+      const hero = this.unitSprites.get(id);
+      if (hero) {
+        hero.fx = fx; hero.fy = fy;
+        hero.fpHold = { x: x * WORLD_SCALE, y: y * WORLD_SCALE, d: Infinity, until: performance.now() + 1000 };
+        this._fpKeepHold(hero);
+        hero.curX = hero.targetX; hero.curY = hero.targetY;
+        x = hero.curX / WORLD_SCALE; y = hero.curY / WORLD_SCALE;   // kamera tam komutanın üstünde
+      }
+      this._syncStructures();
+      this._syncWolfDens();
+      this._syncTraps();
+      this._recalcZoomBounds();
+      this._fpFollow(x, y, zoom);
+      // Komutan düştüyse ölümü dönüş karesinde görünür
+      if (this._fpLast.length) this.handleCombatEvents(this._fpLast);
     }
+    // perf.js'in kare atlayan sarmalayıcısını beklemeden doğrudan çiz: dönüş bu karede görünür
+    this.game.step(performance.now(), 16);
   }
 
   /** Dalışın kuşbakışıyla hizalanması için kamera (fpSleep'ten sonra oku: süren kamera kayması orada durur) */
@@ -4023,7 +4039,7 @@ export class BlitzScene extends Phaser.Scene {
    * Böylece kare bütçesi yenmez, fpWake'e de yalnız son saniyenin farkı kalır.
    */
   _fpSyncLight() {
-    this._fpTiles();
+    this._uploadTile();
     const n = this._fpPack = (this._fpPack + 1) % 10;
     if (n === 1 || n === 6) {
       this._syncUnits();
@@ -4034,19 +4050,30 @@ export class BlitzScene extends Phaser.Scene {
   }
 
   /**
-   * Komutanın çevresindeki harita karolarını dönüşe hazır tut. <img>'den doku yüklemek 30-60 ms kilitliyordu;
-   * Dosyadan (önbellek) ImageBitmap ayrı iş parçacığında çözülür ve ~3 ms'de yüklenir. Paket başına en fazla bir karo.
+   * Çözülmüş harita karolarından en çok birini ekran kartına yükle (kuşbakışında karede, birinci şahısta pakette bir).
+   * <img>'den doku yüklemek ana iş parçacığını 30-60 ms kilitliyordu; aynı dosyadan (önbellek) ImageBitmap ayrı iş
+   * parçacığında çözülür ve ~3 ms'de yüklenir. Karo akışı (mapTiles.js) bu yüzden kendisi yükleme yapmaz.
    */
-  _fpTiles() {
+  _uploadTile() {
     const ts = this.tileStreamer;
     if (!ts) return;
     for (const q of ts._uploadQ) {
-      if (q.bmp !== undefined) continue;
-      q.bmp = false;
-      fetch(q.e.url).then((r) => r.blob()).then(createImageBitmap).then((b) => { q.img = b; q.bmp = true; }, () => { q.bmp = true; });
+      if (q.file) continue;
+      q.file = q.img;
+      fetch(q.e.url).then((r) => r.blob()).then(createImageBitmap).then((b) => { q.img = b; q.ready = true; }, () => { q.ready = true; });
     }
-    if (ts._uploadQ[0]?.bmp) { ts.uploadsPerFrame = 1; ts._drainUploads(); }
-    ts.uploadsPerFrame = 0;   // _fpFollow ve dönüş karesi doku yüklemesin
+    const q = ts._uploadQ[0];
+    if (q?.ready) {
+      ts.uploadsPerFrame = 1;
+      ts._drainUploads();
+      if (ts._uploadQ[0] !== q && q.img !== q.file) {
+        // Çözülmüş kopya (~13 MB) ekran kartında: bellekte dosyanın kendisi kalsın (bağlam yenilenirse ondan yüklenir)
+        const src = this.textures.exists(q.key) ? this.textures.get(q.key).source[0] : null;
+        if (src?.glTexture?.pixels === q.img) src.glTexture.pixels = src.image = src.source = q.file;
+        q.img.close();
+      }
+    }
+    ts.uploadsPerFrame = 0;
   }
 
   /** Birinci şahısta ses/efekt üretilmez; yalnız oyuncunun bilmesi gereken bildirimler iletilir */
@@ -5395,6 +5422,7 @@ export class BlitzScene extends Phaser.Scene {
 
   update(time, delta) {
     const dtSec = Math.min(0.05, delta / 1000);
+    this._uploadTile();
     if (store.mode === 'playing' || store.mode === 'landing') {
       setSoundscape({
         season: store.season || 'spring',
