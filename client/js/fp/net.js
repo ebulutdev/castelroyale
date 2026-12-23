@@ -9,6 +9,7 @@
 import { fp, MODE } from './state.js';
 import { LX, LY, lx2x, ly2z, angDiff } from './coords.js';
 import { hypot } from './mathpool.js';
+import { bindSocket } from '../netState.js';
 
 const MOVE_MS = 50, IDLE_MS = 200;      // değişirken en çok 20 Hz, değişmezken 5 Hz (sunucu 1,5 sn sessizlikte durdurur)
 const EPS_M = 0.02, EPS_YAW = 0.006;    // bundan küçük değişiklik "değişmedi" sayılır
@@ -21,11 +22,12 @@ const STM_DEAD = 3;                     // sunucu tam sayı ve en çok bir tik e
 
 const seq = new Int32Array(RING);
 const rx = new Float64Array(RING), rz = new Float64Array(RING), rs = new Float64Array(RING), rt = new Float64Array(RING);
-const msg = { n: 0, x: 0, y: 0, fx: 0, fy: 1, r: 0, b: 0 };   // bağlıyken emit eşzamanlı kodlar: yük yeniden kullanılır
+const msg = { n: 0, x: 0, y: 0, fx: 0, fy: 1, r: 0, b: 0, s: 0, a: 0 };   // bağlıyken emit eşzamanlı kodlar: yük yeniden kullanılır
 
 let motion = null, live = false, n = 0;
 let sentAt = 0, nextAt = 0, sx = 0, sz = 0, syaw = 0;
 let late = 0, lastPn = 0;
+let stSeq = 0, stAt = 0;                 // elimizdeki son paketin sırası ve geldiği an: sunucu ekrandaki dünyanın yaşını bundan bilir
 
 /** Ölçüm: rtt ms (tik beklemesi dahil), err m (son sapma), maxErr, sent (paket), corrections, snaps */
 const stats = { rtt: 0, err: 0, maxErr: 0, sent: 0, corrections: 0, snaps: 0 };
@@ -39,6 +41,7 @@ function send(ctx, urgent) {
   msg.x = r1(p.x * LX); msg.y = r1(p.z * LY);
   msg.fx = r3(fx / d); msg.fy = r3(fy / d);
   msg.r = p.run ? 1 : 0; msg.b = fp.c.block ? 1 : 0;
+  msg.s = stSeq; msg.a = Math.round(performance.now() - stAt);
   seq[i] = n; rx[i] = sx = p.x; rz[i] = sz = p.z; rs[i] = p.stamina; rt[i] = sentAt = fp.now;
   syaw = p.yaw;
   // Hat tıkalıyken bayat konum birikmesin (volatile); kalkan değişimi ise mutlaka ulaşsın
@@ -87,6 +90,8 @@ export default {
   name: 'net',
   stats,
 
+  init(ctx) { bindSocket(ctx.socket); },
+
   enter(ctx) {
     motion = null;
     for (let i = 0; i < ctx.modules.length; i++) if (ctx.modules[i].name === 'motion') motion = ctx.modules[i];
@@ -98,6 +103,7 @@ export default {
   },
 
   onState(st) {
+    if (st.seq !== stSeq) { stSeq = st.seq; stAt = performance.now(); }   // giriş ve ısınma eski paketi yeniden gösterir
     let h = null;
     for (let i = 0; i < st.units.length; i++) if (st.units[i].id === fp.heroId) { h = st.units[i]; break; }
     if (!h?.fp) return;

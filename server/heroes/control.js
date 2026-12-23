@@ -7,8 +7,11 @@
 //             run, block, blockAt,   koşu isteği; kalkan ve kalktığı an (c.elapsed)
 //             stamina, restAt, tired, dayanıklılık; toparlanmanın başlayacağı an; tükendi mi
 //             credit, idle, wall, late,   kullanılmamış yol payı; girdisiz süre; son tikin gerçek anı ve gecikmesi
-//             swingUntil }      saldırı sürerken birimin 'attack' görünmesi (yazan: fp_combat.js)
+//             swingUntil,       saldırı sürerken birimin 'attack' görünmesi (yazan: fp_combat.js)
+//             lag }             oyuncunun gördüğü dünya kaç ms eski (seenAt)
 // Süreler oyun saatiyledir (c.elapsed, timeScale'li); yalnız stopSec/dropSec gerçek saniyedir.
+
+const { maxRewindMs } = require('../net_config');
 
 const LX = 13.5765, LY = 9.6;           // 1 m = kaç mantıksal birim (client/js/fp/coords.js ile aynı)
 const ground = (dx, dy) => Math.hypot(dx / LX, dy / LY);
@@ -83,7 +86,7 @@ function possess(c, p, u) {
     const stamina = rest ? Math.min(S.max, rest.stamina + (c.elapsed - rest.at) * S.regen) : S.max;
     u.ctl = {
       n: 0, pn: 0, gx: u.wx, gy: u.wy, fx: u.fx, fy: u.fy, run: false, block: false, blockAt: 0,
-      stamina, restAt: 0, tired: stamina < S.recover, credit: 0, idle: 0, wall: performance.now(), late: 0, swingUntil: 0,
+      stamina, restAt: 0, tired: stamina < S.recover, credit: 0, idle: 0, wall: performance.now(), late: 0, swingUntil: 0, lag: 0,
     };
     c.fpHeroes.add(u);
     c.hasBurst = true;
@@ -122,7 +125,47 @@ function heroInput(c, u, m) {
   const b = !!m.b;
   if (b && !k.block) k.blockAt = c.elapsed;
   k.block = b;
+  // s: istemcinin elindeki son paketin sırası, a: o paketin geleli kaç ms olduğu → ekrandaki dünyanın yaşı
+  const old = performance.now() - c._sentAt(num(m.s)) - num(m.a);
+  if (old >= 0 && old < 2000) k.lag += (old - k.lag) * (k.lag ? 0.2 : 1);
 }
+
+// ---- Konum geçmişi (gecikme telafisi): oyuncu düşmanı ağ gecikmesi kadar eski yerinde görür ve oraya nişan alır.
+// Biri komutan sürerken her yayında kaydedilir; birimin kendisinde durur, ölünce onunla gider.
+const HIST = 8;               // 10 Hz'de 0,8 sn
+const VIEW_LEAD = 60;         // istemci birimleri bu kadar geriden çizer (client/js/fp/units.js → LEAD_MS)
+
+/** Tik sonunda bütün birimlerin konumunu geçmişe yaz (snapshot.js) */
+function recordPositions(c) {
+  const H = c.posHist || (c.posHist = { n: 0, t: new Float64Array(HIST) }), i = ++H.n % HIST;
+  H.t[i] = performance.now();
+  for (const u of c.units.values()) {
+    if (!u.posX) { u.posX = new Float64Array(HIST); u.posY = new Float64Array(HIST); u.posAt = -1; }
+    if (u.posAt !== H.n - 1) u.posFrom = H.n;       // yeni birim ya da kayda ara verildi: öncesi bilinmiyor
+    u.posAt = H.n;
+    u.posX[i] = u.wx; u.posY[i] = u.wy;
+  }
+}
+
+/** Birimin msAgo önceki konumu (iki kayıt arasında doğrusal) → out.x, out.y. Geçmiş yoksa şimdiki yeri */
+function posAt(c, u, msAgo, out) {
+  out.x = u.wx; out.y = u.wy;
+  const H = c.posHist;
+  if (!H || !(msAgo > 0) || u.posAt !== H.n) return out;
+  const t = performance.now() - msAgo;
+  if (t >= H.t[H.n % HIST]) return out;
+  const first = Math.max(u.posFrom, H.n - HIST + 1);
+  let n = H.n - 1;
+  while (n > first && H.t[n % HIST] > t) n--;
+  if (n < first) n = first;
+  const j = n % HIST, k = (n + 1) % HIST, f = n === H.n ? 0 : Math.max(0, (t - H.t[j]) / (H.t[k] - H.t[j] || 1));
+  out.x = u.posX[j] + (f && (u.posX[k] - u.posX[j]) * f);
+  out.y = u.posY[j] + (f && (u.posY[k] - u.posY[j]) * f);
+  return out;
+}
+
+/** o biriminin, komutan u'yu süren oyuncunun ekranında durduğu yer → out.x, out.y. Yönetilmeyen komutanda şimdiki yeri */
+const seenAt = (c, u, o, out) => posAt(c, o, u.ctl ? Math.min(maxRewindMs, u.ctl.lag + VIEW_LEAD) : 0, out);
 
 /** Birim döngüsünden: yönetilen komutanı bir tik ilerletir. false = yönetilmiyor, olağan yapay zekâ sürer */
 function tickControl(c, u, st, dt) {
@@ -182,10 +225,15 @@ function tickControl(c, u, st, dt) {
   return true;
 }
 
-/** continent:state birim kaydına eklenen alanlar (sg: sersemledi, bu sürede yürüyemez) */
-const controlFields = (c, u) => ({
-  fp: 1, stm: Math.round(u.ctl.stamina), pn: u.ctl.pn,
-  ...(u.ctl.block ? { bl: 1 } : null), ...((u.staggerUntil || 0) > c.elapsed ? { sg: 1 } : null),
-});
+/** Yönetilen komutanın continent:state birim kaydındaki ek alanları [ad, değer(u, c)] (snapshot.js; undefined = yok).
+ *  sg: sersemledi, bu sürede yürüyemez */
+const FIELDS = [
+  ['fp', () => 1],
+  ['stm', (u) => Math.round(u.ctl.stamina)],
+  ['pn', (u) => u.ctl.pn],
+  ['bl', (u) => (u.ctl.block ? 1 : undefined)],
+  ['sg', (u, c) => ((u.staggerUntil || 0) > c.elapsed ? 1 : undefined)],
+];
+const controlFields = (c, u) => Object.fromEntries(FIELDS.map(([k, f]) => [k, f(u, c)]).filter((x) => x[1] !== undefined));
 
-module.exports = { num, CONTROL, LX, LY, ground, controlConfig, controlled, spendStamina, possess, release, heroInput, tickControl, controlFields };
+module.exports = { num, CONTROL, LX, LY, ground, controlConfig, controlled, spendStamina, possess, release, heroInput, tickControl, FIELDS, controlFields, recordPositions, posAt, seenAt };

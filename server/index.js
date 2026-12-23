@@ -13,7 +13,8 @@ app.use(express.static(path.join(__dirname, '..', 'client')));
 
 const dbStore = createDb();
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: '*' } });
+// İstemciden gelen en büyük yük birkaç KB'dir (toplu inşa, birlik listesi)
+const io = new Server(server, { cors: { origin: '*' }, maxHttpBufferSize: 2e5 });
 const manager = new BlitzManager(io, dbStore);
 const lobbies = new LobbyManager(io, manager);
 
@@ -21,9 +22,41 @@ app.get('/api/lobbies', (_req, res) => {
   res.json({ lobbies: lobbies.publicList(), timeScale: BLITZ_CONFIG.timeScale });
 });
 
+const TOO_FAST = { error: 'Çok hızlı işlem yapıyorsun, biraz bekle.' };
+const NO_KINGDOM = { error: 'Aktif krallık bulunamadı.' };
+const text = (v) => (typeof v === 'string' ? v : undefined);
+
+/** Jeton kovası: saniyede perSec, üst üste en çok burst. false = düşür */
+const limiter = (perSec, burst) => {
+  let left = burst, at = Date.now();
+  return () => {
+    const now = Date.now();
+    left = Math.min(burst, left + ((now - at) / 1000) * perSec); at = now;
+    return left >= 1 ? (left -= 1, true) : false;
+  };
+};
+
 io.on('connection', (socket) => {
-  socket.on('auth', (payload, ack) => {
-    const profile = dbStore.getOrCreateProfile(payload?.token, payload?.nickname);
+  // İstemciye güvenilmez: yük her zaman nesne, ack her zaman işlevdir; işleyicinin hatası sunucuyu düşürmez
+  const on = (ev, fn) => socket.on(ev, (payload, ack) => {
+    if (typeof payload === 'function') { ack = payload; payload = null; }
+    const reply = typeof ack === 'function' ? ack : () => {};
+    try {
+      fn(payload && typeof payload === 'object' ? payload : {}, reply);
+    } catch (e) {
+      console.error(`[${ev}]`, e);
+      reply({ error: 'Sunucu hatası.' });
+    }
+  });
+  const authOk = limiter(2, 8), commandOk = limiter(25, 50), resyncOk = limiter(0.5, 3);
+  const current = () => manager.continents.get(socket.data.continentId);
+  /** İstemci maç verisini baştan kuruyor: sıradaki yayın ona tam paket gitsin (snapshot.js) */
+  const needFull = () => { socket.data.netSeq = 0; };
+
+  on('auth', (payload, ack) => {
+    if (!authOk()) return ack(TOO_FAST);
+    needFull();
+    const profile = dbStore.getOrCreateProfile(text(payload.token), text(payload.nickname));
     socket.data.token = profile.token;
     socket.data.profile = profile;
 
@@ -35,7 +68,7 @@ io.on('connection', (socket) => {
       if (lobR) lobbies.join(profile, socket, { lobbyId: lobR.id }); // salon üyeliğini yeni socket'e taşı
       const init = continent.getInitPayload(player.id);
       socket.emit('continent:reconnect', { profile, ...init });
-      return ack?.({ ok: true, reconnected: true, profile, ...init });
+      return ack({ ok: true, reconnected: true, profile, ...init });
     }
 
     // Salonda ya da yer seçimindeydi → odaya geri al
@@ -51,45 +84,39 @@ io.on('connection', (socket) => {
       if (r.ok && lob.state === 'deploy' && lob.continent) {
         socket.emit('continent:init', { profile, lobbyId: lob.id, deploy: true, ...lob.continent.getInitPayload(null) });
       }
-      if (r.ok) return ack?.({ ok: true, profile, lobby: r.lobby });
+      if (r.ok) return ack({ ok: true, profile, lobby: r.lobby });
     }
 
     // Ana ekran: kimse otomatik kıtaya konmaz; arka plan için vitrin kıtası gösterilir
     const show = manager.getShowcase();
     socket.data.continentId = null;
-    socket.data.pendingInvite = payload?.inviteCode ? String(payload.inviteCode).slice(0, 8) : null;
+    socket.data.pendingInvite = text(payload.inviteCode)?.slice(0, 8) || null;
     const init = show.getInitPayload(null);
     socket.emit('continent:init', { profile, showcase: true, ...init });
-    ack?.({ ok: true, reconnected: false, profile, showcase: true });
+    ack({ ok: true, reconnected: false, profile, showcase: true });
   });
 
   // ---------------- Sunucu (lobi) olayları ----------------
   const lobbyGuard = (fn) => (payload, ack) => {
     const profile = socket.data.profile;
-    if (!profile) return ack?.({ error: 'Önce giriş yapmalısın.' });
-    if (!lobbies.allow(profile.token)) return ack?.({ error: 'Çok hızlı işlem yapıyorsun, biraz bekle.' });
-    try {
-      const r = fn(profile, (payload && typeof payload === 'object') ? payload : {});
-      ack?.(r || { ok: true });
-    } catch (e) {
-      console.error('[lobby]', e);
-      ack?.({ error: 'Sunucu hatası.' });
-    }
+    if (!profile) return ack({ error: 'Önce giriş yapmalısın.' });
+    if (!lobbies.allow(profile.token)) return ack(TOO_FAST);
+    ack(fn(profile, payload) || { ok: true });
   };
   const inLobby = (profile) => lobbies.current(profile.token);
 
-  socket.on('lobby:subscribeList', lobbyGuard(() => {
+  on('lobby:subscribeList', lobbyGuard(() => {
     socket.join('lobby:browser');
     return { ok: true, list: lobbies.publicList(), durations: LOBBY_CFG.durations, deploySec: LOBBY_CFG.deploySec };
   }));
-  socket.on('lobby:unsubscribeList', lobbyGuard(() => { socket.leave('lobby:browser'); return { ok: true }; }));
-  socket.on('lobby:create', lobbyGuard((profile, p) => lobbies.create(profile, socket, p)));
-  socket.on('lobby:join', lobbyGuard((profile, p) => lobbies.join(profile, socket, {
+  on('lobby:unsubscribeList', lobbyGuard(() => { socket.leave('lobby:browser'); return { ok: true }; }));
+  on('lobby:create', lobbyGuard((profile, p) => lobbies.create(profile, socket, p)));
+  on('lobby:join', lobbyGuard((profile, p) => lobbies.join(profile, socket, {
     lobbyId: typeof p.lobbyId === 'string' ? p.lobbyId.slice(0, 24) : null,
     inviteCode: typeof p.inviteCode === 'string' ? p.inviteCode.slice(0, 8) : null,
   })));
   // Aylık global sıralama (sayfalı). Ay değişince tablo kendiliğinden yeni aya geçer; eski aylar geri gezilebilir.
-  socket.on('leaderboard:monthly', lobbyGuard((profile, p) => ({
+  on('leaderboard:monthly', lobbyGuard((profile, p) => ({
     ok: true,
     ...dbStore.getMonthlyLeaderboard({
       month: typeof p.month === 'string' ? p.month.slice(0, 7) : null,
@@ -101,219 +128,110 @@ io.on('connection', (socket) => {
     const r = fn ? fn(profile.token, p) : { ok: true };
     return r.error ? r : { ...r, treasury: dbStore.getTreasury(profile.token) };
   });
-  socket.on('treasury:get', treasury(null));
-  socket.on('treasury:openChest', treasury((token, p) => dbStore.openChest(token, String(p.id || ''))));
-  socket.on('treasury:claimQuest', treasury((token, p) => dbStore.claimQuest(token, String(p.id || ''))));
-  socket.on('treasury:buy', treasury((token, p) => dbStore.buyCosmetic(token, String(p.id || ''))));
-  socket.on('treasury:equip', treasury((token, p) => dbStore.equipCosmetic(token, String(p.id || ''))));
-  socket.on('lobby:quickPlay', lobbyGuard((profile) => lobbies.quickPlay(profile, socket)));
-  socket.on('lobby:leave', lobbyGuard((profile) => lobbies.leaveCurrent(profile.token, socket)));
-  socket.on('lobby:ready', lobbyGuard((profile, p) => inLobby(profile)?.setReady(profile.token, !!p.ready) || { error: 'Bir sunucuda değilsin.' }));
-  socket.on('lobby:kick', lobbyGuard((profile, p) => inLobby(profile)?.kick(profile.token, String(p.memberId || '')) || { error: 'Bir sunucuda değilsin.' }));
-  socket.on('lobby:updateSettings', lobbyGuard((profile, p) => inLobby(profile)?.updateSettings(profile.token, p) || { error: 'Bir sunucuda değilsin.' }));
-  socket.on('lobby:pickSlot', lobbyGuard((profile, p) => inLobby(profile)?.pickSlot(profile.token, p.slotIndex, !!p.lock) || { error: 'Bir sunucuda değilsin.' }));
-  socket.on('lobby:lockSlot', lobbyGuard((profile) => inLobby(profile)?.lockSlot(profile.token) || { error: 'Bir sunucuda değilsin.' }));
-  socket.on('lobby:returnToLobby', lobbyGuard((profile) => inLobby(profile)?.returnToLobby(profile.token) || { error: 'Bir sunucuda değilsin.' }));
-  socket.on('lobby:activity', () => {
+  on('treasury:get', treasury(null));
+  on('treasury:openChest', treasury((token, p) => dbStore.openChest(token, String(p.id || ''))));
+  on('treasury:claimQuest', treasury((token, p) => dbStore.claimQuest(token, String(p.id || ''))));
+  on('treasury:buy', treasury((token, p) => dbStore.buyCosmetic(token, String(p.id || ''))));
+  on('treasury:equip', treasury((token, p) => dbStore.equipCosmetic(token, String(p.id || ''))));
+  on('lobby:quickPlay', lobbyGuard((profile) => lobbies.quickPlay(profile, socket)));
+  on('lobby:leave', lobbyGuard((profile) => lobbies.leaveCurrent(profile.token, socket)));
+  on('lobby:ready', lobbyGuard((profile, p) => inLobby(profile)?.setReady(profile.token, !!p.ready) || { error: 'Bir sunucuda değilsin.' }));
+  on('lobby:kick', lobbyGuard((profile, p) => inLobby(profile)?.kick(profile.token, String(p.memberId || '')) || { error: 'Bir sunucuda değilsin.' }));
+  on('lobby:updateSettings', lobbyGuard((profile, p) => inLobby(profile)?.updateSettings(profile.token, p) || { error: 'Bir sunucuda değilsin.' }));
+  on('lobby:pickSlot', lobbyGuard((profile, p) => inLobby(profile)?.pickSlot(profile.token, p.slotIndex, !!p.lock) || { error: 'Bir sunucuda değilsin.' }));
+  on('lobby:lockSlot', lobbyGuard((profile) => inLobby(profile)?.lockSlot(profile.token) || { error: 'Bir sunucuda değilsin.' }));
+  on('lobby:returnToLobby', lobbyGuard((profile) => inLobby(profile)?.returnToLobby(profile.token) || { error: 'Bir sunucuda değilsin.' }));
+  on('lobby:activity', () => {
     const profile = socket.data.profile;
     const l = profile && lobbies.current(profile.token);
     if (l && l.hostToken === profile.token) l.touchHost();
   });
 
-  socket.on('continent:claimSlot', (payload, ack) => {
+  on('continent:claimSlot', (payload, ack) => {
     const profile = socket.data.profile;
-    const continent = manager.continents.get(socket.data.continentId);
-    if (!profile || !continent) return ack?.({ error: 'Önce kıtaya bağlanmalısın.' });
+    const continent = current();
+    if (!profile || !continent) return ack({ error: 'Önce kıtaya bağlanmalısın.' });
+    if (!commandOk()) return ack(TOO_FAST);
     const res = continent.claimSlot({
       socket,
       profile,
-      slotIndex: payload?.slotIndex,
-      quick: !!payload?.quick,
-      friendToken: payload?.friendToken || null,
+      slotIndex: payload.slotIndex,
+      quick: !!payload.quick,
+      friendToken: text(payload.friendToken) || null,
     });
-    if (res.error) return ack?.(res);
-    ack?.({ ...res, init: continent.getInitPayload(res.playerId) });
+    if (res.error) return ack(res);
+    needFull();
+    ack({ ...res, init: continent.getInitPayload(res.playerId) });
   });
 
-  socket.on('continent:buildBatch', (payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleBuildBatch(pid, payload || {}));
-  });
-
-  socket.on('continent:buildCamp', (payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleBuildCamp(pid, payload || {}));
-  });
-
-  socket.on('continent:upgradeCell', (payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleUpgradeCell(pid, payload || {}));
-  });
-
-  socket.on('continent:removeCell', (payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleRemoveCell(pid, payload || {}));
-  });
-
-  socket.on('continent:removeBatch', (payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleRemoveBatch(pid, payload || {}));
-  });
-
-  socket.on('continent:upgradeCastle', (_payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleUpgradeCastle(pid));
-  });
-
-  socket.on('continent:setStance', (payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleSetStance(pid, payload || {}));
-  });
-
-  socket.on('continent:heroAbility', (payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleHeroAbility(pid, payload || {}));
-  });
-
-  // Komutan gözü (birinci şahıs). Girdi akışı saniyede ~20 pakettir: fazlası sessizce düşer (jeton kovası).
-  const limiter = (perSec, burst) => {
-    let left = burst, at = Date.now();
-    return () => {
-      const now = Date.now();
-      left = Math.min(burst, left + ((now - at) / 1000) * perSec); at = now;
-      return left >= 1 ? (left -= 1, true) : false;
-    };
+  // Krallık komutları: olay → BlitzContinent yöntemi (oyuncu, yük) => yanıt
+  const COMMANDS = {
+    buildBatch: 'handleBuildBatch', buildCamp: 'handleBuildCamp', upgradeCell: 'handleUpgradeCell',
+    removeCell: 'handleRemoveCell', removeBatch: 'handleRemoveBatch', upgradeCastle: 'handleUpgradeCastle',
+    setStance: 'handleSetStance', setRallyPoint: 'handleSetRallyPoint', buyBanner: 'handleBuyBanner', placeTrap: 'handlePlaceTrap',
+    reformUnits: 'handleReformUnits', moveRegiment: 'handleMoveRegiment', commandUnits: 'handleCommandUnits',
+    stopUnits: 'handleStopUnits', assignSquad: 'handleAssignSquad', heroAbility: 'handleHeroAbility',
+    proposeAlliance: 'handleProposeAlliance', respondAlliance: 'handleRespondAlliance', breakAlliance: 'handleBreakAlliance',
   };
+  for (const [ev, method] of Object.entries(COMMANDS)) {
+    on(`continent:${ev}`, (payload, ack) => {
+      const c = current(), pid = socket.data.playerId;
+      if (!c || !pid) return ack(NO_KINGDOM);
+      if (!commandOk()) return ack(TOO_FAST);
+      // Komutanı başka sekme sürüyorsa onun yeteneğini bu sekme kullanamaz
+      if (ev === 'heroAbility' && !drives(c, pid)) return ack({ error: 'Komutanını başka bir sekmede yönetiyorsun.' });
+      ack(c[method](pid, payload));
+    });
+  }
+
+  // Komutan gözü (birinci şahıs). Girdi akışı saniyede ~20 pakettir: fazlası sessizce düşer
   const inputOk = limiter(30, 15), attackOk = limiter(8, 6), possessOk = limiter(4, 6);
-  const heroCtx = () => {
-    const continent = manager.continents.get(socket.data.continentId);
-    // Aynı hesap iki sekmede açıksa komutanı yalnız son bağlanan sürer
-    return continent?.players.get(socket.data.playerId)?.socketId === socket.id ? continent : null;
+  // Aynı hesap iki sekmede açıksa komutanı yalnız son bağlanan sürer
+  const isOwner = (c) => c?.players.get(socket.data.playerId)?.socketId === socket.id;
+  const heroCtx = () => { const c = current(); return isOwner(c) ? c : null; };
+  const drives = (c, pid) => {
+    if (isOwner(c)) return true;
+    for (const u of c.fpHeroes) if (u.ownerId === pid && u.ctl) return false;
+    return true;
   };
-  socket.on('continent:possess', (payload, ack) => {
-    const c = heroCtx(), on = !!payload?.on;
-    const reply = typeof ack === 'function' ? ack : () => {};
-    if (!c) return reply({ error: 'Aktif krallık bulunamadı.' });
-    if (on && !possessOk()) return reply({ error: 'Çok hızlı işlem yapıyorsun, biraz bekle.' }); // bırakma hiç sınırlanmaz
-    reply(c.handlePossess(socket.data.playerId, { on }));
+  on('continent:possess', (payload, ack) => {
+    const c = heroCtx(), want = !!payload.on;
+    if (!c) return ack(NO_KINGDOM);
+    if (want && !possessOk()) return ack(TOO_FAST);   // bırakma hiç sınırlanmaz
+    ack(c.handlePossess(socket.data.playerId, { on: want }));
   });
-  socket.on('continent:heroInput', (payload) => {
+  on('continent:heroInput', (payload) => {
     const c = inputOk() && heroCtx();
-    if (c) c.handleHeroInput(socket.data.playerId, payload && typeof payload === 'object' ? payload : {});
+    if (c) c.handleHeroInput(socket.data.playerId, payload);
   });
-  socket.on('continent:heroAttack', (payload, ack) => {
+  on('continent:heroAttack', (payload, ack) => {
     const c = heroCtx();
-    const reply = typeof ack === 'function' ? ack : () => {};
-    if (!c) return reply({ error: 'Aktif krallık bulunamadı.' });
-    if (!attackOk()) return reply({ error: 'Çok hızlı.' });
-    reply(c.handleHeroAttack(socket.data.playerId, payload && typeof payload === 'object' ? payload : {}));
+    if (!c) return ack(NO_KINGDOM);
+    if (!attackOk()) return ack({ error: 'Çok hızlı.' });
+    ack(c.handleHeroAttack(socket.data.playerId, payload));
   });
 
-  socket.on('continent:setRallyPoint', (payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleSetRallyPoint(pid, payload || {}));
+  // Fark paketinin tabanını kaçıran istemci tam paket ister (client/js/netState.js)
+  on('continent:resync', () => {
+    if (!resyncOk()) return;
+    needFull();
+    const c = current();
+    if (c) c.hasBurst = true;                         // sıradaki tikte gitsin
   });
 
-  socket.on('continent:buyBanner', (payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleBuyBanner(pid, payload || {}));
-  });
-
-  socket.on('continent:placeTrap', (payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handlePlaceTrap(pid, payload || {}));
-  });
-
-  socket.on('continent:reformUnits', (payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleReformUnits(pid, payload || {}));
-  });
-
-  socket.on('continent:moveRegiment', (payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleMoveRegiment(pid, payload || {}));
-  });
-
-  socket.on('continent:commandUnits', (payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleCommandUnits(pid, payload || {}));
-  });
-
-  socket.on('continent:stopUnits', (payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleStopUnits(pid, payload || {}));
-  });
-
-  socket.on('continent:assignSquad', (payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleAssignSquad(pid, payload || {}));
-  });
-
-  socket.on('continent:proposeAlliance', (payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleProposeAlliance(pid, payload || {}));
-  });
-
-  socket.on('continent:respondAlliance', (payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleRespondAlliance(pid, payload || {}));
-  });
-
-  socket.on('continent:breakAlliance', (_payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.handleBreakAlliance(pid));
-  });
-
-  socket.on('continent:claimReward', (_payload, ack) => {
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (!continent || !pid) return ack?.({ error: 'Aktif krallık bulunamadı.' });
-    ack?.(continent.claimEarlyReward?.(pid) || { error: 'Ödüller maç bitince verilir.' });
+  on('continent:claimReward', (_payload, ack) => {
+    const c = current(), pid = socket.data.playerId;
+    if (!c || !pid) return ack(NO_KINGDOM);
+    ack(c.claimEarlyReward?.(pid) || { error: 'Ödüller maç bitince verilir.' });
   });
 
   // Eski akış (lobi öncesi): yalnız lobiye bağlı olmayan oyuncular için korunur
-  socket.on('continent:newContinent', (_payload, ack) => {
-    if (socket.data.profile && lobbies.current(socket.data.profile.token)) return ack?.({ error: 'Önce sunucudan ayrılmalısın.' });
+  on('continent:newContinent', (_payload, ack) => {
+    if (socket.data.profile && lobbies.current(socket.data.profile.token)) return ack({ error: 'Önce sunucudan ayrılmalısın.' });
     const profile = socket.data.profile;
-    if (!profile) return ack?.({ error: 'Profil bulunamadı.' });
+    if (!profile) return ack({ error: 'Profil bulunamadı.' });
+    if (!authOk()) return ack(TOO_FAST);
+    needFull();
     if (socket.data.continentId) {
       const old = manager.continents.get(socket.data.continentId);
       if (old) socket.leave(old.roomName);
@@ -324,15 +242,27 @@ io.on('connection', (socket) => {
     socket.data.playerId = null;
     const init = next.getInitPayload(null);
     socket.emit('continent:init', { profile, ...init });
-    ack?.({ ok: true, ...init });
+    ack({ ok: true, ...init });
   });
 
+  /** Komutanı süren sekme kapandı ama aynı oyuncunun başka sekmesi açık: krallık bota kalmasın, o sekme devralsın */
+  const handOver = (c, pid, token) => {
+    for (const s of io.sockets.sockets.values()) {
+      if (s.id === socket.id || s.data.playerId !== pid || s.data.continentId !== c.id || s.data.profile?.token !== token) continue;
+      const p = c.players.get(pid), lob = lobbies.current(token);
+      if (!p || p.eliminatedAt || p.leftByChoice) return;
+      if (lob) lobbies.join(s.data.profile, s, { lobbyId: lob.id });
+      c.attachSocket(p, s);
+      return;
+    }
+  };
+
   socket.on('disconnect', () => {
-    const token = socket.data.profile?.token;
-    if (token && lobbies.onDisconnect(token, socket.id)) return; // lobi, kıtadaki kopmayı da yönetir
-    const continent = manager.continents.get(socket.data.continentId);
-    const pid = socket.data.playerId;
-    if (continent?.players.get(pid)?.socketId === socket.id) continent.handleDisconnect(pid);
+    const token = socket.data.profile?.token, pid = socket.data.playerId, c = current();
+    const owned = !!c && c.status !== 'ended' && isOwner(c);
+    // Lobi, kıtadaki kopmayı da yönetir
+    if (!(token && lobbies.onDisconnect(token, socket.id)) && owned) c.handleDisconnect(pid);
+    if (owned && token) handOver(c, pid, token);
   });
 });
 

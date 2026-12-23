@@ -291,3 +291,39 @@ test('girdi kesilirse 1.5 sn sonra durur, 5 sn sonra bırakılır; eski ve bozuk
     assert.ok(!hero.ctl, 'bırakıldı');
   } finally { w.done(); }
 });
+
+test('konum geçmişi: posAt geçmişteki yeri, seenAt oyuncunun ekranında gördüğü yeri verir', () => {
+  const w = makeWorld();
+  const real = performance.now;
+  try {
+    const { c, hero } = w, enemy = [...c.units.values()].find((u) => u.ownerId === 'pB' && u.kind === 'commander');
+    const out = { x: 0, y: 0 };
+    let now = 1000;
+    performance.now = () => now;
+    assert.deepStrictEqual({ ...Control.posAt(c, enemy, 200, out) }, { x: enemy.wx, y: enemy.wy }, 'kayıt yokken şimdiki yeri');
+    assert.ok(c.handlePossess('pA', { on: true }).ok);
+    // 100 ms'de 10 birim sağa giden düşman
+    const x0 = enemy.wx, y0 = enemy.wy;
+    for (let i = 1; i <= 12; i++) { enemy.wx = x0 + i * 10; now += 100; Control.recordPositions(c); }
+    assert.ok(Math.abs(Control.posAt(c, enemy, 0, out).x - (x0 + 120)) < 1e-6);
+    assert.ok(Math.abs(Control.posAt(c, enemy, 150, out).x - (x0 + 105)) < 1e-6, `ara değer ${out.x - x0}`);
+    assert.strictEqual(out.y, y0);
+    assert.ok(Math.abs(Control.posAt(c, enemy, 5000, out).x - (x0 + 50)) < 1e-6, 'geçmişten eskisi: en eski kayıt');
+    // Yeni doğan birim: doğumundan öncesi yok
+    const late = c._createUnit({ ownerId: 'pB', teamId: enemy.teamId, kind: 'soldier', wx: x0, wy: y0 });
+    now += 100; Control.recordPositions(c);
+    assert.strictEqual(Control.posAt(c, late, 400, out).x, late.wx);
+    // Yönetilmeyen komutan için geri sarma yok; yönetilende gecikme + çizim payı, en çok maxRewindMs
+    assert.strictEqual(Control.seenAt(c, enemy, enemy, out).x, enemy.wx);
+    c._sentAt = () => now - 90;
+    c.handleHeroInput('pA', { n: 1, x: hero.wx, y: hero.wy, fx: 1, fy: 0, s: 7, a: 40 });
+    assert.ok(Math.abs(hero.ctl.lag - 50) < 1e-6, `gecikme ${hero.ctl.lag}`);
+    assert.ok(Math.abs(Control.seenAt(c, hero, enemy, out).x - (x0 + 120 - 1)) < 1e-6, `50 + 60 ms önce: ${out.x - x0}`);
+    hero.ctl.lag = 5000;
+    assert.ok(Control.seenAt(c, hero, enemy, out).x >= x0 + 120 - 20 - 1e-6, 'geri sarma sınırlı');
+    // Bozuk s / a ölçümü bozmaz
+    hero.ctl.lag = 50; c._sentAt = () => NaN;
+    c.handleHeroInput('pA', { n: 2, x: hero.wx, y: hero.wy, fx: 1, fy: 0, s: {}, a: 'x' });
+    assert.strictEqual(hero.ctl.lag, 50);
+  } finally { performance.now = real; w.done(); }
+});

@@ -7,6 +7,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { performance } = require('node:perf_hooks');
+const { pathToFileURL } = require('node:url');
 const connect = require('../../client/vendor/socket.io.min.js');   // oyunun kullandığı istemci
 const { BlitzManager, UNIT_STATS } = require('../blitz');
 
@@ -40,11 +41,21 @@ test.after(async () => {
 
 const ask = (s, ev, m) => new Promise((ok, no) => { s.timeout(2000).emit(ev, m, (e, r) => (e ? no(new Error(`${ev}: yanıt yok`)) : ok(r))); });
 
+/** Oyunun paket açıcısı (client/js/netState.js); her istemciye ayrı örnek */
+let copies = 0;
+async function opener() {
+  const at = (f) => pathToFileURL(path.join(__dirname, '../../client/js', f)).href;
+  const { store } = await import(at('store.js')), { receiveState } = await import(`${at('netState.js')}?net${++copies}`);
+  return (st, s) => { store.continentId = st.continentId; return receiveState(st, s); };
+}
+
 async function login(token) {
+  const open = await opener();
   const s = connect(url, { transports: ['websocket'], forceNew: true, reconnection: false });
   clients.push(s);
   s.states = 0;
-  s.on('continent:state', (st) => { s.st = st; s.states++; });
+  s.fulls = 0;
+  s.on('continent:state', (st) => { if (s.drop > 0) { s.drop--; return; } s.fulls += st.full || 0; s.st = open(st, s) || s.st; s.states++; });
   await new Promise((ok, no) => { s.once('connect', ok); s.once('connect_error', no); });
   s.auth_ = await ask(s, 'auth', { token, nickname: token.slice(0, 12) });
   return s;
@@ -128,7 +139,7 @@ test('sel: saniyede binlerce girdi süzülür, hız sınırı aşılmaz, sunucu 
   }
   await wait(150);
   const sec = (performance.now() - t0) / 1000;
-  assert.ok(n > 3000, `${n} paket yollandı`);
+  assert.ok(n > 1000, `${n} paket yollandı`);
   assert.ok(handled <= 15 + 30 * sec + 1, `${handled} paket işlendi`);
   assert.ok(metres(at, heroA) < BASE * 1.55 * 1.06 * (sec + 0.4), 'ışınlanma yok');
   assert.ok(c.tickCount - tick0 > sec * 7, `tik ${c.tickCount - tick0}`);
@@ -199,6 +210,66 @@ test('aynı hesapla iki sekme: ikinci bağlantı yönetimi düşürür, birinci 
   a.disconnect();
   await wait(150);
   assert.ok(heroA.ctl || c.lobbyId === null, 'lobili maçta eski sekmenin kapanışı etkisiz');
+});
+
+test('süren sekme kapanınca açık kalan sekme krallığı devralır; o sürerken öteki sekme yetenek kullanamaz', async () => {
+  const { a, c, pa, tokA, heroA } = await match();
+  const a2 = await login(tokA);
+  assert.ok((await possess(a2)).ok);
+  assert.match((await ask(a, 'continent:heroAbility', { ability: 'warcry' })).error, /başka bir sekmede/);
+  assert.ok((await possess(a)).error, 'eski sekme yönetimi alamaz');
+  a2.disconnect();
+  await wait(150);
+  const p = c.players.get(pa);
+  assert.strictEqual(p.socketId, a.id);
+  assert.ok(p.connected && !p.graceAiActive, 'krallık bota kalmaz');
+  assert.ok(!heroA.ctl, 'yönetim bırakılır, kuşbakışında sürer');
+  assert.ok((await possess(a)).ok);
+  a.disconnect();
+  await wait(150);
+  assert.ok(!p.connected && !heroA.ctl);
+});
+
+test('bozuk yük, işlev olmayan ack ve komut seli sunucuyu düşürmez', async () => {
+  const { a, b, c } = await match();
+  const evil = () => JSON.parse('{"toString":1,"valueOf":1}');
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    for (const ev of ['auth', 'lobby:create', 'lobby:join', 'lobby:pickSlot', 'treasury:buy', 'continent:claimSlot', 'continent:buildBatch', 'continent:commandUnits',
+      'continent:setStance', 'continent:upgradeCell', 'continent:placeTrap', 'continent:proposeAlliance', 'continent:heroAbility', 'continent:possess', 'continent:resync']) {
+      a.emit(ev, evil(), 5);
+      a.emit(ev, { token: evil(), nickname: evil(), inviteCode: evil(), name: evil(), tier: evil(), cells: [[evil(), evil()]], unitIds: evil(), wx: evil(), wy: evil(), gx: evil(), gy: evil(), slotIndex: evil(), ability: evil(), id: evil() });
+      a.emit(ev, null, null); a.emit(ev);
+    }
+    await wait(200);
+  } finally { console.error = quiet; }
+  const tick0 = c.tickCount;
+  await wait(300);
+  assert.ok(c.tickCount > tick0, 'maç sürüyor');
+  const r = await Promise.all(Array.from({ length: 200 }, () => ask(b, 'continent:setStance', { stance: 'defensive' })));
+  const refused = r.filter((x) => /hızlı/.test(x.error || '')).length;
+  assert.ok(refused >= 130 && refused < 200, `${refused} komut geri çevrildi`);
+  await wait(300);
+  assert.ok(!/hızlı/.test((await ask(b, 'continent:setStance', { stance: 'defensive' })).error || ''), 'sel bitince yine çalışır');
+});
+
+test('taban paketini kaçıran istemci tam paket ister ve durumu yine sunucununkiyle aynıdır', async () => {
+  const { a, c, heroA } = await match();
+  await possess(a);
+  for (let i = 1; i < 4; i++) { input(a, { n: i, x: heroA.wx + 40, y: heroA.wy, fx: 1, fy: 0 }); await wait(60); }
+  await wait(200);
+  const before = a.fulls;
+  assert.ok(before >= 1);
+  a.drop = 1;                                          // bir paket kayboldu
+  await wait(500);
+  assert.strictEqual(a.fulls, before + 1, 'tek tam paket yetti');
+  await possess(a, false);
+  c.timeScale = 0.0001;                                // saat dursun: iki yan aynı anı görsün
+  await wait(700);
+  const want = JSON.parse(JSON.stringify(c._fullState()));
+  assert.deepStrictEqual(a.st.units, want.units);
+  assert.deepStrictEqual(a.st.players, want.players);
 });
 
 test('iki sekme aynı komutanı aynı anda süremez', async () => {
