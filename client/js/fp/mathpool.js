@@ -16,6 +16,22 @@ export function scratch(name) {
 }
 
 /**
+ * HAVUZLAR: karede, pakette ya da olayda yaratılıp yok edilen her şey için. Kurulumda bir kez ayrılır, dolunca en eskisi geri kullanılır.
+ *
+ *   ne                                          hangisi
+ *   parçacık, mermi, iz, halka (göz modu)       Pool (aşağıda): sayılar Float32Array'de, tek çizim çağrısı
+ *   yuvası kalıcı nesne isteyen (mesh, yazı)     Pool'un make'i: pool.items[i] yok edilmez, gizlenir (visible = false)
+ *   ekran kartında yaşayan (atılıp unutulan)     juice.js → Stream: yazılınca bir kez yüklenir, karede işlemci işi yok
+ *   ses                                         audio.js → createDesk: 12 + 6 + 6 sabit yuva
+ *   kuşbakışı (Phaser)                          ../worldfx.js → SlotPool, QuadGfx. BU DOSYA KUŞBAKIŞINDAN ALINMAZ: three.js'i de indirtir.
+ *
+ * Karede çalışan kodun ayırmaması için:
+ *   - [], {}, () =>, `…`, dizi yayma, map/filter, Map/Set üstünde for…of yok; değişen yazıyı yalnız değişince kur.
+ *   - Ondalıklı sayı da ayırır: modül değişkenine (let x) yazmak ve satır içine alınmayan işleve vermek/döndürmek ~12 bayt.
+ *     Sık yazılanı tek nesnenin alanında ya da Float32Array'de tut; uzak olayı önce tam sayıyla ele.
+ *   - Math.random ve Math.hypot yerine juice.js'teki rnd ve buradaki hypot.
+ * Boyut: en yoğun andaki sayı × ömür. Dolduğu görünüyorsa sayıyı değil ömrü kıs.
+ *
  * Sabit boyutlu halka havuz. Yuva doluysa en eskisinin üstüne yazar; hiçbir yolda bellek ayırmaz.
  *   const sparks = new Pool(256, { pos: 3, vel: 3 });          // alanlar: sparks.pos, sparks.vel (Float32Array)
  *   const i = sparks.spawn(0.6);  sparks.pos[i * 3] = x; ...   // 0.6 sn yaşar

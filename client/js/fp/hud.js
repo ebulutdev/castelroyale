@@ -39,6 +39,10 @@ let foeN = 0;
 // Pusula işaretleri. tür: 0 düşman, 1 dost, 2 kendi kalem, 3 müttefik kale, 4 düşman kale, 5 in
 const mkX = new Float32Array(MAX_MARK), mkZ = new Float32Array(MAX_MARK), mkT = new Uint8Array(MAX_MARK);
 let mkN = 0;
+// Çevre: yapılar yerinden oynamaz, 800'ünü her pakette ve haritada taramak yerine saniyede bir çevredekiler ayıklanır
+const AROUND = 58;                    // m: haritanın köşesi (40) + bir saniyede alınan yol
+const forts = [], around = [], crowd = [];
+let structs = null, aroundAt = 0;
 const bins = new Uint8Array(120);     // 3°'lik dilim başına tek birlik işareti: kalabalıkta şerit dolup taşmasın
 const MARK_NAME = ['', '', 'Kalen', 'Müttefik kalesi', 'Düşman kalesi', 'Kurt ini'];
 
@@ -140,7 +144,8 @@ function icon(g, type, x, y, k) {
   g.fill(SHAPES[type]);
 }
 
-const comp = { cv: null, g: null, strip: null, w: 0, h: 0, ppd: 0 };
+const comp = { cv: null, g: null, strip: null, w: 0, h: 0, ppd: 0, icons: null, cell: 0 };
+const NEAR = 9;                       // birlik simgesinin uzaklık basamağı: uzaktaki küçük ve soluk
 
 /** 360°'lik şerit bir kez çizilir; karede yalnız kaydırılarak kopyalanır */
 function buildCompass() {
@@ -163,7 +168,23 @@ function buildCompass() {
       g.fillRect(x - dpr / 2, h * 0.2, Math.max(1, dpr), h * (d % 15 === 0 ? 0.24 : 0.14));
     }
   }
+  buildIcons();
   lastYaw = NaN;
+}
+
+/** Pusula simgeleri bir kez çizilir: ilk iki satır birlikler (sütun = uzaklık basamağı), üçüncü satır kale ve in */
+function buildIcons() {
+  const k = comp.h / 46, D = Math.ceil(36 * k) + 2 & ~1, c = comp.icons, g = c.getContext('2d');
+  comp.cell = D; c.width = D * NEAR; c.height = D * 3;
+  g.lineJoin = 'round';
+  g.strokeStyle = 'rgba(8,13,19,.85)';
+  for (let t = 0; t < 2; t++) for (let i = 0; i < NEAR; i++) {
+    const near = 0.35 + i * 0.1;
+    g.globalAlpha = Math.min(1, near);
+    icon(g, t, (i + 0.5) * D, (t + 0.5) * D, k * (0.75 + 0.4 * near));
+  }
+  g.globalAlpha = 1;
+  for (let t = 2; t < 6; t++) icon(g, t, (t - 1.5) * D, 2.5 * D, k);
 }
 
 const heading = () => { const h = (-fp.p.yaw * DEG) % 360; return h < 0 ? h + 360 : h; };   // saat yönünde, 0 = kuzey (-Z)
@@ -172,12 +193,11 @@ function drawCompass() {
   const { g, w, h, ppd } = comp, hd = heading(), sw = comp.strip.width;
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, w, h);
-  let x = w / 2 - (hd + SEAM) * ppd;
+  let x = Math.round(w / 2 - (hd + SEAM) * ppd);        // şerit ve simgeler aynı tam piksele oturur
   while (x > 0) x -= sw;
   for (; x < w; x += sw) g.drawImage(comp.strip, x, 0);
-  g.lineJoin = 'round';
-  g.strokeStyle = 'rgba(8,13,19,.85)';
-  const px = fp.p.x, pz = fp.p.z, k = h / 46;
+  const px = fp.p.x, pz = fp.p.z, D = comp.cell, top = Math.round(h * 0.76) - (D >> 1), left = Math.round(w / 2) - (D >> 1);
+  let faded = false;
   bins.fill(0);
   let aim = -1, aimD = 0, aimA = 4;
   for (let i = mkN - 1; i >= 0; i--) {          // birlikler listenin sonunda: kale ve in simgeleri üstte kalır
@@ -192,16 +212,17 @@ function drawCompass() {
       if (bins[b]) continue;
       bins[b] = 1;
     }
-    const near = t < 2 ? Math.max(0.35, 1.15 - d / 45) : 1;
-    g.globalAlpha = Math.min(1, near) * Math.min(1, (COMP_DEG / 2 - Math.abs(a)) / 14);
-    icon(g, t, w / 2 + a * ppd, h * 0.76, k * (t < 2 ? 0.75 + 0.4 * near : 1));
+    const edge = COMP_DEG / 2 - Math.abs(a);            // şeridin ucunda solar
+    if (edge < 14) { g.globalAlpha = edge / 14; faded = true; } else if (faded) { g.globalAlpha = 1; faded = false; }
+    const col = t < 2 ? Math.max(0, Math.min(NEAR - 1, Math.round(8 - d / 4.5))) : t - 2;
+    g.drawImage(comp.icons, col * D, Math.min(t, 2) * D, D, D, left + Math.round(a * ppd), top, D, D);
   }
-  g.globalAlpha = 1;
+  if (faded) g.globalAlpha = 1;
   cls('aimOn', E.aim, 'on', aim >= 0);
   if (aim >= 0) { const m = Math.round(aimD), key = mkT[aim] * 10000 + m; if (last.aim !== key) { last.aim = key; E.aim.textContent = `${MARK_NAME[mkT[aim]]} · ${m} m`; } }
 }
 
-const map = { g: null, size: 0, base: null, meta: null, season: '', loading: '', ppm: 1 };
+const map = { g: null, size: 0, base: null, meta: null, season: '', loading: '', ppm: 1, dots: null, dot: 0 };
 
 /** Harita zemini (hud_data.js, ayrı iş parçacığında çizilir) */
 async function loadMap(season) {
@@ -215,41 +236,60 @@ async function loadMap(season) {
   mapAt = 0;
 }
 
-function drawMap() {
+/** Çevredeki yapılar ve bütün kaleler */
+function survey() {
+  // Izgara biriminde, tam sayıyla: 800 yapı için ondalıklı ara değer üretilmez
+  const st = store.structures, a = Math.round(fp.p.x * Math.SQRT2), b = Math.round(fp.p.z * Math.SQRT2);
+  structs = st; aroundAt = fp.now;
+  forts.length = around.length = 0;
+  for (let i = 0; i < st.length; i++) {
+    const s = st[i], u = s.gx - s.gy - a, v = s.gx + s.gy - b;
+    if (s.code === 99) forts.push(s);
+    if (u * u + v * v < 2 * AROUND * AROUND) around.push(s);
+  }
+}
+
+/** Birlik noktaları bir kez çizilir: [dost, düşman] × [asker, komutan] */
+function buildDots() {
+  const u = dpr * em / 10, D = Math.ceil(6.8 * u + 2 * dpr) + 2 & ~1, c = map.dots, g = c.getContext('2d');
+  c.width = D * 4; c.height = D; map.dot = D;
+  g.lineWidth = 2 * dpr; g.strokeStyle = 'rgba(8,13,19,.8)';
+  for (let i = 0; i < 4; i++) {
+    g.fillStyle = i & 2 ? FOE : FRIEND;
+    g.beginPath(); g.arc(D * (i + 0.5), D / 2, (i & 1 ? 3.4 : 2.2) * u, 0, 7); g.stroke(); g.fill();
+  }
+}
+
+/** Her şey tam piksele oturur: çizim çağrıları ondalıklı sayı kutulamaz, yapılar zemine göre titremez. Artan pay kaydırmaya (mapX) kalır */
+function drawMap(units) {
   const g = map.g, S = map.size, k = map.ppm, px = fp.p.x, pz = fp.p.z, half = S / 2, R = half / k;
-  mapX = px; mapZ = pz;
+  const ox = Math.round(half - px * k), oz = Math.round(half - pz * k);      // dünyanın sıfır noktası
+  mapX = (half - ox) / k; mapZ = (half - oz) / k;
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.fillStyle = '#1c4050';
   g.fillRect(0, 0, S, S);
   if (map.base) {
-    const M = map.meta, w = (M.x1 - M.x0) * k, h = (M.z1 - M.z0) * k;
-    g.drawImage(map.base, half + (M.x0 - px) * k, half + (M.z0 - pz) * k, w, h);
+    const M = map.meta;
+    g.drawImage(map.base, ox + M.x0 * k, oz + M.z0 * k, (M.x1 - M.x0) * k, (M.z1 - M.z0) * k);
   }
-  const st = store.structures, us = store.units;
-  for (let i = 0; i < st.length; i++) {
-    const s = st[i], c = s.code, o = structShift(c);
-    const x = grid2x(s.gx + o, s.gy + o) - px, z = grid2z(s.gx + o, s.gy + o) - pz;
-    if (c === 99 || x > R || x < -R || z > R || z < -R) continue;
-    const a = (c <= 2 ? 0.9 : c <= 6 ? 1.5 : 2) * k;
+  const rim = Math.round(dpr);
+  for (let i = 0; i < around.length; i++) {
+    const s = around[i], c = s.code, o = structShift(c);
+    if (c === 99) continue;
+    const a = Math.round((c <= 2 ? 0.9 : c <= 6 ? 1.5 : 2) * k), x = Math.round(grid2x(s.gx + o, s.gy + o) * k) + ox - (a >> 1), z = Math.round(grid2z(s.gx + o, s.gy + o) * k) + oz - (a >> 1);
+    if (x > S || x < -a || z > S || z < -a) continue;
     g.fillStyle = '#0d1319';
-    g.fillRect(half + x * k - a / 2 - dpr, half + z * k - a / 2 - dpr, a + 2 * dpr, a + 2 * dpr);
+    g.fillRect(x - rim, z - rim, a + 2 * rim, a + 2 * rim);
     g.fillStyle = store.players[s.ownerId]?.color || '#9a9a9a';
-    g.fillRect(half + x * k - a / 2, half + z * k - a / 2, a, a);
+    g.fillRect(x, z, a, a);
   }
   // Birlikler: önce dost, sonra düşman (düşman üstte kalır)
-  for (let pass = 1; pass >= 0; pass--) {
-    g.beginPath();
-    for (let i = 0; i < us.length; i++) {
-      const u = us[i];
-      if (u.id === fp.heroId || (side(u.o) > 0 ? 1 : 0) !== pass) continue;
-      const x = lx2x(u.x) - px, z = ly2z(u.y) - pz;
-      if (x > R || x < -R || z > R || z < -R) continue;
-      const cx = half + x * k, cy = half + z * k, r = (u.t === 'commander' ? 3.4 : 2.2) * dpr * em / 10;
-      g.moveTo(cx + r, cy);
-      g.arc(cx, cy, r, 0, 6.284);
-    }
-    g.lineWidth = 2 * dpr; g.strokeStyle = 'rgba(8,13,19,.8)'; g.stroke();
-    g.fillStyle = pass ? FRIEND : FOE; g.fill();
+  const D = map.dot, far = Math.ceil(R * 1.42);
+  const n = units ? units.near(px, pz, far, crowd) : 0;
+  for (let pass = 0; pass < 2; pass++) for (let i = 0; i < n; i++) {
+    const u = crowd[i];
+    if ((u.rel === 2 ? 1 : 0) !== pass) continue;
+    g.drawImage(map.dots, (pass * 2 + (u.kind === 'commander' ? 1 : 0)) * D, 0, D, D, Math.round(u.x * k) + ox - (D >> 1), Math.round(u.z * k) + oz - (D >> 1), D, D);
   }
   g.lineJoin = 'round'; g.strokeStyle = 'rgba(8,13,19,.9)';
   const ik = dpr * em / 10;
@@ -336,6 +376,7 @@ function measure() {
   map.size = Math.round(20 * em * dpr);
   E.mapCv.width = E.mapCv.height = map.size;
   map.ppm = 8.5 * em * dpr / MAP_R;       // 17 em çap = 2 × MAP_R
+  buildDots();
   mapAt = 0; lastMx = NaN;
   resized = false;
 }
@@ -395,6 +436,8 @@ export default {
     E.aim.className = 'fh-aim';
     E.comp.append(comp.cv, E.aim);
     map.g = E.mapCv.getContext('2d', { alpha: false });
+    map.dots = document.createElement('canvas');
+    comp.icons = document.createElement('canvas');
 
     E.xAnim = anim(E.x, [{ opacity: 1, transform: 'scale(1.35)' }, { opacity: 1, transform: 'scale(.95)', offset: 0.25 }, { opacity: 1, transform: 'scale(1)', offset: 0.6 }, { opacity: 0, transform: 'scale(1)' }], 420);
     E.parAnim = anim($('.fh-par'), [{ opacity: 1, transform: 'scale(.55)' }, { opacity: 1, transform: 'scale(1.1)', offset: 0.35 }, { opacity: 0, transform: 'scale(1.5)' }], 520);
@@ -438,7 +481,7 @@ export default {
 
   enter() {
     root.classList.remove('on');
-    foeN = mkN = 0;
+    foeN = mkN = 0; structs = null;
     mapAt = 0; marksDirty = true; tipsUntil = 0; unlockedAt = 0;
     for (const a of arcs) { a.at = -1; a.el.style.opacity = '0'; }
     for (const r of rows) { r.at = r.slot = -1; r.el.style.opacity = '0'; }
@@ -455,31 +498,36 @@ export default {
 
   onSeason(ctx) { loadMap(ctx.season).catch(() => {}); },
 
-  onState() {
+  onState(_, ctx) {
     // Yakındaki hedefler ve pusula işaretleri
-    const us = store.units, st = store.structures, dens = store.wolfDens || [], px = fp.p.x, pz = fp.p.z;
+    const st = store.structures, dens = store.wolfDens, px = fp.p.x, pz = fp.p.z;
     const pad = fp.cfg?.combat?.bodyPad || 0;
     pastI = (pastI + 1) % PAST;
-    past[pastI] = us; pastS[pastI] = st;
+    past[pastI] = store.units; pastS[pastI] = st;
+    if (st.length !== structs?.length || fp.now - aroundAt > 1000) survey();
     foeN = mkN = 0;
-    for (let i = 0; i < dens.length; i++) {
+    for (let i = 0; dens && i < dens.length; i++) {
       const d = dens[i];
       if (!d.alive) continue;
       mark(lx2x(d.wx), ly2z(d.wy), 5);
       foe(lx2x(d.wx), ly2z(d.wy), (fp.cfg?.push?.den ?? 28) / LX, px, pz);
     }
-    for (let i = 0; i < st.length; i++) {
-      const s = st[i], c = s.code, o = structShift(c), x = grid2x(s.gx + o, s.gy + o), z = grid2z(s.gx + o, s.gy + o);
-      const w = side(s.ownerId);
-      if (c === 99) mark(x, z, w === 2 ? 2 : w === 1 ? 3 : 4);
-      if (w === 0) foe(x, z, structRadius(c), px, pz);
+    for (let i = 0; i < forts.length; i++) {
+      const s = forts[i], w = side(s.ownerId);
+      mark(grid2x(s.gx, s.gy), grid2z(s.gx, s.gy), w === 2 ? 2 : w === 1 ? 3 : 4);
     }
-    for (let i = 0; i < us.length; i++) {
-      const u = us[i];
-      if (u.id === fp.heroId || u.hp <= 0) continue;
-      const x = lx2x(u.x), z = ly2z(u.y), w = side(u.o), d = hypot(x - px, z - pz);
-      if (w === 0) foe(x, z, pad, px, pz);
-      if (d < (w === 0 ? 45 : 22)) mark(x, z, w === 0 ? 0 : 1);
+    const ga = Math.round(px * Math.SQRT2), gb = Math.round(pz * Math.SQRT2);
+    for (let i = 0; i < around.length; i++) {
+      const s = around[i], c = s.code, o = structShift(c), u = s.gx - s.gy - ga, v = s.gx + s.gy - gb;
+      if (u * u + v * v < 420 && side(s.ownerId) === 0) foe(grid2x(s.gx + o, s.gy + o), grid2z(s.gx + o, s.gy + o), structRadius(c), px, pz);
+    }
+    const n = ctx.units ? ctx.units.near(px, pz, 45, crowd) : 0, ix = px | 0, iz = pz | 0;
+    for (let i = 0; i < n; i++) {                       // ön eleme tam metreyle: ondalıklı ara değer üretilmez
+      const u = crowd[i], dx = (u.x | 0) - ix, dz = (u.z | 0) - iz;
+      if (u.rel === 2) {
+        if (dx * dx + dz * dz < 169) foe(u.x, u.z, pad, px, pz);
+      } else if (dx * dx + dz * dz > 484) continue;
+      if (mkN < MAX_MARK) { mkX[mkN] = u.x; mkZ[mkN] = u.z; mkT[mkN++] = u.rel === 2 ? 0 : 1; }
     }
     marksDirty = true;
 
@@ -502,7 +550,7 @@ export default {
     cls('finale', E.clock, 'finale', !!store.finale);
   },
 
-  update() {
+  update(ctx) {
     if (resized) measure();
     const now = fp.now, p = fp.p, c = fp.c;
 
@@ -510,7 +558,7 @@ export default {
     if (marksDirty || Math.abs(p.yaw - lastYaw) > 0.0009) { lastYaw = p.yaw; marksDirty = false; drawCompass(); }
 
     // Küçük harita: 5 Hz çizim, aradaki kareler kaydırma
-    if (now - mapAt > 200 || !mapAt) { mapAt = now; drawMap(); }
+    if (now - mapAt > 200 || !mapAt) { mapAt = now; drawMap(ctx.units); }
     const mx = Math.round((mapX - p.x) * map.ppm / dpr * 4) / 4, mz = Math.round((mapZ - p.z) * map.ppm / dpr * 4) / 4;
     if (mx !== lastMx || mz !== lastMz) { lastMx = mx; lastMz = mz; E.mapCv.style.transform = `translate3d(${mx}px,${mz}px,0)`; }
     const deg = Math.round(-p.yaw * DEG * 5) / 5;
@@ -554,6 +602,7 @@ export default {
 
   exit() {
     past.fill(null); pastS.fill(null);
+    structs = null; forts.length = around.length = crowd.length = 0;
     for (const off of subs) off();
     subs = [];
     window.removeEventListener('resize', onResize);
@@ -562,7 +611,7 @@ export default {
   dispose() {
     dead = true;
     root?.remove();
-    for (const o of [comp.cv, comp.strip, E?.mapCv]) if (o) o.width = o.height = 0;   // tuval belleğini hemen bırak
+    for (const o of [comp.cv, comp.strip, comp.icons, map.dots, E?.mapCv]) if (o) o.width = o.height = 0;   // tuval belleğini hemen bırak
     map.base?.close();
     map.base = map.meta = null;
     map.loading = '';
@@ -575,6 +624,7 @@ function mark(x, z, type) {
 }
 
 function foe(x, z, r, px, pz) {
-  if (foeN >= MAX_FOE || hypot(x - px, z - pz) > 9 + r) return;
+  const dx = x - px, dz = z - pz, m = 9 + r;
+  if (foeN >= MAX_FOE || dx * dx + dz * dz > m * m) return;
   foeX[foeN] = x; foeZ[foeN] = z; foeR[foeN++] = r;
 }

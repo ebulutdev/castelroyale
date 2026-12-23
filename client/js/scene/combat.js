@@ -4,38 +4,208 @@ import { UnitArt } from '../unitfx.js';
 import { TH2 } from '../iso.js';
 import { sfx, battleSound } from '../sfx.js';
 import { computeTacticalSlots } from '../tactics.js';
-import { heavyHit, knockCorpse } from '../battlefeel.js';
-import { WORLD_SCALE, ISO_ELLIPSE, FORM_ISO_Y, UNIT_LABELS, HERO_KINDS } from './base.js';
+import { heavyHit, knockCorpse, tickCorpse } from '../battlefeel.js';
+import { QuadGfx, SlotPool } from '../worldfx.js';
+import { WORLD_SCALE, ISO_ELLIPSE, FORM_ISO_Y, UNIT_LABELS, HERO_KINDS, KIND_SCALE, FX_UNIT, FX_HEAVY, FX_WILD } from './base.js';
+
+// ---------------------------------------------------------------- geçici efektler
+// Hepsi sabit boyutlu havuzdan (worldfx.js → SlotPool), hepsi tek QuadGfx katmanında: olay ve kare başına nesne üretilmez.
+// Havuz doluysa en eskisi geri kullanılır. Ceset, Phaser sprite'ıdır: yok edilmez, gizlenir.
+const CAP = IS_MOBILE ? { arrow: 90, slash: 40, spark: 120, ring: 20, text: 16, corpse: 28 } : { arrow: 220, slash: 110, spark: 340, ring: 40, text: 32, corpse: 72 };
+const FALL = 240;               // kıvılcımın düşüş ivmesi (px/sn²)
+const CORPSE_SEC = 4, CORPSE_FADE = 1.2;
+const PAD = 240;                // görüş payı: olayın işlenmesi için
+const col = new Map();          // '#rrggbb' → sayı
+const colorInt = (c) => { let v = col.get(c); if (v === undefined) col.set(c, (v = parseInt(c.slice(1), 16) || 0xffffff)); return v; };
+
+let view = null;                // olaylar işlenirken kameranın gördüğü yer
+const inView = (wx, wy) => wx >= view.x - PAD && wx <= view.right + PAD && wy >= view.y - PAD && wy <= view.bottom + PAD;
+/** Ses yakınlığı: ekran merkezine yakın 1, ekran kenarında ~0.35, ekran dışında 0 (duyulmaz) */
+function near(wx, wy) {
+  const d = Math.max(Math.abs(wx - view.centerX) / (view.width * 0.5 + 1), Math.abs(wy - view.centerY) / (view.height * 0.5 + 1));
+  return d > 1.15 ? 0 : Math.max(0.3, 1 - 0.6 * d);
+}
+
+/** Sahnenin efekt takımı; ilk istekte kurulur, sahne kapanınca birlikte gider */
+function kit(scene) {
+  if (scene._fxKit) return scene._fxKit;
+  const k = scene._fxKit = {
+    g: new QuadGfx(scene, 8501),                 // ok, iz, kıvılcım, halka, nişan
+    words: new QuadGfx(scene, 8950),             // yüzen yazı: her şeyin üstünde
+    arrows: new SlotPool(CAP.arrow, () => ({ kind: 0, x0: 0, y0: 0, x1: 0, y1: 0, arc: 0, t: 0, dur: 0 })),        // kind 0 ok, 1 ateşli ok, 2 kaya
+    slashes: new SlotPool(CAP.slash, () => ({ x: 0, y: 0, ang: 0, wolf: false, t: 0 })),
+    sparks: new SlotPool(CAP.spark, () => ({ x: 0, y: 0, vx: 0, vy: 0, col: 0, r: 0, t: 0, dur: 0 })),
+    rings: new SlotPool(CAP.ring, () => ({ x: 0, y: 0, r: 0, col: 0, wave: false, t: 0, dur: 0 })),                 // wave: nara ve fetih dalgası
+    texts: new SlotPool(CAP.text, () => ({ x: 0, y: 0, str: '', col: 0, t: 0 })),
+    corpses: new SlotPool(CAP.corpse, () => ({ spr: null, t: 0, kx: 0, ky: 0, x0: 0, y0: 0 })),
+  };
+  const ev = scene.events, clear = () => { k.g.clear(); }, tick = (_, delta) => drawFx(scene, k, Math.min(0.05, delta / 1000));
+  // Çizim karenin sonunda: birimlerin yeni yeri belli olduktan sonra. Kare içinde nişan çizenler (sancak, mevzi) aynı katmana yazar
+  ev.on('preupdate', clear); ev.on('postupdate', tick);
+  ev.once('shutdown', () => { ev.off('preupdate', clear); ev.off('postupdate', tick); scene._fxKit = null; });
+  return k;
+}
+
+function clearFx(k) {
+  for (const p of [k.arrows, k.slashes, k.sparks, k.rings, k.texts]) p.clear();
+  for (const c of k.corpses.items) if (c.live) hideCorpse(k, c);
+  k.g.clear(); k.words.clear();
+}
+
+function hideCorpse(k, c) {
+  k.corpses.drop(c);
+  c.spr.anims.stop();
+  c.spr.setVisible(false).setActive(false);
+}
+
+function drawFx(scene, k, dt) {
+  const cam = scene.cameras.main, v = cam.worldView, g = k.g, x0 = v.x - 160, x1 = v.right + 160, y0 = v.y - 160, y1 = v.bottom + 160;
+  const small = cam.zoom >= (IS_MOBILE ? 0.24 : 0.18);      // çok uzakta piksel altı kalan küçük efektler çizilmez
+
+  if (k.rings.count) for (let i = 0; i < CAP.ring; i++) {
+    const s = k.rings.items[i];
+    if (!s.live) continue;
+    s.t += dt;
+    if (s.t >= s.dur) { k.rings.drop(s); continue; }
+    if (s.x + s.r < x0 || s.x - s.r > x1 || s.y + s.r < y0 || s.y - s.r > y1) continue;
+    const p = s.t / s.dur, w = s.wave ? s.r * 2 * (1 - (1 - p) * (1 - p)) : 28 + p * 96;
+    g.lineStyle(s.wave ? 9 * (1 - p) + 2 : 3.6 * (1 - p), s.col, (1 - p) * (s.wave ? 0.75 : 0.88)).strokeEllipse(s.x, s.y, w, w * ISO_ELLIPSE);
+  }
+
+  if (k.arrows.count) for (let i = 0; i < CAP.arrow; i++) {
+    const s = k.arrows.items[i];
+    if (!s.live) continue;
+    s.t += dt;
+    const p = Math.min(1, s.t / s.dur), dx = s.x1 - s.x0, dy = s.y1 - s.y0;
+    const x = s.x0 + dx * p, y = s.y0 + dy * p - Math.sin(p * Math.PI) * s.arc;
+    if (small && x > x0 && x < x1 && y > y0 && y < y1) {
+      if (s.kind === 2) {
+        g.fillStyle(0x8f969e, 0.85).fillCircle(x, y, 11.2);
+        g.fillStyle(0x3a3d42, 1).fillCircle(x, y, 9);
+      } else {
+        const q = Math.max(0, p - 0.08), px = s.x0 + dx * q, py = s.y0 + dy * q - Math.sin(q * Math.PI) * s.arc;
+        const ang = Math.atan2(y - py, x - px), len = s.kind ? 32 : 27;
+        g.lineStyle(2.5, s.kind ? 0xff7b24 : 0xfff4d4, 0.4).lineBetween(px, py, x - Math.cos(ang) * len, y - Math.sin(ang) * len);   // rüzgâr izi
+        if (s.kind) g.fillStyle(0xff8a30, 0.5).glow(x, y, 34, 34);
+        g.fillStyle(0xffffff, 1).sprite(s.kind ? 'fire' : 'arrow', x, y, ang, len);
+      }
+    }
+    if (s.t >= s.dur) {
+      k.arrows.drop(s);
+      scene.spawnBurst(s.x1, s.y1, s.kind === 1 ? 0xff8c28 : s.kind === 2 ? 0xb8a484 : 0xffe4a0, s.kind === 2 ? 12 : 4);
+    }
+  }
+
+  if (k.slashes.count) for (let i = 0; i < CAP.slash; i++) {
+    const s = k.slashes.items[i];
+    if (!s.live) continue;
+    s.t += dt;
+    const p = s.t / 0.22, a = 1 - p, r = 18 + p * 20;
+    if (p >= 1) { k.slashes.drop(s); continue; }
+    if (!small || s.x < x0 || s.x > x1 || s.y < y0 || s.y > y1) continue;
+    if (s.wolf) {                                // üç pençe çizgisi
+      const c = Math.cos(s.ang), n = Math.sin(s.ang);
+      g.lineStyle(3.5 * a, 0xff453a, a * 0.92);
+      for (let o = -10; o <= 10; o += 10) g.lineBetween(s.x - n * o - c * r, s.y + c * o - n * r, s.x - n * o + c * r, s.y + c * o + n * r);
+    } else {                                     // uçları incelen hilal
+      g.fillStyle(0xfff4d6, a * 0.92);
+      let ax = 0, ay = 0, bx = 0, by = 0;
+      for (let j = 0; j <= 9; j++) {
+        const b = s.ang - 1 + j / 4.5, w = 2.3 * a * Math.sin(j / 9 * Math.PI) + 0.2, c = Math.cos(b), n = Math.sin(b);
+        const cx = s.x + c * (r + w), cy = s.y + n * (r + w), ex = s.x + c * (r - w), ey = s.y + n * (r - w);
+        if (j) { g.fillTriangle(ax, ay, cx, cy, ex, ey); g.fillTriangle(ax, ay, ex, ey, bx, by); }
+        ax = cx; ay = cy; bx = ex; by = ey;
+      }
+    }
+  }
+
+  if (k.sparks.count) for (let i = 0; i < CAP.spark; i++) {
+    const s = k.sparks.items[i];
+    if (!s.live) continue;
+    s.t += dt;
+    if (s.t >= s.dur) { k.sparks.drop(s); continue; }
+    s.x += s.vx * dt; s.y += s.vy * dt; s.vy += FALL * dt;
+    if (!small || s.x < x0 || s.x > x1 || s.y < y0 || s.y > y1) continue;
+    const a = 1 - s.t / s.dur;
+    g.fillStyle(s.col, a).fillCircle(s.x, s.y, s.r * a * 1.1);
+  }
+
+  if (k.corpses.count) for (let i = 0; i < CAP.corpse; i++) {
+    const c = k.corpses.items[i];
+    if (!c.live) continue;
+    c.t += dt;
+    if (c.t >= CORPSE_SEC) { hideCorpse(k, c); continue; }
+    tickCorpse(c);
+    if (c.t > CORPSE_SEC - CORPSE_FADE) c.spr.setAlpha((CORPSE_SEC - c.t) / CORPSE_FADE);
+  }
+
+  if (k.words.n || k.texts.count) {
+    k.words.clear();
+    for (let i = 0; i < CAP.text; i++) {
+      const s = k.texts.items[i];
+      if (!s.live) continue;
+      s.t += dt;
+      s.y -= 34 * dt;
+      const p = s.t / 1.35;
+      if (p >= 1) { k.texts.drop(s); continue; }
+      if (s.x > x0 && s.x < x1 && s.y > y0 && s.y < y1) k.words.fillStyle(s.col, p > 0.55 ? 1 - (p - 0.55) / 0.45 : 1).text(s.str, s.x, s.y, 20);
+    }
+  }
+}
+
+/** Kırlangıç kuyruklu flama: gölge, kumaş, kenar. (x, y) direğe bağlı üst köşe */
+function flag(g, x, y, w, h, wave, color, line, edge) {
+  const ax = x + w, ay = y + h * 0.226 + wave * 0.7, bx = x + w * 0.75, by = y + h * 0.548 + wave * 0.5, cy = y + h * 0.87 + wave;
+  for (let pass = 0; pass < 2; pass++) {
+    const o = pass ? 0 : 1.5, u = pass ? 0 : 1.7;
+    if (pass) g.fillStyle(color, 0.94); else g.fillStyle(0x070d14, 0.45);
+    g.fillTriangle(x + o, y + u, ax + o, ay + u, bx + o, by + u);
+    g.fillTriangle(x + o, y + u, bx + o, by + u, ax + o, cy + u);
+    g.fillTriangle(x + o, y + u, ax + o, cy + u, x + o, y + h + u);
+  }
+  g.lineStyle(line, edge, 0.93).beginPath();
+  g.moveTo(x, y); g.lineTo(ax, ay); g.lineTo(bx, by); g.lineTo(ax, cy); g.lineTo(x, y + h);
+  g.closePath(); g.strokePath();
+}
+
+/** Ölen birimin yerine düşen beden */
+function dropCorpse(scene, ev, wx, wy) {
+  const key = scene._resolveUnitKey(ev.kind, ev.o), um = store.manifest?.units?.[key], tex = 'u_' + key;
+  if (!um || !scene.textures.exists(tex)) return;
+  const c = kit(scene).corpses.take(), frame = UnitArt.firstFrame(key), anim = UnitArt.key(key, 'death', 'front');
+  if (!c.spr) c.spr = scene.add.sprite(wx, wy, tex, frame);
+  const sp = c.spr;
+  sp.anims.stop();
+  sp.setTexture(tex, frame).setPosition(wx, wy).setOrigin(um.ax / um.fw, um.ay / um.fh).setScale((KIND_SCALE[ev.kind] || 1) / (um.k || 1.8))
+    .setAlpha(1).setVisible(true).setActive(true).setDepth(990 + (wy / TH2) * 10);
+  if (scene.hasTeamShader) scene._applyFx(sp, ev.o, ev.o === 'wild' ? FX_WILD : (ev.kind === 'paladin' ? FX_HEAVY : FX_UNIT) + 0.5);
+  if (anim) { sp.anims.timeScale = 1; sp.play(anim); sp.anims.repeatCounter = 0; }
+  c.t = 0; c.x0 = wx; c.y0 = wy;
+  knockCorpse(c, ev);
+}
 
 export default {
   handleCombatEvents(events) {
     if (this._fpAsleep) { this._fpNotify(events); return; }
-    const cam = this.cameras.main;
-    const view = cam.worldView;
-    const inView = (wx, wy) => wx >= view.x - 240 && wx <= view.right + 240 && wy >= view.y - 240 && wy <= view.bottom + 240;
-    // Ses yakınlığı: ekran merkezine yakın 1, ekran kenarında ~0.35, ekran dışında 0 (duyulmaz)
-    const near = (wx, wy) => {
-      const dx = Math.abs(wx - view.centerX) / (view.width * 0.5 + 1);
-      const dy = Math.abs(wy - view.centerY) / (view.height * 0.5 + 1);
-      const d = Math.max(dx, dy);
-      return d > 1.15 ? 0 : Math.max(0.3, 1 - 0.6 * d);
-    };
+    const cam = this.cameras.main, k = kit(this);
+    view = cam.worldView;
 
-    for (const ev of events) {
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
       if (ev.type === 'proj') {
         const x0 = ev.x0 * WORLD_SCALE, y0 = ev.y0 * WORLD_SCALE - 34;
         const x1 = ev.x1 * WORLD_SCALE, y1 = ev.y1 * WORLD_SCALE - 22;
-        const dist = Math.hypot(x1 - x0, y1 - y0);
-        const dur = Phaser.Math.Clamp(dist / (ev.kind === 'rock' ? 950 : 1850), 0.18, 0.52);
-        const arc = Math.min(ev.kind === 'rock' ? 220 : 135, dist * (ev.kind === 'rock' ? 0.34 : 0.20));
-        this.projectiles.push({ kind: ev.kind || 'arrow', x0, y0, x1, y1, arc, t: 0, dur });
-        if (ev.kind !== 'rock') battleSound('arrow', Math.max(near(x0, y0), near(x1, y1) * 0.8));
+        const dist = Math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)), rock = ev.kind === 'rock', s = k.arrows.take();
+        s.kind = rock ? 2 : ev.kind === 'fire' ? 1 : 0;
+        s.x0 = x0; s.y0 = y0; s.x1 = x1; s.y1 = y1; s.t = 0;
+        s.dur = Phaser.Math.Clamp(dist / (rock ? 950 : 1850), 0.18, 0.52);
+        s.arc = Math.min(rock ? 220 : 135, dist * (rock ? 0.34 : 0.20));
+        if (!rock) battleSound('arrow', Math.max(near(x0, y0), near(x1, y1) * 0.8));
       } else if (ev.type === 'melee') {
         const x0 = ev.x0 * WORLD_SCALE, y0 = ev.y0 * WORLD_SCALE - 24;
         const x1 = ev.x1 * WORLD_SCALE, y1 = ev.y1 * WORLD_SCALE - 24;
-        const ang = Math.atan2(y1 - y0, x1 - x0);
-        const isWolf = ev.kind === 'wolf' || ev.kind === 'wolf_alpha';
-        this.slashes.push({ x: (x0 + x1) * 0.5, y: (y0 + y1) * 0.5, ang, isWolf, t: 0, dur: 0.22 });
+        const isWolf = ev.kind === 'wolf' || ev.kind === 'wolf_alpha', s = k.slashes.take();
+        s.x = (x0 + x1) * 0.5; s.y = (y0 + y1) * 0.5; s.ang = Math.atan2(y1 - y0, x1 - x0); s.wolf = isWolf; s.t = 0;
         if (inView(x1, y1)) {
           this.spawnBurst(x1, y1, isWolf ? 0xd93838 : 0xffe4a0, isWolf ? 5 : 4);
           if (isWolf) this._playSfxThrottled('wolfBite', 180);
@@ -46,19 +216,7 @@ export default {
         const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
         if (inView(wx, wy)) {
           this.spawnBurst(wx, wy - 18, ev.cause === 'winter' ? 0x84cc16 : 0x9c1212, 10);
-          const uKey = this._resolveUnitKey(ev.kind, ev.o);
-          const um = store.manifest?.units?.[uKey];
-          const deathAnim = UnitArt.key(uKey, 'death', 'front');
-          if (um && this.textures.exists('u_' + uKey)) {
-            const sp = this.add.sprite(wx, wy, 'u_' + uKey, UnitArt.firstFrame(uKey))
-              .setOrigin(um.ax / um.fw, um.ay / um.fh).setScale(1 / (um.k || 1.8))
-              .setDepth(990 + (wy / TH2) * 10);
-            if (ev.o !== 'wild') this._applyTeamShader(sp, ev.o);
-            if (deathAnim) sp.play({ key: deathAnim, repeat: 0 });
-            const cp = { spr: sp, t: 0, dur: 4.0 };
-            knockCorpse(cp, ev);
-            this.corpses.push(cp);
-          }
+          dropCorpse(this, ev, wx, wy);
         }
       } else if (ev.type === 'winterPoison') {
         const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
@@ -161,7 +319,7 @@ export default {
       } else if (ev.type === 'warcry') {
         const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
         if (inView(wx, wy)) {
-          this.shockwaves.push({ x: wx, y: wy, r: ev.r * WORLD_SCALE, t: 0, dur: 0.7 });
+          this._spawnWave(wx, wy, ev.r * WORLD_SCALE, 0.7);
           this._spawnFloatText(wx, wy - 84, 'Savaş Narası!', '#fde68a');
           this._playSfxThrottled('warcry', 600);
         }
@@ -185,7 +343,7 @@ export default {
       } else if (ev.type === 'zoneChanged') {
         const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
         if (ev.ownerId === store.myPlayerId && inView(wx, wy)) {
-          this.shockwaves.push({ x: wx, y: wy, r: 420, t: 0, dur: 0.9 });
+          this._spawnWave(wx, wy, 420, 0.9);
           this.spawnBurst(wx, wy - 20, 0xf5d068, 22);
           this._spawnFloatText(wx, wy - 90, ev.dbl ? 'Bölge fethedildi! Çift puan' : 'Bölge fethedildi!', '#fde68a');
         }
@@ -217,20 +375,19 @@ export default {
   },
 
   _spawnFloatText(wx, wy, text, color = '#ffefc2') {
-    const tx = this.add.text(wx, wy, text, {
-      fontFamily: 'Manrope, -apple-system, sans-serif', fontSize: '20px', fontStyle: '800',
-      color, stroke: '#09121d', strokeThickness: 4, padding: { x: 2, y: 3 },
-    }).setOrigin(0.5).setDepth(8950);
-    this.floatTexts.push({ tx, t: 0, dur: 1.35 });
+    const s = kit(this).texts.take();
+    s.x = wx; s.y = wy; s.str = text; s.col = colorInt(color); s.t = 0;
+  },
+
+  _spawnWave(wx, wy, r, dur) {
+    const s = kit(this).rings.take();
+    s.x = wx; s.y = wy; s.r = r; s.col = 0xfcd34d; s.wave = true; s.t = 0; s.dur = dur;
   },
 
   /** Uçuşan geçici efektleri at: dönüşte eski savaşın kalıntısı oynamasın */
   _clearTransientFx() {
-    for (const c of this.corpses) c.spr.destroy();
-    for (const f of this.floatTexts) f.tx.destroy();
-    this.corpses.length = this.floatTexts.length = 0;
-    this.projectiles.length = this.slashes.length = this.bursts.length = this.ripples.length = 0;
-    this.shockwaves.length = this.raidAlerts.length = this.ghostSlots.length = this.ghostArcs.length = 0;
+    if (this._fxKit) clearFx(this._fxKit);
+    this.raidAlerts.length = this.ghostSlots.length = this.ghostArcs.length = 0;
     this.focusTargetFx = null;
   },
 
@@ -245,7 +402,7 @@ export default {
     this.structWorkers = [];
     this._clearGhost();
     for (const u of this.unitSprites.values()) {
-      u.spr.destroy(); u.shadow.destroy(); u.selRing.destroy(); u.prevRing.destroy();
+      this._freeUnitSprites(u);
     }
     this.unitSprites.clear();
     for (const d of this.wolfDenSprites.values()) { d.img.destroy(); for (const t of d.totems || []) t.destroy(); }
@@ -253,13 +410,7 @@ export default {
     for (const t of this.trapSprites.values()) t.img.destroy();
     this.trapSprites.clear();
     this.raidAlerts = [];
-    this.shockwaves = [];
-    for (const c of this.corpses) c.spr.destroy();
-    this.corpses = [];
-    for (const f of this.floatTexts) f.tx.destroy();
-    this.floatTexts = [];
-    this.projectiles = [];
-    this.slashes = [];
+    if (this._fxKit) clearFx(this._fxKit);
     this.ghostSlots = [];
     this.ghostArcs = [];
     this.focusTargetFx = null;
@@ -278,19 +429,21 @@ export default {
   },
 
   spawnRipple(wx, wy, color = 0xf0c563) {
-    this.ripples.push({ wx, wy, color, t: 0, dur: 0.48 });
+    const s = kit(this).rings.take();
+    s.x = wx; s.y = wy; s.r = 62; s.col = color; s.wave = false; s.t = 0; s.dur = 0.48;
   },
 
   spawnBurst(wx, wy, color = 0xd8b47c, count = 8) {
     // Ekran dışındaki kıvılcımlar hiç üretilmez; mobilde ve kalabalık savaşta parçacık sayısı sınırlı
     const v = this.cameras.main.worldView;
     if (wx < v.x - 200 || wx > v.right + 200 || wy < v.y - 200 || wy > v.bottom + 200) return;
-    if (this.bursts.length > (IS_MOBILE ? 90 : 260)) return;
+    const pool = kit(this).sparks;
     if (IS_MOBILE) count = Math.ceil(count / 2);
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = 35 + Math.random() * 85;
-      this.bursts.push({ x: wx, y: wy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 40, col: color, t: 0, dur: 0.35 + Math.random() * 0.2, r: 3 + Math.random() * 3 });
+      const s = pool.take();
+      s.x = wx; s.y = wy; s.vx = Math.cos(a) * sp; s.vy = Math.sin(a) * sp - 40; s.col = color; s.t = 0; s.dur = 0.35 + Math.random() * 0.2; s.r = 3 + Math.random() * 3;
     }
   },
 
@@ -309,24 +462,25 @@ export default {
   /** Yarma Hücumu nişanı: menzil halkası ve (farede) imlece doğru dalış şeridi */
   _drawAbilityAim() {
     const ab = store.config?.heroAbilities?.commander?.[store.abilityAim];
-    const h = [...this.unitSprites.values()].find((u) => u.ownerId === store.myPlayerId && u.heroic);
+    let h = null;
+    for (const u of this.unitSprites.values()) if (u.heroic && u.ownerId === store.myPlayerId) { h = u; break; }
     if (!ab || !h) return;
     const r = ab.range * WORLD_SCALE, w = ab.width * WORLD_SCALE;
-    const g = this.fxGfx, inv = Phaser.Math.Clamp(1 / this.cameras.main.zoom, 1, 4);
+    const g = kit(this).g, inv = Phaser.Math.Clamp(1 / this.cameras.main.zoom, 1, 4);
     g.lineStyle(1.6 * inv, 0xfcd34d, 0.55).strokeCircle(h.curX, h.curY, r);
     if (IS_MOBILE) return;
     const p = this.input.activePointer, wp = this.cameras.main.getWorldPoint(p.x, p.y);
     const d = Math.hypot(wp.x - h.curX, wp.y - h.curY) || 1;
     const dx = (wp.x - h.curX) / d, dy = (wp.y - h.curY) / d;
-    g.fillStyle(0xfcd34d, 0.18).fillPoints([
-      { x: h.curX - dy * w, y: h.curY + dx * w }, { x: h.curX + dx * r - dy * w, y: h.curY + dy * r + dx * w },
-      { x: h.curX + dx * r + dy * w, y: h.curY + dy * r - dx * w }, { x: h.curX + dy * w, y: h.curY - dx * w },
-    ], true);
+    const ax = h.curX - dy * w, ay = h.curY + dx * w, bx = h.curX + dy * w, by = h.curY - dx * w;
+    g.fillStyle(0xfcd34d, 0.18).fillTriangle(ax, ay, ax + dx * r, ay + dy * r, bx + dx * r, by + dy * r);
+    g.fillTriangle(ax, ay, bx + dx * r, by + dy * r, bx, by);
     g.lineStyle(2.4 * inv, 0xfcd34d, 0.9).lineBetween(h.curX, h.curY, h.curX + dx * r, h.curY + dy * r);
   },
 
   /** Yönlü izometrik mevzi elipsi + bakış açısını gösteren V-oku (chevron) */
   _drawDirectionalSlot(g, gs, a, sc = 1.0) {
+    g = kit(this).g;
     const roleCol = gs.role === 'command' ? 0xfff0b0 : gs.role === 'back' ? 0x9ec5e8 : gs.role === 'flank' ? 0xe89b48 : 0xe5c168;
     const isBig = gs.kind === 'knight' || gs.kind === 'paladin' || HERO_KINDS.has(gs.kind);
     const rw = (HERO_KINDS.has(gs.kind) ? 46 : isBig ? 36 : 28) * sc;
@@ -354,33 +508,22 @@ export default {
 
   /** Ön hattın önünde fırçalanmış altın cephe yayı ve merkez hücum oku */
   _drawFrontArc(g, arc, a) {
-    const { cx, cy, fx, fy, frontDep, halfW } = arc;
-    const rightX = -fy, rightY = fx;
-    const pts = [];
-    const steps = 12;
-    for (let s = 0; s <= steps; s++) {
-      const t = -1 + (2 * s) / steps;
-      const lat = t * halfW;
-      const dep = frontDep + (1 - t * t) * 18;
-      pts.push({
-        x: cx + rightX * lat + fx * dep,
-        y: cy + (rightY * lat + fy * dep) * FORM_ISO_Y,
-      });
+    const { cx, cy, fx, fy, frontDep, halfW } = arc, rightX = -fy, rightY = fx;
+    g = kit(this).g;
+    for (let pass = 0; pass < 2; pass++) {              // koyu gölge, sonra altın çizgi
+      if (pass) g.lineStyle(2.1, 0xe5c168, a * 0.92); else g.lineStyle(3.8, 0x070d14, a * 0.48);
+      g.beginPath();
+      for (let s = 0; s <= 12; s++) {
+        const t = -1 + s / 6, lat = t * halfW, dep = frontDep + (1 - t * t) * 18;
+        const x = cx + rightX * lat + fx * dep, y = cy + (rightY * lat + fy * dep) * FORM_ISO_Y + (pass ? 0 : 1.5);
+        if (s) g.lineTo(x, y); else g.moveTo(x, y);
+      }
+      g.strokePath();
     }
-    g.lineStyle(3.8, 0x070d14, a * 0.48);
-    g.beginPath();
-    pts.forEach((pt, idx) => (idx === 0 ? g.moveTo(pt.x, pt.y + 1.5) : g.lineTo(pt.x, pt.y + 1.5)));
-    g.strokePath();
-
-    g.lineStyle(2.1, 0xe5c168, a * 0.92);
-    g.beginPath();
-    pts.forEach((pt, idx) => (idx === 0 ? g.moveTo(pt.x, pt.y) : g.lineTo(pt.x, pt.y)));
-    g.strokePath();
-
-    const mid = pts[Math.floor(steps / 2)];
-    const tipX = mid.x + fx * 12, tipY = mid.y + fy * 12 * ISO_ELLIPSE;
-    const w1X = mid.x + (-fx * 4 - rightX * 8.5), w1Y = mid.y + (-fy * 4 - rightY * 8.5) * ISO_ELLIPSE;
-    const w2X = mid.x + (-fx * 4 + rightX * 8.5), w2Y = mid.y + (-fy * 4 + rightY * 8.5) * ISO_ELLIPSE;
+    const mx = cx + fx * (frontDep + 18), my = cy + fy * (frontDep + 18) * FORM_ISO_Y;
+    const tipX = mx + fx * 12, tipY = my + fy * 12 * ISO_ELLIPSE;
+    const w1X = mx + (-fx * 4 - rightX * 8.5), w1Y = my + (-fy * 4 - rightY * 8.5) * ISO_ELLIPSE;
+    const w2X = mx + (-fx * 4 + rightX * 8.5), w2Y = my + (-fy * 4 + rightY * 8.5) * ISO_ELLIPSE;
     g.lineStyle(2.2, 0xfff0c2, a * 0.96);
     g.beginPath(); g.moveTo(w1X, w1Y); g.lineTo(tipX, tipY); g.lineTo(w2X, w2Y); g.strokePath();
   },
@@ -393,10 +536,11 @@ export default {
     const ry = me.rallyWy * WORLD_SCALE;
     const fx = Number.isFinite(me.rallyFx) ? me.rallyFx : 0;
     const fy = Number.isFinite(me.rallyFy) ? me.rallyFy : 1;
-    const kCol = parseInt(String(me.color || '#3b82f6').replace('#', ''), 16) || 0x3b82f6;
+    const kCol = colorInt(me.color || '#3b82f6');
+    g = kit(this).g;
 
-    const castleSelected = store.selectedStructIds.size === 1
-      && (store.structures || []).some((s) => s.id === [...store.selectedStructIds][0] && s.code === 99 && s.ownerId === store.myPlayerId);
+    let castleSelected = false;
+    if (store.selectedStructIds.size === 1) for (const s of store.structures) if (s.code === 99 && s.ownerId === store.myPlayerId && store.selectedStructIds.has(s.id)) castleSelected = true;
     const activePulse = store.rallyPlacementMode || castleSelected;
     const pulse = 0.5 + 0.5 * Math.sin(time * 0.005);
 
@@ -442,19 +586,7 @@ export default {
     g.lineStyle(2.4, 0xd8b46c, 0.96).lineBetween(rx, ry, rx, ry - poleH);
 
     const fyTop = ry - poleH + 2;
-    const flagPts = [
-      { x: rx + 1, y: fyTop },
-      { x: rx + 25, y: fyTop + 3.5 + wave * 0.7 },
-      { x: rx + 19, y: fyTop + 8.5 + wave * 0.5 },
-      { x: rx + 25, y: fyTop + 13.5 + wave },
-      { x: rx + 1, y: fyTop + 15.5 },
-    ];
-    g.fillStyle(0x070d14, 0.45);
-    g.fillPoints(flagPts.map((p) => ({ x: p.x + 1.5, y: p.y + 1.8 })), true);
-    g.fillStyle(kCol, 0.94);
-    g.fillPoints(flagPts, true);
-    g.lineStyle(1.3, 0xf2d68a, 0.92);
-    g.strokePoints(flagPts, true);
+    flag(g, rx + 1, fyTop, 24, 15.5, wave, kCol, 1.3, 0xf2d68a);
 
     // Altın mızrak başlığı
     g.fillStyle(0xfff0be, 0.98);
@@ -487,16 +619,7 @@ export default {
       g.lineStyle(3.4, 0x070d14, 0.65).lineBetween(bx + 1, by + 1, bx + 1, by - bPole + 1);
       g.lineStyle(2.1, 0xd8b46c, 0.96).lineBetween(bx, by, bx, by - bPole);
       const bTop = by - bPole + 2;
-      const bPts = [
-        { x: bx + 1, y: bTop },
-        { x: bx + 22, y: bTop + 3 + bWave * 0.7 },
-        { x: bx + 17, y: bTop + 7.5 + bWave * 0.5 },
-        { x: bx + 22, y: bTop + 12 + bWave },
-        { x: bx + 1, y: bTop + 13.5 },
-      ];
-      g.fillStyle(0x070d14, 0.42).fillPoints(bPts.map((pt) => ({ x: pt.x + 1.2, y: pt.y + 1.5 })), true);
-      g.fillStyle(kCol, 0.94).fillPoints(bPts, true);
-      g.lineStyle(1.2, 0xf2d68a, 0.94).strokePoints(bPts, true);
+      flag(g, bx + 1, bTop, 21, 13.5, bWave, kCol, 1.2, 0xf2d68a);
       g.fillStyle(0xfff0be, 0.98).fillTriangle(bx, by - bPole - 6, bx - 3, by - bPole + 1, bx + 3, by - bPole + 1);
     }
   },

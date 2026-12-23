@@ -6,7 +6,7 @@
 // İlk dördü halka tampondur: olay anında tek yuva yazılır, hareketi köşe gölgelendiricisi yaştan hesaplar. Yaşayan parça
 // için karede ne işlemci harcanır ne bellek ayrılır.
 import { fp, on, MODE } from './state.js';
-import { lx2x, ly2z, grid2x, grid2z } from './coords.js';
+import { lx2x, ly2z, grid2x, grid2z, LX, LY } from './coords.js';
 import { hypot, Pool, clamp, clamp01, damp, lerp, smoothstep, spring, noise1 } from './mathpool.js';
 import * as THREE from '../../vendor/three.module.js';
 import { store } from '../store.js';
@@ -14,7 +14,9 @@ import { store } from '../store.js';
 const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 const FAR = 75;                 // m: ötesindeki olay için efekt üretilmez
 const G = 9.8;
-const rnd = Math.random;
+// Math.random her çağrıda bellek ayırır (parça başına ~20 çağrı); bu üreteç ayırmaz
+const RS = new Int32Array([0x2545f491]);
+function rnd() { let s = RS[0]; s ^= s << 13; s ^= s >>> 17; s ^= s << 5; RS[0] = s; return (s >>> 0) * 2.3283064365386963e-10; }
 const spread = (a) => (rnd() - 0.5) * 2 * a;
 
 // ---- Doğrusal renkler ----
@@ -282,6 +284,8 @@ const U = {                                 // bütün malzemelerin ortak değer
 let ctx = null, parts, debris, arrows, text, ribbon, viewmodel = null, blurOn = false;
 let baseGeos = [], textures = [], hemis = [], offs = [];
 let dust = DUST.spring;
+const ARROWS = 220, stuckTo = new Array(ARROWS).fill(null);   // okun saplandığı (saplanacağı) yapının kimliği
+let structs = null;
 let budMelee = 0, budDust = 0, budDeath = 0; // paket başına efekt bütçesi
 // Ondalıklı değerler tek nesnenin alanlarında: modül değişkeni olsalar her yazış bellek ayırırdı
 const J = {
@@ -502,12 +506,20 @@ function startDash(x, z) {
 
 // ---------------------------------------------------------------- sunucu olayları
 
+/** Olay ondalıklı hesaba girmeden, tam sayıyla: kesinlikle FAR'dan uzakta mı (pay: okun uçuş boyu) */
+const REACH_X = (FAR + 25) * LX | 0, REACH_Y = (FAR + 25) * LY | 0;
+function tooFar(lx, ly) {
+  const dx = (lx | 0) - (fp.p.x * LX | 0), dy = (ly | 0) - (fp.p.z * LY | 0);
+  return dx > REACH_X || dx < -REACH_X || dy > REACH_Y || dy < -REACH_Y;
+}
+
 function onEvent(ev) {
   if (fp.mode === MODE.RTS) return;
+  if ((ev.type === 'proj' || ev.type === 'melee') && tooFar(ev.x1, ev.y1)) return;
   switch (ev.type) {
     case 'proj': return launch(ev);
     case 'zoneChanged': case 'heroSpawn': case 'upgradeDone': case 'bounty': if (ev.ownerId !== store.myPlayerId) return; break;
-    case 'melee': if (ev.a === fp.heroId && ev.a != null) return; break;      // kendi vuruşumuz 'hit' ile gelir
+    case 'melee': if ((ev.a === fp.heroId && ev.a != null) || budMelee <= 0) return; break;      // kendi vuruşumuz 'hit' ile gelir
     case 'block': case 'parry': case 'breach': if (ev.unitId === fp.heroId) { if (ev.type === 'breach') startDash(ev.fx / 13.5765, ev.fy / 9.6); return; } break;
   }
   if (ev.x === undefined && ev.x1 === undefined) return;
@@ -646,10 +658,33 @@ function launch(ev) {
     const life = dur + (on === 1 ? 9 : on === 2 ? 14 : 0), i = arrows.at(J.T + life), a = arrows.a;
     a[i] = x0; a[i + 1] = y0; a[i + 2] = z0; a[i + 3] = J.T; a[i + 4] = x1; a[i + 5] = y1; a[i + 6] = z1; a[i + 7] = dur;
     a[i + 8] = arc; a[i + 9] = life; a[i + 10] = type; a[i + 11] = rnd() * 6;
+    stuckTo[i / arrows.stride] = on === 1 ? to.id : null;
   }
   const i = flying.spawn(dur);
   flying.x0[i] = x0; flying.y0[i] = y0; flying.z0[i] = z0; flying.x1[i] = x1; flying.y1[i] = y1; flying.z1[i] = z1;
   flying.arc[i] = arc; flying.kind[i] = type; flying.on[i] = on;
+}
+
+/** Yapısı yıkılan ok havada kalmaz: saplı olan enkazla birlikte yere düşer, yoldaki varınca kaybolur */
+function dropStuck(list) {
+  for (let k = 0; k < ARROWS; k++) {
+    const id = stuckTo[k];
+    if (id === null) continue;
+    const i = k * arrows.stride, a = arrows.a, age = J.T - a[i + 3];
+    const gone = age >= a[i + 9];
+    let stands = false;
+    if (!gone) { for (let j = 0; j < list.length && !stands; j++) stands = list[j].id === id; if (stands) continue; }
+    stuckTo[k] = null;
+    if (gone) continue;
+    if (age < a[i + 7]) a[i + 9] = a[i + 7];
+    else {
+      const x = a[i + 4], z = a[i + 6];
+      a[i + 9] = 0;
+      put(x, a[i + 5], z); go(spread(0.9), 0.5 + rnd() * 1.4, spread(0.9)); dim(0.012, 0.012, 0.27);
+      chunk(5 + rnd() * 4, height(x, z) + 0.02, C.wood, 0, 4 + rnd() * 7);
+    }
+    arrows.fresh = arrows.cap;               // eski yuva değişti: tamponun tamamı yüklensin
+  }
 }
 
 /** Mermi vardı (Pool.update'in ölüm işlevi) */
@@ -737,19 +772,20 @@ function sampleTrail() {
 
 
 
-const waveDrawn = new Uint8Array(WAVES), rim = new Float32Array(SEG / 2 + 1);
-/** Yere oturan halka (0-1-2) + yükselen perde (3-4). Yer yüksekliği halka boyunca SEG/2 noktada okunur. */
+const waveDrawn = new Uint8Array(WAVES), RIM = SEG / 2 + 1, rim = new Float32Array(WAVES * RIM);
+/** Yere oturan halka (0-1-2) + yükselen perde (3-4). Yer yüksekliği halka boyunca SEG/2 noktada, iki karede bir okunur. */
 function updateWave(w, P, L) {
   const on = waves.life[w] > 0;
   if (!on && !waveDrawn[w]) return;
-  waveDrawn[w] = on ? 1 : 0;
+  const read = waveDrawn[w] !== 1, o = w * RIM;
+  waveDrawn[w] = !on ? 0 : read ? 1 : 2;          // 1: bu karede okundu, 2: öncekinin yüksekliği geçerli
   let v = WAVE_AT + w * WAVE_V;
   if (!on) { P.fill(0, v * 3, (v + WAVE_V) * 3); L.fill(0, v * 4, (v + WAVE_V) * 4); return; }
   const k = waves.age[w] / waves.life[w], e = 1 - (1 - k) * (1 - k) * (1 - k), al = (1 - k) * Math.sqrt(1 - k) * 0.27, band = 0.05 * (1 - k) + 0.015;
   const cx = waves.x[w], cz = waves.z[w], rx = waves.rx[w], rz = waves.rz[w], up = waves.up[w], step = 6.28319 / SEG, mid = height(cx, cz);
-  for (let s = 0; s <= SEG; s += 2) rim[s / 2] = clamp(height(cx + Math.cos(s * step) * e * rx, cz + Math.sin(s * step) * e * rz), mid - 1.2, mid + 1.2);    // dağ yamacına tırmanmasın
+  if (read) for (let s = 0; s <= SEG; s += 2) rim[o + s / 2] = clamp(height(cx + Math.cos(s * step) * e * rx, cz + Math.sin(s * step) * e * rz), mid - 1.2, mid + 1.2);    // dağ yamacına tırmanmasın
   for (let s = 0; s <= SEG; s++) {
-    const c = Math.cos(s * step), n = Math.sin(s * step), y = (rim[s >> 1] + rim[(s + 1) >> 1]) / 2 + 0.08;
+    const c = Math.cos(s * step), n = Math.sin(s * step), y = (rim[o + (s >> 1)] + rim[o + ((s + 1) >> 1)]) / 2 + 0.08;
     for (let r = 0; r < ROWS; r++, v++) {
       const m = r === 0 ? Math.max(0, e - band * 2) : r === 2 ? e + band * 0.35 : e;
       P[v * 3] = cx + c * m * rx; P[v * 3 + 1] = y + (r === 4 ? 1.1 * (1 - k) * up : 0); P[v * 3 + 2] = cz + n * m * rz;
@@ -1025,7 +1061,7 @@ export default {
     const sheet = canvasTexture(512, 256, drawParts, true), glyphs = canvasTexture(SHEET_W, SHEET_H, drawGlyphs, true);
     parts = new Stream(quad, material(PART_V, PART_F, { side: THREE.DoubleSide }, sheet), 1600, { p0: 4, v0: 4, c0: 4, c1: 4, s0: 4, m0: 4 }, 21);
     debris = new Stream(chunkGeometry(), material(DEBRIS_V, DEBRIS_F, {}, null, true), 320, { p0: 4, v0: 4, c0: 4, s0: 4, r0: 4 }, 0);
-    arrows = new Stream(arrowGeometry(), material(ARROW_V, ARROW_F, { side: THREE.DoubleSide }, null, true), 220, { a0: 4, a1: 4, a2: 4 }, 0);
+    arrows = new Stream(arrowGeometry(), material(ARROW_V, ARROW_F, { side: THREE.DoubleSide }, null, true), ARROWS, { a0: 4, a1: 4, a2: 4 }, 0);
     text = new Stream(quad, material(TEXT_V, TEXT_F, { depthTest: false, fog: false, defines: { EM_U: (EM / SHEET_W).toFixed(6), EM_V: (EM / SHEET_H).toFixed(6) } }, glyphs), 160, { a0: 4, a1: 4, a2: 4, a3: 2 }, 40);
     ribbon = buildRibbon();
     ctx.root.add(parts.mesh, debris.mesh, arrows.mesh, text.mesh, ribbon.mesh);
@@ -1037,6 +1073,7 @@ export default {
     for (const k of [kickP, kickY, kickR, kickF]) k.x = k.v = 0;
     flying.clear(); fires.clear(); waves.clear(); waveDrawn.fill(1);
     J.heroX = fp.p.x; J.heroZ = fp.p.z;
+    structs = null;
     viewmodel = ctx.modules.find((m) => m.name === 'viewmodel') || null;
     hemis = [];
     ctx.scene.traverse((o) => { if (o.isHemisphereLight || o.isAmbientLight) hemis.push(o); });
@@ -1050,6 +1087,7 @@ export default {
     K.dust.c0 = K.dust.c1 = dust = DUST[ctx.season] || DUST.spring;
     readQuality();
     if (fp.mode === MODE.RTS) return;
+    if (store.structures !== structs) { structs = store.structures; dropStuck(structs); }
     const us = st.units;
     for (let i = 0; i < us.length; i++) {
       const u = us[i];
@@ -1090,6 +1128,7 @@ export default {
     for (const t of textures) t.dispose();
     for (const g of baseGeos) g.dispose();
     textures = []; baseGeos = []; hemis = [];
+    stuckTo.fill(null); structs = null;
     parts = debris = arrows = text = ribbon = null;
   },
 };

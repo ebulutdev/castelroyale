@@ -37,13 +37,13 @@ export function tickUnitFeel(scene, u, now) {
 }
 
 export function knockCorpse(cp, ev) {
-  if (calm || !(ev.kx || ev.ky)) return;
-  cp.kx = ev.kx * KNOCK_PX; cp.ky = ev.ky * KNOCK_PX * 0.82;
+  if (calm || !(ev.kx || ev.ky)) { cp.kx = cp.ky = 0; return; }     // beden havuzdan gelir: eskisinin savrulması kalmasın
+  cp.kx = (ev.kx || 0) * KNOCK_PX; cp.ky = (ev.ky || 0) * KNOCK_PX * 0.82;
   cp.x0 = cp.spr.x; cp.y0 = cp.spr.y;
 }
 
 export function tickCorpse(cp) {
-  if (cp.kx === undefined || cp.t > KNOCK_SEC + 0.1) return;
+  if (!(cp.kx || cp.ky) || cp.t > KNOCK_SEC + 0.1) return;
   const p = Math.min(1, cp.t / KNOCK_SEC), e = 1 - (1 - p) * (1 - p);
   cp.spr.setPosition(cp.x0 + cp.kx * e, cp.y0 + cp.ky * e - Math.sin(p * Math.PI) * 8);
 }

@@ -12,7 +12,7 @@
 //  * Nal, mızrak, isabet, zırh, nefes gibi sesler ilk yüklemede iş parçacığında sentezlenir (audio_synth.js); ok, kılıç, nida,
 //    kurt ve ortam kayıtları oyunun kendi dosyalarıdır (sfx.js üzerinden, aynı bellek).
 import { fp, MODE, on } from './state.js';
-import { lx2x, ly2z } from './coords.js';
+import { lx2x, ly2z, LX, LY } from './coords.js';
 import { loadPack } from './pack.js';
 import { hypot, clamp, clamp01, lerp, noise2 } from './mathpool.js';
 import { store } from '../store.js';
@@ -23,6 +23,7 @@ const N_WORLD = 12, N_SELF = 6;
 const MERGE_SEC = 0.06;
 const REF = 2.5;                 // m: bu yakınlıkta tam ses
 const SILENT = 0.012;            // bundan kısık gelecek ses hiç çalınmaz
+const DEAF = 90;                 // m: ötesindeki ok ve kılıç işlenmez (sesi -30 dB'in altında, uğultudaki payı sıfıra yakın)
 
 /** Sentez sesleri: { ad: [AudioBuffer], speedWind: [AudioBuffer], echo: [sol, sağ örnekler] } */
 export function synthBank() {
@@ -334,10 +335,13 @@ let windName = '', windFlip = false;
 // zamanlayıcılar (fp.now, ms)
 let tickAt = 0, waterAt = 0, breathAt = 0, heartAt = 0, armorAt = 0, snortAt = 0, natureAt = 0, crowdAt = 0;
 let inhale = false, pantUntil = 0, lowHp = false, lastWarcry = 0;
-let heat = 0, hx = 0, hz = 0;      // savaş yoğunluğu ve ağırlık merkezi
-let din = 0;                       // yakındaki savaşın gürültüsü 0..1: müziği gerer, kuşları susturur
-let water = 0, wx = 0, wz = 0;     // su yakınlığı 0..1 ve en yakın su noktası
-let sx = 0, sz = 0;                // deniz sesinin yeri: en yakın noktayı yumuşak izler
+// Ondalıklı değerler tek nesnenin alanlarında: modül değişkeni olsalar her yazış bellek ayırırdı (savaşta saniyede ~200 olay)
+const A = {
+  heat: 0.1, hx: 0.1, hz: 0.1,     // savaş yoğunluğu ve ağırlık merkezi
+  din: 0.1,                        // yakındaki savaşın gürültüsü 0..1: müziği gerer, kuşları susturur
+  water: 0.1, wx: 0.1, wz: 0.1,    // su yakınlığı 0..1 ve en yakın su noktası
+  sx: 0.1, sz: 0.1,                // deniz sesinin yeri: en yakın noktayı yumuşak izler
+};
 const castles = new Float32Array(32);
 let nCastles = 0;
 
@@ -384,9 +388,9 @@ function stir(x, z, w) {
   const near = 1 - hypot(x - fp.p.x, z - fp.p.z) / 110;
   if (near <= 0) return;
   w *= near;
-  heat = Math.min(14, heat + w);
-  const k = Math.min(1, w / (heat + 0.01) * 1.5);
-  hx = lerp(hx, x, k); hz = lerp(hz, z, k);
+  A.heat = Math.min(14, A.heat + w);
+  const k = Math.min(1, w / (A.heat + 0.01) * 1.5);
+  A.hx = lerp(A.hx, x, k); A.hz = lerp(A.hz, z, k);
 }
 
 function findWater() {
@@ -398,10 +402,10 @@ function findWater() {
       const d = k * 3, x = px + c * d, z = pz + s * d;
       if (!isWater(x, z)) continue;
       n++;
-      if (d < best) { best = d; wx = x; wz = z; }
+      if (d < best) { best = d; A.wx = x; A.wz = z; }
     }
   }
-  water = best > 24 ? 0 : clamp01(1 - best / 27) * clamp01(0.3 + n / 45);
+  A.water = best > 24 ? 0 : clamp01(1 - best / 27) * clamp01(0.3 + n / 45);
 }
 
 // ---------------------------------------------------------------- olaylar
@@ -456,7 +460,15 @@ const HANDLERS = {
     else if (a.id === 'breach') { desk.own('dive', 0.9, 0, 1.5); desk.own('snort', 1, 0, 1.25); desk.own('grunt', 0.9, 0, 0.9, 0.1); }
   },
   denied() { desk.own('deny', 0.7); },
-  event(ev) { if (core.ac.state === 'running') WORLD[ev.type]?.(ev); },   // sekme gizliyken birikip dönüşte patlamasın
+  event(ev) {
+    if (core.ac.state !== 'running') return;                              // sekme gizliyken birikip dönüşte patlamasın
+    // Haritanın öbür ucundaki oklar ve kılıçlar duyulmaz: ondalıklı hesaba girmeden elenir (8'li maçta olayların çoğu). Kaya uzaktan da duyulur.
+    if ((ev.type === 'proj' && ev.kind !== 'rock') || ev.type === 'melee') {
+      const ox = fp.p.x * LX | 0, oy = fp.p.z * LY | 0, x = (ev.x1 | 0) - ox, y = (ev.y1 | 0) - oy;
+      if (x > DEAF * LX || x < -DEAF * LX || y > DEAF * LY || y < -DEAF * LY) return;
+    }
+    WORLD[ev.type]?.(ev);
+  },
 };
 
 function unitKind(id) {
@@ -528,8 +540,8 @@ const WORLD = {
 /** Saniyede ~7 kez: ortam döngüleri ve 2B ortamın (sessizce) güncel kalması */
 function ambience(ctx, dt) {
   const p = fp.p, env = fp.env, night = store.scene?.dayNight?.night ?? env.night;
-  heat *= Math.exp(-dt / 3.5);
-  const war = clamp01(heat / 6);
+  A.heat *= Math.exp(-dt / 3.5);
+  const war = clamp01(A.heat / 6);
 
   // mevsim rüzgârı; mevsim değişince iki yuva arasında çapraz geçiş
   const name = WIND[ctx.season] || 'wind_soft';
@@ -546,19 +558,19 @@ function ambience(ctx, dt) {
   desk.setLoop(L.rain, 0.55 * clamp01(env.rain), 0.8);
 
   if (fp.now >= waterAt) { waterAt = fp.now + 400; findWater(); }
-  sx = lerp(sx, wx, 0.3); sz = lerp(sz, wz, 0.3);
-  desk.moveLoop(L.sea, sx, -0.8, sz);
-  desk.setLoop(L.sea, water * water * (store.lakesFrozen ? 0.25 : 0.62), 0.5);
+  A.sx = lerp(A.sx, A.wx, 0.3); A.sz = lerp(A.sz, A.wz, 0.3);
+  desk.moveLoop(L.sea, A.sx, -0.8, A.sz);
+  desk.setLoop(L.sea, A.water * A.water * (store.lakesFrozen ? 0.25 : 0.62), 0.5);
 
   // savaş uğultusu: yoğunluğun ağırlık merkezinden, en az 9 m öteden gelir (yakındakiler tek tek duyuluyor)
-  const dx = hx - p.x, dz = hz - p.z, d = hypot(dx, dz) || 1, k = Math.max(9, d) / d;
+  const dx = A.hx - p.x, dz = A.hz - p.z, d = hypot(dx, dz) || 1, k = Math.max(9, d) / d;
   desk.moveLoop(L.battle, p.x + dx * k, p.y + 1, p.z + dz * k);
   desk.setLoop(L.battle, 0.34 * Math.sqrt(war) * clamp01(1.1 - d / 120), 0.7);
   L.battle.lp.frequency.setTargetAtTime(clamp(16000 * Math.exp(-d / 30), 700, 16000), core.ac.currentTime, 0.5);   // uzaktan yalnız boğuk gümbürtü
-  din = war * clamp01(1.15 - d / 60);
+  A.din = war * clamp01(1.15 - d / 60);
 
   scape.season = store.season || 'spring'; scape.progress = Number(store.seasonProgress) || 0; scape.night = night;
-  scape.coast = water; scape.finale = !!store.finale; scape.war = din;
+  scape.coast = A.water; scape.finale = !!store.finale; scape.war = A.din;
   setSoundscape(scape);
 
   const low = p.hp > 0 && p.hp < p.maxHp * 0.3;
@@ -589,7 +601,7 @@ function body() {
 function nature(ctx) {
   natureAt = fp.now + 1600 + Math.random() * 4200;
   const s = ctx.season, night = store.scene?.dayNight?.night ?? fp.env.night, cold = s === 'winter' || s === 'frost';
-  if (din > 0.4 || fp.env.rain > 0.35) return;
+  if (A.din > 0.4 || fp.env.rain > 0.35) return;
   const name = night > 0.55 ? (Math.random() < 0.2 ? 'owl' : cold ? '' : 'cricket') : night < 0.35 && !cold ? 'bird' : '';
   if (!name) return;
   const a = Math.random() * 6.283, d = 6 + Math.random() * 14, y = name === 'cricket' ? 0.1 : 3 + Math.random() * 2;
@@ -601,16 +613,17 @@ function nature(ctx) {
 function crowd(st) {
   const us = st.units, p = fp.p;
   let n = 0, x = 0, z = 0, horse = 0, run = 0, fighting = 0;
+  const ox = p.x * LX | 0, oy = p.z * LY | 0;
   for (let i = 0; i < us.length; i++) {
-    const u = us[i];
-    if (u.id === fp.heroId) continue;
+    const u = us[i], ex = (u.x | 0) - ox, ey = (u.y | 0) - oy;
+    if (ex > 51 * LX || ex < -51 * LX || ey > 51 * LY || ey < -51 * LY || u.id === fp.heroId) continue;    // 300 birimin çoğu burada elenir
     const ux = lx2x(u.x), uz = ly2z(u.y), dx = ux - p.x, dz = uz - p.z, d2 = dx * dx + dz * dz;
     if (u.s === 'attack' && d2 < 2500) fighting++;
     if (d2 > 196 || (u.s !== 'walk' && u.s !== 'run')) continue;
     n++;
     if (Math.random() * n < 1) { x = ux; z = uz; horse = MOUNTED[u.t] || 0; run = u.s === 'run' ? 1 : 0; }
   }
-  if (fighting && heat < fighting * 0.12) heat = Math.min(6, fighting * 0.12);
+  if (fighting && A.heat < fighting * 0.12) A.heat = Math.min(6, fighting * 0.12);
   if (!n || fp.now < crowdAt) return;
   crowdAt = fp.now + clamp(420 / Math.sqrt(n), 95, 420);
   desk.play(horse ? surface(C, x, z) : 'feet', x, groundY(C, x, z), z, horse ? 0.4 : run ? 1 : 0.7);
@@ -639,7 +652,7 @@ export default {
     desk.open(0.25);
     tickAt = waterAt = breathAt = heartAt = armorAt = snortAt = crowdAt = pantUntil = 0;
     natureAt = performance.now() + 2500;
-    heat = din = 0; hx = sx = wx = fp.p.x; hz = sz = wz = fp.p.z; lowHp = false; inhale = false; water = 0;
+    A.heat = A.din = 0; A.hx = A.sx = A.wx = fp.p.x; A.hz = A.sz = A.wz = fp.p.z; lowHp = false; inhale = false; A.water = 0;
     for (const k in HANDLERS) offs.push(on(k, HANDLERS[k]));
   },
 

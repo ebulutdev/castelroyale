@@ -40,9 +40,9 @@ let index = null;
 let indexPromise = null;
 const buffers = new Map();     // 'click_0' -> AudioBuffer
 const loading = new Map();     // 'click_0' -> Promise
-const playing = new Map();     // name -> Set<src>
-let totalPlaying = 0;
-const lastAt = new Map();
+const voices = [];             // ses yuvaları (en çok MAX_TOTAL): kazanç düğümü kalıcıdır, dolunca bitmek üzere olanı geri kullanılır
+const lastAt = {}, lastV = {}; // efekt adı -> son çalınışı (ms), son varyantı
+let ext = '';                  // döngülü kayıtların uzantısı
 let music = null;              // { src, gain }
 let musicWanted = true;
 let musicStarting = false;
@@ -148,6 +148,16 @@ function duckMusic(amount, sec = 2.2) {
   g.linearRampToValueAtTime(musicVol(), t + sec);
 }
 
+const loopExt = () => (ext ||= typeof Audio !== 'undefined' && new Audio().canPlayType('audio/ogg; codecs="vorbis"') !== '' ? '.ogg' : '.m4a');
+
+/** Biten ses yuvasını boşaltır (paylaşılan işlev: ses başına kapanış yok) */
+function ended() {
+  const v = this.voice;
+  this.onended = null;
+  this.disconnect();
+  if (v.src === this) v.src = null;
+}
+
 function play(name, file = name, vol = 1) {
   const c = ensureCtx();
   if (!c || prefs.muted || (fpOn && FP_OWNS.has(name))) return;
@@ -156,32 +166,50 @@ function play(name, file = name, vol = 1) {
   if (!n) return;
   const now = performance.now();
   const gap = MIN_GAP_MS[name] ?? 70;
-  if (now - (lastAt.get(name) || 0) < gap) return;
-  const set = playing.get(name) || new Set();
-  if (set.size >= (MAX_PER[name] ?? MAX_PER_NAME) || totalPlaying >= MAX_TOTAL) return;
+  if (now - (lastAt[name] || 0) < gap) return;
+  let voice = null, tail = null, worn = 0.6, same = 0;      // tail: en az %60'ı çalınmış olanların en eskimişi
+  for (let i = 0; i < voices.length; i++) {
+    const o = voices[i];
+    if (!o.src) { voice = o; continue; }
+    if (o.name === name) same++;
+    const k = (now - o.at) / o.ms;
+    if (k > worn) { worn = k; tail = o; }
+  }
+  if (same >= (MAX_PER[name] ?? MAX_PER_NAME) || (!voice && !tail && voices.length >= MAX_TOTAL)) return;
 
   // Son çalınan varyanttan farklı birini seç
   let v = Math.floor(Math.random() * n);
-  if (n > 1 && v === (play._lastV?.[name] ?? -1)) v = (v + 1) % n;
-  (play._lastV ||= {})[name] = v;
+  if (n > 1 && v === lastV[name]) v = (v + 1) % n;
+  lastV[name] = v;
   const key = `${file}_${v}`;
   const buf = buffers.get(key);
   if (!buf) { loadBuffer(key, `${BASE}sfx/${key}.mp3`); return; }
 
-  lastAt.set(name, now);
+  lastAt[name] = now;
+  let at = c.currentTime;
+  if (!voice && voices.length < MAX_TOTAL) {
+    voice = { gain: c.createGain(), src: null, name: '', at: 0, ms: 1 };
+    voice.gain.connect(sfxBus);
+    voices.push(voice);
+  }
+  if (!voice) {                                    // tavan dolu: kuyruğu kalan ses 6 ms'de söner, yenisi ardından başlar
+    voice = tail;
+    const g = voice.gain.gain;
+    g.cancelScheduledValues(at);
+    g.setValueAtTime(g.value, at);
+    g.linearRampToValueAtTime(0, at + 0.006);
+    voice.src.stop(at + 0.006);
+    at += 0.007;
+  } else voice.gain.gain.cancelScheduledValues(0);
   const src = c.createBufferSource();
   src.buffer = buf;
   src.playbackRate.value = 1 + (Math.random() - 0.5) * 0.05;   // ±%2.5 perde
-  const g = c.createGain();
   // Kalabalıkta her yeni kopya biraz daha kısık (savaş uğultusu yumuşak kalsın)
-  g.gain.value = vol * (GAIN[name] ?? 0.8) * (0.9 + Math.random() * 0.1) / (1 + 0.35 * set.size);
-  src.connect(g);
-  g.connect(sfxBus);
-  set.add(src);
-  playing.set(name, set);
-  totalPlaying++;
-  src.onended = () => { set.delete(src); totalPlaying = Math.max(0, totalPlaying - 1); g.disconnect(); };
-  src.start();
+  voice.gain.gain.setValueAtTime(vol * (GAIN[name] ?? 0.8) * (0.9 + Math.random() * 0.1) / (1 + 0.35 * same), at);
+  src.connect(voice.gain);
+  src.voice = voice; src.onended = ended;
+  voice.src = src; voice.name = name; voice.at = now; voice.ms = buf.duration * 1000;
+  src.start(at);
   if (DUCK[name]) duckMusic(DUCK[name]);
 }
 
@@ -212,9 +240,7 @@ async function startMusic() {
   if (!c) return;
   musicStarting = true;
   const ix = await loadIndex();
-  const canOgg = typeof Audio !== 'undefined' && new Audio().canPlayType('audio/ogg; codecs="vorbis"') !== '';
-  const ext = canOgg ? '.ogg' : '.m4a';
-  const buf = await loadBuffer('music_main', BASE + 'music_main' + ext);
+  const buf = await loadBuffer('music_main', BASE + 'music_main' + loopExt());
   musicStarting = false;
   if (!buf || music || !musicWanted || prefs.musicOff) return;
   loopLen = ix.music?.main?.loopSec || buf.duration;
@@ -224,7 +250,7 @@ async function startMusic() {
   tension.nextSwell = performance.now() + 90000 + Math.random() * 60000;
   // gerilim katmanı arkadan yüklenir, ana döngüyle aynı vuruşa oturtulur
   if (ix.music?.tension) {
-    loadBuffer('music_tension', BASE + 'music_tension' + ext).then((tb) => {
+    loadBuffer('music_tension', BASE + 'music_tension' + loopExt()).then((tb) => {
       if (!tb || !music || tension.src) return;
       const t = startLoop(tb, musicBus, 0, ctx.currentTime + 0.05 - mainStart);
       tension.src = t.src; tension.gain = t.gain;
@@ -295,7 +321,7 @@ let scapeT = 0;
 function ambLayer(name) {
   let L = amb.get(name);
   if (L) return L;
-  L = { src: null, gain: null, want: 0, loading: false };
+  L = { src: null, gain: null, want: 0, sent: 0, loading: false };
   amb.set(name, L);
   return L;
 }
@@ -306,8 +332,7 @@ function setAmb(name, target) {
   if (!ctx || !index) return;
   if (!L.src && target > 0.005 && !L.loading && index.amb?.[name] !== undefined) {
     L.loading = true;
-    const canOgg = new Audio().canPlayType('audio/ogg; codecs="vorbis"') !== '';
-    loadBuffer('amb_' + name, `${BASE}amb_${name}${canOgg ? '.ogg' : '.m4a'}`).then((b) => {
+    loadBuffer('amb_' + name, `${BASE}amb_${name}${loopExt()}`).then((b) => {
       L.loading = false;
       if (!b || L.src) return;
       const src = ctx.createBufferSource();
@@ -321,13 +346,17 @@ function setAmb(name, target) {
       L.src = src; L.gain = g;
     });
   }
-  if (L.gain) L.gain.gain.setTargetAtTime(L.want, ctx.currentTime, 2.5);   // ~2.5 sn yumuşak geçiş
+  // ~2.5 sn yumuşak geçiş; duyulmayacak kadar az değiştiyse yeni zamanlama yazılmaz
+  if (L.gain && target !== L.sent && (target === 0 || Math.abs(target - L.sent) > 0.004)) { L.sent = target; L.gain.gain.setTargetAtTime(target, ctx.currentTime, 2.5); }
 }
 
 // yavaş rastgele dalga (0..1): yağmur sağanakları, tipi kabarması, rüzgârın kısılıp açılması
 function drift(t, seed, period) {
   return 0.5 + 0.5 * (0.6 * Math.sin(t / period + seed) + 0.4 * Math.sin(t / (period * 0.37) + seed * 2.3));
 }
+
+const SEASONS = ['spring', 'summer', 'autumn', 'winter'], WIND_OF = ['soft', 'warm', 'gusty', 'cold'];
+const wind = { soft: 0, warm: 0, gusty: 0, cold: 0 };
 
 /** Her karede çağrılır (içeride ~4 Hz'e kısılır). war: birinci şahısta savaş yoğunluğu (0..1), fp/audio.js verir */
 export function setSoundscape({ season = 'spring', progress = 0, night = 0, zoom = 0.5, inMatch = true, coast = 0, finale = false, war: fpWar = 0 } = {}) {
@@ -345,13 +374,10 @@ export function setSoundscape({ season = 'spring', progress = 0, night = 0, zoom
   const lvl = inMatch ? 1 : 0.6;
   const farView = Math.max(0, Math.min(1, (0.3 - zoom) / 0.25));   // harita uzaktan (yüksekten) görülüyor
   // mevsim katmanları (bir sonraki mevsime son %15'te yumuşak geçiş)
-  const W = { spring: { soft: 1 }, summer: { warm: 1 }, autumn: { gusty: 1 }, winter: { cold: 1 } };
-  const order = ['spring', 'summer', 'autumn', 'winter'];
-  const nextS = order[(order.indexOf(s) + 1) % 4] || 'summer';
-  const x = Math.max(0, (progress - 0.85) / 0.15);
-  const wind = { soft: 0, warm: 0, gusty: 0, cold: 0 };
-  for (const [k, v] of Object.entries(W[s] || W.spring)) wind[k] += v * (1 - x);
-  for (const [k, v] of Object.entries(W[nextS] || {})) wind[k] += v * x;
+  const si = Math.max(0, SEASONS.indexOf(s)), x = Math.max(0, (progress - 0.85) / 0.15);
+  wind.soft = wind.warm = wind.gusty = wind.cold = 0;
+  wind[WIND_OF[si]] = 1 - x;
+  wind[WIND_OF[(si + 1) % 4]] = x;
   const swell = (0.7 + 0.3 * drift(t, 1.3, 13)) * (1 + 0.3 * farView); // esintiler dosyanın içinde; yükseklerde rüzgâr daha belirgin
   const nightWind = 1 + 0.25 * night;                         // gece rüzgâr biraz daha belirgin
   setAmb('wind_soft', wind.soft * 0.55 * swell * lvl * nightWind);
@@ -409,8 +435,7 @@ export async function fpSamples(name) {
 /** Döngülü ortam kaydı (wind_soft, sea, rain, battle…); 2B ortamla aynı belleği paylaşır */
 export async function fpAmbient(name) {
   if ((await loadIndex()).amb?.[name] === undefined) return null;
-  const ogg = new Audio().canPlayType('audio/ogg; codecs="vorbis"') !== '';
-  return loadBuffer('amb_' + name, `${BASE}amb_${name}${ogg ? '.ogg' : '.m4a'}`);
+  return loadBuffer('amb_' + name, `${BASE}amb_${name}${loopExt()}`);
 }
 
 /** Birinci şahsa girerken 2B savaş sesi ve ortamı sustur, müziği kıs; çıkarken aynı karede geri aç.
@@ -471,7 +496,7 @@ export const sfx = {
   coin: () => play('coin'),
   seasonChange(season) {
     const s = season === 'frost' ? 'winter' : season;
-    play('season', `season_${['spring', 'summer', 'autumn', 'winter'].includes(s) ? s : 'summer'}`);
+    play('season', `season_${SEASONS.includes(s) ? s : 'summer'}`);
   },
   bow: () => play('bow'),
   sword: () => play('sword'),
