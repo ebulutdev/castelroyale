@@ -11,7 +11,8 @@ import { fp, MODE } from './state.js';
 import { loadPack } from './pack.js';
 import { grid2x, grid2z, lx2x, ly2z } from './coords.js';
 import { clamp, damp, lerp } from './mathpool.js';
-import { RINGS, build, heightAt, stampMask } from './flora_data.js';
+import { compute, turn, nextFrame } from './jobs.js';
+import { RINGS, heightAt, stampMask } from './flora_data.js';
 
 const DIR = new URL('../../assets/fp/', import.meta.url).href;
 const TRAMPLE = 128, TRAMPLE_M = 48, TEXEL = TRAMPLE_M / TRAMPLE;
@@ -37,7 +38,7 @@ let group = null, map = null;   // map: { meta, H }
 let look = null, prev = null;   // bu mevsimin ve kaybolmakta olan mevsimin GPU nesneleri: { season, trees, tint, mask, ... }
 let fade = 1;                   // prev -> look
 let building = 0;               // mevsim kurulumu sırası (yarım kalan kendini bırakır)
-let rings = [], mats = null, noiseTex = null, leafTex = null, rockTex = null, heightTex = null, trample = null, cardGeo = null;
+let rings = [], mats = null, noiseTex = null, leafTex = null, rockTex = null, trample = null, cardGeo = null;
 let tierVersion = -1, cardFar = 0, ringScale = 1;
 let structKey = 0;
 
@@ -50,7 +51,6 @@ const U = {
   uQ: { value: 1 }, uCardFar: { value: 40 }, uRock: { value: null },
 };
 
-const nextFrame = () => new Promise((r) => (document.hidden ? setTimeout(r, 0) : requestAnimationFrame(r)));
 // lush: soluk pişmiş yeşili göz hizasında derinleştirir. stone: mavimsi kayayı griye çeker (gölgede gök mavisi zaten biner)
 const SRGB = /* glsl */`
 vec3 lin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
@@ -304,18 +304,11 @@ async function loadRock() {
   return t;
 }
 
-function makeHeight() {
-  const { meta: M, H } = map, half = new Uint16Array(H.length), lut = new Uint16Array(65536);
-  for (let i = 0; i < 65536; i++) lut[i] = THREE.DataUtils.toHalfFloat((i - 32768) / M.hScale);
-  for (let i = 0; i < H.length; i++) half[i] = lut[H[i] + 32768];
-  const t = new THREE.DataTexture(half, M.cols, M.rows, THREE.RedFormat, THREE.HalfFloatType);
-  t.minFilter = t.magFilter = THREE.LinearFilter;
-  t.needsUpdate = true;
-  // Dünya -> doku: ilk örnek dokunun ilk texelinin ortasıdır
-  const dx = (M.x1 - M.x0) / (M.cols - 1), dz = (M.z1 - M.z0) / (M.rows - 1);
+/** Dünya -> doku katsayıları; yükseklik dokusunun ilk örneği ilk texelin ortasıdır */
+function mapUniforms() {
+  const { meta: M } = map, dx = (M.x1 - M.x0) / (M.cols - 1), dz = (M.z1 - M.z0) / (M.rows - 1);
   U.uHeightK.value = new THREE.Vector4(M.x0 - dx / 2, M.z0 - dz / 2, 1 / (dx * M.cols), 1 / (dz * M.rows));
   U.uMapK.value = new THREE.Vector4(M.x0, M.z0, 1 / (M.x1 - M.x0), 1 / (M.z1 - M.z0));
-  return t;
 }
 
 /** Yapıların ve kurt inlerinin altındaki çimeni sil. Yalnız yapı listesi değişince çalışır. */
@@ -488,17 +481,6 @@ function updateTrample(ctx) {
 
 // ---------------------------------------------------------------- mevsim ve kalite
 
-/** Hesabı ayrı iş parçacığında yaptır; o açılamazsa burada */
-function compute(job) {
-  return new Promise((ok, no) => {
-    const w = new Worker(new URL('./flora_data.js', import.meta.url), { type: 'module' });
-    const end = (f, v) => { w.terminate(); f(v); };
-    w.onmessage = ({ data }) => (data.error ? end(no, new Error(data.error)) : end(ok, data));
-    w.onerror = (e) => end(no, new Error(e.message || 'iş parçacığı açılamadı'));
-    w.postMessage(job);
-  }).catch((e) => { console.warn('[fp] flora iş parçacığı:', e.message); return build(job); });
-}
-
 function makeLook({ season, ground: G, trees }) {
   const set = look && mats.sets[0] === look.set ? mats.sets[1] : mats.sets[0];
   const tint = dataTexture(G.tint, THREE.RGBAFormat);
@@ -597,7 +579,7 @@ export default {
     group.name = 'fpFlora';
     ctx.root.add(group);
     const mapId = ctx.store.mapId || 'm8', season = ctx.season;
-    const [pack, data, rock] = await Promise.all([loadPack(`${DIR}map_${mapId}.kfp`), compute({ dir: DIR, mapId, season, first: true }), loadRock()]);
+    const [pack, data, rock] = await Promise.all([loadPack(`${DIR}map_${mapId}.kfp`), compute('./flora_data.js', { dir: DIR, mapId, season, first: true }), loadRock()]);
     map = { meta: pack.meta, H: pack.get('height') };
     U.uWind.value = new THREE.Vector3(0.83, 0.56, 0.3);
     U.uFoot.value = new THREE.Vector2();
@@ -605,8 +587,9 @@ export default {
     U.uPal.value = [0, 1, 2, 3].map(() => new THREE.Vector3());
     const linear = (hex) => new THREE.Vector3().setFromColor(new THREE.Color(hex));
     for (const L of Object.values(LOOK)) { L.tipC = linear(L.tip); L.palC = L.pal.map(linear); }
-    await nextFrame();
-    U.uHeight.value = heightTex = makeHeight();
+    await turn();
+    mapUniforms();
+    U.uHeight.value = ctx.ground.heightTex;
     U.uRock.value = rockTex = rock;
     U.uNoise.value = noiseTex = dataTexture(data.base.noise, THREE.RGBAFormat, true);
     noiseTex.wrapS = noiseTex.wrapT = THREE.RepeatWrapping;
@@ -624,7 +607,7 @@ export default {
     cardGeo.setIndex([0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4]);
     rings = RINGS.map((r, i) => makeRing(r, data.base.rings[i], mats.grass[i]));
     for (const R of rings) group.add(R.mesh);
-    await nextFrame();
+    await turn();
     building++;
     useLook(makeLook(data), ctx);
     applyTier(ctx);
@@ -635,7 +618,7 @@ export default {
   async onSeason(ctx) {
     const id = ++building, stale = () => id !== building || !group;
     try {
-      const data = await compute({ dir: DIR, mapId: map.meta.mapId, season: ctx.season });
+      const data = await compute('./flora_data.js', { dir: DIR, mapId: map.meta.mapId, season: ctx.season });
       if (stale()) return;
       endFade();
       const next = makeLook(data);
@@ -682,9 +665,9 @@ export default {
     rings = [];
     if (mats) { mats.grass.forEach((m) => m.dispose()); for (const t of mats.sets) { t.tree.dispose(); t.card.dispose(); t.depth.dispose(); } }
     rockTex?.image.close();
-    for (const t of [noiseTex, leafTex, rockTex, heightTex, trample]) t?.dispose();
+    for (const t of [noiseTex, leafTex, rockTex, trample]) t?.dispose();
     cardGeo?.dispose();
     group?.removeFromParent();
-    group = mats = map = trample = noiseTex = leafTex = rockTex = heightTex = cardGeo = null;
+    group = mats = map = trample = noiseTex = leafTex = rockTex = cardGeo = null;
   },
 };

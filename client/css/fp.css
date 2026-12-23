@@ -3,8 +3,9 @@
 
 /* ---- RTS arayüzü birinci şahısta gizlenir ----
    Girişte kısa solma yalnız .mode-fp altındadır: sınıf kalkınca (çıkış) animasyonsuz, aynı karede geri gelir.
-   content-visibility: gizliyken düzen/boyama yapılmaz ama sonucu saklanır, dönüş ucuz olur. */
-@keyframes fpRtsOut { to { opacity: 0; content-visibility: hidden; } }
+   Ayrı katmanda yalnız saydamlaşır: boyanmış hâli ekran kartında durur, dönüşte yeniden boyanıp çözülmez. */
+@keyframes fpRtsOut { to { opacity: 0; } }
+#gameHud { will-change: opacity; }
 #app.mode-fp #gameHud { animation: fpRtsOut .2s ease-out both; pointer-events: none; }
 #app.mode-fp #gameHud * { pointer-events: none !important; }
 #app.mode-fp #toast { top: calc(48px + 7.4vh); }

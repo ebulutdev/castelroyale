@@ -5,224 +5,22 @@
 //  * Renk: haritanın mevsim dokusu (2B haritayla aynı renk). Göz hizasındaki ayrıntı ground_detail.webp'in altı
 //    katmanından gelir (çim, toprak, kaya, kar, yaprak, çakıl; üretici: art/fp/make_ground.py) ve yalnız ORAN taşır.
 //  * Sınır: yerde iki yanı sahibinin renginde çizgi, üstünde seyrek kazıklar (yandan bakışta çizgi incelir, flama okunur).
-//  * Engel: sunucunun NavGrid ızgarası burada aynen kurulur (server/navgrid.js), üstüne gerçek su kıyısı eklenir;
-//    işaretli uzaklık alanına çevrilir ki motion.js kare hücrelere takılmadan kaysın.
+//  * Engel: sunucunun NavGrid ızgarası aynen kurulur (server/navgrid.js), üstüne gerçek su kıyısı eklenir;
+//    işaretli uzaklık alanına çevrilir ki motion.js kare hücrelere takılmadan kaysın. Hesap: ground_data.js, ayrı iş parçacığında.
 import * as THREE from '../../vendor/three.module.js';
 import { store } from '../store.js';
 import { fp, MODE } from './state.js';
 import { LX, LY, grid2x, grid2z } from './coords.js';
-import { loadPack } from './pack.js';
+import { loadPack, loadBitmap } from './pack.js';
 import { clamp, damp } from './mathpool.js';
+import { compute, nextFrame } from './jobs.js';
+import { PATCH, LEVELS, ZT, EDGE_MAX, DECK, zoneIndex, onDeck } from './ground_data.js';
 
 const DIR = new URL('../../assets/fp/', import.meta.url).href;
-const CELL = 10;                                  // sunucu ızgarası (mantıksal birim)
-const L_TO_M = 5 / (48 * Math.SQRT2);
-const OCEAN = 1, MOUNTAIN = 2, LAKE = 4, RIVER = 8, BRIDGE = 16;
-const D8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
-const NONE = 255;
-const WATER = -0.4;                               // zemin bunun altındaysa su kenarı: yürünmez
 const ICE_Y = -0.82;
-const ZT = 0.2;                                   // bölge dokusunun adımı (m)
-const EDGE_MAX = 1.6;                             // sınır uzaklığı dokusu bu mesafede doyar (m)
-const DECK = { len: 1.72, wide: 0.72, open: 0.95 };   // köprü tablası (art/world/continent.py _oriented_bridge)
-
-const PATCH = 16, LEVELS = 6, MAX_NODES = 700;
+const MAX_NODES = 700;
 const LOD0 = { high: 36, balanced: 26, eco: 19 };     // en ince ızgaranın yarıçapı (m); PATCH köşegeninin 2,3 katından küçük olamaz
 const FADE_SEC = 9;                                   // mevsim geçişi
-
-// Uzun hazırlık oyunun karesini tutmasın: ~6 ms'lik dilimler
-let sliceAt = 0;
-async function breathe() {
-  if (performance.now() - sliceAt < 6) return;
-  await new Promise((r) => (document.hidden ? setTimeout(r, 0) : requestAnimationFrame(r)));
-  sliceAt = performance.now();
-}
-
-// ------------------------------------------------------------------ sunucuyla aynı engel ızgarası
-
-function inPoly(x, y, poly) {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i], [xj, yj] = poly[j];
-    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
-
-/** server/blitz.js zoneAtLogical: en yakın üç bölge merkezinden içinde olunan */
-function zoneAt(zones, x, y) {
-  let b0 = -1, d0 = Infinity, b1 = -1, d1 = Infinity, b2 = -1, d2 = Infinity;
-  for (let i = 0; i < zones.length; i++) {
-    const d = (x - zones[i].cx) ** 2 + (y - zones[i].cy) ** 2;
-    if (d < d0) { b2 = b1; d2 = d1; b1 = b0; d1 = d0; b0 = i; d0 = d; } else if (d < d1) { b2 = b1; d2 = d1; b1 = i; d1 = d; } else if (d < d2) { b2 = i; d2 = d; }
-  }
-  if (b0 >= 0 && inPoly(x, y, zones[b0].poly)) return b0;
-  if (b1 >= 0 && inPoly(x, y, zones[b1].poly)) return b1;
-  return b2 >= 0 && inPoly(x, y, zones[b2].poly) ? b2 : -1;
-}
-
-/** NavGrid._bakeStaticTerrain'in (Blender ızgaralı yol) birebir karşılığı. { cols, rows, flags, bridges } */
-async function buildNavFlags(cont, tg) {
-  const cols = Math.ceil(cont.worldW / CELL), rows = Math.ceil(cont.worldH / CELL), size = cols * rows;
-  const f = new Uint8Array(size), bridges = [], segs = [];
-  const grid = tg && tg.cols === cols && tg.rows === rows;
-  const bits = (b64) => { const s = atob(b64), o = new Uint8Array(size); for (let i = 0; i < size; i++) o[i] = (s.charCodeAt(i >> 3) >> (7 - (i & 7))) & 1; return o; };
-  const mtn = grid && bits(tg.mountain), lake = grid && bits(tg.lake);
-  for (const e of cont.edges) {
-    if (e.kind !== 'river' && e.kind !== 'bridge') continue;
-    const p = e.path;
-    for (let i = 0; i < p.length - 1; i++) segs.push([p[i][0], p[i][1], p[i + 1][0], p[i + 1][1]]);
-    if (e.kind === 'bridge') { const m = p[Math.floor(p.length / 2)]; bridges.push({ lx: m[0], ly: m[1], a: cont.zones[e.zoneA], b: cont.zones[e.zoneB] }); }
-  }
-  const riv2 = (1.02 / L_TO_M) ** 2;
-  for (let i = 0; i < size; i++) {
-    const cx = i % cols, x = (cx + 0.5) * CELL, y = (((i / cols) | 0) + 0.5) * CELL;
-    if (cx === 0) await breathe();
-    if (zoneAt(cont.zones, x, y) < 0) { f[i] = OCEAN; continue; }
-    if (grid) { if (lake[i]) f[i] |= LAKE; if (mtn[i]) f[i] |= MOUNTAIN; }
-    if (!(f[i] & LAKE)) for (const [ax, ay, bx, by] of segs) {
-      const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
-      const t = l2 > 1e-6 ? clamp(((x - ax) * dx + (y - ay) * dy) / l2, 0, 1) : 0;
-      if ((x - ax - dx * t) ** 2 + (y - ay - dy * t) ** 2 < riv2) { f[i] |= RIVER; break; }
-    }
-  }
-  for (const b of bridges) for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) {
-    const i = cy * cols + cx;
-    if (!(f[i] & OCEAN) && ((cx + 0.5) * CELL - b.lx) ** 2 + ((cy + 0.5) * CELL - b.ly) ** 2 <= 784) f[i] = (f[i] & ~(RIVER | MOUNTAIN)) | BRIDGE;
-  }
-  if (grid) { relaxRim(f, cols, rows); await breathe(); openZones(f, cols, rows, cont.zones); }
-  return { cols, rows, flags: f, bridges };
-}
-
-const isWalk = (t) => !(t & (OCEAN | MOUNTAIN)) && (!(t & (LAKE | RIVER)) || !!(t & BRIDGE));
-
-/** NavGrid._relaxMountainRim: kalın sırtların dış bir hücresi yürünür */
-function relaxRim(f, cols, rows) {
-  const depth = new Uint8Array(f.length), q = [];
-  const isM = (i) => (f[i] & MOUNTAIN) !== 0;
-  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
-    const i = y * cols + x;
-    if (isM(i) && (x === 0 || y === 0 || x === cols - 1 || y === rows - 1 || D8.some(([a, b]) => !isM((y + b) * cols + x + a)))) { depth[i] = 1; q.push(i); }
-  }
-  for (let h = 0; h < q.length; h++) {
-    const i = q[h], x = i % cols, y = (i / cols) | 0;
-    for (const [a, b] of D8) {
-      const nx = x + a, ny = y + b, j = ny * cols + nx;
-      if (nx < 0 || ny < 0 || nx >= cols || ny >= rows || !isM(j) || depth[j]) continue;
-      depth[j] = depth[i] + 1; q.push(j);
-    }
-  }
-  const open = [];
-  for (let y = 1; y < rows - 1; y++) for (let x = 1; x < cols - 1; x++) {
-    if (depth[y * cols + x] !== 1) continue;
-    let thick = false;
-    for (let b = -2; b <= 2 && !thick; b++) for (let a = -2; a <= 2; a++) {
-      const xx = x + a, yy = y + b;
-      if (xx >= 0 && yy >= 0 && xx < cols && yy < rows && depth[yy * cols + xx] >= 3) { thick = true; break; }
-    }
-    if (thick) open.push(y * cols + x);
-  }
-  for (const i of open) {
-    const free = (j) => isWalk(f[j]);
-    const n = free(i - cols), e = free(i + 1), s = free(i + cols), w = free(i - 1);
-    const links = (n && e && free(i - cols + 1)) + (e && s && free(i + cols + 1)) + (s && w && free(i + cols - 1)) + (w && n && free(i - cols - 1));
-    const cnt = n + e + s + w;
-    if (cnt === 0 || (cnt === 4 ? Math.max(1, cnt - links) : cnt - links) > 1) continue;
-    f[i] &= ~MOUNTAIN;
-  }
-}
-
-/** NavGrid._ensureZonesReachable: dağla kapanan bölgeye geçit açar */
-function openZones(f, cols, rows, zones) {
-  const D4 = [1, 0, -1, 0, 0, 1, 0, -1];
-  for (let pass = 0; pass < 12; pass++) {
-    const lab = new Int32Array(f.length).fill(-1), sizes = [], q = new Int32Array(f.length);
-    for (let s = 0; s < f.length; s++) {
-      if (lab[s] !== -1 || !isWalk(f[s])) continue;
-      let h = 0, t = 0;
-      q[t++] = s; lab[s] = sizes.length;
-      while (h < t) {
-        const i = q[h++], x = i % cols, y = (i / cols) | 0;
-        for (let k = 0; k < 8; k += 2) {
-          const nx = x + D4[k], ny = y + D4[k + 1], j = ny * cols + nx;
-          if (nx >= 0 && ny >= 0 && nx < cols && ny < rows && lab[j] === -1 && isWalk(f[j])) { lab[j] = sizes.length; q[t++] = j; }
-        }
-      }
-      sizes.push(t);
-    }
-    if (!sizes.length) return;
-    let main = 0, cut = -1;
-    for (let k = 1; k < sizes.length; k++) if (sizes[k] > sizes[main]) main = k;
-    for (const z of zones) {
-      if (z.biome === 'lake_fish') continue;
-      const i = clamp(Math.floor(z.cy / CELL), 0, rows - 1) * cols + clamp(Math.floor(z.cx / CELL), 0, cols - 1);
-      if (isWalk(f[i]) && lab[i] !== main) { cut = lab[i]; break; }
-    }
-    if (cut < 0) return;
-    const prev = new Int32Array(f.length).fill(-2);
-    let h = 0, t = 0, hit = -1;
-    for (let i = 0; i < f.length; i++) if (lab[i] === cut) { prev[i] = -1; q[t++] = i; }
-    while (h < t && hit < 0) {
-      const i = q[h++], x = i % cols, y = (i / cols) | 0;
-      for (let k = 0; k < 8; k += 2) {
-        const nx = x + D4[k], ny = y + D4[k + 1], j = ny * cols + nx;
-        if (nx < 0 || ny < 0 || nx >= cols || ny >= rows || prev[j] !== -2) continue;
-        if (lab[j] === main) { prev[j] = i; hit = j; break; }
-        if (!(f[j] & MOUNTAIN) || (f[j] & OCEAN)) continue;
-        prev[j] = i; q[t++] = j;
-      }
-    }
-    if (hit < 0) return;
-    for (let i = prev[hit]; i >= 0 && prev[i] !== -1; i = prev[i]) {
-      const x = i % cols, y = (i / cols) | 0;
-      for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
-        const xx = x + a, yy = y + b;
-        if (xx >= 0 && yy >= 0 && xx < cols && yy < rows) f[yy * cols + xx] &= ~MOUNTAIN;
-      }
-    }
-  }
-}
-
-// ------------------------------------------------------------------ uzaklık alanı
-
-/** Bir satırın kesin uzaklık dönüşümü (Felzenszwalb). f: kareler, s: örnek adımı (m) */
-function edt1(f, at, stride, n, s, v, z, tmp) {
-  let k = 0;
-  v[0] = 0; z[0] = -Infinity; z[1] = Infinity;
-  for (let i = 0; i < n; i++) tmp[i] = f[at + i * stride];
-  for (let q = 1; q < n; q++) {
-    let c;
-    do { c = ((tmp[q] + (q * s) ** 2) - (tmp[v[k]] + (v[k] * s) ** 2)) / (2 * s * s * (q - v[k])); } while (c <= z[k] && --k >= 0);
-    k++; v[k] = q; z[k] = c; z[k + 1] = Infinity;
-  }
-  for (let q = 0, j = 0; q < n; q++) {
-    while (z[j + 1] < q) j++;
-    f[at + q * stride] = ((q - v[j]) * s) ** 2 + tmp[v[j]];
-  }
-}
-
-/** block (1 = engel) -> işaretli uzaklık (m; + açık, - engel içi), basamakları yumuşatılmış */
-async function signedField(block, cols, rows, sx, sz) {
-  const n = cols * rows, BIG = 1e4, m = Math.max(cols, rows) + 1;
-  const v = new Int32Array(m), z = new Float64Array(m + 1), tmp = new Float64Array(m);
-  const run = async (want) => {
-    const d = new Float32Array(n);
-    for (let i = 0; i < n; i++) d[i] = block[i] === want ? 0 : BIG;
-    for (let y = 0; y < rows; y++) { edt1(d, y * cols, 1, cols, sx, v, z, tmp); if (!(y & 63)) await breathe(); }
-    for (let x = 0; x < cols; x++) { edt1(d, x, cols, rows, sz, v, z, tmp); if (!(x & 63)) await breathe(); }
-    return d;
-  };
-  const out = await run(1), inn = await run(0), half = (sx + sz) / 4;
-  for (let i = 0; i < n; i++) out[i] = block[i] ? half - Math.sqrt(inn[i]) : Math.sqrt(out[i]) - half;
-  for (let p = 0; p < 2; p++) {
-    inn.set(out);
-    for (let y = 1; y < rows - 1; y++) {
-      for (let i = y * cols + 1, e = i + cols - 2; i < e; i++) out[i] = inn[i] * 0.25 + (inn[i - 1] + inn[i + 1] + inn[i - cols] + inn[i + cols]) * 0.125 + (inn[i - cols - 1] + inn[i - cols + 1] + inn[i + cols - 1] + inn[i + cols + 1]) * 0.0625;
-      if (!(y & 127)) await breathe();
-    }
-  }
-  return out;
-}
 
 // ------------------------------------------------------------------ gölgelendirici
 
@@ -453,11 +251,11 @@ function buildStakes() {
       const ax = e.path[k][0] / LX, az = e.path[k][1] / LY, dx = e.path[k + 1][0] / LX - ax, dz = e.path[k + 1][1] / LY - az, l = Math.hypot(dx, dz);
       for (; next < l; next += STAKE_GAP) {
         const x = ax + (dx * next) / l, z = az + (dz * next) / l, y = terrainY(x, z);
-        if (y < -0.2 || y > 0.9 || ground.distance(x, z) < 0.25 || ground.normal(x, z, up).y < 0.85 || onDeck(x, z, 1.4)) continue;
+        if (y < -0.2 || y > 0.9 || ground.distance(x, z) < 0.25 || ground.normal(x, z, up).y < 0.85 || onDeck(G, x, z, 1.4)) continue;
         // Flamalar sınıra dik durur; +x yanı hangi bölgedeyse onun rengi
         let nx = -dz / l, nz = dx / l;
         if (nz > 0) { nx = -nx; nz = -nz; }  // yön (cos) tek başına yetsin: sin >= 0
-        const a = zoneIndex(x + nx * 0.5, z + nz * 0.5), b = zoneIndex(x - nx * 0.5, z - nz * 0.5), r = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453, q = r - Math.floor(r);
+        const a = zoneIndex(G, x + nx * 0.5, z + nz * 0.5), b = zoneIndex(G, x - nx * 0.5, z - nz * 0.5), r = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453, q = r - Math.floor(r);
         if (a === b) continue;
         at.push(x, y - 0.03, z, nx);
         side.push(a / 255, b / 255, 0.88 + q * 0.26, (q - 0.5) * 0.16);
@@ -525,129 +323,19 @@ const texture = (data, w, h, format, type, filter = THREE.LinearFilter) => {
 
 // ---- yükleme
 
-async function buildField(ctx) {
-  const pack = await loadPack(`${DIR}map_${store.mapId}.kfp`), M = pack.meta, raw = pack.get('height');
-  const cols = M.cols, rows = M.rows, n = cols * rows, H = new Float32Array(n);
-  for (let i = 0; i < n; i++) H[i] = raw[i] / M.hScale;
-  const sx = (M.x1 - M.x0) / (cols - 1), sz = (M.z1 - M.z0) / (rows - 1);
-  await breathe();
-  const cont = store.continent, nav = await buildNavFlags(cont, store.terrainGrid);
-  await breathe();
-
-  // Bölge numarası ve sınıra uzaklık dokusu
-  const zw = Math.ceil(cont.worldW / LX / ZT), zh = Math.ceil(cont.worldH / LY / ZT);
-  const zone = new Uint8Array(zw * zh * 2).fill(NONE), edge = new Uint8Array(zw * zh).fill(255);
-  const xs = [];
-  for (let zi = 0; zi < cont.zones.length; zi++) {          // tarama çizgisiyle çokgen doldurma
-    const poly = cont.zones[zi].poly;
-    for (let y = 0; y < zh; y++) {
-      const wy = (y + 0.5) * ZT * LY;
-      xs.length = 0;
-      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-        const a = poly[i], b = poly[j];
-        if ((a[1] > wy) !== (b[1] > wy)) xs.push((a[0] + ((b[0] - a[0]) * (wy - a[1])) / (b[1] - a[1])) / LX / ZT - 0.5);
-      }
-      xs.sort((a, b) => a - b);
-      for (let k = 0; k + 1 < xs.length; k += 2) for (let x = Math.max(0, Math.ceil(xs[k])); x <= xs[k + 1] && x < zw; x++) zone[(y * zw + x) * 2] = zi;
-    }
-    if (!(zi & 7)) await breathe();
-  }
-  const R = Math.ceil(EDGE_MAX / ZT);
-  for (const e of cont.edges) {
-    if (e.zoneB < 0) continue;
-    for (let k = 0; k + 1 < e.path.length; k++) {
-      const ax = e.path[k][0] / LX, az = e.path[k][1] / LY, dx = e.path[k + 1][0] / LX - ax, dz = e.path[k + 1][1] / LY - az, l2 = dx * dx + dz * dz || 1e-6;
-      const x0 = Math.max(0, Math.floor(Math.min(ax, ax + dx) / ZT) - R), x1 = Math.min(zw - 1, Math.ceil(Math.max(ax, ax + dx) / ZT) + R);
-      const y0 = Math.max(0, Math.floor(Math.min(az, az + dz) / ZT) - R), y1 = Math.min(zh - 1, Math.ceil(Math.max(az, az + dz) / ZT) + R);
-      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-        const px = (x + 0.5) * ZT - ax, pz = (y + 0.5) * ZT - az, t = clamp((px * dx + pz * dz) / l2, 0, 1), i = y * zw + x;
-        const d = (Math.hypot(px - dx * t, pz - dz * t) / EDGE_MAX) * 255;
-        if (d < edge[i]) { edge[i] = d; zone[i * 2 + 1] = zone[i * 2] === e.zoneA ? e.zoneB : e.zoneA; }
-      }
-    }
-    await breathe();
-  }
-
-  const bridges = nav.bridges.map((b) => {
-    // Tabla iki bölge merkezini birleştiren yönde (ızgara uzayında birim) uzanır
-    const dx = (b.b.cx - b.a.cx) / LX, dz = (b.b.cy - b.a.cy) / LY, d = Math.hypot(dx, dz) || 1;
-    return { x: b.lx / LX, z: b.ly / LY, ax: dx / d, az: dz / d };
-  });
-  G = { M, H, cols, rows, sx, sz, nav, zone, edge, zw, zh, bridges, open: null, ice: null, sea: null };
-
-  // Yürünür / engelli örnekler: sunucu ızgarası + gerçek su kenarı (sunucunun göl maskesi 0,85 m kaymıştır)
-  const blockA = new Uint8Array(n), blockB = new Uint8Array(n), sea = new Uint8Array(n), q = [];
-  for (let y = 0, i = 0; y < rows; y++) {
-    const z = M.z0 + y * sz;
-    for (let x = 0; x < cols; x++, i++) {
-      const X = M.x0 + x * sx, lx = X * LX, ly = z * LY, out = zoneIndex(X, z) === NONE;
-      if (H[i] < WATER && out) { sea[i] = 1; q.push(i); }
-      const c = nav.flags[clamp(Math.floor(ly / CELL), 0, nav.rows - 1) * nav.cols + clamp(Math.floor(lx / CELL), 0, nav.cols - 1)];
-      const hard = out || lx < 44 || ly < 44 || lx > cont.worldW - 44 || ly > cont.worldH - 44 || (c & (OCEAN | MOUNTAIN)) !== 0;
-      const deck = onDeck(X, z, DECK.open);
-      blockB[i] = hard ? 1 : 0;
-      blockA[i] = hard || (!deck && (H[i] < WATER || !isWalk(c))) ? 1 : 0;
-    }
-    if (!(y & 31)) await breathe();
-  }
-  for (let ring = 0, h = 0; ring < 5; ring++) for (const end = q.length; h < end; h++) {   // deniz, bölge kenarının ~1,5 m içine de girer
-    const i = q[h];
-    for (const j of [i - 1, i + 1, i - cols, i + cols]) if (H[j] < WATER && !sea[j]) { sea[j] = 1; q.push(j); }
-  }
-  for (let i = 0; i < n; i++) if (sea[i]) blockB[i] = 1;    // deniz donmaz
-  G.sea = sea;
-  G.open = await signedField(blockA, cols, rows, sx, sz);
-  G.ice = await signedField(blockB, cols, rows, sx, sz);
-
-  // Yükseklik (yarım hassasiyet) ve biçim dokusu: eğim (karekök kodlu), çukur gölgesi
-  const half = new Uint16Array(n), geo = new Uint8Array(n * 4), toHalf = THREE.DataUtils.toHalfFloat;
-  const at = (x, y) => H[clamp(y, 0, rows - 1) * cols + clamp(x, 0, cols - 1)];
-  const enc = (s) => clamp(Math.sign(s) * Math.sqrt(Math.abs(s) / 4), -1, 1) * 127.5 + 127.5;
-  for (let y = 0, i = 0; y < rows; y++) {
-    for (let x = 0; x < cols; x++, i++) {
-      half[i] = toHalf(H[i]);
-      const h = H[i];
-      geo[i * 4] = enc((at(x + 1, y) - at(x - 1, y)) / (2 * sx));
-      geo[i * 4 + 1] = enc((at(x, y + 1) - at(x, y - 1)) / (2 * sz));
-      let occ = 0;
-      for (let k = 2; k <= 8; k *= 2) occ += Math.max(0, (at(x + k, y) + at(x - k, y) + at(x, y + k) + at(x, y - k)) / 4 - h) / k;
-      geo[i * 4 + 2] = 255 * clamp(1 - occ * 1.1, 0.35, 1);
-      geo[i * 4 + 3] = 255;
-    }
-    if (!(y & 31)) await breathe();
-  }
-  G.heightTex = texture(half, cols, rows, THREE.RedFormat, THREE.HalfFloatType, THREE.NearestFilter);
-  G.geoTex = texture(geo, cols, rows, THREE.RGBAFormat, THREE.UnsignedByteType);
-  G.zoneTex = texture(zone, zw, zh, THREE.RGFormat, THREE.UnsignedByteType, THREE.NearestFilter);
-  G.edgeTex = texture(edge, zw, zh, THREE.RedFormat, THREE.UnsignedByteType);
-
-  // Dört ağacın düğüm yükseklik sınırları: kademe başına { w, h, lo, hi }
-  G.tree = [];
-  for (let l = 0; l < LEVELS; l++) {
-    const span = PATCH << l, w = Math.ceil((cols - 1) / span), hh = Math.ceil((rows - 1) / span), lo = new Float32Array(w * hh).fill(1e9), hiY = new Float32Array(w * hh).fill(-1e9);
-    for (let y = 0; y < hh; y++) for (let x = 0; x < w; x++) {
-      const k = y * w + x;
-      if (l === 0) {
-        for (let b = y * span; b <= Math.min(rows - 1, (y + 1) * span); b++) for (let a = x * span; a <= Math.min(cols - 1, (x + 1) * span); a++) { const v = H[b * cols + a]; if (v < lo[k]) lo[k] = v; if (v > hiY[k]) hiY[k] = v; }
-      } else {
-        const c = G.tree[l - 1];
-        for (let b = y * 2; b < Math.min(c.h, y * 2 + 2); b++) for (let a = x * 2; a < Math.min(c.w, x * 2 + 2); a++) { lo[k] = Math.min(lo[k], c.lo[b * c.w + a]); hiY[k] = Math.max(hiY[k], c.hi[b * c.w + a]); }
-      }
-    }
-    G.tree.push({ span, w, h: hh, lo, hi: hiY });
-    await breathe();
-  }
-}
-
-async function bitmap(url) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`${url}: ${r.status}`);
-  return createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+async function buildField() {
+  const job = { part: 'field', dir: DIR, mapId: store.mapId, cont: store.continent, grid: store.terrainGrid };
+  const [pack, F] = await Promise.all([loadPack(`${DIR}map_${store.mapId}.kfp`), compute('./ground_data.js', job)]);
+  G = { M: pack.meta, ...F };
+  G.heightTex = texture(G.half, G.cols, G.rows, THREE.RedFormat, THREE.HalfFloatType);
+  G.geoTex = texture(G.geo, G.cols, G.rows, THREE.RGBAFormat, THREE.UnsignedByteType);
+  G.zoneTex = texture(G.zone, G.zw, G.zh, THREE.RGFormat, THREE.UnsignedByteType, THREE.NearestFilter);
+  G.edgeTex = texture(G.edge, G.zw, G.zh, THREE.RedFormat, THREE.UnsignedByteType);
 }
 
 /** Büyük renk dokusunu şerit şerit yükler: tek parça yükleme 20+ ms takılma yapar */
 async function loadMap(ctx, name) {
-  const bmp = await bitmap(`${DIR}map_${store.mapId}_${name}.webp`), W = bmp.width, HH = bmp.height;
+  const bmp = await loadBitmap(`${DIR}map_${store.mapId}_${name}.webp`), W = bmp.width, HH = bmp.height;
   const src = new THREE.Texture(bmp), dst = new THREE.DataTexture(null, W, HH);
   src.flipY = false;
   src.colorSpace = dst.colorSpace = THREE.SRGBColorSpace;
@@ -661,65 +349,36 @@ async function loadMap(ctx, name) {
   dst.generateMipmaps = false;
   const rect = new THREE.Box2(), pos = new THREE.Vector2(), S = 256;
   for (let y = 0; y < HH; y += S) {
-    await new Promise((r) => (document.hidden ? setTimeout(r, 0) : requestAnimationFrame(r)));
+    await nextFrame();
     if (!G) return dst;
     rect.min.set(0, y); rect.max.set(W, Math.min(HH, y + S)); pos.set(0, y);
     if (y + S >= HH) dst.generateMipmaps = true;      // son şeritten sonra küçük kademeler
     ctx.renderer.copyTextureToTexture(src, dst, rect, pos);
   }
-  sliceAt = performance.now();
   src.dispose(); bmp.close();
   return dst;
 }
 
-/** ground_detail.webp → dizi doku: R parlaklık oranı, G ton, BA normal (yükseklikten) */
+/** Yakın ayrıntı dizi dokusu; katman katman yüklenir (24 MB tek seferde takılma yapar) */
 async function loadDetail(ctx) {
-  const bmp = await bitmap(`${DIR}ground_detail.webp`), S = bmp.width / 3, L = bmp.height / S, N = ctx.quality.tier === 'eco' ? S / 2 : S;
-  const out = new Uint8Array(N * N * 4 * L), cv = new OffscreenCanvas(N * 3, N), g = cv.getContext('2d', { willReadFrequently: true });
-  const K = 380 * (S / 1024);
-  for (let l = 0; l < L; l++) {
-    g.drawImage(bmp, 0, l * S, S * 3, S, 0, 0, N * 3, N);
-    await breathe();
-    const px = g.getImageData(0, 0, N * 3, N).data, row = N * 12, o = l * N * N * 4;
-    await breathe();
-    for (let y = 0; y < N; y++) {
-      const up = ((y + N - 1) % N) * row + 8 * N, dn = ((y + 1) % N) * row + 8 * N, me = y * row;
-      for (let x = 0; x < N; x++) {
-        const k = o + (y * N + x) * 4, a = me + x * 4, h = me + 8 * N;
-        out[k] = px[a]; out[k + 1] = px[a + N * 4];
-        out[k + 2] = clamp(127.5 + ((px[h + ((x + N - 1) % N) * 4] - px[h + ((x + 1) % N) * 4]) / 255) * K, 0, 255);
-        out[k + 3] = clamp(127.5 + ((px[up + x * 4] - px[dn + x * 4]) / 255) * K, 0, 255);
-      }
-      if (!(y & 127)) await breathe();
-    }
-  }
-  bmp.close();
-  const t = new THREE.DataArrayTexture(out, N, N, L);
+  const tier = ctx.quality.tier, D = await compute('./ground_data.js', { part: 'detail', dir: DIR, eco: tier === 'eco' });
+  const t = new THREE.DataArrayTexture(D.data, D.size, D.size, D.layers);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.magFilter = THREE.LinearFilter;
   t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.anisotropy = Math.min(ctx.renderer.capabilities.getMaxAnisotropy(), ctx.quality.tier === 'high' ? 12 : ctx.quality.tier === 'balanced' ? 6 : 2);
-  t.generateMipmaps = true;
-  t.needsUpdate = true;
-  t.onUpdate = () => { t.image.data = null; t.onUpdate = null; };   // 24 MB'lik kopya bellekte kalmasın
+  t.anisotropy = Math.min(ctx.renderer.capabilities.getMaxAnisotropy(), tier === 'high' ? 12 : tier === 'balanced' ? 6 : 2);
+  for (let l = 0; l < D.layers; l++) {
+    await nextFrame();
+    t.generateMipmaps = l === D.layers - 1;
+    t.addLayerUpdate(l);
+    t.needsUpdate = true;
+    ctx.renderer.initTexture(t);
+  }
+  t.image.data = null;                                // kopyası bellekte kalmasın
   return t;
 }
 
 // ------------------------------------------------------------------ sorgular (ctx.ground)
-
-function zoneIndex(x, z) {
-  const a = Math.floor(x / ZT), b = Math.floor(z / ZT);
-  return a < 0 || b < 0 || a >= G.zw || b >= G.zh ? NONE : G.zone[(b * G.zw + a) * 2];
-}
-
-/** Köprü tablasının üstündeyse kemerin yüksekliği, değilse 0 */
-function onDeck(x, z, wide) {
-  for (let i = 0; i < G.bridges.length; i++) {
-    const b = G.bridges[i], dx = x - b.x, dz = z - b.z, t = dx * b.ax + dz * b.az;
-    if (Math.abs(t) < DECK.len && Math.abs(dx * b.az - dz * b.ax) < wide) return 0.114 + 0.26 * Math.cos((Math.PI * t) / 3.4);
-  }
-  return 0;
-}
 
 /** Çizilen en ince ağla aynı üçgenlerden yükseklik */
 function terrainY(x, z) {
@@ -739,8 +398,8 @@ const ground = {
   /** Yürünebilir zemin yüksekliği (m): arazi, köprü tablası, donmuş göl */
   height(x, z) {
     const h = terrainY(x, z);
-    if (h > -0.05) { const d = G.bridges.length ? onDeck(x, z, DECK.wide) : 0; return d > h ? d : h; }
-    const d = onDeck(x, z, DECK.open);
+    if (h > -0.05) { const d = G.bridges.length ? onDeck(G, x, z, DECK.wide) : 0; return d > h ? d : h; }
+    const d = onDeck(G, x, z, DECK.open);
     if (d) return d;
     for (let i = 0; i < G.bridges.length; i++) {      // sunucu, köprünün çevresindeki dairede birlikleri yürütür
       const b = G.bridges[i];
@@ -901,8 +560,7 @@ export default {
   name: 'ground',
 
   async init(ctx) {
-    sliceAt = performance.now();
-    await buildField(ctx);
+    await buildField();
     const M = G.M;
 
     ownerNow = new Float32Array(256 * 4); ownerWant = new Float32Array(256 * 4); ownerKey = [];
@@ -948,6 +606,7 @@ export default {
     ctx.root.add(mesh, stakes);
     qVersion = -1;
     syncOwners(); ownerNow.set(ownerWant); moveOwners(1);
+    ground.heightTex = G.heightTex;                     // flora.js de okur (R: metre)
     ctx.ground = ground;
   },
 

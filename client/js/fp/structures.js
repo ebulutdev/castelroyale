@@ -12,12 +12,12 @@
 import * as THREE from '../../vendor/three.module.js';
 import { fp } from './state.js';
 import { lx2x, ly2z, grid2x, grid2z, LX, LY } from './coords.js';
-import { loadPack } from './pack.js';
+import { loadBitmap } from './pack.js';
+import { compute, slicer } from './jobs.js';
 import { clamp, clamp01, smoothstep, noise1, hash, scratch } from './mathpool.js';
-import { ATTIC, POSTS, FIRES, CHIMNEYS } from './structures_data.js';
+import { FIRES, CHIMNEYS } from './structures_data.js';
 
-const DIR = 'assets/fp/struct_';
-const R2 = Math.SQRT1_2;
+const DIR = new URL('../../assets/fp/struct_', import.meta.url).href;
 const KIND = { 11: 'camp_knight', 12: 'camp_archer', 13: 'camp_mine', 14: 'camp_cook', 15: 'scout', 16: 'lumber', 17: 'outpost' };
 const DEF = { 3: 'def_archer', 4: 'def_fire', 5: 'def_double', 6: 'def_catapult' };
 const ARMS = [['px', 1, 0], ['nx', -1, 0], ['py', 0, 1], ['ny', 0, -1]];
@@ -30,7 +30,7 @@ const recs = new Map();              // yapı id -> kayıt
 const cells = new Map();             // duvar/kule hücresi -> kayıt
 const models = new Map();            // ad -> model
 const queue = [];                    // sonradan yüklenecek modeller
-let ctx = null, group = null, busy = false, fresh = true, stamp = 0, uid = 0, dead = false;
+let ctx = null, group = null, busy = false, fresh = true, stamp = 0, uid = 0, life = 0;      // life: kapanınca artar, süren yükleme kendini bırakır
 let depthMat = null, fx = null, bars = null, lights = [];
 const colliders = { version: 0, count: 0, discs: new Float32Array(4 * 512) };
 const U = { uTime: { value: 0 }, uGlow: { value: 1 }, uSnow: { value: 0 }, uWind: { value: 0.3 }, uNight: { value: 0 }, uLight: { value: new THREE.Color(1, 1, 1) } };
@@ -109,216 +109,6 @@ function makeMaterial(map) {
 
 // ---------------------------------------------------------------- model yükleme
 
-/** Ham paket → köşe listesi; kaynakta kameradan görünmediği için boş kalan yerler tamamlanır (structures_data.js) */
-function readArrays(pack, name) {
-  const { ext } = pack.meta, pos = pack.get('pos'), nrm = pack.get('nrm'), ex = pack.get('ext'), uv = pack.get('uv'), src = pack.get('idx');
-  const V = { p: [], n: [], e: [], u: [], i: [] };
-  const n = pos.length / 3;
-  const fires = FIRES[name] || [];
-  const P = new Float32Array(pos.length);
-  for (let i = 0; i < pos.length; i++) P[i] = pos[i] / 32767 * ext;
-  const idx = [];
-  for (let t = 0; t < src.length; t += 3) {
-    const a = src[t] * 3, b = src[t + 1] * 3, c = src[t + 2] * 3;
-    if (name.startsWith('trap')) {                       // toprak pedi: 3B'de arazi zaten var
-      if (Math.max(P[a + 1], P[b + 1], P[c + 1]) < 0.028) continue;
-    }
-    if (ex[src[t] * 4] < 77) {                           // meşale küresi yerine canlı alev çizilir
-      const x = (P[a] + P[b] + P[c]) / 3, y = (P[a + 1] + P[b + 1] + P[c + 1]) / 3, z = (P[a + 2] + P[b + 2] + P[c + 2]) / 3;
-      let cut = false;
-      for (const f of fires) if (f[4] && Math.hypot(x - f[0], y - f[1] - f[4] * 0.55, z - f[2]) < f[4]) cut = true;
-      if (cut) continue;
-    }
-    idx.push(src[t], src[t + 1], src[t + 2]);
-  }
-  const quad = (pts, normal, uvs) => {
-    const o = n + V.p.length / 3;
-    for (let i = 0; i < pts.length; i++) {
-      const [gx, gy, h] = pts[i];
-      V.p.push((gx - gy) * R2, h, (gx + gy) * R2);
-      V.n.push((normal[0] - normal[1]) * R2 * 127, normal[2] * 127, (normal[0] + normal[1]) * R2 * 127);
-      V.u.push(uvs[i][0], uvs[i][1]); V.e.push(0, 215, 0, 0);
-    }
-    // Sarım yönü normale uysun
-    const [A, B, C] = pts, e1 = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], e2 = [C[0] - A[0], C[1] - A[1], C[2] - A[2]];
-    const d = (e1[1] * e2[2] - e1[2] * e2[1]) * normal[0] + (e1[2] * e2[0] - e1[0] * e2[2]) * normal[1] + (e1[0] * e2[1] - e1[1] * e2[0]) * normal[2];
-    for (let i = 1; i < pts.length - 1; i++) d > 0 ? idx.push(o, o + i, o + i + 1) : idx.push(o, o + i + 1, o + i);
-  };
-  /** Kutunun içinde kalan en geniş düz yüzün doku bölgesi: { u, v, r } iç çember */
-  const wallUv = (x0, y0, x1, y1, z0, z1) => {
-    let best = { u: 0.5, v: 0.5, r: 0 };
-    for (let t = 0; t < idx.length; t += 3) {
-      const [a, b, c] = [idx[t], idx[t + 1], idx[t + 2]];
-      if (a >= n || ex[a * 4 + 2] || ex[a * 4] || Math.abs(nrm[a * 3 + 1]) > 30) continue;
-      let inside = true;
-      for (const k of [a, b, c]) {
-        const x = P[k * 3], y = P[k * 3 + 1], z = P[k * 3 + 2], gx = (x + z) * R2, gy = (z - x) * R2;
-        if (gx < x0 - 0.02 || gx > x1 + 0.02 || gy < y0 - 0.02 || gy > y1 + 0.02 || y < z0 - 0.02 || y > z1 + 0.02) inside = false;
-      }
-      if (!inside) continue;
-      const q = [a, b, c].map((k) => [uv[k * 2] / 65535, uv[k * 2 + 1] / 65535]);
-      const l = [Math.hypot(q[1][0] - q[2][0], q[1][1] - q[2][1]), Math.hypot(q[0][0] - q[2][0], q[0][1] - q[2][1]), Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1])];
-      const s = l[0] + l[1] + l[2], area = Math.abs((q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[0][0])) / 2;
-      const r = s ? 2 * area / s : 0;
-      if (r > best.r) best = { r, u: (l[0] * q[0][0] + l[1] * q[1][0] + l[2] * q[2][0]) / s, v: (l[0] * q[0][1] + l[1] * q[1][1] + l[2] * q[2][1]) / s };
-    }
-    return best;
-  };
-  for (const [x0, y0, x1, y1, zt, cy, z0, hd, h] of ATTIC[name] || []) {       // çatı altı boşluğu: üçgen duvarlar ve saçak arası
-    const w = wallUv(x0, y0, x1, y1, 0, zt), roof = (y) => z0 + h * (1 - Math.abs(y - cy) / hd) - 0.025;
-    const mid = (zt + z0 + h) / 2, half = Math.max((y1 - y0) / 2, (z0 + h - zt) / 2) * 1.1;
-    const map = (s, t) => [w.u + s / half * w.r * 0.7, w.v + (t - mid) / half * w.r * 0.7];
-    for (const [x, nx] of [[x0, -1], [x1, 1]]) {
-      const pts = [[x, y0, zt], [x, y1, zt], [x, y1, roof(y1)], [x, cy, roof(cy)], [x, y0, roof(y0)]];
-      quad(pts, [nx, 0, 0], pts.map((p) => map(p[1] - (y0 + y1) / 2, p[2])));
-    }
-    for (const [y, ny] of [[y0, -1], [y1, 1]]) {
-      const pts = [[x0, y, zt], [x1, y, zt], [x1, y, roof(y)], [x0, y, roof(y)]];
-      quad(pts, [0, ny, 0], pts.map((p) => map((p[0] - (x0 + x1) / 2) * 0.8, p[2])));
-    }
-  }
-  for (const [x, y, z0, z1, r] of POSTS[name] || []) {                          // eksik direkler
-    const w = wallUv(-0.5, -0.5, 0.5, 0.5, 0, 1.45), c = [[-r, -r], [r, -r], [r, r], [-r, r]];
-    for (let k = 0; k < 4; k++) {
-      const [ax, ay] = c[k], [bx, by] = c[(k + 1) % 4], d = r * 2;
-      quad([[x + ax, y + ay, z0], [x + bx, y + by, z0], [x + bx, y + by, z1], [x + ax, y + ay, z1]], [(ax + bx) / d, (ay + by) / d, 0],
-        [[w.u - w.r * 0.5, w.v - w.r * 0.5], [w.u + w.r * 0.5, w.v - w.r * 0.5], [w.u + w.r * 0.5, w.v + w.r * 0.5], [w.u - w.r * 0.5, w.v + w.r * 0.5]]);
-    }
-  }
-  const m = n + V.p.length / 3;
-  const out = { n: m, pos: new Float32Array(m * 3), nrm: new Int8Array(m * 4), ext: new Uint8Array(m * 4), uv: new Float32Array(m * 2), idx: m > 65535 ? new Uint32Array(idx) : new Uint16Array(idx) };
-  out.pos.set(P); out.pos.set(V.p, n * 3);
-  out.ext.set(ex); out.ext.set(V.e, n * 4);
-  for (let i = 0; i < m; i++) for (let k = 0; k < 3; k++) out.nrm[i * 4 + k] = i < n ? nrm[i * 3 + k] : V.n[(i - n) * 3 + k];
-  for (let i = 0; i < m; i++) if (!out.nrm[i * 4] && !out.nrm[i * 4 + 1] && !out.nrm[i * 4 + 2]) out.nrm[i * 4 + 1] = 127;   // sıfır normal = NaN renk
-  for (let i = 0; i < n * 2; i++) out.uv[i] = uv[i] / 65535;
-  out.uv.set(V.u, n * 2);
-  out.wave = waveWeights(out, name);
-  return out;
-}
-
-/** Bayrak kumaşları: direğe bağlı kenarda 0, serbest uçta 1 (kumaş = takım maskesi + kumaş pürüzü) */
-function waveWeights(A, name) {
-  const w = new Uint8Array(A.n * 4);
-  const cloth = [];
-  for (let i = 0; i < A.n; i++) if (A.ext[i * 4 + 2] && A.ext[i * 4 + 1] === 217) cloth.push(i);
-  if (!cloth.length) return w;
-  // Birbirine 9 cm'den yakın kumaş köşeleri aynı parçadır
-  const left = new Set(cloth);
-  while (left.size) {
-    const part = [left.values().next().value];
-    left.delete(part[0]);
-    for (let k = 0; k < part.length; k++) {
-      const a = part[k] * 3;
-      for (const j of left) {
-        const dx = A.pos[a] - A.pos[j * 3], dy = A.pos[a + 1] - A.pos[j * 3 + 1], dz = A.pos[a + 2] - A.pos[j * 3 + 2];
-        if (dx * dx + dy * dy + dz * dz < 0.0081) { part.push(j); left.delete(j); }
-      }
-    }
-    // Yataydaki uzun ve ince ekseni bul
-    let cx = 0, cz = 0, y0 = Infinity, y1 = -Infinity;
-    for (const i of part) { cx += A.pos[i * 3]; cz += A.pos[i * 3 + 2]; y0 = Math.min(y0, A.pos[i * 3 + 1]); y1 = Math.max(y1, A.pos[i * 3 + 1]); }
-    cx /= part.length; cz /= part.length;
-    let xx = 0, xz = 0, zz = 0;
-    for (const i of part) { const x = A.pos[i * 3] - cx, z = A.pos[i * 3 + 2] - cz; xx += x * x; xz += x * z; zz += z * z; }
-    const th = 0.5 * Math.atan2(2 * xz, xx - zz), ux = Math.cos(th), uz = Math.sin(th);
-    let s0 = Infinity, s1 = -Infinity, d1 = 0;
-    for (const i of part) {
-      const x = A.pos[i * 3] - cx, z = A.pos[i * 3 + 2] - cz, s = x * ux + z * uz;
-      s0 = Math.min(s0, s); s1 = Math.max(s1, s); d1 = Math.max(d1, Math.abs(-x * uz + z * ux));
-    }
-    const long = s1 - s0, tall = y1 - y0;
-    if (part.length < 6 || d1 > long * 0.3) continue;                     // başlık, cübbe: bayrak değil
-    if (name.startsWith('outpost') && tall > 1) {                          // karakolun uzun sancağı: üstten asılı
-      for (const i of part) { const t = (y1 - A.pos[i * 3 + 1]) / tall; w[i * 4] = Math.round(255 * t * t); }
-      continue;
-    }
-    if (long < tall * 0.9 || long < 0.12) continue;                        // duvara asılı arma: kıpırdamaz
-    // Direk hangi uçta: kumaş olmayan köşelere yakın olan uç
-    let n0 = 0, n1 = 0;
-    for (let i = 0; i < A.n; i++) {
-      if (A.ext[i * 4 + 2]) continue;
-      const y = A.pos[i * 3 + 1]; if (y < y0 - 0.25 || y > y1 + 0.15) continue;
-      const x = A.pos[i * 3] - cx, z = A.pos[i * 3 + 2] - cz, s = x * ux + z * uz;
-      if (Math.abs(-x * uz + z * ux) > 0.08) continue;
-      if (Math.abs(s - s0) < 0.06) n0++;
-      if (Math.abs(s - s1) < 0.06) n1++;
-    }
-    for (const i of part) {
-      let t = ((A.pos[i * 3] - cx) * ux + (A.pos[i * 3 + 2] - cz) * uz - s0) / long;
-      if (n1 > n0) t = 1 - t;
-      w[i * 4] = Math.round(150 * clamp01(t) ** 1.3);
-    }
-  }
-  return w;
-}
-
-/** Ağır hasarda alevlerin çıkacağı 4 nokta: gövdenin dışa bakan dik yüzlerinde, birbirinden uzak. [x, y, z] × 4 */
-function burnSpots(A, top) {
-  const c = [];
-  for (let t = 0; t < A.idx.length; t += 3) {
-    const [a, b, d] = [A.idx[t] * 3, A.idx[t + 1] * 3, A.idx[t + 2] * 3], P = A.pos;
-    const y = (P[a + 1] + P[b + 1] + P[d + 1]) / 3;
-    if (y < top * 0.15 || y > top * 0.55) continue;
-    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[d] - P[a], vy = P[d + 1] - P[a + 1], vz = P[d + 2] - P[a + 2];
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz);
-    const x = (P[a] + P[b] + P[d]) / 3, z = (P[a + 2] + P[b + 2] + P[d + 2]) / 3;
-    if (l > 0.012 && Math.abs(ny) < l * 0.3 && nx * x + nz * z > l * 0.1) c.push([x + nx / l * 0.07, y - 0.1, z + nz / l * 0.07, l]);
-  }
-  c.sort((a, b) => b[3] - a[3]);
-  c.length = Math.min(c.length, 60);
-  const out = c.splice(0, 1);
-  while (c.length && out.length < 4) {                    // seçilenlere en uzak aday
-    let k = 0, far = -1;
-    c.forEach((q, i) => { const d = Math.min(...out.map((o) => Math.hypot(o[0] - q[0], o[1] - q[1], o[2] - q[2]))); if (d > far) { far = d; k = i; } });
-    out.push(c.splice(k, 1)[0]);
-  }
-  return out;
-}
-
-/** Uzak kademe: köşeler ızgarada birleştirilir, renk dokudan köşeye pişirilir (~%10 üçgen, dokusuz tek malzeme) */
-function decimate(A, size, texels, tw) {
-  const cell = Math.min(size / 24, 0.115), posOf = new Map(), vertOf = new Map(), remap = new Int32Array(A.n);
-  const P = [], N = [], C = [], E = [], W = [], count = [], pc = [], px = [], idx = [];
-  for (let i = 0; i < A.n; i++) {
-    const x = A.pos[i * 3], y = A.pos[i * 3 + 1], z = A.pos[i * 3 + 2];
-    const key = (Math.round(x / cell) + 64) + (Math.round(y / cell) + 64) * 256 + (Math.round(z / cell) + 64) * 65536;
-    let p = posOf.get(key);
-    if (p === undefined) { posOf.set(key, (p = pc.length)); pc.push(0); px.push(0, 0, 0); }
-    pc[p]++; px[p * 3] += x; px[p * 3 + 1] += y; px[p * 3 + 2] += z;
-    const nx = A.nrm[i * 4], ny = A.nrm[i * 4 + 1], nz = A.nrm[i * 4 + 2], ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
-    const face = ay >= ax && ay >= az ? (ny > 0 ? 0 : 1) : ax >= az ? (nx > 0 ? 2 : 3) : (nz > 0 ? 4 : 5);
-    const vk = p * 12 + face * 2 + (A.ext[i * 4 + 2] ? 1 : 0);
-    let v = vertOf.get(vk);
-    if (v === undefined) { vertOf.set(vk, (v = count.length)); count.push(0); P.push(p); N.push(0, 0, 0); C.push(0, 0, 0); E.push(0, 0, 0, 0); W.push(0); }
-    count[v]++;
-    N[v * 3] += nx; N[v * 3 + 1] += ny; N[v * 3 + 2] += nz;
-    const t = (Math.min(tw - 1, Math.max(0, Math.floor(A.uv[i * 2 + 1] * tw))) * tw + Math.min(tw - 1, Math.max(0, Math.floor(A.uv[i * 2] * tw)))) * 4;
-    for (let k = 0; k < 3; k++) C[v * 3 + k] += texels[t + k];
-    for (let k = 0; k < 4; k++) E[v * 4 + k] += A.ext[i * 4 + k];
-    W[v] += A.wave[i * 4];
-    remap[i] = v;
-  }
-  for (let t = 0; t < A.idx.length; t += 3) {
-    const a = remap[A.idx[t]], b = remap[A.idx[t + 1]], c = remap[A.idx[t + 2]];
-    if (P[a] !== P[b] && P[b] !== P[c] && P[a] !== P[c]) idx.push(a, b, c);
-  }
-  const n = count.length, out = { n, pos: new Float32Array(n * 3), nrm: new Int8Array(n * 4), ext: new Uint8Array(n * 4), col: new Uint8Array(n * 4), wave: new Uint8Array(n * 4), idx: new Uint16Array(idx) };
-  for (let v = 0; v < n; v++) {
-    const p = P[v];
-    if (Math.abs(N[v * 3]) + Math.abs(N[v * 3 + 1]) + Math.abs(N[v * 3 + 2]) < 1) N[v * 3 + 1] = 1;   // sıfır normal = NaN renk
-    const l = Math.hypot(N[v * 3], N[v * 3 + 1], N[v * 3 + 2]);
-    for (let k = 0; k < 3; k++) {
-      out.pos[v * 3 + k] = px[p * 3 + k] / pc[p];
-      out.nrm[v * 4 + k] = N[v * 3 + k] / l * 127;
-      out.col[v * 4 + k] = C[v * 3 + k] / count[v];
-    }
-    for (let k = 0; k < 4; k++) out.ext[v * 4 + k] = E[v * 4 + k] / count[v];
-    out.wave[v * 4] = W[v] / count[v];
-  }
-  return out;
-}
-
 function toGeometry(A) {
   const g = new THREE.BufferGeometry();
   const four = (arr) => new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(arr, 4), 3, 0, true);   // 3 + 1 bayt: hizalı
@@ -350,56 +140,47 @@ let lowMat = null;
 
 function model(name) {
   let m = models.get(name);
-  if (!m) models.set(name, (m = { name, ready: false, job: null, top: 1, rad: 1, hi: null, lo: null, tex: null, burn: [] }));
+  if (!m) models.set(name, (m = { name, ready: false, asked: false, top: 1, rad: 1, hi: null, lo: null, tex: null, burn: [] }));
   return m;
 }
 
-const pause = () => new Promise((r) => setTimeout(r, 0));
-
-/** Yükle; ağır adımlar ayrı görevlere bölünür ki süren oyun takılmasın */
-function loadModel(name) {
-  const m = model(name);
-  return (m.job ||= (async () => {
-    const [pack, blob] = await Promise.all([loadPack(`${DIR}${name}.kfp`), fetch(`${DIR}${name}.webp`).then((r) => r.blob())]);
-    const size = ctx.quality.tier === 'eco' ? { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'medium' } : {};
-    const opt = { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' };
-    const [bmp, small] = await Promise.all([createImageBitmap(blob, { ...opt, ...(name.startsWith('wall') ? {} : size) }), createImageBitmap(blob, { ...opt, ...(name.startsWith('wall') ? {} : { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'medium' }) })]);
-    if (dead) return;
-    const A = readArrays(pack, name);
-    await pause();
-    const tw = small.width, g2 = new OffscreenCanvas(tw, tw).getContext('2d', { willReadFrequently: true });
-    g2.drawImage(small, 0, 0); small.close();
-    const texels = g2.getImageData(0, 0, tw, tw).data;
-    await pause();
-    const B = decimate(A, Math.max(pack.meta.top, pack.meta.rad * 2), texels, tw);
-    await pause();
-    if (dead) return;
-    const tex = new THREE.Texture(bmp);
+/** Modelleri yükle: geometri ayrı iş parçacığında hazırlanır, dokular dilim dilim ekran kartına geçer */
+async function loadModels(names) {
+  const id = life, image = (n) => loadBitmap(`${DIR}${n}.webp`, { imageOrientation: 'flipY', ...(ctx.quality.tier === 'eco' && !n.startsWith('wall') ? { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'medium' } : {}) });
+  const [data, bmps] = await Promise.all([compute('./structures_data.js', { dir: DIR, names }), Promise.all(names.map((n) => image(n).catch(() => null)))]);
+  const breathe = slicer();
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i], bmp = bmps[i], D = data[name];
+    if (id !== life || D.fail || !bmp) {             // arada kapandıysa sessizce bırak
+      bmp?.close();
+      if (id === life) console.warn(`[fp] yapı modeli yüklenemedi: ${name}`, D.fail || 'doku');
+      continue;
+    }
+    const tex = new THREE.Texture(bmp), m = model(name);
     tex.flipY = false; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = ctx.quality.tier === 'high' ? 8 : 4;
     tex.onUpdate = () => { bmp.close(); tex.onUpdate = null; };       // ekran kartında: ana bellekteki kopya gerekmez
     tex.needsUpdate = true;
     ctx.renderer.initTexture(tex);
-    await pause();
-    if (dead) { tex.dispose(); return; }
     const cap = /^(wall|def)/.test(name) ? 384 : 64;
-    m.top = pack.meta.top; m.rad = pack.meta.rad; m.tex = tex; m.burn = burnSpots(A, m.top);
-    m.hi = makeMesh(toGeometry(A), makeMaterial(tex), cap, true);
-    m.lo = makeMesh(toGeometry(B), lowMat, cap, false);
+    m.top = D.top; m.rad = D.rad; m.tex = tex; m.burn = D.burn;
+    m.hi = makeMesh(toGeometry(D.hi), makeMaterial(tex), cap, true);
+    m.lo = makeMesh(toGeometry(D.lo), lowMat, cap, false);
     m.ready = true;
-  })().catch((e) => { console.warn(`[fp] yapı modeli yüklenemedi: ${name}`, e); }));
+    await breathe();
+  }
 }
 
-/** Oyun sürerken gereken modeller sırayla, tek tek yüklenir */
+/** Oyun sürerken gereken modeller sırayla yüklenir */
 async function drain() {
   if (busy) return;
   busy = true;
-  while (queue.length && !dead) await loadModel(queue.shift());
+  while (queue.length) await loadModels(queue.splice(0)).catch((e) => console.warn('[fp] yapı modelleri', e));
   busy = false;
 }
 
 // ---------------------------------------------------------------- kayıtlar
 
-const want = (name) => { const m = model(name); if (!m.job && !queue.includes(name)) queue.push(name); return m; };
+const want = (name) => { const m = model(name); if (!m.asked) { m.asked = true; queue.push(name); } return m; };
 const cellKey = (gx, gy) => (gx + 2048) * 4096 + gy + 2048;
 const levelOf = (s) => clamp(s.level || 1, 1, 5);
 
@@ -900,7 +681,7 @@ export default {
   topAt,
 
   async init(c) {
-    ctx = c; dead = false; fresh = true;
+    ctx = c; fresh = busy = true;
     group = new THREE.Group();
     group.name = 'fpStructures';
     depthMat = new THREE.MeshDepthMaterial();
@@ -911,11 +692,13 @@ export default {
     bars.mesh.renderOrder = 9;
     lights = ctx.quality.tier === 'eco' ? [] : near.map(() => { const L = new THREE.PointLight(0xff9238, 0, 9, 1.7); L.userData.v = 0; group.add(L); return L; });
     ctx.root.add(group);
-    // Şu an sahadaki modeller yüklenir; sonraki kademeler oyun sürerken sıradan gelir
+    // Şu an sahadaki modeller beklenir; sonraki kademeler (busy inince) oyun sürerken sıradan gelir
     if (ctx.state) onState(ctx.state);
     const need = new Set();
     for (const r of recs.values()) for (const m of r.parts) need.add(m.name);
-    await Promise.all([...need].map(loadModel));
+    queue.push(...queue.splice(0).filter((n) => !need.has(n)));
+    await loadModels([...need]);
+    busy = false;
     // Gerçek boyutlar modelle birlikte gelir: yerleşim yeniden hesaplanır
     recs.clear(); cells.clear(); fresh = true;
     if (ctx.state) onState(ctx.state);
@@ -926,7 +709,7 @@ export default {
   update,
 
   dispose() {
-    dead = true;
+    life++;
     for (const m of models.values()) if (m.ready) {
       for (const L of [m.hi, m.lo]) { L.mesh.geometry.dispose(); L.mesh.dispose(); }
       m.hi.mesh.material.dispose(); m.tex.dispose();
