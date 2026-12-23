@@ -12,7 +12,7 @@ const { abilities: { warcry } } = require('./commander');
 const CONFIG = {
   swings: [
     { cd: 0.46, hit: 0.15, dur: 0.52, reach: 3.1, cone: 44, dmg: 0.68, stamina: 2, max: 1, stagger: 0, shove: 0 },      // itiş
-    { cd: 0.5, hit: 0.18, dur: 0.58, reach: 2.7, cone: 116, dmg: 0.68, stamina: 3, max: 3, stagger: 0, shove: 0 },      // sağdan savuruş
+    { cd: 0.5, hit: 0.18, dur: 0.58, reach: 2.7, cone: 116, dmg: 0.68, stamina: 3, max: 3, stagger: 0, shove: 0 },      // sağa savuruş
     { cd: 0.8, hit: 0.3, dur: 0.86, reach: 2.9, cone: 160, dmg: 1.1, stamina: 5, max: 4, stagger: 0.25, shove: 0.35 },  // geniş ağır biçiş
   ],
   heavy: { cd: 1.15, hit: 0.36, dur: 1.1, reach: 3.3, cone: 70, dmg: 1.7, stamina: 24, max: 2, stagger: 0.8, recover: 0.35, shove: 1 },
