@@ -1,9 +1,10 @@
 // Komutan gözü bitki örtüsünün hesap işi: dokular, çimen geometrisi, çayır maskesi, ağaç parçaları ve yaprak kümeleri.
-// flora.js bunu ayrı iş parçacığında çalıştırır (dosyanın sonu); sonuç düz dizilerdir, oyunun iş parçacığı onları yalnız
+// flora.js bunu ayrı iş parçacığında çalıştırır (jobs.js); sonuç düz dizilerdir, oyunun iş parçacığı onları yalnız
 // ekran kartına yükler. Böylece ne ön yükleme ne de maç içindeki mevsim değişimi kare düşürür.
 import { Vector3, Box3, Sphere } from '../../vendor/three.module.js';
 import { loadPack } from './pack.js';
-import { clamp, rng, smoothstep } from './mathpool.js';
+import { hypot, clamp, rng, smoothstep } from './mathpool.js';
+import { serve } from './jobs.js';
 
 const CHUNK = 24;               // m, ağaç parçası
 const MAP_W = 1024;             // çimenin okuduğu zemin rengi dokusu
@@ -100,7 +101,9 @@ export function stampMask(M, d, mw, mh, x, z, r, soft, chan, sign) {
   const i0 = Math.max(0, ((x - R - M.x0) * kx) | 0), i1 = Math.min(mw - 1, ((x + R - M.x0) * kx) | 0);
   const j0 = Math.max(0, ((z - R - M.z0) * kz) | 0), j1 = Math.min(mh - 1, ((z + R - M.z0) * kz) | 0);
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-    const a = 1 - smoothstep(r, R, Math.hypot(M.x0 + (i + 0.5) / kx - x, M.z0 + (j + 0.5) / kz - z)), k = (j * mw + i) * 2 + chan;
+    const l = hypot(M.x0 + (i + 0.5) / kx - x, M.z0 + (j + 0.5) / kz - z);
+    if (l >= R) continue;
+    const a = 1 - smoothstep(r, R, l), k = (j * mw + i) * 2 + chan;
     d[k] = sign > 0 ? Math.max(d[k], a * 255) : d[k] * (1 - a);
   }
 }
@@ -122,7 +125,7 @@ async function readGround(map, dir, season, trees) {
     for (let i = 0; i < mw; i++) {
       const x = M.x0 + (i + 0.5) * sx, z = M.z0 + (j + 0.5) * sz, y = heightAt(map, x, z);
       if (y < -0.62) continue;
-      const slope = Math.hypot(heightAt(map, x + rnd, z) - y, heightAt(map, x, z + rnd) - y) / rnd;
+      const slope = hypot(heightAt(map, x + rnd, z) - y, heightAt(map, x, z + rnd) - y) / rnd;
       const o = (((j + 0.5) / mh * h | 0) * w + ((i + 0.5) / mw * w | 0)) * 4, r = px[o], gr = px[o + 1], b = px[o + 2], mx = Math.max(r, gr, b, 1);
       const sat = (mx - Math.min(r, gr, b)) / mx, lum = (r + gr + b) / 765;
       // Kaya gri, çayır doygundur; kırağıda ve kışta kar birikintisi (çok parlak) çimeni örter
@@ -159,7 +162,7 @@ function findTrees(pos, nrm, comp) {
     if (l.length !== 6) continue;
     let x = 0, z = 0, r = 0, lo = 99, hi = -99;
     for (const i of l) { x += pos[i * 3] / 6; z += pos[i * 3 + 2] / 6; lo = Math.min(lo, pos[i * 3 + 1]); hi = Math.max(hi, pos[i * 3 + 1]); }
-    for (const i of l) r += Math.hypot(pos[i * 3] - x, pos[i * 3 + 2] - z) / 6;
+    for (const i of l) r += hypot(pos[i * 3] - x, pos[i * 3 + 2] - z) / 6;
     if (r > 0.09 && r < 0.26 && hi - lo < 0.12) out.push([x, z, r / 0.096]);
   }
   return out;
@@ -175,7 +178,7 @@ function buildTrees(map, pack, season) {
   const treeOf = (x, z) => {
     let best = -1, bd = 1;
     for (let i = -2; i <= 2; i += 2) for (let j = -2; j <= 2; j += 2) for (const t of bucket.get(key(x + i, z + j)) || []) {
-      const d = Math.hypot(list[t][0] - x, list[t][1] - z) / (0.75 * list[t][2]);
+      const d = hypot(list[t][0] - x, list[t][1] - z) / (0.75 * list[t][2]);
       if (d < bd) { bd = d; best = t; }
     }
     return best;
@@ -187,7 +190,7 @@ function buildTrees(map, pack, season) {
   for (let i = 0; i < n; i++) { const c = comp[i], y = pos[i * 3 + 1]; cn[c]++; cx[c] += pos[i * 3]; cz[c] += pos[i * 3 + 2]; if (y < cMin[c]) cMin[c] = y; if (y > cMax[c]) cMax[c] = y; }
   const cTree = new Int16Array(n).fill(-1), leafy = new Uint8Array(n);
   for (let i = 0; i < n; i++) if (comp[i] === i) cTree[i] = treeOf(cx[i] / cn[i], cz[i] / cn[i]);
-  for (let i = 0; i < n; i++) { const c = comp[i], t = cTree[c]; if (t >= 0) cR[c] = Math.max(cR[c], Math.hypot(pos[i * 3] - list[t][0], pos[i * 3 + 2] - list[t][1])); }
+  for (let i = 0; i < n; i++) { const c = comp[i], t = cTree[c]; if (t >= 0) cR[c] = Math.max(cR[c], hypot(pos[i * 3] - list[t][0], pos[i * 3 + 2] - list[t][1])); }
   for (let c = 0; c < n; c++) {
     const t = cTree[c];
     if (comp[c] !== c) continue;
@@ -255,7 +258,7 @@ function buildTrees(map, pack, season) {
         let r1 = rnd(), r2 = rnd();
         if (r1 + r2 > 1) { r1 = 1 - r1; r2 = 1 - r2; }
         P.push(pa.x + e1.x * r1 + e2.x * r2 - nn.x * 0.02, pa.y + e1.y * r1 + e2.y * r2 - nn.y * 0.02, pa.z + e1.z * r1 + e2.z * r2 - nn.z * 0.02);
-        const ox = P.at(-3) - list[t][0], oz = P.at(-1) - list[t][1], ol = Math.hypot(ox, oz) || 1;
+        const ox = P.at(-3) - list[t][0], oz = P.at(-1) - list[t][1], ol = hypot(ox, oz) || 1;
         if (pine) slope.set(ox / ol, -0.4 - rnd() * 1.5, oz / ol).addScaledVector(nn, 0.3);   // kimi dal dışa uzanır (kenar çizgisi), kimi yüzeye yatar (önden kapatır)
         else slope.copy(nn).multiplyScalar(0.55).add(e1.set(rnd() - 0.5, rnd() - 0.35, rnd() - 0.5).multiplyScalar(1.5));
         if (!pine) e1.fromArray(pos, sorted[f + 1] * 3).sub(pa);
@@ -267,7 +270,7 @@ function buildTrees(map, pack, season) {
           for (let q = 0; q < 3; q++) P[P.length - 3 + q] += e3.getComponent(q);
         }
         D.push(slope.x * 127, slope.y * 127, slope.z * 127, leaf[a * 4 + 1] >> 1);
-        const nx2 = nn.x + ox / ol * 0.5, ny2 = nn.y + 0.45, nz2 = nn.z + oz / ol * 0.5, nl = Math.hypot(nx2, ny2, nz2);
+        const nx2 = nn.x + ox / ol * 0.5, ny2 = nn.y + 0.45, nz2 = nn.z + oz / ol * 0.5, nl = hypot(nx2, ny2, nz2);
         N.push(nx2 / nl * 127, ny2 / nl * 127, nz2 / nl * 127, clamp(size, 0.05, 1) * 127);
         const b = 0.86 + rnd() * 0.34, w = (rnd() - 0.5) * 0.1;
         C.push(clamp(col[a * 3] * (b + w), 0, 255), clamp(col[a * 3 + 1] * b, 0, 255), clamp(col[a * 3 + 2] * (b - w), 0, 255), pine ? 0 : 255);
@@ -348,12 +351,4 @@ export async function build({ dir, mapId, season, first }) {
   return { season, ground, trees, base: first ? { noise: makeNoise(), leaves: makeLeaves(), rings: RINGS.map(makeRing) } : null };
 }
 
-/** Sonuçtaki bütün tamponlar kopyalanmadan devredilir */
-function buffers(o, out = new Set()) {
-  for (const v of Object.values(o)) if (ArrayBuffer.isView(v)) out.add(v.buffer); else if (v && typeof v === 'object') buffers(v, out);
-  return out;
-}
-
-if (typeof document === 'undefined') self.onmessage = async ({ data }) => {
-  try { const r = await build(data); self.postMessage(r, [...buffers(r)]); } catch (e) { self.postMessage({ error: String(e?.stack || e) }); }
-};
+serve(build);

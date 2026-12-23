@@ -67,6 +67,8 @@ export class Pool {
 }
 
 // ---- Küçük matematik ----
+/** Math.hypot her çağrıda bellek ayırır; kare ve paket yollarında bu kullanılır */
+export const hypot = (x, y, z = 0) => Math.sqrt(x * x + y * y + z * z);
 export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 export const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 export const lerp = (a, b, t) => a + (b - a) * t;

@@ -13,6 +13,7 @@ import { clamp01, lerp, damp, smoothstep, noise1, fbm2 } from './mathpool.js';
 import { nightFromSeason } from '../daynight.js';
 import { store } from '../store.js';
 import { loadPack } from './pack.js';
+import { turn } from './jobs.js';
 
 // ---------------------------------------------------------------- ortak sis (malzemeler derlenmeden önce)
 
@@ -91,17 +92,12 @@ void main() {
   gl_FragColor = vec4(clamp(f * 0.62 + w * 0.5 - 0.12, 0.0, 1.0), e, c, s);
 }`;
 
-function bakeNoise(renderer) {
-  const rt = new THREE.WebGLRenderTarget(512, 512, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy: 4 });
-  const mat = new THREE.ShaderMaterial({ vertexShader: FULL, fragmentShader: NOISE, depthTest: false, depthWrite: false });
+const noiseTarget = () => new THREE.WebGLRenderTarget(512, 512, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy: 4 });
+function noisePass() {
   const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
-  const m = new THREE.Mesh(geo, mat);
+  const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: FULL, fragmentShader: NOISE, depthTest: false, depthWrite: false }));
   m.frustumCulled = false;
-  renderer.setRenderTarget(rt);
-  renderer.render(m, new THREE.Camera());
-  renderer.setRenderTarget(null);
-  geo.dispose(); mat.dispose();
-  return rt;
+  return m;
 }
 
 // ---------------------------------------------------------------- kubbe
@@ -291,7 +287,7 @@ function dirTo(out, az, el) {
   return out.set(Math.cos(az) * c, Math.sin(e), Math.sin(az) * c);
 }
 
-let dome, range, hemi, noiseRt, cubeRt, cubeCam, envScene, pmrem, envRt, envMat;
+let dome, range, hemi, noiseRt, cubeRt, cubeCam, envScene, pmrem, envRt = null, envMat;
 let envStep = -1, qualityVersion = -1, tierFog = 0.0106;
 let night = 0, rain = 0;
 const envKey = new Float32Array(8), envNow = new Float32Array(8);
@@ -415,7 +411,7 @@ export default {
 
   async init(ctx) {
     ctx.scene.fog = fog;
-    noiseRt = bakeNoise(ctx.renderer);
+    noiseRt = noiseTarget();
     atmo.uNoise.value = noiseRt.texture;
 
     const ball = new THREE.IcosahedronGeometry(1, 3);
@@ -423,6 +419,7 @@ export default {
     dome.name = 'fpSky';
     dome.frustumCulled = false;
     dome.renderOrder = 1000;            // opakların en sonuncusu: yalnız boş kalan pikseller boyanır
+    await turn();
     range = new THREE.Mesh(buildRange(), new THREE.ShaderMaterial({ vertexShader: RANGE_VERT, fragmentShader: RANGE, uniforms: { ...atmo, uForest: col() } }));
     range.name = 'fpRange';
     range.frustumCulled = false;
@@ -443,9 +440,22 @@ export default {
     applyQuality(ctx);
     settle(1e9);
     paint(ctx);
-    cubeCam.update(ctx.renderer, envScene);
-    pmrem = new THREE.PMREMGenerator(ctx.renderer);
-    envRt = pmrem.fromCubemap(cubeRt.texture);
+    await turn();
+
+    // Gürültü ve yansıma pişirmesi iki geçiştir: ilkinde çizim yerine yalnız derleme istenir, gölgelendiriciler
+    // hazır olunca gerçekten çizilir. Derlemeyi çizimde beklemek oyunu 150 ms tutuyordu.
+    const R = ctx.renderer, draw = R.render, noise = noisePass(), cam = new THREE.Camera();
+    pmrem = new THREE.PMREMGenerator(R);
+    const bake = () => {
+      R.setRenderTarget(noiseRt); R.render(noise, cam); R.setRenderTarget(null);
+      cubeCam.update(R, envScene);
+      envRt = pmrem.fromCubemap(cubeRt.texture, envRt);
+    };
+    R.render = R.compile;
+    try { bake(); } finally { R.render = draw; }
+    await ctx.stage.compiled();
+    bake();
+    noise.geometry.dispose(); noise.material.dispose();
     ctx.scene.environment = envRt.texture;
     envKey[0] = night; envKey[1] = rain; envKey[2] = fp.env.snow; envKey.set(w5, 3);
   },
@@ -475,7 +485,7 @@ export default {
     ctx.root.remove(range, dome, hemi);
     dome.geometry.dispose(); dome.material.dispose(); range.geometry.dispose(); range.material.dispose(); envMat.dispose();
     hemi.dispose(); noiseRt.dispose(); cubeRt.dispose(); envRt.dispose(); pmrem.dispose();
-    atmo.uNoise.value = null;
+    atmo.uNoise.value = envRt = null;
     envStep = -1;
   },
 };

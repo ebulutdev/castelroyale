@@ -5,7 +5,8 @@
 import * as THREE from '../../vendor/three.module.js';
 import { fp } from './state.js';
 import { damp } from './mathpool.js';
-import { loadPack } from './pack.js';
+import { loadPack, loadTexture } from './pack.js';
+import { turn } from './jobs.js';
 import { atmo, ATMO } from './sky.js';
 import { store } from '../store.js';
 
@@ -180,8 +181,7 @@ function buildIce(H, M, seaMask) {
 }
 
 async function iceMaterial() {
-  const loader = new THREE.TextureLoader();
-  const [map, normalMap] = await Promise.all(['ice_frozen', 'ice_frozen_n'].map((n) => loader.loadAsync(`assets/biomes/${n}.webp`)));
+  const [map, normalMap] = await Promise.all(['ice_frozen', 'ice_frozen_n'].map((n) => loadTexture(`assets/biomes/${n}.webp`)));
   for (const t of [map, normalMap]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; }
   map.colorSpace = THREE.SRGBColorSpace;
   const m = new THREE.MeshStandardMaterial({ map, normalMap, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.2, metalness: 0 });
@@ -221,7 +221,9 @@ export default {
 
   async init(ctx) {
     const pack = await loadPack(`assets/fp/map_${store.mapId}.kfp`), M = pack.meta, H = pack.get('height');
+    await turn();
     const d = buildDepth(H, M);
+    await turn();
     depthTex = d.tex;
     const w = (M.x1 - M.x0) * M.cols / (M.cols - 1), h = (M.z1 - M.z0) * M.rows / (M.rows - 1);      // örnek noktaları texel ortasında
     const mat = new THREE.ShaderMaterial({

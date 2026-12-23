@@ -9,6 +9,7 @@
 // istek gitmeden kalkan kaldırmak hafif vuruşu iptal eder (aldatmaca) · darbeden guard sn sonra kalkan yeniden kalkar.
 import { fp, MODE, emit } from './state.js';
 import { LX, LY, lx2x, ly2z } from './coords.js';
+import { hypot } from './mathpool.js';
 import { store } from '../store.js';
 
 const BUFFER_MS = 350;
@@ -37,7 +38,7 @@ const speed = () => haste * (store.timeScale || 1);
 const spec = (K, step) => (step === 4 ? K.heavy : K.swings[step - 1]);
 
 function facing() {
-  const x = -Math.sin(fp.p.yaw) * LX, y = -Math.cos(fp.p.yaw) * LY, d = Math.hypot(x, y);
+  const x = -Math.sin(fp.p.yaw) * LX, y = -Math.cos(fp.p.yaw) * LY, d = hypot(x, y);
   req.fx = x / d; req.fy = y / d;
 }
 
@@ -121,7 +122,7 @@ function aim(ctx, K, A) {
   for (let i = 0; i < total; i++) {
     const u = seen ? near[i] : store.units[i];
     if (u.hp <= 0 || !(seen ? u.rel === 2 : hostile(u.o))) continue;
-    const x = seen ? u.x : lx2x(u.x), z = seen ? u.z : ly2z(u.y), dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz);
+    const x = seen ? u.x : lx2x(u.x), z = seen ? u.z : ly2z(u.y), dx = x - p.x, dz = z - p.z, d = hypot(dx, dz);
     if (d > far) continue;
     let score = 0;
     if (d >= 0.3) {
@@ -213,10 +214,10 @@ function hurtFrom(evs, h) {
   for (let i = 0; evs && i < evs.length; i++) {
     const e = evs[i];
     if ((e.type !== 'melee' && e.type !== 'proj') || Math.abs(e.x1 - h.x) > 14 || Math.abs(e.y1 - h.y) > 10 || !hostile(e.o)) continue;
-    const dx = lx2x(e.x0 - h.x), dz = ly2z(e.y0 - h.y), d = Math.hypot(dx, dz) || 1;
+    const dx = lx2x(e.x0 - h.x), dz = ly2z(e.y0 - h.y), d = hypot(dx, dz) || 1;
     sx += dx / d; sz += dz / d; count++;
   }
-  const d = Math.hypot(sx, sz) || 1;
+  const d = hypot(sx, sz) || 1;
   hurtEv.dirX = sx / d; hurtEv.dirZ = sz / d;
   return count;
 }

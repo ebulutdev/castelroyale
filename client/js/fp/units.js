@@ -10,7 +10,7 @@ import * as THREE from '../../vendor/three.module.js';
 import { fp, on } from './state.js';
 import { lx2x, ly2z, yawFromFacing, LX, LY } from './coords.js';
 import { loadPack } from './pack.js';
-import { clamp, clamp01, damp, dampAngle, hash, smoothstep } from './mathpool.js';
+import { hypot, clamp, clamp01, damp, dampAngle, hash, smoothstep } from './mathpool.js';
 
 const KINDS = ['soldier', 'archer', 'paladin', 'knight', 'commander', 'wolf', 'wolf_alpha'];
 const HEIGHT = { soldier: 1.0, archer: 1.0, paladin: 1.08, knight: 1.45, commander: 2.05, wolf: 0.72, wolf_alpha: 0.95 };
@@ -141,7 +141,6 @@ let ctxRef = null;
 
 // Karenin değerleri modül düzeyinde: işlev değiştirgesi olan kesirli sayı (ve Math.hypot) her çağrıda bellek ayırır
 let now = 0, dt = 0, shadowEnd = 0, far = 0;
-const len = (x, z) => Math.sqrt(x * x + z * z);
 
 const ground = (x, z) => (ctxRef.ground ? ctxRef.ground.height(x, z) : 0);
 
@@ -267,7 +266,7 @@ async function loadKind(kind, root) {
 
 function makeRec() {
   return {
-    id: 0, kind: '', owner: '', rel: 0, x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, speed: 0, hp: 1, mhp: 1, r: 0, h: 1, state: '', atkAt: 0,
+    id: 0, kind: '', owner: '', rel: 0, x: 0, y: 0, z: 0, yaw: 0, lift: 0, vx: 0, vz: 0, speed: 0, hp: 1, mhp: 1, r: 0, h: 1, state: '', atkAt: 0,
     def: null, own: null, seen: 0, rnd: 0, top: 9,                                    // top: inanılır en yüksek hız, m/sn
     sx: 0, sz: 0, sYaw: 0, tvx: 0, tvz: 0, at: 0, ex: 0, ez: 0,          // sunucu konumu, hızı, geldiği an; kapatılan konum farkı
     clip: '', phase: 0, A0: 0, A1: 0, tA: 0, B0: 0, B1: 0, tB: 0, w: 0, wk: 0, at01: 0,   // oynayan klip ve ondan önceki donuk poz
@@ -289,7 +288,7 @@ function spawnRec(u) {
   r.clip = ''; r.w = 0; r.phase = r.rnd; r.hitAt = r.atkAt = -1e9; r.striking = r.dead = false; r.state = '';
   r.hurt = r.skill = r.flash = r.barT = 0; r.lod = 0;
   r.hpGhost = u.mhp > 0 ? u.hp / u.mhp : 1;
-  r.y = ground(r.x, r.z);
+  r.y = ground(r.x, r.z); r.lift = 0;
   list.push(r);
   byId.set(u.id, r);
   return r;
@@ -298,7 +297,7 @@ function spawnRec(u) {
 /** Yerdeki (kx, kz) yönünde savrularak düşer; güç 0 ise olduğu yere yıkılır */
 function die(r, kx, kz, power) {
   if (r.dead) return;
-  const d = Math.hypot(kx, kz);
+  const d = hypot(kx, kz);
   r.dead = true; r.deadAt = fp.now;
   r.kx = d > 0.01 ? kx / d * power : 0; r.kz = d > 0.01 ? kz / d * power : 0;
   r.sx = r.x; r.sz = r.z; r.ex = r.ez = 0;
@@ -371,9 +370,9 @@ function onState(st, ctx) {
     if (!isNew && !still) {
       const moving = fresh && u.s !== 'idle' && u.s !== 'trapped';
       let vx = moving ? (x - r.sx) / span : 0, vz = moving ? (z - r.sz) / span : 0;
-      const over = len(vx, vz) / r.top;                    // kalabalık itmesi hız sayılmaz, fark olarak yumuşakça erir
+      const over = hypot(vx, vz) / r.top;                    // kalabalık itmesi hız sayılmaz, fark olarak yumuşakça erir
       if (over > 1) { vx /= over; vz /= over; }
-      if (len(x - r.sx, z - r.sz) > 5 + 9 * span) { r.x = x; r.z = z; r.ex = r.ez = 0; }     // ışınlandı
+      if (hypot(x - r.sx, z - r.sz) > 5 + 9 * span) { r.x = x; r.z = z; r.ex = r.ez = 0; r.y = ground(x, z); }     // ışınlandı
       r.sx = x; r.sz = z; r.at = now;
       // Yeni kestirim şu an görünen yerden başlar: fark kısa sürede erir, sıçrama olmaz
       r.tvx = vx; r.tvz = vz;
@@ -440,7 +439,7 @@ function onHit(h) {
   if (h.kind !== 'u') return;
   const r = byId.get(h.id);
   if (!r || r.dead) return;
-  const dx = r.x - fp.p.x, dz = r.z - fp.p.z, d = Math.hypot(dx, dz) || 1;
+  const dx = r.x - fp.p.x, dz = r.z - fp.p.z, d = hypot(dx, dz) || 1;
   r.hp = Math.max(0, r.hp - (h.dmg || 0));
   r.barT = 4; r.flash = 1;
   if (h.kill) { die(r, dx, dz, h.heavy ? 2.6 : 1.7); return; }
@@ -517,12 +516,12 @@ function move(r) {
     const t = (now - r.deadAt) / 1000, e = 1 - Math.exp(-t * 5);
     r.x = r.sx + r.kx * e; r.z = r.sz + r.kz * e;
     const hop = Math.abs(r.kx) + Math.abs(r.kz) > 0 && t < 0.4 ? Math.sin(t / 0.4 * Math.PI) * 0.22 : 0;
-    r.y = ground(r.x, r.z) + hop - Math.max(0, t - CORPSE_SEC + SINK_SEC) / SINK_SEC * 0.7;
+    r.lift = hop - Math.max(0, t - CORPSE_SEC + SINK_SEC) / SINK_SEC * 0.7;
     r.yaw = dampAngle(r.yaw, r.sYaw, 14, dt);
     r.speed = 0;
     return;
   }
-  const t = Math.min(0.32, (now - r.at) / 1000 - LEAD_MS / 1000), ox = r.x, oz = r.z, e = len(r.ex, r.ez);
+  const t = Math.min(0.32, (now - r.at) / 1000 - LEAD_MS / 1000), ox = r.x, oz = r.z, e = hypot(r.ex, r.ez);
   // Kalan fark üstel erir; büyük farkta hızı sınırlı (kayar gibi atılmasın)
   const k = e > 0.001 ? 1 - Math.min(1 - Math.exp(-9 * dt), Math.max(5, e * 3) * dt / e) : 0;
   r.ex *= k; r.ez *= k;
@@ -530,9 +529,8 @@ function move(r) {
   if (dt > 0) {
     const f = 1 - Math.exp(-14 * dt);
     r.vx += ((r.x - ox) / dt - r.vx) * f; r.vz += ((r.z - oz) / dt - r.vz) * f;
-    r.speed = len(r.vx, r.vz);
+    r.speed = hypot(r.vx, r.vz);
   }
-  r.y = ground(r.x, r.z);
   r.yaw = dampAngle(r.yaw, r.sYaw, 11, dt);
 }
 
@@ -610,6 +608,7 @@ function update(ctx) {
     c.x = r.x; c.y = r.y + 0.7; c.z = r.z;
     sphere.radius = d < 35 ? 3.4 : 2;                   // kamera bu kareden sonra oynar; yakındakinin gölgesi kadraja girebilir
     r.show = d < far && frustum.intersectsSphere(sphere);
+    if (r.show || (fp.frame + r.id) % 8 === 0) r.y = ground(r.x, r.z) + r.lift;      // görünmeyenin yüksekliği seyrek tazelenir
     // Uzaktaki her karede değil, seyrek poz değiştirir; görünmeyen yalnız zamanını tutar
     const every = d < 35 ? 1 : d < 70 ? 2 : 4;
     if (every === 1 || (fp.frame + r.id) % every === 0) animate(r, every);
