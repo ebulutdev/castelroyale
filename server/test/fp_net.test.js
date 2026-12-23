@@ -98,7 +98,7 @@ test('kötü girdi: NaN, dev sayı, yanlış tür ve boş yük komutanı bozmaz'
   assert.ok(a.connected && heroA.ctl);
 });
 
-test('ilkel değere çevrilemeyen nesne ({toString:1}) sunucuyu düşüremez', { todo: 'control.js heroInput / fp_combat.js attack: Number() fırlatıyor' }, async () => {
+test('ilkel değere çevrilemeyen nesne ({toString:1}) sunucuyu düşüremez', async () => {
   const { c, a, pa } = await match();
   await possess(a);
   const evil = () => JSON.parse('{"toString":1,"valueOf":1}');
@@ -106,7 +106,7 @@ test('ilkel değere çevrilemeyen nesne ({toString:1}) sunucuyu düşüremez', {
   assert.doesNotThrow(() => c.handleHeroAttack(pa, { step: evil(), fx: evil(), fy: 0 }), 'heroAttack');
 });
 
-test('sonsuz uzunlukta bakış yönü saldırı konisini açamaz', { todo: 'control.js heroInput: fx=1.5e308, fy=-1.5e308 yönü (0,0) yapıyor' }, async () => {
+test('sonsuz uzunlukta bakış yönü saldırı konisini açamaz', async () => {
   const { a, heroA } = await match();
   await possess(a);
   input(a, { n: 1, x: heroA.wx, y: heroA.wy, fx: 1.5e308, fy: -1.5e308 });
@@ -201,7 +201,7 @@ test('aynı hesapla iki sekme: ikinci bağlantı yönetimi düşürür, birinci 
   assert.ok(heroA.ctl || c.lobbyId === null, 'lobili maçta eski sekmenin kapanışı etkisiz');
 });
 
-test('iki sekme aynı komutanı aynı anda süremez', { todo: 'possess bağlantıya (socket.id) bağlanmalı: server/index.js' }, async () => {
+test('iki sekme aynı komutanı aynı anda süremez', async () => {
   const { a, tokA, heroA } = await match();
   const a2 = await login(tokA);
   await possess(a2);
@@ -246,7 +246,7 @@ test('ölürken ve yeniden doğarken possess', async () => {
   await settled(a);
 });
 
-test('gecikmeli hatta yarma dalışı bitince komutan eski hedefe geri yürümez', { todo: 'control.js heroInput: holdUntil dalıştan sonra gx/gy eskide bırakıyor' }, async () => {
+test('gecikmeli hatta yarma dalışı bitince komutan eski hedefe geri yürümez', async () => {
   const { a, c, heroA } = await match();
   await possess(a);
   const x0 = heroA.wx, y0 = heroA.wy;
