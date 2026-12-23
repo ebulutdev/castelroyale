@@ -3,7 +3,9 @@
 // • Yalnız ekranda (ve küçük bir kenar payında) görünen karolar yüklenir; uzun süre kullanılmayan
 //   karolar LRU ile GPU'dan atılır. Bütçe iki mevsimin (geçiş anında) TOPLAMI için geçerlidir.
 // • Phaser'ın ortak Loader kuyruğu yerine kendi küçük kuyruğu: her karonun durumu (queued/loading/ready)
-//   izlenir; artık gerekmeyen bekleyen istek iptal edilir, yüklenmekte olan karo asla silinmez → yarış yok.
+//   izlenir; artık gerekmeyen istek iptal edilir (bekleyen de, inen de), çözülmüş karo asla silinmez → yarış yok.
+// • Karo fetch → createImageBitmap ile ana iş parçacığı dışında çözülür: dokuya geçişi ~3 ms (<img>'den 40-80 ms).
+//   Çözülmüş kopya (~13 MB) yüklenince kapatılır; ekran kartı bağlantısı yenilenirse karo yeniden indirilir.
 // • Karolar CONT_TILE_PAD px taşma payıyla gelir: çekirdek dikdörtgen birebir yerleşir, taşma komşunun
 //   altında kalır → WebGL bilinear örneklemede karo dikişi görünmez.
 
@@ -12,6 +14,9 @@ import { store, IS_MOBILE, mapKey } from './store.js';
 const MARGIN = 0.18;           // görünüm çevresinde önden yüklenen pay (görünüm boyutunun oranı)
 const SWITCH = 1.15;           // alt seviye bu oranın üstünde büyütülüyorsa bir üst seviyeye geç
 const EVICT_GRACE_MS = 2500;   // görünümden yeni çıkan karo hemen atılmaz (hızlı pan geri dönüşü)
+const ABORT_MS = 700;           // bu kadar süredir istenmeyen inen karonun indirmesi kesilir
+const RETRY_MS = 5000;          // indirilemeyen karo bundan sonra yeniden denenir
+const DONUS_MS = 400;           // komutan gözünden dönüşte ekran kartı arayüzü yeniden çizer: o sırada doku yüklemek ~130 ms bekletiyordu
 const FADE_MS = 260;           // yeni gelen keskin karo bulanık olanın üstünde yumuşakça belirir (pop yok)
 const easeFade = (t) => { const x = Math.min(1, Math.max(0, t)); return x * x * (3 - 2 * x); };
 
@@ -33,16 +38,22 @@ export class ContinentTileStreamer {
     this.active = 0;
     this.needed = new Set();
     this.readyTick = 0;
-    this._sig = '';
-    this._layers = [];
+    // Ekran kartı belleği tavanı (bayt): bütçe sayıları tutsa da aşılırsa en eski görünmeyen karo gider
+    this.maxBytes = (IS_MOBILE ? 110 : 460) * 1048576;
+    this._son = new Float64Array(12);   // son yerleşimin girdileri: değişmediyse yerleşim yeniden hesaplanmaz
+    this._sonAd = ['', '', ''];
+    this._buyuk = new Map();     // mevsim -> büyük genel bakış anahtarı
+    this._kucuk = new Map();     // mevsim -> küçük genel bakış anahtarı
     // GPU yükleme kuyruğu: çözülmüş görüntüler kare başına en fazla N adet dokuya çevrilir
     // (tek karede birkaç 1924×1656 doku yüklemek 10–30 ms takılma yapıyordu)
-    this._uploadQ = [];
+    this._yukle = [];
     this._uploadFrame = -1;
-    this.uploadsPerFrame = 1;
+    this._sonCagri = this._bekle = 0;
     this._shownAt = new Map();   // sprite anahtarı -> görünür olduğu an (belirme geçişi)
     this._fading = new Set();
     this._fadeTick = 0;
+    this._onRestore = () => this._geriYukle();
+    scene.renderer?.on?.('restorewebgl', this._onRestore);
   }
 
   /** Belirme geçişindeki karoların alfasını ilerlet; biten olursa yerleşimi yeniden hesaplat */
@@ -63,21 +74,51 @@ export class ContinentTileStreamer {
     return this._fading.has(sk) || !this._shownAt.has(sk);
   }
 
-  /** Kuyruktaki çözülmüş karoları, bu karenin bütçesi kadar GPU'ya yükle */
-  _drainUploads() {
-    if (!this._uploadQ.length) return;
-    const frame = this.scene.game?.loop?.frame ?? 0;
-    if (frame === this._uploadFrame) return;
-    this._uploadFrame = frame;
-    let n = 0;
-    while (this._uploadQ.length && n < this.uploadsPerFrame) {
-      const { key, e, img } = this._uploadQ.shift();
-      if (e.cancelled || this.entries.get(key) !== e) continue;
-      if (!this.scene.textures.exists(key)) this.scene.textures.addImage(key, img);
-      e.state = 'ready';
-      this.readyTick++;
-      n++;
+  /** Çözülmüş karolardan en çok birini ekran kartına yükle. Karede bir kez çalışır; sahne döngüsü ve update() çağırır. */
+  drain() {
+    const now = performance.now(), fp = this.scene._fpAsleep;
+    if (!fp) {
+      if (now - this._sonCagri > 1000) this._bekle = now + DONUS_MS;
+      this._sonCagri = now;
     }
+    if (!this._yukle.length || (!fp && now < this._bekle)) return;
+    const frame = this.scene.game?.loop?.frame ?? 0;
+    if (frame === this._uploadFrame && !fp) return;   // komutan gözünde oyun karesi ilerlemez
+    this._uploadFrame = frame;
+    for (let bitti = false; !bitti && this._yukle.length;) {
+      const { key, e, img } = this._yukle.shift();
+      if (!e.cancelled && this.entries.get(key) === e) {
+        const T = this.scene.textures;
+        if (!T.exists(key)) {
+          T.addImage(key, img);
+          const g = T.get(key).source[0].glTexture;
+          if (g) g.pixels = null;             // kapanan kopyadan yeniden yükleme denenmesin (bkz. _geriYukle)
+        }
+        e.bytes = img.width * img.height * 4;
+        e.state = 'ready';
+        this.readyTick++;
+        bitti = true;
+      }
+      if (this.scene.renderer?.gl) img.close();
+    }
+  }
+
+  /** Ekran kartı bağlantısı yenilendi: eldeki karoların görüntüsünü yeniden indirip aynı dokulara yaz */
+  _geriYukle() {
+    for (const [key, e] of this.entries) {
+      if (e.state !== 'ready') continue;
+      this._cek(e.url).then((bmp) => {
+        const g = !this._destroyed && this.entries.get(key) === e && this.scene.textures.exists(key) && this.scene.textures.get(key).source[0].glTexture;
+        if (g) { g.update(bmp, bmp.width, bmp.height, g.flipY, g.wrapS, g.wrapT, g.minFilter, g.magFilter, g.format); g.pixels = null; }
+        bmp.close();
+      }).catch(() => {});
+    }
+  }
+
+  async _cek(url, signal) {
+    const r = await fetch(url, { signal });
+    if (!r.ok) throw new Error(`${url}: ${r.status}`);
+    return createImageBitmap(await r.blob());
   }
 
   /** 'spring' → gündüz, 'spring_n' → aynı mevsimin ay ışıklı gece render'ı (meta.nights) */
@@ -92,17 +133,24 @@ export class ContinentTileStreamer {
   overviewKey(season) {
     const sm = this.seasonMeta(season);
     if (!sm) return null;
-    const small = mapKey(`cont3d_ov_${season}`, this.mapId);
+    let small = this._kucuk.get(season);
+    if (!small) this._kucuk.set(season, (small = mapKey(`cont3d_ov_${season}`, this.mapId)));
     if (this.useBigOverview && sm.overviewSmall && sm.overview) {
-      const big = `${this._ovLPrefix}${season}`;
+      const big = this._buyukKey(season);
       const e = this.entries.get(big);
       if (e?.state === 'ready' && this.scene.textures.exists(big)) {
         e.lastUsed = performance.now();
         return big;
       }
-      if (!e) this._enqueue(big, sm.overview, -1);  // en yüksek öncelik
+      if (!e || e.state === 'failed') this._enqueue(big, sm.overview, -1);  // en yüksek öncelik
     }
     return this.scene.textures.exists(small) ? small : null;
+  }
+
+  _buyukKey(season) {
+    let k = this._buyuk.get(season);
+    if (!k) this._buyuk.set(season, (k = `${this._ovLPrefix}${season}`));
+    return k;
   }
 
   _levels(season) {
@@ -151,20 +199,20 @@ export class ContinentTileStreamer {
   _enqueue(key, url, prio) {
     let e = this.entries.get(key);
     if (!e) {
-      e = { state: 'queued', url, img: null, lastUsed: performance.now(), prio };
+      e = { state: 'queued', url, abort: null, bytes: 0, retryAt: 0, lastUsed: performance.now(), prio };
       this.entries.set(key, e);
     } else if (e.state === 'queued') {
       e.prio = Math.min(e.prio, prio);
-    }
+    } else if (e.state === 'failed' && performance.now() > e.retryAt) e.state = 'queued';
     e.lastUsed = performance.now();
     return e;
   }
 
   _pump() {
     if (this.active >= this.maxConcurrent) return;
-    const waiting = [];
-    for (const [k, e] of this.entries) if (e.state === 'queued') waiting.push([k, e]);
-    if (!waiting.length) return;
+    let waiting = null;
+    for (const [k, e] of this.entries) if (e.state === 'queued') (waiting ||= []).push([k, e]);
+    if (!waiting) return;
     waiting.sort((a, b) => a[1].prio - b[1].prio);
     for (const [key, e] of waiting) {
       if (this.active >= this.maxConcurrent) break;
@@ -180,30 +228,35 @@ export class ContinentTileStreamer {
   _start(key, e) {
     e.state = 'loading';
     this.active++;
-    const img = new Image();
-    img.decoding = 'async';
-    e.img = img;
-    let settled = false;
-    const done = (ok) => {
-      if (settled) return;   // decode() ve onerror ikisi birden tetiklenebilir
-      settled = true;
-      this.active = Math.max(0, this.active - 1);
-      e.img = null;
-      if (e.cancelled || this.entries.get(key) !== e) { this._pump(); return; }
-      if (ok && this.scene.sys?.isActive() !== false) {
-        // 'uploading': çözüldü, GPU'ya yüklenmeyi bekliyor (silinemez; yarış yok)
-        e.state = 'uploading';
-        this._uploadQ.push({ key, e, img });
-      } else {
-        e.state = 'failed';
-      }
-      this._pump();
-    };
-    img.onerror = () => done(false);
-    img.src = e.url;
-    // WebP çözümü ana iş parçacığı dışında: decode() bitince yükleme kuyruğuna girer
-    if (typeof img.decode === 'function') img.decode().then(() => done(true), () => done(false));
-    else img.onload = () => done(true);
+    e.abort = new AbortController();
+    this._cek(e.url, e.abort.signal).then((img) => this._geldi(key, e, img), () => this._geldi(key, e, null));
+  }
+
+  _geldi(key, e, img) {
+    this.active = Math.max(0, this.active - 1);
+    e.abort = null;
+    if (e.cancelled || this.entries.get(key) !== e) img?.close();
+    else if (img && this.scene.sys?.isActive() !== false) {
+      // 'uploading': çözüldü, GPU'ya yüklenmeyi bekliyor (silinemez; yarış yok)
+      e.state = 'uploading';
+      this._yukle.push({ key, e, img });
+    } else {
+      img?.close();
+      e.state = 'failed';
+      e.retryAt = performance.now() + RETRY_MS;
+    }
+    if (!this._destroyed) this._pump();
+  }
+
+  /** Bütün hatlar doluyken inen ama artık istenmeyen karonun indirmesini kes: sıra gerekli olana geçsin */
+  _iptal(now) {
+    if (this.active < this.maxConcurrent) return;
+    for (const [k, e] of this.entries) {
+      if (e.state !== 'loading' || this.needed.has(k) || k.startsWith(this._ovLPrefix) || now - e.lastUsed < ABORT_MS) continue;
+      e.cancelled = true;
+      this.entries.delete(k);
+      e.abort?.abort();
+    }
   }
 
   _drop(key) {
@@ -219,7 +272,8 @@ export class ContinentTileStreamer {
 
   _evict(keepOverviews) {
     const now = performance.now();
-    let resident = 0;
+    this._iptal(now);
+    let resident = 0, bytes = 0;
     for (const [k, e] of this.entries) if (!k.startsWith(this._ovLPrefix) && (e.state === 'ready' || e.state === 'loading' || e.state === 'uploading')) resident++;
     // Büyük overview: yalnız etkin/geçiş mevsimleri tutulur
     for (const [k, e] of [...this.entries]) {
@@ -231,7 +285,8 @@ export class ContinentTileStreamer {
       }
     }
     this._evictHi(now);
-    if (resident <= this.budget) return;
+    for (const e of this.entries.values()) bytes += e.bytes;
+    if (resident <= this.budget && bytes <= this.maxBytes) return;
     const cands = [];
     for (const [k, e] of this.entries) {
       if (k.startsWith(this._ovLPrefix) || this.needed.has(k)) continue;
@@ -240,9 +295,9 @@ export class ContinentTileStreamer {
     }
     cands.sort((a, b) => a[1].lastUsed - b[1].lastUsed);
     for (const [k, e] of cands) {
-      if (resident <= this.budget) break;
-      if (now - e.lastUsed < EVICT_GRACE_MS && resident <= this.budget * 1.25) break;
-      if (this._drop(k)) resident--;
+      if (resident <= this.budget && bytes <= this.maxBytes) break;
+      if (now - e.lastUsed < EVICT_GRACE_MS && resident <= this.budget * 1.25 && bytes <= this.maxBytes * 1.15) break;
+      if (this._drop(k)) { resident--; bytes -= e.bytes; }
     }
   }
 
@@ -263,6 +318,13 @@ export class ContinentTileStreamer {
     }
   }
 
+  /** İmza alanı: değiştiyse yazar, 0 döner */
+  _koy(i, v) {
+    if (this._son[i] === v) return 1;
+    this._son[i] = v;
+    return 0;
+  }
+
   /**
    * @param base     etkin mevsim (alfa 1)
    * @param blend    geçiş mevsimi (alfa a) veya null
@@ -274,24 +336,26 @@ export class ContinentTileStreamer {
     const S = this.scene;
     const cam = S.cameras?.main;
     if (!cam || !S.tacticalW) return;
-    this._drainUploads();
+    this.drain();
     const view = cam.worldView;
     const dpr = (S.game?.canvas?.width && S.scale?.width) ? S.game.canvas.width / S.scale.width : 1;
     const ze = cam.zoom * dpr;
     const nightOn = !!(night && nightA > 0.002 && this.seasonMeta(night));
     // Tam gecede gündüz karoları tamamen örtülür: istenmez, bütçe gece karolarına kalır
     const dayOn = !(nightOn && nightA >= 0.995 && this._nightReady);
-    const layers = [];
-    if (dayOn) {
-      layers.push({ id: 'b', season: base, alpha: 1, depth: 3 });
-      if (blend && blend !== base) layers.push({ id: 'x', season: blend, alpha: a, depth: 3.5 });
-    }
-    if (nightOn) layers.push({ id: 'n', season: night, alpha: nightA, depth: 3.7 });
-    const alphaOf = { b: 1, x: a, n: nightA };
+    const alphaOf = this._alfa || (this._alfa = { b: 1, x: 0, n: 0 });
+    alphaOf.x = a; alphaOf.n = nightA;
+    const xOn = dayOn && blend && blend !== base;
 
-    const sig = `${S.tacticalW}x${S.tacticalH}|${layers.map((L) => L.id + L.season).join(',')}|${Math.round(view.x / 64)}|${Math.round(view.y / 64)}|${Math.round(view.width / 64)}|${Math.round(view.height / 64)}|${ze.toFixed(3)}|${this.readyTick}|${this._fadeTick}`;
-    if (sig === this._sig) {
-      this._stepFades(alphaOf);
+    // Yerleşimi belirleyen her şey; biri bile değişmediyse yalnız alfalar güncellenir
+    const son = this._son, ad = this._sonAd;
+    const same = this._koy(0, S.tacticalW) & this._koy(1, S.tacticalH) & this._koy(2, Math.round(view.x / 64)) & this._koy(3, Math.round(view.y / 64))
+      & this._koy(4, Math.round(view.width / 64)) & this._koy(5, Math.round(view.height / 64)) & this._koy(6, Math.round(ze * 1000))
+      & this._koy(7, this.readyTick) & this._koy(8, this._fadeTick) & this._koy(9, dayOn ? 1 : 0) & this._koy(10, xOn ? 1 : 0) & this._koy(11, nightOn ? 1 : 0);
+    const adAyni = ad[0] === base && ad[1] === blend && ad[2] === night;
+    ad[0] = base; ad[1] = blend; ad[2] = night;
+    if (same && adAyni && son[0]) {
+      if (this._fading.size) this._stepFades(alphaOf);
       // Yalnız alfa değişti: mevcut geçiş / gece karolarının saydamlığını güncelle
       for (const [sk, spr] of this.sprites) {
         if (!spr.visible || this._fading.has(sk)) continue;
@@ -302,12 +366,17 @@ export class ContinentTileStreamer {
       const now = performance.now();
       if (now - (this._lastEvict || 0) > 600) {
         this._lastEvict = now;
-        this._evict(this._keepOv || new Set());
+        this._evict(this._keepOv || (this._keepOv = new Set()));
       }
       this._pump();
       return;
     }
-    this._sig = sig;
+    const layers = [];
+    if (dayOn) {
+      layers.push({ id: 'b', season: base, alpha: 1, depth: 3 });
+      if (xOn) layers.push({ id: 'x', season: blend, alpha: a, depth: 3.5 });
+    }
+    if (nightOn) layers.push({ id: 'n', season: night, alpha: nightA, depth: 3.7 });
     // Uzaklaşırken yeni (daha kaba) karo keskin olanın yerine geçer: belirme geçişi yapılmaz (bulanık yanıp sönme olmaz)
     const zoomingOut = this._lastZe !== undefined && ze < this._lastZe * 0.995;
     this._lastZe = ze;
@@ -456,13 +525,16 @@ export class ContinentTileStreamer {
 
   destroy() {
     this._destroyed = true;
-    this._uploadQ.length = 0;
+    this.scene.renderer?.off?.('restorewebgl', this._onRestore);
+    for (const q of this._yukle) q.img.close();
+    this._yukle.length = 0;
     for (const spr of this.sprites.values()) spr.destroy();
     this.sprites.clear();
     for (const [k, e] of this.entries) {
-      if (e.state === 'loading' || e.state === 'uploading') e.cancelled = true;
+      if (e.state === 'loading' || e.state === 'uploading') { e.cancelled = true; e.abort?.abort(); }
       else if (e.state === 'ready' && this.scene.textures.exists(k)) this.scene.textures.remove(k);
     }
     this.entries.clear();
+    this.needed.clear();
   }
 }

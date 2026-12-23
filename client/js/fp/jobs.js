@@ -3,9 +3,32 @@
 
 export const nextFrame = () => new Promise((r) => (document.hidden ? setTimeout(r, 0) : requestAnimationFrame(r)));
 
-let last = Promise.resolve();
-/** Ağır bir adımdan önce beklenir: modüller aynı anda hazırlansa da bir karede yalnız bir adım çalışır */
-export const turn = () => (last = last.then(nextFrame));
+// Hazırlık sırası: bekleyenler tek tek uyandırılır ve bir karede KARE_MS dolunca kalanlar sonraki kareye kalır.
+// Böylece aynı anda hazırlanan modüllerin ağır adımları üst üste binmez, hafif adımlar da boşuna kare beklemez.
+const KARE_MS = 4, sira = [];
+let donuyor = false, kanal = null, uyan = null;
+
+/** Uyandırılanın eşzamanlı işi bitince döner (zamanlayıcının 4 ms alt sınırı olmadan) */
+const gorevSonu = () => new Promise((r) => {
+  if (!kanal) { kanal = new MessageChannel(); kanal.port1.onmessage = () => uyan(); }
+  uyan = r;
+  kanal.port2.postMessage(0);
+});
+
+async function dondur() {
+  donuyor = true;
+  while (sira.length) {
+    await nextFrame();
+    for (const t0 = performance.now(); sira.length && performance.now() - t0 < KARE_MS;) { sira.shift()(); await gorevSonu(); }
+  }
+  donuyor = false;
+}
+
+/** Ağır bir adımdan önce beklenir */
+export const turn = () => new Promise((r) => { sira.push(r); if (!donuyor) dondur(); });
+
+/** İnen veri, işleyecek modüle sırası gelince verilir (iş parçacığında sıra yoktur) */
+export const sirayla = async (is) => { const v = await is; if (typeof document !== 'undefined') await turn(); return v; };
 
 /** Uzun hazırlığı dilimlere böler: dönen işlev, dilim ms'yi aştıysa sıra bekletir */
 export function slicer(ms = 5) {
@@ -16,13 +39,13 @@ export function slicer(ms = 5) {
 /** Ana tarafta: iş dosyasının sonucu. İş parçacığı açılamazsa aynı hesap burada yapılır. */
 export function compute(file, job) {
   const url = new URL(file, import.meta.url).href;
-  return new Promise((ok, no) => {
+  return sirayla(new Promise((ok, no) => {
     const w = new Worker(url, { type: 'module' });
     const end = (f, v) => { w.terminate(); f(v); };
     w.onmessage = ({ data }) => (data.error ? end(no, new Error(data.error)) : end(ok, data));
     w.onerror = (e) => end(no, new Error(e.message || 'açılamadı'));
     w.postMessage(job);
-  }).catch(async (e) => { console.warn(`[fp] ${file} iş parçacığı:`, e.message); return (await import(url)).build(job); });
+  }).catch(async (e) => { console.warn(`[fp] ${file} iş parçacığı:`, e.message); return (await import(url)).build(job); }));
 }
 
 /** Sonuçtaki bütün tamponlar ve resimler kopyalanmadan devredilir */

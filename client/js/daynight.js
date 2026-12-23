@@ -13,12 +13,13 @@
 // • Alınmamış (sahipsiz) bölgeler gece daha karanlık gösterilir.
 
 import { store, IS_MOBILE } from './store.js';
+import { compute } from './fp/jobs.js';
+import { Isik } from './scene/gpu.js';
 
 const WORLD_SCALE = 5;
 const OVERLAY_DEPTH = 4880;   // birlik/yapı/sis/bulutların üstü, oyun içi arayüzün (≥4990) altı
 const LIGHT_DEPTH = 4885;
 const FLAME_DEPTH = 4890;
-const UNCLAIMED_DEPTH = 3.95; // zemin karolarının hemen üstü, sınır çizgilerinin altı
 // Mobilde ekran dolum hızı (fill-rate) sınırlı: daha az ışık havuzu, hava parıltısı yok
 const MAX_LIGHTS = IS_MOBILE ? 24 : 96;
 const LM_DIV = IS_MOBILE ? 3 : 2;        // ışık haritası çözünürlük böleni (ekran / LM_DIV)
@@ -41,6 +42,7 @@ const HAND_OFFSETS = {
   down: [-19, -66],
   up: [22, -72],
 };
+const FACE = { f: 'front', b: 'back', s: 'side', d: 'down', u: 'up' };   // kare adının ilk harfi → yön
 const TORCH_FRAMES = 6;
 const TORCH_W = 40, TORCH_H = 96;
 const TORCH_GRIP_Y = 0.78;          // sapın tutulduğu nokta (dokuda)
@@ -51,6 +53,20 @@ const smooth = (x) => {
   return t * t * (3 - 2 * t);
 };
 const lerp = (a, b, t) => a + (b - a) * t;
+
+/** Kare başına yeniden doldurulan ışık listesi: nesneler bir kez kurulur */
+function havuz() {
+  const l = { n: 0, a: [] };
+  l.ekle = (x, y, r) => {
+    const o = l.a[l.n] || (l.a[l.n] = { x: 0, y: 0, r: 0, n: 0, ph: 0, gain: 0, kind: '', d: 0 });
+    l.n++;
+    o.x = x; o.y = y; o.r = r; o.n = 1;
+    return o;
+  };
+  return l;
+}
+const yakinOnce = (a, b) => a.d - b.d;
+const SICAK = { unit: 0xff8a3a, top: 0xff9a48, struct: 0xff9442 };
 
 /** Mevsim ilerlemesinden (0..1) gece oranı: alacakaranlık → gece → şafak */
 export function nightFromSeason(season, p) {
@@ -188,7 +204,11 @@ export class DayNight {
     this.dusk = 0;
     this.lights = [];
     this.flames = new Map(); // unit id -> image
-    this._unclaimedSig = '';
+    this._ucOwners = null; this._ucJob = null; this._uc = null;   // sahipsiz toprak maskesi
+    this.isik = new Isik();
+    this._yapi = havuz(); this._tepe = havuz(); this._birim = havuz(); this._src = havuz();
+    this._v = { x: 0, y: 0, width: 0, height: 0, right: 0, bottom: 0, centerX: 0, centerY: 0 };
+    this.spriteMul = [1, 1, 1];
     this._blendIdx = null;
 
     makeLightTexture(scene);
@@ -212,8 +232,6 @@ export class DayNight {
       .setOrigin(0, 0).setDepth(OVERLAY_DEPTH).setBlendMode(Phaser.BlendModes.MULTIPLY).setVisible(false);
     // Canvas yedeği yoksa ışık haritası WebGL RenderTexture ile kurulur
     this._lmOk = !!(scene.renderer && scene.renderer.gl);
-    // Sahipsiz karanlık: bulanıklaştırılmış düşük çözünürlüklü maske (kenarlar geniş ve yumuşak, keskin sınır yok)
-    this.unclaimedGfx = null;
   }
 
   /** Mevsim durumundan hedef gece oranını hesapla ve yumuşakça süz */
@@ -247,76 +265,47 @@ export class DayNight {
     return (to255(ch(0)) << 16) | (to255(ch(1)) << 8) | to255(ch(2));
   }
 
+  /** Sahiplik değiştiyse karanlık maskesini ayrı iş parçacığında yeniden çizdir; hazır olana kadar eskisi durur */
   _redrawUnclaimed() {
-    const S = this.scene;
-    const c = store.continent;
-    const owners = store.zoneOwners || [];
-    const sig = `${owners.join(',')}|${c?.zones?.length || 0}`;
-    if (sig === this._unclaimedSig && this.unclaimedGfx) return;
-    this._unclaimedSig = sig;
-    if (!c?.zones?.length) return;
+    const zones = store.continent?.zones, owners = store.zoneOwners;
+    if (!zones?.length || this._ucJob) return;
+    const last = this._ucOwners;
+    let same = last && last.zones === zones;
+    for (let i = 0; same && i < zones.length; i++) same = last[i] === (owners?.[i] ?? null);
+    if (same) return;
+    const now = this._ucOwners = zones.map((_, i) => owners?.[i] ?? null);
+    now.zones = zones;
     // Dünya sınırları (bölge çokgenlerinden)
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const z of c.zones) for (const [x, y] of z?.poly || []) {
+    for (const z of zones) for (const [x, y] of z?.poly || []) {
       if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y;
     }
     const PAD = 120; // kıta birimi: kıyı dışına taşan yumuşak kenar için pay
     x0 -= PAD; y0 -= PAD; x1 += PAD; y1 += PAD;
     // 1 doku pikseli = UNIT kıta birimi (5 dünya px · UNIT). Düşük çözünürlük + bulanıklık = geniş yumuşak geçiş
-    const UNIT = 6;
-    const w = Math.ceil((x1 - x0) / UNIT), hgt = Math.ceil((y1 - y0) / UNIT);
-    const BLUR = 13; // doku pikseli ≈ 390 dünya px yumuşak kenar
-    let tex = S.textures.exists('dn_unclaimed') ? S.textures.get('dn_unclaimed') : null;
-    if (tex && (tex.width !== w || tex.height !== hgt)) { S.textures.remove('dn_unclaimed'); tex = null; }
-    if (!tex) tex = S.textures.createCanvas('dn_unclaimed', w, hgt);
-    const ctx = tex.getContext();
-    ctx.clearRect(0, 0, w, hgt);
-    // Çokgenleri ayrı bir kanvasa çiz, sonra bulanık kopyala
-    const src = this._ucSrc || (this._ucSrc = document.createElement('canvas'));
-    src.width = w; src.height = hgt;
-    const sc = src.getContext('2d');
-    sc.clearRect(0, 0, w, hgt);
-    // Saf siyah yerine derin gece laciverti: ışık haritası çarpanında sahipsiz topraklar kara delik değil,
-    // ay ışığı altında soluk mavi-gri kalır (üstünde sis tülleri süzülür)
-    sc.fillStyle = '#0c1630';
-    for (let zi = 0; zi < c.zones.length; zi++) {
-      const z = c.zones[zi];
-      if (!z?.poly || z.poly.length < 3) continue;
-      if (owners[zi] !== null && owners[zi] !== undefined) continue;
-      sc.beginPath();
-      sc.moveTo((z.poly[0][0] - x0) / UNIT, (z.poly[0][1] - y0) / UNIT);
-      for (let i = 1; i < z.poly.length; i++) sc.lineTo((z.poly[i][0] - x0) / UNIT, (z.poly[i][1] - y0) / UNIT);
-      sc.closePath();
-      sc.fill();
+    const UNIT = 6, w = Math.ceil((x1 - x0) / UNIT), h = Math.ceil((y1 - y0) / UNIT);
+    const polys = [];
+    for (let zi = 0; zi < zones.length; zi++) {
+      const poly = zones[zi]?.poly;
+      if (now[zi] !== null || !poly || poly.length < 3) continue;
+      const p = new Float32Array(poly.length * 2);
+      for (let i = 0; i < poly.length; i++) { p[i * 2] = (poly[i][0] - x0) / UNIT; p[i * 2 + 1] = (poly[i][1] - y0) / UNIT; }
+      polys.push(p);
     }
-    if ('filter' in ctx) {
-      ctx.filter = `blur(${BLUR}px)`;
-      ctx.drawImage(src, 0, 0);
-      ctx.filter = 'none';
-    } else {
-      // filter desteklemeyen tarayıcı: küçült-büyüt (bilinear) ile yaklaşık bulanıklık
-      const tiny = document.createElement('canvas');
-      tiny.width = Math.max(1, Math.round(w / 8)); tiny.height = Math.max(1, Math.round(hgt / 8));
-      const tc = tiny.getContext('2d');
-      tc.imageSmoothingEnabled = true;
-      tc.drawImage(src, 0, 0, tiny.width, tiny.height);
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(tiny, 0, 0, w, hgt);
-    }
-    // Siyah yerine çok koyu gece laciverti (zifiri ama ölü siyah değil)
-    ctx.globalCompositeOperation = 'source-in';
-    ctx.fillStyle = '#01030a';
-    ctx.fillRect(0, 0, w, hgt);
-    ctx.globalCompositeOperation = 'source-over';
-    tex.refresh();
-    if (!this.unclaimedGfx) {
-      this.unclaimedGfx = S.add.image(0, 0, 'dn_unclaimed').setOrigin(0, 0).setDepth(UNCLAIMED_DEPTH).setVisible(false);
-    } else {
-      this.unclaimedGfx.setTexture('dn_unclaimed');
-    }
-    this.unclaimedGfx.setPosition(x0 * WORLD_SCALE, y0 * WORLD_SCALE)
-      .setDisplaySize((x1 - x0) * WORLD_SCALE, (y1 - y0) * WORLD_SCALE);
-    this._uc = { x: x0 * WORLD_SCALE, y: y0 * WORLD_SCALE, w: (x1 - x0) * WORLD_SCALE, h: (y1 - y0) * WORLD_SCALE, tw: w, th: hgt };
+    const job = this._ucJob = compute('../unclaimed_data.js', { polys, w, h, blur: 13 }).then(({ image }) => {
+      if (this._ucJob !== job) { image.close(); return; }        // gece katmanı bu arada kapandı
+      this._ucJob = null;
+      const T = this.scene.textures;
+      let tex = T.exists('dn_unclaimed') ? T.get('dn_unclaimed') : null;
+      if (tex && (tex.width !== w || tex.height !== h)) { T.remove('dn_unclaimed'); tex = null; }
+      if (!tex) tex = T.createCanvas('dn_unclaimed', w, h);
+      const ctx = tex.getContext();
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(image, 0, 0);
+      image.close();
+      tex.refresh();
+      this._uc = { x: x0 * WORLD_SCALE, y: y0 * WORLD_SCALE, w: (x1 - x0) * WORLD_SCALE, h: (y1 - y0) * WORLD_SCALE };
+    }).catch((e) => { if (this._ucJob === job) this._ucJob = null; console.warn('Gece maskesi:', e.message); });
   }
 
   _light(i) {
@@ -440,18 +429,17 @@ export class DayNight {
     const active = n > 0.003 || this.dusk > 0.003;
     const v0 = cam.worldView;
     // Taşmalı ışık haritası alanı (bkz. LM_PAD)
-    const v = {
-      x: v0.x - v0.width * LM_PAD, y: v0.y - v0.height * LM_PAD,
-      width: v0.width * (1 + 2 * LM_PAD), height: v0.height * (1 + 2 * LM_PAD),
-      centerX: v0.centerX, centerY: v0.centerY,
-    };
+    const v = this._v;
+    v.x = v0.x - v0.width * LM_PAD; v.y = v0.y - v0.height * LM_PAD;
+    v.width = v0.width * (1 + 2 * LM_PAD); v.height = v0.height * (1 + 2 * LM_PAD);
+    v.centerX = v0.centerX; v.centerY = v0.centerY;
     v.right = v.x + v.width; v.bottom = v.y + v.height;
 
     // 0) Sprite gece çarpanı (gece zemini zaten karanlık render edildi; sprite'lar ona eşitlenir)
     const sm = n * ntw;
-    const spriteMul = NIGHT_SPRITE_MUL.map((c) => lerp(1, c, sm));
+    const spriteMul = this.spriteMul;
+    for (let i = 0; i < 3; i++) spriteMul[i] = lerp(1, NIGHT_SPRITE_MUL[i], sm);
     // Okyanus gündüz dokusuyla çizilir (gece karosu yok): kara ile aynı oranda kararması için sahne bu çarpanı kullanır
-    this.spriteMul = spriteMul;
     this._applySpriteNight(spriteMul);
 
     // Çekişmeli bölge vurgusu gece katmanının üstünde çizilir: gece onu da kıs
@@ -459,7 +447,6 @@ export class DayNight {
 
     // Eski ayrı katmanlar kapalı (her şey ışık haritasında)
     if (this.overlay.visible) this.overlay.setVisible(false);
-    if (this.unclaimedGfx?.visible) this.unclaimedGfx.setVisible(false);
 
     if (!active || !this._lmOk) {
       if (this.lm?.visible) this.lm.setVisible(false);
@@ -470,118 +457,92 @@ export class DayNight {
 
     // 1) Işık kaynaklarını topla
     const lightA = smooth((n - 0.06) / 0.6);
-    const pad = 480;
-    const inView = (x, y) => x > v.x - pad && x < v.right + pad && y > v.y - pad && y < v.bottom + pad;
-    const srcs = [];
-    const structLights = [];
-    const topLights = [];
+    const { _yapi: yapi, _tepe: tepe, _birim: birim, _src: src } = this;
+    yapi.n = tepe.n = birim.n = src.n = 0;
     if (lightA > 0.002) {
-      for (const tg of S.torchGlows || []) {
-        const spr = tg.spr;
+      const glows = S.torchGlows || [];
+      for (let i = 0; i < glows.length; i++) {
+        const tg = glows[i], spr = tg.spr;
         if (!spr?.active || !spr.visible) continue;
         if (tg.small) {
-          if (tg.pool && inView(tg.pool.x, tg.pool.y)) structLights.push({ x: tg.pool.x, y: tg.pool.y, r: tg.pool.r });
-          if (tg.top && inView(tg.top.x, tg.top.y)) topLights.push({ x: tg.top.x, y: tg.top.y, r: 190 });
+          if (tg.pool && this._inView(tg.pool.x, tg.pool.y)) yapi.ekle(tg.pool.x, tg.pool.y, tg.pool.r || 560);
+          if (tg.top && this._inView(tg.top.x, tg.top.y)) tepe.ekle(tg.top.x, tg.top.y, 190);
           continue;
         }
-        if (!inView(spr.x, spr.y)) continue;
-        const big = tg.baseScale >= 1.0;
-        structLights.push({ x: spr.x, y: spr.y + 60, r: big ? 760 : 560 });
+        if (!this._inView(spr.x, spr.y)) continue;
+        yapi.ekle(spr.x, spr.y + 60, tg.baseScale >= 1.0 ? 760 : 560);
       }
     }
-    const unitLights = this._updateKnightTorches(time, dtSec, n, lightA, inView);
-
-    const cluster = (list, mergeR, baseR, maxR, kind) => {
-      const arr = list.map((L) => ({ x: L.x, y: L.y, r: L.r || baseR, n: 1 }));
-      for (let i = 0; i < arr.length; i++) {
-        const a = arr[i];
-        if (!a.n) continue;
-        for (let j = i + 1; j < arr.length; j++) {
-          const b = arr[j];
-          if (!b.n) continue;
-          if ((a.x - b.x) ** 2 + ((a.y - b.y) * 1.4) ** 2 < mergeR * mergeR) {
-            const tn = a.n + b.n;
-            a.x = (a.x * a.n + b.x * b.n) / tn; a.y = (a.y * a.n + b.y * b.n) / tn;
-            a.r = Math.max(a.r, b.r); a.n = tn; b.n = 0;
-          }
-        }
-      }
-      for (const c of arr) {
-        if (!c.n) continue;
-        const r = Math.min(maxR, c.r * (1 + 0.38 * Math.sqrt(c.n - 1)));
-        srcs.push({ x: c.x, y: c.y, r, ph: (c.x + c.y) * 0.001, gain: Math.min(1.15, 0.85 + 0.1 * Math.sqrt(c.n)), kind });
-      }
-    };
-    if (unitLights.length) cluster(unitLights.length > 400 ? unitLights.slice(0, 400) : unitLights, 150, 270, 620, 'unit');
-    if (structLights.length) cluster(structLights, 260, 560, 1000, 'struct');
-    if (topLights.length) cluster(topLights, 60, 190, 320, 'top');
-    if (srcs.length > MAX_LIGHTS) {
-      const cx = v.centerX, cy = v.centerY;
-      srcs.sort((a, b) => ((a.x - cx) ** 2 + (a.y - cy) ** 2) - ((b.x - cx) ** 2 + (b.y - cy) ** 2));
-      srcs.length = MAX_LIGHTS;
+    this._updateKnightTorches(time, dtSec, n, lightA);
+    this._cluster(birim, 150, 620, 'unit');
+    this._cluster(yapi, 260, 1000, 'struct');
+    this._cluster(tepe, 60, 320, 'top');
+    if (src.n > MAX_LIGHTS) {
+      src.a.length = src.n;                       // havuzun boş kuyruğu sıralamaya karışmasın
+      for (let i = 0; i < src.n; i++) { const o = src.a[i]; o.d = (o.x - v.centerX) ** 2 + (o.y - v.centerY) ** 2; }
+      src.a.sort(yakinOnce);
+      src.n = MAX_LIGHTS;
     }
 
-    // 2) Işık haritasını çiz
-    const lm = this._ensureLightmap(cam);
+    // 2) Işık haritasını çiz: hepsi tek pakette (scene/gpu.js Isik)
+    const lm = this._ensureLightmap(cam), isik = this.isik;
     const kx = this._lmW / v.width, ky = this._lmH / v.height;
     lm.setPosition(v.x, v.y).setDisplaySize(v.width, v.height).setVisible(true);
-    lm.clear();
-    lm.fill(this._overlayColor(ntw), 1);
+    isik.basla(lm, this._overlayColor(ntw));
 
     // 2a) Sahipsiz (ışıksız, sessiz) topraklar: bulanık kenarlı derin karanlık (birlikler dahil her şeyi karartır)
     if (n > 0.01) {
       this._redrawUnclaimed();
       const uc = this._uc;
       if (uc) {
-        const dark = Math.min(0.80, 0.80 * smooth(n) + 0.05 * this.dusk);
-        lm.stamp('dn_unclaimed', undefined, (uc.x - v.x) * kx, (uc.y - v.y) * ky,
-          { originX: 0, originY: 0, scaleX: (uc.w * kx) / uc.tw, scaleY: (uc.h * ky) / uc.th, alpha: dark });
+        const hw = uc.w * kx * 0.5, hh = uc.h * ky * 0.5;
+        isik.damga(S.textures.getFrame('dn_unclaimed'), (uc.x - v.x) * kx + hw, (uc.y - v.y) * ky + hh, hw, hh, 1, 0,
+          0xffffff, Math.min(0.80, 0.80 * smooth(n) + 0.05 * this.dusk), false);
       }
     }
 
     // 2b) Birlik gölgeleri: en yakın ışığın TERS yönüne uzanan yumuşak temas gölgesi (ışık havuzlarının içinde)
-    if (MAX_SHADOWS > 0 && lightA > 0.05 && srcs.length && S.unitSprites) {
+    if (MAX_SHADOWS > 0 && lightA > 0.05 && src.n && S.unitSprites) {
+      const golge = S.textures.getFrame('dn_shadow');
       let cnt = 0;
       for (const u of S.unitSprites.values()) {
         if (cnt >= MAX_SHADOWS) break;
-        if (!u.spr?.visible || u.hp <= 0 || !inView(u.curX, u.curY)) continue;
+        if (!u.spr?.visible || u.hp <= 0 || !this._inView(u.curX, u.curY)) continue;
         let best = null, bd = Infinity;
-        for (const L of srcs) {
-          const d2 = (u.curX - L.x) ** 2 + ((u.curY - L.y) * 1.6) ** 2;
+        for (let i = 0; i < src.n; i++) {
+          const L = src.a[i], d2 = (u.curX - L.x) ** 2 + ((u.curY - L.y) * 1.6) ** 2;
           if (d2 < bd) { bd = d2; best = L; }
         }
-        if (!best) continue;
         const d = Math.sqrt(bd);
         if (d > best.r * 0.85 || d < 14) continue;
         const w = 1 - d / (best.r * 0.85);
         const dx = (u.curX - best.x) / d, dy = (u.curY - best.y) / d;
         const len = (u.kind === 'knight' ? 60 : 40) * (0.7 + 0.8 * (d / best.r));
-        lm.stamp('dn_shadow', undefined, (u.curX + dx * len * 0.5 - v.x) * kx, (u.curY + dy * len * 0.32 - v.y) * ky, {
-          scaleX: (len * kx) / 128 * 1.3, scaleY: ((u.kind === 'knight' ? 22 : 15) * ky) / 64 * 1.6,
-          angle: Math.atan2(dy * 0.6, dx) * 57.2958, alpha: 0.55 * w * lightA,
-        });
+        const ey = dy * 0.6, eh = Math.sqrt(dx * dx + ey * ey) || 1;
+        isik.damga(golge, (u.curX + dx * len * 0.5 - v.x) * kx, (u.curY + dy * len * 0.32 - v.y) * ky,
+          len * kx * 0.65, (u.kind === 'knight' ? 22 : 15) * ky * 0.8, dx / eh, ey / eh, 0xffffff, 0.55 * w * lightA, false);
         cnt++;
       }
     }
 
     // 2c) Sıcak meşale ışıkları (ADD): ortamın üstüne eklenir, en fazla gündüz parlaklığına doyar
     // Işık rengi ambiyansa EKLENİR: doygunluğa (beyaz plato, sert kenar) varmaması için orta şiddette, sıcak turuncu
-    const warm = (k) => (k === 'unit' ? 0xff8a3a : k === 'top' ? 0xff9a48 : 0xff9442);
-    for (const s2 of srcs) {
+    const isikDoku = S.textures.getFrame('dn_lm');
+    for (let i = 0; i < src.n; i++) {
+      const s2 = src.a[i];
       const fl = 0.92 + 0.05 * Math.sin(time * 0.013 + s2.ph * 3.1) + 0.03 * Math.sin(time * 0.037 + s2.ph * 7.3);
       const r = s2.r * fl;
-      lm.stamp('dn_lm', undefined, (s2.x - v.x) * kx, (s2.y - v.y) * ky, {
-        scaleX: (r * 2 * kx) / 256, scaleY: (r * 2 * 0.66 * ky) / 256,
-        alpha: Math.min(0.8, lightA * (s2.kind === 'top' ? 0.38 : s2.kind === 'unit' ? 0.52 : 0.6) * s2.gain * fl),
-        tint: warm(s2.kind), blendMode: Phaser.BlendModes.ADD,
-      });
+      isik.damga(isikDoku, (s2.x - v.x) * kx, (s2.y - v.y) * ky, r * kx, r * 0.66 * ky, 1, 0, SICAK[s2.kind],
+        Math.min(0.8, lightA * (s2.kind === 'top' ? 0.38 : s2.kind === 'unit' ? 0.52 : 0.6) * s2.gain * fl), true);
     }
+    isik.bitir();
 
     // 3) Havada çok hafif sıcak ışıma (yalnız yapı ışıkları; atlı kümelerinde YOK → göze batan hale olmaz)
     let li = 0;
     if (USE_HAZE) {
-      for (const s2 of srcs) {
-        if (s2.kind !== 'struct' || li >= 24) continue;
+      for (let i = 0; i < src.n && li < 24; i++) {
+        const s2 = src.a[i];
+        if (s2.kind !== 'struct') continue;
         const L = this._light(li++);
         const sc = (s2.r * 2) / 256;
         L.haze.setPosition(s2.x, s2.y - s2.r * 0.1).setScale(sc * 0.5, sc * 0.38).setAlpha(lightA * 0.045).setVisible(true);
@@ -596,32 +557,59 @@ export class DayNight {
     S._torchNightBoost = lightA;
   }
 
+  /** Işık haritası alanı + ışık yarıçapı payı içinde mi */
+  _inView(x, y) {
+    const v = this._v;
+    return x > v.x - 480 && x < v.right + 480 && y > v.y - 480 && y < v.bottom + 480;
+  }
+
+  /** Yakın ışıkları birleştirip src havuzuna yazar (üst üste binen meşaleler tek geniş ışık olur) */
+  _cluster(list, mergeR, maxR, kind) {
+    const arr = list.a, n = kind === 'unit' ? Math.min(list.n, 400) : list.n, m2 = mergeR * mergeR;
+    for (let i = 0; i < n; i++) {
+      const a = arr[i];
+      if (!a.n) continue;
+      for (let j = i + 1; j < n; j++) {
+        const b = arr[j];
+        if (!b.n || (a.x - b.x) ** 2 + ((a.y - b.y) * 1.4) ** 2 >= m2) continue;
+        const tn = a.n + b.n;
+        a.x = (a.x * a.n + b.x * b.n) / tn; a.y = (a.y * a.n + b.y * b.n) / tn;
+        a.r = Math.max(a.r, b.r); a.n = tn; b.n = 0;
+      }
+    }
+    for (let i = 0; i < n; i++) {
+      const c = arr[i];
+      if (!c.n) continue;
+      const o = this._src.ekle(c.x, c.y, Math.min(maxR, c.r * (1 + 0.38 * Math.sqrt(c.n - 1))));
+      o.ph = (c.x + c.y) * 0.001; o.gain = Math.min(1.15, 0.85 + 0.1 * Math.sqrt(c.n)); o.kind = kind;
+    }
+  }
+
   _hideTorches() {
-    for (const t of this.flames.values()) if (t.torch.visible) { t.torch.setVisible(false); t.halo.setVisible(false); }
+    for (const [id, t] of this.flames) {
+      if (!this.scene.unitSprites?.has(id)) { t.torch.destroy(); t.halo.destroy(); this.flames.delete(id); }   // ölen atlının meşalesi gündüz de bırakılır
+      else if (t.torch.visible) { t.torch.setVisible(false); t.halo.setVisible(false); }
+    }
     for (const L of this.lights) { L.boost.setVisible(false); L.haze.setVisible(false); }
   }
 
-  /** Atlı meşaleleri: Blender meşalesi, Blender'dan çıkarılan kare kare el izine kilitli. Işık noktalarını döndürür. */
-  _updateKnightTorches(time, dtSec, n, lightA, inView) {
+  /** Atlı meşaleleri: Blender meşalesi, Blender'dan çıkarılan kare kare el izine kilitli. Işık noktalarını _birim'e yazar. */
+  _updateKnightTorches(time, dtSec, n, lightA) {
     const S = this.scene;
     const flameA = smooth((n - 0.05) / 0.4);
     const th = store.manifest?.fx?.torch_held;
     const useHeld = !!th && S.textures.exists('torch_held');
     if (this._hand === undefined) this._hand = S.cache?.json?.get?.('knight_hand')?.knight || null;
     const HAND = this._hand;
-    const FACE = { f: 'front', b: 'back', s: 'side', d: 'down', u: 'up' };
-    const seen = new Set();
-    const lights = [];
-    if (!S.unitSprites) return lights;
+    if (!S.unitSprites) return;
     for (const u of S.unitSprites.values()) {
       if (u.kind !== 'knight') continue;
-      const vis = flameA > 0.01 && u.spr?.visible && u.hp > 0 && inView(u.curX, u.curY);
+      const vis = flameA > 0.01 && u.spr?.visible && u.hp > 0 && this._inView(u.curX, u.curY);
       let t = this.flames.get(u.id);
       if (!vis) {
         if (t?.torch.visible) { t.torch.setVisible(false); t.halo.setVisible(false); }
         continue;
       }
-      seen.add(u.id);
       if (!t || !t.torch.active) {
         const torch = useHeld
           ? S.add.image(0, 0, 'torch_held', 't_0').setOrigin(th.ax / th.fw, th.ay / th.fh)
@@ -659,15 +647,9 @@ export class DayNight {
       // Alevin hemen çevresinde küçük, kısık sıcak hale (ışığın asıl etkisi ışık haritasında)
       t.halo.setPosition(fx, fy).setScale(0.16 * (0.92 + 0.08 * Math.sin(time * 0.021 + u.id)))
         .setDepth(t.torch.depth + 0.01).setAlpha(flameA * 0.10).setVisible(USE_HAZE);
-      if (lightA > 0.002) lights.push({ x: fx, y: u.curY + 6 });
+      if (lightA > 0.002) this._birim.ekle(fx, u.curY + 6, 270);
     }
-    for (const [id, t] of this.flames) {
-      if (!seen.has(id)) {
-        if (!S.unitSprites?.has(id)) { t.torch.destroy(); t.halo.destroy(); this.flames.delete(id); }
-        else if (t.torch.visible) { t.torch.setVisible(false); t.halo.setVisible(false); }
-      }
-    }
-    return lights;
+    for (const [id, t] of this.flames) if (!S.unitSprites.has(id)) { t.torch.destroy(); t.halo.destroy(); this.flames.delete(id); }
   }
 
   destroy() {
@@ -676,7 +658,7 @@ export class DayNight {
     for (const L of this.lights) { L.boost.destroy(); L.haze.destroy(); }
     this.lights = [];
     this.overlay?.destroy();
-    this.unclaimedGfx?.destroy();
+    this._ucJob = null;
     this.lm?.destroy();
   }
 }

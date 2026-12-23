@@ -18,7 +18,7 @@ import { fp, MODE, emit } from './state.js';
 import { performExit, FP_CLASS } from './exit.js';
 import { lx2x, ly2z, yawFromFacing } from './coords.js';
 import { clearPacks } from './pack.js';
-import { slicer } from './jobs.js';
+import { slicer, turn } from './jobs.js';
 import { store, IS_MOBILE } from '../store.js';
 
 const HERO = 'commander';
@@ -280,8 +280,9 @@ async function load(id) {
 async function warm() {
   const breathe = slicer();
   if (ctx.state) for (const m of ctx.modules) if (m.name !== 'eye') { call(m, 'onState', ctx.state); await breathe(); }
+  await turn();                                 // ilk doku yüklemesi, modüllerin kurulumuyla aynı kareye düşmesin
   await stage.prewarm();
-  for (const m of ctx.modules) if (m.warm) try { await m.warm(ctx); } catch (e) { warn(m.name, 'warm', e); }
+  for (const m of ctx.modules) if (m.warm) try { await turn(); await m.warm(ctx); } catch (e) { warn(m.name, 'warm', e); }
 }
 
 async function init(m) {
