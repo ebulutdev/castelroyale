@@ -57,7 +57,7 @@
 .fh-comp { position: absolute; left: 50%; top: .8em; width: min(48em, calc(100% - 84em)); height: 5.2em; transform: translateX(-50%); }
 .fh-comp canvas { position: absolute; left: -.6em; top: -.35em; width: calc(100% + 1.2em); height: calc(100% + .7em); }
 .fh-comp::after { content: ''; position: absolute; left: 50%; top: -.85em; margin-left: -.6em; border: .6em solid transparent; border-top-color: #f5d88c; border-bottom: 0; filter: drop-shadow(0 1px 1px #000); }
-.fh-aim { position: absolute; left: 0; right: 0; top: 100%; margin-top: .2em; text-align: center; font: 700 1.25em/1 var(--font-ui); color: #fbeed0; text-shadow: 0 1px 2px #000, 0 0 4px #000; opacity: 0; }
+.fh-aim { position: absolute; left: 0; right: 0; top: 100%; margin-top: 1.05em; text-align: center; font: 700 1.25em/1 var(--font-ui); color: #fbeed0; text-shadow: 0 1px 2px #000, 0 0 4px #000; opacity: 0; }
 .fh-aim.on { opacity: 1; }
 
 /* Sol üst: süre, mevsim, kuşbakışı */
@@ -71,7 +71,7 @@
 .fh-clock span, .fh-clock b { text-shadow: 0 1px 2px #000; }
 .fh-clock span { color: #f6ebd0; }
 .fh-exit {
-  pointer-events: auto; cursor: pointer; display: flex; align-items: center; gap: .7em; height: 3.2em; padding: 0 .8em 0 1.1em; border: 0; border-radius: .5em;
+  pointer-events: auto; cursor: pointer; display: flex; align-items: center; gap: .7em; height: 3.8em; font-size: 1em; padding: 0 .9em 0 1.2em; border: 0; border-radius: .5em;
   color: #fbeed0; background: #16212d; box-shadow: 0 0 0 1px #0a1119, inset 0 0 0 1px rgba(213, 174, 94, .7), 0 .3em .8em rgba(0, 0, 0, .45);
 }
 .fh-exit span { font: 800 1.3em/1 var(--font-display); letter-spacing: .02em; }
@@ -116,7 +116,6 @@
 .fh-stm .nope { background: #ff7a5c; opacity: 0; }
 .fh-loss { position: absolute; left: 30em; bottom: 6.6em; }
 .fh-loss b { position: absolute; right: 0; bottom: 0; font: 800 1.9em/1 var(--font-ui); color: #ff8a72; text-shadow: 0 1px 2px #000, 0 0 3px #000; opacity: 0; will-change: transform, opacity; }
-
 .fh-loss b:nth-child(2) { right: 4.2em; } .fh-loss b:nth-child(3) { right: 8.4em; }
 
 /* Sağ alt: yetenekler */
