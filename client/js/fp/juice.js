@@ -57,6 +57,8 @@ const K = {
 // Ateş eden yapıların namlu yüksekliği ve yapıların yıkım ölçüsü (m): [yükseklik, yarıçap]
 const MUZZLE = { 3: 2.2, 4: 2.0, 5: 3.0, 6: 2.3, 99: 4.2 };
 const DIMS = { 1: [1, 0.45], 2: [0.9, 0.45], 3: [2.4, 0.7], 4: [2.2, 0.8], 5: [3.2, 1.1], 6: [2.4, 0.8], 11: [2, 1.4], 12: [2, 1.4], 13: [1.8, 1.4], 14: [1.9, 1.4], 15: [2.5, 0.9], 16: [1.7, 1.2], 17: [4.8, 1.3], 99: [5.2, 1.9] };
+// Okun saplanabildiği dolu gövdeler: [yarıçap, en çok yükseklik] m, modellerden ölçüldü. Ötekilerin (okçu kulesi, kamp, bayrak) gövdesi açıktır
+const SOLID = { 1: [0.06, 0.8], 2: [0.2, 0.8], 4: [0.42, 1], 5: [0.42, 1.5], 6: [0.46, 1.3], 99: [0.86, 1.7] };
 const WOODEN = { 1: 1, 11: 1, 12: 1, 13: 1, 14: 1, 15: 1, 16: 1 };
 
 // ---------------------------------------------------------------- halka tamponlu örnek akışı
@@ -603,12 +605,11 @@ function collapse(x, y, z, d, size, burning, col) {
 
 // ---- Mermiler ----
 
-/** Bu konumda duran yapı (merkez eşleşmesi) */
-function structAt(x, z, camps) {
+/** Bu konumda duran yapı (merkez eşleşmesi). aimed: sunucunun hedef merkezi, kamplarda ve kalede yarım hücre kayık; değilse ateş eden kulenin yeri */
+function structAt(x, z, aimed) {
   const l = store.structures;
   for (let i = 0; i < l.length; i++) {
-    const s = l[i], k = s.code >= 11 && s.code <= 14 ? 0.5 : 0;
-    if (k && !camps) continue;
+    const s = l[i], k = aimed && s.code >= 11 ? 0.5 : 0;
     if (Math.abs(grid2x(s.gx + k, s.gy + k) - x) < 0.05 && Math.abs(grid2z(s.gx + k, s.gy + k) - z) < 0.05) return s;
   }
   return null;
@@ -619,6 +620,7 @@ function launch(ev) {
   let x0 = lx2x(ev.x0), z0 = ly2z(ev.y0), x1 = lx2x(ev.x1), z1 = ly2z(ev.y1);
   if (Math.min(away(x0, z0), away(x1, z1)) > FAR) return;
   const from = structAt(x0, z0, false), to = structAt(x1, z1, true);
+  if (to?.code === 99) z1 = grid2z(to.gx, to.gy);            // kale çizilirken kaydırılmaz
   let y0 = height(x0, z0) + (from ? MUZZLE[from.code] || 1.5 : 0.75), y1 = height(x1, z1), on = 0;
   let dx = x1 - x0, dz = z1 - z0, dist = hypot(dx, dz) || 1;
   const dur = type === 2 ? clamp(dist / 11, 0.45, 1.25) : clamp(dist / 23, 0.16, 0.8);
@@ -626,8 +628,9 @@ function launch(ev) {
   if (hypot(x1 - J.heroX, z1 - J.heroZ) < 0.2) {             // komutanımıza geliyor: ok kalkanın önüne varır
     on = 3; x1 = p.x + p.vx * dur - dx / dist * 0.7; z1 = p.z + p.vz * dur - dz / dist * 0.7; y1 = p.y + p.eye - 0.3;
   } else if (to) {
-    const size = DIMS[to.code] || DIMS[3], r = Math.min(size[1] * 0.85, dist * 0.6);
-    on = 1; x1 -= dx / dist * r; z1 -= dz / dist * r; y1 = height(x1, z1) + Math.min(size[0] * 0.6, 0.4 + rnd() * 1.1);
+    const body = SOLID[to.code], r = Math.min(body ? body[0] : (DIMS[to.code] || DIMS[3])[1] * (0.4 + rnd() * 0.5), dist * 0.6);
+    on = body ? 1 : 2; x1 -= dx / dist * r; z1 -= dz / dist * r;       // açık gövdede ok yapının dibine, toprağa saplanır: havada asılı kalmasın
+    y1 = height(x1, z1) + (body ? lerp(0.35, body[1], rnd()) : 0.02);
   } else if (type === 0 && rnd() < 0.4) {                     // bir kısmı ıskalayıp toprağa saplanır
     on = 2; const o = 0.3 + rnd() * 0.7; x1 += dx / dist * o + spread(0.35); z1 += dz / dist * o + spread(0.35); y1 = height(x1, z1) + 0.02;
   } else y1 += type === 2 ? 0.1 : 0.45 + rnd() * 0.3;

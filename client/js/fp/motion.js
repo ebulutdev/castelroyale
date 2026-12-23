@@ -22,6 +22,7 @@ import { hypot, clamp, clamp01, damp, lerp } from './mathpool.js';
 const H = 1 / 120;
 const BODY = 0.42;                  // atın çarpışma yarıçapı (m); yapı elipsleri komutanı zaten içerir
 const TRUNK = 0.24;                 // ağacın itme yarıçapı (ölçek 1): gövde + alt dallar, göz yaprağın içine girmesin
+const TREE_BODY = 0.28;             // ağaca karşı dar pay: iki gövde arası açık görünürken komutan orada çakılı kalmasın (sunucuda ağaç engeli yok)
 const NEAR_M = 6;                   // karede bir ayıklanan engel çevresi
 const ACCEL = 17, BRAKE = 24, COAST = 6.5;   // m/sn²
 const GRIP_SLOW = 10, GRIP_FAST = 4.6;       // yana savrulmanın sönmesi (1/sn): hızlıyken geniş döner
@@ -55,7 +56,7 @@ function gather(x, z) {
   if (Math.abs(x - wallX) < 2 && Math.abs(z - wallZ) < 2 && (!C || C.version === wallVer)) return;
   wallX = x; wallZ = z; wallVer = C ? C.version : -1; wallCount = 0;
   if (C) for (let i = 0, d = C.discs; i < C.count * 4; i += 4) addWall(d[i], d[i + 1], d[i + 2], d[i + 3], x, z);
-  if (trees) for (let i = 0; i < trees.length; i++) { const t = trees[i], r = TRUNK * t[2] + BODY; addWall(t[0], t[1], r, r, x, z); }
+  if (trees) for (let i = 0; i < trees.length; i++) { const t = trees[i], r = TRUNK * t[2] + TREE_BODY; addWall(t[0], t[1], r, r, x, z); }
 }
 
 /** Konumu yapı, ağaç ve araziden dışarı iter (kayma buradan çıkar) */

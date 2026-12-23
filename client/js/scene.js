@@ -4431,14 +4431,16 @@ export class BlitzScene extends Phaser.Scene {
     if (filter === 'hostile') return this._scoreHostileUnitAt(wx, wy)?.u || null;
     const cam = this.cameras.main;
     const hitR = Math.max(32, 26 / Math.max(0.25, cam.zoom));
-    let best = null, bestD = hitR;
+    let best = null, bestD = hitR, hero = null, heroD = hitR, nearD = hitR;
     for (const u of this.unitSprites.values()) {
       if (!u.spr.visible) continue;
-      if (filter === 'own' && u.ownerId !== store.myPlayerId) continue;
-      const d = Math.hypot(wx - u.curX, wy - (u.curY - u.h * 0.42));
+      const d = Math.hypot(wx - u.curX, wy - (u.curY - u.h * 0.42)), mine = u.ownerId === store.myPlayerId;
+      // Atlı komutan 2-3 asker boyundadır: gövdesinin kenarına dokunmak da onu seçer, yeter ki dokunulan yer başka birliğe daha yakın olmasın
+      if (u.heroic && mine) { hero = u; heroD = d * 75 / u.h; } else if (d < nearD) nearD = d;
+      if (filter === 'own' && !mine) continue;
       if (d < bestD) { bestD = d; best = u; }
     }
-    return best;
+    return heroD < nearD ? hero : best;
   }
 
   _pickHostileStructAt(wx, wy) {
@@ -5200,7 +5202,8 @@ export class BlitzScene extends Phaser.Scene {
       }
 
       const zid = this.hitTestZone(wp.x, wp.y);
-      if (zid < 0) return;
+      // Kıyıda duran birliğin gövdesi ekranda bölgenin dışına, denize taşar: oraya dokunmak onu yine de seçer
+      if (zid < 0 && (store.mode !== 'playing' || !this._pickUnitAt(wp.x, wp.y, 'own'))) return;
       const z = store.continent.zones[zid];
 
       if (store.mode === 'landing') {
