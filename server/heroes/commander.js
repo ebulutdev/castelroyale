@@ -28,10 +28,34 @@ module.exports = {
   // İaşe ve ordu sınırı
   upkeep: 0,
   countsTowardArmy: false,
-  // Oyuncunun kullandığı yetenekler (davranışlar: abilities.js) — süreler sn, uzaklıklar mantıksal birim
+  // Oyuncunun kullandığı yetenekler (davranışlar: abilities.js) — süreler sn, uzaklıklar mantıksal birim.
+  // İstemciye olduğu gibi gider (config.heroAbilities). aim: nişan ister ('dir' yön, 'target' hedef ya da yer); range: nişanın menzili.
+  // Ölçü warcry ve breach'tir; ötekiler onlara denk tutuldu:
+  //   • shieldwall: %35 az yakın hasar 5 sn'de ~1,75 sn'lik düşman vuruşunu siler, nara da 6 sn'de 1,8 sn'lik vuruş kazandırır.
+  //     Oku daha çok keser ama yavaşlatır: kule altında tutunmak için, kovalamak için değil. Beklemesi bu yüzden naradan uzun.
+  //   • quake: vuruş başına yarmadan az (1,0 / 1,4) ama dört yana; sersemletme uzun, bekleme de uzun. Yapıya %35.
+  //   • rally: hasarı yok, kısa bir koşu verir; bekleme en kısa. Ordu zaten emir alabildiği için gücü zamanlamasındadır.
   abilities: {
-    warcry: { type: 'warcry', label: 'Savaş Narası', cd: 40, dur: 6, radius: 130, atkSpeed: 1.30 },
-    breach: { type: 'breach', label: 'Yarma Hücumu', cd: 28, range: 150, speed: 300, width: 22, dmgMult: 1.4, knock: 16, stagger: 0.7 },
+    warcry: {
+      type: 'warcry', label: 'Savaş Narası', desc: 'Yakındaki dostlar 6 sn boyunca daha hızlı yürür ve vurur.',
+      cd: 40, dur: 6, radius: 130, atkSpeed: 1.30, moveSpeed: 1.15,
+    },
+    shieldwall: {
+      type: 'shieldwall', label: 'Kalkan Duvarı', desc: 'Yakındaki dostlar 5 sn boyunca daha az hasar alır, okları keser; yavaş yürürler.',
+      cd: 45, dur: 5, radius: 130, dmgTaken: 0.65, arrowTaken: 0.40, moveSpeed: 0.70,
+    },
+    quake: {
+      type: 'quake', label: 'Yer Sarsan Darbe', desc: 'Çevredeki düşmanlara vurur, savurur ve kısa süre sersemletir.',
+      cd: 34, radius: 62, dmgMult: 1.0, structMult: 0.35, knock: 14, stagger: 1.0,   // radius yerde dairedir: 62 / 13,58 = 4,6 m
+    },
+    rally: {
+      type: 'rally', label: 'Hücum Borusu', desc: 'Yakındaki askerlerin gösterdiğin hedefe hücum eder; hedef yoksa o yöne ilerler.',
+      cd: 22, dur: 5, radius: 160, aim: 'target', range: 320, width: 10, pick: 30, moveSpeed: 1.20,   // pick: hedefi yakalama payı
+    },
+    breach: {
+      type: 'breach', label: 'Yarma Hücumu', desc: 'Seçtiğin yöne dalar, yolundaki düşmanları savurur.',
+      cd: 28, aim: 'dir', range: 150, speed: 300, width: 22, dmgMult: 1.4, knock: 16, stagger: 0.7,
+    },
   },
   // Öldürene ödül
   bounty: { gold: 60, food: 30, score: 80 },

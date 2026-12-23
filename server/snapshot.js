@@ -11,6 +11,7 @@
 //        base = bir önceki yayının sırası. nu / ns: birim ve yapı sayısı (istemcinin sağlaması)
 // Soketin elindeki sıra socket.data.netSeq'tedir: tutmuyorsa (yeni katıldı, yeniden bağlandı, hattı tıkandı, tabanı kaçırdı) tam paket alır.
 const Control = require('./heroes/control');
+const { isRallied } = require('./heroes');
 const NET = require('./net_config');
 
 const r1 = (v) => Math.round(v * 10) / 10 + 0;       // + 0: -0 olmasın
@@ -37,6 +38,9 @@ const UNIT_FIELDS = [
   ['vl', (u) => u.vetLvl || 1],
   ['hr', (u) => (u.hero ? 1 : undefined)],
   ['cr', (u, c) => ((u.cryUntil || 0) > c.elapsed ? 1 : undefined)],
+  ['sw', (u, c) => (u.wallUntil > c.elapsed ? 1 : undefined)],          // kalkan duvarında (heroes/abilities.js)
+  ['br', (u, c) => (u.braceUntil > c.elapsed ? 1 : undefined)],         // hücum karşılama duruşunda (braceUntil'i blitz.js yazar)
+  ['ral', (u, c) => (isRallied(c, u) ? 1 : undefined)],                 // Hücum Borusu'nun emrinde
   ...Control.FIELDS.map(([k, f]) => [k, (u, c) => (u.ctl ? f(u, c) : undefined)]),
 ];
 

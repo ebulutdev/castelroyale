@@ -191,10 +191,10 @@ function heroSummary(c, p) {
   return out;
 }
 
-/** Oyuncu yetenek düğmesine bastı */
+/** Oyuncu yetenek düğmesine bastı. Yük istemcidendir: tür adı yalnız kayıtlı bir metinse kabul edilir */
 function useHeroAbility(c, p, { kind = 'commander', ability, wx, wy } = {}) {
+  if (typeof kind !== 'string' || !isHeroKind(kind)) return { error: 'Kahraman bulunamadı.' };
   const def = HERO_DEFS[kind];
-  if (!def) return { error: 'Kahraman bulunamadı.' };
   return Abilities.useAbility(c, p, def, _liveHeroUnit(c, p, kind), _heroRec(p, kind), ability, { wx, wy });
 }
 
@@ -229,9 +229,32 @@ function botUseAbilities(c, p) {
   for (const kind of heroKinds()) Abilities.botAbilities(c, p, HERO_DEFS[kind], _liveHeroUnit(c, p, kind), _heroRec(p, kind));
 }
 
-/** Nara etkisindeki askerin saldırı hızı çarpanı (en güçlü nara tanımı) */
-const CRY_ATK_SPEED = Math.max(1, ...Object.values(HERO_DEFS).flatMap((d) => Object.values(d.abilities || {}))
-  .filter((a) => a.type === 'warcry').map((a) => a.atkSpeed || 1));
+// ---- Süreli etkilerin çarpanları (blitz.js her birim için sorar: tek alan karşılaştırması, ayırma yok) ----
+const tune = (type) => Object.values(HERO_DEFS).flatMap((d) => Object.values(d.abilities || {})).find((a) => a.type === type) || {};
+const CRY = tune('warcry'), WALL = tune('shieldwall'), RALLY = tune('rally');
+/** Nara etkisindeki askerin saldırı hızı çarpanı */
+const CRY_ATK_SPEED = Math.max(1, CRY.atkSpeed || 1);
+const CRY_MOVE = CRY.moveSpeed || 1, WALL_MOVE = WALL.moveSpeed || 1, RALLY_MOVE = RALLY.moveSpeed || 1;
+const WALL_DMG = WALL.dmgTaken ?? 1, WALL_ARROW = WALL.arrowTaken ?? WALL_DMG;
+
+/** Boruyla verilen emir hâlâ geçerli mi: süresi dolmadı ve asker başka emir almadı */
+const isRallied = (c, u) => u.ralUntil > c.elapsed && u.ralSeq === u.cmdSeq;
+
+/** Yürüyüş hızı çarpanı: nara ve boru hızlandırır (üst üste binmez, güçlüsü sayılır), kalkan duvarı yavaşlatır.
+ *  Gözle sürülen komutana uygulanmaz: hızı istemci de öngörür (control.js → tickControl). */
+function moveMult(c, u) {
+  const now = c.elapsed;
+  let m = u.cryUntil > now ? CRY_MOVE : 1;
+  if (RALLY_MOVE > m && isRallied(c, u)) m = RALLY_MOVE;
+  return u.wallUntil > now ? m * WALL_MOVE : m;
+}
+
+/** Kalkan duvarındaki birimin aldığı hasar; ok kalkanda kalırsa istemciye bildirilir */
+function wallDamage(c, u, dmg, isRanged) {
+  if (!(u.wallUntil > c.elapsed)) return dmg;
+  if (isRanged) c._pushEvent({ type: 'arrowBlock', unitId: u.id, x: Number(u.wx.toFixed(1)), y: Number(u.wy.toFixed(1)) });
+  return Math.max(1, Math.round(dmg * (isRanged ? WALL_ARROW : WALL_DMG)));
+}
 
 /** İstemci arayüzü için yetenek tanımları: { commander: { warcry: {...}, breach: {...} } } */
 const abilityConfig = () => Object.fromEntries(heroKinds().map((k) => [k, HERO_DEFS[k].abilities || {}]));
@@ -248,6 +271,9 @@ module.exports = {
   controlFields: Control.controlFields,
   botUseAbilities,
   abilityConfig,
+  isRallied,
+  moveMult,
+  wallDamage,
   CRY_ATK_SPEED,
   HERO_DEFS,
   registerHero,
