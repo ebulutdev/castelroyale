@@ -6,7 +6,8 @@
 //   units.near(x, z, r, out) -> n   out[0..n-1] = r metre içindeki canlı birimler (kendi komutanın hariç), ayırmasız, sırasız.
 //   units.get(id) -> kayıt | null      units.screenHead(id) -> { x, y, visible, dist } (tuvale göre CSS pikseli; hep aynı nesne)
 // Kayıt (yalnız oku, saklama): { id, kind, owner, rel (0 benim, 1 müttefik, 2 düşman), x, y, z (ayak, m), yaw, vx, vz, speed (m/sn),
-//   hp, mhp, r (gövde yarıçapı, m), h (boy, m), state (sunucudaki), atkAt (son vuruşunun indiği an, fp.now) }
+//   hp, mhp, r (gövde yarıçapı, m), h (boy, m), state (sunucudaki), atkAt (son vuruşunun indiği an, fp.now),
+//   wind (süren hazırlığın boyu, ms; 0 = yok), hitAt (hazırlık sürüyorsa darbenin ineceği an), target (kime vuracağı, birim kimliği) }
 import * as THREE from '../../vendor/three.module.js';
 import { fp, on } from './state.js';
 import { lx2x, ly2z, yawFromFacing, LX, LY } from './coords.js';
@@ -23,6 +24,13 @@ const CAP = 1024, CAP_LO = 360, CAP_FAR = 480, CAP_HI = 40, CAP_SHADOW = 160, CA
 const HI_BUDGET = 26;         // aynı anda en çok bu kadar yakın ayrıntı; aşılırsa yakın mesafesi kendiliğinden kısalır
 const STRIDE = 1.5;           // koşuda bacak açısı büyütülür: gerçek hızda adım sıklığı doğal kalsın
 const MAX_CADENCE = 4.2;      // çevrim/sn
+// At dört ve tırıs klipleri koşudan türetilir: open = bacak açısı katı, air = havada kalma katı, len = bir çevrimde alınan yol (m)
+const HORSE = {
+  knight: { trot: { open: 0.9, air: 1.1, len: 1.3 }, run: { open: 1.35, air: 1.6, len: 2.4 }, trotFrom: 1.4, runFrom: 4.2 },
+  commander: { walk: { open: 1, air: 1, len: 0.81 }, trot: { open: 0.6, air: 1.1, len: 1.7 }, run: { open: 1, air: 1.3, len: 2.9 }, trotFrom: 1.8, runFrom: 5 },
+};
+const SNAP_MS = 170;          // hazırlıkta silah kalkıp bekler, darbeden bu kadar önce iner
+const GUARD_D = 9;            // komutana bu kadar yakın düşman gardını alır (m)
 const LEAD_MS = 60;           // ileri kestirim bu kadar geriden gelir: duran birim az taşar
 const CORPSE_SEC = 4.2, SINK_SEC = 1.3;
 const ENEMY = 2;
@@ -75,6 +83,72 @@ function widenStride(anim, bones, clip, k) {
   }
   for (let f = 0; f < clip.n; f++) { const dy = lows[f] - low(f); for (let b = 0; b < B; b++) anim[at(f, b) + 7] += dy; }
   return chains.reduce((s, c) => s + reach(c), 0) / before;
+}
+
+const LEGS = ['fl', 'fr', 'bl', 'br'];
+/**
+ * Dörtnal: bacağın yere bastığı süre k kat kısalır, havadaki süresi uzar; hızlı at adımını sıklaştırmadan daha çok yol alır.
+ * Bacaklar ayrı ayrı yeniden zamanlanır, kalçaya bağlı kalır. Dönen: bacak başına basma ortası, yarı süresi (kare) ve toynak ucu (kemikte)
+ */
+function gallop(pack, kind, anim, bones, clip, k) {
+  const B = bones.length, n = clip.n, src = anim.slice(), pos = pack.get(`${kind}.lo.pos`), ext = pack.get(`${kind}.lo.ext`), scale = pack.meta.units[kind].lo.ext / 32767;
+  const at = (f, b) => ((clip.at + (f % n + n) % n) * B + b) * 12;
+  return LEGS.map((leg) => {
+    const hip = bones.indexOf(`h_${leg}`), shin = bones.indexOf(`hk_${leg}`), P = [];
+    for (let i = 0; i < pos.length / 3; i++) if (ext[i * 4] === shin) P.push([pos[i * 3] * scale, pos[i * 3 + 1] * scale, pos[i * 3 + 2] * scale]);
+    const height = (p, f) => { const o = at(f, shin); return src[o + 4] * p[0] + src[o + 5] * p[1] + src[o + 6] * p[2] + src[o + 7]; };
+    // Basma: toynak alçakta ve geriye gidiyor (öne savrulurken de yere yakın geçebilir)
+    const depth = (p, f) => { const o = at(f, shin); return src[o + 8] * p[0] + src[o + 9] * p[1] + src[o + 10] * p[2] + src[o + 11]; };
+    const y = Array.from({ length: n }, (_, f) => { const p = P.reduce((m, q) => (height(q, f) < height(m, f) ? q : m)); return depth(p, f + 1) > depth(p, f) ? height(p, f) : 9; });
+    const low = Math.min(...y), down = (f) => y[(f % n + n) % n] < low + 0.045;
+    let a = y.indexOf(low), z = a;
+    while (down(a - 1) && z - a < n - 2) a--;
+    while (down(z + 1) && z - a < n - 2) z++;
+    const mid = (a + z) / 2, half = (z - a + 1) / 2, h = half / k, m = Math.round(mid);
+    for (let f = 0; f < n; f++) {
+      const rel = f - mid - n * Math.round((f - mid) / n), d = Math.abs(rel);
+      const from = mid + Math.sign(rel) * (d <= h ? d * k : half + (d - h) * (n / 2 - half) / (n / 2 - h)), f0 = Math.floor(from), t = from - f0;
+      for (const b of [shin, hip]) {
+        const o = at(f, b), p = at(f0, b), q = at(f0 + 1, b), H = at(f, hip), h0 = at(f0, hip), h1 = at(f0 + 1, hip);
+        for (let j = 0; j < 12; j++) anim[o + j] = src[p + j] * (1 - t) + src[q + j] * t + (j % 4 === 3 ? src[H + j] - src[h0 + j] * (1 - t) - src[h1 + j] * t : 0);
+      }
+    }
+    const tip = P.filter((p) => height(p, m) < y[(m % n + n) % n] + 0.015), c = (j) => tip.reduce((s, p) => s + p[j], 0) / tip.length;
+    return { hip, shin, mid, half: h, tip: [c(0), c(1), c(2)] };
+  });
+}
+
+/** Basan toynak yerde sabit kalır: gövde bir çevrimde len metre ilerlerken toynak aynı hızla geriye gider. Basmayan toynak yerden kesilir (kalça ve diz açısı çözülür) */
+function plant(anim, bones, clip, legs, len) {
+  const B = bones.length, n = clip.n;
+  const turn = (o, a, y0, z0, y1, z1) => {               // kemiği (y0, z0) çevresinde döndür, o noktayı (y1, z1)'e taşı
+    const s = Math.sin(a), q = Math.cos(a);
+    for (let j = 0; j < 4; j++) {
+      const y = anim[o + 4 + j] - (j === 3 ? y0 : 0), z = anim[o + 8 + j] - (j === 3 ? z0 : 0);
+      anim[o + 4 + j] = q * y - s * z + (j === 3 ? y1 : 0); anim[o + 8 + j] = s * y + q * z + (j === 3 ? z1 : 0);
+    }
+  };
+  for (const { hip, shin, mid, half, tip } of legs) {
+    const at = (f, b) => ((clip.at + (f % n + n) % n) * B + b) * 12;
+    const z = (f) => { const o = at(f, shin); return anim[o + 8] * tip[0] + anim[o + 9] * tip[1] + anim[o + 10] * tip[2] + anim[o + 11]; };
+    const Z = Array.from({ length: n }, (_, f) => z(f)), zAt = (f) => { const i = Math.floor(f), t = f - i; return Z[(i % n + n) % n] * (1 - t) + Z[((i + 1) % n + n) % n] * t; }, zm = zAt(mid);
+    for (let f = 0; f < n; f++) {
+      const rel = f - mid - n * Math.round((f - mid) / n), past = Math.abs(rel) - half, end = Math.sign(rel) * half;
+      const oh = at(f, hip), ok = at(f, shin), hy = anim[oh + 7], hz = anim[oh + 11], ky = anim[ok + 7], kz = anim[ok + 11];
+      const py = anim[ok + 4] * tip[0] + anim[ok + 5] * tip[1] + anim[ok + 6] * tip[2] + ky, pz = Z[f];
+      const a = Math.hypot(ky - hy, kz - hz), b = Math.hypot(py - ky, pz - kz);
+      const ty = (past <= 0 ? 0 : Math.max(py, 0.075 * Math.min(1, past / 1.5))) - hy;
+      const tz = (past <= 0 ? zm + len * rel / n : pz + (zm + len * end / n - zAt(mid + end)) * Math.max(0, 1 - past / 3)) - hz;
+      const d = Math.min(a + b - 0.004, Math.hypot(ty, tz)), to = Math.atan2(tz, ty), bend = Math.acos(clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1));
+      const side = (ky - hy) * (pz - hz) - (kz - hz) * (py - hy) > 0 ? -1 : 1, ka = to + side * bend;
+      const wrap = (q) => q - 2 * Math.PI * Math.round(q / (2 * Math.PI));
+      const h1 = wrap(ka - Math.atan2(kz - hz, ky - hy)), ny = Math.cos(ka) * a, nz = Math.sin(ka) * a;
+      const s1 = wrap(Math.atan2(Math.sin(to) * d - nz, Math.cos(to) * d - ny) - Math.atan2(pz - kz, py - ky));
+      turn(oh, h1, hy, hz, hy, hz);
+      const s = Math.sin(h1), q = Math.cos(h1), y = ky - hy, x = kz - hz;
+      turn(ok, s1, ky, kz, hy + q * y - s * x, hz + s * y + q * x);
+    }
+  }
 }
 
 /** Örnek verisi: tek iç içe tampon; her karede yalnız kullanılan bölümü yüklenir */
@@ -180,15 +254,29 @@ function packVerts(pack, pre, scale) {
 
 async function loadKind(kind, root) {
   const pack = await loadPack(`assets/fp/unit_${kind}.kfp`), u = pack.meta.units[kind];
-  const anim = pack.get(`${kind}.anim`).slice(), B = u.bones.length;
-  const grow = widenStride(anim, u.bones, u.clips.run, STRIDE);
-  const tex = new THREE.DataTexture(anim, B * 3, u.frames, THREE.RGBAFormat, THREE.FloatType);
+  const B = u.bones.length, H = HORSE[kind], src = pack.get(`${kind}.anim`), rows = u.frames + (H ? u.clips.run.n : 0);
+  const anim = new Float32Array(rows * B * 12), clips = { ...u.clips };
+  anim.set(src);
+  let grow = 1;
+  if (H) {                                     // tırıs, koşunun kopyasından; paketin kendi kaydına dokunulmaz
+    const R = u.clips.run;
+    clips.trot = { ...R, at: u.frames };
+    anim.copyWithin(u.frames * B * 12, R.at * B * 12, (R.at + R.n) * B * 12);
+    for (const g of ['walk', 'trot', 'run']) {
+      if (!H[g]) continue;
+      const legs = gallop(pack, kind, anim, u.bones, clips[g], H[g].air);
+      widenStride(anim, u.bones, clips[g], H[g].open);
+      plant(anim, u.bones, clips[g], legs, H[g].len);
+    }
+  } else grow = widenStride(anim, u.bones, u.clips.run, STRIDE);
+  const tex = new THREE.DataTexture(anim, B * 3, rows, THREE.RGBAFormat, THREE.FloatType);
   tex.needsUpdate = true;
   const def = (defs[kind] = {
-    kind, rim: kind.startsWith('wolf') ? -0.4 : -1, clips: u.clips,   // rim: tüylü ağda kenar parlaması kısık
+    kind, rim: kind.startsWith('wolf') ? -0.4 : -1, clips,   // rim: tüylü ağda kenar parlaması kısık
     tex, h: HEIGHT[kind], w: WIDTH[kind],
-    walkLen: u.speed.walk * u.clips.walk.dur, runLen: u.speed.run * grow * u.clips.run.dur,    // bir çevrimde alınan yol, m
-    runFrom: u.speed.walk * 1.25,
+    walkLen: u.speed.walk * u.clips.walk.dur, runLen: H ? H.run.len : u.speed.run * grow * u.clips.run.dur,    // bir çevrimde alınan yol, m
+    trotLen: H ? H.trot.len : 0, trotFrom: H ? H.trotFrom : 0, runFrom: H ? H.runFrom : u.speed.walk * 1.25,
+    guard: kind.startsWith('wolf') ? false : true,
   });
   for (const lod of ['hi', 'lo']) {
     // Komutanın uzak ağında mızrak sapı kaybolmuş: mızrak yakın ağdan gelir
@@ -235,7 +323,7 @@ function makeRec() {
     clip: '', phase: 0, A0: 0, A1: 0, tA: 0, B0: 0, B1: 0, tB: 0, w: 0, wk: 0, at01: 0,   // oynayan klip (A) ve sönmekte olan önceki (B)
     ac: null, rate: 0, bc: null, b01: 0, bRate: 0,       // A ve B'nin klipleri, saniyede aldıkları yol: geçişte önceki klip de oynamayı sürdürür
     acc: 0, step: 0, was: 0, snap: true, gx: 0, gz: 0, gy: 0, slope: 0,              // son pozdan beri geçen süre; hemen poz iste; zeminin son okunduğu yer
-    hitAt: -1e9, hurtAt: 0, stunAt: 0, cd: 900, striking: false, hurt: 0, skill: 0, flash: 0, hpGhost: 1, barT: 0,
+    wind: 0, target: 0, dir: 1, hitAt: -1e9, hurtAt: 0, stunAt: 0, cd: 900, striking: false, hurt: 0, skill: 0, flash: 0, hpGhost: 1, barT: 0,
     dead: false, deadAt: 0, kx: 0, kz: 0, lod: 1, dist: 0, show: false, cast: 0,          // lod: 2 yakın, 1 orta, 0 uzak; cast: gölge 0..1
   };
 }
@@ -250,6 +338,7 @@ function spawnRec(u) {
   r.vx = r.vz = r.tvx = r.tvz = r.speed = r.ex = r.ez = 0;
   if (u.s === 'walk' || u.s === 'run') { r.tvx = u.fx * (st?.speed ?? 56) / LX; r.tvz = u.fy * (st?.speed ?? 56) / LY; }
   r.hurtAt = r.stunAt = 0;
+  r.wind = r.target = 0; r.dir = 1;
   r.clip = ''; r.w = 0; r.phase = r.rnd; r.hitAt = r.atkAt = -1e9; r.striking = r.dead = false; r.state = '';
   r.hurt = r.skill = r.flash = r.barT = 0; r.lod = 1; r.dist = 0; r.show = false;
   r.ac = r.bc = null; r.acc = r.rnd * RATE_T[3]; r.snap = true;                              // pozlar aynı kareye yığılmasın
@@ -349,7 +438,7 @@ function onState(st, ctx) {
       if (u.s === 'hurt') r.hurtAt = now;
       const stun = r.state === 'hurt' && now - r.hurtAt > 450;      // sersemlikten kalktı: sunucu da hazırlık payı verir (recover)
       if (stun) r.stunAt = now;
-      if (u.s === 'attack' && (stun || now - r.hitAt > r.cd * 1.6)) r.hitAt = now - r.cd + strikeLead(r);      // vuruştan önce silahını kaldırır
+      if (u.s === 'attack' && !r.wind && (stun || now - r.hitAt > r.cd * 1.6)) r.hitAt = now - r.cd + strikeLead(r);      // vuruştan önce silahını kaldırır
       if (u.s === 'hurt' && r.hurt <= 0 && now - r.hitAt > r.cd * 1.2) startHurt(r);
       r.state = u.s; r.snap = true;
     }
@@ -373,7 +462,9 @@ function closest(kind, own, lx, ly, max, gone) {
     const r = list[i];
     if (r.kind !== kind || r.owner !== own || (gone ? r.seen !== -packetNo || r.dead : r.seen !== packetNo)) continue;
     const d = (r.sx - x) ** 2 + (r.sz - z) ** 2;
-    if (d < bd) { bd = d; best = r; }
+    // Hazırlığı şu an biten, yanındakinden önce gelir
+    const e = !gone && r.wind && Math.abs(performance.now() - r.hitAt) < 200 ? d - 1.5 : d;
+    if (d < max * max && e < bd) { bd = e; best = r; }
   }
   return best;
 }
@@ -381,13 +472,25 @@ function closest(kind, own, lx, ly, max, gone) {
 function strike(r) {
   const now = performance.now(), since = now - r.hitAt, gap = now - r.atkAt;
   if (r.stunAt < r.atkAt && gap > r.cd * 0.6 && gap < r.cd * 1.6 && gap > 300) r.cd += (gap - r.cd) * 0.5;     // gerçek vuruş aralığı (tik yuvarlaması, nara)
-  r.hitAt = now + (r.striking || Math.abs(since) < 120 ? 0 : 60);        // hazırlıksız yakalandıysa silah 60 ms'de iner
+  // Hazırlığı bildirilen darbe zaten zamanında indi; hazırlıksız yakalandıysa silah 60 ms'de iner
+  if (!r.wind || since < 0 || since > 180) r.hitAt = now + (r.striking || Math.abs(since) < 120 ? 0 : 60);
   r.atkAt = now; r.snap = true;
 }
 
 function onEvent(ev) {
   let r;
   switch (ev.type) {
+    case 'windup':                                        // sunucu darbenin ineceği anı önceden bildirir (fp_crowd.js)
+      if (!(r = byId.get(ev.unitId))) break;
+      r.target = ev.targetId; r.snap = true;
+      if (ev.ms > 0) { r.wind = ev.ms; r.hitAt = performance.now() + ev.ms; r.hurt = 0; }
+      else if (r.wind) { r.wind = 0; r.hitAt = -1e9; }
+      break;
+    case 'parry':                                         // savuşturulan silahı geri savrulur
+      if (!(r = byId.get(ev.attackerId)) || r.dead) break;
+      r.wind = 0; r.hitAt = -1e9; startHurt(r);
+      r.ex += Math.sin(r.yaw) * 0.22; r.ez += Math.cos(r.yaw) * 0.22;
+      break;
     case 'melee': r = closest(ev.kind, ev.o, ev.x0, ev.y0, 1.6, false); if (r) strike(r); break;
     case 'proj': if (ev.kind === 'arrow' && (r = closest('archer', ev.o, ev.x0, ev.y0, 0.9, false))) strike(r); break;
     case 'death':
@@ -416,6 +519,7 @@ function onHit(h) {
 
 // ---------------------------------------------------------------- kare
 
+const GAIT = { walk: true, trot: true, run: true };
 const FAST = 14;               // acil geçişte süren geçişin bitirilme hızı, 1/sn
 
 /** Ekrandaki poz sönmeye başlar (B), yenisi üstüne biner */
@@ -435,14 +539,14 @@ function setClip(r, name, blendSec, urgent) {
     r.at01 = r.was;                                     // sönen klip kaldığı yerden sürer
     fadeFrom(r, blendSec);
   } else r.w = 0;
-  if (!((name === 'walk' || name === 'run') && (r.clip === 'walk' || r.clip === 'run'))) r.phase = name === 'idle' || name === 'walk' || name === 'run' ? r.rnd : 0;
+  if (!(GAIT[name] && GAIT[r.clip])) r.phase = name === 'idle' || GAIT[name] ? r.rnd : 0;
   r.clip = name; r.ac = null;
   return true;
 }
 
 function keepClip(r) {
   r.at01 = r.was + r.rate * r.step;
-  if (r.clip === 'idle' || r.clip === 'walk' || r.clip === 'run') r.phase = r.at01;
+  if (r.clip === 'idle' || GAIT[r.clip]) r.phase = r.at01;
   else if (r.at01 > 1) r.at01 = 1;                      // tek atımlık hareket başa sarmasın
   const rate = r.rate;
   setFrames(r, r.ac);
@@ -497,6 +601,19 @@ function animate(r) {
   // Vuruş çevrimi: darbe karesi olay anına, sonraki hazırlık bir sonraki darbeye oturur; arada gardını tutar
   const a = C.attack, dur = Math.min(a.dur * 1000, r.cd);
   let s = now - r.hitAt;
+  if (r.wind > 0) {
+    // Okunur hazırlık: silah kalkar, tepede bekler, son anda iner; darbe karesi sunucunun vurduğu ana oturur
+    if (s < 0) {
+      r.striking = true;
+      if (!setClip(r, 'attack', 0.12, true)) { keepClip(r); return; }
+      const top = a.hit * 0.62;
+      if (s > -SNAP_MS) { const q = 1 + s / SNAP_MS; r.at01 = top + (a.hit - top) * q * q; }
+      else { const q = clamp01((r.wind + s) / (r.wind - SNAP_MS + 1) * 1.5); r.at01 = top * q * (2 - q); }
+      setFrames(r, a);
+      return;
+    }
+    if (s >= (1 - a.hit) * dur) r.wind = 0;
+  }
   if (r.state === 'attack' && s > r.cd * 1.4) { r.hitAt += r.cd; s -= r.cd; }
   const follow = s < (1 - a.hit) * dur, ready = r.state === 'attack' && r.cd - s < a.hit * dur;
   r.striking = follow || ready;
@@ -507,12 +624,21 @@ function animate(r) {
     return;
   }
   if (r.speed > (r.clip === 'idle' ? 0.45 : 0.25)) {
-    const run = r.speed > D.runFrom * (r.clip === 'run' ? 0.85 : 1);
-    if (!setClip(r, run ? 'run' : 'walk', 0.18)) { keepClip(r); return; }
-    const back = -r.vx * Math.sin(r.yaw) - r.vz * Math.cos(r.yaw) < 0 ? -1 : 1;
-    r.phase += back * Math.min(MAX_CADENCE, r.speed / (run ? D.runLen : D.walkLen)) * step;      // adım, gerçekten alınan yola bağlı
+    const gait = r.speed > D.runFrom * (r.clip === 'run' ? 0.85 : 1) ? 'run' : D.trotLen && r.speed > D.trotFrom * (r.clip === 'trot' ? 0.85 : 1) ? 'trot' : 'walk';
+    if (!setClip(r, gait, 0.18)) { keepClip(r); return; }
+    // Yana adımda yön ileri geri titremesin: ancak belirgin geri (ya da ileri) gidişte değişir
+    const ahead = -r.vx * Math.sin(r.yaw) - r.vz * Math.cos(r.yaw);
+    if (Math.abs(ahead) > r.speed * 0.35) r.dir = ahead < 0 ? -1 : 1;
+    r.phase += r.dir * Math.min(MAX_CADENCE, r.speed / (gait === 'run' ? D.runLen : gait === 'trot' ? D.trotLen : D.walkLen)) * step;      // adım, gerçekten alınan yola bağlı
     r.at01 = r.phase;
-    setFrames(r, run ? C.run : C.walk);
+    setFrames(r, C[gait]);
+    return;
+  }
+  // Komutanın karşısında sıra bekleyen düşman kılıcını indirmez: gardında hafifçe salınır
+  if (D.guard && r.rel === ENEMY && r.dist < GUARD_D && r.state === 'idle') {
+    if (!setClip(r, 'attack', 0.2)) { keepClip(r); return; }
+    r.at01 = 0.035 + 0.035 * Math.sin(now * 0.0024 + r.rnd * 6.3);
+    setFrames(r, a);
     return;
   }
   const idle = r.state === 'idle2' && C.idle2 ? 'idle2' : r.state === 'trapped' ? 'hurt' : 'idle';
@@ -589,6 +715,15 @@ function label(r) {
   if (hero && bar > 0.02 && r.own.row >= 0) {
     const o = plate(3, r);
     if (o >= 0) { a[o + 6] = r.own.row; a[o + 7] = 0; a[o + 8] = a[o + 9] = a[o + 10] = 1; a[o + 11] = bar; }
+  }
+  // Silahını kaldıran düşman: kısa kehribar ok, darbeye dek dolar (kalabalıkta kimin vuracağı seçilsin)
+  if (r.wind > 0 && foe && now < r.hitAt && r.target === fp.heroId) {
+    const o = plate(1, r), q = 1 - (r.hitAt - now) / r.wind;
+    if (o >= 0) {
+      a[o + 1] += 0.1; a[o + 4] *= 1.25 + 0.35 * q; a[o + 5] *= 1.25 + 0.35 * q; a[o + 6] = a[o + 7] = 0;
+      a[o + 8] = 1; a[o + 9] = 0.42 - 0.3 * q; a[o + 10] = 0.03; a[o + 11] = Math.min(1, q * 5);
+    }
+    return;
   }
   // Can çubuğu görünmeyen düşmanın üstünde küçük kızıl flama: hangi kümenin düşman olduğu bir bakışta okunur
   if (foe && !hero) {
