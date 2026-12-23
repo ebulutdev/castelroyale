@@ -8,14 +8,14 @@ const { abilities: { warcry } } = require('./commander');
 
 // Saldırı dengesi (istemciye config.heroControl.combat olarak gider). Süreler oyun saniyesi, reach metre, cone tam açı (derece).
 //   hit: basıştan darbeye · dur: salınımın görünen süresi · max: en çok hedef · dmg: komutanın temel hasarının katı
-//   shove: geri itme (m) · stagger: sersemletme (sn)
+//   shove: geri itme (m) · stagger: sersemletme (sn) · recover: sersemlikten sonra, vurmadan önce silahını kaldırma süresi (oyuncu görüp karşılasın)
 const CONFIG = {
   swings: [
     { cd: 0.46, hit: 0.15, dur: 0.52, reach: 3.1, cone: 44, dmg: 0.68, stamina: 2, max: 1, stagger: 0, shove: 0 },      // itiş
     { cd: 0.5, hit: 0.18, dur: 0.58, reach: 2.7, cone: 116, dmg: 0.68, stamina: 3, max: 3, stagger: 0, shove: 0 },      // sağdan savuruş
     { cd: 0.8, hit: 0.3, dur: 0.86, reach: 2.9, cone: 160, dmg: 1.1, stamina: 5, max: 4, stagger: 0.25, shove: 0.35 },  // geniş ağır biçiş
   ],
-  heavy: { cd: 1.15, hit: 0.36, dur: 1.1, reach: 3.3, cone: 70, dmg: 1.7, stamina: 24, max: 2, stagger: 0.8, shove: 1 },
+  heavy: { cd: 1.15, hit: 0.36, dur: 1.1, reach: 3.3, cone: 70, dmg: 1.7, stamina: 24, max: 2, stagger: 0.8, recover: 0.35, shove: 1 },
   comboWindow: 0.6,       // bekleme bittikten sonra komboyu sürdürme payı
   falloff: 0.42,          // sıradaki her hedefe bir öncekinin bu katı
   tiredMult: 0.6,         // nefes yetmezse hafif vuruşun gücü (ağır saldırı hiç yapılamaz)
@@ -23,15 +23,18 @@ const CONFIG = {
   bodyPad: 0.4,           // hedef gövdesinin yarıçapı (m): menzile eklenir
   guard: 0.12,            // darbeden bu kadar sonra kalkan yeniden kalkar
   block: { arc: 140, reduce: 0.75, reduceRanged: 0.85, stamina: 4, perDmg: 0.35, tiredReduce: 0.35 },
-  parry: { window: 0.25, stagger: 1.1, rearm: 0.6, riposte: 1.6, riposteSec: 2.5 },
+  parry: { window: 0.25, stagger: 0.8, recover: 0.35, rearm: 0.6, riposte: 1.6, riposteSec: 2.5 },
 };
 const SLACK = 0.18;       // ağ titremesi payı; bir vuruş erken gelse de ortalama hız artmaz (readyAt birikir)
+const BREATH_SLACK = 3;   // istemcinin öngördüğü nefes en çok bu kadar sapar (net.js STM_DEAD)
 const AIM_LEAD = 1.2;     // istemcinin bildirdiği konum sunucununkinden en çok bu kadar (m) sayılır
 const HERO_STAGGER_GAP = 2;   // rakip komutan arka arkaya sersemletilemez
 const RAD = Math.PI / 180;
 
 const buf = [], cands = [];
 const r1 = (v) => Number(v.toFixed(1));
+/** İstemciden gelen sayı: Number() ilkel değere çevrilemeyen nesnede ({toString:1}) fırlatır */
+const num = (v) => (typeof v === 'number' ? v : NaN);
 /** blitz.js structExclRadius ile aynı (mantıksal birim) */
 const structRadius = (code) => (code === 99 ? 23 : code >= 11 ? 15.5 : 9.5);
 /** blitz.js structLogicalCenter ile aynı */
@@ -82,7 +85,7 @@ function stun(c, u, o, A) {
     sec *= 0.5;
   }
   o.staggerUntil = Math.max(o.staggerUntil || 0, c.elapsed + sec);
-  o.atkTimer = Math.max(o.atkTimer || 0, sec);
+  o.atkTimer = Math.max(o.atkTimer || 0, sec + (A.recover || 0));
   const g = Control.ground(u.fx, u.fy), nx = o.wx + u.fx / g * A.shove, ny = o.wy + u.fy / g * A.shove;
   if (c._zoneAt(nx, ny, o.zoneId) !== o.zoneId || c.nav.isTerrainBlocked(nx, ny, c.lakesFrozen) || c._findBlockingWall(o, nx, ny)) return;
   o.wx = nx; o.wy = ny;
@@ -99,15 +102,15 @@ function attack(c, p, u, payload) {
 
   // Kombo sırasını sunucu tutar: atlanan ya da geciken adım baştan başlar
   const haste = (u.cryUntil || 0) > c.elapsed ? warcry.atkSpeed : 1;
-  let step = heavy ? 4 : Math.max(1, Math.min(3, Math.floor(Number(payload.step)) || 1));
+  let step = heavy ? 4 : Math.max(1, Math.min(3, Math.floor(num(payload.step)) || 1));
   if (!heavy && step > 1 && (F.step !== step - 1 || t - CONFIG.swings[step - 1].hit / haste > F.readyAt + CONFIG.comboWindow + SLACK)) step = 1;
   const A = heavy ? CONFIG.heavy : CONFIG.swings[step - 1];
   const start = t - A.hit / haste;
   if (start < F.readyAt - SLACK) return { error: 'Henüz hazır değil.' };
-  const tired = k.stamina < A.stamina;
-  if (heavy && tired) return { error: 'Nefesin tükendi.' };
+  const lack = A.stamina - k.stamina, tired = !heavy && lack > 0;
+  if (heavy && lack > BREATH_SLACK) return { error: 'Nefesin tükendi.' };
 
-  const fx = Number(payload.fx), fy = Number(payload.fy), fl = Math.hypot(fx, fy);
+  const fx = num(payload.fx), fy = num(payload.fy), fl = Math.hypot(fx, fy);
   if (fl > 0.01 && fl < 1e6) { k.fx = u.fx = fx / fl; k.fy = u.fy = fy / fl; }
   F.readyAt = Math.max(start, F.readyAt) + A.cd / haste;
   F.step = heavy ? 0 : step;
@@ -123,9 +126,9 @@ function attack(c, p, u, payload) {
 
   // Darbe istemcinin gördüğü yerden sayılır; uzak konum bildirimi kısalır, duvarın ötesine geçemez
   let ox = u.wx, oy = u.wy;
-  const lead = Control.ground(Number(payload.x) - ox, Number(payload.y) - oy);
+  const px = num(payload.x), py = num(payload.y), lead = Control.ground(px - ox, py - oy);
   if (lead > 0.01 && lead < 1e6) {
-    const m = Math.min(1, AIM_LEAD / lead), ax = ox + (payload.x - ox) * m, ay = oy + (payload.y - oy) * m;
+    const m = Math.min(1, AIM_LEAD / lead), ax = ox + (px - ox) * m, ay = oy + (py - oy) * m;
     if (lineClear(c, ox, oy, ax, ay)) { ox = ax; oy = ay; }
   }
 
@@ -191,7 +194,7 @@ function modifyIncoming(c, attacker, u, dmg, isRanged) {
   if (!k.block || !attacker || el < F.guardAt || u.dash || (u.staggerUntil || 0) > el) return dmg;
   const dx = (attacker.wx - u.wx) / Control.LX, dz = (attacker.wy - u.wy) / Control.LY, d = Math.hypot(dx, dz);
   const cos = d < 0.3 ? 1 : (dx * k.fx / Control.LX + dz * k.fy / Control.LY) / (d * Control.ground(k.fx, k.fy));
-  if (cos < Math.cos(B.arc * RAD / 2)) return dmg;
+  if (!(cos >= Math.cos(B.arc * RAD / 2))) return dmg;      // bozuk yön (NaN) kalkan sayılmaz
 
   // Savuşturma: kalkan yakın darbeden hemen önce kalktı (ok yalnız kalkanda kalır, yoksa kale oklarına karşı ölümsüz olunurdu).
   // rearm, tuşu titreterek sürekli savuşturmayı önler.
@@ -201,7 +204,7 @@ function modifyIncoming(c, attacker, u, dmg, isRanged) {
       F.riposteUntil = el + P.riposteSec;
       const sec = attacker.hero ? P.stagger * 0.5 : P.stagger;
       attacker.staggerUntil = Math.max(attacker.staggerUntil || 0, el + sec);
-      attacker.atkTimer = Math.max(attacker.atkTimer || 0, sec);
+      attacker.atkTimer = Math.max(attacker.atkTimer || 0, sec + P.recover);
     }
     c._pushEvent({ type: 'parry', unitId: u.id, attackerId: attacker.id ?? null, x: r1(u.wx), y: r1(u.wy) }, true);
     return 0;
