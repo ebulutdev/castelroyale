@@ -7,6 +7,8 @@ const KIND = 'commander';
 let deps = null;
 const cfg = (id) => store.config?.heroAbilities?.[KIND]?.[id];
 const mine = () => store.players?.[store.myPlayerId]?.heroes?.[KIND];
+/** Sayacı yalnız değişince yaz: aynı yazıyı yeniden atamak da DOM'u kirletir */
+function setNum(el, v) { const n = el.querySelector('.hb-num'); if (n.textContent !== v) n.textContent = v; }
 const heroUnit = () => (store.units || []).find((u) => u.o === store.myPlayerId && u.t === KIND);
 
 export function setupHeroBar(d) {
@@ -83,12 +85,12 @@ export function updateHeroBar() {
   const face = $('hbHero');
   face.classList.toggle('dead', !h.alive);
   face.style.setProperty('--hp', String(u ? Math.max(0, Math.min(1, u.hp / Math.max(1, u.mhp))) : 0));
-  face.querySelector('.hb-num').textContent = h.alive ? '' : String(h.respawnLeft ?? '');
+  setNum(face, h.alive ? '' : String(h.respawnLeft ?? ''));
   for (const b of bar.querySelectorAll('[data-ability]')) {
     const id = b.dataset.ability, ab = cfg(id), left = h.ab?.[id] || 0;
     b.classList.toggle('cooling', left > 0 || !h.alive);
     b.classList.toggle('aiming', store.abilityAim === id);
     b.style.setProperty('--cd', String(ab ? Math.min(1, left / ab.cd) : 0));
-    b.querySelector('.hb-num').textContent = left > 0 ? String(left) : '';
+    setNum(b, left > 0 ? String(left) : '');
   }
 }

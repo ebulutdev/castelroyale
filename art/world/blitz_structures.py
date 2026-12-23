@@ -352,6 +352,9 @@ def _build_c_lumber(coll, tier=1, seed=530):
         mb.cyl((0.45, 0.78, 0.0), (0.45, 0.78, 0.34), 0.18, 0.16, 10, (0.46, 0.30, 0.15), 'wood')
         mb.cyl((0.45, 0.78, 0.36), (0.72, 0.88, 0.72), 0.022, 0.018, 6, wood, 'wood')
         mb.box(0.40, 0.74, 0.30, 0.56, 0.82, 0.44, (0.66, 0.64, 0.60), 'metal')
+        # Çatısı ahşap: kimin olduğu bu flama ile duvardaki bezden okunur
+        flag(mb, (-0.72, -0.15, 1.20), 0.62, tc)
+        banner(mb, 0.125, -0.42, 0.04, 0.20, 0.72, tc, face='x')
         mb.build('c_lumber', coll, bevel=0.006)
     elif tier == 2:
         # Sv.2: Testere sundurması + ahşap kereste tezgâhı + taş temel + düzenli kütük yığını

@@ -533,11 +533,13 @@ async function upload(L, ctx) {
   mesh.frustumCulled = false;
   g.boundingSphere = new THREE.Sphere();
   scene.add(mesh);
+  L.up = g;                    // hiç çizilmeyen görünümün tamponlarını da dropLook bırakabilsin
+  let n = 0;
   for (const x of [L.tint, L.mask, ...L.trees.buffers]) {
     await nextFrame();
     if (!group) return;
     if (x.isTexture) { R.initTexture(x); continue; }
-    g.setAttribute('position', x);
+    g.setAttribute('b' + n++, x);
     const old = R.getRenderTarget();
     R.setRenderTarget(target); R.render(scene, cam); R.setRenderTarget(old);
   }
@@ -577,7 +579,7 @@ function endFade() {
 }
 
 function dropLook(L) {
-  L.tint.dispose(); L.mask.dispose();
+  L.tint.dispose(); L.mask.dispose(); L.up?.dispose();
   for (const c of L.trees.chunks) { c.mesh.geometry.dispose(); c.cards?.geometry.dispose(); }
   L.trees.root.removeFromParent();
 }

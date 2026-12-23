@@ -31,6 +31,8 @@ export const fp = {
     run: false,
     attack: false, attackEdge: false,   // sol tık basılı / bu karede basıldı
     block: false, blockEdge: false,     // sağ tık
+    skill: '',          // bu karede basılan yetenek: 'warcry' | 'shieldwall' | 'quake' | 'rally' | 'breach' | ''
+    warcryEdge: false, breachEdge: false,   // skill'in eski karşılığı; combat.js skill'e geçince kalkar
     yawRate: 0, pitchRate: 0,           // rad/sn, silah salınımı için
   },
 
@@ -52,7 +54,7 @@ export const fp = {
   hitStop: 0,           // sn; YALNIZ viewmodel.js animasyonunu tutar, başka hiçbir şeyi durdurmaz
 
   // Ortam. Yazan: sky.js
-  env: { season: 'spring', night: 0, snow: 0, rain: 0, wind: 0.3 },
+  env: { season: 'spring', night: 0, snow: 0, rain: 0, wind: 0.3, storm: 0, cover: 0 },   // storm: tipi, cover: birikmiş kar (0..1)
 };
 
 const subs = new Map();

@@ -2,6 +2,7 @@
 import { store, mapKey } from '../store.js';
 import { sfx } from '../sfx.js';
 import { ContinentTileStreamer } from '../mapTiles.js';
+import { QuadGfx } from '../worldfx.js';
 import { WORLD_SCALE } from './base.js';
 import { GpuWeatherLayer } from '../weather_gpu.js';
 import { SHADE_N, SHADE_M, cloudField, cloudOffset, rainAt, stormAt } from '../weather.js';
@@ -133,7 +134,7 @@ export default {
       const prevTo = this._lastToSeason;
       const prevA = Phaser.Math.Clamp(this._seasonBlendVisual || 0, 0, 1);
       this._lastFromSeason = st.from;
-      if (prevFrom && prevFrom !== st.from && prevTo === st.from && prevA < 0.998) {
+      if (prevFrom && prevFrom !== st.from && prevTo === st.from && prevA > 0.6 && prevA < 0.998) {   // prevA küçükse zaman atladı (arkada kalan sekme): doğrudan yeni görünüm
         this._seasonCarry = { season: prevFrom, a: 1 - prevA };
         this._seasonBlendVisual = 0;   // yeni geçiş, taşınan katman sönünce 0'dan yumuşakça başlar
       } else {
@@ -191,7 +192,10 @@ export default {
     // değişirse (geçiş alfası 0.5'i aşınca / mevsim sınırı) tüm zemin tek karede başka renge sıçrıyordu.
     // Yalnız gece neredeyse bittiğinde (ya da hiç başlamamışken) baskın mevsime geçilir.
     const nWant = blendOn && !live && a > 0.5 ? st.to : st.from;
-    const nSeason = (this._nightSeasonLatch && nA > 0.02) ? this._nightSeasonLatch : nWant;
+    // Kilit yalnız o an gösterilen mevsimlerden biriyse geçerli: sekme uzun süre arkada kalıp bir geceden ötekine
+    // atlayınca kış gecesi sonbahar zemininde kalıyordu.
+    const held = this._nightSeasonLatch;
+    const nSeason = held && nA > 0.02 && (held === st.from || held === st.to) ? held : nWant;
     this._nightSeasonLatch = nSeason;
     this.nightMapSeason = nSeason;
     const nKey = dn && nA > 0.002 && dn.hasNightTiles(nSeason) ? `${nSeason}_n` : null;
@@ -384,7 +388,7 @@ export default {
     }
 
     // Süzülen 3 martı silüeti
-    this.atmoGfx = this.add.graphics().setDepth(4860);
+    this.atmoGfx = new QuadGfx(this, 4860);
     this.seabirds = [
       { cx: 0.16, cy: 0.16, rx: 0.12, ry: 0.08, speed: 0.16, phase: 0.4, wingPh: 0.0 },
       { cx: 0.84, cy: 0.22, rx: 0.11, ry: 0.09, speed: -0.14, phase: 2.3, wingPh: 2.1 },

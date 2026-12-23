@@ -32,6 +32,8 @@ interface GameModeState {
   // Çıkış AYNI karede biter; oyun saati, soket ve store.elapsed hiçbir geçişte durmaz.
   // Olay: on('mode', (yeni, eski) => …)
 }
+// fp.in.skill: SkillId | ''    bu karede basılan yetenek (Q E R F G); yalnız bir kare dolu. warcryEdge / breachEdge eski addır, combat.js skill'e geçince kalkar
+// fp.env (yazan sky.js): { season, night, snow, rain, wind, storm, cover }    storm: tipi, cover: birikmiş kar (0..1)
 
 // Komutan yetenekleri: RTS ve FPS aynı olayı yollar, sunucu doğrular
 type SkillId = 'warcry' | 'shieldwall' | 'quake' | 'rally' | 'breach';
@@ -46,15 +48,26 @@ interface UnitRenderState {
   x; y; fx; fy; hp; mhp; s: state; sq; st: 'd'|'r'|'a'; z: zoneId; vl: vetLvl;
   hr?: 1; cr?: 1;             // kahraman · nara etkisinde
   sw?: 1; br?: 1; ral?: 1;    // YENİ: kalkan duvarında · hücum karşılama (brace) duruşunda · boruyla kilitli
-  fp?: 1; stm?; bl?: 1; pn?;  // komutan gözü (yönetilen komutan)
+  fp?: 1; stm?; bl?: 1; pn?; sg?: 1;  // komutan gözü (yönetilen komutan); sg: sersem, yürüyemez
+  fm: 0|1; wk: 0|1; hs;       // zorunlu yürüyüş · kış hastası · iyileşme durumu
 }
+// sw, br, ral daha yayınlanmıyor (Dalga 2). Yeni alan tek yere yazılır: snapshot.js → UNIT_FIELDS (yönetilen komutanınki control.js → FIELDS);
+// istemci adları tam paketten öğrenir, netState.js değişmez. undefined dönen alan pakete girmez.
 
 // server/net_config.js
 interface NetworkTickConfig {
   tickMs: number; calmBroadcastTicks: number; combatBroadcastTicks: number;
-  // Fark paketi: { continentId, seq, base, … } — istemci netState.receiveState ile TAM duruma açar;
-  // store.* ve fp modüllerinin gördüğü biçim değişmez. Taban kaçırılırsa istemci tam paket ister.
+  delta: boolean;             // false = hep tam paket
+  maxQueued: number;          // soketin kuyruğunda bundan çok paket varsa yayın atlanır, hat açılınca tam paket gider
+  maxRewindMs: number;        // vuruş tespitinde en çok bu kadar geriye bakılır
+  // Fark paketi: { continentId, seq, base, u, ur, s, sr, sa, p, pr, wd, … } (biçimi snapshot.js'in başında).
+  // İstemci netState.receiveState(paket, soket) ile TAM duruma açar; store.* ve fp modüllerinin gördüğü biçim değişmez.
+  // Taban kaçırılırsa istemci 'continent:resync' yollar, tam paket gelir.
 }
+
+// server/heroes/control.js — konum geçmişi (vuruş tespiti için). out yeniden kullanılır, ayırma yok
+posAt(c, unit, msAgo, out);   // birimin msAgo önceki yeri → out.x, out.y; geçmiş yoksa şimdiki yeri
+seenAt(c, hero, other, out);  // other'ın, komutanı süren oyuncunun EKRANINDA durduğu yer (heroInput'taki s, a alanlarından; en çok maxRewindMs)
 ```
 
 Yeni savaş olayları (sunucu → istemci, `events[]`): `shieldwall`, `quake`, `rally` (yukarıdaki SkillEvent) · `brace {unitId, targetId, x, y}` ·
@@ -82,7 +95,7 @@ FPS diğer: fare bakış · WASD/oklar yürü · Shift koş (koşarken sol tık 
 
 ## 3. Performans anayasası
 1. `update` / `render` / paket yolunda **ayırma yok**: `new`, `{}`/`[]` sabiti, `map/filter/forEach/spread`, kapanış, metin birleştirme, `Math.hypot`. Geçici değer modül düzeyinde bir kez kurulur.
-2. Mermi, ok, parçacık, kılıç izi, hasar yazısı, ses: **yalnız sabit boyutlu havuzdan** (`fp/mathpool.js → Pool`; RTS'te Phaser grubu). Havuz doluysa en eskisi yeniden kullanılır.
+2. Mermi, ok, parçacık, kılıç izi, hasar yazısı, ses: **yalnız sabit boyutlu havuzdan** (`fp/mathpool.js → Pool`; RTS'te `worldfx.js → SlotPool`). Havuz doluysa en eskisi yeniden kullanılır.
 3. DOM: karede `innerHTML` yok, ölçü okuma (`getBoundingClientRect`, `offset*`) yok; yalnız değişen değer yazılır; hareket `transform`/`opacity` ile.
 4. Bütçe (1080p, RTX 5070 Ti, 8'li harita, 250+ birim): kare p99 ≤ 17,5 ms (60 Hz), ana iş parçacığı ≤ 5 ms/kare, geçişte 50 ms üstü kare yok, çöp toplama duraklaması ≤ 2 ms.
 5. Sunucu tiki: ortalama ≤ 8 ms, en uzun ≤ 40 ms (300 birim).
@@ -119,14 +132,14 @@ DALGA 1
 9  fp/input.js fp/guard.js fp/camera.js fp/dive.js fp/motion.js fp/exit.js fp/eye.js sc/fpbridge.js
 10 fp/units.js fp/cull.js fp/renderer.js
 11 fp/mathpool.js fp/juice.js fp/audio.js fp/audio_synth.js fp/combat.js fp/hud.js fp/hud_data.js client/js/unitfx.js client/js/worldfx.js client/js/battlefeel.js client/js/sfx.js sc/combat.js
-12 fp/index.js fp/jobs.js fp/pack.js fp/state.js fp/coords.js client/js/perf.js client/js/scene.js sc/camera.js sc/borders.js client/js/mapTiles.js client/js/daynight.js client/js/fog.js
+12 fp/index.js fp/jobs.js fp/pack.js fp/state.js fp/coords.js client/js/perf.js client/js/scene.js sc/camera.js sc/borders.js sc/gpu.js client/js/unclaimed_data.js client/js/mapTiles.js client/js/daynight.js client/js/fog.js
 13 art/build_assets.py art/units_anim.py art/preview.py art/check_renders.py art/run_* art/units/* art/world/* art/commander/* art/ui/* art/fp/common.py art/fp/export_map.py
 14 fp/structures.js fp/structures_data.js art/fp/export_structs.py client/assets/fp/struct_* client/assets/fp/detail_*
 15 fp/units_mat.js fp/viewmodel.js art/fp/export_units.py art/fp/export_viewmodel.py client/assets/fp/unit_* client/assets/fp/fp_rider*
 16 sc/structures.js sc/units.js sc/base.js client/assets/sprites/* client/assets/manifest.json
 17 fp/ground.js fp/ground_data.js fp/flora.js fp/flora_data.js fp/sky.js fp/water.js fp/weather.js sc/world.js client/js/weather.js client/js/weather_gpu.js client/js/seasons.js art/fp/make_ground.py client/assets/fp/map_* client/assets/fp/ground_* client/assets/fx/*
 DALGA 2
-1  fp/index.js fp/state.js fp/exit.js fp/dive.js fp/guard.js fp/jobs.js fp/pack.js sc/fpbridge.js sc/camera.js client/js/scene.js
+1  fp/index.js fp/state.js fp/exit.js fp/dive.js fp/guard.js fp/jobs.js fp/pack.js sc/fpbridge.js sc/camera.js client/js/scene.js sc/gpu.js client/js/unclaimed_data.js
 2  fp/combat.js fp/input.js fp/motion.js fp/net.js h/fp_combat.js h/control.js t/fp_combat.test.js t/fp_control.test.js t/fp_net.test.js
 3  h/abilities.js h/commander.js h/index.js fp/skills.js client/js/heroBar.js server/index.js server/snapshot.js server/net_config.js t/heroes.test.js t/skills.test.js
 4  server/unit_mechanics.js server/unit_abilities.js server/economy_config.js server/blitz.js scripts/test-unit-mechanics.js t/unit_abilities.test.js t/borders.test.js t/unit_orders.test.js
@@ -147,23 +160,49 @@ Dalga birleştiricisi, dalganın bütün ajanları bittikten sonra tek başına 
 Dalga 3'te testerlar kod yazmaz; bulguyu `owner` alanıyla ilgili ajana yollar, düzeltmeyi o ajan yapar.
 
 ## 6. Bilinen hatalar ve darboğazlar (tarama: 23 Aralık 2026)
-| # | Bulgu | Ajan |
-|---|---|---|
-| 1 | `continent:state` paketi 8'li maçta ~80 KB; 36 KB'si değişmeyen yapı verisi, savaşta saniyede 10 kez | 7 |
-| 2 | Aynı komutanı iki sekme sürebilir: `possess` socket.id'ye bağlı değil | 7 |
-| 3 | 44 kişilik orduya emir = tek tikte 128–138 ms (`_assignGroupPaths` her birliğe ayrı yol arar) | 8 |
-| 4 | Komutanın FPS'te vurduğu sınır ötesi düşman karşılık veremiyor (bedava vuruş) | 5 |
-| 5 | Kalabalığa dalan komutan 5–20 sn'de ölüyor; düşman hep birlikte vuruyor | 5 |
-| 6 | Bazı dağ etekleri FPS'te düz çimen görünür ama sunucuda engeldir (harita 4: x 128,5–129,5 z 43,8–44,3; m8'de kenarın %3,1'i) | 17 |
-| 7 | `zoneEdgesGfx` (77.400 komut) ve `tacticalBorderGfx` (47.127) her karede yeniden üçgenleniyor: yakın bakışta karenin yarısı | 12 |
-| 8 | Uzak RTS bakışı 693 çizim çağrısı, 9,8 ms; `sortByDepth` her karede | 12 |
-| 9 | `daynight.js` 45–74 ms/sn ve 34 ms'lik tepe (`_redrawUnclaimed` bulanıklığı) | 12 |
-| 10 | `mapTiles.js` karoyu `<img>`'den yüklüyor: 40–80 ms takılma; `fetch → createImageBitmap` ~3 ms | 12 |
-| 11 | FPS ön yüklemesi maçın 3,5. saniyesinde ~50 ms'lik tek kare; arayüzün ilk boyanması | 12 |
-| 12 | FPS karesinde 86,6 KB ayırma (units, structures, flora) | 10, 14, 17 |
-| 13 | Atlı, 6,8 m/sn üstünde ayak kaydırıyor | 5 (Dalga 2) |
-| 14 | FPS'te ağacın içinden geçerken görüş tamamen kapanıyor | 17 |
-| 15 | Kale ile bitişik yapının köşesinde istemci/sunucu itmesi 0,5 m ayrışıyor | 9 |
-| 16 | Saplı ok, yapı yıkılınca havada kalabilir (9 sn) | 11 |
-| 17 | `barriers.js`, `fog.js` hiçbir yerden çağrılmıyor; `barriers.js` olmayan `other`'ı içe aktarıyor (`npm run check`'in tek hatası) | 8 |
-| 18 | `updateGameHud` 4,7 ms/sn, paket başına DOM işi | 8 → 23 |
+| # | Bulgu | Ajan | Dalga 1 sonu |
+|---|---|---|---|
+| 1 | `continent:state` paketi 8'li maçta ~80 KB; 36 KB'si değişmeyen yapı verisi, savaşta saniyede 10 kez | 7 | çözüldü: fark paketi |
+| 2 | Aynı komutanı iki sekme sürebilir: `possess` socket.id'ye bağlı değil | 7 | çözüldü |
+| 3 | 44 kişilik orduya emir = tek tikte 128–138 ms (`_assignGroupPaths` her birliğe ayrı yol arar) | 8 | çözüldü |
+| 4 | Komutanın FPS'te vurduğu sınır ötesi düşman karşılık veremiyor (bedava vuruş) | 5 | **açık** |
+| 5 | Kalabalığa dalan komutan 5–20 sn'de ölüyor; düşman hep birlikte vuruyor | 5 | **açık** |
+| 6 | Bazı dağ etekleri FPS'te düz çimen görünür ama sunucuda engeldir (harita 4: x 128,5–129,5 z 43,8–44,3; m8'de kenarın %3,1'i) | 17 | büyük bölümü çözüldü |
+| 7 | `zoneEdgesGfx` (77.400 komut) ve `tacticalBorderGfx` (47.127) her karede yeniden üçgenleniyor: yakın bakışta karenin yarısı | 12 | çözüldü: `gpu.js → pisir` |
+| 8 | Uzak RTS bakışı 693 çizim çağrısı, 9,8 ms; `sortByDepth` her karede | 12 | çözüldü: 40–50 çağrı, ~3 ms |
+| 9 | `daynight.js` 45–74 ms/sn ve 34 ms'lik tepe (`_redrawUnclaimed` bulanıklığı) | 12 | çözüldü |
+| 10 | `mapTiles.js` karoyu `<img>`'den yüklüyor: 40–80 ms takılma; `fetch → createImageBitmap` ~3 ms | 12 | çözüldü |
+| 11 | FPS ön yüklemesi maçın 3,5. saniyesinde ~50 ms'lik tek kare; arayüzün ilk boyanması | 12 | çözüldü |
+| 12 | FPS karesinde 86,6 KB ayırma (units, structures, flora) | 10, 14, 17 | çözüldü; kalan three.js'in kendi ayırması |
+| 13 | Atlı, 6,8 m/sn üstünde ayak kaydırıyor | 5 (Dalga 2) | **açık** |
+| 14 | FPS'te ağacın içinden geçerken görüş tamamen kapanıyor | 17 | çözüldü |
+| 15 | Kale ile bitişik yapının köşesinde istemci/sunucu itmesi 0,5 m ayrışıyor | 9 | çözüldü (kalenin itme merkezi) |
+| 16 | Saplı ok, yapı yıkılınca havada kalabilir (9 sn) | 11 | çözüldü |
+| 17 | `barriers.js`, `fog.js` hiçbir yerden çağrılmıyor; `barriers.js` olmayan `other`'ı içe aktarıyor (`npm run check`'in tek hatası) | 8 | hata çözüldü; dosyalar duruyor, hâlâ çağıran yok |
+| 18 | `updateGameHud` 4,7 ms/sn, paket başına DOM işi | 8 → 23 | ana bölümü çözüldü; kalanı 23 |
+
+## 7. Dalga 1'den notlar
+**Havuzlar.** Göz modu: `fp/mathpool.js → Pool`. Kuşbakışı: `worldfx.js → SlotPool` (efekt, mermi, yazı) ve `QuadGfx` (`Graphics` yerine; dönüşüm yığını ve degrade yok).
+`mathpool.js` kuşbakışından alınmaz, three.js'i de indirtir. Asker sprite'ları `sc/units.js`'te havuzludur: `destroy()` çağırma, `_freeUnitSprites` kullan; sprite'a alan eklersen geri verilirken sıfırla.
+
+**Görünürlük.** `fp/cull.js`: init'te `set = cull.set(n)`, yer değişince `set.put(…)`, her kare `cull.test(ctx, set, n, uzak)`, sonra `set.vis[i]` / `set.dist[i]`. Ayrıntı dosyanın başında.
+
+**Paket.** Birim, yapı ve oyuncu nesneleri paketler arasında aynı nesnedir, yerinde güncellenir. Eski değerle karşılaştıracaksan değeri kopyala, nesneyi saklama.
+
+**Kuşbakışı çizimi.** `sc/gpu.js`, `base.js → TEAM_COLOR_FS` metnini alıp kendi gölgelendiricisine katar: `void main() {`, `outTintEffect` ve `gl_FragColor` adları kalmalı.
+Takım rengi `tintFill`'deki FX kodudur; `setTint` onu siler, renk verirken `_applyFx` / `_applyStructFx` kullan. `_red` görselleri yalnız gölgelendirici kurulamazsa indirilir.
+Az değişen çizgi `pisir(gfx)` ile ekran kartında durur; her karede değişen çizim pişirilmez.
+
+**Denemeler.** `browser.mjs` fare kilidini her zaman taklit eder; gerçek kilidi açma. Soğuk Chrome profilinde ilk çıkış bir kez ~90 ms sürebilir (tarayıcının gölgelendirici derlemesi).
+Komut paneli girişten önce çizilmişse, yani oyundaki gibi komutan seçilerek girilmişse, görülmedi.
+
+**Dalga 2'ye kalan istekler**
+| Ajan | İş |
+|---|---|
+| 2 | `fp/combat.js` yetenekleri `fp.in.skill`'den okusun; sonra `state.js` ve `input.js`'ten `warcryEdge` / `breachEdge` kalksın. Şimdilik Q ve F nara, G yarma yapar; E ve R boştur |
+| 3 | `shieldwall`, `quake`, `rally` sunucuda yok; `sw`, `br`, `ral` alanları `UNIT_FIELDS`'e eklenecek |
+| 5 | §6'daki 4, 5 ve 13 |
+| 6 | `hitscan.js` hedefin yerini `Control.seenAt` ile alsın (yardımcı hazır ve testli, vuruşa bağlı değil); testiyle birlikte |
+| 23 | Göz modu ipucu satırına yeni tuşlar (sunucu yetenekleri hazır olunca) |
+
+Sahiplik tablosunda adı geçmeyen iki yeni dosya var: `client/js/scene/gpu.js` ve `client/js/unclaimed_data.js`. Orkestratör sahip atayana kadar donuktur.

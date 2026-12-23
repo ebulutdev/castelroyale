@@ -26,6 +26,8 @@ Bağlantı önce three.js için hazırdır (eksen çevirme gerekmez).
   `<ad>.anim` = f4, `frames × kemik × 12` (satır düzeninde 3×4 matris). Klip karesi = `at + i` (i < n = 20). Model önü -Z.
   Komutan kemikleri: root, hbody, hneck, hhead, htail, h_fl/fr/bl/br, hk_*, r_spine, r_head, r_cape, r_shR, r_elR, r_wrR (mızrak), r_shL, r_elL (kalkan).
 - **Yapı** `struct_<ad>.kfp` + `.webp`: `pos` (i2×3/32767×`meta.ext`), `nrm`, `ext` (u1×4: metal, pürüz, takım maskesi, ışıma), `uv` (u2×2/65535, v yukarı), `idx`; `meta.top`, `meta.rad`.
+  Parça bilgisi: `part` (u2, üçgen başına parça no), `prt` (u1×8, parça başına malzeme sınıfı, damar ekseni, kopma sırası…; `export_structs.py`'nin başında).
+  Yakın ayrıntı katmanları `detail_struct.webp`. Üretim: `--only=ad` modeli yeniden pişirir, `--parca` yalnız parça bilgisini ekler, `--ayrinti` yalnız ayrıntı dokusunu çizer.
   Merkez = hücre merkezi (2×2 kamplarda gx+0.5, gy+0.5). Adlar: `tower_1..5` (kale, kod 99), `camp_{knight,archer,mine,cook}_{1..5}` (11–14), `scout_1..5` (15), `lumber_1..5` (16),
   `outpost_1..5` (17), `wall_{wood,stone}_{post,px,nx,py,ny}` (kod 1, 2), `def_{archer,fire,double,catapult}` (kod 3–6), `den`, `den_ruined`, `totem`, `trap`, `trap_sprung`.
   Kale, kamp, duvar, savunma kulesi ölçek 1; diğerleri 2B oyundaki ölçek × `manifest.blitz_structures[ad].k`.
@@ -54,7 +56,7 @@ Her modül `export default` ile şu nesneyi verir (kullanmadığı işlevi yazma
 `ctx = { THREE, renderer, scene, root, camera, canvas, hudRoot, store, socket, toast, quality, ground, collide, pools }`
 - `ctx.ground.height(x, z)` → yürünebilir zemin yüksekliği (köprü ve buz dahil); `ctx.ground.blocked(x, z)` → arazi engeli.
 - `ctx.collide(x, z, r, out)` → itilmiş konum `out.x/out.z` (yapı, ağaç, arazi).
-- `ctx.quality = { tier:'high'|'balanced'|'eco', pixelRatio, shadows, shadowSize, grass (0..1), drawDist, unitHiDist }`
+- `ctx.quality = { tier:'high'|'balanced'|'eco', pixelRatio, shadows, shadowSize, grass (0..1), drawDist, unitHiDist, unitFarDist, shadowDist, version }`: `unitFarDist`'ten sonra sade ağ, `shadowDist`'e kadar gerçek gölge; ayar değişince `version` artar
 
 Kare sırası: input → motion → combat → net → ground → sky → flora → structures → units → viewmodel → juice → dive/camera → render → hud → audio.
 Bir modül yoksa ya da hata verirse index.js onu atlar ve konsola bir kez yazar; diğerleri çalışmayı sürdürür.
@@ -68,7 +70,8 @@ Yük nesneleri yeniden kullanılır: dinleyici saklamak istediğini kopyalar.
 | Olay | Yön | İçerik |
 |---|---|---|
 | `continent:possess` | → ack | `{ on }` → `{ ok, unitId, x, y, fx, fy, stamina }` ya da `{ error }` |
-| `continent:heroInput` | → ack yok, ≤ 20 Hz | `{ n, x, y, fx, fy, r, b }`: sıra no, tahmin edilen konum (mantıksal), bakış yönü, koşu, blok |
+| `continent:heroInput` | → ack yok, ≤ 20 Hz | `{ n, x, y, fx, fy, r, b, s, a }`: sıra no, tahmin edilen konum (mantıksal), bakış yönü, koşu, blok, eldeki son paketin sırası ve yaşı (ms) |
+| `continent:resync` | → ack yok | istemci fark paketinin tabanını kaçırdı: sonraki yayın tam paket olur |
 | `continent:heroAttack` | → ack | `{ n, step, heavy, x, y, fx, fy }` → `{ ok, step, hits:[{k,id,dmg,kill,x,y}], cd, stamina }` ya da `{ error }` |
 | `continent:heroAbility` | var olan | nara `warcry`, yarma `breach` (yön = bakış) |
 
@@ -79,9 +82,9 @@ istemci aynı `config.heroControl` değerleriyle öngörür ve yumuşakça düze
 
 ## 8. Kontroller
 Fare: bakış · WASD/oklar: hareket · Shift: koşu (dayanıklılık) · Sol tık: 3 vuruşluk kombo · Sağ tık basılı: kalkan; darbeden hemen önce basılırsa savuşturma ·
-Kalkan açıkken sol tık: ağır saldırı · F: nara · G: yarma · ESC ya da E: kuşbakışına dön. Komutanın silahı mızrak ve kalkandır (2B modeliyle aynı), atlıdır.
+Kalkan açıkken sol tık: ağır saldırı · Q E R F G: yetenek (`fp.in.skill`, tek kare dolu; tablo `AGENTS_CONTRACT.md` §2) · `[` `]`: fare hızı · ESC: kuşbakışına dön (E artık çıkış değil). Komutanın silahı mızrak ve kalkandır (2B modeliyle aynı), atlıdır.
 
-## 9. Dosya sahipliği
+## 9. Dosya sahipliği (eski; geçerlisi `AGENTS_CONTRACT.md` §5)
 | Ajan | Dosyalar |
 |---|---|
 | 1 Mimari | `fp/index.js`, `main.js`, `store.js`, `heroBar.js`, `server/heroes/control.js`, `server/heroes/index.js`, `server/index.js`, `server/blitz.js`, `server/test/fp_control.test.js` |
@@ -121,11 +124,21 @@ Kalkan açıkken sol tık: ağır saldırı · F: nara · G: yarma · ESC ya da 
 - `loadPack` adresi mutlak adrese çevirir; aynı dosyayı isteyen herkes aynı paketi (ve aynı `meta`yı) alır.
 - `on()`'un döndürdüğü bırakma işlevi olay sürerken de çağrılabilir; sıradaki abone atlanmaz.
 - Sunucuda komutan girdisinin sayıları `control.js → num` ile süzülür (sayı olmayan yok sayılır). `holdUntil` kaldırıldı.
+- Birim, yapı ve oyuncu nesneleri paketler arasında aynı nesnedir, yerinde güncellenir (`netState.js`). Eski değerle karşılaştıran değeri kopyalar.
+  Yapının `ug` alanı 4 değerdir: hedef seviye, kalan sn, toplam sn, bitiş (oyun saati).
+- Sunucuda `control.js → posAt(c, u, msAgo, out)` birimin geçmişteki yerini, `seenAt(c, komutan, u, out)` oyuncunun ekranındaki yerini verir. Vuruş tespiti henüz kullanmıyor.
+- `fp.env.storm` tipi, `fp.env.cover` birikmiş kar (0..1); yazan sky.js.
+- `ground.tracks`, `ground.foot`, `ground.mapColor` uniform nesneleridir: iz dokusu, penceresi (flora.js bağlar) ve harita rengi (water.js okur).
+- Sis ve bulut gölgesi sky.js'te ortaktır (`fpFog[4]`, `fpShade`): `fog: true` olan ışıklı malzeme ikisini de kendiliğinden alır.
+- Rüzgâr, yağmur, tipi ve bulut deseni iki bakışta aynıdır, tek kaynak `client/js/weather.js`: `WIND_X`, `WIND_Z`, `rainAt`, `stormAt`, `cloudField`, `cloudOffset`.
+- `motion.rockTop(x, z, pay)`: kayanın tepe yüksekliği (dive.js). Kaya ve engel hazırlığı `motion_data.js`'te, ayrı iş parçacığında.
 - Sınır kuralı komutan gözünde de geçerlidir: emirsiz düşman bölge çizgisinin ötesindeki komutanı kovalamaz, yalnız menzilindeyse karşılık verir.
 
 ## 12. Başarım kuralları (ön hazırlık oyunun karesini tutmaz)
 - Ağır hazırlık `<modül>_data.js` içindeki `build(iş)`'tedir ve `jobs.js → compute()` ile ayrı iş parçacığında çalışır; sonuç düz dizi ya da ImageBitmap'tir, kopyalanmadan devredilir. Bu dosyalar `document`'e dokunmaz.
 - Ana iş parçacığında kalan uzun iş `slicer()` ile dilimlenir, tek parça ağır adımdan önce `await turn()` yazılır (modüller aynı karede üst üste binmez).
 - Doku `pack.js → loadTexture / loadBitmap` ile çözülür (`TextureLoader` çözmeyi ana iş parçacığında yapar). Dizi dokusu katman katman yüklenirken `generateMipmaps` değiştirilmez: three dokuyu boş baştan kurar.
-- `stage.compiled()`: derlenen gölgelendiriciler ekran kartında hazır olana kadar bekler. `ground.heightTex`: zeminin yükseklik dokusu, flora.js de bunu okur.
+- `stage.compiled()`: derlenen gölgelendiriciler ekran kartında hazır olana kadar bekler. `ground.heightTex`: zeminin yükseklik dokusu (R metre, G engel örtüsü), flora.js de bunu okur.
 - Kare ve paket yolunda `Math.hypot` yerine `mathpool.js → hypot`; `Map`/`Set` üstünde `for…of` yerine düz liste (ikisi de her çağrıda bellek ayırır).
+- Kalabalık çizen modül neyin görüneceğini `cull.js`'e sorar: `cull.set(n)` init'te bir kez, `set.put(…)` yer değişince, `cull.test(ctx, set, n, uzak)` her kare, sonra `set.vis[i]` / `set.dist[i]`.
+  Her kare değişen yeri `set.data`'ya doğrudan yaz (kesirli değiştirge bellek ayırır). Gölgesi kadraja düşebilen nesnede `{ frustum: false }`.

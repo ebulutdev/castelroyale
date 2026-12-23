@@ -19,7 +19,7 @@ export default {
     const loop = this.game.loop;
     this._fpLoopCb = loop.callback;
     loop.callback = () => {};
-    this._fpPack = 0;
+    this._fpPack = this._fpRound = 0;
     this._fpLast = [];         // komutanın ölüm olayları: fpWake oynatır
     this._fpSeasonAt = performance.now();
     for (const u of this.unitSprites.values()) u.fpHold = null;   // önceki dönüşün tutması yenisine karışmasın
@@ -145,44 +145,19 @@ export default {
 
   /**
    * Birinci şahıstaki hafif eşitleme: iş 10 pakete (~1 sn) bölünür, her pakete tek parça düşer.
-   * Böylece kare bütçesi yenmez, fpWake'e de yalnız son saniyenin farkı kalır.
+   * Böylece kare bütçesi yenmez, fpWake'e de yalnız son saniyenin (yapılarda son 3 saniyenin) farkı kalır.
    */
   _fpSyncLight() {
-    this._uploadTile();
+    this.tileStreamer?.drain();
     const n = this._fpPack = (this._fpPack + 1) % 10;
     if (n === 1 || n === 6) {
       this._syncUnits();
       for (const u of this.unitSprites.values()) { u.curX = u.targetX; u.curY = u.targetY; }
-    } else if (n === 3) this._syncStructures();
+    } else if (n === 3) {
+      if ((this._fpRound = (this._fpRound + 1) % 3) === 0) this._syncStructures();
+    }
     else if (n === 5) { this._syncWolfDens(); this._syncTraps(); }
     else if (n === 8) this._fpFollow();
-  },
-
-  /**
-   * Çözülmüş harita karolarından en çok birini ekran kartına yükle (kuşbakışında karede, birinci şahısta pakette bir).
-   * <img>'den doku yüklemek ana iş parçacığını 30-60 ms kilitliyordu; aynı dosyadan (önbellek) ImageBitmap ayrı iş
-   * parçacığında çözülür ve ~3 ms'de yüklenir. Karo akışı (mapTiles.js) bu yüzden kendisi yükleme yapmaz.
-   */
-  _uploadTile() {
-    const ts = this.tileStreamer;
-    if (!ts) return;
-    for (const q of ts._uploadQ) {
-      if (q.file) continue;
-      q.file = q.img;
-      fetch(q.e.url).then((r) => r.blob()).then(createImageBitmap).then((b) => { q.img = b; q.ready = true; }, () => { q.ready = true; });
-    }
-    const q = ts._uploadQ[0];
-    if (q?.ready) {
-      ts.uploadsPerFrame = 1;
-      ts._drainUploads();
-      if (ts._uploadQ[0] !== q && q.img !== q.file) {
-        // Çözülmüş kopya (~13 MB) ekran kartında: bellekte dosyanın kendisi kalsın (bağlam yenilenirse ondan yüklenir)
-        const src = this.textures.exists(q.key) ? this.textures.get(q.key).source[0] : null;
-        if (src?.glTexture?.pixels === q.img) src.glTexture.pixels = src.image = src.source = q.file;
-        q.img.close();
-      }
-    }
-    ts.uploadsPerFrame = 0;
   },
 
   /** Birinci şahısta ses/efekt üretilmez; yalnız oyuncunun bilmesi gereken bildirimler iletilir */
