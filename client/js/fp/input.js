@@ -1,6 +1,8 @@
 // Komutan gözü girdisi: fare kilidi, bakış, tuşlar ve düğmeler. Yazdığı alanlar: fp.in.* ve fp.p.yaw / fp.p.pitch.
-// Olaylar yalnız biriktirir; hepsi karede bir kez update içinde uygulanır (attackEdge, blockEdge, warcryEdge,
-// breachEdge tam bir kare true kalır). Dinleyiciler enter'da eklenir, exit'te kalkar.
+// Olaylar yalnız biriktirir; hepsi karede bir kez update içinde uygulanır (attackEdge, blockEdge tam bir kare true kalır).
+// fp.in.skill: bu karede basılan yetenek ('warcry' | 'shieldwall' | 'quake' | 'rally' | 'breach'), yoksa ''.
+//   warcryEdge / breachEdge eski adlardır: combat.js skill'e geçene kadar Q ve F nara, G yarma yapar.
+// Dinleyiciler enter'da eklenir, exit'te kalkar; çıkışta basılı kalanların artığını kuşbakışından önce afterKey/afterMouse yutar.
 import { fp, MODE } from './state.js';
 import { clamp } from './mathpool.js';
 
@@ -10,21 +12,23 @@ const BASE = 0.0021;            // hassasiyet 1 iken bir fare adımı kaç radya
 const SENS_KEY = 'kule_fp_sens';
 const JUMP = 320;               // 16 ms'de bundan büyük adım insan eli değildir (kilit alınırken / odak dönerken sürücü sıçraması)
 const RELOCK_MS = 1350;         // Chrome, ESC'den sonra ~1,25 sn yeni kilit vermez
+const CALM_MS = 350;            // oyuncunun istemediği çıkıştan (ölüm…) sonra savrulan tıklamalar kuşbakışına işlemez
 
 // Fiziksel tuş -> eylem (klavye düzeninden bağımsız)
-const KEYS = {
-  KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
-  ShiftLeft: 'run', ShiftRight: 'run', KeyF: 'warcry', KeyG: 'breach',
-};
-const SWALLOW = new Set(['Space', 'Tab', 'AltLeft', 'Slash', 'Quote', 'Backspace']);   // tarayıcının kaydırma/odak/arama tuşları
+const MOVE = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight']);
+const SKILL = { KeyQ: 'warcry', KeyE: 'shieldwall', KeyR: 'quake', KeyF: 'rally', KeyG: 'breach' };
+const PASS = new Set(['F5', 'F11', 'F12']);     // tarayıcıya bırakılanlar; ötekiler (Ctrl+S, Ctrl+D, F3, Alt…) savaşı bölmesin
 
 const down = new Set();         // basılı fiziksel tuşlar: W ve ↑ birlikteyken birini bırakmak yürüyüşü kesmez
 let ctx = null;
 let on = false;                 // dinleyiciler ekli
 let locked = false, pending = false, free = false;   // free: tarayıcı kilidi hiç vermiyor, kilitsiz bakış
-let rejects = 0, retry = 0;
+let raw = true;                 // unadjustedMovement destekleniyor
+let rejects = 0, retry = 0, askedAt = 0, rejectAt = 0, openAt = 0;   // openAt: ESC'den sonra kilidin yeniden istenebileceği an
 let dx = 0, dy = 0, lastMove = 0, ignoreUntil = 0;
-let edgeA = false, edgeB = false, edgeW = false, edgeG = false;
+let edgeA = false, edgeB = false, skill = '', skill2 = '';     // skill2: aynı karede basılan ikinci yetenek, sonraki kareye
+let btn = 0, ctrl = false, wanted = false, calmUntil = 0;       // basılı fare düğmeleri; Ctrl basılı; çıkışı oyuncu istedi
+fp.in.skill = '';
 let sens = clamp(Number(read()) || 1, 0.2, 5);
 
 function read() { try { return localStorage.getItem(SENS_KEY); } catch { return null; } }
@@ -39,8 +43,10 @@ function setSens(v) {
 function release() {
   down.clear();
   dx = dy = 0;
-  edgeA = edgeB = edgeW = edgeG = false;
+  edgeA = edgeB = false;
+  skill = skill2 = '';
   const i = fp.in;
+  i.skill = '';
   i.active = i.run = i.attack = i.attackEdge = i.block = i.blockEdge = i.warcryEdge = i.breachEdge = false;
   i.fwd = i.right = i.yawRate = i.pitchRate = 0;
 }
@@ -48,16 +54,19 @@ function release() {
 // ---------------------------------------------------------------- fare kilidi
 
 function lock() {
-  if (!on || locked || pending) return;
-  pending = true;
+  const now = performance.now();
+  if (!on || locked || (pending && now - askedAt < RELOCK_MS)) return;      // yanıtsız kalan istek fareyi ölü bırakmaz
   clearTimeout(retry);
+  if (now < openAt) { retry = setTimeout(lock, openAt - now); return; }     // tarayıcının yasak süresi: boşuna reddedilme
+  pending = true; askedAt = now;
   const el = ctx.canvas;
   let p;
   // unadjustedMovement: işletim sisteminin fare ivmesi olmadan ham hareket
-  try { p = el.requestPointerLock({ unadjustedMovement: true }); } catch { p = el.requestPointerLock(); }
+  try { p = raw ? el.requestPointerLock({ unadjustedMovement: true }) : el.requestPointerLock(); } catch { p = el.requestPointerLock(); }
   if (!p?.then) return;                                     // eski tarayıcı: sonuç yalnız olaylarla gelir
   p.catch((e) => {
-    if (e?.name !== 'NotSupportedError') throw e;
+    if (e?.name !== 'NotSupportedError' || !on) throw e;
+    raw = false;
     return el.requestPointerLock();                         // ham hareket desteklenmiyor
   }).then(onGranted, onRefused);
 }
@@ -67,16 +76,25 @@ function onGranted() {
   if (!on) document.exitPointerLock();                      // kilit, çıkıştan sonra geldi
 }
 
+/** Söz vermeyen tarayıcıda çıkıştan sonra gelen kilit de bırakılır */
+function onStray() {
+  document.removeEventListener('pointerlockchange', onStray);
+  if (!on && document.pointerLockElement) document.exitPointerLock();
+}
+
 function onRefused() {
   if (!pending) return;                                     // söz ve pointerlockerror aynı reddi iki kez bildirir
   pending = false;
   if (!on || locked) return;
-  if (navigator.userActivation?.isActive !== false && ++rejects >= 3) {
-    free = true;                                            // gömülü pencere vb.: kilitsiz devam
+  const now = performance.now();
+  // Art arda tıklama tek ret sayılır: üç ayrı denemenin üçü de geri çevrildiyse tarayıcı kilidi gerçekten vermiyordur
+  if (navigator.userActivation?.isActive !== false && now - rejectAt > RELOCK_MS * 0.9) { rejects++; rejectAt = now; }
+  if (rejects >= 3) {
+    free = true;                                            // gömülü pencere vb.: kilitsiz devam (her tıklama kilidi yeniden ister)
     ctx.canvas.style.cursor = 'none';
     return;
   }
-  retry = setTimeout(lock, RELOCK_MS);                      // ESC'den hemen sonra yeniden girildiyse kendiliğinden kilitlenir; "tıkla" yazısı hud.js'te
+  retry = setTimeout(lock, RELOCK_MS);                      // kendiliğinden yeniden dener; "tıkla" yazısı hud.js'te
 }
 
 function onLockChange() {
@@ -87,21 +105,30 @@ function onLockChange() {
   if (locked) {
     rejects = 0; free = false;
     clearTimeout(retry);
+    ctx.canvas.style.cursor = '';
     dx = dy = 0;
     ignoreUntil = performance.now() + 60;                   // kilit anında imleç merkeze taşınır
     return;
   }
   release();
   // Pencere odaktayken kilidi yalnız ESC bırakır (tarayıcı tuşu sayfaya vermez). Odak kaybı guard.js'in işi.
-  if (document.hasFocus() && !document.hidden) ctx.exitFp('esc');
+  if (document.hasFocus() && !document.hidden) { openAt = performance.now() + RELOCK_MS; leave(); }
 }
+
+/** Oyuncunun istediği çıkış */
+function leave() { wanted = true; ctx.exitFp('esc'); }
 
 // ---------------------------------------------------------------- olaylar
 
 const live = () => locked || free;
 
+/** Bırakılışı bildirilmeyen Shift (iki Shift birlikte basılıyken Windows'ta olur) koşuyu açık bırakmasın */
+function shiftSeen(e) { if (!e.shiftKey && e.isTrusted) { down.delete('ShiftLeft'); down.delete('ShiftRight'); } }
+
 function onMove(e) {
+  btn = e.buttons;
   if (!live()) return;
+  shiftSeen(e);
   // Pencere dışında bırakılan düğmenin mouseup'ı gelmez
   if (!(e.buttons & 1)) fp.in.attack = false;
   if (!(e.buttons & 2)) fp.in.block = false;
@@ -113,55 +140,77 @@ function onMove(e) {
 }
 
 function onDown(e) {
+  btn = e.buttons;
   if (!live()) {
-    if (e.target !== ctx.canvas) return;                    // arayüz düğmesi: tıklama ona gider
+    if (e.button === 0 && e.target !== ctx.canvas) return;  // arayüz düğmesi: tıklama ona gider
     eat(e);
     if (e.button === 0) lock();                             // kilitleyen tıklama saldırı sayılmaz
     return;
   }
   eat(e);
+  if (free && performance.now() - askedAt > RELOCK_MS) lock();
   if (e.button === 0) fp.in.attack = edgeA = true;
   else if (e.button === 2) fp.in.block = edgeB = true;
 }
 
 function onUp(e) {
+  btn = e.buttons;
   if (e.button === 0) fp.in.attack = false;
   else if (e.button === 2) fp.in.block = false;
-  if (live()) eat(e);
+  if (live() || e.button) eat(e);                           // farenin geri/ileri düğmesi sayfadan çıkarmasın
 }
 
 function onKey(e) {
-  if (e.code === 'Escape' || e.code === 'KeyE') {
-    if (e.code === 'KeyE' && (e.repeat || e.ctrlKey || e.metaKey)) return;
+  ctrl = e.ctrlKey || e.metaKey;
+  if (e.code === 'Escape') { eat(e); leave(); return; }
+  shiftSeen(e);
+  // Ctrl, Alt ve Shift eylemi değiştirmez: parmağı Ctrl'e değen oyuncu durmaz, Ctrl+D yer imi açmaz (Ctrl+W/T/N engellenemez)
+  const s = SKILL[e.code];
+  if (s) {
     eat(e);
-    ctx.exitFp(e.code === 'KeyE' ? 'tuş' : 'esc');
+    if (e.repeat || e.metaKey) return;
+    if (!skill) skill = s; else if (s !== skill) skill2 = s;
     return;
   }
-  const act = KEYS[e.code];
-  if (act && !e.ctrlKey && !e.metaKey) {
-    if (!e.repeat) { if (act === 'warcry') edgeW = true; else if (act === 'breach') edgeG = true; }
-    down.add(e.code);
-    eat(e);
-    return;
-  }
+  if (MOVE.has(e.code)) { down.add(e.code); eat(e); return; }
   // [ ve ]: fiziksel yerinden (Türkçe düzende ğ ü) ya da yazdığı işaretten
-  const s = e.key === '[' || e.code === 'BracketLeft' ? -1 : e.key === ']' || e.code === 'BracketRight' ? 1 : 0;
-  if (s) { eat(e); setSens(sens * (1 + s * 0.1) + s * 0.01); return; }
-  if (SWALLOW.has(e.code)) e.preventDefault();
-  e.stopImmediatePropagation();                             // RTS kısayolları duymasın; F5, F11, F12 tarayıcıda çalışır
+  const d = e.key === '[' || e.code === 'BracketLeft' ? -1 : e.key === ']' || e.code === 'BracketRight' ? 1 : 0;
+  if (d) { eat(e); setSens(sens * (1 + d * 0.1) + d * 0.01); return; }
+  if (!PASS.has(e.code) && !(e.altKey && e.code === 'F4') && !(ctrl && e.shiftKey)) e.preventDefault();   // Ctrl+Shift: geliştirici araçları
+  e.stopImmediatePropagation();                             // RTS kısayolları duymasın
 }
 
 /** Bırakma olayı durdurulmaz: tuş kuşbakışındayken basıldıysa oradaki dinleyici de bırakıldığını görmeli */
-function onKeyUp(e) { down.delete(e.code); }
+function onKeyUp(e) {
+  ctrl = e.ctrlKey || e.metaKey;
+  down.delete(e.code);
+  shiftSeen(e);
+  if (e.key === 'Meta') down.clear();                       // macOS, Cmd basılıyken bırakılan tuşları bildirmez
+}
+
+/** Ctrl basılıyken W'ye basıldı: tarayıcı sekmeyi kapatmadan önce sorsun. F5 ve olağan kapatma sorulmaz. */
+function onUnload(e) { if (ctrl) { e.preventDefault(); e.returnValue = ''; } }
 
 function eat(e) { e.preventDefault(); e.stopImmediatePropagation(); }
 function onHidden() { if (document.hidden) release(); }
+
+// Çıkıştan sonra. Yalnız basılı tutulan son tuş yinelenir: yeni bir tuşa basılınca artık kalmamıştır
+function afterKey(e) { if (e.repeat) eat(e); else window.removeEventListener('keydown', afterKey, true); }
+/** İçeride basılmış düğmenin bırakılışı (ardından gelen click ve menü dahil) ile sakinlik süresindeki tıklamalar yutulur */
+function afterMouse(e) {
+  const now = performance.now(), up = e.type === 'pointerup' || e.type === 'mouseup';
+  if (!up && now > calmUntil) { quiet(false); return; }     // ilk yeni basış (ya da Enter'ın tıklaması) kuşbakışınındır
+  if (up) calmUntil = Math.max(calmUntil, now + 60);
+  eat(e);
+}
+const AFTER = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'contextmenu'];
+function quiet(yes) { for (const t of AFTER) window[yes ? 'addEventListener' : 'removeEventListener'](t, afterMouse, OPT); }
 
 const LISTENERS = [
   [document, 'pointerlockchange', onLockChange], [document, 'pointerlockerror', onRefused], [document, 'visibilitychange', onHidden],
   [window, 'mousemove', onMove], [window, 'mousedown', onDown], [window, 'mouseup', onUp],
   [window, 'keydown', onKey], [window, 'keyup', onKeyUp], [window, 'blur', release],
-  [window, 'contextmenu', eat], [window, 'wheel', eat],
+  [window, 'contextmenu', eat], [window, 'wheel', eat], [window, 'beforeunload', onUnload],
 ];
 const OPT = { capture: true, passive: false };
 
@@ -173,7 +222,11 @@ export default {
   enter(c) {
     ctx = c;
     release();
-    rejects = 0; free = locked = false;
+    rejects = rejectAt = btn = 0;
+    free = locked = ctrl = wanted = false;
+    quiet(false);
+    window.removeEventListener('keydown', afterKey, true);
+    document.removeEventListener('pointerlockchange', onStray);
     document.activeElement?.blur?.();                       // odak göz düğmesinde kalırsa boşluk/enter onu tıklar
     if (!on) for (const [t, ev, fn] of LISTENERS) t.addEventListener(ev, fn, OPT);
     on = true;
@@ -185,7 +238,8 @@ export default {
     i.active = playing;
     if (!playing) {                                         // dalışta biriken bakış ve tıklama atılır, basılı tuşlar korunur
       dx = dy = 0;
-      edgeA = edgeB = edgeW = edgeG = false;
+      edgeA = edgeB = false;
+      skill = skill2 = i.skill = '';
       i.fwd = i.right = i.yawRate = i.pitchRate = 0;
       i.run = i.attackEdge = i.blockEdge = i.warcryEdge = i.breachEdge = false;
       return;
@@ -203,13 +257,21 @@ export default {
     i.fwd = held('KeyW', 'ArrowUp') - held('KeyS', 'ArrowDown');
     i.right = held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft');
     i.run = held('ShiftLeft', 'ShiftRight') === 1;
-    i.attackEdge = edgeA; i.blockEdge = edgeB; i.warcryEdge = edgeW; i.breachEdge = edgeG;
-    edgeA = edgeB = edgeW = edgeG = false;
+    i.attackEdge = edgeA; i.blockEdge = edgeB;
+    i.skill = skill; skill = skill2; skill2 = '';
+    i.warcryEdge = i.skill === 'warcry' || i.skill === 'rally'; i.breachEdge = i.skill === 'breach';
+    edgeA = edgeB = false;
   },
 
   exit() {
     clearTimeout(retry);
-    if (on) for (const [t, ev, fn] of LISTENERS) t.removeEventListener(ev, fn, OPT);
+    if (on) {
+      for (const [t, ev, fn] of LISTENERS) t.removeEventListener(ev, fn, OPT);
+      window.addEventListener('keydown', afterKey, true);
+      calmUntil = wanted ? 0 : performance.now() + CALM_MS;
+      if (btn || !wanted) quiet(true);
+      if (pending) document.addEventListener('pointerlockchange', onStray);
+    }
     on = false;
     locked = pending = free = false;
     if (ctx) ctx.canvas.style.cursor = '';

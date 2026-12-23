@@ -2,13 +2,13 @@
 // (exitFp) kuşbakışına döndürür ve nedenini kısaca bildirir. Çift çağrı zararsızdır: exitFp ikincisini yok sayar.
 //
 // index.js/main.js'in kendisinin yakaladıkları: ölüm, maç sonu, maç değişimi, yeniden bağlanma, possess reddi, WebGL kaybı.
-// input.js: ESC, E ve fare kilidinin düşmesi; reddedilen kilidi yeniden dener, tarayıcı hiç vermiyorsa kilitsiz sürer.
+// input.js: ESC ve fare kilidinin düşmesi; reddedilen kilidi yeniden dener, tarayıcı hiç vermiyorsa kilitsiz sürer.
 // Buradakiler: bağlantı kopması ve susması, yönetimin sunucuda bırakılması, odak/görünürlük kaybı, sekme kapanışı,
 // fare kilidinin hiç alınamaması, oyun kipinin değişmesi.
 import { fp, MODE } from './state.js';
 
 const SILENT_SEC = 4;       // bu kadar paket gelmezse (sunucu 100 ms'de bir yollar) çık
-const LOCK_SEC = 8;         // kilit reddedildi ve oyuncu bu sürede ekrana tıklamadı: komutan savunmasız beklemesin
+const LOCK_SEC = 8;         // fare bu süre kilitlenemedi (ret, yanıtsız istek) ve oyuncu ekrana tıklamadı: komutan savunmasız beklemesin
 const LOST_PACKETS = 5;     // yönetim bu kadar paket üst üste görünmüyorsa bırakılmıştır (hızlı çık-gir payı)
 const NEVER_PACKETS = 40;   // yönetim hiç verilmedi
 
@@ -23,13 +23,12 @@ const TELL = {
 };
 
 let ctx = null, sock = null;
-let seen = false, missing = 0, silent = 0, refused = false, idle = 0;
+let seen = false, missing = 0, silent = 0, idle = 0;
 
 const onDrop = () => ctx.exitFp('bağlantı');
 const onBlur = () => ctx.exitFp('odak');
 const onHide = () => { if (document.hidden) ctx.exitFp('odak'); };
 const onClose = () => ctx.exitFp('sekme');
-const onLockError = () => { refused = true; };
 
 /** Çıkış tamamlandıktan sonra çalışır. Pencere arkadaysa yazı, oyuncu dönünce gösterilir */
 function tell() {
@@ -46,14 +45,13 @@ export default {
 
   enter(c) {
     ctx = c;
-    seen = refused = false;
+    seen = false;
     missing = silent = idle = 0;
     sock = ctx.socket;
     sock?.on('disconnect', onDrop);
     window.addEventListener('blur', onBlur);
     window.addEventListener('pagehide', onClose);
     document.addEventListener('visibilitychange', onHide);
-    document.addEventListener('pointerlockerror', onLockError);
   },
 
   // Paketleri yalnız sayar; kararı kare başında update verir (giriş çağrısının içinden çıkılmasın)
@@ -73,8 +71,8 @@ export default {
     // Kare süresiyle ölçülür: takılan ana iş parçacığı (biriken paketler sırada) kopma sanılmaz
     if ((silent += fp.dt) > SILENT_SEC) return ctx.exitFp('sessizlik');
 
-    if (fp.in.active) { refused = false; idle = 0; }
-    else if (refused && fp.mode === MODE.FPS && (idle += fp.dt) > LOCK_SEC) ctx.exitFp('fare');
+    if (fp.in.active) idle = 0;
+    else if (fp.mode === MODE.FPS && (idle += fp.dt) > LOCK_SEC) ctx.exitFp('fare');
   },
 
   exit() {
@@ -83,7 +81,6 @@ export default {
     window.removeEventListener('blur', onBlur);
     window.removeEventListener('pagehide', onClose);
     document.removeEventListener('visibilitychange', onHide);
-    document.removeEventListener('pointerlockerror', onLockError);
     queueMicrotask(tell);     // neden (__fpExitWhy), eşzamanlı çıkışın sonunda yazılır
   },
 };

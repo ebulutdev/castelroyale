@@ -10,11 +10,13 @@
 //   motion.stride  0..1 yürüyüş çevrimi (tek çevrim = dört ayağın birer basışı), motion.gait  0 duruyor · 1 tırıs · 2 dörtnal (ara değerli)
 //   motion.accel   ileri ivme (m/sn², yumuşatılmış), motion.lean  viraj (rad/sn × hız payı, + sola): gövde ve kamera yatması için
 //   motion.slope   gidilen yöndeki eğim (dy/dx)
+//   motion.rockTop(x, z, pay)  o noktadaki kayanın tepe yüksekliği (y) ya da -Infinity (dive.js)
 // Olaylar: step({ foot 0..3, run }), exhausted().
 // ctx.collide(x, z, r, out) → out.x/out.z itilmiş konum, out.hit itildi mi, out.stuck hâlâ engelin içinde mi.
 import { fp, MODE, on, emit } from './state.js';
 import { LX, LY } from './coords.js';
 import { loadPack } from './pack.js';
+import { compute } from './jobs.js';
 import { store } from '../store.js';
 import structures from './structures.js';
 import { hypot, clamp, clamp01, damp, lerp } from './mathpool.js';
@@ -23,11 +25,16 @@ const H = 1 / 120;
 const BODY = 0.42;                  // atın çarpışma yarıçapı (m); yapı elipsleri komutanı zaten içerir
 const TRUNK = 0.24;                 // ağacın itme yarıçapı (ölçek 1): gövde + alt dallar, göz yaprağın içine girmesin
 const TREE_BODY = 0.28;             // ağaca karşı dar pay: iki gövde arası açık görünürken komutan orada çakılı kalmasın (sunucuda ağaç engeli yok)
+const ROCK_BODY = 0.34;             // kaya yüzeyi ile göz arasındaki en az yol: yakın kesme düzlemi + kamera salınımı
 const NEAR_M = 6;                   // karede bir ayıklanan engel çevresi
+const FALL = 20, CLIMB = 9;         // 1/sn: göz yüksekliğinin zemine, dikey hızın yokuşa uyumu
 const ACCEL = 17, BRAKE = 24, COAST = 6.5;   // m/sn²
 const GRIP_SLOW = 10, GRIP_FAST = 4.6;       // yana savrulmanın sönmesi (1/sn): hızlıyken geniş döner
 const HILL = 0.42, HILL_MAX = 0.3;           // yokuşta yavaşlama
 const DRAG = 0.1, DRAG_MAX = 3, TOUCH = 1.15, FLAT = 0.82;   // önünde temas eden her düşman (server/heroes/fp_crowd.js ile aynı ölçü)
+const MOUNT = 0.8, MOUNT_IN = 0.5;           // m: atlının gövde ekseninden itibaren yavaşlama başlar / tam durur (başı ve boynu göz hizasındadır)
+const SIDLE = 2.8, SIDLE_ACC = 45;           // ağaca ya da atlıya dümdüz gelen atın yana kayma hızı (m/sn) ve ivmesi
+const SQUEEZE = 0.5;                // iki ağaç arasına sıkışınca ağaç payı bu orana iner: dallar yol verir, at çakılı kalmaz
 const CADENCE = 1.0, CADENCE_V = 0.108;      // adım çevrimi/sn = CADENCE + hız × CADENCE_V
 const BEATS_TROT = [0, 0.5], BEATS_GALLOP = [0, 0.17, 0.33, 0.5];
 
@@ -37,9 +44,15 @@ const stepEv = { foot: 0, run: false };
 const crowd = [];                   // units.near çıktısı
 const walls = new Float32Array(4 * 64);   // yakındaki engeller: x, z, rx, rz
 let wallCount = 0, wallX = 1e9, wallZ = 1e9, wallVer = -1;
+let rocks = null, edges = null, rockCount = 0;      // motion_data.js
+const nearRocks = new Int32Array(24), spot = { x: 0, z: 0 };
+let rockEdge = 0, squeeze = 0, treesOnly = false;   // squeeze 0..1: ağaçlara sıkışma; treesOnly: son collide yalnız ağaca değdi
 let trees = null, acc = 0, wroteX = NaN, wroteZ = NaN;
 let restAt = 0, tired = false, lastStamina = 100, run = false;
 let dashX = 0, dashZ = 0, dashUntil = 0, dashAt = 0;
+let lastY = NaN, riseV = 0;         // zemin yüksekliği (önceki kare) ve değişim hızı
+const mounts = new Float32Array(3 * 8);   // yakındaki atlılar: dışa doğru yön x, z ve sertlik 0..1
+let mountCount = 0;
 let pushX = 0, pushZ = 0, drag = 0, yaw0 = 0, foot = 0, stagger = false, offs = [], ground = null;
 
 // ---------------------------------------------------------------- çarpışma
@@ -57,31 +70,70 @@ function gather(x, z) {
   wallX = x; wallZ = z; wallVer = C ? C.version : -1; wallCount = 0;
   if (C) for (let i = 0, d = C.discs; i < C.count * 4; i += 4) addWall(d[i], d[i + 1], d[i + 2], d[i + 3], x, z);
   if (trees) for (let i = 0; i < trees.length; i++) { const t = trees[i], r = TRUNK * t[2] + TREE_BODY; addWall(t[0], t[1], r, r, x, z); }
+  rockCount = 0;
+  if (rocks) for (let i = 0; i < rocks.length && rockCount < nearRocks.length; i += 6) {
+    const R = rocks[i + 2] + NEAR_M;
+    if (Math.abs(rocks[i] - x) < R && Math.abs(rocks[i + 1] - z) < R) nearRocks[rockCount++] = i;
+  }
+}
+
+/** Kayanın en yakın kenarı: bulunan kenar rockEdge'e yazılır, işaretli uzaklık döner (eksi = kayanın içi) */
+function rockDist(i, x, z) {
+  let best = -1e9;
+  for (let e = rocks[i + 4] * 3, end = e + rocks[i + 5] * 3; e < end; e += 3) {
+    const d = edges[e] * x + edges[e + 1] * z - edges[e + 2];
+    if (d > best) { best = d; rockEdge = e; }
+  }
+  return best;
+}
+
+/**
+ * İki yapının arasındaki köşe: sunucunun daireleri mantıksal birimde kesişir, kesişim noktası doğrudan bulunur. Sırayla itmek
+ * dar köşede yavaş yakınsar; kalan birkaç santim içeride durmak sunucunun komutanı her tik dışarı atmasına yol açıyordu (0,7 m sapma).
+ */
+function corner(i, j, x, z) {
+  const ra = walls[i + 2] * LX, rb = walls[j + 2] * LX;
+  if (Math.abs(ra - walls[i + 3] * LY) > 0.1 || Math.abs(rb - walls[j + 3] * LY) > 0.1) return false;      // ağaç: metrede daire
+  const ax = walls[i] * LX, az = walls[i + 1] * LY, dx = walls[j] * LX - ax, dz = walls[j + 1] * LY - az, l = hypot(dx, dz);
+  const t = (l * l + ra * ra - rb * rb) / (2 * l), h2 = ra * ra - t * t;
+  if (!(h2 > 0)) return false;
+  const ux = dx / l, uz = dz / l, side = (z * LY - az) * ux - (x * LX - ax) * uz < 0 ? -1 : 1, h = side * (Math.sqrt(h2) + 0.03);
+  spot.x = (ax + ux * t - uz * h) / LX; spot.z = (az + uz * t + ux * h) / LY;
+  return true;
 }
 
 /** Konumu yapı, ağaç ve araziden dışarı iter (kayma buradan çıkar) */
 function collide(x, z, r, o) {
   gather(x, z);
   const grow = r - BODY, x0 = x, z0 = z;
-  let deep = false;
-  for (let it = 0; it < 5; it++) {
+  let deep = false, one = -1, two = -1;            // son itilinen iki yapı
+  treesOnly = true;
+  for (let it = 0; it < 12; it++) {
     let moved = false;
+    if (it % 4 === 3 && two >= 0 && !grow && corner(one, two, x, z)) { x = spot.x; z = spot.z; }
     for (let i = 0; i < wallCount * 4; i += 4) {
-      const rx = walls[i + 2] + grow, rz = walls[i + 3] + grow, dx = x - walls[i], dz = z - walls[i + 1];
+      const tree = walls[i + 2] === walls[i + 3], slim = tree ? 1 - squeeze * (1 - SQUEEZE) : 1;
+      const rx = walls[i + 2] * slim + grow, rz = walls[i + 3] * slim + grow, dx = x - walls[i], dz = z - walls[i + 1];
       const u = dx / rx, v = dz / rz, d2 = u * u + v * v;
       if (d2 >= 0.9999) continue;
+      if (!tree) treesOnly = false;
       const d = Math.sqrt(d2);
       if (d < 0.01) { z = walls[i + 1] + rz; moved = true; continue; }
       // Elipsin en yakın dış noktasına (yüzey normali boyunca) it
       const nx = u / rx, nz = v / rz, nl = hypot(nx, nz), s = ((1 - d) * Math.max(d, 0.2)) / nl;
       x += (nx / nl) * s; z += (nz / nl) * s;
       moved = true;
+      if (i !== one) { two = one; one = i; }
+    }
+    for (let k = 0; k < rockCount; k++) {
+      const need = ROCK_BODY + grow - rockDist(nearRocks[k], x, z);
+      if (need > 1e-4) { x += edges[rockEdge] * need; z += edges[rockEdge + 1] * need; moved = true; treesOnly = false; }
     }
     if (ground) {
       const d = ground.distance(x, z);
       if (d < r) {
         const e = 0.18, gx = ground.distance(x + e, z) - ground.distance(x - e, z), gz = ground.distance(x, z + e) - ground.distance(x, z - e), l = hypot(gx, gz);
-        if (l > 1e-4) { const s = Math.min(0.5, r - d); x += (gx / l) * s; z += (gz / l) * s; moved = true; }
+        if (l > 1e-4) { const s = Math.min(0.5, r - d); x += (gx / l) * s; z += (gz / l) * s; moved = true; treesOnly = false; }
       }
     }
     deep = moved;
@@ -89,7 +141,11 @@ function collide(x, z, r, o) {
   }
   if (deep) {                       // yakınsamadı: gerçekten engelin içinde mi?
     deep = !!ground && ground.distance(x, z) < r * 0.5;
-    for (let i = 0; !deep && i < wallCount * 4; i += 4) deep = ((x - walls[i]) / walls[i + 2]) ** 2 + ((z - walls[i + 1]) / walls[i + 3]) ** 2 < 0.94;
+    for (let i = 0; !deep && i < wallCount * 4; i += 4) {
+      const k = walls[i + 2] === walls[i + 3] ? 1 - squeeze * (1 - SQUEEZE) : 1;
+      deep = ((x - walls[i]) / (walls[i + 2] * k)) ** 2 + ((z - walls[i + 1]) / (walls[i + 3] * k)) ** 2 < 0.985;
+    }
+    for (let k = 0; !deep && k < rockCount; k++) deep = rockDist(nearRocks[k], x, z) < ROCK_BODY * 0.7;
   }
   o.x = x; o.z = z; o.stuck = deep;
   o.hit = Math.abs(x - x0) + Math.abs(z - z0) > 1e-5;
@@ -98,7 +154,7 @@ function collide(x, z, r, o) {
 
 /** Yakındaki birlikler: yumuşak itme, düşman safında yavaşlama */
 function sense(ctx) {
-  pushX = pushZ = drag = 0;
+  pushX = pushZ = drag = mountCount = 0;
   const n = ctx.units?.near?.(cur.x, cur.z, 2.2, crowd) || 0, p = fp.p;
   // Temas sunucunun ölçüsünde sayılır (mantıksal birim, dikeyi basık): yavaşlama iki yanda aynı anda başlar
   const lx = p.vx * LX, lz = (p.vz * LY) / FLAT, ll = hypot(lx, lz), hx = p.speed > 1 ? lx / ll : 0, hz = p.speed > 1 ? lz / ll : 0;
@@ -108,6 +164,7 @@ function sense(ctx) {
       const ux = dx * LX, uz = (dz * LY) / FLAT, ud = hypot(ux, uz), st = store.unitStats?.[u.kind];
       if (ud < (fp.cfg.rad + (st ? st.rad : 7)) * TOUCH && -(ux * hx + uz * hz) > ud * 0.3) drag++;
     }
+    if (u.kind === 'commander' || u.kind === 'knight') mount(u, dx, dz);
     if (d >= need) continue;
     const k = Math.min(1, (need - d) / need) * 4.5;
     pushX += (dx / d) * k; pushZ += (dz / d) * k;
@@ -115,6 +172,26 @@ function sense(ctx) {
   const l = hypot(pushX, pushZ);
   if (l > 2.2) { pushX *= 2.2 / l; pushZ *= 2.2 / l; }
   drag = 1 - DRAG * Math.min(DRAG_MAX, drag);
+}
+
+/** Atlının gövdesi bakış yönünde uzundur (sağrıdan başa): göz onun içinden geçmez, yanından kayar */
+function mount(u, dx, dz) {
+  const long = u.kind === 'commander' ? 0.9 : 0.65, fx = -Math.sin(u.yaw), fz = -Math.cos(u.yaw), t = clamp(dx * fx + dz * fz, -long * 0.8, long);
+  const ex = dx - fx * t, ez = dz - fz * t, e = hypot(ex, ez);
+  if (e >= MOUNT || mountCount >= 8) return;
+  const i = mountCount++ * 3;
+  mounts[i] = e > 0.01 ? ex / e : -fz; mounts[i + 1] = e > 0.01 ? ez / e : fx;
+  mounts[i + 2] = clamp01((MOUNT - e) / (MOUNT - MOUNT_IN));
+}
+
+/** Atlılara doğru giden hızı kes; dümdüz gelince at yana kayar, üstümüze yürüyen atlı da bizi yana iter */
+function slideMounts(vx, vz, moving) {
+  for (let i = 0; i < mountCount * 3; i += 3) {
+    const nx = mounts[i], nz = mounts[i + 1], k = mounts[i + 2], vn = vx * nx + vz * nz, cut = (vn < 0 ? -vn * k : 0) + (k >= 1 ? 1.5 : 0);
+    const side = vz * nx - vx * nz, s = moving && vn < 0 && Math.abs(side) < SIDLE * k ? (side < 0 ? -SIDLE_ACC : SIDLE_ACC) * H : 0;
+    vx += nx * cut - nz * s; vz += nz * cut + nx * s;
+  }
+  spot.x = vx; spot.z = vz;
 }
 
 // ---------------------------------------------------------------- bir adım
@@ -149,6 +226,7 @@ function advance(C, ts) {
     vx *= k; vz *= k;
   }
 
+  if (mountCount && !dashing) { slideMounts(vx, vz, len > 0); vx = spot.x; vz = spot.z; }      // yarma dalışı safı delip geçer
   const tx = cur.x + (vx + pushX) * H, tz = cur.z + (vz + pushZ) * H;
   collide(tx, tz, BODY, out);
   if (out.stuck && !collideFree) {                // köşeye sıkıştı: ilerleme, yerinde kal
@@ -161,13 +239,16 @@ function advance(C, ts) {
         if (vn < 0) {
           vx -= (nx / l) * vn; vz -= (nz / l) * vn;
           const side = (vx * -nz + vz * nx) / l;  // ağaca ya da köşeye dümdüz gelince at kendiliğinden yana kayar
-          if (Math.abs(side) < -vn * 0.3 && len > 0) { const s = (side < 0 ? -1 : 1) * -vn * 0.3 / l; vx += -nz * s; vz += nx * s; }
+          if (treesOnly && len > 0) {
+            if (Math.abs(side) < SIDLE) { const s = (side < 0 ? -SIDLE_ACC : SIDLE_ACC) * H / l; vx += -nz * s; vz += nx * s; }
+          } else if (Math.abs(side) < -vn * 0.3 && len > 0) { const s = (side < 0 ? -1 : 1) * -vn * 0.3 / l; vx += -nz * s; vz += nx * s; }
           if (dashing && -vn > 0.9 * hypot(dashX, dashZ)) dashUntil = 0;   // sunucu gibi: sıyırıyorsa kayarak sürer
         }
       }
     }
     cur.x = out.x; cur.z = out.z;
   }
+  squeeze = clamp01(squeeze + (len > 0 && treesOnly && (out.hit || out.stuck) && hypot(vx, vz) < 2 ? 3 : -1.5) * H);
   collideFree = out.stuck;                        // içeride başladıysa (doğma, sunucu düzeltmesi) çıkana kadar serbest
   p.vx = vx; p.vz = vz;
 
@@ -222,14 +303,23 @@ const motion = {
   async init(ctx) {
     ctx.collide = collide;
     ctx.motion = motion;
-    trees = (await loadPack(new URL(`../../assets/fp/map_${store.mapId}.kfp`, import.meta.url).href)).meta.trees;
+    const dir = new URL('../../assets/fp/', import.meta.url).href, map = `${dir}map_${store.mapId}.kfp`, bridges = [];
+    trees = (await loadPack(map)).meta.trees;
+    for (const e of store.continent.edges) if (e.kind === 'bridge') { const m = e.path[e.path.length >> 1]; bridges.push([m[0] / LX, m[1] / LY]); }
+    try { ({ rocks, edges } = await compute('./motion_data.js', { map, props: `${dir}map_${store.mapId}_spring.kfp`, bridges })); } catch (e) { console.warn('[fp] kayalar engelsiz', e); }
+  },
+
+  rockTop(x, z, pad) {
+    let top = -Infinity;
+    if (rocks) for (let i = 0; i < rocks.length; i += 6) if (Math.abs(rocks[i] - x) < rocks[i + 2] + pad && Math.abs(rocks[i + 1] - z) < rocks[i + 2] + pad && rockDist(i, x, z) < pad) top = Math.max(top, rocks[i + 3]);
+    return top;
   },
 
   enter(ctx) {
     ground = ctx.ground;
-    acc = 0; wroteX = wroteZ = NaN;
+    acc = 0; wroteX = wroteZ = lastY = NaN;
     fix.x = fix.z = 0;
-    dashUntil = 0; restAt = 0; run = stagger = collideFree = false;
+    dashUntil = restAt = squeeze = 0; run = stagger = collideFree = false;
     tired = fp.p.stamina < (fp.cfg?.stamina.recover ?? 22) && fp.p.stamina <= 0;
     lastStamina = fp.p.stamina;
     yaw0 = fp.p.yaw;
@@ -256,7 +346,7 @@ const motion = {
     const p = fp.p, C = fp.cfg, dt = fp.dt, ts = store.timeScale || 1;
     if (!C) return;
     ground = ctx.ground;
-    if (p.x !== wroteX || p.z !== wroteZ) { cur.x = prev.x = p.x; cur.z = prev.z = p.z; }   // giriş ya da dışarıdan taşıma
+    if (p.x !== wroteX || p.z !== wroteZ) { cur.x = prev.x = p.x; cur.z = prev.z = p.z; lastY = NaN; }   // giriş ya da dışarıdan taşıma
     if (p.stamina < lastStamina - 0.01) restAt = fp.now + (C.stamina.regenDelay / ts) * 1000;   // saldırı harcadı
     if (p.stamina <= 0) tired = true;
 
@@ -279,7 +369,12 @@ const motion = {
       // Dört ayağın ortalaması: küçük tümsek kamerayı zıplatmaz
       const sx = -Math.sin(p.yaw) * 0.45, sz = -Math.cos(p.yaw) * 0.45, front = ground.height(p.x + sx, p.z + sz), rear = ground.height(p.x - sx, p.z - sz);
       const y = (front + rear) * 0.3 + ground.height(p.x, p.z) * 0.4;
-      p.y = Math.abs(p.y - y) > 3 ? y : damp(p.y, y, 20, dt);
+      // Yokuşun hızı da izlenir: yalnız konumu yumuşatmak koşarken yokuşta 0,6 m gömülmeye, inişte 0,3 m havada kalmaya yol açıyordu
+      if (Math.abs(p.y - y) > 3 || lastY !== lastY) { if (Math.abs(p.y - y) > 0.3) p.y = y; riseV = 0; } else if (dt > 0) {
+        riseV = damp(riseV, clamp((y - lastY) / dt, -9, 9), CLIMB, dt);
+        p.y = damp(p.y + riseV * dt, y, FALL, dt);
+      }
+      lastY = y;
       motion.slope = damp(motion.slope, (front - rear) / 0.9, 10, dt);
     }
     if (dt > 0) {
@@ -298,7 +393,7 @@ const motion = {
   },
 
   dispose(ctx) {
-    trees = ground = null;
+    trees = ground = rocks = edges = null;
     if (ctx.motion === motion) ctx.motion = null;
   },
 };

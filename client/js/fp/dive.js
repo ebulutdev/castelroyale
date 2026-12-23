@@ -17,6 +17,7 @@ import { eyePose, writePose, NEAR, FAR } from './camera.js';
 import { clamp, clamp01, lerp, smoothstep } from './mathpool.js';
 import { loadPack } from './pack.js';
 import structures from './structures.js';
+import motion from './motion.js';
 
 const EL0 = -Math.PI / 4;              // kuşbakışı yükselişi
 const FOV0 = 1.5;                      // derece; kuşbakışıyla köşe farkı tan(FOV0 / 2) ≈ %1,3
@@ -94,7 +95,7 @@ function hits(ground, way) {
     const { x, y, z } = now;
     if (y > 14) continue;
     if (ground && ground.height(x, z) + 0.3 > y) n++;
-    if (structures.topAt(x, z, 0.25) + 0.15 > y) n++;
+    if (structures.topAt(x, z, 0.25) + 0.15 > y || motion.rockTop(x, z, 0.25) + 0.15 > y) n++;
     for (const t of trees) if (y < t[2] && Math.hypot(t[0] - x, t[1] - z) < t[3]) { n++; break; }
   }
   return n;
