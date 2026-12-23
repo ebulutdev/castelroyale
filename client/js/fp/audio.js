@@ -14,7 +14,7 @@
 import { fp, MODE, on } from './state.js';
 import { lx2x, ly2z } from './coords.js';
 import { loadPack } from './pack.js';
-import { clamp, clamp01, lerp, noise2 } from './mathpool.js';
+import { hypot, clamp, clamp01, lerp, noise2 } from './mathpool.js';
 import { store } from '../store.js';
 import { fpCore, fpSamples, fpAmbient, setFpAudio, setSoundscape, isMuted } from '../sfx.js';
 
@@ -194,7 +194,7 @@ export function createDesk(ac, out, bank) {
   desk.play = (name, x, y, z, vol = 1, rate = 1, delay = 0) => {
     const M = MIX[name];
     if (!bank[name]?.length || !(vol > 0)) return false;
-    const reach = M[3] || 1, d = Math.hypot(x - desk.lx, y - desk.ly, z - desk.lz);
+    const reach = M[3] || 1, d = hypot(x - desk.lx, y - desk.ly, z - desk.lz);
     // reach: kaynağın gücü. Panner 1/d ile kısar; güçlü kaynak uzakta daha az kaybeder
     const boost = Math.min(reach, Math.max(1, d / REF)), near = REF / Math.max(REF, d), level = M[0] * vol * boost;
     const heard = level * near;
@@ -372,7 +372,7 @@ const isWater = (x, z) => raw !== null && terrain(x, z) < map.waterY - 0.03;
 
 function surface(ctx, x, z) {
   if (isWater(x, z)) return groundY(ctx, x, z) > map.waterY + 0.3 || !store.lakesFrozen ? 'hoof_wood' : 'hoof_ice';
-  for (let i = 0; i < nCastles; i++) if (Math.hypot(castles[i * 2] - x, castles[i * 2 + 1] - z) < 3.2) return 'hoof_stone';
+  for (let i = 0; i < nCastles; i++) if (hypot(castles[i * 2] - x, castles[i * 2 + 1] - z) < 3.2) return 'hoof_stone';
   if (ctx.season === 'winter' || ctx.season === 'frost') return 'hoof_snow';
   if (raw && terrain(x, z) < map.waterY + 0.22) return 'hoof_wet';
   const bare = noise2(x * 0.16, z * 0.16) > (ctx.season === 'spring' ? 0.66 : 0.52);
@@ -381,7 +381,7 @@ function surface(ctx, x, z) {
 
 /** Çevredeki savaş olayı: uğultuyu besler */
 function stir(x, z, w) {
-  const near = 1 - Math.hypot(x - fp.p.x, z - fp.p.z) / 110;
+  const near = 1 - hypot(x - fp.p.x, z - fp.p.z) / 110;
   if (near <= 0) return;
   w *= near;
   heat = Math.min(14, heat + w);
@@ -488,21 +488,21 @@ const mineIs = (id) => id === fp.heroId;
 // Sunucunun ham olayları. Oyuncunun kendi vuruşu, bloğu ve narası yukarıda çalındı: burada atlanır.
 const WORLD = {
   proj(e) {
-    const x0 = lx2x(e.x0), z0 = ly2z(e.y0), x1 = lx2x(e.x1), z1 = ly2z(e.y1), dx = x1 - x0, dz = z1 - z0, d = Math.hypot(dx, dz) || 1;
+    const x0 = lx2x(e.x0), z0 = ly2z(e.y0), x1 = lx2x(e.x1), z1 = ly2z(e.y1), dx = x1 - x0, dz = z1 - z0, d = hypot(dx, dz) || 1;
     const rock = e.kind === 'rock', T = rock ? clamp(d / 11, 0.45, 1.25) : clamp(d / 23, 0.16, 0.8), p = fp.p;   // uçuş süresi juice.js ile aynı
     stir(x0, z0, 0.35);
     if (rock) { at('hitWood', e.x0, e.y0, 1.8, 0.9, 0.7); at('boom', e.x1, e.y1, 0.2, 0.9, 1, T); return; }
     if (e.kind === 'fire') { at('whooshHeavy', e.x0, e.y0, 1.8, 0.6, 0.8); at('hitWood', e.x1, e.y1, 0.6, 0.6, 0.85, T); return; }
     at('bow', e.x0, e.y0, 1, 0.8, 1);
-    if (Math.hypot(x1 - p.x, z1 - p.z) > 0.8) at('arrowHit', e.x1, e.y1, 0.6, 0.8, 1, T);   // bana değen: hurt / block çalar
+    if (hypot(x1 - p.x, z1 - p.z) > 0.8) at('arrowHit', e.x1, e.y1, 0.6, 0.8, 1, T);   // bana değen: hurt / block çalar
     // yanından geçen ok
-    const u = clamp01(((p.x - x0) * dx + (p.z - z0) * dz) / (d * d)), cx = x0 + dx * u, cz = z0 + dz * u, miss = Math.hypot(cx - p.x, cz - p.z);
+    const u = clamp01(((p.x - x0) * dx + (p.z - z0) * dz) / (d * d)), cx = x0 + dx * u, cz = z0 + dz * u, miss = hypot(cx - p.x, cz - p.z);
     if (miss < 2.6 && u > 0.2) desk.play('whiz', cx, p.y + p.eye + 0.2, cz, 1 - miss / 4, 1, Math.max(0, T * u - 0.11));
   },
   melee(e) {
     const x = lx2x(e.x1), z = ly2z(e.y1), p = fp.p;
     stir(x, z, 0.6);
-    if (mineIs(e.a) || mineIs(e.v) || (e.kind === 'commander' && e.o === store.myPlayerId) || Math.hypot(x - p.x, z - p.z) < 0.6) return;
+    if (mineIs(e.a) || mineIs(e.v) || (e.kind === 'commander' && e.o === store.myPlayerId) || hypot(x - p.x, z - p.z) < 0.6) return;
     if (WOLF[e.kind]) { at('wolfBite', e.x1, e.y1, 0.5, 0.9, 1); return; }
     const r = Math.random();
     at(r < 0.45 ? 'clash' : r < 0.7 ? 'shield' : ARMORED[e.kind] ? 'hitMetal' : 'hitFlesh', e.x1, e.y1, 0.7, r < 0.7 ? 0.85 : 0.6, 1);
@@ -558,7 +558,7 @@ function ambience(ctx, dt) {
   desk.setLoop(L.sea, water * water * (store.lakesFrozen ? 0.25 : 0.62), 0.5);
 
   // savaş uğultusu: yoğunluğun ağırlık merkezinden, en az 9 m öteden gelir (yakındakiler tek tek duyuluyor)
-  const dx = hx - p.x, dz = hz - p.z, d = Math.hypot(dx, dz) || 1, k = Math.max(9, d) / d;
+  const dx = hx - p.x, dz = hz - p.z, d = hypot(dx, dz) || 1, k = Math.max(9, d) / d;
   desk.moveLoop(L.battle, p.x + dx * k, p.y + 1, p.z + dz * k);
   desk.setLoop(L.battle, 0.34 * Math.sqrt(war) * clamp01(1.1 - d / 120), 0.7);
   L.battle.lp.frequency.setTargetAtTime(clamp(16000 * Math.exp(-d / 30), 700, 16000), core.ac.currentTime, 0.5);   // uzaktan yalnız boğuk gümbürtü

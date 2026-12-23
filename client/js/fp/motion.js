@@ -17,7 +17,7 @@ import { LX, LY } from './coords.js';
 import { loadPack } from './pack.js';
 import { store } from '../store.js';
 import structures from './structures.js';
-import { clamp, clamp01, damp, lerp } from './mathpool.js';
+import { hypot, clamp, clamp01, damp, lerp } from './mathpool.js';
 
 const H = 1 / 120;
 const BODY = 0.42;                  // atın çarpışma yarıçapı (m); yapı elipsleri komutanı zaten içerir
@@ -72,14 +72,14 @@ function collide(x, z, r, o) {
       const d = Math.sqrt(d2);
       if (d < 0.01) { z = walls[i + 1] + rz; moved = true; continue; }
       // Elipsin en yakın dış noktasına (yüzey normali boyunca) it
-      const nx = u / rx, nz = v / rz, nl = Math.hypot(nx, nz), s = ((1 - d) * Math.max(d, 0.2)) / nl;
+      const nx = u / rx, nz = v / rz, nl = hypot(nx, nz), s = ((1 - d) * Math.max(d, 0.2)) / nl;
       x += (nx / nl) * s; z += (nz / nl) * s;
       moved = true;
     }
     if (ground) {
       const d = ground.distance(x, z);
       if (d < r) {
-        const e = 0.18, gx = ground.distance(x + e, z) - ground.distance(x - e, z), gz = ground.distance(x, z + e) - ground.distance(x, z - e), l = Math.hypot(gx, gz);
+        const e = 0.18, gx = ground.distance(x + e, z) - ground.distance(x - e, z), gz = ground.distance(x, z + e) - ground.distance(x, z - e), l = hypot(gx, gz);
         if (l > 1e-4) { const s = Math.min(0.5, r - d); x += (gx / l) * s; z += (gz / l) * s; moved = true; }
       }
     }
@@ -100,18 +100,18 @@ function sense(ctx) {
   pushX = pushZ = drag = 0;
   const n = ctx.units?.near?.(cur.x, cur.z, 2.2, crowd) || 0, p = fp.p;
   // Temas sunucunun ölçüsünde sayılır (mantıksal birim, dikeyi basık): yavaşlama iki yanda aynı anda başlar
-  const lx = p.vx * LX, lz = (p.vz * LY) / FLAT, ll = Math.hypot(lx, lz), hx = p.speed > 1 ? lx / ll : 0, hz = p.speed > 1 ? lz / ll : 0;
+  const lx = p.vx * LX, lz = (p.vz * LY) / FLAT, ll = hypot(lx, lz), hx = p.speed > 1 ? lx / ll : 0, hz = p.speed > 1 ? lz / ll : 0;
   for (let i = 0; i < n; i++) {
-    const u = crowd[i], dx = cur.x - u.x, dz = cur.z - u.z, d = Math.hypot(dx, dz) || 0.01, need = 0.5 + (u.r || 0.35);
+    const u = crowd[i], dx = cur.x - u.x, dz = cur.z - u.z, d = hypot(dx, dz) || 0.01, need = 0.5 + (u.r || 0.35);
     if (u.rel === 2) {
-      const ux = dx * LX, uz = (dz * LY) / FLAT, ud = Math.hypot(ux, uz), st = store.unitStats?.[u.kind];
+      const ux = dx * LX, uz = (dz * LY) / FLAT, ud = hypot(ux, uz), st = store.unitStats?.[u.kind];
       if (ud < (fp.cfg.rad + (st ? st.rad : 7)) * TOUCH && -(ux * hx + uz * hz) > ud * 0.3) drag++;
     }
     if (d >= need) continue;
     const k = Math.min(1, (need - d) / need) * 4.5;
     pushX += (dx / d) * k; pushZ += (dz / d) * k;
   }
-  const l = Math.hypot(pushX, pushZ);
+  const l = hypot(pushX, pushZ);
   if (l > 2.2) { pushX *= 2.2 / l; pushZ *= 2.2 / l; }
   drag = 1 - DRAG * Math.min(DRAG_MAX, drag);
 }
@@ -121,14 +121,14 @@ function sense(ctx) {
 function advance(C, ts) {
   const p = fp.p, I = fp.in, sin = Math.sin(p.yaw), cos = Math.cos(p.yaw);
   let vx = p.vx, vz = p.vz;
-  const speed = Math.hypot(vx, vz);
+  const speed = hypot(vx, vz);
   const dashing = fp.now < dashUntil;
   let f = 0, r = 0;
   if (fp.mode === MODE.FPS && I.active && !stagger && !p.dead) { f = I.fwd; r = I.right; }
-  const len = Math.min(1, Math.hypot(f, r));
+  const len = Math.min(1, hypot(f, r));
 
   if (dashing) { vx = dashX; vz = dashZ; run = false; } else if (len > 0.05) {
-    const l = Math.hypot(f, r), dx = (-sin * f + cos * r) / l, dz = (-cos * f - sin * r) / l, ahead = f / l;
+    const l = hypot(f, r), dx = (-sin * f + cos * r) / l, dz = (-cos * f - sin * r) / l, ahead = f / l;
     run = I.run && !tired && !fp.c.block && ahead > C.dirCos;
     const climb = clamp((ground ? ground.height(cur.x + dx * 0.7, cur.z + dz * 0.7) - ground.height(cur.x, cur.z) : 0) / 0.7 * HILL, 0, HILL_MAX);
     const want = C.speed * ts * len * (ahead > C.dirCos ? 1 : ahead < -C.dirCos ? C.backMult : C.sideMult)
@@ -140,7 +140,7 @@ function advance(C, ts) {
     else if (along < want) along = Math.min(want, along + ACCEL * ts * (1.15 - 0.75 * along / (C.speed * C.runMult * ts)) * H);
     else along = Math.max(want, along - BRAKE * 0.6 * H);
     vx = dx * along + sx; vz = dz * along + sz;
-    const v = Math.hypot(vx, vz), cap = Math.max(want, speed - BRAKE * 0.6 * H);   // savrulma toplam hızı sınırın üstüne çıkarmaz
+    const v = hypot(vx, vz), cap = Math.max(want, speed - BRAKE * 0.6 * H);   // savrulma toplam hızı sınırın üstüne çıkarmaz
     if (v > cap && v > 0) { vx *= cap / v; vz *= cap / v; }
   } else {
     run = false;
@@ -154,14 +154,14 @@ function advance(C, ts) {
     vx = vz = 0;
   } else {
     if (out.hit) {
-      const nx = out.x - tx, nz = out.z - tz, l = Math.hypot(nx, nz);
+      const nx = out.x - tx, nz = out.z - tz, l = hypot(nx, nz);
       if (l > 1e-6) {
         const vn = (vx * nx + vz * nz) / l;
         if (vn < 0) {
           vx -= (nx / l) * vn; vz -= (nz / l) * vn;
           const side = (vx * -nz + vz * nx) / l;  // ağaca ya da köşeye dümdüz gelince at kendiliğinden yana kayar
           if (Math.abs(side) < -vn * 0.3 && len > 0) { const s = (side < 0 ? -1 : 1) * -vn * 0.3 / l; vx += -nz * s; vz += nx * s; }
-          if (dashing && -vn > 0.9 * Math.hypot(dashX, dashZ)) dashUntil = 0;   // sunucu gibi: sıyırıyorsa kayarak sürer
+          if (dashing && -vn > 0.9 * hypot(dashX, dashZ)) dashUntil = 0;   // sunucu gibi: sıyırıyorsa kayarak sürer
         }
       }
     }
@@ -206,7 +206,7 @@ function onAbility(e) {
   const ab = store.config?.heroAbilities?.commander?.breach;
   if (!ab) return;
   // Sunucudaki dalışın aynısı: mantıksal birimde sabit hız, bakış yönünde
-  const ts = store.timeScale || 1, fx = -Math.sin(fp.p.yaw) * LX, fy = -Math.cos(fp.p.yaw) * LY, k = (ab.speed * ts) / Math.hypot(fx, fy);
+  const ts = store.timeScale || 1, fx = -Math.sin(fp.p.yaw) * LX, fy = -Math.cos(fp.p.yaw) * LY, k = (ab.speed * ts) / hypot(fx, fy);
   dashX = (fx * k) / LX; dashZ = (fy * k) / LY;
   dashAt = fp.now;
   dashUntil = fp.now + (ab.range / ab.speed / ts) * 1000;
@@ -260,7 +260,7 @@ const motion = {
     if (p.stamina <= 0) tired = true;
 
     if (fix.x || fix.z) {
-      const d = Math.hypot(fix.x, fix.z), k = d < 0.004 ? 1 : 1 - Math.exp(-(d > 1.2 ? 16 : 10) * dt), ax = fix.x * k, az = fix.z * k;
+      const d = hypot(fix.x, fix.z), k = d < 0.004 ? 1 : 1 - Math.exp(-(d > 1.2 ? 16 : 10) * dt), ax = fix.x * k, az = fix.z * k;
       cur.x += ax; cur.z += az; prev.x += ax; prev.z += az;
       fix.x -= ax; fix.z -= az;
     }
@@ -270,7 +270,7 @@ const motion = {
     const a = acc / H;
     p.x = wroteX = lerp(prev.x, cur.x, a);
     p.z = wroteZ = lerp(prev.z, cur.z, a);
-    p.speed = Math.hypot(p.vx, p.vz);
+    p.speed = hypot(p.vx, p.vz);
     p.run = run && p.speed > 1;
     lastStamina = p.stamina;
 

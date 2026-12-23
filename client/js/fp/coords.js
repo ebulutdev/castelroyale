@@ -18,9 +18,6 @@ export function yawFromFacing(fx, fy) {
   return Math.atan2(-fx / LX, -fy / LY);
 }
 
-/** yaw -> yerdeki birim yön { x, z } */
-export const dirFromYaw = (yaw) => ({ x: -Math.sin(yaw), z: -Math.cos(yaw) });
-
 /** yaw -> sunucunun beklediği mantıksal yön (birim uzunlukta) */
 export function facingFromYaw(yaw) {
   const fx = -Math.sin(yaw) * LX, fy = -Math.cos(yaw) * LY;

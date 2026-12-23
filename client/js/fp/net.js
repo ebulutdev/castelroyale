@@ -8,6 +8,7 @@
 // değil yalnız geridedir: hız payıyla kendisi yetişir, oyuncu geri çekilmez.
 import { fp, MODE } from './state.js';
 import { LX, LY, lx2x, ly2z, angDiff } from './coords.js';
+import { hypot } from './mathpool.js';
 
 const MOVE_MS = 50, IDLE_MS = 200;      // değişirken en çok 20 Hz, değişmezken 5 Hz (sunucu 1,5 sn sessizlikte durdurur)
 const EPS_M = 0.02, EPS_YAW = 0.006;    // bundan küçük değişiklik "değişmedi" sayılır
@@ -33,7 +34,7 @@ const r1 = (v) => Math.round(v * 10) / 10, r3 = (v) => Math.round(v * 1000) / 10
 
 function send(ctx, urgent) {
   const p = fp.p, i = ++n % RING;
-  const fx = -Math.sin(p.yaw) * LX, fy = -Math.cos(p.yaw) * LY, d = Math.hypot(fx, fy);
+  const fx = -Math.sin(p.yaw) * LX, fy = -Math.cos(p.yaw) * LY, d = hypot(fx, fy);
   msg.n = n;
   msg.x = r1(p.x * LX); msg.y = r1(p.z * LY);
   msg.fx = r3(fx / d); msg.fy = r3(fy / d);
@@ -61,7 +62,7 @@ function onPath(i, x, z) {
     if (seq[q] !== seq[j] - 1 || !seq[q]) return false;
     const dx = rx[q] - rx[j], dz = rz[q] - rz[j], l2 = dx * dx + dz * dz;
     const t = l2 ? Math.max(0, Math.min(1, ((x - rx[j]) * dx + (z - rz[j]) * dz) / l2)) : 0;
-    if (Math.hypot(rx[j] + dx * t - x, rz[j] + dz * t - z) < DEAD_M * 2) return true;
+    if (hypot(rx[j] + dx * t - x, rz[j] + dz * t - z) < DEAD_M * 2) return true;
     len += Math.sqrt(l2);
   }
   return false;
@@ -69,7 +70,7 @@ function onPath(i, x, z) {
 
 /** Sunucu i. girdiyi işlediğinde (x, z)'deydi: gerçek sapmayı yumuşakça kapat */
 function place(i, x, z) {
-  const ex = x - rx[i], ez = z - rz[i], d = Math.hypot(ex, ez);
+  const ex = x - rx[i], ez = z - rz[i], d = hypot(ex, ez);
   stats.err = d;
   if (d > stats.maxErr) stats.maxErr = d;
   if (d <= DEAD_M) late = 0;

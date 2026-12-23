@@ -6,9 +6,12 @@
 // Vurulan yerin üstündeki hasar sayıları sahnenin içindedir (juice.js).
 import { fp, MODE, on, emit } from './state.js';
 import { lx2x, ly2z, grid2x, grid2z, LX, LY } from './coords.js';
+import { hypot } from './mathpool.js';
 import { loadPack } from './pack.js';
 import { store } from '../store.js';
+import { compute, nextFrame } from './jobs.js';
 
+const DIR = new URL('../../assets/fp/', import.meta.url).href;
 const DEG = 180 / Math.PI, RAD = Math.PI / 180;
 const FOE = '#ff5b43', FRIEND = '#7fe08c', OWN = '#ffd76a', WILD = '#d99bff';
 const SEASONS = { spring: 'İlkbahar', summer: 'Yaz', autumn: 'Sonbahar', winter: 'Kış' };
@@ -214,7 +217,7 @@ function drawCompass() {
     const dx = mkX[i] - px, dz = mkZ[i] - pz, t = mkT[i];
     let a = Math.atan2(dx, -dz) * DEG - hd;
     a -= Math.round(a / 360) * 360;
-    const d = Math.hypot(dx, dz);
+    const d = hypot(dx, dz);
     if (t >= 2 && Math.abs(a) < aimA && d > 5) { aim = i; aimD = d; aimA = Math.abs(a); }
     if (Math.abs(a) > COMP_DEG / 2) continue;
     if (t < 2) {
@@ -231,44 +234,18 @@ function drawCompass() {
   if (aim >= 0) { const m = Math.round(aimD), key = mkT[aim] * 10000 + m; if (last.aim !== key) { last.aim = key; E.aim.textContent = `${MARK_NAME[mkT[aim]]} · ${m} m`; } }
 }
 
-const map = { g: null, size: 0, base: null, shade: null, meta: null, season: '', loading: '', ppm: 1 };
+const map = { g: null, size: 0, base: null, meta: null, season: '', loading: '', ppm: 1 };
 
-/** Harita zemini: seçili mevsimin tepeden görüntüsü küçültülüp denizle birleştirilir (çözme ana iş parçacığı dışında) */
+/** Harita zemini (hud_data.js, ayrı iş parçacığında çizilir) */
 async function loadMap(season) {
-  const id = store.mapId, key = `${id}_${season}`;
+  const mapId = store.mapId, key = `${mapId}_${season}`;
   if (map.loading === key) return;
   map.loading = key;
-  const pack = await loadPack(`assets/fp/map_${id}.kfp`), M = pack.meta;
-  const blob = await fetch(`assets/fp/map_${key}.webp`).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(`map_${key}.webp: ${r.status}`))));
-  const w = Math.round((M.x1 - M.x0) * 5), h = Math.round((M.z1 - M.z0) * 5);        // 5 px/m
-  const bmp = await createImageBitmap(blob, { resizeWidth: w, resizeHeight: h, resizeQuality: 'medium' });
-  if (dead || map.loading !== key) { bmp.close(); return; }
-  if (!map.shade) map.shade = seaMask(pack, w, h);
-  const cv = map.base || document.createElement('canvas');
-  cv.width = w; cv.height = h;
-  const g = cv.getContext('2d');
-  g.filter = season === 'winter' ? 'brightness(.94) contrast(1.15)' : season === 'frost' ? 'brightness(1.2)' : 'brightness(1.55) contrast(.92)';   // kar zaten parlak
-  g.drawImage(bmp, 0, 0);
-  g.filter = 'none';
-  g.drawImage(map.shade, 0, 0, w, h);
-  bmp.close();
-  map.meta = M; map.base = cv;
+  const [pack, { image }] = await Promise.all([loadPack(`${DIR}map_${mapId}.kfp`), compute('./hud_data.js', { dir: DIR, mapId, season })]);
+  if (dead || map.loading !== key) { image.close(); return; }
+  map.base?.close();
+  map.meta = pack.meta; map.base = image;
   mapAt = 0;
-}
-
-/** Su altında kalan hücreler deniz rengi, kıyıda ince açık çizgi */
-function seaMask({ meta: M, get }) {
-  const hgt = get('height'), cv = document.createElement('canvas'), n = M.cols, m = M.rows, lvl = M.waterY * M.hScale;
-  cv.width = n; cv.height = m;
-  const g = cv.getContext('2d'), im = g.createImageData(n, m), d = im.data;
-  for (let i = 0; i < n * m; i++) {
-    const deep = (lvl - hgt[i]) / M.hScale;
-    if (deep <= 0) continue;
-    const o = i * 4, k = Math.min(1, deep / 1.5);
-    d[o] = 62 - 34 * k; d[o + 1] = 116 - 52 * k; d[o + 2] = 142 - 52 * k; d[o + 3] = 170 + 85 * k;
-  }
-  g.putImageData(im, 0, 0);
-  return cv;
 }
 
 function drawMap() {
@@ -313,7 +290,7 @@ function drawMap() {
   for (let i = 0; i < mkN; i++) {
     if (mkT[i] < 2) continue;
     let x = (mkX[i] - px) * k, z = (mkZ[i] - pz) * k;
-    const d = Math.hypot(x, z), lim = MAP_R * k * 0.86, out = d > lim;
+    const d = hypot(x, z), lim = MAP_R * k * 0.86, out = d > lim;
     if (out) { if (mkT[i] !== 2) continue; x *= lim / d; z *= lim / d; }     // yalnız kendi kalen kenarda gösterilir
     icon(g, mkT[i], half + x, half + z, ik * (out ? 0.8 : 1));
   }
@@ -406,7 +383,7 @@ function foeInReach() {
   if (!A) return false;
   const fx = -Math.sin(fp.p.yaw), fz = -Math.cos(fp.p.yaw);
   for (let i = 0; i < foeN; i++) {
-    const dx = foeX[i] - fp.p.x, dz = foeZ[i] - fp.p.z, d = Math.hypot(dx, dz);
+    const dx = foeX[i] - fp.p.x, dz = foeZ[i] - fp.p.z, d = hypot(dx, dz);
     if (d - foeR[i] > A.reach) continue;
     if (d < 0.3 || Math.acos(Math.max(-1, Math.min(1, (dx * fx + dz * fz) / d))) < A.cone * RAD / 2 + Math.asin(Math.min(1, foeR[i] / d))) return true;
   }
@@ -463,7 +440,7 @@ function sendArmyOrder(order) {
 
   const p = fp.p;
   const fxRaw = -Math.sin(p.yaw) * LX, fyRaw = -Math.cos(p.yaw) * LY;
-  const fl = Math.hypot(fxRaw, fyRaw) || 1;
+  const fl = hypot(fxRaw, fyRaw) || 1;
   const usedFilter = fp.army.filter;
   orderPayload.order = order;
   orderPayload.filter = usedFilter;
@@ -614,14 +591,16 @@ export default {
     loadMap(ctx.season).catch((e) => console.warn('[fp] küçük harita zemini yok:', e.message));
   },
 
-  /** İlk görünüşteki boyama (yazı tipi, simge, süzgeç) dalışın sonunda ~80 ms sürüyordu: görünmez denecek saydamlıkta bir kez çizdir */
+  /** İlk görünüşteki boyama (yazı tipi, simge, süzgeç) dalışın sonunda ~80 ms sürüyordu: görünmez denecek saydamlıkta,
+   *  oyunu tutmasın diye parça parça, bir kez çizdir */
   async warm(ctx) {
     if (fp.mode !== MODE.RTS) return;
-    const h = ctx.hudRoot, frame = () => new Promise((r) => (document.hidden ? setTimeout(r, 0) : requestAnimationFrame(r)));
+    const h = ctx.hudRoot, parts = [...root.children];
     h.inert = true;
+    for (const p of parts) p.style.visibility = 'hidden';
     h.style.cssText += ';visibility:visible;opacity:.004';
     root.classList.add('on');
-    for (let i = 0; i < 4 && fp.mode === MODE.RTS; i++) await frame();
+    for (const p of parts) { p.style.visibility = ''; await nextFrame(); await nextFrame(); }
     h.inert = false;
     h.style.opacity = '';
     if (fp.mode === MODE.RTS) { h.style.visibility = 'hidden'; root.classList.remove('on'); }
@@ -674,7 +653,7 @@ export default {
     for (let i = 0; i < us.length; i++) {
       const u = us[i];
       if (u.id === fp.heroId || u.hp <= 0) continue;
-      const x = lx2x(u.x), z = ly2z(u.y), w = side(u.o), d = Math.hypot(x - px, z - pz);
+      const x = lx2x(u.x), z = ly2z(u.y), w = side(u.o), d = hypot(x - px, z - pz);
       if (w === 2 && u.t !== 'commander') {
         if (u.t === 'archer') { nArc++; if (u.fl) fArc++; }
         else if (u.t === 'knight') { nCav++; if (u.fl) fCav++; }
@@ -787,8 +766,9 @@ export default {
   dispose() {
     dead = true;
     root?.remove();
-    for (const o of [comp.cv, comp.strip, map.base, map.shade, E?.mapCv]) if (o) o.width = o.height = 0;   // tuval belleğini hemen bırak
-    map.base = map.shade = map.meta = null;
+    for (const o of [comp.cv, comp.strip, E?.mapCv]) if (o) o.width = o.height = 0;   // tuval belleğini hemen bırak
+    map.base?.close();
+    map.base = map.meta = null;
     map.loading = '';
   },
 };
@@ -799,6 +779,6 @@ function mark(x, z, type) {
 }
 
 function foe(x, z, r, px, pz) {
-  if (foeN >= MAX_FOE || Math.hypot(x - px, z - pz) > 9 + r) return;
+  if (foeN >= MAX_FOE || hypot(x - px, z - pz) > 9 + r) return;
   foeX[foeN] = x; foeZ[foeN] = z; foeR[foeN++] = r;
 }

@@ -7,7 +7,7 @@
 // için karede ne işlemci harcanır ne bellek ayrılır.
 import { fp, on, MODE } from './state.js';
 import { lx2x, ly2z, grid2x, grid2z } from './coords.js';
-import { Pool, clamp, clamp01, damp, lerp, smoothstep, spring, noise1 } from './mathpool.js';
+import { hypot, Pool, clamp, clamp01, damp, lerp, smoothstep, spring, noise1 } from './mathpool.js';
 import * as THREE from '../../vendor/three.module.js';
 import { store } from '../store.js';
 
@@ -295,7 +295,7 @@ const flying = new Pool(128, { x0: 1, y0: 1, z0: 1, x1: 1, y1: 1, z1: 1, arc: 1,
 const fires = new Pool(20, { x: 1, y: 1, z: 1, r: 1, h: 1, fire: 1, acc: 1, acc2: 1 });
 
 const height = (x, z) => (ctx.ground ? ctx.ground.height(x, z) : 0);
-const away = (x, z) => Math.hypot(x - ctx.camera.position.x, z - ctx.camera.position.z);
+const away = (x, z) => hypot(x - ctx.camera.position.x, z - ctx.camera.position.z);
 /** Uzaklığa ve kaliteye göre parça sayısı */
 const many = (n, d) => Math.max(1, Math.round(n * J.dens * (d < 18 ? 1 : d < 40 ? 0.6 : 0.3)));
 
@@ -319,7 +319,7 @@ function part(P, size) {
 
 function chunk(life, floor, col, metal, turn) {
   const i = debris.at(J.T + life), a = debris.a;
-  const ax = spread(1), ay = spread(1), az = spread(1), l = Math.hypot(ax, ay, az) || 1, tone = 0.75 + rnd() * 0.5;
+  const ax = spread(1), ay = spread(1), az = spread(1), l = hypot(ax, ay, az) || 1, tone = 0.75 + rnd() * 0.5;
   a[i] = q[0]; a[i + 1] = q[1]; a[i + 2] = q[2]; a[i + 3] = J.T;
   a[i + 4] = q[3]; a[i + 5] = q[4]; a[i + 6] = q[5]; a[i + 7] = life;
   a[i + 8] = col[0] * tone; a[i + 9] = col[1] * tone; a[i + 10] = col[2] * tone; a[i + 11] = metal;
@@ -408,7 +408,7 @@ function onHit(h) {
   if (fp.mode === MODE.RTS) return;
   if (J.T - J.hitAt > 0.12) { J.hitAt = J.T; J.hitN = 0; }
   const nth = J.hitN++, few = nth ? 0.5 : 1;                 // tek savuruş çok kişiye değerse sarsıntı ve parça katlanmasın
-  const p = fp.p, d = Math.hypot(h.x - p.x, h.z - p.z) || 1;
+  const p = fp.p, d = hypot(h.x - p.x, h.z - p.z) || 1;
   const nx = (p.x - h.x) / d, nz = (p.z - h.z) / d;         // hedeften bize
   const big = h.heavy || fp.c.swing === 3;
   // Vuruş noktası hedefin bize bakan yüzü
@@ -444,7 +444,7 @@ function onHurt(h) {
   J.hurt = Math.min(1, Math.max(J.hurt, 0.34 + share * 5) + 0.05);
   shake(Math.max(0.03, 0.3 + share * 1.6 - J.trauma));
   // Kafa darbenin geldiği yönün tersine itilir (dir: saldırganın yönü)
-  const l = Math.hypot(h.dirX || 0, h.dirZ || 0) || 1, dx = (h.dirX || 0) / l, dz = (h.dirZ || 0) / l;
+  const l = hypot(h.dirX || 0, h.dirZ || 0) || 1, dx = (h.dirX || 0) / l, dz = (h.dirZ || 0) / l;
   const s = Math.sin(fp.p.yaw), c = Math.cos(fp.p.yaw), front = -dx * s - dz * c, right = dx * c - dz * s;
   const k = 0.7 + share * 3;
   kickP.v += front * 0.7 * k; kickR.v += right * 0.9 * k; kickY.v += right * 0.5 * k;
@@ -455,7 +455,7 @@ const S = { x: 0, y: 0, z: 0 };
 function shieldSpot(e) {
   const p = fp.p, fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
   if (e && Number.isFinite(e.x) && Number.isFinite(e.z)) {
-    const dx = e.x - p.x, dz = e.z - p.z, d = Math.hypot(dx, dz) || 1, r = Math.min(d, 0.85);
+    const dx = e.x - p.x, dz = e.z - p.z, d = hypot(dx, dz) || 1, r = Math.min(d, 0.85);
     S.x = p.x + dx / d * r; S.z = p.z + dz / d * r;
     if (d < 0.3) { S.x = p.x + fx * 0.85; S.z = p.z + fz * 0.85; }
   } else { S.x = p.x + fx * 0.85; S.z = p.z + fz * 0.85; }
@@ -503,7 +503,7 @@ function onArmyOrder(o) {
 
 function startDash(x, z) {
   if (J.T < J.dashUntil) return;
-  const l = Math.hypot(x, z) || 1, ab = store.config?.heroAbilities?.commander?.breach;
+  const l = hypot(x, z) || 1, ab = store.config?.heroAbilities?.commander?.breach;
   J.dashX = x / l; J.dashZ = z / l;
   J.dashUntil = J.T + (ab ? ab.range / ab.speed : 0.5) + 0.12;
   shake(0.25);
@@ -528,7 +528,7 @@ function onEvent(ev) {
   switch (ev.type) {
     case 'melee': {
       if (d > 34 || budMelee-- <= 0) return;
-      const ax = lx2x(ev.x0), az = ly2z(ev.y0), l = Math.hypot(x - ax, z - az) || 1, nx = (ax - x) / l, nz = (az - z) / l;
+      const ax = lx2x(ev.x0), az = ly2z(ev.y0), l = hypot(x - ax, z - az) || 1, nx = (ax - x) / l, nz = (az - z) / l;
       const hx = x + nx * Math.min(0.3, l * 0.4), hz = z + nz * Math.min(0.3, l * 0.4), hy = y + 0.55 + rnd() * 0.25;
       if (ev.kind === 'wolf' || ev.kind === 'wolf_alpha') puffs(K.dust, hx, hy - 0.3, hz, many(2, d), 0.6, 0.4, 0.5);
       else sparks(K.spark, hx, hy, hz, nx * 0.4, 0.4, nz * 0.4, many(ev.hv ? 10 : 5, d), ev.hv ? 4.5 : 3);
@@ -575,7 +575,7 @@ function motes(x, y, z, r, n) {
 }
 
 function warcry(ev, x, y, z, d) {
-  const mine = ev.ownerId === store.myPlayerId && Math.hypot(x - fp.p.x, z - fp.p.z) < 3;
+  const mine = ev.ownerId === store.myPlayerId && hypot(x - fp.p.x, z - fp.p.z) < 3;
   if (mine) { x = fp.p.x; z = fp.p.z; shake(0.5); kickP.v += 0.5; kickF.v += calm?.matches ? 20 : 70; }
   const rx = lx2x(ev.r), rz = ly2z(ev.r);
   wave(x, z, rx, rz, 0.85, C.gold, 1);
@@ -589,7 +589,7 @@ function warcry(ev, x, y, z, d) {
   const us = store.units, me = store.players?.[ev.ownerId]?.teamId;
   for (let i = 0, left = 24; i < us.length && left > 0; i++) {
     const u = us[i], ux = lx2x(u.x), uz = ly2z(u.y);
-    if ((store.players?.[u.o]?.teamId ?? u.o) !== me || Math.hypot((ux - x) / rx, (uz - z) / rz) > 1 || u.id === fp.heroId) continue;
+    if ((store.players?.[u.o]?.teamId ?? u.o) !== me || hypot((ux - x) / rx, (uz - z) / rz) > 1 || u.id === fp.heroId) continue;
     motes(ux, height(ux, uz) + 0.4, uz, 0.25, 3);
     left--;
   }
@@ -633,10 +633,10 @@ function launch(ev) {
   if (Math.min(away(x0, z0), away(x1, z1)) > FAR) return;
   const from = structAt(x0, z0, false), to = structAt(x1, z1, true);
   let y0 = height(x0, z0) + (from ? MUZZLE[from.code] || 1.5 : 0.75), y1 = height(x1, z1), on = 0;
-  let dx = x1 - x0, dz = z1 - z0, dist = Math.hypot(dx, dz) || 1;
+  let dx = x1 - x0, dz = z1 - z0, dist = hypot(dx, dz) || 1;
   const dur = type === 2 ? clamp(dist / 11, 0.45, 1.25) : clamp(dist / 23, 0.16, 0.8);
   const p = fp.p;
-  if (Math.hypot(x1 - J.heroX, z1 - J.heroZ) < 0.2) {             // komutanımıza geliyor: ok kalkanın önüne varır
+  if (hypot(x1 - J.heroX, z1 - J.heroZ) < 0.2) {             // komutanımıza geliyor: ok kalkanın önüne varır
     on = 3; x1 = p.x + p.vx * dur - dx / dist * 0.7; z1 = p.z + p.vz * dur - dz / dist * 0.7; y1 = p.y + p.eye - 0.3;
   } else if (to) {
     const size = DIMS[to.code] || DIMS[3], r = Math.min(size[1] * 0.85, dist * 0.6);
@@ -644,7 +644,7 @@ function launch(ev) {
   } else if (type === 0 && rnd() < 0.4) {                     // bir kısmı ıskalayıp toprağa saplanır
     on = 2; const o = 0.3 + rnd() * 0.7; x1 += dx / dist * o + spread(0.35); z1 += dz / dist * o + spread(0.35); y1 = height(x1, z1) + 0.02;
   } else y1 += type === 2 ? 0.1 : 0.45 + rnd() * 0.3;
-  dx = x1 - x0; dz = z1 - z0; dist = Math.hypot(dx, dz) || 1;
+  dx = x1 - x0; dz = z1 - z0; dist = hypot(dx, dz) || 1;
 
   let arc;
   if (type === 2) {
@@ -665,7 +665,7 @@ function launch(ev) {
 /** Mermi vardı (Pool.update'in ölüm işlevi) */
 function land(i) {
   const x = flying.x1[i], y = flying.y1[i], z = flying.z1[i], on = flying.on[i], d = away(x, z);
-  const l = Math.hypot(x - flying.x0[i], z - flying.z0[i]) || 1, nx = (flying.x0[i] - x) / l, nz = (flying.z0[i] - z) / l;
+  const l = hypot(x - flying.x0[i], z - flying.z0[i]) || 1, nx = (flying.x0[i] - x) / l, nz = (flying.z0[i] - z) / l;
   if (flying.kind[i] === 2) {
     const g = height(x, z);
     chips(x, g + 0.1, z, 0, 0, many(12, d), C.rock, 0, 0.1, 2.8);

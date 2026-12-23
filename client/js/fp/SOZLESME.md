@@ -85,10 +85,10 @@ Kalkan açıkken sol tık: ağır saldırı · F: nara · G: yarma · ESC ya da 
 | Ajan | Dosyalar |
 |---|---|
 | 1 Mimari | `fp/index.js`, `main.js`, `store.js`, `heroBar.js`, `server/heroes/control.js`, `server/heroes/index.js`, `server/index.js`, `server/blitz.js`, `server/test/fp_control.test.js` |
-| 2 Arayüz | `fp/hud.js`, `fp/eye.js`, `client/css/fp.css`, `client/index.html` |
+| 2 Arayüz | `fp/hud.js`, `fp/hud_data.js`, `fp/eye.js`, `client/css/fp.css`, `client/index.html` |
 | 3 Dalış + yapılar | `fp/dive.js`, `fp/camera.js`, `fp/structures.js`, `fp/structures_data.js` |
 | 4 Girdi + bitki örtüsü | `fp/input.js`, `fp/flora.js`, `fp/flora_data.js` |
-| 5 Hareket + zemin | `fp/motion.js`, `fp/ground.js` |
+| 5 Hareket + zemin | `fp/motion.js`, `fp/ground.js`, `fp/ground_data.js` |
 | 6 Savaş | `fp/combat.js`, `server/heroes/fp_combat.js`, `server/heroes/commander.js`, `server/test/fp_combat.test.js` |
 | 7 Silah/gövde | `fp/viewmodel.js`, `art/fp/export_viewmodel.py`, `assets/fp/fp_rider*` |
 | 8 Atmosfer | `fp/sky.js`, `fp/water.js`, `fp/weather.js` |
@@ -96,7 +96,7 @@ Kalkan açıkken sol tık: ağır saldırı · F: nara · G: yarma · ESC ya da 
 | 10 Birlikler | `fp/units.js`, `server/heroes/fp_crowd.js`, `server/test/fp_crowd.test.js` |
 | 11 Ses | `fp/audio.js`, `fp/audio_synth.js`, `sfx.js` |
 | 12 Ağ + koruma | `fp/net.js`, `fp/guard.js`, `server/test/fp_net.test.js` |
-| 13 Başarım | `fp/mathpool.js`, `fp/renderer.js`, `perf.js`; son aşamada bütün `fp/` |
+| 13 Başarım | `fp/mathpool.js`, `fp/jobs.js`, `fp/renderer.js`, `perf.js`; son aşamada bütün `fp/` |
 | 14 Anlık çıkış | `fp/exit.js`, `scene.js` |
 
 ## 10. Aşama 1'de netleşenler
@@ -122,3 +122,10 @@ Kalkan açıkken sol tık: ağır saldırı · F: nara · G: yarma · ESC ya da 
 - `on()`'un döndürdüğü bırakma işlevi olay sürerken de çağrılabilir; sıradaki abone atlanmaz.
 - Sunucuda komutan girdisinin sayıları `control.js → num` ile süzülür (sayı olmayan yok sayılır). `holdUntil` kaldırıldı.
 - Sınır kuralı komutan gözünde de geçerlidir: emirsiz düşman bölge çizgisinin ötesindeki komutanı kovalamaz, yalnız menzilindeyse karşılık verir.
+
+## 12. Başarım kuralları (ön hazırlık oyunun karesini tutmaz)
+- Ağır hazırlık `<modül>_data.js` içindeki `build(iş)`'tedir ve `jobs.js → compute()` ile ayrı iş parçacığında çalışır; sonuç düz dizi ya da ImageBitmap'tir, kopyalanmadan devredilir. Bu dosyalar `document`'e dokunmaz.
+- Ana iş parçacığında kalan uzun iş `slicer()` ile dilimlenir, tek parça ağır adımdan önce `await turn()` yazılır (modüller aynı karede üst üste binmez).
+- Doku `pack.js → loadTexture / loadBitmap` ile çözülür (`TextureLoader` çözmeyi ana iş parçacığında yapar). Dizi dokusu katman katman yüklenirken `generateMipmaps` değiştirilmez: three dokuyu boş baştan kurar.
+- `stage.compiled()`: derlenen gölgelendiriciler ekran kartında hazır olana kadar bekler. `ground.heightTex`: zeminin yükseklik dokusu, flora.js de bunu okur.
+- Kare ve paket yolunda `Math.hypot` yerine `mathpool.js → hypot`; `Map`/`Set` üstünde `for…of` yerine düz liste (ikisi de her çağrıda bellek ayırır).

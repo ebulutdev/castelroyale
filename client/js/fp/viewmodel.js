@@ -13,9 +13,9 @@
 // viewmodel.tip: mızrak ucunun dünya konumu (Vector3). fp.cam.bobX/bobY/bobRoll'un tek yazarı burasıdır.
 import * as THREE from '../../vendor/three.module.js';
 import { fp, MODE, on } from './state.js';
-import { loadPack } from './pack.js';
+import { loadPack, loadTexture } from './pack.js';
 import { eyePose, FOV } from './camera.js';
-import { scratch, clamp, clamp01, damp, dampAngle, lerp, smoothstep, spring, noise1 } from './mathpool.js';
+import { hypot, scratch, clamp, clamp01, damp, dampAngle, lerp, smoothstep, spring, noise1 } from './mathpool.js';
 
 const S = 0.72;                               // modelin sahne ölçeği (export_viewmodel.py SCALE)
 const SWINGS = [null, 'thrust', 'sweepR', 'sweepWide', 'heavy'];
@@ -157,7 +157,7 @@ function mix(a, ai, b, bi, k, out, from, to) {
 }
 
 function normalize(a, i) {
-  const l = 1 / (Math.hypot(a[i], a[i + 1], a[i + 2], a[i + 3]) || 1);
+  const l = 1 / (Math.sqrt(a[i] ** 2 + a[i + 1] ** 2 + a[i + 2] ** 2 + a[i + 3] ** 2) || 1);
   a[i] *= l; a[i + 1] *= l; a[i + 2] *= l; a[i + 3] *= l;
 }
 
@@ -350,7 +350,7 @@ function pennon(dt) {
       pen[o + 4] += (-0.75 - pen[o + 4]) * air * h + Math.cos(ph * 0.7) * w * 0.4 * h;
       pen[o + 5] += (0.6 * w * gust + 0.8 * f - pen[o + 5]) * air * h;
       let nx = ox + pen[o + 3] * h - pen[q], ny = oy + pen[o + 4] * h - pen[q + 1], nz = oz + pen[o + 5] * h - pen[q + 2];
-      const l = PEN_SEG / (Math.hypot(nx, ny, nz) || 1);
+      const l = PEN_SEG / (hypot(nx, ny, nz) || 1);
       nx = nx * l + pen[q]; ny = ny * l + pen[q + 1]; nz = nz * l + pen[q + 2];
       pen[o] = nx; pen[o + 1] = ny; pen[o + 2] = nz;
       pen[o + 3] = clamp((nx - ox) / h, -25, 25); pen[o + 4] = clamp((ny - oy) / h, -25, 25); pen[o + 5] = clamp((nz - oz) / h, -25, 25);
@@ -451,8 +451,8 @@ const viewmodel = {
   tip: new THREE.Vector3(),                   // mızrak ucu, dünya konumu (her kare güncel)
 
   async init(ctx) {
-    const at = (f) => new URL(`../../assets/fp/${f}`, import.meta.url).href, loader = new THREE.TextureLoader();
-    const [pack, unit, ...maps] = await Promise.all([loadPack(at('fp_rider.kfp')), loadPack(at('unit_commander.kfp')), ...['base', 'nrm', 'orm'].map((k) => loader.loadAsync(at(`fp_rider_${k}.webp`)))]);
+    const at = (f) => new URL(`../../assets/fp/${f}`, import.meta.url).href;
+    const [pack, unit, ...maps] = await Promise.all([loadPack(at('fp_rider.kfp')), loadPack(at('unit_commander.kfp')), ...['base', 'nrm', 'orm'].map((k) => loadTexture(at(`fp_rider_${k}.webp`)))]);
     buildClips(pack);
     textures = maps;
     maps[0].colorSpace = THREE.SRGBColorSpace;
@@ -502,7 +502,7 @@ const viewmodel = {
       eye.x = cam.position.x; eye.y = cam.position.y; eye.z = cam.position.z;
       eye.yaw = cam.rotation.y; eye.pitch = cam.rotation.x; eye.roll = cam.rotation.z; eye.fov = cam.fov;
     }
-    const near = fps || Math.hypot(eye.x - p.x, eye.y - p.y - p.eye, eye.z - p.z) < 1.5;
+    const near = fps || hypot(eye.x - p.x, eye.y - p.y - p.eye, eye.z - p.z) < 1.5;
     mesh.visible = near;
     proxy.visible = near && ctx.quality.shadows;
     if (!near) { M.yaw = p.yaw; return; }
