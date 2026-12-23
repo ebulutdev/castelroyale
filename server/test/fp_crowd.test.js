@@ -188,6 +188,29 @@ test('okçular geride durur, dibine girilince çekilir, sırayla atar', () => {
   } finally { w.done(); }
 });
 
+test('okçu birliği yönetilen komutana kilitlenip boş beklemez: fazlası başka hedefe döner', () => {
+  const w = makeWorld();
+  try {
+    w.possess();
+    const h = w.hero;
+    // Komutan okçulara dostlarından yakın ve canı az: hedef seçimi hep onu gösterir
+    h.hp = h.maxHp * 0.3;
+    for (let i = 0; i < 6; i++) w.add('pA', 'paladin', w.z.cx - 25, w.z.cy + (i - 2.5) * 14, { staggerUntil: 1e9, hp: 1e6, maxHp: 1e6 });
+    let onHero = 0, n = 0, moves = 0;
+    const last = new Map();
+    const { foes } = siege(w, cok({ archer: 14 }), 150, (t, F) => {
+      if (t < 50) return;
+      n++;
+      for (const o of F) { if (o._tgtId === h.id) onHero++; if (last.has(o.id) && last.get(o.id) !== o._tgtId) moves++; last.set(o.id, o._tgtId); }
+    });
+    const atis = foes.filter((o) => o._tgtId && o._tgtId !== h.id).length;
+    console.log(`  komutanda ortalama ${(onHero / n).toFixed(1)} okçu, 10 sn'de ${moves} hedef değişimi`);
+    assert.ok(onHero / n <= 7 && onHero / n >= 2, `komutanda ${onHero / n}`);
+    assert.ok(atis >= 7, `başka hedefte ${atis}`);
+    assert.ok(moves <= 25, `gidip geliyorlar: ${moves}`);
+  } finally { w.done(); }
+});
+
 /** Açık arazide iki bölgenin sınırı: nokta ve a'dan b'ye bakan yön */
 function border(c, depth = 60) {
   const open = (x, y, z) => zoneAtLogical(c.continent, x, y) === z && !c.nav.isTerrainBlocked(x, y, false);

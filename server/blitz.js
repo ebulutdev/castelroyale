@@ -2520,7 +2520,7 @@ class BlitzContinent {
         u.groupSpeed = 0;
       }
     }
-    return spd;
+    return spd * Heroes.moveMult(this, u);
   }
 
   /** RTS Birlik / Bölük Hareket, 3-Hat Formasyon, Senkron Yürüyüş & Saldırı Emri */
@@ -4672,6 +4672,7 @@ class BlitzContinent {
     } else {
       dmg = this._computeCombatDamage(attacker, target, rawDmg, isRanged, charged);
     }
+    if (target.wallUntil > this.elapsed) dmg = Heroes.wallDamage(this, target, dmg, isRanged); // Kalkan Duvarı yeteneği
     if (target.ctl) dmg = FpCombat.modifyIncoming(this, attacker, target, dmg, isRanged); // kalkan / savuşturma
     target.hp -= dmg;
     if (dmg > 0) target.hurtUntil = this.elapsed + 0.25;
@@ -5434,7 +5435,8 @@ class BlitzContinent {
               // Stratejik skor: sınıf avantajı, bitirici vuruş, misilleme, yığılma cezası, hedef yapışkanlığı
               const isCur = curTgt === other.id;
               const load = (meleeLoad.get(other.id) || 0) - (isCur && !st.ranged ? 1 : 0);
-              const sc = scoreEnemyTarget(u, other, st, Math.sqrt(d2), { load, isCurrent: isCur, elapsed: this.elapsed });
+              let sc = scoreEnemyTarget(u, other, st, Math.sqrt(d2), { load, isCurrent: isCur, elapsed: this.elapsed });
+              if (other.ctl && st.ranged && FpCrowd.crowded(this, u, other, isCur)) sc *= 4; // başka hedefi olan okçu ona döner
               if (sc < bestScore) {
                 bestScore = sc;
                 enemyUnit = other;
@@ -5714,6 +5716,7 @@ class BlitzContinent {
             u.groupSpeed = 0;
           }
         }
+        moveSpeed *= Heroes.moveMult(this, u);
         const moved = this._stepAlongPath(u, goalX, goalY, Math.min(d, moveSpeed * dt), dt, { allowBreach: !isForceMove, isWild: false });
         u.state = moved ? (moveSpeed >= 65 ? 'run' : 'walk') : 'idle';
       } else {

@@ -32,7 +32,10 @@ interface GameModeState {
   // Çıkış AYNI karede biter; oyun saati, soket ve store.elapsed hiçbir geçişte durmaz.
   // Olay: on('mode', (yeni, eski) => …)
 }
-// fp.in.skill: SkillId | ''    bu karede basılan yetenek (Q E R F G); yalnız bir kare dolu. warcryEdge / breachEdge eski addır, combat.js skill'e geçince kalkar
+// fp.in.skill: SkillId | ''    bu karede basılan yetenek (Q E R F G); yalnız bir kare dolu. Tek okuyanı fp/skills.js: nişan alır, yollar, beklemeyi tutar
+// fp.c.cd[SkillId]             kalan bekleme (sn), her kare; yazan skills.js
+// on('ability', ({ id }))      basıldığı karede, sunucuyu beklemeden. Efekt, ses, el hareketi buna bağlanır
+// on('denied', (neden, id))    id yalnız sunucu reddettiyse doludur: o yeteneğin öngörülen hareketi geri alınır
 // fp.env (yazan sky.js): { season, night, snow, rain, wind, storm, cover }    storm: tipi, cover: birikmiş kar (0..1)
 
 // Komutan yetenekleri: RTS ve FPS aynı olayı yollar, sunucu doğrular
@@ -40,6 +43,8 @@ type SkillId = 'warcry' | 'shieldwall' | 'quake' | 'rally' | 'breach';
 interface SkillPayload { ability: SkillId; wx?: number; wy?: number }           // → socket 'continent:heroAbility' (konum/yön: mantıksal birim)
 interface SkillAck { ok?: true; ability?: SkillId; cd?: number; count?: number; error?: string }
 interface SkillEvent { type: SkillId; ownerId; unitId; x; y; r?: number; dur?: number; fx?: number; fy?: number }   // continent:state.events
+// rally ayrıca: tx, ty (gidilen yer) · tk: 'u' birim, 's' yapı, 'd' in, '' boş yer · ti: hedef kimliği
+// r mantıksal birimdir; yalnız quake'te yerde dairedir (metre = r / 13,58, iki eksende de). Ad ve açıklama: config…[id].label, .desc
 // Ayar (store.config.heroAbilities.commander[id]): { type, label, desc, cd, dur?, radius?, … }. Bekleme: players[id].heroes.commander
 
 // Sunucunun yayınladığı birim (snapshot.js → _serializeUnits). Kısa adlar ağ içindir
@@ -51,7 +56,7 @@ interface UnitRenderState {
   fp?: 1; stm?; bl?: 1; pn?; sg?: 1;  // komutan gözü (yönetilen komutan); sg: sersem, yürüyemez
   fm: 0|1; wk: 0|1; hs;       // zorunlu yürüyüş · kış hastası · iyileşme durumu
 }
-// sw, br, ral daha yayınlanmıyor (Dalga 2). Yeni alan tek yere yazılır: snapshot.js → UNIT_FIELDS (yönetilen komutanınki control.js → FIELDS);
+// br'yi yakan u.braceUntil'i daha kimse yazmıyor (Ajan 4). Yeni alan tek yere yazılır: snapshot.js → UNIT_FIELDS (yönetilen komutanınki control.js → FIELDS);
 // istemci adları tam paketten öğrenir, netState.js değişmez. undefined dönen alan pakete girmez.
 
 // server/net_config.js
@@ -71,7 +76,8 @@ seenAt(c, hero, other, out);  // other'ın, komutanı süren oyuncunun EKRANINDA
 ```
 
 Yeni savaş olayları (sunucu → istemci, `events[]`): `shieldwall`, `quake`, `rally` (yukarıdaki SkillEvent) · `brace {unitId, targetId, x, y}` ·
-`arrowBlock {unitId, x, y}` · `volley {ownerId, x0, y0, x1, y1, n}` · `riposte {unitId, x, y}`. Bilinmeyen olay türü istemcide sessizce atlanır.
+`arrowBlock {unitId, x, y}` · `volley {ownerId, x0, y0, x1, y1, n}` · `riposte {unitId, x, y}` ·
+`windup {unitId, targetId, ms}` (yönetilen komutana saldıran; ms: darbeye kalan gerçek süre, 0 = saldırı bozuldu). Bilinmeyen olay türü istemcide sessizce atlanır.
 
 ### Yetenekler ve tuşlar
 | Yetenek | Kimlik | FPS | RTS |
@@ -165,8 +171,8 @@ Dalga 3'te testerlar kod yazmaz; bulguyu `owner` alanıyla ilgili ajana yollar, 
 | 1 | `continent:state` paketi 8'li maçta ~80 KB; 36 KB'si değişmeyen yapı verisi, savaşta saniyede 10 kez | 7 | çözüldü: fark paketi |
 | 2 | Aynı komutanı iki sekme sürebilir: `possess` socket.id'ye bağlı değil | 7 | çözüldü |
 | 3 | 44 kişilik orduya emir = tek tikte 128–138 ms (`_assignGroupPaths` her birliğe ayrı yol arar) | 8 | çözüldü |
-| 4 | Komutanın FPS'te vurduğu sınır ötesi düşman karşılık veremiyor (bedava vuruş) | 5 | **açık** |
-| 5 | Kalabalığa dalan komutan 5–20 sn'de ölüyor; düşman hep birlikte vuruyor | 5 | **açık** |
+| 4 | Komutanın FPS'te vurduğu sınır ötesi düşman karşılık veremiyor (bedava vuruş) | 5 | çözüldü (Dalga 2, Ajan 5): 4 sn karşılık |
+| 5 | Kalabalığa dalan komutan 5–20 sn'de ölüyor; düşman hep birlikte vuruyor | 5 | çözüldü (Dalga 2, Ajan 5): en çok 3 kişi saldırır |
 | 6 | Bazı dağ etekleri FPS'te düz çimen görünür ama sunucuda engeldir (harita 4: x 128,5–129,5 z 43,8–44,3; m8'de kenarın %3,1'i) | 17 | büyük bölümü çözüldü |
 | 7 | `zoneEdgesGfx` (77.400 komut) ve `tacticalBorderGfx` (47.127) her karede yeniden üçgenleniyor: yakın bakışta karenin yarısı | 12 | çözüldü: `gpu.js → pisir` |
 | 8 | Uzak RTS bakışı 693 çizim çağrısı, 9,8 ms; `sortByDepth` her karede | 12 | çözüldü: 40–50 çağrı, ~3 ms |
@@ -174,12 +180,13 @@ Dalga 3'te testerlar kod yazmaz; bulguyu `owner` alanıyla ilgili ajana yollar, 
 | 10 | `mapTiles.js` karoyu `<img>`'den yüklüyor: 40–80 ms takılma; `fetch → createImageBitmap` ~3 ms | 12 | çözüldü |
 | 11 | FPS ön yüklemesi maçın 3,5. saniyesinde ~50 ms'lik tek kare; arayüzün ilk boyanması | 12 | çözüldü |
 | 12 | FPS karesinde 86,6 KB ayırma (units, structures, flora) | 10, 14, 17 | çözüldü; kalan three.js'in kendi ayırması |
-| 13 | Atlı, 6,8 m/sn üstünde ayak kaydırıyor | 5 (Dalga 2) | **açık** |
+| 13 | Atlı, 6,8 m/sn üstünde ayak kaydırıyor | 5 (Dalga 2) | çözüldü (Dalga 2, Ajan 5) |
 | 14 | FPS'te ağacın içinden geçerken görüş tamamen kapanıyor | 17 | çözüldü |
 | 15 | Kale ile bitişik yapının köşesinde istemci/sunucu itmesi 0,5 m ayrışıyor | 9 | çözüldü (kalenin itme merkezi) |
 | 16 | Saplı ok, yapı yıkılınca havada kalabilir (9 sn) | 11 | çözüldü |
 | 17 | `barriers.js`, `fog.js` hiçbir yerden çağrılmıyor; `barriers.js` olmayan `other`'ı içe aktarıyor (`npm run check`'in tek hatası) | 8 | hata çözüldü; dosyalar duruyor, hâlâ çağıran yok |
-| 18 | `updateGameHud` 4,7 ms/sn, paket başına DOM işi | 8 → 23 | ana bölümü çözüldü; kalanı 23 |
+| 18 | `updateGameHud` 4,7 ms/sn, paket başına DOM işi | 8 → 23 | çözüldü (Dalga 2, Ajan 23) |
+| 19 | İlk yetenekte bir kez ~100 ms'lik kare: `opacity`'li `conic-gradient`'in ilk boyaması | 23 → 1 | çözüldü (Dalga 2): `fp.css → --koyu` |
 
 ## 7. Dalga 1'den notlar
 **Havuzlar.** Göz modu: `fp/mathpool.js → Pool`. Kuşbakışı: `worldfx.js → SlotPool` (efekt, mermi, yazı) ve `QuadGfx` (`Graphics` yerine; dönüşüm yığını ve degrade yok).
@@ -199,10 +206,49 @@ Komut paneli girişten önce çizilmişse, yani oyundaki gibi komutan seçilerek
 **Dalga 2'ye kalan istekler**
 | Ajan | İş |
 |---|---|
-| 2 | `fp/combat.js` yetenekleri `fp.in.skill`'den okusun; sonra `state.js` ve `input.js`'ten `warcryEdge` / `breachEdge` kalksın. Şimdilik Q ve F nara, G yarma yapar; E ve R boştur |
-| 3 | `shieldwall`, `quake`, `rally` sunucuda yok; `sw`, `br`, `ral` alanları `UNIT_FIELDS`'e eklenecek |
-| 5 | §6'daki 4, 5 ve 13 |
 | 6 | `hitscan.js` hedefin yerini `Control.seenAt` ile alsın (yardımcı hazır ve testli, vuruşa bağlı değil); testiyle birlikte |
-| 23 | Göz modu ipucu satırına yeni tuşlar (sunucu yetenekleri hazır olunca) |
 
-Sahiplik tablosunda adı geçmeyen iki yeni dosya var: `client/js/scene/gpu.js` ve `client/js/unclaimed_data.js`. Orkestratör sahip atayana kadar donuktur.
+## 8. Dalga 2'den notlar
+Dalga 2 parça parça koşuyor. **Bitenler:** 3 (yetenekler), 5 (kalabalık), 23 (arayüz) + birleştirme. **Koşacaklar:** 1, 2, 4, 6, 18, 19, 20, 21, 22, 24.
+
+### Çalışan akış
+Tuş → `fp/skills.js` (göz) ya da `heroBar.js` (kuşbakışı) → `continent:heroAbility` → `h/abilities.js` → `events[]` + birimde `cr` `sw` `ral` → efekt, ses, yazı → sayaç.
+Hız ve hasar çarpanları tek yerdedir: `h/index.js → moveMult, wallDamage`; `blitz.js` yalnız çağırır. Gözle sürülen komutana hız çarpanı uygulanmaz (istemci de öngörür).
+Kalabalık: `fp_crowd.js`. Okçular komutana sırayla atar; beşten fazlası başka hedefi varsa ona döner (`CONFIG.bow.most`, `crowded`).
+
+### Testerlar için
+- Denemeler `art/_tmp/fpdev/g1/`: `goz.mjs` ve `rts.mjs` (beş yetenek, gerçek tuş), `dovus.mjs` (15 düşman, gerçek can), `olc.mjs` (8'li harita, 1080p: kare ve tik), `anlar.mjs` (basıştan sonraki karelerin görüntüsü), `boya.mjs` (hangi HUD parçasının ilk boyaması takılıyor), `olay.mjs` (başka komutanın yetenek olayları iki bakışta). Hepsi `node <betik> [port]`.
+- Ölçülen (24 Aralık 2026): `olc.mjs` göz savaşı p99 17,5–18,7 ms, 40 ms üstü kare yok. 15 düşmanla dövüş 44 sn, 15 devirme, 540 candan 140 kaldı. Çıkış tek kare (`ajan14/kanit.mjs` hepsi tamam).
+- Sunucu tiki yalnız başına (`g7/olc.cjs yeni 300 20`, 259 birim) ort. 7,5, en uzun 21,6 ms. Aynı bilgisayarda oyun açıkken ve 100+ kişi tek noktadayken ort. 12–15 ms: bütçeyi aşıyor, Ajan 4'e bakınız.
+- Kasıtlı davranış: bekleme bitmeden 0,4 sn içinde basılan tuş yutulmaz, hazır olunca işler. Yakında asker yoksa Boru reddedilir. Kalkan Duvarı askeri yavaşlatır.
+- Denenmedi: ikinci gerçek oyuncu, gecikmeli ağ, dokunmatik ekran, seslerin kulakla dinlenmesi.
+
+### Koşacak ajanlara
+**2.** `combat.js`'te yetenek kalmadı; yarma sürerken salınım ve kalkan kilidi `onAbility` / `onDenied`'dadır. Yarma bittiğinde at hızını koruyup kayıyor: 15,6 m'lik menzille bir ölçümde 21,5 m gitti (`motion.js → advance`, dalış bitişi). İstenen bu mu, karar ver.
+
+**4.** Hücum karşılama: duruşa geçerken `u.braceUntil = this.elapsed + sn;` yaz, `br` kendiliğinden yayınlanır. Şövalyenin ok kesmesinde `wallDamage`'daki `arrowBlock` olayını yolla; kıvılcımı ve sesi iki bakışta da hazır:
+```js
+this._pushEvent({ type: 'arrowBlock', unitId: target.id, x: Number(target.wx.toFixed(1)), y: Number(target.wy.toFixed(1)) });
+```
+Tikin en pahalısı `_tickUnits`'in kendi gövdesi (sürenin %30'u); ardından `grid.query`, `canAcquireEnemyUnit`, `beginMotionTick`.
+
+**6.** §7'deki istek duruyor: `Control.seenAt(c, hero, other, out)` vuruşa bağlanacak.
+
+**18, 19.** Şu an en azı var. Göz: `juice.js → onEvent`'te `shieldwall` / `rally` (halka), `quake` (toz perdesi, toprak, sarsıntı), `arrowBlock` (kıvılcım). Kuşbakışı: `sc/combat.js`'te aynı adlar. Kendi efektini yapan, oradaki dalı siler; ikisi birden kalmasın.
+Kuşbakışında art arda basılan yeteneklerin yazıları (`Hücum!`, `Kalkan Duvarı!`) üst üste biniyor.
+
+**20.** `viewmodel.js`'te boru, duvar ve nara aynı el hareketini (`cry`), darbe ağır vuruşu (`SWINGS[4]`) kullanıyor: `on('ability', …)`.
+
+**21.** Yetenek adı ve açıklaması `store.config.heroAbilities.commander[id].label / .desc`'ten okunur, metni yeniden yazma. `guide.js`'te yetenekler ve göz modu daha anlatılmıyor.
+
+**22, 23.** Saydam (`opacity`) öğeye `conic-gradient` koyma, rengin kendi saydamlığını değiştir. Yeni bir HUD görünümü eklersen `boya.mjs` ile ilk boyamasını ölç.
+
+**24.** Yetenek sesleri var olan kayıtlarla kuruldu: kendi komutanımız `audio.js → ability`, ötekiler aynı dosyada `rally`, `shieldwall`, `quake`, `arrowBlock`. `windup`'ın sesi yok; olayda konum olmadığı için birimden alınır (denenmedi):
+```js
+windup(e) { const r = e.ms > 0 && mineIs(e.targetId) && C.units?.get(e.unitId); if (r) desk.play('armor', r.x, r.y + 1, r.z, 0.8, 1.2, Math.max(0, e.ms / 1000 - 0.35)); },
+```
+
+**13'ün dosyası (donuk).** Yetenek ikonlarının (`ab_*.webp`) Blender kaynağı git dışında: `art/_tmp/fpdev/g23/ikon.py`. Beş işlevi `art/world/ui.py → UI_ITEMS`'a taşınmalı.
+
+### Denge (Dalga 3'te bakılacak)
+Eşit iki orduda (komutan + 14 asker, 40 düello) yeteneği yalnız bir taraf kullanınca kazanma: nara, duvar, darbe, yarma %100; boru %55; yeteneksiz %55. İki tarafın da kullandığı durum ölçülmedi (`g3/denge.cjs`).

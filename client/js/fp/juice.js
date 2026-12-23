@@ -24,7 +24,7 @@ const C = {
   spark: [6.5, 3.4, 1.1], sparkEnd: [2.2, 0.35, 0.04], steel: [5, 5.4, 6.2], gold: [3.4, 2.1, 0.55], goldEnd: [1.1, 0.42, 0.05],
   flame: [2.7, 0.95, 0.13], flameEnd: [0.9, 0.09, 0.005], smoke: [0.085, 0.078, 0.072], smokeEnd: [0.2, 0.195, 0.19], wind: [1.5, 1.55, 1.65],
   frost: [0.55, 0.75, 0.95], stoneDust: [0.42, 0.38, 0.32], stone: [0.3, 0.285, 0.26], rock: [0.13, 0.13, 0.135], wood: [0.135, 0.082, 0.042],
-  armor: [0.3, 0.32, 0.35], soil: [0.13, 0.085, 0.045],
+  armor: [0.3, 0.32, 0.35], soil: [0.13, 0.085, 0.045], quake: [1.7, 1.35, 0.85],
 };
 const DUST = { spring: [0.36, 0.29, 0.18], summer: [0.42, 0.33, 0.2], autumn: [0.37, 0.26, 0.15], frost: [0.6, 0.61, 0.62], winter: [0.82, 0.86, 0.92] };
 // 1'in üstünde: ton eşlemeden sonra beyaz beyaz kalsın
@@ -550,8 +550,23 @@ function onEvent(ev) {
     case 'block': case 'parry':
       sparks(ev.type === 'parry' ? K.steel : K.spark, x, y + 0.9, z, spread(0.4), 0.5, spread(0.4), many(ev.type === 'parry' ? 18 : 9, d), 4);
       return;
+    case 'arrowBlock': sparks(K.spark, x, y + 1.1, z, spread(0.4), 0.5, spread(0.4), many(4, d), 3); return;      // ok kalkan duvarında kaldı
     case 'breach': for (let i = 0; i < 6; i++) puffs(K.dust, x + lx2x(ev.fx * 22 * i), y, z + ly2z(ev.fy * 22 * i), many(3, d), 1, 0.5, 1.25); return;
     case 'warcry': warcry(ev, x, y, z, d); return;
+    case 'shieldwall': case 'rally': wave(x, z, lx2x(ev.r), ly2z(ev.r), 0.7, C.gold, 1); return;
+    case 'quake': {                                         // yarıçap yerde dairedir: iki eksende de lx2x
+      const r = lx2x(ev.r), near = ev.unitId === fp.heroId ? 1 : Math.max(0, 1 - d / 14);
+      wave(x, z, r, r, 0.42, C.quake, 1);
+      if (near > 0) { shake(0.6 * near); kickP.v -= 0.5 * near; }
+      // Yerden kalkan toz perdesi: komutanın görüşü kapanmasın diye yarıçapın yarısında başlar, göğüs boyunu geçmez
+      for (let i = 0, n = many(44, d); i < n; i++) {
+        const a = (i / n) * 6.283 + rnd() * 0.15, c = Math.cos(a), s = Math.sin(a), v = r * (0.7 + rnd() * 0.7), o = r * (0.4 + rnd() * 0.15);
+        put(x + c * o, y + 0.3, z + s * o); go(c * v, 0.8 + rnd() * 1.4, s * v);
+        part(K.dust, 2.3);
+        if (i % 3 === 0) chips(x + c * r * 0.6, y + 0.08, z + s * r * 0.6, c, s, 2, C.soil, 0, 0.11, 2.6);
+      }
+      return;
+    }
     case 'trapSnap':
       sparks(K.spark, x, y + 0.2, z, 0, 0.8, 0, many(12, d), 3.5);
       chips(x, y + 0.1, z, 0, 0, many(6, d), C.soil, 0, 0.06, 1.6);

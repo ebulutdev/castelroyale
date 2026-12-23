@@ -32,7 +32,6 @@ export const fp = {
     attack: false, attackEdge: false,   // sol tık basılı / bu karede basıldı
     block: false, blockEdge: false,     // sağ tık
     skill: '',          // bu karede basılan yetenek: 'warcry' | 'shieldwall' | 'quake' | 'rally' | 'breach' | ''
-    warcryEdge: false, breachEdge: false,   // skill'in eski karşılığı; combat.js skill'e geçince kalkar
     yawRate: 0, pitchRate: 0,           // rad/sn, silah salınımı için
   },
 
@@ -43,7 +42,7 @@ export const fp = {
     block: false, blockAt: 0, parryAt: 0,
     staggerUntil: 0,
     readyAt: 0,         // sonraki saldırı en erken (ms)
-    cdWarcry: 0, cdBreach: 0,   // kalan sn
+    cdWarcry: 0, cdBreach: 0,   // eski adlar. Kalan bekleme (sn): fp.c.cd[kimlik], skills.js yüklenince kurulur
   },
 
   // Kamera katkıları. Yazan: juice.js (viewmodel yalnız bobX/bobY/bobRoll). Okuyan: camera.js

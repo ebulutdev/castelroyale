@@ -29,7 +29,7 @@ const CONFIG = {
   gap: 0.3,                    // iki darbe arası en az (sn)
   pace: 1.35, paceMin: 1.1,    // bir darbeye düşen ortalama süre: az kişi → kalabalık (sn; ağır vuranda uzar)
   windup: { soldier: 0.5, paladin: 0.7, knight: 0.6, wolf: 0.4, wolf_alpha: 0.5, archer: 0.6, commander: 0.6 },
-  bow: { near: 5, pace: 1.9, paceMin: 0.9 },      // okçu: bundan yakına düşünce çekilir (m); iki ok arası (sn)
+  bow: { near: 5, pace: 1.9, paceMin: 0.9, most: 5 },      // okçu: bundan yakına düşünce çekilir (m); iki ok arası (sn); most: fazlası başka hedefe döner
   flinch: 2.4, scatter: 4, scatterSec: 1.1,         // vurulanın sendeleme hızı (m/sn); ikisi birden vurulunca açılma hızı ve süresi
   revenge: 4,                  // sınır ötesinden vurulan bu kadar saniye çizgiyi geçebilir
 };
@@ -56,7 +56,10 @@ function nudge(c, o, dx, dy) {
   c._nudgeUnit(o, dx, dy);
 }
 
-const crowdOf = (u) => u.fpCrowd || (u.fpCrowd = { mid: 0, on: -9, next: 0, left: 0, debt: 0, land: -9, open: 0, arrow: 0 });
+/** o okçusu için yönetilen komutan h dolu mu: fazlalık sayıldıysa ya da dışarıdan geliyorsa ve yer yoksa */
+const crowded = (c, o, h, isCurrent) => (isCurrent ? o._fpSpare >= c._unitTick - 1 : (h.fpCrowd?.bows || 0) >= CONFIG.bow.most);
+
+const crowdOf = (u) => u.fpCrowd || (u.fpCrowd = { mid: 0, on: -9, next: 0, left: 0, debt: 0, land: -9, open: 0, arrow: 0, bows: 0 });
 
 // ---------------------------------------------------------------- çevre
 
@@ -131,6 +134,9 @@ function aroundHero(c, u, dt) {
     for (let i = 0; i < foes.length; i++) if (foes[i]._fpD < 4.2 && foes[i]._fpPhase !== WIND) push(foes[i], foes[i]._fpHit ? CONFIG.scatter : CONFIG.scatter * 0.6);
   }
   if (foes.length) surround(c, u, K, hr, dt);
+  // Okçular sırayla atar: fazlası boş beklemesin (hedefi blitz.js seçer → crowded)
+  K.bows = bows.length;
+  for (let i = CONFIG.bow.most; i < bows.length; i++) bows[i]._fpSpare = c._unitTick;
   if (bows.length) archers(c, u, K, dt);
 
   // At kalabalığa hızla girince ayrıştırma yetişemez: içinde kalan dışına çıkarılır
@@ -435,4 +441,4 @@ function tick(c, dt) {
   buf.length = foes.length = bows.length = wait.length = row.length = 0;
 }
 
-module.exports = { CONFIG, tick };
+module.exports = { CONFIG, tick, crowded };

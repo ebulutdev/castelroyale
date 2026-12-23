@@ -332,6 +332,16 @@ export default {
           const rec = this.unitSprites.get(ev.unitId);
           if (rec) rec.dustUntil = this.time.now + 550;
         }
+      } else if (ev.type === 'arrowBlock') {
+        this.spawnBurst(ev.x * WORLD_SCALE, ev.y * WORLD_SCALE - 24, 0xffe4a0, 3);
+      } else if (ev.type === 'shieldwall' || ev.type === 'quake' || ev.type === 'rally') {
+        const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE, quake = ev.type === 'quake';
+        if (inView(wx, wy)) {
+          this._spawnWave(wx, wy, ev.r * WORLD_SCALE, quake ? 0.45 : 0.7);
+          this._spawnFloatText(wx, wy - 84, quake ? 'Yer Sarsan Darbe!' : ev.type === 'rally' ? 'Hücum!' : 'Kalkan Duvarı!', '#fde68a');
+          if (quake) { this.spawnBurst(wx, wy - 8, 0xd8c39a, 26); this.cameras.main.shake(110, 0.002); }
+          this._playSfxThrottled(quake ? 'crumble' : ev.type === 'rally' ? 'horn' : 'shield', 400);
+        }
       } else if (ev.type === 'underAttack') {
         if (ev.ownerId === store.myPlayerId) {
           const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
@@ -459,24 +469,8 @@ export default {
     }
   },
 
-  /** Yarma Hücumu nişanı: menzil halkası ve (farede) imlece doğru dalış şeridi */
-  _drawAbilityAim() {
-    const ab = store.config?.heroAbilities?.commander?.[store.abilityAim];
-    let h = null;
-    for (const u of this.unitSprites.values()) if (u.heroic && u.ownerId === store.myPlayerId) { h = u; break; }
-    if (!ab || !h) return;
-    const r = ab.range * WORLD_SCALE, w = ab.width * WORLD_SCALE;
-    const g = kit(this).g, inv = Phaser.Math.Clamp(1 / this.cameras.main.zoom, 1, 4);
-    g.lineStyle(1.6 * inv, 0xfcd34d, 0.55).strokeCircle(h.curX, h.curY, r);
-    if (IS_MOBILE) return;
-    const p = this.input.activePointer, wp = this.cameras.main.getWorldPoint(p.x, p.y);
-    const d = Math.hypot(wp.x - h.curX, wp.y - h.curY) || 1;
-    const dx = (wp.x - h.curX) / d, dy = (wp.y - h.curY) / d;
-    const ax = h.curX - dy * w, ay = h.curY + dx * w, bx = h.curX + dy * w, by = h.curY - dx * w;
-    g.fillStyle(0xfcd34d, 0.18).fillTriangle(ax, ay, ax + dx * r, ay + dy * r, bx + dx * r, by + dy * r);
-    g.fillTriangle(ax, ay, bx + dx * r, by + dy * r, bx, by);
-    g.lineStyle(2.4 * inv, 0xfcd34d, 0.9).lineBetween(h.curX, h.curY, h.curX + dx * r, h.curY + dy * r);
-  },
+  /** Nişan alınan komutan yeteneğinin önizlemesi (heroBar.js → drawAim) */
+  _drawAbilityAim() { store.drawAbilityAim?.(this, kit(this).g); },
 
   /** Yönlü izometrik mevzi elipsi + bakış açısını gösteren V-oku (chevron) */
   _drawDirectionalSlot(g, gs, a, sc = 1.0) {

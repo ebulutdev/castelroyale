@@ -1,7 +1,7 @@
 // Komutan gözü girdisi: fare kilidi, bakış, tuşlar ve düğmeler. Yazdığı alanlar: fp.in.* ve fp.p.yaw / fp.p.pitch.
 // Olaylar yalnız biriktirir; hepsi karede bir kez update içinde uygulanır (attackEdge, blockEdge tam bir kare true kalır).
 // fp.in.skill: bu karede basılan yetenek ('warcry' | 'shieldwall' | 'quake' | 'rally' | 'breach'), yoksa ''.
-//   warcryEdge / breachEdge eski adlardır: combat.js skill'e geçene kadar Q ve F nara, G yarma yapar.
+//   Okuyan skills.js.
 // Dinleyiciler enter'da eklenir, exit'te kalkar; çıkışta basılı kalanların artığını kuşbakışından önce afterKey/afterMouse yutar.
 import { fp, MODE } from './state.js';
 import { clamp } from './mathpool.js';
@@ -47,7 +47,7 @@ function release() {
   skill = skill2 = '';
   const i = fp.in;
   i.skill = '';
-  i.active = i.run = i.attack = i.attackEdge = i.block = i.blockEdge = i.warcryEdge = i.breachEdge = false;
+  i.active = i.run = i.attack = i.attackEdge = i.block = i.blockEdge = false;
   i.fwd = i.right = i.yawRate = i.pitchRate = 0;
 }
 
@@ -241,7 +241,7 @@ export default {
       edgeA = edgeB = false;
       skill = skill2 = i.skill = '';
       i.fwd = i.right = i.yawRate = i.pitchRate = 0;
-      i.run = i.attackEdge = i.blockEdge = i.warcryEdge = i.breachEdge = false;
+      i.run = i.attackEdge = i.blockEdge = false;
       return;
     }
     const k = BASE * sens, yaw = -dx * k;
@@ -259,7 +259,6 @@ export default {
     i.run = held('ShiftLeft', 'ShiftRight') === 1;
     i.attackEdge = edgeA; i.blockEdge = edgeB;
     i.skill = skill; skill = skill2; skill2 = '';
-    i.warcryEdge = i.skill === 'warcry' || i.skill === 'rally'; i.breachEdge = i.skill === 'breach';
     edgeA = edgeB = false;
   },
 

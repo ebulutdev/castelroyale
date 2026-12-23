@@ -58,12 +58,12 @@ Her modül `export default` ile şu nesneyi verir (kullanmadığı işlevi yazma
 - `ctx.collide(x, z, r, out)` → itilmiş konum `out.x/out.z` (yapı, ağaç, arazi).
 - `ctx.quality = { tier:'high'|'balanced'|'eco', pixelRatio, shadows, shadowSize, grass (0..1), drawDist, unitHiDist, unitFarDist, shadowDist, version }`: `unitFarDist`'ten sonra sade ağ, `shadowDist`'e kadar gerçek gölge; ayar değişince `version` artar
 
-Kare sırası: input → motion → combat → net → ground → sky → flora → structures → units → viewmodel → juice → dive/camera → render → hud → audio.
+Kare sırası: input → motion → combat → skills → net → ground → sky → flora → structures → units → viewmodel → juice → dive/camera → render → hud → audio.
 Bir modül yoksa ya da hata verirse index.js onu atlar ve konsola bir kez yazar; diğerleri çalışmayı sürdürür.
 
 ## 6. Olaylar (`emit/on`)
 `mode(yeni, eski)` · `swing(adım)` · `hit({kind:'u'|'s'|'d', id, dmg, kill, x, y, z, heavy})` · `miss()` · `hurt({dmg, dirX, dirZ})` (saldırganın yönü) ·
-`block({x,y,z})` · `parry({attackerId,x,y,z})` · `kill({id, kind})` · `step({foot, run})` · `ability({id})` · `exhausted()` · `event(ev)` (sunucunun ham savaş olayı) · `denied(neden)`.
+`block({x,y,z})` · `parry({attackerId,x,y,z})` · `kill({id, kind})` · `step({foot, run})` · `ability({id})` · `exhausted()` · `event(ev)` (sunucunun ham savaş olayı) · `denied(neden, id)` (id: yalnız sunucunun reddettiği yetenek).
 Yük nesneleri yeniden kullanılır: dinleyici saklamak istediğini kopyalar.
 
 ## 7. Ağ
@@ -73,10 +73,11 @@ Yük nesneleri yeniden kullanılır: dinleyici saklamak istediğini kopyalar.
 | `continent:heroInput` | → ack yok, ≤ 20 Hz | `{ n, x, y, fx, fy, r, b, s, a }`: sıra no, tahmin edilen konum (mantıksal), bakış yönü, koşu, blok, eldeki son paketin sırası ve yaşı (ms) |
 | `continent:resync` | → ack yok | istemci fark paketinin tabanını kaçırdı: sonraki yayın tam paket olur |
 | `continent:heroAttack` | → ack | `{ n, step, heavy, x, y, fx, fy }` → `{ ok, step, hits:[{k,id,dmg,kill,x,y}], cd, stamina }` ya da `{ error }` |
-| `continent:heroAbility` | var olan | nara `warcry`, yarma `breach` (yön = bakış) |
+| `continent:heroAbility` | → ack | `{ ability, wx?, wy? }`, yollayan skills.js. `breach`: yön = bakış; `rally`: nişangâhtaki hedef ya da yer; ötekiler nişansız |
 
 `continent:state.units[]` içinde yönetilen komutan ek alan taşır: `fp:1`, `stm`, `bl:1` (blokta), `pn` (işlenen son sıra no).
-Yeni savaş olayları: `fpSwing {unitId, step, heavy, fx, fy, x, y}`, `block {unitId, x, y}`, `parry {unitId, attackerId, x, y}`.
+Yeni savaş olayları: `fpSwing {unitId, step, heavy, fx, fy, x, y}`, `block {unitId, x, y}`, `parry {unitId, attackerId, x, y}`, `windup {unitId, targetId, ms}` (yalnız yönetilen komutana saldıranlar; ms: darbeye kalan gerçek süre, 0 = saldırı bozuldu).
+`units.get(id)` kaydında `wind` (süren hazırlığın boyu, ms; 0 = yok), `hitAt` (darbenin ineceği an, fp.now ölçüsünde) ve `target` bulunur.
 Sunucu yetkilidir: hız sınırı (yer ölçüsü `hypot(dx/13.5765, dy/9.6)`), `timeScale`, arazi/duvar engeli, saldırı konisi, bekleme ve dayanıklılık sunucuda denetlenir;
 istemci aynı `config.heroControl` değerleriyle öngörür ve yumuşakça düzeltir.
 
@@ -132,7 +133,8 @@ Kalkan açıkken sol tık: ağır saldırı · Q E R F G: yetenek (`fp.in.skill`
 - Sis ve bulut gölgesi sky.js'te ortaktır (`fpFog[4]`, `fpShade`): `fog: true` olan ışıklı malzeme ikisini de kendiliğinden alır.
 - Rüzgâr, yağmur, tipi ve bulut deseni iki bakışta aynıdır, tek kaynak `client/js/weather.js`: `WIND_X`, `WIND_Z`, `rainAt`, `stormAt`, `cloudField`, `cloudOffset`.
 - `motion.rockTop(x, z, pay)`: kayanın tepe yüksekliği (dive.js). Kaya ve engel hazırlığı `motion_data.js`'te, ayrı iş parçacığında.
-- Sınır kuralı komutan gözünde de geçerlidir: emirsiz düşman bölge çizgisinin ötesindeki komutanı kovalamaz, yalnız menzilindeyse karşılık verir.
+- Sınır kuralı komutan gözünde de geçerlidir: emirsiz düşman bölge çizgisinin ötesindeki komutanı kovalamaz.
+  Tek ayrıcalık: yönetilen komutanın çizginin ötesinden vurduğu asker 4 sn sınırı geçip karşılık verir, sonra yerine döner (`fp_crowd.js → CONFIG.revenge`).
 
 ## 12. Başarım kuralları (ön hazırlık oyunun karesini tutmaz)
 - Ağır hazırlık `<modül>_data.js` içindeki `build(iş)`'tedir ve `jobs.js → compute()` ile ayrı iş parçacığında çalışır; sonuç düz dizi ya da ImageBitmap'tir, kopyalanmadan devredilir. Bu dosyalar `document`'e dokunmaz.

@@ -7,7 +7,7 @@
 //
 // Kurallar: basış BUFFER_MS boyunca tutulur, basılı tutmak komboyu sürdürür · kalkan açıkken basış = ağır saldırı ·
 // istek gitmeden kalkan kaldırmak hafif vuruşu iptal eder (aldatmaca) · darbeden guard sn sonra kalkan yeniden kalkar.
-import { fp, MODE, emit } from './state.js';
+import { fp, MODE, on, emit } from './state.js';
 import { LX, LY, lx2x, ly2z } from './coords.js';
 import { hypot } from './mathpool.js';
 import { store } from '../store.js';
@@ -23,15 +23,14 @@ const slots = Array.from({ length: SLOTS }, () => ({ live: false, n: 0, step: 0,
 const req = { n: 0, step: 1, heavy: false, x: 0, y: 0, fx: 0, fy: 0 };
 // Olay yükleri yeniden kullanılır (SOZLESME §6)
 const hitEv = { kind: 'u', id: 0, dmg: 0, kill: 0, x: 0, y: 0, z: 0, heavy: false }, killEv = { id: 0, kind: 'u' };
-const hurtEv = { dmg: 0, dirX: 0, dirZ: 0 }, blockEv = { x: 0, y: 0, z: 0 }, parryEv = { attackerId: null, x: 0, y: 0, z: 0 }, abilityEv = { id: '' };
+const hurtEv = { dmg: 0, dirX: 0, dirZ: 0 }, blockEv = { x: 0, y: 0, z: 0 }, parryEv = { attackerId: null, x: 0, y: 0, z: 0 };
 const near = [];                    // units.near çıktısı
 const candI = new Int32Array(8), candX = new Float64Array(8), candZ = new Float64Array(8), candS = new Float64Array(8);
 const NONE = { ok: false };
-const CD = { warcry: 'cdWarcry', breach: 'cdBreach' };
 
 let gen = 0, n = 0;                 // gen: girişte artar, eski yanıtlar yok sayılır
 let lastStep = 0, heavyNow = false, sendAt = 0, sent = false, guardAt = 0, bufferAt = -1e9, dashUntil = 0;
-let rtt = 60, hp = 0, haste = 1, riposteUntil = 0, tiredAt = 0, cdHold = 0, stm = 0;      // stm: sunucunun son bildirdiği nefes (kalkanda harcananı istemci öngörmez)
+let rtt = 60, hp = 0, haste = 1, riposteUntil = 0, tiredAt = 0, stm = 0;      // stm: sunucunun son bildirdiği nefes (kalkanda harcananı istemci öngörmez)
 
 const cfg = () => fp.cfg?.combat;
 const speed = () => haste * (store.timeScale || 1);
@@ -174,37 +173,17 @@ function finish(ctx, s) {
 
 // ---------------------------------------------------------------- yetenekler
 
-function ability(ctx, id) {
-  const C = fp.c, ab = store.config?.heroAbilities?.[HERO]?.[id], key = CD[id];
+/** Yarma başladı (skills.js yolladı): sürerken salınım da kalkan da olmaz */
+function onAbility(e) {
+  const ab = e.id === 'breach' ? store.config?.heroAbilities?.[HERO]?.breach : null;
   if (!ab) return;
-  if (C[key] > 0) { emit('denied', `${ab.label} ${Math.ceil(C[key])} sn sonra hazır`); return; }
-  const msg = { ability: id };
-  if (id === 'breach') {                                // yön = bakış
-    facing();
-    msg.wx = fp.p.x * LX + req.fx * ab.range; msg.wy = fp.p.z * LY + req.fy * ab.range;
-    cancelSwing();
-    C.block = false;
-    dashUntil = fp.now + ab.range / ab.speed * 1000 / (store.timeScale || 1);
-    C.readyAt = Math.max(C.readyAt, dashUntil);
-  }
-  C[key] = ab.cd;
-  cdHold = fp.now + 800;
-  const g = gen;
-  ctx.socket?.emit('continent:heroAbility', msg, (r) => {
-    if (g !== gen) return;
-    if (r?.error) { C[key] = 0; cdHold = 0; if (id === 'breach') dashUntil = 0; emit('denied', r.error); } else if (r?.cd) C[key] = r.cd;
-  });
-  abilityEv.id = id;
-  emit('ability', abilityEv);
+  cancelSwing();
+  fp.c.block = false;
+  dashUntil = fp.now + ab.range / ab.speed * 1000 / (store.timeScale || 1);
+  fp.c.readyAt = Math.max(fp.c.readyAt, dashUntil);
 }
-
-/** Sunucu kalan süreyi yukarı yuvarlanmış tam saniye yollar: yalnız belirgin sapma düzeltilir */
-function syncCooldowns(force) {
-  const ab = store.players?.[store.myPlayerId]?.heroes?.[HERO]?.ab, C = fp.c;
-  if (!ab || (!force && fp.now < cdHold)) return;
-  if (force || Math.abs(ab.warcry - 0.5 - C.cdWarcry) > 1) C.cdWarcry = ab.warcry || 0;
-  if (force || Math.abs(ab.breach - 0.5 - C.cdBreach) > 1) C.cdBreach = ab.breach || 0;
-}
+function onDenied(_, id) { if (id === 'breach') dashUntil = 0; }
+let offs = [];
 
 // ---------------------------------------------------------------- gelen darbeler
 
@@ -252,7 +231,7 @@ function reset() {
   gen++; n = 0;
   C.swing = 0; C.swingAt = C.swingDur = C.swingHitAt = C.blockAt = C.parryAt = C.staggerUntil = C.readyAt = 0;
   C.block = false;
-  lastStep = 0; sent = true; guardAt = dashUntil = riposteUntil = tiredAt = cdHold = 0; bufferAt = -1e9; haste = 1;
+  lastStep = 0; sent = true; guardAt = dashUntil = riposteUntil = tiredAt = 0; bufferAt = -1e9; haste = 1;
   for (let i = 0; i < SLOTS; i++) { slots[i].live = false; slots[i].res = null; slots[i].n = 0; }
 }
 
@@ -262,7 +241,7 @@ export default {
   enter() {
     reset();
     hp = fp.p.hp; stm = fp.p.stamina;
-    syncCooldowns(true);
+    offs = [on('ability', onAbility), on('denied', onDenied)];
   },
 
   onState(st) {
@@ -283,16 +262,11 @@ export default {
       emit('hurt', hurtEv);
     }
     hp = h.hp;
-    syncCooldowns(false);
   },
 
   update(ctx) {
     const C = fp.c, I = fp.in, K = cfg(), now = fp.now;
     if (!K) return;
-    const ts = store.timeScale || 1;
-    if (C.cdWarcry > 0) C.cdWarcry = Math.max(0, C.cdWarcry - fp.dt * ts);
-    if (C.cdBreach > 0) C.cdBreach = Math.max(0, C.cdBreach - fp.dt * ts);
-
     if (fp.mode === MODE.FPS) act(ctx, C, I, K, now);
 
     if (C.swing && !sent && now >= sendAt) send(ctx, K);
@@ -306,15 +280,13 @@ export default {
     if (C.swing && now >= C.swingAt + C.swingDur) C.swing = 0;
   },
 
-  exit() { reset(); hp = 0; },
+  exit() { reset(); hp = 0; for (const off of offs) off(); offs = []; },
 };
 
 /** Girdiyi kurallara göre eyleme çevir */
 function act(ctx, C, I, K, now) {
-  if (I.warcryEdge) ability(ctx, 'warcry');
   if (I.attackEdge) bufferAt = now;
   if (now < C.staggerUntil) { C.block = false; bufferAt = -1e9; return; }
-  if (I.breachEdge) ability(ctx, 'breach');
   if (now < dashUntil) { C.block = false; return; }
 
   const guard = I.block || I.blockEdge;

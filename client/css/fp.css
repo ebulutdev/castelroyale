@@ -132,8 +132,8 @@
 .fh-ab img { position: absolute; left: .95em; top: .95em; width: 4.7em; height: 4.7em; object-fit: contain; }
 .fh-ab.cool img { opacity: .4; }
 .fh-ab.hot img { opacity: 1; }
-.fh-ab .cd { position: absolute; inset: .85em; border-radius: .9em; contain: strict; background: conic-gradient(rgba(5, 11, 18, .74) calc(var(--cd, 0) * 360deg), transparent 0); }
-.fh-ab.hot .cd { opacity: .35; }
+.fh-ab .cd { position: absolute; inset: .85em; border-radius: .9em; contain: strict; background: conic-gradient(rgba(5, 11, 18, var(--koyu, .74)) calc(var(--cd, 0) * 360deg), transparent 0); }
+.fh-ab.hot .cd { --koyu: .26; }     /* opacity değil: saydam degradenin ilk boyaması ekran kartını ~100 ms tutuyor */
 .fh-ab b { position: absolute; inset: 0; display: grid; place-items: center; font: 800 2.3em/1 var(--font-ui); color: #fff3cf; text-shadow: 0 1px 3px #000, 0 0 4px #000; }
 .fh-ab .act { position: absolute; left: 1em; right: 1em; bottom: .75em; height: .4em; background: #ffd977; box-shadow: 0 0 0 1px rgba(8, 13, 19, .8); transform: scaleX(0); transform-origin: 0 50%; opacity: 0; }
 .fh-ab.hot .act { opacity: 1; }

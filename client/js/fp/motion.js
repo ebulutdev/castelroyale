@@ -326,7 +326,7 @@ const motion = {
     wallX = wallZ = 1e9;
     foot = 0;
     motion.stride = motion.gait = motion.accel = motion.lean = motion.slope = 0;
-    offs.push(on('ability', onAbility), on('denied', () => { if (fp.now - dashAt < 600) dashUntil = 0; }));
+    offs.push(on('ability', onAbility), on('denied', (_, id) => { if (id === 'breach') dashUntil = 0; }));
   },
 
   onState(st) {

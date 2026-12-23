@@ -525,7 +525,7 @@ const viewmodel = {
       on('swing', onSwing),
       on('block', () => { play('blockHit', 'guard', 60); sDrop.v -= 0.5; scar(0.05); }),
       on('parry', () => { play('parry', 'guard', 55); scar(0.02); }),
-      on('ability', (e) => { if (e.id === 'warcry') play('cry', 'free', 16); }),
+      on('ability', (e) => { if (e.id === 'warcry' || e.id === 'rally' || e.id === 'shieldwall') play('cry', 'free', 16); else if (e.id === 'quake') play(SWINGS[4], 'free', 30); }),
       on('hurt', (e) => {
         const side = e.dirX * Math.cos(fp.p.yaw) - e.dirZ * Math.sin(fp.p.yaw);     // + sağdan geldi
         M.hurtT = 0; M.hurtK = 0.7 + 0.5 * clamp01(e.dmg / fp.p.maxHp * 8);

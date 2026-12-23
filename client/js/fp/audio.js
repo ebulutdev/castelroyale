@@ -457,6 +457,9 @@ const HANDLERS = {
   exhausted() { pantUntil = fp.now + 4500; breathAt = 0; inhale = false; },
   ability(a) {
     if (a.id === 'warcry') { lastWarcry = fp.now; desk.own('warcry', 1, 0, 0.92); desk.own('horn', 0.9, 0, 1, 0.12); }
+    else if (a.id === 'rally') { desk.own('horn', 1, 0, 1.1); desk.own('horn', 0.8, 0, 1.32, 0.38); }
+    else if (a.id === 'shieldwall') { desk.own('block', 1, 0, 0.82); desk.own('hitMetal', 0.6, 0, 0.7, 0.07); desk.own('grunt', 0.8, 0, 0.85, 0.05); }
+    else if (a.id === 'quake') { desk.own('boom', 1, 0, 1.15); desk.own('whooshHeavy', 0.8, 0, 0.8); desk.own('grunt', 0.9, 0, 0.8); }
     else if (a.id === 'breach') { desk.own('dive', 0.9, 0, 1.5); desk.own('snort', 1, 0, 1.25); desk.own('grunt', 0.9, 0, 0.9, 0.1); }
   },
   denied() { desk.own('deny', 0.7); },
@@ -527,6 +530,11 @@ const WORLD = {
     if (e.ownerId === store.myPlayerId && fp.now - lastWarcry < 1500) return;
     at('warcry', e.x, e.y, 1.4, 1, 1); at('horn', e.x, e.y, 1.4, 0.8, 1, 0.1); stir(lx2x(e.x), ly2z(e.y), 1.5);
   },
+  // Kendi yeteneğimizin sesi basıldığı karede çalar (ability); burası öteki komutanlar içindir
+  rally(e) { if (!mineIs(e.unitId)) { at('horn', e.x, e.y, 1.4, 0.9, 1.1); stir(lx2x(e.x), ly2z(e.y), 1.5); } },
+  shieldwall(e) { if (!mineIs(e.unitId)) { at('block', e.x, e.y, 1.2, 1, 0.82); at('hitMetal', e.x, e.y, 1, 0.6, 0.7, 0.07); } },
+  quake(e) { if (!mineIs(e.unitId)) { at('boom', e.x, e.y, 0.3, 0.9, 1.15); stir(lx2x(e.x), ly2z(e.y), 1.5); } },
+  arrowBlock(e) { at('shield', e.x, e.y, 0.9, 0.5, 1.15); },
   breach(e) { if (!mineIs(e.unitId)) { at('whooshHeavy', e.x, e.y, 1, 1, 0.9); at('snort', e.x, e.y, 1.2, 1, 1.2); } },
   structDestroyed(e) { at('boom', e.x, e.y, 0.6, 1, e.code === 99 ? 0.75 : 1); at('crumble', e.x, e.y, 0.6, 1, e.code === 99 ? 0.8 : 1, 0.05); stir(lx2x(e.x), ly2z(e.y), 2); },
   denDestroyed(e) { at('denCollapse', e.x, e.y, 0.6, 1, 1); },

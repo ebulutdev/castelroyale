@@ -22,7 +22,7 @@ import { slicer, turn } from './jobs.js';
 import { store, IS_MOBILE } from '../store.js';
 
 const HERO = 'commander';
-const BEFORE_RENDER = ['guard', 'input', 'motion', 'combat', 'net', 'ground', 'sky', 'water', 'weather', 'flora', 'structures', 'units', 'viewmodel', 'juice', 'dive', 'camera'];
+const BEFORE_RENDER = ['guard', 'input', 'motion', 'combat', 'skills', 'net', 'ground', 'sky', 'water', 'weather', 'flora', 'structures', 'units', 'viewmodel', 'juice', 'dive', 'camera'];
 const AFTER_RENDER = ['hud', 'eye', 'audio'];
 const NAMES = [...BEFORE_RENDER, ...AFTER_RENDER];
 const REINIT_ON_SEASON = ['ground', 'flora', 'water'];

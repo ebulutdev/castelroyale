@@ -497,7 +497,8 @@ function onEvent(ev) {
       if ((r = closest(ev.kind, ev.o, ev.x, ev.y, 3, true))) die(r, (ev.kx || 0) / LX, (ev.ky || 0) / LY, ev.kx || ev.ky ? 1.5 : 0);
       break;
     case 'fpSwing': if ((r = byId.get(ev.unitId))) strike(r); break;
-    case 'warcry':
+    case 'quake': if ((r = byId.get(ev.unitId))) strike(r); break;
+    case 'warcry': case 'shieldwall': case 'rally':
       for (let i = 0; i < list.length; i++) if (list[i].kind === 'commander' && list[i].owner === ev.ownerId && !list[i].dead) list[i].skill = list[i].def.clips.skill.dur;
       break;
   }
