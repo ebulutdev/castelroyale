@@ -217,6 +217,44 @@ function signedField(block, cols, rows, sx, sz) {
   return out;
 }
 
+// ------------------------------------------------------------------ sunucu engeli görünür olsun
+
+/** 0..1 yumuşak değer gürültüsü */
+function lump(x, z) {
+  const i = Math.floor(x), j = Math.floor(z), a = x - i, b = z - j, u = a * a * (3 - 2 * a), v = b * b * (3 - 2 * b);
+  const h = (p, q) => { const t = Math.sin(p * 127.1 + q * 311.7) * 43758.5453; return t - Math.floor(t); };
+  return (h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v;
+}
+
+/** Sunucuda dağ sayılan ama düz çimen görünen etekler alçak kayalığa yükseltilir; göl ve nehrin yürünmeyen kuru kıyısı
+ *  çakıllanır. kind: 1 dağ, 2 su. Dönen örtü: 0..0,5 çakıl, 0,5..1 kaya (çimen de buna bakar). H yerinde değişir. */
+function dressBlocked(H, kind, cols, rows, sx, sz) {
+  const n = cols * rows, tmp = new Float32Array(n), low = new Float32Array(n), R = 5, veil = new Uint8Array(n);
+  const rock = signedField(kind.map((k) => (k === 1 ? 1 : 0)), cols, rows, sx, sz), wet = signedField(kind.map((k) => (k === 2 ? 1 : 0)), cols, rows, sx, sz);
+  for (let y = 0, i = 0; y < rows; y++) for (let x = 0; x < cols; x++, i++) {     // çevredeki en alçak zemin (~1,7 m)
+    let m = 1e9;
+    for (let a = Math.max(0, x - R); a <= Math.min(cols - 1, x + R); a++) m = Math.min(m, H[y * cols + a]);
+    tmp[i] = m;
+  }
+  for (let y = 0, i = 0; y < rows; y++) for (let x = 0; x < cols; x++, i++) {
+    let m = 1e9;
+    for (let b = Math.max(0, y - R); b <= Math.min(rows - 1, y + R); b++) m = Math.min(m, tmp[b * cols + x]);
+    low[i] = Math.max(m, -0.15);
+  }
+  for (let y = 0, i = 0; y < rows; y++) for (let x = 0; x < cols; x++, i++) {
+    const d = -rock[i];
+    if (d > -0.12) {
+      const X = x * sx, Z = y * sz, t = clamp((d + 0.12) / 0.62, 0, 1), rise = t * t * (3 - 2 * t);
+      const top = low[i] + rise * (0.42 + 0.48 * lump(X * 1.15, Z * 1.15) + 0.26 * lump(X * 2.7 + 9, Z * 2.7));
+      const need = clamp((top - H[i]) / 0.18, 0, 1);         // zaten yüksek kayaya dokunulmaz
+      if (top > H[i]) H[i] = top;
+      veil[i] = need * rise > 0.02 ? 128 + 127 * Math.min(1, need * rise * 2.2) : 0;
+    }
+    if (!veil[i] && wet[i] < 0.15 && H[i] > -0.42) veil[i] = 124 * clamp((0.15 - wet[i]) / 0.45, 0, 1);
+  }
+  return veil;
+}
+
 // ------------------------------------------------------------------ alan
 
 /** cont: store.continent, grid: store.terrainGrid. Dönen: ground.js'in G nesnesi (M dışında) */
@@ -267,7 +305,7 @@ async function buildField({ dir, mapId, cont, grid }) {
   const F = { H, cols, rows, sx, sz, zone, edge, zw, zh, bridges };
 
   // Yürünür / engelli örnekler: sunucu ızgarası + gerçek su kenarı (sunucunun göl maskesi 0,85 m kaymıştır)
-  const blockA = new Uint8Array(n), blockB = new Uint8Array(n), sea = new Uint8Array(n), q = [];
+  const blockA = new Uint8Array(n), blockB = new Uint8Array(n), sea = new Uint8Array(n), kind = new Uint8Array(n), q = [];
   for (let y = 0, i = 0; y < rows; y++) {
     const z = M.z0 + y * sz;
     for (let x = 0; x < cols; x++, i++) {
@@ -276,6 +314,7 @@ async function buildField({ dir, mapId, cont, grid }) {
       const c = nav.flags[clamp(Math.floor(ly / CELL), 0, nav.rows - 1) * nav.cols + clamp(Math.floor(lx / CELL), 0, nav.cols - 1)];
       const hard = out || lx < 44 || ly < 44 || lx > cont.worldW - 44 || ly > cont.worldH - 44 || (c & (OCEAN | MOUNTAIN)) !== 0;
       const deck = onDeck(F, X, z, DECK.open);
+      if (!out && !deck) kind[i] = c & MOUNTAIN ? 1 : !isWalk(c) && H[i] >= WATER ? 2 : 0;
       blockB[i] = hard ? 1 : 0;
       blockA[i] = hard || (!deck && (H[i] < WATER || !isWalk(c))) ? 1 : 0;
     }
@@ -289,20 +328,22 @@ async function buildField({ dir, mapId, cont, grid }) {
   F.open = signedField(blockA, cols, rows, sx, sz);
   F.ice = signedField(blockB, cols, rows, sx, sz);
 
-  // Yükseklik (yarım hassasiyet) ve biçim dokusu: eğim (karekök kodlu), çukur gölgesi
-  const half = new Uint16Array(n), geo = new Uint8Array(n * 4);
+  const veil = dressBlocked(H, kind, cols, rows, sx, sz);
+
+  // Yükseklik + engel örtüsü (yarım hassasiyet) ve biçim dokusu: eğim (karekök kodlu), çukur gölgesi
+  const half = new Uint16Array(n * 2), geo = new Uint8Array(n * 4);
   const at = (x, y) => H[clamp(y, 0, rows - 1) * cols + clamp(x, 0, cols - 1)];
   const enc = (s) => clamp(Math.sign(s) * Math.sqrt(Math.abs(s) / 4), -1, 1) * 127.5 + 127.5;
   for (let y = 0, i = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++, i++) {
-      half[i] = DataUtils.toHalfFloat(H[i]);
+      half[i * 2] = DataUtils.toHalfFloat(H[i]); half[i * 2 + 1] = DataUtils.toHalfFloat(veil[i] / 255);
       const h = H[i];
       geo[i * 4] = enc((at(x + 1, y) - at(x - 1, y)) / (2 * sx));
       geo[i * 4 + 1] = enc((at(x, y + 1) - at(x, y - 1)) / (2 * sz));
       let occ = 0;
       for (let k = 2; k <= 8; k *= 2) occ += Math.max(0, (at(x + k, y) + at(x - k, y) + at(x, y + k) + at(x, y - k)) / 4 - h) / k;
       geo[i * 4 + 2] = 255 * clamp(1 - occ * 1.1, 0.35, 1);
-      geo[i * 4 + 3] = 255;
+      geo[i * 4 + 3] = veil[i];
     }
   }
   F.half = half; F.geo = geo;

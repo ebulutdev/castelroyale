@@ -5,22 +5,26 @@
 //    ufkun rengidir, bu yüzden uzak nesne gökyüzüne karışır.
 //  * Gölgelendirici yazan modül: ATMO (GLSL) + atmo (paylaşılan uniform nesneleri) → fpHaze(yön), fpFogAmount(ışın), fpSky(yön).
 //    ATMO kullanan malzemede fog: false kalmalı (aynı işlevler iki kez tanımlanmasın).
+//  * BULUT GÖLGESİ de ortaktır: fog: true olan ışıklı malzemede güneş ışığı fpShade dokusuyla kısılır (kuşbakışındaki gölgeyle aynı yer).
 //  * Gece değeri kuşbakışıyla aynıdır (scene.dayNight.night, yoksa nightFromSeason).
 //  * Ortam yansıması (scene.environment) yalnız ışık gözle görülür değişince, 7 kareye bölünerek yenilenir.
 import * as THREE from '../../vendor/three.module.js';
 import { fp } from './state.js';
 import { clamp01, lerp, damp, smoothstep, noise1, fbm2 } from './mathpool.js';
 import { nightFromSeason } from '../daynight.js';
+import { WIND_X, WIND_Z, SHADE_N, SHADE_M, cloudField, cloudOffset, rainAt, stormAt } from '../weather.js';
 import { store } from '../store.js';
 import { loadPack } from './pack.js';
 import { turn } from './jobs.js';
 
 // ---------------------------------------------------------------- ortak sis (malzemeler derlenmeden önce)
 
-const fogData = new Float32Array(12);   // [0] ışık yönü, w: ışığa doğru parlama · [1] parlama rengi, w: yükseklik sönümü · [2] x: zemin sisi yoğunluğu, y: taban yüksekliği
+// [0] ışık yönü, w: ışığa doğru parlama · [1] parlama rengi, w: yükseklik sönümü · [2] x: zemin sisi yoğunluğu, y: taban yüksekliği
+// [3] bulut gölgesi: kayma x, z (m), eşik, koyuluk
+const fogData = new Float32Array(16);
 const HAZE = /* glsl */`
 uniform vec3 fogColor; uniform float fogDensity;
-uniform vec4 fpFog[3];
+uniform vec4 fpFog[4];
 vec3 fpHaze(vec3 d) {
   float m = max(dot(d, fpFog[0].xyz), 0.0);
   return mix(fogColor, fpFog[1].rgb, clamp(fpFog[0].w * (m * m * 0.45 + pow(m, 10.0) * 0.55), 0.0, 1.0));
@@ -31,21 +35,35 @@ float fpFogAmount(vec3 ray) {
   float low = fpFog[2].x * exp(-fpFog[1].w * (cameraPosition.y - fpFog[2].y)) * sqrt(l2) * (abs(k) > 0.001 ? (1.0 - exp(-k)) / k : 1.0);
   return 1.0 - exp(-fogDensity * fogDensity * l2 - low);
 }`;
+// Bulut gölgesi: 1 = açık güneş. w: dünya konumu
+const SHADE = /* glsl */`
+uniform sampler2D fpShade;
+float fpSun(vec2 w) { return 1.0 - fpFog[3].w * smoothstep(fpFog[3].z - 0.13, fpFog[3].z + 0.13, texture2D(fpShade, (w - fpFog[3].xy) / ${SHADE_M.toFixed(1)}).r); }`;
 const C = THREE.ShaderChunk;
+C.lights_pars_begin = `#ifdef USE_FOG\n${SHADE}\n#endif\n${C.lights_pars_begin}`;
+C.lights_fragment_begin = C.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );',
+  '$&\n\t\t#ifdef USE_FOG\n\t\tdirectLight.color *= fpSun( vFogRay.xz + cameraPosition.xz );\n\t\t#endif');
 C.fog_pars_vertex = '#ifdef USE_FOG\n\tvarying vec3 vFogRay;\n#endif';
 C.fog_vertex = '#ifdef USE_FOG\n\tvFogRay = mvPosition.xyz * mat3(viewMatrix);\n#endif';   // kameradan noktaya, dünya ekseninde
 C.fog_pars_fragment = `#ifdef USE_FOG\n${HAZE}\nvarying vec3 vFogRay;\n#endif`;
 C.fog_fragment = '#ifdef USE_FOG\n\tfloat fogFactor = fpFogAmount(vFogRay);\n\tgl_FragColor.rgb = mix(gl_FragColor.rgb, fpHaze(normalize(vFogRay)), fogFactor);\n#endif';
 const fogUniform = { value: fogData };  // tiplenmiş dizi: three'nin uniform kopyaları aynı diziyi gösterir
-THREE.UniformsLib.fog.fpFog = fogUniform;
-for (const k in THREE.ShaderLib) if (THREE.ShaderLib[k].uniforms.fogColor) THREE.ShaderLib[k].uniforms.fpFog = fogUniform;
+const shadeTex = new THREE.DataTexture(cloudField(), SHADE_N, SHADE_N, THREE.RedFormat);
+shadeTex.wrapS = shadeTex.wrapT = THREE.RepeatWrapping;
+shadeTex.minFilter = shadeTex.magFilter = THREE.LinearFilter;
+shadeTex.needsUpdate = true;
+shadeTex.clone = function () { return this; };   // three malzeme başına uniform kopyalar: hepsi tek dokuyu göstersin
+const shadeUniform = { value: shadeTex };
+THREE.UniformsLib.fog.fpFog = fogUniform; THREE.UniformsLib.fog.fpShade = shadeUniform;
+for (const k in THREE.ShaderLib) { const u = THREE.ShaderLib[k].uniforms; if (u.fogColor) { u.fpFog = fogUniform; u.fpShade = shadeUniform; } }
 
 // ---------------------------------------------------------------- paylaşılan uniform'lar
 
+fp.env.storm = fp.env.cover = 0;        // tipi ve biriken kar; ötekiler gibi yalnız burada yazılır
 const fog = new THREE.FogExp2(0xffffff, 0.01);
 const v3 = () => ({ value: new THREE.Vector3() }), col = () => ({ value: new THREE.Color() }), num = (v = 0) => ({ value: v });
 export const atmo = {
-  fogColor: { value: fog.color }, fogDensity: num(fog.density), fpFog: fogUniform,
+  fogColor: { value: fog.color }, fogDensity: num(fog.density), fpFog: fogUniform, fpShade: shadeUniform,
   uZenith: col(), uLow: col(), uGlow: col(),       // gök tepesi, ufuk üstü, güneş çevresi parlaması
   uSunDir: v3(), uMoonDir: v3(),                   // gökteki daireler
   uLightDir: v3(), uLight: col(), uAmbient: col(), // yüzeye düşen ışık (renk × şiddet)
@@ -55,6 +73,7 @@ export const atmo = {
 };
 export const ATMO = /* glsl */`
 ${HAZE}
+${SHADE}
 uniform vec3 uZenith, uLow, uGlow, uSunDir, uMoonDir, uLightDir, uLight, uAmbient, uCloudLit, uCloudDark;
 uniform float uCover, uNight, uSnow, uTime; uniform vec2 uWind; uniform sampler2D uNoise;
 vec3 fpSky(vec3 d) {
@@ -255,6 +274,7 @@ const GRAY = c3('#8d99a4');
 
 const w5 = new Float32Array(5), target5 = new Float32Array(5);
 const day = { zenith: c3(0), low: c3(0), haze: c3(0), sun: c3(0), ground: c3(0), forest: c3(0) }, dayN = { I: 0, el: 0, cover: 0, fog: 0, mist: 0 };
+const DAY_KEYS = Object.keys(day);
 const tmp = c3(0);
 const AZ_SUN = Math.atan2(0.52, -0.45), AZ_MOON = Math.atan2(-0.80, 0.50);
 
@@ -267,12 +287,8 @@ function seasonTarget() {
   else { a = S5.indexOf(s); b = s === 'autumn' ? smoothstep(0.42, 1, p) : smoothstep(0.45, 1, p); }
   target5[a] = 1 - b; target5[a + 1] = b;
 }
-const bump = (p, a, b, k) => smoothstep(a, a + k, p) * (1 - smoothstep(b - k, b, p));
-/** Hava olayı oyun saatinden hesaplanır: bütün oyuncularda aynı anda yağar. Yağmur yalnız gündüz pencerelerinde. */
-function rainTarget() {
-  const s = store.season, p = Number(store.seasonProgress) || 0;
-  return s === 'spring' ? 0.8 * bump(p, 0.40, 0.66, 0.05) : s === 'autumn' ? bump(p, 0.46, 0.72, 0.05) : 0;
-}
+/** Yerdeki kar: kırağıda ince, kış boyunca kalınlaşır */
+const coverTarget = () => clamp01(w5[4] + w5[3] * 0.22);
 function nightTarget() {
   const s = store.scene, f = s?._forceNight, n = s?.dayNight?.night;
   return Number.isFinite(f) ? f : Number.isFinite(n) ? n : nightFromSeason(store.season || 'spring', clamp01(Number(store.seasonProgress) || 0));
@@ -289,21 +305,21 @@ function dirTo(out, az, el) {
 
 let dome, range, hemi, noiseRt, cubeRt, cubeCam, envScene, pmrem, envRt = null, envMat;
 let envStep = -1, qualityVersion = -1, tierFog = 0.0106;
-let night = 0, rain = 0;
+let night = 0, rain = 0, storm = 0, cover = 0;
 const envKey = new Float32Array(8), envNow = new Float32Array(8);
 
 /** Bütün ışık ve gök renklerini anlık duruma göre yazar. Bellek ayırmaz. */
 function paint(ctx) {
   const env = fp.env, U = atmo;
-  for (const k in day) {
-    let r = 0, g = 0, b = 0;
-    for (let i = 0; i < 5; i++) { const c = DAY[i][k], w = w5[i]; r += c.r * w; g += c.g * w; b += c.b * w; }
-    day[k].setRGB(r, g, b);
+  for (let j = 0; j < DAY_KEYS.length; j++) {
+    const k = DAY_KEYS[j], o = day[k];
+    o.r = o.g = o.b = 0;                                    // çalışma uzayında toplanır; setRGB'nin dönüşümüne gerek yok
+    for (let i = 0; i < 5; i++) { const c = DAY[i][k], w = w5[i]; o.r += c.r * w; o.g += c.g * w; o.b += c.b * w; }
   }
   for (const k in dayN) { let v = 0; for (let i = 0; i < 5; i++) v += DAY[i][k] * w5[i]; dayN[k] = v; }
 
   const n = night, wNight = smoothstep(0.45, 1, n), wDay = 1 - smoothstep(0, 0.42, n), wDusk = Math.max(0, 1 - wDay - wNight);
-  const over = clamp01(rain * 0.95 + env.snow * 0.45);          // kapalı hava
+  const over = clamp01(rain * 0.95 + env.snow * 0.45 + storm * 0.30);          // kapalı hava
   const clear = 1 - over;
 
   mix3(U.uZenith.value, day.zenith, wDay, DUSK.zenith, wDusk, NIGHT.zenith, wNight);
@@ -337,11 +353,14 @@ function paint(ctx) {
 
   // Sis: yüksekten bakarken (dalış) incelir ki 2B haritadan geçiş kesintisiz olsun
   const cy = ctx.camera.position.y, high = 1 / (1 + Math.max(0, cy - 5) * 0.09);
-  fog.density = tierFog * lerp(dayN.fog, 1.12, n) * (1 + rain * 0.35 + env.snow * 0.45) * high;
+  fog.density = tierFog * lerp(dayN.fog, 1.12, n) * (1 + rain * 0.35 + env.snow * 0.45 + storm * 1.5) * high;
   U.fogDensity.value = fog.density;
   fogData[7] = 0.42;
   fogData[8] = (dayN.mist + 0.0045 * wDusk + 0.0040 * wNight + 0.004 * rain) * (1 + env.snow * 0.5) * high;
   fogData[9] = 0;
+  // Bulut gölgesi yalnız ışığın yolu açıkken: kapalı havada ve gece söner
+  fogData[12] = cloudOffset(0); fogData[13] = cloudOffset(1);
+  fogData[14] = 1 - (0.10 + 0.52 * U.uCover.value); fogData[15] = lerp(0.62, 0.22, wNight) * (1 - over * 0.85);
 
   // Ortam ışığı: gökten gelen + yerden seken. Yansıma haritası (scene.environment) bunun üstüne biner.
   const amb = 0.80 * (1 + 0.55 * wDusk) * (1 + over * 0.35) * (1 - w5[4] * 0.30);   // kar kendi zemininden zaten çok ışık alır
@@ -395,15 +414,20 @@ function applyQuality(ctx) {
 
 /** Hedef değerlere yaklaş; dt = sonsuz ise hemen otur */
 function settle(dt) {
+  const prog = Number(store.seasonProgress) || 0;
   seasonTarget();
   for (let i = 0; i < 5; i++) w5[i] = damp(w5[i], target5[i], 0.8, dt);
   night = damp(night, nightTarget(), 1.2, dt);
-  rain = damp(rain, rainTarget(), 0.35, dt);
+  rain = damp(rain, rainAt(store.season, prog), 0.35, dt);
+  storm = damp(storm, stormAt(store.season, prog), 0.35, dt);
   const env = fp.env, t = (store.elapsed || 0);
   env.night = night;
   env.rain = rain;
-  env.snow = damp(env.snow, clamp01((w5[4] * 0.95 + w5[3] * 0.30) * (0.72 + 0.28 * noise1(t / 23, 5))), 0.5, dt);
-  env.wind = damp(env.wind, 0.28 + 0.14 * noise1(t / 7, 2) + 0.10 * noise1(t / 2.3, 3) + rain * 0.25 + env.snow * 0.18, 1.5, dt);
+  env.storm = storm;                    // tipi (0..1): rüzgâr yönlü yoğun kar, kısa görüş
+  env.snow = damp(env.snow, clamp01((w5[4] * 0.95 + w5[3] * 0.30) * (0.72 + 0.28 * noise1(t / 23, 5)) + storm * 0.4), 0.5, dt);
+  cover = damp(cover, coverTarget(), 0.25, dt);
+  env.cover = cover;                    // yerde ve çatıda biriken kar (0..1)
+  env.wind = damp(env.wind, 0.28 + 0.14 * noise1(t / 7, 2) + 0.10 * noise1(t / 2.3, 3) + rain * 0.25 + env.snow * 0.18 + storm * (0.42 + 0.16 * noise1(t / 3.1, 9)), 1.5, dt);
 }
 
 export default {
@@ -474,8 +498,10 @@ export default {
     settle(dt);
     atmo.uTime.value = (atmo.uTime.value + dt) % 3600;
     const wv = atmo.uWind.value;
-    wv.x = (wv.x + dt * (0.0011 + env.wind * 0.0022)) % 1000;
-    wv.y = (wv.y + dt * (0.0005 + env.wind * 0.0009)) % 1000;
+    // Desen kaymanın tersine yürür: bulutlar otla, karla, gölgeyle aynı yöne (WIND) gider
+    const flow = dt * (0.0013 + env.wind * 0.0026);
+    wv.x = (wv.x - flow * WIND_X) % 1000;
+    wv.y = (wv.y - flow * WIND_Z) % 1000;
     paint(ctx);
     envTick(ctx);
   },

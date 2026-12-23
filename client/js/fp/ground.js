@@ -10,7 +10,7 @@
 import * as THREE from '../../vendor/three.module.js';
 import { store } from '../store.js';
 import { fp, MODE } from './state.js';
-import { LX, LY, grid2x, grid2z } from './coords.js';
+import { LX, LY, grid2x, grid2z, lx2x, ly2z } from './coords.js';
 import { loadPack, loadBitmap } from './pack.js';
 import { hypot, clamp, damp } from './mathpool.js';
 import { compute, nextFrame } from './jobs.js';
@@ -45,6 +45,7 @@ vec3 terrain() {
 const FRAG_HEAD = /* glsl */`
 precision highp sampler2DArray;
 uniform sampler2D uGeo, uMapA, uMapB, uEdge, uZone, uOwner, uWear; uniform sampler2DArray uDet;
+uniform sampler2D uTracks; uniform vec2 uFoot;
 uniform vec4 uMap, uZoneMap; uniform float uFade, uRain, uGlow;
 varying vec3 vW; varying vec2 vGeo;
 vec3 gN, gBase; float gRough, gAo; vec3 gGlow, gCol;
@@ -62,7 +63,7 @@ float ratio(float t) { return 4.0 * t * t; }
 float cover(float s, float a, float b, float px) { return clamp((min(b, s + px * 0.5) - max(a, s - px * 0.5)) / px, 0.0, 1.0); }
 void ground() {
   float dist = length(vW - cameraPosition);
-  vec2 g = texture2D(uGeo, vGeo).xy * 2.0 - 1.0; vec4 geo = texture2D(uGeo, vGeo);
+  vec4 geo = texture2D(uGeo, vGeo); vec2 g = geo.xy * 2.0 - 1.0;
   g *= abs(g) * 4.0;                       // eğim (dy/dx, dy/dz), karekök kodlu
   vec3 base = normalize(vec3(-g.x, 1.0, -g.y));
   float slope = length(g);
@@ -85,8 +86,13 @@ void ground() {
   float grey = (1.0 - smoothstep(0.16, 0.34, sat)) * (1.0 - smoothstep(0.2, 0.3, L));
   w.z = max(smoothstep(0.52, 0.88, slope + (n3 - 0.5) * 0.35), grey * 0.85 * smoothstep(0.06, 0.3, slope));
   w.w = white * (1.0 - smoothstep(0.9, 1.5, slope + (n3 - 0.5) * 0.5));
+  // Sunucunun geçirmediği etek: kaya ve çakıl. Kenarı gürültüyle kırılır
+  float veil = geo.a + (n3 - 0.5) * 0.22 * step(0.02, geo.a), bare = smoothstep(0.52, 0.74, veil);
+  w.z = max(w.z, bare * 0.92);
+  w.w *= 1.0 - bare * smoothstep(0.25, 0.7, slope) * 0.8;
   w.z *= 1.0 - w.w;
   p.y = (1.0 - smoothstep(-0.36, -0.14, vW.y + (n3 - 0.5) * 0.2)) * (1.0 - w.z * 0.75);
+  p.y = max(p.y, smoothstep(0.10, 0.42, veil) * (1.0 - bare) * (1.0 - w.z) * (1.0 - w.w * 0.8) * 0.85);
   w.w *= 1.0 - p.y * 0.6;
   float rest = max(0.0, 1.0 - w.z - w.w - p.y);
   w.y = rest * clamp(max(wear * 1.25 - (1.0 - n3) * 0.45, smoothstep(0.66, 0.9, n1 * 0.62 + n3 * 0.45) * 0.62 + smoothstep(0.12, 0.5, slope) * 0.25), 0.0, 1.0);
@@ -156,6 +162,19 @@ void ground() {
   if (t.y > 0.0) {
     float v = ratio(cp.r); vec3 b = mix(vec3(0.165, 0.150, 0.125), vec3(L), 0.30);
     c += t.y * b * v * mix(vec3(0.86, 0.94, 1.06), vec3(1.18, 1.03, 0.82), cp.g); n += t.y * 1.8 * vec3(cp.b - 0.5, 0.0, cp.a - 0.5); ro += t.y * 0.74; lum += t.y * v;
+  }
+
+  // Ayak ve nal izi (flora.js'in ezilme dokusu): karda açılan çukur, çimende ezik ton
+  vec2 fd = abs(vW.xz - uFoot);
+  float nearFoot = 1.0 - smoothstep(18.0, 23.0, max(fd.x, fd.y));
+  if (nearFoot > 0.0) {
+    vec3 tr = texture2D(uTracks, vW.xz / 48.0).rgb;
+    // Karda tek düz oluk değil, üst üste binen basışlar: kenarı ve dibi kar dokusuyla kırılır
+    float raw = tr.b * nearFoot, press = mix(raw, smoothstep(0.18, 0.62, raw * (0.55 + 0.9 * n1) + (textureGrad(uDet, vec3(vW.xz * 1.15, 1.0), dX * 1.15, dY * 1.15).r - 0.5) * 0.9 * step(0.02, raw)), s.w), edge = press * (1.0 - press) * 4.0;
+    vec2 away = tr.rg * 2.0 - 1.0;
+    c *= 1.0 - press * (s.w * 0.20 + (s.x + t.x) * 0.16);
+    c = mix(c, c * vec3(0.86, 0.95, 1.10), press * s.w);
+    n.xz -= away * edge * s.w * 1.5;
   }
 
   // Bölge sınırı: ince hendek, iki yanında sahibinin renginde toz boya. Aynı sahibin iç sınırı yalnız soluk iz.
@@ -327,7 +346,7 @@ async function buildField() {
   const job = { part: 'field', dir: DIR, mapId: store.mapId, cont: store.continent, grid: store.terrainGrid };
   const [pack, F] = await Promise.all([loadPack(`${DIR}map_${store.mapId}.kfp`), compute('./ground_data.js', job)]);
   G = { M: pack.meta, ...F };
-  G.heightTex = texture(G.half, G.cols, G.rows, THREE.RedFormat, THREE.HalfFloatType);
+  G.heightTex = texture(G.half, G.cols, G.rows, THREE.RGFormat, THREE.HalfFloatType);     // R metre, G engel örtüsü
   G.geoTex = texture(G.geo, G.cols, G.rows, THREE.RGBAFormat, THREE.UnsignedByteType);
   G.zoneTex = texture(G.zone, G.zw, G.zh, THREE.RGFormat, THREE.UnsignedByteType, THREE.NearestFilter);
   G.edgeTex = texture(G.edge, G.zw, G.zh, THREE.RedFormat, THREE.UnsignedByteType);
@@ -452,26 +471,35 @@ function moveOwners(dt) {
   ownerTex.needsUpdate = true;
 }
 
-/** Yapıların çevresi çiğnenmiş topraktır. Yalnız yapı listesi değişince yeniden basılır. */
-function syncWear() {
-  const list = store.structures || [];
-  let sig = list.length;
-  for (let i = 0; i < list.length; i++) sig = (Math.imul(sig, 31) + list[i].id * 7 + list[i].code) | 0;
-  if (sig === wearSig) return;
-  wearSig = sig;
-  const { width: W, height: HH, data } = wearTex.image, k = G.zw * ZT / W;
-  data.fill(0);
-  for (let i = 0; i < list.length; i++) {
-    const s = list[i], c = s.code, camp = c >= 11 && c <= 14;
-    const o = camp ? 0.5 : 0, cx = grid2x(s.gx + o, s.gy + o) / k, cz = grid2z(s.gx + o, s.gy + o) / k;
-    const r = (c === 99 ? 5 : camp ? 2.9 : c <= 2 ? 1.1 : 2) / k;
-    for (let y = Math.max(0, Math.floor(cz - r)); y < Math.min(HH, cz + r); y++) for (let x = Math.max(0, Math.floor(cx - r)); x < Math.min(W, cx + r); x++) {
-      const d = hypot(x + 0.5 - cx, y + 0.5 - cz) / r;
-      if (d >= 1) continue;
-      const v = 255 * clamp((1 - d) * 2.1, 0, c <= 2 ? 0.6 : 0.95), j = y * W + x;
+/** (x, z) çevresine yumuşak kenarlı aşınma */
+function stampWear(x, z, radius, top) {
+  const { width: W, height: HH, data } = wearTex.image, k = G.zw * ZT / W, cx = x / k, cz = z / k, r = radius / k;
+  const y1 = Math.min(HH - 1, Math.ceil(cz + r)) | 0, i0 = Math.max(0, Math.floor(cx - r)) | 0, i1 = Math.min(W - 1, Math.ceil(cx + r)) | 0, q = 1 / (r * r);
+  for (let y = Math.max(0, Math.floor(cz - r)) | 0; y <= y1; y++) {
+    const e = (y + 0.5 - cz) * (y + 0.5 - cz) * q;
+    for (let i = i0; i <= i1; i++) {
+      const d2 = (i + 0.5 - cx) * (i + 0.5 - cx) * q + e;
+      if (d2 >= 1) continue;
+      const v = (255 * Math.min(top, (1 - Math.sqrt(d2)) * 2.1)) | 0, j = y * W + i;
       if (v > data[j]) data[j] = v;
     }
   }
+}
+
+/** Yapıların ve kurt inlerinin çevresi çiğnenmiş topraktır. Yalnız yapı listesi değişince yeniden basılır. */
+function syncWear(dens) {
+  const list = store.structures || [];
+  let sig = list.length + (dens ? dens.length * 977 : 0);
+  for (let i = 0; i < list.length; i++) sig = (Math.imul(sig, 31) + list[i].id * 7 + list[i].code) | 0;
+  if (sig === wearSig) return;
+  wearSig = sig;
+  wearTex.image.data.fill(0);
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i], c = s.code, camp = c >= 11 && c <= 14, o = camp ? 0.5 : 0;
+    stampWear(grid2x(s.gx + o, s.gy + o), grid2z(s.gx + o, s.gy + o), c === 99 ? 5 : camp ? 2.9 : c <= 2 ? 1.1 : 2, c <= 2 ? 0.6 : 0.95);
+  }
+  // İnin koyu taş tabanı çimende keskin kenarlı leke gibi durmasın: çevresi eşelenmiş toprak
+  if (dens) for (let i = 0; i < dens.length; i++) stampWear(lx2x(dens[i].wx), ly2z(dens[i].wy), 3.6, 0.95);
   wearTex.needsUpdate = true;
 }
 
@@ -582,7 +610,7 @@ export default {
       uMap: { value: new THREE.Vector4(M.x0, M.z0, 1 / (M.x1 - M.x0), 1 / (M.z1 - M.z0)) },
       uZoneMap: { value: new THREE.Vector4(0, 0, 1 / (G.zw * ZT), 1 / (G.zh * ZT)) },
       uEye: { value: new THREE.Vector3() }, uLod0: { value: 36 }, uFade: { value: 0 }, uRain: { value: 0 }, uGlow: { value: 0.05 },
-      uTime: { value: 0 }, uWind: { value: 0.3 },
+      uTime: { value: 0 }, uWind: { value: 0.3 }, uTracks: { value: null }, uFoot: { value: new THREE.Vector2(1e6, 1e6) },
     };
 
     // Tek yama: PATCH × PATCH kare; her düğüm bir örnek
@@ -608,7 +636,9 @@ export default {
     ctx.root.add(mesh, stakes);
     qVersion = -1;
     syncOwners(); ownerNow.set(ownerWant); moveOwners(1);
-    ground.heightTex = G.heightTex;                     // flora.js de okur (R: metre)
+    ground.heightTex = G.heightTex;                     // flora.js de okur (R: metre, G: engel örtüsü)
+    ground.mapColor = U.uMapA;                          // water.js: suya yansıyan kıyının rengi (uniform nesnesi)
+    ground.tracks = U.uTracks; ground.foot = U.uFoot;   // flora.js ezilme dokusunu ve penceresini buraya bağlar
     ctx.ground = ground;
   },
 
@@ -616,7 +646,7 @@ export default {
 
   onSeason(ctx) { changeSeason(ctx); },
 
-  onState() { syncOwners(); syncWear(); },
+  onState(st) { syncOwners(); syncWear(st?.wolfDens); },
 
   update(ctx) {
     if (qVersion !== ctx.quality.version) {

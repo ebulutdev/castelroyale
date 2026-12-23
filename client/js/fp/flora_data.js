@@ -13,8 +13,8 @@ const LEAF = 0.55;              // yaprak kümesinin boyu (m, ağaç ölçeği 1
 
 // Çimen halkaları: cell hücre eni (m), [in0,in1] belirme, [out0,out1] kaybolma uzaklığı, n: m² başına sap, w: sap eni çarpanı, weeds: m² başına geniş yapraklı ot ve başak
 export const RINGS = [
-  { cell: 4, in0: -2, in1: -1, out0: 9, out1: 14, n: 400, segs: 2, w: 0.92, flowers: 4.5, litter: 12, petals: 5, weeds: 1.6 },
-  { cell: 8, in0: 9, in1: 14, out0: 26, out1: 36, n: 84, segs: 1, w: 2.1, flowers: 2.4, litter: 5, petals: 0, weeds: 1 },
+  { cell: 4, in0: -2, in1: -1, out0: 9, out1: 14, n: 400, segs: 2, w: 0.92, flowers: 4.5, litter: 24, petals: 5, weeds: 1.6 },
+  { cell: 8, in0: 9, in1: 14, out0: 26, out1: 36, n: 84, segs: 1, w: 2.1, flowers: 2.4, litter: 9, petals: 0, weeds: 1 },
   { cell: 16, in0: 26, in1: 36, out0: 56, out1: 76, n: 15, segs: 1, w: 5.5, flowers: 0, litter: 0, petals: 0, weeds: 0 },
 ];
 
@@ -303,7 +303,7 @@ function makeRing(r, i) {
     for (let b = 0; b < 3; b++) push({ kind: 0, x: x + (rnd() - 0.5) * 0.3 / r.cell, z: z + 0.2 / r.cell + rnd() * 0.3 / r.cell, a: rnd() * 6.283, seed: rnd(), h: 1.9 + rnd() * 0.7, w: 0.5, ear: true });
   }
   for (let k = Math.round(area * r.flowers); k > 0; k--) push({ kind: 1, x: rnd(), z: rnd(), a: rnd() * 6.283, seed: rnd(), h: 1.35 + rnd() * 0.5, w: 0.55, size: 0.026 + rnd() * 0.014 });
-  for (let k = Math.round(area * r.litter); k > 0; k--) push({ kind: 2, x: rnd(), z: rnd(), a: rnd() * 6.283, seed: rnd(), h: 1, w: 1, size: (0.028 + rnd() * 0.026) * (i ? 1.35 : 1) });
+  for (let k = Math.round(area * r.litter); k > 0; k--) push({ kind: 2, x: rnd(), z: rnd(), a: rnd() * 6.283, seed: rnd(), h: 1, w: 1, size: (0.032 + rnd() * 0.032) * (i ? 1.4 : 1) });
   items.sort((p, q) => p.rank - q.rank);
 
   const O = [], R = [], D = [], S = [], I = [], ends = [];

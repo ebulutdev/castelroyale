@@ -9,9 +9,10 @@
 //  * Ezilme: kameranın çevresinde sarmalanan 48 m'lik küçük doku; birimler ve at basar, saplar yavaşça doğrulur.
 import { fp, MODE } from './state.js';
 import { loadPack } from './pack.js';
-import { grid2x, grid2z, lx2x, ly2z } from './coords.js';
+import { LX, LY, grid2x, grid2z, lx2x, ly2z } from './coords.js';
 import { hypot, clamp, damp, lerp } from './mathpool.js';
 import { compute, turn, nextFrame } from './jobs.js';
+import { WIND_X, WIND_Z } from '../weather.js';
 import { RINGS, heightAt, stampMask } from './flora_data.js';
 
 const DIR = new URL('../../assets/fp/', import.meta.url).href;
@@ -23,9 +24,9 @@ const FADE_SEC = 9;             // mevsim geçişi (ground.js ile aynı)
 const LOOK = {
   spring: { h: 0.18, dens: 1, tip: '#93bf45', tipK: 0.28, dry: 0.04, flower: 0.5, litter: 0, pal: ['#f4f1e2', '#f0c63a', '#b58fd8', '#e77f8f'] },
   summer: { h: 0.205, dens: 1, tip: '#b3bd4c', tipK: 0.32, dry: 0.3, flower: 0.3, litter: 0, pal: ['#f2cf45', '#9a74c4', '#f3efe0', '#d9573c'] },
-  autumn: { h: 0.18, dens: 0.85, tip: '#cfa04a', tipK: 0.42, dry: 0.55, flower: 0, litter: 0.75, pal: ['#c9661c', '#dda028', '#a8341a', '#8a5a24'] },
+  autumn: { h: 0.18, dens: 0.85, tip: '#cfa04a', tipK: 0.42, dry: 0.55, flower: 0, litter: 1, pal: ['#cf6a1a', '#dba02c', '#a8341a', '#94602a'] },
   frost: { h: 0.15, dens: 0.62, tip: '#cdd3c4', tipK: 0.5, dry: 0.35, flower: 0, litter: 0.3, pal: ['#7a5226', '#8d6632', '#66401d', '#a08258'] },
-  winter: { h: 0.15, dens: 0.17, tip: '#e9eef2', tipK: 0.55, dry: 1, flower: 0, litter: 0, pal: ['#7a5226', '#8d6632', '#66401d', '#a08258'] },
+  winter: { h: 0.165, dens: 0.30, tip: '#e9eef2', tipK: 0.55, dry: 1, flower: 0, litter: 0, pal: ['#7a5226', '#8d6632', '#66401d', '#a08258'] },
 };
 
 const MAX_CELLS = 192;
@@ -48,7 +49,7 @@ const U = {
   uHeight: { value: null }, uHeightK: { value: null }, uMapK: { value: null }, uTintA: { value: null }, uTintB: { value: null }, uMaskA: { value: null }, uMaskB: { value: null }, uMix: { value: 1 },
   uTrample: { value: null }, uFoot: { value: null }, uPix: { value: 0.002 },
   uH: { value: 0.17 }, uDens: { value: 1 }, uTip: { value: null }, uTipK: { value: 0.3 }, uDry: { value: 0 }, uFlower: { value: 0 }, uLitter: { value: 0 }, uPal: { value: null },
-  uQ: { value: 1 }, uCardFar: { value: 40 }, uRock: { value: null },
+  uQ: { value: 1 }, uSnow: { value: 0 }, uCardFar: { value: 40 }, uRock: { value: null },
 };
 
 // lush: soluk pişmiş yeşili göz hizasında derinleştirir. stone: mavimsi kayayı griye çeker (gölgede gök mavisi zaten biner)
@@ -70,7 +71,9 @@ vec3 stone(vec3 c) { return mix(c, dot(c, vec3(0.3, 0.6, 0.1)) * vec3(1.1, 1.0, 
 // Rüzgâr: dalga dalga gelen esinti (gürültü dokusu rüzgâr yönünde kayar) + yerinde titreşim
 const WIND = /* glsl */`
 uniform float uT; uniform vec3 uWind; uniform sampler2D uNoise;
-float gustAt(vec2 p) { return texture2D(uNoise, p * 0.021 - uWind.xy * uT * 0.045).r; }
+float gustAt(vec2 p) {      // esinti cephesi: rüzgâra dik uzanan, onunla ~3 m/sn ilerleyen kuşaklar
+  return texture2D(uNoise, vec2(dot(p, uWind.xy) * 0.030 - uT * 0.095, dot(p, vec2(-uWind.y, uWind.x)) * 0.013)).r;
+}
 `;
 
 /** Lambert ışığına ince yaprak davranışı ekler: gölgeye yumuşak geçiş ve güneşe karşı bakınca içinden parlama. vThin: 0..1 */
@@ -88,10 +91,11 @@ attribute vec2 aSize;   // boy, en
 attribute vec4 aCell;   // köşe x, z, çeyrek dönüş, tohum
 uniform sampler2D uHeight, uTintA, uTintB, uMaskA, uMaskB, uTrample; uniform float uMix;
 uniform vec4 uHeightK, uMapK, uRing; uniform vec2 uFoot; uniform float uCell, uWide;
-uniform float uPix, uH, uDens, uTipK, uDry, uFlower, uLitter, uQ; uniform vec3 uTip, uPal[4];
+uniform float uSnow, uPix, uH, uDens, uTipK, uDry, uFlower, uLitter, uQ; uniform vec3 uTip, uPal[4];
 varying vec3 vTint; varying float vThin;
 ${WIND}
-float hAt(vec2 w) { return texture2D(uHeight, (w - uHeightK.xy) * uHeightK.zw).r; }
+vec2 hv(vec2 w) { return texture2D(uHeight, (w - uHeightK.xy) * uHeightK.zw).rg; }     // x metre, y kaya/çakıl örtüsü
+float hAt(vec2 w) { return hv(w).x; }
 vec3 gN; vec3 gP;
 void grass() {
   gN = vec3(0.0, 1.0, 0.0); gP = vec3(0.0, -99.0, 0.0); vTint = vec3(0.0); vThin = 0.0;
@@ -107,10 +111,15 @@ void grass() {
   float field = kind < 0.5 ? uDens * smoothstep(0.02, 0.6, mask.r) * (0.45 + 0.8 * patch4.g)
     : kind < 1.5 ? uFlower * smoothstep(0.5, 0.95, mask.r) * smoothstep(0.52, 0.72, texture2D(uNoise, w * 0.013 + 0.37).b)
     : uLitter * mask.r * max(mask.g * 1.6, smoothstep(0.45, 0.75, patch4.b) * 0.55);
+  // Karın içinden yalnız sık öbekler çıkar; arası bembeyaz kalır
+  if (kind < 0.5) field *= mix(1.0, 2.6 * smoothstep(0.50, 0.68, patch4.r * 0.5 + texture2D(uNoise, w * 0.17).g * 0.5), uSnow);
   float grow = smoothstep(0.0, 0.12, field * ring - aRand.y * uQ);
   if (grow <= 0.0) return;
 
-  float h0 = hAt(w), e = 0.45;
+  vec2 hr = hv(w);
+  grow *= 1.0 - smoothstep(0.16, 0.46, hr.y + (patch4.a - 0.5) * 0.2);
+  if (grow <= 0.0) return;
+  float h0 = hr.x, e = 0.45;
   gN = normalize(vec3(h0 - hAt(w + vec2(e, 0.0)), e, h0 - hAt(w + vec2(0.0, e))));
   vec3 ground = mix(texture2D(uTintA, mapUv).rgb, texture2D(uTintB, mapUv).rgb, uMix);
   float a = aRand.x + aCell.w * 6.283;
@@ -127,7 +136,7 @@ void grass() {
 
   float t = aRoot.z, flower = step(0.5, kind);
   float H = uH * aSize.x * (0.55 + 0.75 * patch4.r) * (0.72 + 0.5 * fract(seed * 7.3)) * (1.0 + 0.35 * mask.g) * mix(grow, 1.0, flower * 0.5);
-  float gust = gustAt(w), sway = uWind.z * (0.1 + 1.05 * gust * gust);
+  float gust = gustAt(w), sway = uWind.z * (0.06 + 1.55 * gust * gust * gust + 0.25 * gust);
   vec2 lean = dir * (0.16 + 0.42 * fract(seed * 3.7)) * (1.0 - 0.6 * flower);
   lean += uWind.xy * sway + across * sin(uT * (2.6 + seed * 2.0) + seed * 40.0 + w.x) * 0.07 * (0.35 + uWind.z);
   vec2 cam = w - uFoot;                                    // ezilme penceresi: kenarında söner
@@ -156,7 +165,8 @@ void grass() {
   vec3 base = mix(ground, vec3(dot(ground, vec3(0.3, 0.6, 0.1))) * vec3(1.35, 1.06, 0.52), dry * 0.75);
   vec3 tip = mix(base * 1.45, uTip * (0.55 + 0.9 * dot(ground, vec3(0.3, 0.6, 0.1)) + 0.12), uTipK);
   vec3 blade = mix(base * mix(0.42, 0.8, blend), mix(tip, base * 1.12, blend * 0.7), smoothstep(0.0, 1.0, t));
-  blade *= 0.86 + 0.3 * fract(seed * 23.0) + 0.16 * (gust - 0.5) * uWind.z;
+  blade *= 0.86 + 0.3 * fract(seed * 23.0) + 0.55 * (gust - 0.45) * uWind.z * t;          // yatan sap açık yüzünü döner: esinti çayırda dalga dalga görünür
+  blade = mix(blade, vec3(0.74, 0.79, 0.86), uSnow * smoothstep(0.25, 0.95, t + (fract(seed * 9.7) - 0.5) * 0.7) * 0.85);   // uçta kar
   vTint = blade;
   vThin = 0.25 + 0.75 * t;
   if (flower > 0.5 && dot(position, position) > 0.0) {
@@ -206,8 +216,19 @@ const DETAIL = /* glsl */`
 }
 `;
 
-/** Göze çok yakın dal ve yaprak piksel piksel açılır: görüşü kapatmaz */
-const CLOSE = 'if (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) > smoothstep(0.3, 1.2, vViewPosition.z)) discard;\n';
+/** Göze yaklaşan ağaç açılır: gövde piksel piksel, yaprak yüzeyi yaprak iriliğinde deliklerle. Yaprak kümeleri köşe
+ *  gölgelendiricisinde teker teker çekilir. Böylece ağacın içinden geçerken önü görünür. */
+const CLOSE = /* glsl */`
+if (vViewPosition.z < 3.6) {
+  bool soft = vLeaf > 0.5 || vColor.b > 0.42;             // kışın dalın üstündeki kar kümesi de
+  float gap;
+  if (soft) {
+    vec3 q = abs(cross(dFdx(vRest), dFdy(vRest)));
+    gap = (texture2D(uNoise, (q.y > max(q.x, q.z) ? vRest.xz : q.x > q.z ? vRest.zy : vRest.xy) * 1.3).a - 0.22) * 1.8;
+  } else gap = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  if (gap > (soft ? smoothstep(2.0, 3.6, vViewPosition.z) : smoothstep(0.3, 1.2, vViewPosition.z))) discard;
+}
+`;
 
 /** Bir mevsimin ağaç ve yaprak malzemesi; geçişte iki takım aynı anda çizilir */
 function makeTreeSet() {
@@ -217,7 +238,7 @@ function makeTreeSet() {
     Object.assign(sh.uniforms, U, { uKeep: { value: keep } });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>\n${TREE_VERT}${SRGB}`)
-      .replace('#include <color_vertex>', 'vec3 baked = lin(color); vColor = vec4(aLeaf.z > 0.5 ? under(baked, aLeaf.w * (1.0 - smoothstep(uCardFar * 0.62, uCardFar, distance(position, cameraPosition)))) : stone(baked), 1.0);')
+      .replace('#include <color_vertex>', 'float dEye = distance(position, cameraPosition); vec3 baked = lin(color); vColor = vec4(aLeaf.z > 0.5 ? under(baked, aLeaf.w * (1.0 - smoothstep(uCardFar * 0.62, uCardFar, dEye)) * smoothstep(2.2, 4.2, dEye)) : stone(baked), 1.0);')
       .replace('#include <begin_vertex>', 'vec3 transformed = sway(position); vRest = position; vLeaf = aLeaf.z; vThin = aLeaf.z * 0.45; vPhase = aLeaf.y;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform sampler2D uNoise, uRock; uniform vec2 uKeep; varying vec3 vRest; varying float vLeaf, vThin, vPhase;')
@@ -233,7 +254,7 @@ function makeTreeSet() {
       .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = normalize(iNrm.xyz);')
       .replace('#include <begin_vertex>', /* glsl */`
         float ph = fract(dot(iPos, vec3(3.1, 7.7, 5.3))) * 6.283, g = gustAt(iPos.xz), dC = distance(iPos, cameraPosition);
-        float size = iNrm.w * (1.0 - smoothstep(uCardFar * 0.72, uCardFar, dC));
+        float size = iNrm.w * (1.0 - smoothstep(uCardFar * 0.72, uCardFar, dC)) * smoothstep(0.75, 1.35, dC - 1.15 * fract(ph * 7.0));
         vec3 d = normalize(iDir.xyz), side = normalize(cross(d, iNrm.xyz) + 0.55 * sin(ph * 3.0) * iNrm.xyz);
         d = normalize(d + vec3(uWind.x, 0.12 * sin(uT * 4.0 + ph * 5.0), uWind.y) * uWind.z * (0.08 + 0.3 * g) + side * 0.07 * uWind.z * sin(uT * 3.1 + ph * 9.0));
         vec3 transformed = iPos + (d * position.y + side * position.x + iNrm.xyz * position.z) * size;
@@ -242,7 +263,7 @@ function makeTreeSet() {
         vThin = 0.75; vPhase = iDir.w;`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform sampler2D uLeafTex; uniform vec2 uKeep; varying vec2 vCard; varying vec3 vTint; varying float vThin, vPhase;')
-      .replace('#include <color_fragment>', `${KEEP}${CLOSE}vec4 leaf = texture2D(uLeafTex, vCard); diffuseColor.rgb = vTint * leaf.r * 1.65; diffuseColor.a = leaf.a;`)
+      .replace('#include <color_fragment>', `${KEEP}vec4 leaf = texture2D(uLeafTex, vCard); diffuseColor.rgb = vTint * leaf.r * 1.65; diffuseColor.a = leaf.a;`)
       .replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
     leafLight(sh);
   };
@@ -442,8 +463,10 @@ function moveWindow(x, z) {
   footX = nx; footZ = nz;
 }
 
-/** (x, z)'de r yarıçaplı ayak: sapları dışa ve gidiş yönüne (fx, fz) yatırır */
-function press(x, z, r, fx, fz, gain) {
+/** (x, z)'de r yarıçaplı ayak: sapları dışa ve gidiş yönüne (fx, fz) yatırır. Ondalık bağımsız değişken her çağrıda bellek ayırır: FOOT'tan okunur */
+const FOOT = new Float64Array(6);   // x, z, yarıçap, fx, fz, hız
+function press() {
+  const x = FOOT[0], z = FOOT[1], r = FOOT[2], fx = FOOT[3], fz = FOOT[4], gain = FOOT[5];
   if (Math.abs(x / TEXEL - footX) > TRAMPLE / 2 - 4 || Math.abs(z / TEXEL - footZ) > TRAMPLE / 2 - 4) return;
   const d = trample.image.data, R = r * 1.5;
   const i0 = Math.floor((x - R) / TEXEL), i1 = Math.ceil((x + R) / TEXEL), j0 = Math.floor((z - R) / TEXEL), j1 = Math.ceil((z + R) / TEXEL);
@@ -459,22 +482,36 @@ function press(x, z, r, fx, fz, gain) {
   }
 }
 
+/** Çimeni ezen yakın askerler. Yerleri yalnız paketle değişir: her karede bütün orduyu taramak yerine pakette bir kez toplanır */
+const near = new Float32Array(96 * 5);
+let nearN = 0;
+function collectNear(units) {
+  const hx = fp.p.x * LX, hz = fp.p.z * LY;
+  nearN = 0;
+  if (units) for (let i = 0; i < units.length && nearN < 96; i++) {
+    const u = units[i], dx = u.x - hx, dz = u.y - hz;
+    if (dx > 24 * LX || dx < -24 * LX || dz > 24 * LY || dz < -24 * LY || u.id === fp.heroId) continue;
+    const o = nearN++ * 5, moving = u.s === 'walk' || u.s === 'run' ? 1 : 0.2;
+    near[o] = u.x / LX; near[o + 1] = u.y / LY; near[o + 2] = u.t === 'knight' || u.t === 'commander' || u.t === 'wolf_alpha' ? 0.5 : 0.3;
+    near[o + 3] = u.fx * moving; near[o + 4] = u.fy * moving;
+  }
+}
+
 let recover = 0;
-function updateTrample(ctx) {
+function updateTrample() {
   const d = trample.image.data, p = fp.p, gain = Math.min(1, fp.dt * 16);
   moveWindow(p.x, p.z);
-  recover += fp.dt * 58;                                     // tam ezik ot ~4,5 sn'de doğrulur
+  recover += fp.dt * (58 - 47 * U.uSnow.value);              // tam ezik ot ~4,5 sn'de doğrulur; kardaki iz ~20 sn kalır
   const back = recover | 0;
   if (back) { recover -= back; for (let i = 2; i < d.length; i += 4) if (d[i]) d[i] = d[i] > back ? d[i] - back : 0; }
-  const units = ctx.state?.units;
-  if (units) for (let i = 0; i < units.length; i++) {
-    const u = units[i], x = lx2x(u.x), z = ly2z(u.y);
-    if (u.id === fp.heroId || Math.abs(x - p.x) > 22 || Math.abs(z - p.z) > 22) continue;
-    const moving = u.s === 'walk' || u.s === 'run' ? 1 : 0.2;
-    press(x, z, u.t === 'knight' || u.t === 'commander' || u.t === 'wolf_alpha' ? 0.5 : 0.3, u.fx * moving, u.fy * moving, gain);
+  FOOT[5] = gain;
+  for (let i = 0, o = 0; i < nearN; i++, o += 5) {
+    FOOT[0] = near[o]; FOOT[1] = near[o + 1]; FOOT[2] = near[o + 2]; FOOT[3] = near[o + 3]; FOOT[4] = near[o + 4];
+    press();
   }
   const v = p.speed > 0.3 ? 1 / p.speed : 0;
-  press(p.x, p.z, 0.55, p.vx * v, p.vz * v, Math.min(1, fp.dt * 24));
+  FOOT[0] = p.x; FOOT[1] = p.z; FOOT[2] = 0.55 - 0.2 * U.uSnow.value; FOOT[3] = p.vx * v; FOOT[4] = p.vz * v; FOOT[5] = Math.min(1, fp.dt * 24);
+  press();
   U.uFoot.value.set(p.x, p.z);
   trample.needsUpdate = true;
 }
@@ -581,7 +618,7 @@ export default {
     const mapId = ctx.store.mapId || 'm8', season = ctx.season;
     const [pack, data, rock] = await Promise.all([loadPack(`${DIR}map_${mapId}.kfp`), compute('./flora_data.js', { dir: DIR, mapId, season, first: true }), loadRock()]);
     map = { meta: pack.meta, H: pack.get('height') };
-    U.uWind.value = new THREE.Vector3(0.83, 0.56, 0.3);
+    U.uWind.value = new THREE.Vector3(WIND_X, WIND_Z, 0.3);
     U.uFoot.value = new THREE.Vector2();
     U.uTip.value = new THREE.Vector3();
     U.uPal.value = [0, 1, 2, 3].map(() => new THREE.Vector3());
@@ -600,6 +637,7 @@ export default {
     trample.minFilter = trample.magFilter = THREE.LinearFilter;
     trample.needsUpdate = true;
     U.uTrample.value = trample;
+    if (ctx.ground.tracks) { ctx.ground.tracks.value = trample; ctx.ground.foot.value = U.uFoot.value; }   // zemin de aynı izi gösterir
     mats = makeMaterials();
     // Ortadan hafif kırık yaprak düzlemi: yandan bakınca da kalınlığı var
     cardGeo = new THREE.BufferGeometry();
@@ -636,6 +674,7 @@ export default {
 
   onState(st) {
     if (!look) return;
+    collectNear(st.units);
     let k = st.structures.length;
     for (let i = 0; i < st.structures.length; i++) { const s = st.structures[i]; k = (Math.imul(k, 31) + s.id * 7 + s.code) | 0; }
     if (k !== structKey) { structKey = k; stampStructures(look, st); if (prev) stampStructures(prev, st); }
@@ -647,9 +686,10 @@ export default {
     if (prev) { setFade(Math.min(1, fade + fp.dt / FADE_SEC)); if (fade === 1) endFade(); }
     const cam = ctx.camera, w = U.uWind.value;
     w.z = damp(w.z, 0.25 + 0.95 * fp.env.wind, 0.8, fp.dt);
+    U.uSnow.value = fp.env.cover || 0;
     U.uT.value += fp.dt * (0.7 + 0.6 * w.z);                 // zaman birikir: rüzgâr değişince saplar sıçramaz
     U.uPix.value = Math.tan(cam.fov * Math.PI / 360) / Math.max(1, ctx.uRes.value.y) * 1.1;
-    updateTrample(ctx);
+    updateTrample();
     placeCells(cam);
     // Dalışta kamera yüksekken görüş uzar
     const cx = cam.position.x, cz = cam.position.z, far = ctx.quality.drawDist + Math.max(0, cam.position.y - 3) * 6;

@@ -8,35 +8,31 @@
 import { IS_MOBILE } from './store.js';
 
 const MAX_SNOW = IS_MOBILE ? 92 : 175;
-const MAX_WISP = IS_MOBILE ? 6 : 10;
+const MAX_WISP = IS_MOBILE ? 6 : 14;
 const MAX_RAIN = IS_MOBILE ? 76 : 150;
 const MAX_SPLASH = IS_MOBILE ? 18 : 34;
-const MAX_LEAF = IS_MOBILE ? 22 : 42;
+const MAX_LEAF = IS_MOBILE ? 26 : 64;
 const MAX_POLLEN = IS_MOBILE ? 18 : 34;
 
 const LEAF_TINTS = [0xd85522, 0xe89228, 0xbc361c, 0xe8bc3e];
 const SNOW_FRAMES = ['flake_0', 'flake_1', 'flake_soft', 'flake_bokeh'];
 
 export class GpuWeatherLayer {
-  constructor(scene, frostEl = null) {
+  constructor(scene) {
     this.scene = scene;
-    this.frostEl = frostEl || (typeof document !== 'undefined' ? document.getElementById('frostVignette') : null);
     this.w = scene.scale.width || 720;
     this.h = scene.scale.height || 1280;
     this.ready = scene.textures.exists('snow_atlas');
 
-    // İklim durumları
-    this.mode = 'clear';
-    this.windX = -0.25;
-    this.snowDepth = 0;
+    // Yumuşatılmış miktarlar (0..1) ve hedefleri
+    this.want = null;
+    this.windX = 0.34;
     this.rainAmt = 0;
-    this.stormAmt = 0;
     this.snowAmt = 0;
     this.blizAmt = 0;
     this.leafAmt = 0;
     this.pollenAmt = 0;
     this._syncedOnce = false;
-    this._lastFrostStr = '';
     this._containerVisible = false;
 
     // Kamera 3B paralaks takibi (ışınlanma korumalı)
@@ -156,7 +152,7 @@ export class GpuWeatherLayer {
       this.wsBand[i] = (i + 0.5) / MAX_WISP;
       this.wsSpd[i] = 0.75 + Math.random() * 0.55;
       // Orta boy kontrollü şerit: 256×128 dokunun ~0.85..1.18 katı (tam ekran overdraw yapmaz!)
-      this.wsScaleX[i] = (IS_MOBILE ? 0.82 : 1.02) + Math.random() * 0.36;
+      this.wsScaleX[i] = (IS_MOBILE ? 0.82 : 1.7) + Math.random() * 0.36;
       this.wsScaleY[i] = (IS_MOBILE ? 0.46 : 0.56) + Math.random() * 0.22;
       spr.setScale(this.wsScaleX[i], this.wsScaleY[i]);
       spr.setTint(0xe4f2ff);
@@ -205,52 +201,32 @@ export class GpuWeatherLayer {
     }
   }
 
+  /** cl: { rain, storm, snow, leaves, pollen } hedef miktarlar (0..1). İlk çağrıda hemen oturur: kışın ortasında açılınca kar beklemez. */
   setClimate(cl) {
-    if (!cl) return;
-    this.mode = cl.weather || 'clear';
-    this.windX = cl.windX ?? -0.25;
-    this.snowDepth = cl.snow ?? 0;
-    // İlk pakette mevcut havayı doğrudan başlat (ör. kışın/tipinin ortasında açılınca gecikme olmasın)
-    if (!this._syncedOnce) {
-      this._syncedOnce = true;
-      const m = this.mode;
-      this.rainAmt = (m === 'rain' || m === 'storm') ? 1 : 0;
-      this.stormAmt = m === 'storm' ? 1 : 0;
-      this.snowAmt = (m === 'snow' || m === 'blizzard') ? 1 : 0;
-      this.blizAmt = m === 'blizzard' ? 1 : 0;
-      this.leafAmt = m === 'leaves' ? 1 : 0;
-      this.pollenAmt = m === 'pollen' ? 1 : 0;
-    }
+    this.want = cl;
+    if (this._syncedOnce) return;
+    this._syncedOnce = true;
+    this.rainAmt = cl.rain; this.snowAmt = cl.snow; this.blizAmt = cl.storm; this.leafAmt = cl.leaves; this.pollenAmt = cl.pollen;
   }
 
-  update(timeMs, dt, opts = null) {
-    const k = Math.min(1, dt * 1.45);
-    const m = this.mode;
-    this.rainAmt   += (((m === 'rain' || m === 'storm') ? 1 : 0) - this.rainAmt) * k;
-    this.stormAmt  += ((m === 'storm' ? 1 : 0) - this.stormAmt) * k;
-    this.snowAmt   += (((m === 'snow' || m === 'blizzard') ? 1 : 0) - this.snowAmt) * k;
-    this.blizAmt   += ((m === 'blizzard' ? 1 : 0) - this.blizAmt) * k;
-    this.leafAmt   += ((m === 'leaves' ? 1 : 0) - this.leafAmt) * k;
-    this.pollenAmt += ((m === 'pollen' ? 1 : 0) - this.pollenAmt) * k;
-
-    // Kenar buzlanma çerçevesi (yalnız değer değişince DOM'a yaz)
-    if (this.frostEl) {
-      const frostOp = Math.min(0.62, this.snowDepth * 0.28 + this.blizAmt * 0.34);
-      const nextStr = frostOp < 0.01 ? '0' : frostOp.toFixed(2);
-      if (nextStr !== this._lastFrostStr) {
-        this._lastFrostStr = nextStr;
-        this.frostEl.style.opacity = nextStr;
-      }
-    }
+  /** alpha: bütün katmanın görünürlüğü (uzak bakış, gece), qScale: kaliteye göre tane oranı */
+  update(timeMs, dt, alpha = 1, qScale = 1) {
+    const k = Math.min(1, dt * 1.45), w = this.want;
+    this.rainAmt += (w.rain - this.rainAmt) * k;
+    this.snowAmt += (w.snow - this.snowAmt) * k;
+    this.blizAmt += (w.storm - this.blizAmt) * k;
+    this.leafAmt += (w.leaves - this.leafAmt) * k;
+    this.pollenAmt += (w.pollen - this.pollenAmt) * k;
+    this.windX = 0.34 + 0.9 * this.blizAmt + 0.2 * this.rainAmt;     // hep +X: bulutlar ve komutan gözündeki rüzgârla aynı yana
 
     if (!this.ready) return;
 
-    const anyActive =
+    const anyActive = alpha > 0.01 && (
       this.rainAmt > 0.015 ||
       this.blizAmt > 0.02 ||
       this.snowAmt > 0.015 ||
       this.leafAmt > 0.015 ||
-      this.pollenAmt > 0.015;
+      this.pollenAmt > 0.015);
 
     if (!anyActive) {
       if (this._containerVisible) {
@@ -264,6 +240,7 @@ export class GpuWeatherLayer {
       this._containerVisible = true;
       this.container.setVisible(true);
     }
+    this.container.setAlpha(alpha);
 
     // Kamera 3B paralaks deltası + zoom-bağımsız tam ekran hizalama + ışınlanma koruması!
     const cam = this.scene.cameras?.main;
@@ -290,8 +267,6 @@ export class GpuWeatherLayer {
       this._hasCam = true;
     }
 
-    const qScale = opts?.snowScale ?? 1.0;
-    const allowWisp = opts?.wispEnabled !== false;
     const W = this.w;
     const H = this.h;
     const t = timeMs * 0.001;
@@ -305,6 +280,7 @@ export class GpuWeatherLayer {
     const blizFall = 1.0 + 0.85 * this.blizAmt;
     const blizDrift = 1.0 + 1.05 * this.blizAmt;
     const swayScale = 1.0 - 0.42 * this.blizAmt;
+    const blizRot = Math.atan2(88 * blizFall, this.windX * 94 * blizDrift);
     for (let i = 0; i < MAX_SNOW; i++) {
       const spr = this.snowSprites[i];
       if (i >= snActive) {
@@ -327,17 +303,18 @@ export class GpuWeatherLayer {
 
       spr.x = x;
       spr.y = y;
-      spr.rotation += this.snSpin[i] * dt;
+      if (layer === 0 || this.blizAmt <= 0.02) spr.rotation += this.snSpin[i] * dt;
       // Tipide orta taneler rüzgârla hafif uzar (kürdan çizgi değil, yumuşak hareket hissi)
-      if (layer === 1) {
+      if (layer > 0 && this.blizAmt > 0.02) {
         const sc = this.snScale[i];
-        spr.setScale(sc * (1 + 0.18 * this.blizAmt), sc);
+        spr.rotation = blizRot;
+        spr.setScale(sc * (1 + (layer === 1 ? 1.5 : 0.8) * this.blizAmt), sc * (1 - 0.25 * this.blizAmt));
       }
       spr.alpha = this.snBaseAlpha[i] * this.snowAmt;
     }
 
     // 2) HACİMSEL TİPİ SİS ŞERİTLERİ (dikey bantlara dağıtılmış, sıkı overdraw sınırlı!)
-    const wsActive = (allowWisp && this.blizAmt > 0.02)
+    const wsActive = (qScale > 0.5 && this.blizAmt > 0.02)
       ? Math.min(MAX_WISP, Math.max(2, Math.round(MAX_WISP * qScale)))
       : 0;
     const wsBaseSpd = (210 + 145 * Math.abs(this.windX)) * gust;
@@ -350,20 +327,21 @@ export class GpuWeatherLayer {
       }
       if (!spr.visible) spr.setVisible(true);
       let x = spr.x + wsDir * wsBaseSpd * this.wsSpd[i] * dt - camDx * 0.45;
-      const bandY = this.wsBand[i] * H + Math.sin(t * 0.55 + i * 1.9) * 26;
+      const bandY = this.wsBand[i] * H * 1.3 - H * 0.3 + (x / W) * H * 0.33 + Math.sin(t * 0.55 + i * 1.9) * 26;   // rüzgâr ekranda sağ aşağı eser
+      spr.rotation = 0.32;
       if (x < -220) x = W + 200;
       else if (x > W + 220) x = -200;
       spr.x = x;
       spr.y = bandY;
-      spr.alpha = (IS_MOBILE ? 0.115 : 0.14) * this.blizAmt;
+      spr.alpha = (IS_MOBILE ? 0.13 : 0.24) * this.blizAmt;
     }
 
     // 3) YAĞMUR & FIRTINA + SU SIÇRAMA HALKALARI
     const rnActive = this.rainAmt > 0.015
-      ? Math.min(MAX_RAIN, Math.round((MAX_RAIN * 0.48 + MAX_RAIN * 0.52 * this.stormAmt) * this.rainAmt * qScale))
+      ? Math.min(MAX_RAIN, Math.round(MAX_RAIN * this.rainAmt * qScale))
       : 0;
-    const rWx = this.windX * (210 + 240 * this.stormAmt);
-    const rWy = 660 + 340 * this.stormAmt;
+    const rWx = this.windX * 330;
+    const rWy = 860;
     const rainRot = Math.atan2(-rWx, rWy);
     for (let i = 0; i < MAX_RAIN; i++) {
       const spr = this.rainSprites[i];
@@ -385,7 +363,7 @@ export class GpuWeatherLayer {
     }
 
     const spActive = this.rainAmt > 0.015
-      ? Math.min(MAX_SPLASH, Math.round((MAX_SPLASH * 0.5 + MAX_SPLASH * 0.5 * this.stormAmt) * this.rainAmt * qScale))
+      ? Math.min(MAX_SPLASH, Math.round(MAX_SPLASH * this.rainAmt * qScale))
       : 0;
     for (let i = 0; i < MAX_SPLASH; i++) {
       const spr = this.splashSprites[i];
@@ -416,8 +394,8 @@ export class GpuWeatherLayer {
       }
       if (!spr.visible) spr.setVisible(true);
       const v = this.lfV[i];
-      let x = spr.x + (this.windX * 92 + Math.sin(t * 1.9 + i) * 34) * v * dt - camDx * 0.55;
-      let y = spr.y + (56 + Math.cos(t * 2.3 + i) * 14) * v * dt - camDy * 0.55;
+      let x = spr.x + (this.windX * 340 * gust + Math.sin(t * 1.9 + i) * 34) * v * dt - camDx * 0.55;
+      let y = spr.y + (62 * gust + Math.cos(t * 2.3 + i) * 26) * v * dt - camDy * 0.55;
       if (y > H + 24) { y = -18; x = Math.random() * W; }
       if (x < -24) x += W + 48;
       else if (x > W + 24) x -= W + 48;
