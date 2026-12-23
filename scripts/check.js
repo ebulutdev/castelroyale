@@ -61,6 +61,10 @@ function check(f) {
     if (n.type === 'ImportDeclaration') need(n, n.source.value, n.specifiers.filter((s) => s.type !== 'ImportNamespaceSpecifier').map((s) => s.type === 'ImportDefaultSpecifier' ? 'default' : s.imported.name));
     if (/^Export/.test(n.type) && n.source) need(n, n.source.value, (n.specifiers || []).map((s) => s.local.name));
     if (n.type === 'ImportExpression' && n.source.type === 'Literal') need(n, n.source.value, []);
+    // Adıyla yüklenen dosyalar: jobs.js → compute('./x_data.js') ve fp/index.js'in modül listeleri
+    const lazy = (v) => { if (!fs.existsSync(path.resolve(ROOT, 'client/js/fp', v))) errors.push(`${at(n)}: dosya yok: ${v}`); };
+    if (n.type === 'CallExpression' && n.callee.name === 'compute' && n.arguments[0]?.type === 'Literal') lazy(n.arguments[0].value);
+    if (n0 === 'client/js/fp/index.js' && n.type === 'VariableDeclarator' && /^(BEFORE|AFTER)_RENDER$/.test(n.id.name)) n.init.elements.forEach((e) => lazy(`./${e.value}.js`));
     if (n.type === 'CallExpression' && n.callee.name === 'require' && n.arguments[0]?.type === 'Literal') need(n, n.arguments[0].value, []);
   });
 }
