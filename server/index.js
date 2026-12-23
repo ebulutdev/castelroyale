@@ -200,7 +200,7 @@ io.on('connection', (socket) => {
       return left >= 1 ? (left -= 1, true) : false;
     };
   };
-  const inputOk = limiter(30, 15), attackOk = limiter(8, 6), possessOk = limiter(4, 6);
+  const inputOk = limiter(30, 15), attackOk = limiter(8, 6), possessOk = limiter(4, 6), orderOk = limiter(8, 8);
   const heroCtx = () => {
     const continent = manager.continents.get(socket.data.continentId);
     // Aynı hesap iki sekmede açıksa komutanı yalnız son bağlanan sürer
@@ -223,6 +223,13 @@ io.on('connection', (socket) => {
     if (!c) return reply({ error: 'Aktif krallık bulunamadı.' });
     if (!attackOk()) return reply({ error: 'Çok hızlı.' });
     reply(c.handleHeroAttack(socket.data.playerId, payload && typeof payload === 'object' ? payload : {}));
+  });
+  socket.on('continent:heroOrder', (payload, ack) => {
+    const c = heroCtx();
+    const reply = typeof ack === 'function' ? ack : () => {};
+    if (!c) return reply({ error: 'Aktif krallık bulunamadı.' });
+    if (!orderOk()) return reply({ error: 'Çok hızlı emir veriyorsun.' });
+    reply(c.handleHeroOrder(socket.data.playerId, payload && typeof payload === 'object' ? payload : {}));
   });
 
   socket.on('continent:setRallyPoint', (payload, ack) => {

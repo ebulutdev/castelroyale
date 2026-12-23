@@ -455,6 +455,13 @@ const HANDLERS = {
     if (a.id === 'warcry') { lastWarcry = fp.now; desk.own('warcry', 1, 0, 0.92); desk.own('horn', 0.9, 0, 1, 0.12); }
     else if (a.id === 'breach') { desk.own('dive', 0.9, 0, 1.5); desk.own('snort', 1, 0, 1.25); desk.own('grunt', 0.9, 0, 0.9, 0.1); }
   },
+  armyOrder(o) {
+    if (o.order === 'charge') { desk.own('horn', 0.95, 0, 1.12); desk.own('warcry', 0.72, 0, 1.04, 0.08); }
+    else if (o.order === 'retreat') { desk.own('horn', 0.85, 0, 0.82); }
+    else if (o.order === 'hold' || (o.order === 'follow' && o.following === false)) { desk.own('shield', 0.85, 0, 0.95); desk.own('armor', 0.7, 0, 0.95, 0.05); }
+    else if (o.order === 'follow') { desk.own('horn', 0.9, 0, 1.06); desk.own('snort', 0.75, 0.1, 1.08, 0.08); }
+    else { desk.own('horn', 0.82, 0, 1.02); desk.own('armor', 0.55, 0.1, 1, 0.08); }
+  },
   denied() { desk.own('deny', 0.7); },
   event(ev) { if (core.ac.state === 'running') WORLD[ev.type]?.(ev); },   // sekme gizliyken birikip dönüşte patlamasın
 };

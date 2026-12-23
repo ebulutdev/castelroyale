@@ -4,8 +4,8 @@
 // Tazeleme: nişan, pusula, yön yayları her kare · hedef listesi ve pusula işaretleri paketle (10 Hz)
 //           küçük harita 5 Hz (aradaki kareler tuvali kaydırır, takılma görünmez).
 // Vurulan yerin üstündeki hasar sayıları sahnenin içindedir (juice.js).
-import { fp, MODE, on } from './state.js';
-import { lx2x, ly2z, grid2x, grid2z, LX } from './coords.js';
+import { fp, MODE, on, emit } from './state.js';
+import { lx2x, ly2z, grid2x, grid2z, LX, LY } from './coords.js';
 import { loadPack } from './pack.js';
 import { store } from '../store.js';
 
@@ -19,8 +19,21 @@ const SEASON_PATHS = {
   winter: 'M10 2.5v15M3.5 6.25l13 7.5M16.5 6.25l-13 7.5M8 4l2 2 2-2M8 16l2-2 2 2',
 };
 const STRUCTS = { 1: 'Ahşap duvar', 2: 'Taş duvar', 3: 'Okçu kulesi', 4: 'Ateş kulesi', 5: 'Çift kule', 6: 'Mancınık', 11: 'Atlı kampı', 12: 'Okçu kampı', 13: 'Maden', 14: 'Aşevi', 15: 'Gözcü kulesi', 16: 'Oduncu', 17: 'Karakol', 99: 'Kale' };
-const TIPS = [['WASD', 'Yürü'], ['Shift', 'Koş'], ['Sol tık', 'Saldır'], ['Sağ tık', 'Kalkan'], ['Sağ + Sol', 'Ağır vuruş'], ['F', 'Nara'], ['G', 'Yarma'], ['[ ]', 'Fare hızı'], ['ESC', 'Kuşbakışı']];
+const TIPS = [['WASD', 'Yürü'], ['Shift', 'Koş'], ['Sol / Sağ tık', 'Saldır · Kalkan'], ['F / G', 'Nara · Yarma'], ['Q', 'Beni Takip Et'], ['1-6 / R', 'Ordu Emri'], ['Tab', 'Buton İmleci'], ['ESC', 'Kuşbakışı']];
 const TIPS_KEY = 'kule_fp_tips';      // kaç kez tam süre gösterildi
+
+const FILTERS = ['all', 'infantry', 'archer', 'cavalry'];
+const FILTER_LABELS = { all: 'Tümü', infantry: 'Piyade', archer: 'Okçu', cavalry: 'Atlı' };
+const ARMY_ORDERS = [
+  ['follow',   'Q', 'Beni Takip Et', 'Ordu sen nereye gidersen arkandan takip etsin (aç/kapat) [Q]',   'M10 2l2.6 3.4H7.4L10 2zM5.5 10.2L10 6.8l4.5 3.4-1.2 1.6L10 9.3l-3.3 2.5-1.2-1.6zm0 4.6L10 11.4l4.5 3.4-1.2 1.6L10 13.9l-3.3 2.5-1.2-1.6z'],
+  ['behind',   '1', 'Arkama Diz',    'Askerleri komutanın arkasına 3-hat saf düzeninde çağır [1]',     'M10 3l3 4H7l3-4zm-6 8h12v2H4v-2zm2 4h8v2H6v-2z'],
+  ['flank',    '2', 'Yanıma Diz',    'Askerleri komutanın sol ve sağ kanatlarına koruma diz [2]',      'M10 5a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM2.5 8h4v2.5h-4V8zm0 4h4v2.5h-4V12zm11-4h4v2.5h-4V8zm0 4h4v2.5h-4V12z'],
+  ['surround', '3', 'Yanıma Çağır',  'Tüm orduyu komutanın çevresine koruma çemberinde topla [3]',     'M10 7.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6zM10 2v2.4M10 15.6V18M2 10h2.4M15.6 10H18M4.3 4.3l1.7 1.7M14 14l1.7 1.7M15.7 4.3L14 6M6 14l-1.7 1.7'],
+  ['charge',   '4', 'Hücum!',        'Nişandaki düşmana ya da baktığın yöne taarruz emri ver [4]',     'M10 2.2l5.5 6.3H12v9.3H8V8.5H4.5L10 2.2z'],
+  ['hold',     '5', 'Mevzi Tut',     'Orduyu bulunduğu yerde durdurup savunma hattı kurdur [5]',       'M10 2.2L16 4.6v4.9c0 4-2.6 6.7-6 8-3.4-1.3-6-4-6-8V4.6l6-2.4z'],
+  ['reform',   'R', 'Saf Hizala',    'Dağınık orduyu bulunduğu yerde sıkı safa sok [R]',               'M3 5.5h14v2.2H3V5.5zm2 4h10v2.2H5V9.5zm-2 4h14v2.2H3v-2.2z'],
+  ['retreat',  '6', 'Üsse Çekil',    'Orduyu en yakın kalene / karakoluna hızla geri çek [6]',         'M4.5 2.5h2.2v15H4.5v-15zm3 1.2H16l-2.6 3.6L16 10.9H7.5V3.7z'],
+];
 
 const COMP_DEG = 150;                 // pusulanın gösterdiği açı
 const SEAM = 8;                       // şeritte 0° bu kadar içeridedir: K harfi dikiş yerinde kesilmesin
@@ -50,10 +63,23 @@ let arcI = 0, rowI = 0, lossI = 0;
 // Son yazılanlar (değişince yaz)
 const last = {};
 let lastYaw = NaN, marksDirty = true, mapAt = 0, mapX = 0, mapZ = 0, lastMx = NaN, lastMz = NaN, tipsUntil = 0, unlockedAt = 0;
+let hudCtx = null, orderBusyUntil = 0;
+const orderPayload = { order: '', filter: 'all', x: 0, y: 0, fx: 0, fy: 1 };
+const orderEv = { order: '', filter: 'all', count: 0, following: true, x: 0, y: 0 };
+const followCnt = { all: 0, infantry: 0, archer: 0, cavalry: 0 };
 
 const svgIcon = (d) => `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 const two = (d) => `<path class="o" d="${d}"/><path class="l" d="${d}"/>`;
 const ability = (id, img, key, name) => `<div class="fh-ab" data-id="${id}"><div class="m"><img src="assets/ui/${img}" alt=""><i class="cd"></i><b></b><i class="rdy"></i></div><p><kbd>${key}</kbd><span>${name}</span></p></div>`;
+const orderBtn = ([id, key, label, tip, d]) => {
+  const strokeOnly = id === 'surround';
+  const ico = strokeOnly
+    ? `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="${d}"/></svg>`
+    : `<svg viewBox="0 0 20 20" fill="currentColor"><path d="${d}"/></svg>`;
+  const badge = id === 'follow' ? '<em class="fh-ord-cnt">0</em>' : '';
+  return `<button type="button" class="fh-ord fh-ord-${id}" data-ord="${id}" title="${tip}"><kbd>${key}</kbd>${badge}<i>${ico}</i><span>${label}</span></button>`;
+};
+const filterChip = (f) => `<button type="button" class="fh-flt${f === 'all' ? ' on' : ''}" data-flt="${f}"><span>${FILTER_LABELS[f]}</span><b>0</b></button>`;
 const HTML = `
 <div class="fh-arcs fh-mid">${'<svg class="fh-arc" viewBox="-100 -100 200 200"><path d="M-40 -80.6A90 90 0 0 1 40 -80.6A300 300 0 0 0 -40 -80.6Z" fill="#f0432b" stroke="#2a0906" stroke-width="1" stroke-linejoin="round"/></svg>'.repeat(ARCS)}</div>
 <div class="fh-mid">
@@ -83,9 +109,16 @@ const HTML = `
   </div>
 </div>
 <div class="fh-loss"><b></b><b></b><b></b></div>
+<div class="fh-army" aria-label="Ordu Komutası">
+  <div class="fh-army-top">
+    <div class="fh-flts" role="group" aria-label="Birlik Sınıfı">${FILTERS.map(filterChip).join('')}<kbd class="fh-flt-key" title="Birlik sınıfı değiştir [T]">T</kbd></div>
+    <div class="fh-tac-hint"><kbd>TAB</kbd><span>İmleç</span></div>
+  </div>
+  <div class="fh-ords">${ARMY_ORDERS.map(orderBtn).join('')}</div>
+</div>
 <div class="fh-abs">${ability('warcry', 'btn_horn.webp', 'F', 'Nara')}${ability('breach', 'btn_attack.webp', 'G', 'Yarma')}</div>
 <div class="fh-tips">${TIPS.map(([k, t]) => `<span><kbd>${k}</kbd><em>${t}</em></span>`).join('')}</div>
-<div class="fh-lock"><div class="plate"><b>Devam etmek için tıkla</b><span>Savaş sürüyor. Kuşbakışına dönmek için ESC.</span></div></div>`;
+<div class="fh-lock"><div class="plate"><b>Devam etmek için tıkla</b><span>Savaş sürüyor. Ordu butonlarına tıklayabilir ya da 1-6 tuşlarını kullanabilirsin · ESC Kuşbakışı.</span></div></div>`;
 
 // ---------------------------------------------------------------- yardımcılar
 
@@ -395,10 +428,107 @@ function updateAbility(a, left) {
   if (a.hot !== hot) { a.hot = hot; a.el.classList.toggle('hot', hot); }
 }
 
+function syncFollowBtn() {
+  const fb = E?.followBtn;
+  if (!fb) return;
+  const cnt = followCnt[fp.army.filter] || 0;
+  const active = cnt > 0;
+  cls('followOn', fb.el, 'following', active);
+  text('followLbl', fb.lbl, active ? 'Takipte' : 'Beni Takip Et');
+  if (active) text('followCnt', fb.cnt, String(cnt));
+}
+
+function setArmyFilter(next) {
+  if (!FILTER_LABELS[next]) return;
+  fp.army.filter = next;
+  if (!E?.flts) return;
+  for (let i = 0; i < E.flts.length; i++) {
+    E.flts[i].el.classList.toggle('on', E.flts[i].id === next);
+  }
+  syncFollowBtn();
+}
+
+function cycleArmyFilter() {
+  const cur = FILTERS.indexOf(fp.army.filter);
+  const next = FILTERS[(cur + 1) % FILTERS.length];
+  setArmyFilter(next);
+  word(`Birlik: ${FILTER_LABELS[next]}`);
+}
+
+function sendArmyOrder(order) {
+  if (!hudCtx?.socket || fp.mode !== MODE.FPS) return;
+  const now = performance.now();
+  if (now < orderBusyUntil) return;
+  orderBusyUntil = now + 135;
+
+  const p = fp.p;
+  const fxRaw = -Math.sin(p.yaw) * LX, fyRaw = -Math.cos(p.yaw) * LY;
+  const fl = Math.hypot(fxRaw, fyRaw) || 1;
+  const usedFilter = fp.army.filter;
+  orderPayload.order = order;
+  orderPayload.filter = usedFilter;
+  orderPayload.x = Math.round(p.x * LX * 10) / 10;
+  orderPayload.y = Math.round(p.z * LY * 10) / 10;
+  orderPayload.fx = Math.round((fxRaw / fl) * 1000) / 1000;
+  orderPayload.fy = Math.round((fyRaw / fl) * 1000) / 1000;
+
+  if (E?.ords) {
+    for (let i = 0; i < E.ords.length; i++) {
+      if (E.ords[i].id === order) E.ords[i].pulse.play();
+    }
+  }
+
+  hudCtx.socket.emit('continent:heroOrder', orderPayload, (res) => {
+    if (fp.mode === MODE.RTS) return;
+    if (res?.error) {
+      emit('denied', res.error);
+      return;
+    }
+    fp.army.lastOrder = order;
+    fp.army.lastAt = performance.now();
+    if (order === 'follow') {
+      const cnt = res.following ? (res.count || 0) : 0;
+      if (usedFilter === 'all') {
+        followCnt.all = cnt;
+        if (!res.following) followCnt.infantry = followCnt.archer = followCnt.cavalry = 0;
+      } else {
+        const diff = cnt - (followCnt[usedFilter] || 0);
+        followCnt[usedFilter] = cnt;
+        followCnt.all = Math.max(0, followCnt.all + diff);
+      }
+      syncFollowBtn();
+    } else {
+      if (usedFilter === 'all') followCnt.all = followCnt.infantry = followCnt.archer = followCnt.cavalry = 0;
+      else {
+        followCnt.all = Math.max(0, followCnt.all - (followCnt[usedFilter] || 0));
+        followCnt[usedFilter] = 0;
+      }
+      syncFollowBtn();
+    }
+    if (E?.ords) {
+      for (let i = 0; i < E.ords.length; i++) {
+        E.ords[i].el.classList.toggle('act', E.ords[i].id === order && (order !== 'follow' || !!res.following));
+      }
+    }
+    const fltPrefix = usedFilter === 'all' ? '' : `${FILTER_LABELS[usedFilter]} · `;
+    const msg = `${fltPrefix}${res.label || 'Emir verildi'} (${res.count})`;
+    word(msg);
+    addRow(OWN, msg);
+    orderEv.order = order;
+    orderEv.filter = usedFilter;
+    orderEv.count = res.count || 0;
+    orderEv.following = res.following !== false;
+    orderEv.x = res.x ?? orderPayload.x;
+    orderEv.y = res.y ?? orderPayload.y;
+    emit('armyOrder', orderEv);
+  });
+}
+
 export default {
   name: 'hud',
 
   async init(ctx) {
+    hudCtx = ctx;
     dead = false;
     root = document.createElement('div');
     root.className = 'fh';
@@ -410,6 +540,17 @@ export default {
       mapCv: $('.fh-map canvas'), cone: $('.fh-map svg'),
       hp: $('.fh-hp'), hpFill: $('.fh-hp .fill'), hpGhost: $('.fh-hp .ghost'), hpText: $('.fh-hp span'),
       stm: $('.fh-stm'), stmFill: $('.fh-stm .fill'), tips: $('.fh-tips'), lock: $('.fh-lock'),
+      army: $('.fh-army'),
+      flts: all('.fh-flt').map((el) => ({ el, id: el.dataset.flt, num: el.querySelector('b'), lastN: -1 })),
+      ords: all('.fh-ord').map((el) => ({
+        el, id: el.dataset.ord,
+        pulse: anim(el, [{ transform: 'scale(.93)' }, { transform: 'scale(1.05)', offset: 0.45 }, { transform: 'none' }], 240),
+      })),
+      followBtn: {
+        el: $('.fh-ord-follow'),
+        lbl: $('.fh-ord-follow span'),
+        cnt: $('.fh-ord-follow .fh-ord-cnt'),
+      },
     };
     comp.cv = document.createElement('canvas');
     comp.g = comp.cv.getContext('2d');
@@ -436,6 +577,35 @@ export default {
     btn.addEventListener('pointerdown', (e) => e.stopPropagation());
     btn.addEventListener('click', (e) => { e.stopPropagation(); ctx.exitFp('düğme'); });
 
+    E.army.addEventListener('mousedown', (e) => e.stopPropagation());
+    E.army.addEventListener('pointerdown', (e) => e.stopPropagation());
+    E.army.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const fltBtn = e.target.closest('[data-flt]');
+      if (fltBtn) {
+        setArmyFilter(fltBtn.dataset.flt);
+        fltBtn.blur?.();
+        return;
+      }
+      const ordBtn = e.target.closest('[data-ord]');
+      if (ordBtn) {
+        sendArmyOrder(ordBtn.dataset.ord);
+        ordBtn.blur?.();
+      }
+    });
+
+    for (let i = 0; i < E.abs.length; i++) {
+      const abEl = E.abs[i].el;
+      abEl.addEventListener('mousedown', (e) => e.stopPropagation());
+      abEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+      abEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (E.abs[i].id === 'warcry') fp.in.warcryEdge = true;
+        else if (E.abs[i].id === 'breach') fp.in.breachEdge = true;
+        abEl.blur?.();
+      });
+    }
+
     ctx.hudRoot.append(root);
     // Yazı tipi gelmeden şeride harf çizilirse yedek tiple kalır; çevrimdışıyken beklemeden sürer
     await Promise.race([document.fonts.load('800 20px "Alegreya SC"').catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
@@ -457,10 +627,15 @@ export default {
     if (fp.mode === MODE.RTS) { h.style.visibility = 'hidden'; root.classList.remove('on'); }
   },
 
-  enter() {
+  enter(ctx) {
+    hudCtx = ctx;
     root.classList.remove('on');
     foeN = mkN = 0;
-    mapAt = 0; marksDirty = true; tipsUntil = 0; unlockedAt = 0;
+    mapAt = 0; marksDirty = true; tipsUntil = 0; unlockedAt = 0; orderBusyUntil = 0;
+    fp.army.lastOrder = ''; fp.army.lastAt = 0;
+    followCnt.all = followCnt.infantry = followCnt.archer = followCnt.cavalry = 0;
+    setArmyFilter('all');
+    if (E?.ords) for (let i = 0; i < E.ords.length; i++) E.ords[i].el.classList.remove('act');
     for (const a of arcs) { a.at = -1; a.el.style.opacity = '0'; }
     for (const r of rows) { r.at = r.slot = -1; r.el.style.opacity = '0'; }
     cls('tips', E.tips, 'on', false);
@@ -495,13 +670,34 @@ export default {
       if (c === 99) mark(x, z, w === 2 ? 2 : w === 1 ? 3 : 4);
       if (w === 0) foe(x, z, structRadius(c), px, pz);
     }
+    let nInf = 0, nArc = 0, nCav = 0, nNear = 0, fInf = 0, fArc = 0, fCav = 0;
     for (let i = 0; i < us.length; i++) {
       const u = us[i];
       if (u.id === fp.heroId || u.hp <= 0) continue;
       const x = lx2x(u.x), z = ly2z(u.y), w = side(u.o), d = Math.hypot(x - px, z - pz);
+      if (w === 2 && u.t !== 'commander') {
+        if (u.t === 'archer') { nArc++; if (u.fl) fArc++; }
+        else if (u.t === 'knight') { nCav++; if (u.fl) fCav++; }
+        else { nInf++; if (u.fl) fInf++; }
+        if (d < 18) nNear++;
+      }
       if (w === 0) foe(x, z, pad, px, pz);
       if (d < (w === 0 ? 45 : 22)) mark(x, z, w === 0 ? 0 : 1);
     }
+    const nAll = nInf + nArc + nCav;
+    followCnt.infantry = fInf; followCnt.archer = fArc; followCnt.cavalry = fCav; followCnt.all = fInf + fArc + fCav;
+    syncFollowBtn();
+    fp.army.total = nAll; fp.army.infantry = nInf; fp.army.archer = nArc; fp.army.cavalry = nCav; fp.army.nearby = nNear;
+    for (let i = 0; i < E.flts.length; i++) {
+      const f = E.flts[i];
+      const cnt = f.id === 'infantry' ? nInf : f.id === 'archer' ? nArc : f.id === 'cavalry' ? nCav : nAll;
+      if (f.lastN !== cnt) {
+        f.lastN = cnt;
+        f.num.textContent = cnt;
+        f.el.classList.toggle('empty', cnt === 0);
+      }
+    }
+    cls('armyEmpty', E.army, 'empty', nAll === 0);
     marksDirty = true;
 
     // Can, süre, mevsim
@@ -564,11 +760,19 @@ export default {
 
     for (let i = 0; i < ROWS; i++) if (rows[i].slot >= 0 && now - rows[i].at > ROW_MS) { rows[i].slot = -1; rows[i].el.style.opacity = '0'; }
 
-    // İpuçları ve kaybolan fare kilidi
+    // Klavye ordu emri / sınıf süzgeci kısayolları (1-6, R, T)
+    if (fp.mode === MODE.FPS) {
+      if (fp.in.filterCycleEdge) { fp.in.filterCycleEdge = false; cycleArmyFilter(); }
+      if (fp.in.orderEdge) { const ord = fp.in.orderEdge; fp.in.orderEdge = ''; sendArmyOrder(ord); }
+    }
+
+    // İpuçları, taktik imleç modu ve kaybolan fare kilidi
     const fps = fp.mode === MODE.FPS;
-    cls('tips', E.tips, 'on', fps && now < tipsUntil);
+    const tac = fps && !!fp.in.tactical;
+    cls('tactical', root, 'tactical', tac);
+    cls('tips', E.tips, 'on', fps && !tac && now < tipsUntil);
     if (!fps || fp.in.active) unlockedAt = 0; else if (!unlockedAt) unlockedAt = now;
-    const locked = unlockedAt > 0 && now - unlockedAt > 350;
+    const locked = !tac && unlockedAt > 0 && now - unlockedAt > 350;
     cls('lock', E.lock, 'on', locked);
     cls('locked', root, 'locked', locked);
   },

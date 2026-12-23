@@ -27,11 +27,27 @@ export const fp = {
   // Girdi. Yazan: input.js
   in: {
     active: false,      // fare kilitli ve oyun girdisi açık
+    tactical: false,    // Tab ile açılan imleçli ordu komuta modu (WASD yürüyüş sürer, tıklanabilir butonlar aktif)
     fwd: 0, right: 0,   // -1..1
     run: false,
     attack: false, attackEdge: false,   // sol tık basılı / bu karede basıldı
     block: false, blockEdge: false,     // sağ tık
+    warcryEdge: false, breachEdge: false,
+    orderEdge: '',                      // 'behind' | 'flank' | 'surround' | 'charge' | 'hold' | 'reform' | 'retreat' | ''
+    filterCycleEdge: false,             // sınıf süzgeci çevirme (T)
     yawRate: 0, pitchRate: 0,           // rad/sn, silah salınımı için
+  },
+
+  // Ordu komutası durumu. Yazan: hud.js
+  army: {
+    filter: 'all',      // 'all' | 'infantry' | 'archer' | 'cavalry'
+    lastOrder: '',      // son başarılı emir
+    lastAt: 0,          // performance.now()
+    total: 0,
+    infantry: 0,
+    archer: 0,
+    cavalry: 0,
+    nearby: 0,          // komutanın 18 m yakınındaki dost asker sayısı
   },
 
   // Savaş. Yazan: combat.js

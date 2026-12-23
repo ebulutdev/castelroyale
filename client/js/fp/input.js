@@ -16,15 +16,26 @@ const KEYS = {
   KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
   ShiftLeft: 'run', ShiftRight: 'run', KeyF: 'warcry', KeyG: 'breach',
 };
+const ORDER_KEYS = {
+  KeyQ: 'follow',
+  Digit1: 'behind', Numpad1: 'behind',
+  Digit2: 'flank', Numpad2: 'flank',
+  Digit3: 'surround', Numpad3: 'surround',
+  Digit4: 'charge', Numpad4: 'charge',
+  Digit5: 'hold', Numpad5: 'hold',
+  Digit6: 'retreat', Numpad6: 'retreat',
+  KeyR: 'reform',
+};
 const SWALLOW = new Set(['Space', 'Tab', 'AltLeft', 'Slash', 'Quote', 'Backspace']);   // tarayıcının kaydırma/odak/arama tuşları
 
 const down = new Set();         // basılı fiziksel tuşlar: W ve ↑ birlikteyken birini bırakmak yürüyüşü kesmez
 let ctx = null;
 let on = false;                 // dinleyiciler ekli
 let locked = false, pending = false, free = false;   // free: tarayıcı kilidi hiç vermiyor, kilitsiz bakış
+let tactical = false, unlockingForTactical = false;  // Tab ile açılan imleçli ordu komuta modu (FPS'den çıkmadan butonlara tıklama)
 let rejects = 0, retry = 0;
 let dx = 0, dy = 0, lastMove = 0, ignoreUntil = 0;
-let edgeA = false, edgeB = false, edgeW = false, edgeG = false;
+let edgeA = false, edgeB = false, edgeW = false, edgeG = false, edgeOrder = '', edgeFilter = false;
 let sens = clamp(Number(read()) || 1, 0.2, 5);
 
 function read() { try { return localStorage.getItem(SENS_KEY); } catch { return null; } }
@@ -39,10 +50,33 @@ function setSens(v) {
 function release() {
   down.clear();
   dx = dy = 0;
-  edgeA = edgeB = edgeW = edgeG = false;
+  edgeA = edgeB = edgeW = edgeG = edgeFilter = false;
+  edgeOrder = '';
   const i = fp.in;
-  i.active = i.run = i.attack = i.attackEdge = i.block = i.blockEdge = i.warcryEdge = i.breachEdge = false;
+  i.active = i.tactical = i.run = i.attack = i.attackEdge = i.block = i.blockEdge = i.warcryEdge = i.breachEdge = i.filterCycleEdge = false;
+  i.orderEdge = '';
   i.fwd = i.right = i.yawRate = i.pitchRate = 0;
+}
+
+function setTacticalCursor(want) {
+  if (!on || fp.mode !== MODE.FPS) return;
+  if (want && !tactical) {
+    tactical = true;
+    fp.in.tactical = true;
+    fp.in.attack = fp.in.block = false;
+    clearTimeout(retry);
+    if (ctx) ctx.canvas.style.cursor = 'default';
+    if (locked && document.pointerLockElement === ctx?.canvas) {
+      unlockingForTactical = true;
+      try { document.exitPointerLock(); } catch {}
+    }
+  } else if (!want && tactical) {
+    tactical = false;
+    unlockingForTactical = false;
+    fp.in.tactical = false;
+    if (free && ctx) ctx.canvas.style.cursor = 'none';
+    else lock();
+  }
 }
 
 // ---------------------------------------------------------------- fare kilidi
@@ -85,10 +119,18 @@ function onLockChange() {
   locked = now;
   pending = false;
   if (locked) {
+    tactical = false; unlockingForTactical = false; fp.in.tactical = false;
+    if (ctx) ctx.canvas.style.cursor = '';
     rejects = 0; free = false;
     clearTimeout(retry);
     dx = dy = 0;
     ignoreUntil = performance.now() + 60;                   // kilit anında imleç merkeze taşınır
+    return;
+  }
+  if (unlockingForTactical || tactical) {                   // Tab ile taktik komuta imleci açıldı: FPS modundan çıkılmaz!
+    unlockingForTactical = false;
+    fp.in.attack = fp.in.block = false;
+    dx = dy = 0;
     return;
   }
   release();
@@ -113,10 +155,13 @@ function onMove(e) {
 }
 
 function onDown(e) {
-  if (!live()) {
-    if (e.target !== ctx.canvas) return;                    // arayüz düğmesi: tıklama ona gider
+  if (tactical || !live()) {
+    if (e.target !== ctx.canvas) return;                    // arayüz düğmesi (ordu komuta butonları / çıkış): tıklama ona gider
     eat(e);
-    if (e.button === 0) lock();                             // kilitleyen tıklama saldırı sayılmaz
+    if (e.button === 0) {
+      if (tactical) setTacticalCursor(false);
+      else lock();                                          // kilitleyen tıklama saldırı sayılmaz
+    }
     return;
   }
   eat(e);
@@ -136,6 +181,24 @@ function onKey(e) {
     eat(e);
     ctx.exitFp(e.code === 'KeyE' ? 'tuş' : 'esc');
     return;
+  }
+  if (e.code === 'Tab' && !e.ctrlKey && !e.metaKey) {
+    eat(e);
+    if (!e.repeat && fp.mode === MODE.FPS) setTacticalCursor(!tactical);
+    return;
+  }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+    const ord = ORDER_KEYS[e.code];
+    if (ord) {
+      if (!e.repeat) edgeOrder = ord;
+      eat(e);
+      return;
+    }
+    if (e.code === 'KeyT') {
+      if (!e.repeat) edgeFilter = true;
+      eat(e);
+      return;
+    }
   }
   const act = KEYS[e.code];
   if (act && !e.ctrlKey && !e.metaKey) {
@@ -172,6 +235,7 @@ export default {
 
   enter(c) {
     ctx = c;
+    tactical = unlockingForTactical = false;
     release();
     rejects = 0; free = locked = false;
     document.activeElement?.blur?.();                       // odak göz düğmesinde kalırsa boşluk/enter onu tıklar
@@ -181,37 +245,47 @@ export default {
   },
 
   update() {
-    const i = fp.in, p = fp.p, playing = fp.mode === MODE.FPS && live();
+    const i = fp.in, p = fp.p, lookLive = live() && !tactical, playing = fp.mode === MODE.FPS && (lookLive || tactical);
     i.active = playing;
+    i.tactical = tactical && fp.mode === MODE.FPS;
     if (!playing) {                                         // dalışta biriken bakış ve tıklama atılır, basılı tuşlar korunur
       dx = dy = 0;
-      edgeA = edgeB = edgeW = edgeG = false;
+      edgeA = edgeB = edgeW = edgeG = edgeFilter = false;
+      edgeOrder = '';
       i.fwd = i.right = i.yawRate = i.pitchRate = 0;
-      i.run = i.attackEdge = i.blockEdge = i.warcryEdge = i.breachEdge = false;
+      i.run = i.attackEdge = i.blockEdge = i.warcryEdge = i.breachEdge = i.filterCycleEdge = false;
+      i.orderEdge = '';
       return;
     }
-    const k = BASE * sens, yaw = -dx * k;
-    const pitch = clamp(p.pitch - dy * k, PITCH_MIN, PITCH_MAX);
-    const f = fp.dt > 0 ? Math.min(1, fp.dt * 30) : 0;      // hız yalnız silah salınımı için hafif yumuşatılır, bakış ham kalır
-    i.yawRate += (yaw / (fp.dt || 1) - i.yawRate) * f;
-    i.pitchRate += ((pitch - p.pitch) / (fp.dt || 1) - i.pitchRate) * f;
-    p.yaw += yaw;
-    if (p.yaw > Math.PI) p.yaw -= Math.PI * 2; else if (p.yaw < -Math.PI) p.yaw += Math.PI * 2;
-    p.pitch = pitch;
+    if (lookLive) {
+      const k = BASE * sens, yaw = -dx * k;
+      const pitch = clamp(p.pitch - dy * k, PITCH_MIN, PITCH_MAX);
+      const f = fp.dt > 0 ? Math.min(1, fp.dt * 30) : 0;      // hız yalnız silah salınımı için hafif yumuşatılır, bakış ham kalır
+      i.yawRate += (yaw / (fp.dt || 1) - i.yawRate) * f;
+      i.pitchRate += ((pitch - p.pitch) / (fp.dt || 1) - i.pitchRate) * f;
+      p.yaw += yaw;
+      if (p.yaw > Math.PI) p.yaw -= Math.PI * 2; else if (p.yaw < -Math.PI) p.yaw += Math.PI * 2;
+      p.pitch = pitch;
+    } else {
+      i.yawRate = i.pitchRate = 0;
+    }
     dx = dy = 0;
 
     i.fwd = held('KeyW', 'ArrowUp') - held('KeyS', 'ArrowDown');
     i.right = held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft');
     i.run = held('ShiftLeft', 'ShiftRight') === 1;
-    i.attackEdge = edgeA; i.blockEdge = edgeB; i.warcryEdge = edgeW; i.breachEdge = edgeG;
-    edgeA = edgeB = edgeW = edgeG = false;
+    i.attackEdge = lookLive && edgeA; i.blockEdge = lookLive && edgeB;
+    i.warcryEdge = edgeW; i.breachEdge = edgeG;
+    i.orderEdge = edgeOrder; i.filterCycleEdge = edgeFilter;
+    edgeA = edgeB = edgeW = edgeG = edgeFilter = false;
+    edgeOrder = '';
   },
 
   exit() {
     clearTimeout(retry);
     if (on) for (const [t, ev, fn] of LISTENERS) t.removeEventListener(ev, fn, OPT);
     on = false;
-    locked = pending = free = false;
+    locked = pending = free = tactical = unlockingForTactical = false;
     if (ctx) ctx.canvas.style.cursor = '';
     release();
   },
