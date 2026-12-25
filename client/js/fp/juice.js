@@ -494,6 +494,9 @@ function onAbility(a) {
   if (a.id === 'breach') startDash(-Math.sin(fp.p.yaw), -Math.cos(fp.p.yaw));
 }
 
+/** Sunucu yarmayı reddetti: at durdu, hız efekti de dursun */
+function onDenied(_, id) { if (id === 'breach') J.dashUntil = 0; }
+
 function onArmyOrder(o) {
   if (fp.mode === MODE.RTS) return;
   const x = Number.isFinite(o.x) ? lx2x(o.x) : fp.p.x;
@@ -1106,7 +1109,7 @@ export default {
     hemis = [];
     ctx.scene.traverse((o) => { if (o.isHemisphereLight || o.isAmbientLight) hemis.push(o); });
     J.T = (performance.now() - J.t0) / 1000;
-    offs = [on('hit', onHit), on('hurt', onHurt), on('block', onBlock), on('parry', onParry), on('ability', onAbility), on('armyOrder', onArmyOrder), on('event', onEvent)];
+    offs = [on('hit', onHit), on('hurt', onHurt), on('block', onBlock), on('parry', onParry), on('ability', onAbility), on('denied', onDenied), on('armyOrder', onArmyOrder), on('event', onEvent)];
   },
 
   /** Paket başına bütçe + çevredeki süvarilerin nal tozu */

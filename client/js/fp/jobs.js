@@ -15,10 +15,29 @@ const gorevSonu = () => new Promise((r) => {
   kanal.port2.postMessage(0);
 });
 
+// Oyuncu kuşbakışını kaydırır ya da yakınlaştırırken sıradaki iş bekletilir: tek parça bir derleme ya da yükleme (zayıf
+// işlemcide 100 ms'yi aşabilir) duran görüntüde sezilmez, kayan görüntüde takılma olur. Kamera hiç durmasa da iş biter.
+const DURGUN_MS = 200, BEKLE_MS = 8000;
+let kayiyor = null, kaydi = 0, bekledi = 0;
+/** kayiyor(): son çağrıdan beri kuşbakışı kamerası oynadı mı (index.js verir) */
+export const kamerayiBekle = (f) => { kayiyor = f; };
+
+async function kareBekle() {
+  for (let once = performance.now(); ;) {
+    await nextFrame();
+    if (!kayiyor) return;
+    const t = performance.now();
+    if (kayiyor()) kaydi = t;
+    if (t - kaydi > DURGUN_MS) { bekledi = 0; return; }
+    if (bekledi > BEKLE_MS) return;              // sürekli kaydırıyor: kamera bir kez durana dek artık beklenmez
+    bekledi += t - once; once = t;
+  }
+}
+
 async function dondur() {
   donuyor = true;
   while (sira.length) {
-    await nextFrame();
+    await kareBekle();
     for (const t0 = performance.now(); sira.length && performance.now() - t0 < KARE_MS;) { sira.shift()(); await gorevSonu(); }
   }
   donuyor = false;

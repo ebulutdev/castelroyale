@@ -4,6 +4,7 @@
 //    kayarak geçtiği için ne dikiş ne de sıçrama olur (CDLOD).
 //  * Renk: haritanın mevsim dokusu (2B haritayla aynı renk). Göz hizasındaki ayrıntı ground_detail.webp'in altı
 //    katmanından gelir (çim, toprak, kaya, kar, yaprak, çakıl; üretici: art/fp/make_ground.py) ve yalnız ORAN taşır.
+//    Düşük kademede (FP_LITE) katmanların rengi aynı ağırlıkla karışır, ama ayrıntı yalnız baskın katmandan tek örnekle okunur.
 //  * Sınır: yerde iki yanı sahibinin renginde çizgi, üstünde seyrek kazıklar (yandan bakışta çizgi incelir, flama okunur).
 //  * Engel: sunucunun NavGrid ızgarası aynen kurulur (server/navgrid.js), üstüne gerçek su kıyısı eklenir;
 //    işaretli uzaklık alanına çevrilir ki motion.js kare hücrelere takılmadan kaysın. Hesap: ground_data.js, ayrı iş parçacığında.
@@ -19,6 +20,7 @@ import { PATCH, LEVELS, ZT, EDGE_MAX, DECK, zoneIndex, onDeck } from './ground_d
 const DIR = new URL('../../assets/fp/', import.meta.url).href;
 const ICE_Y = -0.82;
 const MAX_NODES = 700;
+const lite = (tier) => ({ FP_LITE: tier === 'eco' ? 1 : false });
 const LOD0 = { high: 36, balanced: 26, eco: 19 };     // en ince ızgaranın yarıçapı (m); PATCH köşegeninin 2,3 katından küçük olamaz
 const FADE_SEC = 9;                                   // mevsim geçişi
 
@@ -61,6 +63,7 @@ vec4 det(float l, vec2 uv, vec2 dx, vec2 dy) {
 }
 float ratio(float t) { return 4.0 * t * t; }
 float cover(float s, float a, float b, float px) { return clamp((min(b, s + px * 0.5) - max(a, s - px * 0.5)) / px, 0.0, 1.0); }
+vec4 det1(float l, vec2 uv, float k, vec2 dx, vec2 dy) { return textureGrad(uDet, vec3(uv * k, l), dx * k, dy * k); }
 void ground() {
   float dist = length(vW - cameraPosition);
   vec4 geo = texture2D(uGeo, vGeo); vec2 g = geo.xy * 2.0 - 1.0;
@@ -73,7 +76,9 @@ void ground() {
 
   // Büyük ölçekli kırılım: 1-14 m'lik tonlar (döşeme tekrarı ve düz boya görünümü olmasın)
   float n1 = clamp((texture(uDet, vec3(vW.xz * 0.071, 3.0)).g - 0.35) * 2.5, 0.0, 1.0);
+  #ifndef FP_LITE
   float n2 = clamp((texture(uDet, vec3(vW.zx * 0.0173 + 0.31, 3.0)).g - 0.35) * 2.5, 0.0, 1.0);
+  #endif
   float n3 = clamp((texture(uDet, vec3(vW.xz * 0.23 + 0.17, 3.0)).g - 0.35) * 2.5, 0.0, 1.0);
   gTile = n1 * 8.0;
 
@@ -102,9 +107,38 @@ void ground() {
   p.x = rest * smoothstep(1.02, 1.5, m.r / max(m.g, 1e-3));
   w.x = rest - p.x;
 
+  vec2 dX = dFdx(vW.xz), dY = dFdy(vW.xz);
+  vec3 c = vec3(0.0), n = vec3(0.0); float ro = 0.0, lum = 0.0;
+  #ifdef FP_LITE
+  vec4 s = w; vec2 t = p; vec4 d1; float meso = 0.80 + 0.40 * mix(n1, n3, 0.45);
+  if (w.z > max(max(w.x, w.y), max(w.w, max(p.x, p.y)))) {      // kaya: baskın yönden izdüşüm, dik yüzeyde uzamaz
+    vec3 a = abs(base), W = vW * 0.30, Wx = dFdx(vW) * 0.30, Wy = dFdy(vW) * 0.30;
+    if (a.y > 0.62) { d1 = textureGrad(uDet, vec3(W.xz, 2.0), Wx.xz, Wy.xz); n = vec3(d1.b - 0.5, 0.0, d1.a - 0.5); }
+    else if (a.x > a.z) { d1 = textureGrad(uDet, vec3(W.zy, 2.0), Wx.zy, Wy.zy); n = vec3(0.0, d1.a - 0.5, d1.b - 0.5); }
+    else { d1 = textureGrad(uDet, vec3(W.xy, 2.0), Wx.xy, Wy.xy); n = vec3(d1.b - 0.5, d1.a - 0.5, 0.0); }
+    n *= 2.6;
+  } else {
+    if (p.y > max(max(w.x, w.y), max(w.w, p.x))) d1 = det1(5.0, vW.xz, 0.62, dX, dY);
+    else if (w.w > max(max(w.x, w.y), p.x)) d1 = det1(3.0, vW.xz, 0.36, dX, dY);
+    else if (w.y > max(w.x, p.x)) d1 = det1(1.0, vW.xz, 0.40, dX, dY);
+    else if (p.x > w.x) d1 = det1(4.0, vW.xz, 0.80, dX, dY);
+    else d1 = det1(0.0, vW.xz, 0.78, dX, dY);
+    n = 1.6 * vec3(d1.b - 0.5, 0.0, d1.a - 0.5);
+  }
+  float v1 = ratio(d1.r); lum = mix(v1, 1.0, w.w);
+  c = w.x * m * mix(vec3(0.74, 0.96, 0.84), vec3(1.42, 1.08, 0.66), clamp(d1.g + (n1 - 0.5) * 0.35, 0.0, 1.0)) * meso
+    + w.y * mix(vec3(0.155, 0.112, 0.070), L * vec3(1.35, 1.0, 0.68), 0.35)
+    + w.z * mix(vec3(0.138, 0.127, 0.112), mix(vec3(L) * vec3(1.06, 1.0, 0.92), m, 0.40), 0.5) * (0.78 + 0.44 * n3)
+    + w.w * mix(m, vec3(L) * vec3(0.97, 1.0, 1.05), 0.4) * vec3(0.965, 0.99, 1.03)
+    + p.x * m * mix(vec3(0.72, 0.74, 0.8), vec3(1.42, 0.98, 0.62), d1.g) * meso
+    + p.y * mix(vec3(0.165, 0.150, 0.125), vec3(L), 0.30);
+  c *= v1;
+  ro = dot(w, vec4(0.88, 0.93, 0.80, 0.62)) + dot(p, vec2(0.78, 0.74));
+  vec2 fd = abs(vW.xz - uFoot);            // ayak ve nal izi: burada yalnız koyulaşma
+  if (max(fd.x, fd.y) < 23.0) c *= 1.0 - texture2D(uTracks, vW.xz / 48.0).b * (1.0 - smoothstep(18.0, 23.0, max(fd.x, fd.y))) * (w.w * 0.24 + (w.x + p.x) * 0.16);
+  #else
   vec4 h = vec4(0.0); vec2 q = vec2(0.0);  // katman yükseklikleri (karışımda üstte kalan)
   vec4 cg, cs, cr, cw, cl, cp; vec3 rN = vec3(0.0);
-  vec2 dX = dFdx(vW.xz), dY = dFdy(vW.xz);
   if (w.x > 0.01) { cg = det(0.0, vW.xz * 0.78, dX * 0.78, dY * 0.78); h.x = cg.r; }
   if (w.y > 0.01) { cs = det(1.0, vW.xz * 0.40, dX * 0.40, dY * 0.40); h.y = cs.r; }
   if (w.w > 0.01) { cw = det(3.0, vW.xz * 0.36, dX * 0.36, dY * 0.36); h.w = cw.r; }
@@ -137,7 +171,6 @@ void ground() {
   float sum = 1.0 / (s.x + s.y + s.z + s.w + t.x + t.y);
   s *= sum; t *= sum;
 
-  vec3 c = vec3(0.0), n = vec3(0.0); float ro = 0.0, lum = 0.0;
   float meso = 0.80 + 0.40 * mix(n1, n3, 0.45), big = 0.9 + 0.2 * n2;
   if (s.x > 0.0) {
     float v = ratio(cg.r); vec3 tint = mix(vec3(0.74, 0.96, 0.84), vec3(1.42, 1.08, 0.66), clamp(cg.g + (n1 - 0.5) * 0.35, 0.0, 1.0));
@@ -176,6 +209,7 @@ void ground() {
     c = mix(c, c * vec3(0.86, 0.95, 1.10), press * s.w);
     n.xz -= away * edge * s.w * 1.5;
   }
+  #endif
 
   // Bölge sınırı: ince hendek, iki yanında sahibinin renginde toz boya. Aynı sahibin iç sınırı yalnız soluk iz.
   gGlow = vec3(0.0);
@@ -197,7 +231,7 @@ void ground() {
     vec4 own = texture2D(uOwner, vec2(id.r * 0.99609375 + 0.001953125, 0.5)), oth = texture2D(uOwner, vec2(id.g * 0.99609375 + 0.001953125, 0.5));
     float keep = (1.0 - smoothstep(0.5, 0.95, slope)) * step(-0.5, vW.y) * (1.0 - smoothstep(0.7, 1.3, vW.y));   // dağın sırtına boya sürülmez
     float differ = step(0.02, dot(abs(own - oth), vec4(1.0)));
-    float grit = smoothstep(0.50, 0.84, lum * 0.30 + textureGrad(uDet, vec3(vW.xz * 1.3, 5.0), dX * 1.3, dY * 1.3).r * 0.75);   // toz boya: otun, taşın tepesinde tutunur, arada dökülür
+    float grit = smoothstep(0.50, 0.84, lum * 0.30 + det1(5.0, vW.xz, 1.3, dX, dY).r * 0.75);   // toz boya: otun, taşın tepesinde tutunur, arada dökülür
     float line = cover(d, -0.05, 0.05, px), band = cover(d, 0.07, 0.27 + px * 0.35, px);
     float wash = (1.0 - smoothstep(0.2, 1.2, d)) * 0.08;
     vec3 col = mix(vec3(0.42, 0.37, 0.27), own.rgb, own.a * mix(0.35, 1.0, differ));
@@ -215,6 +249,16 @@ void ground() {
   gCol = c;
 }`;
 
+// FP_LITE: pürüzlü zeminin gök yansıması ayrıca süzülmez, gökten gelen dağınık ışık onun yerine de geçer (iki kat doku okuması düşer)
+const LITE_ENV = THREE.ShaderChunk.lights_fragment_maps
+  .replace('irradiance += getIBLIrradiance( geometryNormal );', 'vec3 ibl = getIBLIrradiance( geometryNormal ); irradiance += ibl;')
+  .replace('vec3 iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );', `
+    #ifdef FP_LITE
+      vec3 iblRadiance = ibl * RECIPROCAL_PI;
+    #else
+      vec3 iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );
+    #endif`);
+
 /** Malzemeye araziyi ekler; gölge geçişi de aynı köşe kodunu kullanır */
 function patchShader(mat, uniforms, color) {
   mat.onBeforeCompile = (s) => {
@@ -228,6 +272,7 @@ function patchShader(mat, uniforms, color) {
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
       .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gN, 0.0)).xyz);')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += gGlow;')
+      .replace('#include <lights_fragment_maps>', LITE_ENV)
       .replace('#include <aomap_fragment>', `reflectedLight.indirectDiffuse *= gAo; reflectedLight.directDiffuse *= mix(1.0, gAo, 0.4);
         #if NUM_DIR_LIGHTS > 0
           float facing = smoothstep(-0.06, 0.10, dot((viewMatrix * vec4(gBase, 0.0)).xyz, directionalLights[0].direction));   // güneşe sırtı dönük yamaçta pürüz parlamasın
@@ -626,7 +671,10 @@ export default {
     geo.setAttribute('aNode', aNode);
     geo.instanceCount = 1;
 
-    mesh = new THREE.Mesh(geo, patchShader(new THREE.MeshStandardMaterial({ metalness: 0 }), U, true));
+    const mat = patchShader(new THREE.MeshStandardMaterial({ metalness: 0 }), U, true);
+    Object.assign(mat.defines, lite(ctx.quality.tier));
+    mat.userData.tierDefines = lite;                    // renderer.js kademe değişmeden önce öteki çeşidi arka planda derler
+    mesh = new THREE.Mesh(geo, mat);
     mesh.name = 'fpGround';
     mesh.customDepthMaterial = patchShader(new THREE.MeshDepthMaterial(), U, false);
     mesh.frustumCulled = false;
@@ -653,6 +701,8 @@ export default {
       qVersion = ctx.quality.version;
       lod0 = U.uLod0.value = LOD0[ctx.quality.tier] || LOD0.high;
       mesh.castShadow = stakes.castShadow = ctx.quality.tier === 'high';
+      const d = mesh.material.defines, v = lite(ctx.quality.tier).FP_LITE;
+      if (d.FP_LITE !== v) { d.FP_LITE = v; mesh.material.needsUpdate = true; }
     }
     updateLod(ctx);
     moveOwners(fp.dt);

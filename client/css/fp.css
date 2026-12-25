@@ -29,7 +29,7 @@
 .fe-medal { position: relative; width: 58px; height: 58px; }
 .fe-medal svg { position: relative; display: block; width: 58px; height: 58px; border-radius: 50%; box-shadow: 0 5px 12px rgba(3, 8, 16, .7); }
 .fe-breath { position: absolute; inset: -1px; border-radius: 50%; border: 2px solid #f5d88c; opacity: 0; animation: feBreath 2.4s ease-out infinite; }
-#fpEye:not(.on) .fe-breath, #fpEye:not(.on) .fe-prog { animation: none; }
+#fpEye:not(.on) .fe-breath, #fpEye:not(.on) button .fe-prog { animation: none !important; }
 @keyframes feBreath { 0% { opacity: .85; transform: scale(1); } 75%, 100% { opacity: 0; transform: scale(1.42); } }
 .fe-stem { width: 0; height: 0; margin-top: 2px; border: 7px solid transparent; border-bottom: 0; border-top: 9px solid #d5ae5e; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .6)); }
 .fe-prog { opacity: 0; }

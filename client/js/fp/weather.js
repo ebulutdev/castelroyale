@@ -7,7 +7,7 @@ import { clamp01, damp, rng } from './mathpool.js';
 import { atmo, ATMO } from './sky.js';
 import { WIND_X, WIND_Z } from '../weather.js';
 
-const COUNT = { high: [5200, 900], balanced: [2600, 380], eco: [900, 140] };   // [yağış, ortam]
+const COUNT = { high: [5200, 900], balanced: [2600, 380], eco: [900, 140], min: [420, 60] };   // [yağış, ortam]
 const SNOW = 0, RAIN = 1, LEAF = 2, POLLEN = 3, FIREFLY = 4, DRIFT = 5;    // DRIFT: tipide yerden savrulan kar perdesi
 const BOX = [[24, 13, 24], [17, 11, 17], [30, 8, 30], [22, 6, 22], [40, 2.6, 40], [44, 2.4, 44]];
 
@@ -97,7 +97,9 @@ function move(v, b, x, y, z, dt) {
 
 function applyQuality(ctx) {
   version = ctx.quality.version;
-  const [a, b] = COUNT[ctx.quality.tier] || COUNT.high, g = mesh.geometry, s = g.getAttribute('aSeed'), rnd = rng(8);
+  const [a, b] = COUNT[ctx.quality.min ? 'min' : ctx.quality.tier] || COUNT.high, g = mesh.geometry;
+  if (g.instanceCount === a + b) return;            // yalnız ayrıntı uzaklığı değişti: tampon yeniden yazılmaz
+  const s = g.getAttribute('aSeed'), rnd = rng(8);
   for (let i = 0; i < a + b; i++) s.setXYZW(i, rnd(), rnd(), rnd(), (rnd() * 0.998 + 0.001) * (i < a ? 1 : -1));
   s.needsUpdate = true;
   g.instanceCount = a + b;

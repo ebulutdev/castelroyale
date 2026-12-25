@@ -22,9 +22,12 @@ function makeWorld({ timeScale = 1 } = {}) {
   for (const d of c.wolfDens) d.destroyed = true;      // kurtlar ölçüme karışmasın
   const hero = [...c.units.values()].find((u) => u.ownerId === 'pA' && u.kind === 'commander');
   let n = 0;
+  // Saat donuk: tickControl geciken tiki gerçek saatle telafi eder, yüklü makinede bir duraklama ölçülen yolu şişirirdi
+  const real = performance.now, at = real.call(performance);
+  performance.now = () => at;
   const w = {
     c, A, hero, sent,
-    done: () => { for (const cc of blitz.continents.values()) cc.destroy(); },
+    done: () => { performance.now = real; for (const cc of blitz.continents.values()) cc.destroy(); },
     place(x, y) { hero.wx = x; hero.wy = y; hero.zoneId = zoneAtLogical(c.continent, x, y); },
     /** Bir tik boyunca hedef (x, y) bildir ve simülasyonu ilerlet */
     drive(x, y, extra = {}) {
@@ -134,7 +137,7 @@ test('arazi ve yapı engeli: denize girilmez, kalenin içinden geçilmez', () =>
         const bx = hero.wx, by = hero.wy;
         w.drive(hero.wx + dx * 200, hero.wy + dy * 200);
         assert.ok(!c.nav.isTerrainBlocked(hero.wx, hero.wy, c.lakesFrozen), 'engelli hücrede');
-        if (Math.hypot(hero.wx - bx, hero.wy - by) < 0.5) stopped++;
+        if ((hero.wx - bx) * dx + (hero.wy - by) * dy < 0.5) stopped++;      // istenen yönde ilerleyemedi (engel boyunca kayabilir)
       }
     }
     assert.ok(stopped > 0, 'en az bir yerde engele dayandı');
@@ -160,6 +163,85 @@ test('düşman duvarı katı, kendi duvarı geçilir', () => {
     assert.strictEqual(pass('pB'), false, 'düşman duvarı');
     assert.strictEqual(pass('pA'), true, 'kendi duvarı');
     assert.strictEqual(hero.breachStructId, null);
+  } finally { w.done(); }
+});
+
+/** Yürüyüşe (ekranda sağa) dik, kesintisiz gerçek duvar hattı: c.cellOcc ile oyuncunun yapı listesi birlikte */
+function wallLine(c, owner, cx, cy, half = 6) {
+  const a = cx / (LX * Math.SQRT1_2), b = cy / (LY * Math.SQRT1_2), gx = Math.round((a + b) / 2), gy = Math.round((b - a) / 2), list = [];
+  for (let k = -half; k <= half; k++) for (const o of [0, 1]) {
+    const st = { id: c.nextStructId++, code: 2, level: 1, gx: gx + k + o, gy: gy + k, hp: 900, maxHp: 900, zoneId: -1, ownerId: owner.id };
+    owner.structures.push(st); list.push(st);
+    c.cellOcc.set(`${st.gx},${st.gy}`, { ownerId: owner.id, code: 2, structId: st.id, gx: st.gx, gy: st.gy });
+  }
+  return { list, x: (gx - gy) * LX * Math.SQRT1_2, y: (gx + gy) * LY * Math.SQRT1_2 };
+}
+/** En yakın duvar merkezine uzaklık (mantıksal) */
+const wallGap = (hero, W) => Math.min(...W.list.map((s) => Math.hypot(hero.wx - (s.gx - s.gy) * LX * Math.SQRT1_2, hero.wy - (s.gx + s.gy) * LY * Math.SQRT1_2)));
+
+test('dost duvar: komutan üstünden geçer, içinde durunca geri atılmaz; duvar düşmana geçince dışarı itilir ve kapanır', () => {
+  const w = makeWorld();
+  try {
+    const { c, A, hero } = w, B = c.players.get('pB'), z = openSpot(c, 120), W = wallLine(c, B, z.cx, z.cy);
+    const push = c.getInitPayload('pA').config.heroControl.push.wall;
+    A.teamId = B.teamId = 'dost'; for (const u of c.units.values()) if (u.ownerId === 'pA' || u.ownerId === 'pB') u.teamId = 'dost';
+    w.place(W.x - 60, W.y); c.handlePossess('pA', { on: true });
+    for (let i = 0; i < 20 && hero.wx < W.x - 2; i++) w.drive(W.x, W.y);
+    assert.ok(wallGap(hero, W) < 4, 'müttefik duvarının içinde');
+    const x = hero.wx, y = hero.wy;
+    for (let i = 0; i < 10; i++) w.drive(x, y, { fx: 1, fy: 0 });
+    assert.ok(Math.hypot(hero.wx - x, hero.wy - y) < 1, 'duran komutan duvarın içinden atılmaz');
+    for (let i = 0; i < 12; i++) w.drive(W.x + 60, W.y);
+    assert.ok(hero.wx > W.x + 40, 'öte yana geçti');
+    // İttifak biter: aynı duvar artık katıdır
+    w.place(W.x + 3, W.y);
+    B.teamId = 'rakip'; for (const u of c.units.values()) if (u.ownerId === 'pB') u.teamId = 'rakip';
+    w.drive(hero.wx, hero.wy);
+    assert.ok(metres(W.x + 3, W.y, hero.wx, hero.wy) < 1.8, `hattın ucuna savrulmadı (${metres(W.x + 3, W.y, hero.wx, hero.wy).toFixed(1)} m)`);
+    assert.ok(wallGap(hero, W) > push - 0.2, `dışarı itildi (${wallGap(hero, W).toFixed(1)})`);
+    const side = Math.sign(hero.wx - W.x);
+    for (let i = 0; i < 20; i++) { w.drive(W.x - side * 60, W.y); assert.ok(wallGap(hero, W) > push - 1.5, 'düşman duvarına girilmez'); }
+    assert.strictEqual(Math.sign(hero.wx - W.x), side, 'öte yana geçemedi');
+  } finally { w.done(); }
+});
+
+test('düşman duvarının kenarında sunucu da kayar: istemcinin yolu izlenir, köşe kesilmez', () => {
+  const w = makeWorld();
+  try {
+    const { c, hero } = w, B = c.players.get('pB'), z = openSpot(c, 150), W = wallLine(c, B, z.cx, z.cy, 2);
+    const push = c.getInitPayload('pA').config.heroControl.push.wall, ys = W.list.map((s) => (s.gx + s.gy) * LY * Math.SQRT1_2), top = Math.min(...ys) - push - 2;
+    w.place(W.x - 45, W.y); c.handlePossess('pA', { on: true });
+    // İstemci duvarın ucunu dolandı; hat takıldığı için bütün noktalar bir arada geliyor
+    const pts = [[W.x - 45, top], [W.x + 45, top], [W.x + 45, W.y]], path = [];
+    let px = W.x - 45, py = W.y;
+    for (const [x, y] of pts) { const n = Math.ceil(metres(px, py, x, y) / (BASE * 0.05)); for (let i = 1; i <= n; i++) path.push([px + (x - px) * i / n, py + (y - py) * i / n]); px = x; py = y; }
+    let n = 100, i = 0, far = 0;
+    while (i < path.length) {
+      for (let k = 0; k < 10; k++) c._tick();                              // 0,5 sn'lik takılma, ardından biriken paketler
+      for (let k = 0; k < 10 && i < path.length; k++, i++) c.handleHeroInput('pA', { n: ++n, x: path[i][0], y: path[i][1], fx: 1, fy: 0, r: 0, b: 0 });
+      c._tick(); c._tick();
+      assert.ok(wallGap(hero, W) > push - 0.5, 'yol duvarı kesmedi');
+      far = Math.max(far, metres(hero.wx, hero.wy, path[i - 1][0], path[i - 1][1]));
+    }
+    for (let k = 0; k < 6; k++) c._tick();
+    assert.ok(metres(hero.wx, hero.wy, ...path.at(-1)) < 0.3, `yolun sonuna vardı (${metres(hero.wx, hero.wy, ...path.at(-1)).toFixed(2)} m)`);
+  } finally { w.done(); }
+});
+
+test('donmuş göl çözülünce komutan suda kalmaz: en yakın karaya yürür, ışınlanmaz', () => {
+  const w = makeWorld();
+  try {
+    const { c, hero } = w;
+    let spot = null;
+    c.lakesFrozen = true;
+    for (let x = 60; x < c.continent.worldW - 60 && !spot; x += 7) for (let y = 60; y < c.continent.worldH - 60 && !spot; y += 7) if (c.nav.isFrozenWater(x, y, true) && c._zoneAt(x, y, -1) >= 0) spot = [x, y];
+    assert.ok(spot, 'göl bulundu');
+    w.place(...spot); c.handlePossess('pA', { on: true });
+    c.lakesFrozen = false;
+    let most = 0;
+    for (let i = 0; i < 60 && c.nav.isTerrainBlocked(hero.wx, hero.wy, false); i++) { const x = hero.wx, y = hero.wy; w.drive(spot[0], spot[1]); c.lakesFrozen = false; most = Math.max(most, metres(x, y, hero.wx, hero.wy)); }
+    assert.ok(!c.nav.isTerrainBlocked(hero.wx, hero.wy, false), 'karaya çıktı');
+    assert.ok(most < BASE * 0.3, `bir tikte en çok ${most.toFixed(2)} m`);
   } finally { w.done(); }
 });
 

@@ -5,12 +5,42 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
   <meta name="theme-color" content="#070d14">
   <title>Vowguard</title>
+  <link rel="icon" type="image/webp" href="assets/ui/ab_shieldwall.webp">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Alegreya+SC:wght@700;800&family=Alegreya:wght@700&family=Manrope:wght@500;600;700;800&family=Almendra:ital,wght@0,400;0,700;1,400;1,700&family=Almendra+SC&family=Cinzel+Decorative:wght@700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="lobby.css">
-  <link rel="stylesheet" href="css/fp.css">
+  <!-- Ağır dosyalar ilk ekran çizilirken inmeye başlar; sıra js/main.js → boot -->
+  <link rel="preload" as="script" href="vendor/phaser.min.js">
+  <link rel="preload" as="fetch" href="assets/manifest.json" crossorigin>
+  <link rel="preload" as="fetch" href="assets/continent/meta.json" crossorigin>
+  <link rel="modulepreload" href="js/main.js">
+  <link rel="modulepreload" href="js/scene.js">
+  <style>
+    /* Yükleme perdesi: biçim dosyaları inmeden görünür */
+    html, body { margin: 0; height: 100%; background: #070d14; }
+    #yukleme {
+      position: absolute; inset: 0; z-index: 15; pointer-events: none;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+      background: radial-gradient(ellipse at 50% 42%, #14293c 0%, #0b1826 52%, #070d14 100%);
+      font: 600 13px/1.3 Manrope, 'Segoe UI', system-ui, sans-serif; color: #c9bd9c;
+      transition: opacity .24s ease;
+    }
+    #yukleme.bitti { opacity: 0; }
+    #yukleme .yk-yol { width: min(240px, 54vw); height: 3px; border-radius: 2px; background: rgba(213, 174, 94, .18); overflow: hidden; }
+    #yuklemeCubuk { display: block; height: 100%; background: #d5ae5e; transform: scaleX(0); transform-origin: 0 50%; transition: transform .18s linear; }
+    #yukleme.hata .yk-yol { display: none; }
+    /* Yazı tipleri gelene kadar (en çok 1,2 sn) lobi görünmez: harfler yerine oturmadan zıplamasın */
+    .yazi-bekle #landingUi { opacity: 0; }
+  </style>
+  <script>
+    document.documentElement.classList.add('yazi-bekle');
+    window.yaziHazir = function () { document.documentElement.classList.remove('yazi-bekle'); };
+    window.yaziGeldi = function (l) {
+      l.media = 'all';
+      Promise.all(["900 40px 'Cinzel Decorative'", "700 14px Almendra", "800 14px 'Alegreya SC'", '800 14px Manrope'].map(function (f) { return document.fonts.load(f); })).then(yaziHazir, yaziHazir);
+    };
+    setTimeout(yaziHazir, 1200);
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Alegreya+SC:wght@700;800&family=Alegreya:wght@700&family=Manrope:wght@500;600;700;800&family=Almendra:ital,wght@0,400;0,700;1,400;1,700&family=Almendra+SC&family=Cinzel+Decorative:wght@700;900&display=swap" rel="stylesheet" media="print" onload="yaziGeldi(this)" onerror="yaziHazir()">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -20,6 +50,14 @@
     </filter>
   </svg>
 <div id="app" class="mode-landing">
+  <div id="yukleme" role="progressbar" aria-label="Harita hazırlanıyor" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+    <div class="yk-yol"><i id="yuklemeCubuk"></i></div>
+    <span id="yuklemeYazi">Kıta hazırlanıyor</span>
+  </div>
+  <!-- Biçim dosyaları perdeden sonra: perde onları beklemeden çizilir, lobi biçimsiz görünmez -->
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="lobby.css">
+  <link rel="stylesheet" href="css/fp.css">
   <div id="game"></div>
   <div id="vignette" aria-hidden="true"></div>
 
@@ -52,6 +90,9 @@
 
       <!-- Sağ Üst: Pakt Davet Rozeti -->
       <div class="land-corner land-right">
+        <button id="btnQuality" type="button" class="hud-plate-box pact-btn" title="Görüntü ayarları" aria-label="Görüntü ayarları">
+          <svg class="copy-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h6m5 0h3M3 14h3m5 0h6"/><circle cx="11.5" cy="6" r="2.2"/><circle cx="8.5" cy="14" r="2.2"/></svg>
+        </button>
         <button id="btnCopyInvite" type="button" class="hud-plate-box pact-btn" title="Davet koduyla sunucuya katıl" aria-label="Kodla katıl: davet kodu girerek sunucuya katıl">
           <span class="pact-lbl">KODLA</span>
           <b id="landInviteCode">KATIL</b>
@@ -72,6 +113,8 @@
       </div>
     </div>
   </div>
+
+  <div id="sanatNotu" class="hidden" role="status">Birlikler yükleniyor <b>%0</b></div>
 
   <!-- SUNUCU (LOBİ) KATMANI: parşömen ekranlar (lobbyUi.js) -->
   <div id="serverUi" aria-live="polite"></div>
@@ -431,7 +474,6 @@
   </div>
 </div>
 
-<script src="vendor/phaser.min.js"></script>
 <script src="vendor/socket.io.min.js"></script>
 <script type="module" src="js/main.js"></script>
 </body>

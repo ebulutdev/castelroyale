@@ -1,11 +1,21 @@
 // Yapıların çizimi: kale, kule, kamp, duvar, kurt ini, tuzak ve yükseltme rozetleri. BlitzScene'in parçası: buradaki "this" sahnedir (scene.js birleştirir).
-import { store } from '../store.js';
+import { store, TUVAL } from '../store.js';
 import { UnitArt } from '../unitfx.js';
 import { iso, TH2 } from '../iso.js';
 import {
   WORLD_SCALE, ISO_ELLIPSE, DEN_SCALE, ARMS, TIER_KIND, TOWER_TORCH_MOUNTS, CAMP_KIND, isCamp, campCells, ckey, NEUTRAL_OWNER,
   hexToInt, FX_UNIT, FX_STRUCT, FX_ABANDONED, FX_PLAIN, FX_WILD,
 } from './base.js';
+
+const colInt = new Map();       // '#rrggbb' → sayı: her pakette yüzlerce kez sorulur
+const SLICE_MS = 3;             // yapı görsellerini kurmaya bir karede ayrılan süre
+const FALL_MS = 460, FALL_MAX = 40;
+const cellSig = (c) => `${c.code}:${c.team}:${c.ownerId}:${c.level}:${c.structId}:${c.color || ''}:${c.neutral ? 'n' : ''}`;
+/** k ('gx,gy') hücresi görüş alanında mı (camera.js'teki payla aynı) */
+function seen(v, k) {
+  const i = k.indexOf(','), p = iso(+k.slice(0, i), +k.slice(i + 1));
+  return p.x >= v.x - 360 && p.x <= v.right + 360 && p.y >= v.y - 360 && p.y <= v.bottom + 360;
+}
 
 export default {
   /** Uzun sancaklı karakolun mızrak ucunun zeminden ekran yüksekliği (rozet / can çubuğu sancağın üstüne oturur) */
@@ -20,7 +30,11 @@ export default {
     if (!ownerId || ownerId === 'wild') return 0xd97706;
     if (ownerId === NEUTRAL_OWNER) return 0x8c8a82; // tarafsız bölgede sahipsiz kalan yapı: soluk gri
     const p = store.players?.[ownerId];
-    if (p?.color) return hexToInt(p.color);
+    if (p?.color) {
+      let v = colInt.get(p.color);
+      if (v === undefined) colInt.set(p.color, (v = hexToInt(p.color)));
+      return v;
+    }
     return ownerId === store.myPlayerId ? 0x2e86de : 0xe03c3c;
   },
 
@@ -56,7 +70,7 @@ export default {
     const key = 'dmg_smoke', N = 16, W = 96, H = 160;
     if (!this.textures.exists(key)) {
       const c = document.createElement('canvas'); c.width = W * 8; c.height = H * 2;
-      const g = c.getContext('2d');
+      const g = c.getContext('2d', TUVAL);
       const puff = (px, py, rad, col, al) => {
         const gr = g.createRadialGradient(px, py, 0, px, py, rad);
         gr.addColorStop(0, `rgba(${col},${al})`); gr.addColorStop(0.55, `rgba(${col},${al * 0.5})`); gr.addColorStop(1, `rgba(${col},0)`);
@@ -304,12 +318,10 @@ export default {
 
       const mat = c.code === 1 ? 'wood' : 'stone';
       const wallDef = B?.walls?.[mat];
-      let armCount = 0;
       if (wallDef) {
         for (const [arm, [dx, dy, dd]] of Object.entries(ARMS)) {
           const nb = cellsMap.get(ckey(gx + dx, gy + dy));
           if (nb && nb.ownerId === c.ownerId && nb.code >= 1 && nb.code <= 6) {
-            armCount++;
             const armImg = this._placeIsoSprite(wallDef.arms[arm], gx, gy, d + dd * 10, alpha, tint);
             if (armImg) { if (useTeamColor) this._applyStructFx(armImg, null, FX_PLAIN, c.structId); objs.push(armImg); }
           }
@@ -319,20 +331,6 @@ export default {
         const post = this._placeIsoSprite(wallDef.post, gx, gy, d, alpha, tint);
         if (post) { if (useTeamColor) this._applyStructFx(post, null, FX_PLAIN, c.structId); objs.push(post); if (collectHits) hits.push({ img: post, gx, gy, structId: c.structId }); }
       } else {
-        // Duvar kollarını içine alan izometrik sekizgen taş burç soketi (duvar-kule boşluksuz birleşim!)
-        if (armCount > 0) {
-          const p = iso(gx, gy);
-          const sg = this.add.graphics().setDepth(d + 0.5).setAlpha(alpha * 0.92);
-          const rx = 28, ry = 28 * ISO_ELLIPSE;
-          const oct = [];
-          for (let oi = 0; oi < 8; oi++) {
-            const ang = (oi / 8) * Math.PI * 2 + Math.PI / 8;
-            oct.push({ x: p.x + Math.cos(ang) * rx, y: p.y + 4 + Math.sin(ang) * ry });
-          }
-          sg.fillStyle(0x27313d, 0.78).fillPoints(oct, true);
-          sg.lineStyle(1.8, 0x9aa8b8, 0.72).strokePoints(oct, true);
-          objs.push(sg);
-        }
         const tDef = B?.towers?.[TIER_KIND[c.code]];
         const tk = tDef?.[c.team];
         if (tk) {
@@ -356,9 +354,9 @@ export default {
   _syncStructures() {
     const structs = store.structures || [];
     // Kendini onaran karakollar (sunucu sh=1): şifa parıltısı her karede bu kümeye bakar
-    const sh = new Set();
+    const sh = this._outpostSelfHeal || (this._outpostSelfHeal = new Set());
+    sh.clear();
     for (const s of structs) if (s.sh) sh.add(s.id);
-    this._outpostSelfHeal = sh;
     if (!this._cellObjs) this._cellObjs = new Map();   // hücre anahtarı -> { sig, objs, hits }
     if (!this._structRec) this._structRec = new Map(); // yapı id -> { sig, objs, torch, workers, badges }
     this._syncStructDamage(structs);
@@ -368,13 +366,15 @@ export default {
     // Her pakette sorulur: yazı birleştirmek yerine tek sayıya karılır (bellek ayrılmaz)
     let sig = structs.length;
     for (const s of structs) {
-      const id = String(s.id);
-      for (let i = 0; i < id.length; i++) sig = Math.imul(sig ^ id.charCodeAt(i), 16777619);
+      sig = Math.imul(sig ^ s.id, 16777619);
       sig = Math.imul(sig ^ (s.code * 16 + (s.level || 0) + (isNeutral(s) ? 8 : 0)), 16777619);
       sig = Math.imul(sig ^ (s.gx * 4096 + s.gy), 16777619);
       sig = Math.imul(sig ^ this._ownerColorInt(s.ownerId), 16777619);
     }
-    if (sig === this._lastStructSig) return;
+    // Kare işlenmiyor (komutan gözü, gizli sekme, oradan dönüş): görseller dilimlenmez, hemen biter
+    const now = this._fpAsleep || document.hidden || (this.time.now > 0 && performance.now() - this.time.now > 1500);
+    if (sig === this._lastStructSig) { if (now) this._drainStructs(Infinity); return; }
+    const first = this._lastStructSig === '';   // harita yeni açıldı: var olan yapılar kuruluyormuş gibi canlanmaz
     this._lastStructSig = sig;
 
     this.allOcc.clear();
@@ -383,6 +383,9 @@ export default {
     const cellsMap = new Map();
     const myId = store.myPlayerId;
     const liveIds = new Set();
+    const Q = this._structQ || (this._structQ = { cells: new Map(), dirty: new Set(), extras: new Map(), first: false, list: false });
+    Q.cells = cellsMap; Q.first = first || (Q.first && Q.dirty.size > 0);
+    Q.extras.clear(); Q.list = true;
 
     for (const st of structs) {
       const isMe = st.ownerId === myId;
@@ -416,110 +419,7 @@ export default {
       liveIds.add(st.id);
       const ssig = `${st.code}:${st.level}:${st.gx},${st.gy}:${st.ownerId}:${owner?.color || ''}:${team}:${neutral ? 'n' : ''}`;
       const prevEx = this._structRec.get(st.id);
-      if (prevEx && prevEx.sig === ssig) continue;
-      if (prevEx) this._destroyStructExtras(prevEx);
-      const ex = { sig: ssig, objs: [], torch: [], workers: [], badges: [] };
-      this._structRec.set(st.id, ex);
-
-      const p = isCamp(st.code) ? iso(st.gx + 0.5, st.gy + 0.5) : iso(st.gx, st.gy);
-      const baseD = 1000 + ((isCamp(st.code) ? st.gx + st.gy + 1 : st.gx + st.gy) * 10);
-
-      // Savunma kuleleri: korkuluk köşelerine oturan gerçek meşale (sap + demir kafes + canlı alev) + küçük sıcak hale.
-      // Işık havuzu kule başına TEK kaynak olarak kulenin dibine düşer (daynight.js, kümelenir; beyaza yanmaz).
-      const towerKind = st.code >= 3 && st.code <= 6 ? TIER_KIND[st.code] : null;
-      const thM = store.manifest?.fx?.torch_held;
-      const useHeld = !!thM && this.textures.exists('torch_held');
-      // Sahipsiz (terk edilmiş) yapıda ateş ve pencere ışığı yanmaz
-      if (!neutral && towerKind && TOWER_TORCH_MOUNTS[towerKind] && (useHeld || this.textures.exists('dn_torch'))) {
-        TOWER_TORCH_MOUNTS[towerKind].forEach(([tx, ty], ti) => {
-          // Blender meşalesi: korkuluk köşesine tutamağından oturur (ölçek: 1/k → yapılarla aynı metre/piksel)
-          const torch = useHeld
-            ? this.add.image(p.x + tx, p.y + ty + 8, 'torch_held', `t_${(ti * 7) % 20}`)
-              .setOrigin(thM.ax / thM.fw, thM.ay / thM.fh).setScale(1 / thM.k).setDepth(baseD + 4.2)
-            : this.add.image(p.x + tx, p.y + ty, 'dn_torch', ti % 6).setOrigin(0.5, 0.96).setScale(0.48).setDepth(baseD + 4.2);
-          const flameDy = useHeld ? (thM.ay - thM.flameY) / thM.k - 8 : 96 * 0.48 * 0.50;
-          const glow = this.textures.exists('torch_glow')
-            ? this.add.image(p.x + tx, p.y + ty - flameDy, 'torch_glow')
-              .setBlendMode(Phaser.BlendModes.ADD).setScale(0.30).setAlpha(0.35).setDepth(baseD + 4.3)
-            : null;
-          ex.objs.push(torch);
-          if (glow) ex.objs.push(glow);
-          ex.torch.push({
-            spr: glow || torch, torch, baseScale: 0.30, phase: Math.random() * 10, small: true,
-            frame0: ti * 3,
-            pool: ti === 0 ? { x: p.x, y: p.y + 6, r: 560 } : null,
-            top: { x: p.x + tx, y: p.y + ty - 8 },
-          });
-        });
-      }
-
-      if (!neutral && (st.code === 99 || (isCamp(st.code) && st.code !== 17 && (st.level || 1) >= 3)) && this.textures.exists('torch_glow')) {
-        const sLv = st.level || 1;
-        const pts = st.code === 99
-          ? (sLv >= 4 ? [[-52, -30], [50, -26], [-32, -88], [32, -88], [0, -124]] : [[-48, -28], [46, -24], [0, -108]])
-          : (sLv >= 5 ? [[-26, -34], [26, -34]] : [[0, -48]]);
-        for (const [tx, ty] of pts) {
-          const tg = this.add.image(p.x + tx, p.y + ty, 'torch_glow')
-            .setBlendMode(Phaser.BlendModes.ADD).setScale(st.code === 99 ? 1.15 : 0.78).setAlpha(0.72).setDepth(baseD + 4);
-          ex.objs.push(tg);
-          ex.torch.push({ spr: tg, baseScale: tg.scale, phase: Math.random() * 10 });
-        }
-      }
-
-      // Sınır Karakolu = şifa sancağı: halka yerine sıcak altın ışık. Zeminde yumuşak ışık havuzu + güneş armasında
-      // nefes alır gibi parıltı; karakol kendini onarırken (sh) ikisi de belirgin biçimde güçlenir.
-      if (st.code === 17 && !neutral && this.textures.exists('torch_glow')) {
-        const lvS = 1 + ((st.level || 1) - 1) * 0.025;
-        const embZ = [3.14, 3.40, 3.70, 3.98, 4.25][Math.min(5, Math.max(1, st.level || 1)) - 1];
-        const pool = this.add.image(p.x, p.y + 2, 'torch_glow')
-          .setBlendMode(Phaser.BlendModes.ADD).setScale(2.8 * lvS, 1.4 * lvS).setAlpha(0.3).setDepth(baseD - 1);
-        const emb = this.add.image(p.x, p.y - embZ * 21.3 * 1.3 * lvS, 'torch_glow')
-          .setBlendMode(Phaser.BlendModes.ADD).setScale(0.95 * lvS).setAlpha(0.35).setDepth(baseD + 4);
-        ex.objs.push(pool, emb);
-        const ph = Math.random() * 10;
-        ex.torch.push({ spr: pool, baseScaleX: pool.scaleX, baseScaleY: pool.scaleY, phase: ph, heal: 'pool', structId: st.id });
-        ex.torch.push({ spr: emb, baseScale: emb.scale, phase: ph, heal: 'emb', structId: st.id });
-      }
-
-      if (!neutral && (st.code === 13 || st.code === 14 || st.code === 16) && store.manifest?.units) { // tarafsız bölgede işçi çalışmaz
-        const uKey = `${st.code === 14 ? 'cook' : 'miner'}_${team}`;
-        const um = store.manifest.units[uKey];
-        if (um && this.textures.exists('u_' + uKey)) {
-          const wp = iso(st.gx + 1.05, st.gy + 0.95);
-          const worker = this.add.sprite(wp.x, wp.y, 'u_' + uKey, UnitArt.firstFrame(uKey))
-            .setOrigin(um.ax / um.fw, um.ay / um.fh).setScale(1 / (um.k || 1.8)).setDepth(baseD + 5);
-          if (this.hasTeamShader) this._applyFx(worker, st.ownerId, FX_UNIT + 0.5);
-          else if (st.code === 16) worker.setTint(0xe8d0a8);
-          const animKey = UnitArt.key(uKey, 'work', 'front') || UnitArt.key(uKey, 'idle', 'front');
-          if (animKey) worker.play(animKey);
-          ex.workers.push(worker);
-        }
-      }
-
-      // Yükseltilmiş tüm yapılar (Kale, Kışlalar, Maden/Aşçı/Oduncu, İzci, Karakol · Sv.2..Sv.5) üzerinde zarif seviye rozeti
-      if ((st.code === 99 || isCamp(st.code)) && (st.level || 1) >= 2) {
-        // Can çubuğunun (scene.js) hemen üstünde durur: hasarlı yapıda ikisi üst üste binmez
-        const yOff = st.code === 99 ? -157 - Math.max(0, st.level - 3) * 8 : st.code === 17 ? -this._outpostTopY(st.level) - 6 : -111;
-        const bCont = this.add.container(p.x, p.y + yOff).setDepth(baseD + 12);
-        const kCol = this._ownerColorInt(neutral ? NEUTRAL_OWNER : st.ownerId);
-        // Rozet zemini bir kez dokuya pişirilir (Graphics her karede yeniden üçgenlenmez → kare başı ~0.2 ms/rozet kazanç)
-        const bKey = `sbadge_${kCol.toString(16)}_${st.level >= 5 ? 'g' : 'n'}`;
-        if (!this.textures.exists(bKey)) {
-          const bgG = this.make.graphics({ x: 0, y: 0 }, false);
-          bgG.fillStyle(0x09111a, 0.90).fillRoundedRect(2, 2, 44, 20, 4);
-          bgG.fillStyle(kCol, 0.96).fillRoundedRect(4, 4, 4, 16, 2);
-          bgG.lineStyle(1.5, st.level >= 5 ? 0xffe082 : 0xe5c168, 0.95).strokeRoundedRect(2, 2, 44, 20, 4);
-          bgG.generateTexture(bKey, 48, 24);
-          bgG.destroy();
-        }
-        const bg = this.add.image(0, 0, bKey);
-        const txt = this.add.text(3, 0, `Sv.${st.level}`, {
-          fontFamily: "'Alegreya Sans', system-ui, sans-serif", fontSize: '12.5px', fontStyle: '800',
-          color: st.level >= 5 ? '#ffe896' : '#fef0c7',
-        }).setOrigin(0.5, 0.5).setResolution(2);
-        bCont.add([bg, txt]).setScale(this._badgeK || 1);
-        ex.badges.push(bCont);
-      }
+      if (!prevEx || prevEx.sig !== ssig) Q.extras.set(st.id, { st, team, neutral, sig: ssig });
     }
     for (const [id, ex] of this._structRec) {
       if (liveIds.has(id)) continue;
@@ -527,32 +427,69 @@ export default {
       this._dmgStage.get(id)?.smoke?.destroy(); this._dmgStage.delete(id);
     }
 
-    // Hücre görselleri: değişen hücreler + ±1 komşuları (duvar bağlantı parçaları komşuya bakar)
-    const cellSig = (c) => `${c.code}:${c.team}:${c.ownerId}:${c.level}:${c.structId}:${c.color || ''}:${c.neutral ? 'n' : ''}`;
-    const dirty = new Set();
-    const markAround = (k) => {
-      const [gx, gy] = k.split(',').map(Number);
-      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-        const nk = ckey(gx + dx, gy + dy);
-        if (cellsMap.has(nk) || this._cellObjs.has(nk)) dirty.add(nk);
-      }
-      dirty.add(k);
-    };
+    // Hücre görselleri: değişen hücreler + ±1 komşuları (duvar bağlantı parçaları komşuya bakar).
+    // Önceki değişiklikten kurulmayı bekleyen hücreler listede kalır.
     for (const [k, c] of cellsMap) {
       const prev = this._cellObjs.get(k);
-      if (!prev || prev.sig !== cellSig(c)) markAround(k);
+      if (!prev || prev.sig !== cellSig(c)) this._markCells(k);
     }
-    for (const k of this._cellObjs.keys()) if (!cellsMap.has(k)) markAround(k);
-
-    for (const k of dirty) {
-      const prev = this._cellObjs.get(k);
-      if (prev) { for (const o of prev.objs) o.destroy(); this._cellObjs.delete(k); }
-      const c = cellsMap.get(k);
-      if (!c) continue;
-      const res = this._composeStructures(cellsMap, { onlyKeys: [k], depthBase: 1000, alpha: 1, collectHits: true });
-      this._cellObjs.set(k, { sig: cellSig(c), objs: res.objs, hits: res.hits });
+    for (const [k, prev] of this._cellObjs) {
+      if (cellsMap.has(k)) continue;
+      this._markCells(k);
+      this._fallStructure(prev);          // yıkılan yapı yok olmaz, çöker
+      this._cellObjs.delete(k);
     }
+    this._cellsCache = cellsMap;
 
+    if (!this._structTick) {
+      this._structTick = () => this._drainStructs(SLICE_MS);
+      this.events.on('preupdate', this._structTick);
+      this.events.once('shutdown', () => { this.events.off('preupdate', this._structTick); this._structTick = null; });
+    }
+    this._drainStructs(now ? Infinity : SLICE_MS);
+    if (this.gridVisible) this._redrawGrid();
+    this.syncDemolishVisuals();
+  },
+
+  /** k hücresi ve komşuları yeniden kurulacak */
+  _markCells(k) {
+    const { cells, dirty } = this._structQ, i = k.indexOf(','), gx = +k.slice(0, i), gy = +k.slice(i + 1);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      const nk = ckey(gx + dx, gy + dy);
+      if (cells.has(nk)) dirty.add(nk);
+    }
+  },
+
+  /** Bekleyen yapı görsellerini kur: ms dolunca kalanı sonraki kareye bırakır, ekranda görünenler önce gelir */
+  _drainStructs(ms) {
+    const Q = this._structQ;
+    if (!Q || (!Q.dirty.size && !Q.extras.size && !Q.list)) return;
+    Q.list = false;
+    const end = performance.now() + ms, v = this.cameras.main.worldView, whole = ms === Infinity;
+    let left = true;
+    // Önce ekrandakiler (pass 0), sonra ötekiler
+    for (let pass = whole ? 1 : 0; pass < 2 && left; pass++) {
+      for (const k of Q.dirty) {
+        const c = Q.cells.get(k);
+        if (pass === 0 && c && !seen(v, k)) continue;
+        Q.dirty.delete(k);
+        const prev = this._cellObjs.get(k);
+        if (prev) { for (const o of prev.objs) o.destroy(); this._cellObjs.delete(k); }
+        if (c) {
+          const res = this._composeStructures(Q.cells, { onlyKeys: [k], depthBase: 1000, alpha: 1, collectHits: true });
+          this._cellObjs.set(k, { sig: cellSig(c), objs: res.objs, hits: res.hits });
+          if (!seen(v, k)) for (const o of res.objs) o.setVisible(false);
+          if (!prev && !Q.first && !whole) this._riseStructure(res.objs);
+        }
+        if (performance.now() > end) { left = false; break; }
+      }
+      if (left) for (const [id, e] of Q.extras) {
+        if (pass === 0 && !seen(v, ckey(e.st.gx, e.st.gy))) continue;
+        Q.extras.delete(id);
+        this._buildStructExtras(e);
+        if (performance.now() > end) { left = false; break; }
+      }
+    }
     // Düz listeler (görünürlük ayıklaması, isabet testi, meşale titreşimi) kayıtlardan yeniden toplanır
     const objs = [], badges = [], workers = [], torch = [], hits = [];
     for (const ex of this._structRec.values()) {
@@ -572,9 +509,149 @@ export default {
     this.torchGlows = torch;
     this.allHits = hits;
     this.ownHits = hits.filter((h) => !!this.ownOcc.get(ckey(h.gx, h.gy)));
-    this._cellsCache = cellsMap;
-    if (this.gridVisible) this._redrawGrid();
-    this.syncDemolishVisuals();
+  },
+
+  /** Yeni yapı kurulurken kısaca yükselir (yalnız ekranda görünen, taktik yakınlıkta) */
+  _riseStructure(objs) {
+    const cam = this.cameras.main, v = cam.worldView;
+    if (cam.zoom < 0.2) return;
+    for (const o of objs) {
+      if (!o.scaleY || o.x < v.x || o.x > v.right || o.y < v.y || o.y > v.bottom + 200) continue;
+      const sy = o.scaleY, al = o.alpha;
+      o.setScale(o.scaleX, sy * 0.55).setAlpha(al * 0.35);
+      this.tweens.add({ targets: o, scaleY: sy, alpha: al, duration: 220, ease: 'Cubic.easeOut' });
+    }
+  },
+
+  /** Yıkılan yapının görselleri çökerek söner; ekranda değilse hemen kalkar */
+  _fallStructure(cell) {
+    const cam = this.cameras.main, v = cam.worldView, live = this._falling || (this._falling = new Set());
+    for (const o of cell.objs) {
+      if (this._fpAsleep || cam.zoom < 0.2 || live.size >= FALL_MAX || !o.visible || !o.scaleY || o.x < v.x - 100 || o.x > v.right + 100 || o.y < v.y - 100 || o.y > v.bottom + 200) { o.destroy(); continue; }
+      this.tweens.killTweensOf(o);
+      live.add(o);
+      this.tweens.add({
+        targets: o, scaleY: o.scaleY * 0.3, alpha: 0, duration: FALL_MS, ease: 'Quad.easeIn',
+        onComplete: () => { live.delete(o); if (o.scene) o.destroy(); },
+      });
+    }
+  },
+
+  /** Bir yapının meşale, işçi ve seviye rozeti */
+  _buildStructExtras({ st, team, neutral, sig }) {
+    const old = this._structRec.get(st.id);
+    if (old) this._destroyStructExtras(old);
+    const ex = { sig, objs: [], torch: [], workers: [], badges: [] };
+    this._structRec.set(st.id, ex);
+
+    const p = isCamp(st.code) ? iso(st.gx + 0.5, st.gy + 0.5) : iso(st.gx, st.gy);
+    const baseD = 1000 + ((isCamp(st.code) ? st.gx + st.gy + 1 : st.gx + st.gy) * 10);
+
+    // Savunma kuleleri: korkuluk köşelerine oturan gerçek meşale (sap + demir kafes + canlı alev) + küçük sıcak hale.
+    // Işık havuzu kule başına TEK kaynak olarak kulenin dibine düşer (daynight.js, kümelenir; beyaza yanmaz).
+    const towerKind = st.code >= 3 && st.code <= 6 ? TIER_KIND[st.code] : null;
+    const thM = store.manifest?.fx?.torch_held;
+    const useHeld = !!thM && this.textures.exists('torch_held');
+    // Sahipsiz (terk edilmiş) yapıda ateş ve pencere ışığı yanmaz
+    if (!neutral && towerKind && TOWER_TORCH_MOUNTS[towerKind] && (useHeld || this.textures.exists('dn_torch'))) {
+      TOWER_TORCH_MOUNTS[towerKind].forEach(([tx, ty], ti) => {
+        // Blender meşalesi: korkuluk köşesine tutamağından oturur (ölçek: 1/k → yapılarla aynı metre/piksel)
+        const torch = useHeld
+          ? this.add.image(p.x + tx, p.y + ty + 8, 'torch_held', `t_${(ti * 7) % 20}`)
+            .setOrigin(thM.ax / thM.fw, thM.ay / thM.fh).setScale(1 / thM.k).setDepth(baseD + 4.2)
+          : this.add.image(p.x + tx, p.y + ty, 'dn_torch', ti % 6).setOrigin(0.5, 0.96).setScale(0.48).setDepth(baseD + 4.2);
+        const flameDy = useHeld ? (thM.ay - thM.flameY) / thM.k - 8 : 96 * 0.48 * 0.50;
+        const glow = this.textures.exists('torch_glow')
+          ? this.add.image(p.x + tx, p.y + ty - flameDy, 'torch_glow')
+            .setBlendMode(Phaser.BlendModes.ADD).setScale(0.30).setAlpha(0.35).setDepth(baseD + 4.3)
+          : null;
+        ex.objs.push(torch);
+        if (glow) ex.objs.push(glow);
+        ex.torch.push({
+          spr: glow || torch, torch, baseScale: 0.30, phase: Math.random() * 10, small: true,
+          frame0: ti * 3,
+          pool: ti === 0 ? { x: p.x, y: p.y + 6, r: 560 } : null,
+          top: { x: p.x + tx, y: p.y + ty - 8 },
+        });
+      });
+    }
+
+    if (!neutral && (st.code === 99 || (isCamp(st.code) && st.code !== 17 && (st.level || 1) >= 3)) && this.textures.exists('torch_glow')) {
+      const sLv = st.level || 1;
+      const pts = st.code === 99
+        ? (sLv >= 4 ? [[-52, -30], [50, -26], [-32, -88], [32, -88], [0, -124]] : [[-48, -28], [46, -24], [0, -108]])
+        : (sLv >= 5 ? [[-26, -34], [26, -34]] : [[0, -48]]);
+      for (const [tx, ty] of pts) {
+        const tg = this.add.image(p.x + tx, p.y + ty, 'torch_glow')
+          .setBlendMode(Phaser.BlendModes.ADD).setScale(st.code === 99 ? 1.15 : 0.78).setAlpha(0.72).setDepth(baseD + 4);
+        ex.objs.push(tg);
+        ex.torch.push({ spr: tg, baseScale: tg.scale, phase: Math.random() * 10 });
+      }
+    }
+
+    // Sınır Karakolu = şifa sancağı: halka yerine sıcak altın ışık. Zeminde yumuşak ışık havuzu + güneş armasında
+    // nefes alır gibi parıltı; karakol kendini onarırken (sh) ikisi de belirgin biçimde güçlenir.
+    if (st.code === 17 && !neutral && this.textures.exists('torch_glow')) {
+      const lvS = 1 + ((st.level || 1) - 1) * 0.025;
+      const embZ = [3.14, 3.40, 3.70, 3.98, 4.25][Math.min(5, Math.max(1, st.level || 1)) - 1];
+      const pool = this.add.image(p.x, p.y + 2, 'torch_glow')
+        .setBlendMode(Phaser.BlendModes.ADD).setScale(2.8 * lvS, 1.4 * lvS).setAlpha(0.3).setDepth(baseD - 1);
+      const emb = this.add.image(p.x, p.y - embZ * 21.3 * 1.3 * lvS, 'torch_glow')
+        .setBlendMode(Phaser.BlendModes.ADD).setScale(0.95 * lvS).setAlpha(0.35).setDepth(baseD + 4);
+      ex.objs.push(pool, emb);
+      const ph = Math.random() * 10;
+      ex.torch.push({ spr: pool, baseScaleX: pool.scaleX, baseScaleY: pool.scaleY, phase: ph, heal: 'pool', structId: st.id });
+      ex.torch.push({ spr: emb, baseScale: emb.scale, phase: ph, heal: 'emb', structId: st.id });
+    }
+
+    if (!neutral && (st.code === 13 || st.code === 14 || st.code === 16) && store.manifest?.units) { // tarafsız bölgede işçi çalışmaz
+      const uKey = `${st.code === 14 ? 'cook' : 'miner'}_${team}`;
+      const um = store.manifest.units[uKey];
+      if (um && this.textures.exists('u_' + uKey)) {
+        const wp = iso(st.gx + 1.05, st.gy + 0.95);
+        const worker = this.add.sprite(wp.x, wp.y, 'u_' + uKey, UnitArt.firstFrame(uKey))
+          .setOrigin(um.ax / um.fw, um.ay / um.fh).setScale(1 / (um.k || 1.8)).setDepth(baseD + 5);
+        if (this.hasTeamShader) this._applyFx(worker, st.ownerId, FX_UNIT + 0.5);
+        else if (st.code === 16) worker.setTint(0xe8d0a8);
+        const animKey = UnitArt.key(uKey, 'work', 'front') || UnitArt.key(uKey, 'idle', 'front');
+        if (animKey) worker.play(animKey);
+        ex.workers.push(worker);
+      }
+    }
+
+    // Yükseltilmiş tüm yapılar (Kale, Kışlalar, Maden/Aşçı/Oduncu, İzci, Karakol · Sv.2..Sv.5) üzerinde zarif seviye rozeti
+    if ((st.code === 99 || isCamp(st.code)) && (st.level || 1) >= 2) {
+      // Can çubuğunun (scene.js) hemen üstünde durur: hasarlı yapıda ikisi üst üste binmez
+      const yOff = st.code === 99 ? -157 - Math.max(0, st.level - 3) * 8 : st.code === 17 ? -this._outpostTopY(st.level) - 6 : -111;
+      const badge = this.add.image(p.x, p.y + yOff, this._levelBadge(this._ownerColorInt(neutral ? NEUTRAL_OWNER : st.ownerId), st.level))
+        .setDepth(baseD + 12).setScale((this._badgeK || 1) / 2);
+      badge.type = 'StructBadge';          // arayüz işareti: gece tonu (daynight → Image/Sprite) uygulanmaz
+      ex.badges.push(badge);
+    }
+
+    // Görünürlük bir sonraki LOD hesabını beklemesin: ekran dışında ya da uzak bakışta bir an görünüp kaybolmasın
+    const cam = this.cameras.main, z = cam.zoom, vis = seen(cam.worldView, ckey(st.gx, st.gy));
+    if (!vis) for (const o of ex.objs) o.setVisible(false);
+    if (!vis || z < 0.11) for (const w of ex.workers) w.setVisible(false);
+    if (!vis || z < 0.17) for (const b of ex.badges) b.setVisible(false);
+  },
+
+  /** Seviye rozeti (renk + seviye başına bir doku, 2 kat çözünürlük): rozet başına yazı tuvali kurulmaz */
+  _levelBadge(col, level) {
+    const key = `sbadge_${col.toString(16)}_${level}`;
+    if (this.textures.exists(key)) return key;
+    const c = document.createElement('canvas'); c.width = 96; c.height = 48;
+    const g = c.getContext('2d', TUVAL), top = level >= 5;
+    const box = (x, y, w, h, rad) => { g.beginPath(); g.roundRect(x, y, w, h, rad); };
+    g.scale(2, 2);
+    g.fillStyle = 'rgba(9,17,26,0.9)'; box(2, 2, 44, 20, 4); g.fill();
+    g.fillStyle = `#${col.toString(16).padStart(6, '0')}`; g.globalAlpha = 0.96; box(4, 4, 4, 16, 2); g.fill();
+    g.globalAlpha = 0.95; g.strokeStyle = top ? '#ffe082' : '#e5c168'; g.lineWidth = 1.5; box(2, 2, 44, 20, 4); g.stroke();
+    g.globalAlpha = 1; g.fillStyle = top ? '#ffe896' : '#fef0c7'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = "800 12.5px 'Alegreya Sans', system-ui, sans-serif";
+    g.fillText(`Sv.${level}`, 27, 12.5);
+    this.textures.addCanvas(key, c);
+    return key;
   },
 
   _destroyStructExtras(ex) {
@@ -587,10 +664,9 @@ export default {
   _syncWolfDens() {
     const dens = store.wolfDens || [];
     const BS = store.manifest?.blitz_structures || {};
-    const seen = new Set();
+    const tick = this._denTick = (this._denTick || 0) + 1;
 
     for (const den of dens) {
-      seen.add(den.z);
       const wx = den.wx * WORLD_SCALE;
       const wy = den.wy * WORLD_SCALE;
       const wantKey = den.dead ? 'wolf_den_ruined' : 'wolf_den';
@@ -609,9 +685,10 @@ export default {
           .setScale(sc)
           .setDepth(1000 + (wy / TH2) * 10 + 1);
         this._denLook(img, denTint, den);
-        rec = { zoneId: den.z, wx, wy, key: texKey, img, dead: !!den.dead, totems: this._makeDenTotems(den.z, wx, wy) };
+        rec = { zoneId: den.z, seen: tick, wx, wy, key: texKey, img, dead: !!den.dead, totems: this._makeDenTotems(den.z, wx, wy) };
         this.wolfDenSprites.set(den.z, rec);
       } else {
+        rec.seen = tick;
         rec.wx = wx; rec.wy = wy;
         rec.img.setPosition(wx, wy).setDepth(1000 + (wy / TH2) * 10 + 1);
         this._denLook(rec.img, denTint, den);
@@ -625,12 +702,11 @@ export default {
       }
     }
 
-    for (const [zid, rec] of this.wolfDenSprites.entries()) {
-      if (!seen.has(zid)) {
-        rec.img.destroy();
-        for (const t of rec.totems || []) t.destroy();
-        this.wolfDenSprites.delete(zid);
-      }
+    for (const rec of this.wolfDenSprites.values()) {
+      if (rec.seen === tick) continue;
+      rec.img.destroy();
+      for (const t of rec.totems || []) t.destroy();
+      this.wolfDenSprites.delete(rec.zoneId);
     }
   },
 
@@ -684,27 +760,27 @@ export default {
   _syncTraps() {
     const me = store.players?.[store.myPlayerId];
     const traps = (store.mode === 'playing' && Array.isArray(me?.traps)) ? me.traps : [];
-    if (!this.textures.exists('bs_wolf_trap')) return;
-    const seen = new Set();
+    if ((!traps.length && !this.trapSprites.size) || !this.textures.exists('bs_wolf_trap')) return;
+    const tick = this._trapTick = (this._trapTick || 0) + 1;
     for (const t of traps) {
-      seen.add(t.id);
       const wx = t.wx * WORLD_SCALE, wy = t.wy * WORLD_SCALE;
       const key = t.armed || !this.textures.exists('bs_wolf_trap_sprung') ? 'bs_wolf_trap' : 'bs_wolf_trap_sprung';
       let rec = this.trapSprites.get(t.id);
       if (!rec) {
         const tm = this._bsMeta('wolf_trap', 0.26);
         const img = this.add.image(wx, wy, key).setOrigin(tm.ox, tm.oy).setScale(tm.sc).setDepth(1000 + (wy / TH2) * 10);
-        rec = { img, key, wx, wy };
+        rec = { id: t.id, seen: tick, img, key, wx, wy };
         this.trapSprites.set(t.id, rec);
       } else if (rec.key !== key) {
         rec.key = key;
         rec.img.setTexture(key);
       }
+      rec.seen = tick;
       // Kurulu kapan yaprak altında yarı gizli; kapanmış kapan tam görünür
       rec.img.setAlpha(t.armed ? 0.82 : 1.0);
     }
-    for (const [id, rec] of this.trapSprites.entries()) {
-      if (!seen.has(id)) { rec.img.destroy(); this.trapSprites.delete(id); }
+    for (const rec of this.trapSprites.values()) {
+      if (rec.seen !== tick) { rec.img.destroy(); this.trapSprites.delete(rec.id); }
     }
   },
 
@@ -713,57 +789,37 @@ export default {
     if (!this.upgradeBadges) this.upgradeBadges = [];
     // Kademe rozeti orta uzaklıkta küçülüp okunmaz olmasın
     const bk = Math.round(Phaser.Math.Clamp(0.62 / Math.max(0.1, camZoom), 1, 1.9) * 10) / 10;
-    if (bk !== this._badgeK) { this._badgeK = bk; for (const b of this.structBadges) b.setScale(bk); }
+    if (bk !== this._badgeK) { this._badgeK = bk; for (const b of this.structBadges) b.setScale(bk / 2); }
     if (store.mode !== 'playing' || camZoom < 0.16) {
       for (const ub of this.upgradeBadges) ub.cont.setVisible(false);
       return;
     }
-    const list = [];
-    for (const st of store.structures || []) {
-      if (st.ownerId === store.myPlayerId && st.ug && st.hp > 0) list.push(st);
-    }
-    if (!list.length) {
-      for (const ub of this.upgradeBadges) ub.cont.setVisible(false);
-      return;
-    }
-
     const nowPerf = performance.now();
     const ts = Math.max(0.1, store.timeScale || 1);
     const badgeScale = Phaser.Math.Clamp(0.92 / Math.max(0.24, camZoom), 0.95, 2.2);
-    const maxSlots = Math.min(12, list.length);
-
-    while (this.upgradeBadges.length < maxSlots) {
-      const bg = this.add.graphics();
-      const txt = this.add.text(0, -3.5, '', {
-        fontFamily: 'Manrope, -apple-system, sans-serif',
-        fontSize: '11px',
-        fontStyle: '800',
-        color: '#fde68a',
-      }).setOrigin(0.5);
-      const cont = this.add.container(0, 0, [bg, txt]).setDepth(8895).setVisible(false);
-      this.upgradeBadges.push({ cont, bg, txt });
-    }
-
-    for (let i = 0; i < this.upgradeBadges.length; i++) {
-      const ub = this.upgradeBadges[i];
-      if (i >= maxSlots) {
-        ub.cont.setVisible(false);
-        continue;
-      }
-      const st = list[i];
+    let used = 0;
+    const structs = store.structures || [];
+    for (let i = 0; i < structs.length && used < 12; i++) {
+      const st = structs[i];
+      if (st.ownerId !== store.myPlayerId || !st.ug || !(st.hp > 0)) continue;
+      const ub = this.upgradeBadges[used++] || this._newUpgradeBadge();
       const left = typeof st.ugEnd === 'number'
         ? Math.max(0, (st.ugEnd - nowPerf) / 1000)
         : Math.max(0, Number(st.ug[1]) || 0);
       const total = Math.max(1, Number(st.ug[2]) || 1) / ts;
       const frac = Phaser.Math.Clamp(1 - left / total, 0, 1);
-      const secText = `${Math.ceil(left)} sn`;
-      if (ub.txt.text !== secText) ub.txt.setText(secText);
+      const sec = Math.ceil(left);
+      if (ub.sec !== sec) { ub.sec = sec; ub.txt.setText(`${sec} sn`); }
 
       const p = isCamp(st.code) ? iso(st.gx + 0.5, st.gy + 0.5) : iso(st.gx, st.gy);
       const yOff = (st.code === 99 ? 172 + Math.max(0, st.level - 3) * 8 : st.code === 17 ? this._outpostTopY(st.level) + 22 : isCamp(st.code) ? 126 : 98)
         + (st.level >= 2 && (st.code === 99 || isCamp(st.code)) ? 11 * (this._badgeK || 1) : 0) + 4 * badgeScale;
-      const w = 56, h = 22;
+      ub.cont.setPosition(p.x, p.y - yOff).setScale(badgeScale).setVisible(true);
 
+      // Çerçeve ve çubuk yalnız çubuk yarım piksel ilerleyince yeniden çizilir
+      const w = 56, h = 22, step = Math.round(frac * (w - 10) * 2);
+      if (ub.step === step) continue;
+      ub.step = step;
       ub.bg.clear();
       ub.bg.fillStyle(0x050a10, 0.58).fillRoundedRect(-w / 2 + 1, -h / 2 + 1.8, w, h, 5);
       ub.bg.fillStyle(0x0c1622, 0.94).fillRoundedRect(-w / 2, -h / 2, w, h, 5);
@@ -773,8 +829,20 @@ export default {
       const bx = -barW / 2, by = h / 2 - 5.5;
       ub.bg.fillStyle(0x1e293b, 0.95).fillRoundedRect(bx, by, barW, barH, 1.5);
       ub.bg.fillStyle(0xf5c85c, 0.98).fillRoundedRect(bx, by, Math.max(2, barW * frac), barH, 1.5);
-
-      ub.cont.setPosition(p.x, p.y - yOff).setScale(badgeScale).setVisible(true);
     }
+    for (let i = used; i < this.upgradeBadges.length; i++) this.upgradeBadges[i].cont.setVisible(false);
+  },
+
+  _newUpgradeBadge() {
+    const bg = this.add.graphics();
+    const txt = this.add.text(0, -3.5, '', {
+      fontFamily: 'Manrope, -apple-system, sans-serif',
+      fontSize: '11px',
+      fontStyle: '800',
+      color: '#fde68a',
+    }).setOrigin(0.5);
+    const ub = { cont: this.add.container(0, 0, [bg, txt]).setDepth(8895).setVisible(false), bg, txt, step: -1, sec: -1 };
+    this.upgradeBadges.push(ub);
+    return ub;
   },
 };

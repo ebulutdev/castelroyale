@@ -12,7 +12,6 @@ function setInput(kind) {
   lastInput = kind;
   document.documentElement.dataset.input = kind;
 }
-export const currentInput = () => lastInput;
 
 export function initIntents() {
   document.documentElement.dataset.input = matchMedia('(pointer: coarse)').matches ? 'touch' : 'pointer';
@@ -25,14 +24,16 @@ export function initIntents() {
     if (e.key === 'Escape') { if (typing) document.activeElement.blur(); Intents.emit('back', { source: 'key' }); }
     else if (!typing && e.key.toLowerCase() === 'f') Intents.emit('ready', { source: 'key' });
   });
-  // Gamepad: kenar tetiklemeli düğme okuma (rAF)
-  const prev = new Map();
+  // Gamepad: kenar tetiklemeli düğme okuma. Döngü yalnız gamepad takılıyken döner
+  const prev = new Map(), map = [['confirm', 0], ['back', 1], ['ready', 2]];
+  let raf = 0;
   const poll = () => {
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    for (const gp of pads) {
+    raf = 0;
+    let takili = false;
+    for (const gp of navigator.getGamepads()) {
       if (!gp) continue;
-      const map = { 0: 'confirm', 1: 'back', 2: 'ready' };
-      for (const [bi, intent] of Object.entries(map)) {
+      takili = true;
+      for (const [intent, bi] of map) {
         const pressed = !!gp.buttons[bi]?.pressed;
         const key = `${gp.index}:${bi}`;
         if (pressed && !prev.get(key)) {
@@ -43,8 +44,7 @@ export function initIntents() {
         prev.set(key, pressed);
       }
     }
-    requestAnimationFrame(poll);
+    if (takili) raf = requestAnimationFrame(poll);
   };
-  window.addEventListener('gamepadconnected', () => { setInput('gamepad'); }, { once: false });
-  requestAnimationFrame(poll);
+  window.addEventListener('gamepadconnected', () => { setInput('gamepad'); if (!raf) poll(); });
 }

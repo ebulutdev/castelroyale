@@ -156,10 +156,12 @@ function bar(key, el, v) {
   el.style.transform = `scaleX(${q / 400})`;
 }
 
+const anims = [];
 /** Yeniden oynatılan tek animasyon nesnesi (sınıf sil-ekle hilesi reflow ister, bu istemez) */
 function anim(el, frames, duration, easing = 'ease-out') {
   const a = el.animate(frames, { duration, easing });
   a.cancel();
+  anims.push(a);
   return { play() { a.cancel(); a.play(); }, stop() { a.cancel(); } };
 }
 
@@ -485,7 +487,6 @@ function onPress(id, c) {
 /** Emri alacak sınıfı seç (KINDS sırası) */
 function setKind(i) {
   kindI = i;
-  fp.army.filter = KINDS[i][0];
   for (let k = 0; k < E.kinds.length; k++) E.kinds[k].el.classList.toggle('on', k === i);
   showTrail();
 }
@@ -514,7 +515,6 @@ function sendOrder(ctx, id) {
   ctx.socket?.emit('continent:heroOrder', { order: id, filter: kind, x, y, ...facingFromYaw(fp.p.yaw) }, (r) => {
     if (fp.mode === MODE.RTS) return;
     if (!r?.ok) { btn.shake.play(); emit('denied', String(r?.error || 'Emir verilemedi').replace(/\.$/, ''), 'order'); return; }
-    fp.army.lastOrder = id; fp.army.lastAt = fp.now;
     markOrder(id);
     const msg = `${kind === 'all' ? '' : `${name} · `}${r.label} (${r.count})`;
     word(msg);
@@ -526,19 +526,16 @@ function sendOrder(ctx, id) {
 }
 
 /** Kendi askerlerim (paketle) */
-function countArmy(px, pz) {
-  const U = store.units, A = fp.army;
+function countArmy() {
+  const U = store.units;
   armyN.fill(0); trailN.fill(0);
-  A.nearby = 0;
   for (let i = 0; i < U.length; i++) {
     const u = U[i];
     if (u.o !== store.myPlayerId || u.hr || u.hp <= 0) continue;
     const k = u.t === 'archer' ? 2 : u.t === 'knight' ? 3 : 1;
     armyN[0]++; armyN[k]++;
     if (u.fl) { trailN[0]++; trailN[k]++; }
-    if (hypot(lx2x(u.x) - px, ly2z(u.y) - pz) < 18) A.nearby++;
   }
-  A.total = armyN[0]; A.infantry = armyN[1]; A.archer = armyN[2]; A.cavalry = armyN[3];
   for (let i = 0; i < E.kinds.length; i++) {
     const k = E.kinds[i];
     if (k.n === armyN[i]) continue;
@@ -546,7 +543,7 @@ function countArmy(px, pz) {
     k.num.textContent = k.n;
     k.el.classList.toggle('none', !k.n);
   }
-  cls('noArmy', E.army, 'none', !A.total);
+  cls('noArmy', E.army, 'none', !armyN[0]);
   showTrail();
 }
 
@@ -642,7 +639,7 @@ export default {
   name: 'hud',
 
   async init(ctx) {
-    dead = false;
+    dead = false; anims.length = 0;
     root = document.createElement('div');
     root.className = 'fh';
     root.innerHTML = HTML;
@@ -731,13 +728,14 @@ export default {
 
   enter() {
     root.classList.remove('on');
+    for (const a of anims) if (a.playState !== 'idle') a.cancel();     // önceki girişte yarım kalan yazı ve işaret yeniden belirmesin
     foeN = mkN = 0; structs = null;
     mapAt = 0; marksDirty = true; tipsUntil = 0; unlockedAt = 0;
     for (const a of arcs) { a.at = -1; if (a.op) { a.op = 0; a.el.style.opacity = '0'; } }
     if (skillCfg !== store.config) readSkills();
     for (const a of E.abs) { a.hold = 0; syncSkill(a, true); }
     pressId = ''; pressAt = -1e9; answered = -1; tipsCounted = false;
-    orderAt = 0; fp.army.lastOrder = ''; fp.army.lastAt = 0;
+    orderAt = 0;
     setKind(0); markOrder('');
     wD.fill(1e9); drawThreat();
     cls('kisa', E.tips, 'kisa', seen > 0);
@@ -794,7 +792,7 @@ export default {
     }
     marksDirty = true;
     drawThreat();
-    countArmy(px, pz);
+    countArmy();
     if (skillCfg !== store.config) readSkills();
     for (let i = 0; i < E.abs.length; i++) syncSkill(E.abs[i], false);
 

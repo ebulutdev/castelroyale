@@ -300,6 +300,11 @@ function structLogicalCenter(st) {
   return isCamp(st.code) && st.code !== 99 ? isoToLogical(st.gx + 0.5, st.gy + 0.5) : isoToLogical(st.gx, st.gy);
 }
 
+/** Bütün yapılar aynı alanlarla, aynı sırada doğar (neden: _createUnit'teki not) */
+function newStruct(id, zoneId, gx, gy, code, kind, hp, trainAcc = 0, eliteAcc = 0) {
+  return { id, zoneId, gx, gy, code, kind, level: 1, hp, maxHp: hp, _trainAcc: trainAcc, _eliteAcc: eliteAcc, _atkTimer: 0, selfHeal: undefined, upg: undefined };
+}
+
 // O(N) Uzamsal Izgara — ayrıştırma, düşman algılama ve kule hedefleme için
 class SpatialGrid {
   constructor(cellSize = 80) {
@@ -453,7 +458,6 @@ const UNIT_STATS = {
   wolf:       { label: 'Kurt',      speed: 80, rad: 7.0, range: 22,  aggro: 138, hp: 120, dmg: 15, atkCd: 0.85, food: 0, ranged: false },
   wolf_alpha: { label: 'Alfa Kurt', speed: 84, rad: 8.4, range: 24,  aggro: 152, hp: 225, dmg: 22, atkCd: 0.82, food: 0, ranged: false },
 };
-const KIND_ORDER = { paladin: 0, soldier: 1, knight: 2, archer: 3 };
 // Kahramanlar (server/heroes/): taban birimden türetilen istatistik, menzil, iaşe ve ödül satırları
 Heroes.installHeroTables({ unitStats: UNIT_STATS, unitRanges: COMBAT_MATH.UNIT_RANGES, upkeep: UPKEEP_PER_UNIT, bounty: KILL_BOUNTY });
 
@@ -842,7 +846,7 @@ class BlitzContinent {
       dmgMult: mult,
       winterSick: false,
       atkTimer: Math.random() * 0.25,
-      hurtUntil: 0,
+      hurtUntil: 0, flinchUntil: 0,
       state: 'idle',
       fx,
       fy,
@@ -852,6 +856,25 @@ class BlitzContinent {
       denWy,
       patrolTimer: 1.5 + Math.random() * 3.5,
       alerted: false,
+      // Sonradan yazılan bütün alanlar da doğuşta, aynı sırayla açılır (undefined = hiç yazılmamış). Yoksa her birim başka
+      // biçimde bir nesne olur, V8 _tickUnits'i derleyip derleyip atar ve tik yorumlayıcıda kalır (300 birimde 113 biçim ölçüldü).
+      hero: undefined, homeCampId: undefined, regenState: undefined, iceTime: undefined,
+      cmdSeq: undefined, cmdMixed: undefined, pace: undefined, followHero: undefined,
+      staggerUntil: undefined, wallUntil: undefined, cryUntil: undefined, ralUntil: undefined, ralSeq: undefined, trappedUntil: undefined,
+      dash: undefined, ctl: undefined, fpAtk: undefined, fpStunAt: undefined, fpRest: undefined, fpCrowd: undefined, _followState: undefined,
+      posX: undefined, posY: undefined, posAt: undefined, posFrom: undefined,
+      _hitZone: undefined, _tgtId: undefined, _narrow: undefined, _softUntil: undefined, _pushTick: undefined, _pushBy: undefined,
+      _preWx: undefined, _preWy: undefined, _jitN: undefined, _jitX: undefined, _jitY: undefined,
+      _oscTimer: undefined, _oscWx: undefined, _oscWy: undefined, _settleStall: undefined, _settleD: undefined,
+      _pathGoalWx: undefined, _pathGoalWy: undefined, _pathJob: undefined, _corridor: undefined, _rem: undefined,
+      _route: undefined, _routeIdx: undefined, _routeSlide: undefined, _rejoinAt: undefined, _rejoinCount: undefined, _resumeSeq: undefined,
+      _jamSeq: undefined, _jamX: undefined, _jamY: undefined, _jamT: undefined, _jam: undefined, _wallBlockTicks: undefined,
+      _contactSeq: undefined, _contactAt: undefined, _cavHoldSeq: undefined, _cavHoldAt: undefined, _kiteIgnoreId: undefined, _kiteIgnoreUntil: undefined,
+      // heroes/fp_crowd.js: komutan gözünün çevresindeki kalabalık
+      _fpPhase: undefined, _fpKey: undefined, _fpRel: undefined, _fpT: undefined, _fpD: undefined, _fpAt: undefined, _fpAng: undefined,
+      _fpLast: undefined, _fpBack: undefined, _fpX: undefined, _fpZ: undefined, _fpVx: undefined, _fpVz: undefined, _fpR: undefined,
+      _fpRow: undefined, _fpTo: undefined, _fpWalk: undefined, _fpStuck: undefined, _fpStun: undefined, _fpFromX: undefined, _fpFromY: undefined,
+      _fpFree: undefined, _fpBow: undefined, _fpOwn: undefined, _fpHurt: undefined, _fpHit: undefined, _fpSpare: undefined, _fpBody: undefined,
     };
     this.units.set(u.id, u);
     return u;
@@ -1658,10 +1681,6 @@ class BlitzContinent {
     });
   }
 
-  hasEmptySlot() {
-    return this.slots.some((s) => s === null);
-  }
-
   _pickUniqueColor(preferred, slotIndex = -1) {
     const used = new Set([...this.players.values()].map((p) => String(p.color || '').toLowerCase()));
     const available = KINGDOM_COLORS.filter((c) => !used.has(c.toLowerCase()));
@@ -1779,20 +1798,7 @@ class BlitzContinent {
     const z = this.continent.zones[zoneId];
     const centerIso = worldToIso(z.cx * WORLD_SCALE, z.cy * WORLD_SCALE);
 
-    const castleSt = {
-      id: this.nextStructId++,
-      zoneId,
-      gx: centerIso.gx,
-      gy: centerIso.gy,
-      code: 99,
-      kind: 'castle',
-      level: 1,
-      hp: 1500,
-      maxHp: 1500,
-      _trainAcc: 0.4,
-      _eliteAcc: 0.25,
-      _atkTimer: 0,
-    };
+    const castleSt = newStruct(this.nextStructId++, zoneId, centerIso.gx, centerIso.gy, 99, 'castle', 1500, 0.4, 0.25);
 
     const doctrine = isBot ? this._pickDistinctDoctrine() : 'balanced';
     const p = {
@@ -1847,7 +1853,7 @@ class BlitzContinent {
     // Başlangıç İzci Kulesi (2×2) — otomatik savunma duvarları kaldırıldı; oyuncu kendi surunu istediği gibi kurar!
     const scGx = centerIso.gx + 2, scGy = centerIso.gy - 4;
     if (campCells(scGx, scGy).every(([cx, cy]) => !this.cellOcc.has(ckey(cx, cy)) && zoneAtIso(this.continent, cx, cy) === zoneId)) {
-      const sst = { id: this.nextStructId++, zoneId, gx: scGx, gy: scGy, code: 15, kind: 'scout', level: 1, hp: 480, maxHp: 480, _atkTimer: 0 };
+      const sst = newStruct(this.nextStructId++, zoneId, scGx, scGy, 15, 'scout', 480);
       p.structures.push(sst);
       this._occupyStruct(sst, id);
     }
@@ -2037,17 +2043,7 @@ class BlitzContinent {
 
       p.gold -= unitCost.gold;
       p.wood -= unitCost.wood;
-      const st = {
-        id: this.nextStructId++,
-        zoneId: zid,
-        gx, gy,
-        code: t,
-        kind: TIERS[t].name,
-        level: 1,
-        hp: TIERS[t].hp,
-        maxHp: TIERS[t].hp,
-        _atkTimer: 0,
-      };
+      const st = newStruct(this.nextStructId++, zid, gx, gy, t, TIERS[t].name, TIERS[t].hp);
       p.structures.push(st);
       this._occupyStruct(st, p.id);
       built++;
@@ -2112,10 +2108,7 @@ class BlitzContinent {
       p.wood -= opCost.wood;
       this.zoneOwners[centerZone] = p.id;
       const hp1 = ECONOMY_CONFIG.OUTPOST_CONFIG.hp[1];
-      const st = {
-        id: this.nextStructId++, zoneId: centerZone, gx: ax, gy: ay, code: 17, kind: 'outpost',
-        level: 1, hp: hp1, maxHp: hp1, _atkTimer: 0,
-      };
+      const st = newStruct(this.nextStructId++, centerZone, ax, ay, 17, 'outpost', hp1);
       p.structures.push(st);
       this._occupyStruct(st, p.id);
       const transferred = this._transferZoneStructures(centerZone, p);
@@ -2146,19 +2139,8 @@ class BlitzContinent {
 
     p.gold -= cfg.gold;
     p.wood -= cfg.wood;
-    const st = {
-      id: this.nextStructId++,
-      zoneId: centerZone,
-      gx: ax, gy: ay,
-      code: cCode,
-      kind: cfg.kind,
-      level: 1,
-      hp: cfg.hp,
-      maxHp: cfg.hp,
-      // Kışla kampları (Atlı/Okçu) kurulduğu an ilk birliğini hızla (~1.5 sn içinde) çıkarsın!
-      _trainAcc: cfg.trainKind ? 0.72 : 0,
-      _atkTimer: 0,
-    };
+    // Kışla kampları (Atlı/Okçu) kurulduğu an ilk birliğini hızla (~1.5 sn içinde) çıkarsın!
+    const st = newStruct(this.nextStructId++, centerZone, ax, ay, cCode, cfg.kind, cfg.hp, cfg.trainKind ? 0.72 : 0);
     p.structures.push(st);
     this._occupyStruct(st, p.id);
     if (cCode === 15) p.scoutLvl = Math.max(p.scoutLvl, 1);
@@ -3157,7 +3139,7 @@ class BlitzContinent {
         t.rearmAt = this.elapsed + C.rearmSec;
         u.hp = Math.max(1, u.hp - C.dmg);
         u.trappedUntil = this.elapsed + (u.kind === 'wolf_alpha' ? C.holdSecAlpha : C.holdSec);
-        u.hurtUntil = 0;
+        u.hurtUntil = u.flinchUntil = 0;
         u.engagedTargetId = null;
         u.wx = t.wx; u.wy = t.wy;
         this._pushEvent({ type: 'trapSnap', x: t.wx, y: t.wy, ownerId: p.id, trapId: t.id, alpha: u.kind === 'wolf_alpha' ? 1 : 0 });
@@ -4098,7 +4080,7 @@ class BlitzContinent {
       }
       if (u.hp <= 0) {
         this._pushEvent({
-          type: 'death', kind: u.kind, o: u.ownerId, cause: 'winter',
+          type: 'death', id: u.id, kind: u.kind, o: u.ownerId, cause: 'winter',
           x: Number(u.wx.toFixed(1)), y: Number(u.wy.toFixed(1)),
         });
         this.units.delete(u.id);
@@ -4166,7 +4148,6 @@ class BlitzContinent {
         }
       }
 
-      const econMult = this.season === 'summer' ? 2.0 : this.season === 'winter' ? 0.85 : 1.0;
 
       // 1) Ekonomi & bina bazlı gerçek asker üretimi
       for (const p of this.players.values()) {
@@ -4607,14 +4588,14 @@ class BlitzContinent {
         type: 'proj', kind: 'arrow',
         x0: Number(attacker.wx.toFixed(1)), y0: Number(attacker.wy.toFixed(1)),
         x1: Number(den.denWx.toFixed(1)), y1: Number(den.denWy.toFixed(1)),
-        o: attacker.ownerId,
+        o: attacker.ownerId, a: attacker.id,
       });
     } else if (attacker) {
       this._pushEvent({
         type: 'melee', kind: attacker.kind,
         x0: Number(attacker.wx.toFixed(1)), y0: Number(attacker.wy.toFixed(1)),
         x1: Number(den.denWx.toFixed(1)), y1: Number(den.denWy.toFixed(1)),
-        o: attacker.ownerId,
+        o: attacker.ownerId, a: attacker.id,
       });
     }
 
@@ -4695,7 +4676,11 @@ class BlitzContinent {
     if (target.wallUntil > this.elapsed) dmg = Heroes.wallDamage(this, target, dmg, isRanged); // Kalkan Duvarı yeteneği
     if (target.ctl) dmg = FpCombat.modifyIncoming(this, attacker, target, dmg, isRanged); // kalkan / savuşturma
     target.hp -= dmg;
-    if (dmg > 0) target.hurtUntil = this.elapsed + 0.25;
+    if (dmg > 0) {
+      target.hurtUntil = this.elapsed + 0.25;
+      // İstemciye giden irkilme (snapshot.js) saniyede en çok ~1,4 kez: üst üste vurulan asker irkilme karesinde donup kalmasın
+      if (this.elapsed > target.flinchUntil + 0.45) target.flinchUntil = target.hurtUntil;
+    }
     target.provokedUntil = this.elapsed + COMBAT_MATH.PROVOKED_WINDOW_SEC;
     if (attacker && attacker.id) target.lastAttackerId = attacker.id;
     if (target.ownerId && target.ownerId !== 'wild' && target.zoneId >= 0) {
@@ -4728,7 +4713,7 @@ class BlitzContinent {
         y0: Number(attacker.wy.toFixed(1)),
         x1: Number(target.wx.toFixed(1)),
         y1: Number(target.wy.toFixed(1)),
-        o: attacker.ownerId,
+        o: attacker.ownerId, a: attacker.id,
       });
     } else if (attacker && !isCleave) {
       this._pushEvent({
@@ -4738,9 +4723,9 @@ class BlitzContinent {
         y0: Number(attacker.wy.toFixed(1)),
         x1: Number(target.wx.toFixed(1)),
         y1: Number(target.wy.toFixed(1)),
-        o: attacker.ownerId,
+        o: attacker.ownerId, a: attacker.id,       // a: saldıran birim; istemci vuruş klibini darbeye oturtur
         // Ağır vuruş (hücum ya da kahraman): istemci bu iki birimi kısa süre dondurur
-        ...(charged || attacker.hero ? { hv: 1, a: attacker.id, v: target.id } : null),
+        ...(charged || attacker.hero ? { hv: 1, v: target.id } : null),
       });
     }
 
@@ -4749,13 +4734,14 @@ class BlitzContinent {
       const kd = heavy ? Math.hypot(target.wx - attacker.wx, target.wy - attacker.wy) || 1 : 1;
       this._pushEvent({
         type: 'death',
+        id: target.id,
         kind: target.kind,
         o: target.ownerId,
         x: Number(target.wx.toFixed(1)),
         y: Number(target.wy.toFixed(1)),
         // Ağır vuruşla ölen geriye savrulur (yön)
         ...(heavy ? { kx: Number(((target.wx - attacker.wx) / kd).toFixed(2)), ky: Number(((target.wy - attacker.wy) / kd).toFixed(2)) } : null),
-      });
+      }, true);                                  // olay tavanına takılırsa asker düşmeden yok olur
       this.stats.onUnitDeath(this, attacker, target, { charged });
       if (target.ownerId === 'wild' && attacker && attacker.ownerId && attacker.ownerId !== 'wild') {
         const isAlpha = target.kind === 'wolf_alpha';
@@ -4854,14 +4840,14 @@ class BlitzContinent {
         type: 'proj', kind: projKind,
         x0: Number(attacker.wx.toFixed(1)), y0: Number(attacker.wy.toFixed(1)),
         x1: Number(sp.lx.toFixed(1)), y1: Number(sp.ly.toFixed(1)),
-        o: attacker.ownerId,
+        o: attacker.ownerId, a: attacker.id,
       });
     } else if (attacker) {
       this._pushEvent({
         type: 'melee', kind: attacker.kind,
         x0: Number(attacker.wx.toFixed(1)), y0: Number(attacker.wy.toFixed(1)),
         x1: Number(sp.lx.toFixed(1)), y1: Number(sp.ly.toFixed(1)),
-        o: attacker.ownerId,
+        o: attacker.ownerId, a: attacker.id,
       });
     }
 
@@ -5243,7 +5229,6 @@ class BlitzContinent {
       const isForceMove = !!u.forceMove;
       const isDefensive = u.stance === 'defensive';
       const isAggressive = u.stance === 'aggressive';
-      const distFromAnchor = Math.hypot(u.wx - u.anchorWx, u.wy - u.anchorWy);
       const inTransit = isUnitInTransit(u);
       const ownZid = (u.assignedZoneId !== null && u.assignedZoneId !== undefined && u.assignedZoneId >= 0) ? u.assignedZoneId : u.zoneId;
       // Bölge savaşı: birim kendi bölgesinde, emirsiz (ya da saldırarak ilerle) ve bu bölgede çatışma sürüyor
@@ -6987,15 +6972,6 @@ class BlitzManager {
     return c;
   }
 
-  findOrCreateOpenContinent({ inviteCode = null, league = 1 } = {}) {
-    if (inviteCode) {
-      const code = String(inviteCode).trim().toUpperCase();
-      const cid = this.byInvite.get(code);
-      if (cid) { const c = this.continents.get(cid); if (c && c.status !== 'ended') return c; }
-    }
-    for (const c of this.continents.values()) if (!c.lobbyId && c.canAcceptNewPlayer() && c.league === league) return c;
-    return this.createContinent({ league });
-  }
 }
 
 module.exports = {

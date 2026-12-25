@@ -1,8 +1,8 @@
 // Birliklerin çizimi ve ordu işaretleri. BlitzScene'in parçası: buradaki "this" sahnedir (scene.js birleştirir).
-import { store } from '../store.js';
+import { store, TUVAL } from '../store.js';
 import { UnitArt } from '../unitfx.js';
 import { TH2 } from '../iso.js';
-import { WORLD_SCALE, ISO_ELLIPSE, HERO_KINDS, isHeroKind, ROMAN_SQUAD, hexToInt, FX_UNIT, FX_HEAVY, FX_WILD, KIND_SCALE } from './base.js';
+import { WORLD_SCALE, ISO_ELLIPSE, HERO_KINDS, isHeroKind, hexToInt, FX_UNIT, FX_HEAVY, FX_WILD, KIND_SCALE } from './base.js';
 
 // Temas gölgesi dokusu: ayağın altında koyu çekirdek + pişmiş yapı gölgeleriyle aynı yöne (sağa, hafif yukarı) uzanan yumuşak iz
 const SH_W = 176, SH_H = 88, SH_X = 58, SH_Y = 52;
@@ -12,12 +12,25 @@ const FREE_MAX = 160;           // bekleyen birim görseli tavanı (her biri 4 P
 /** Ara sıra oynayan bekleme klibi (otlama, esneme) bitti: birim olağan klibine döner */
 function altDone(anim) { const u = this._rec; if (u && anim.key === u.altKey) u.animKey = ''; }
 
+/**
+ * Birim görselinin preUpdate'i: görünmeyen birim canlanmaz; uzak bakışta kademe düşükse (power.q.farAnim) birimler
+ * sırayla n karede bir canlanır. Biriken süre bir seferde işlenir: klibin hızı değişmez.
+ */
+let farN = 1;
+function animStep(time, delta) {
+  if (!this.visible) return;
+  const t = this._animT + delta;
+  if (farN > 1 && this._rec && (this.scene.game.loop.frame + this._rec.id) % farN) { this._animT = t; return; }
+  this._animT = 0;
+  this.anims.update(time, t);
+}
+
 export default {
   _shadowTexture(ring = null) {
     const key = ring ? `unit_shadow_${ring}` : 'unit_shadow';
     if (this.textures.exists(key)) return key;
     const c = document.createElement('canvas'); c.width = SH_W; c.height = SH_H;
-    const g = c.getContext('2d');
+    const g = c.getContext('2d', TUVAL);
     const blob = (x, y, rx, ry, rot, a) => {
       g.save(); g.translate(x, y); g.rotate(rot); g.scale(rx, ry);
       const gr = g.createRadialGradient(0, 0, 0, 0, 0, 1);
@@ -55,6 +68,7 @@ export default {
 
   /** Uzak bakışta birim biraz irileşir: siluet ve takım rengi okunur kalsın (yakında gerçek ölçek) */
   _unitLod(camZoom) {
+    farN = camZoom < 0.4 ? this.power?.q?.farAnim ?? 1 : 1;
     const k = Math.round(Phaser.Math.Clamp(1 + (0.44 - camZoom) * 1.25, 1, 1.3) * 20) / 20;
     if (k === this._unitLodK) return;
     this._unitLodK = k;
@@ -99,6 +113,7 @@ export default {
     selRing.type = prevRing.type = 'UnitRing';   // arayüz işareti: gece tonu (daynight → Image/Sprite) uygulanmaz
     const spr = this.add.sprite(0, 0, key);
     spr.on('animationcomplete', altDone, spr);
+    spr._animT = 0; spr.preUpdate = animStep;
     return { spr, shadow, selRing, prevRing };
   },
 
@@ -116,6 +131,14 @@ export default {
   _syncUnits() {
     const tick = this._unitTick = (this._unitTick || 0) + 1;
     const units = store.units || [];
+    const gone = this._gone || (this._gone = []);      // bu pakette ölenlerin son hâli: cansız beden aynı yerde, aynı yöne bakarak düşer
+    gone.length = 0;
+    // Paket aralığı (ms, yumuşatılmış): birim hedefine bu sürede sabit hızla kayar (unitfx.js → glide)
+    const at = performance.now(), gap = at - (this._unitsAt || 0);
+    this._unitsAt = at;
+    if (gap > 20 && gap < 600) this._unitsGap = (this._unitsGap || 100) + (gap - (this._unitsGap || 100)) * 0.15;
+    const left = (this._unitsGap || 100) * 1.25;
+    this._goneOld = document.hidden || at - this.time.now > 1500;   // kare işlenmiyordu (komutan gözü, gizli sekme): çoktan ölenler dönüşte düşmez
 
     for (const u of units) {
       const tx = u.x * WORLD_SCALE, ty = u.y * WORLD_SCALE;
@@ -146,7 +169,7 @@ export default {
 
         rec = {
           id: u.id, seen: tick, ownerId: u.o, ownerColor: ownerCol, kind: u.t, uKey,
-          curX: tx, curY: ty, targetX: tx, targetY: ty,
+          curX: tx, curY: ty, targetX: tx, targetY: ty, left: 0, vMs: 0,
           hp: u.hp, mhp: u.mhp, state: u.s || 'idle', squad: u.sq || 0,
           stance: u.st || 'a',
           winterSick: !!u.wk,
@@ -158,6 +181,7 @@ export default {
           hitFlashUntil: 0,
           combatUntil: (u.s === 'attack' || u.s === 'hurt') ? this.time.now + 1600 : 0,
           fx: u.fx || 0, fy: u.fy || 1,
+          atkAt: 0, atkGap: 0, atkTs: 0, atkOn: false,  // son darbesi, vuruş aralığı (ms), klip hızı (combat.js → strike)
           spr, shadow, selRing, prevRing,
           animKey: idleKey || '', face: 'front', flip: false,
           idleAltT: 2.5 + Math.random() * 5.5,
@@ -186,7 +210,7 @@ export default {
         } else if (!rec.flashUntil && rec.spr.tintFill !== rec.fxCode) {
           this._applyFx(rec.spr, u.o, rec.fxCode);   // vuruş parlaması bitince (kurtta) görsel sınıf geri gelir
         }
-        rec.targetX = tx; rec.targetY = ty;
+        rec.targetX = tx; rec.targetY = ty; rec.left = left;
         if (rec.fpHold) this._fpKeepHold(rec);
         rec.hp = u.hp; rec.mhp = u.mhp;
         rec.state = u.s || 'idle';
@@ -205,6 +229,7 @@ export default {
       if (rec.seen === tick) continue;
       this._freeUnitSprites(rec);
       this.unitSprites.delete(rec.id);
+      gone.push(rec);
     }
     this.syncSelectionVisuals();
   },
@@ -213,83 +238,6 @@ export default {
     for (const rec of this.unitSprites.values()) {
       const sel = rec.ownerId === store.myPlayerId && store.selectedUnitIds.has(rec.id);
       rec.selRing.setVisible(sel && rec.spr.visible);
-    }
-  },
-
-  /** Bölük (I, II, III) ve toplu seçili tabur ağırlık merkezi üzerinde yüzen Hanedan Sancak Rozetleri */
-  _updateSquadBadges(camZoom) {
-    if (!this.squadBadges?.length) return;
-    // Bölük düğmeleri kaldırıldı: haritadaki I/II/III rozetleri de gösterilmez
-    for (const sb of this.squadBadges) sb.cont.setVisible(false);
-    if (this.squadBadges) return;
-
-    const me = store.players?.[store.myPlayerId];
-    const kCol = parseInt(String(me?.color || '#3b82f6').replace('#', ''), 16) || 0x3b82f6;
-    const groups = [[], [], [], []]; // [1..3] = sq 1..3, [0] = özel seçili grup
-    for (const u of this.unitSprites.values()) {
-      if (u.ownerId !== store.myPlayerId || !u.spr.visible) continue;
-      if (u.squad >= 1 && u.squad <= 3) groups[u.squad].push(u);
-      if (store.selectedUnitIds.has(u.id)) groups[0].push(u);
-    }
-
-    const badgeScale = Phaser.Math.Clamp(0.88 / Math.max(0.24, camZoom), 1.0, 2.25);
-    const placedCenters = [];
-
-    const renderBadge = (slotIdx, list, labelText, isHighlighted) => {
-      const sb = this.squadBadges[slotIdx];
-      if (!sb) return;
-      if (!list || list.length < 2) {
-        sb.cont.setVisible(false);
-        return;
-      }
-      let sx = 0, sy = 0, minTop = Infinity;
-      for (const u of list) {
-        sx += u.curX;
-        sy += u.curY;
-        const topY = u.curY - u.h;
-        if (topY < minTop) minTop = topY;
-      }
-      const cx = sx / list.length;
-      const cy = Math.min(sy / list.length - 54, minTop - 16 * badgeScale);
-      for (const pc of placedCenters) {
-        if (Math.hypot(cx - pc.x, cy - pc.y) < 38 * badgeScale) {
-          sb.cont.setVisible(false);
-          return;
-        }
-      }
-      placedCenters.push({ x: cx, y: cy });
-
-      const sig = `${labelText}|${isHighlighted ? 1 : 0}|${kCol}`;
-      if (sb.lastSig !== sig) {
-        sb.lastSig = sig;
-        sb.txt.setText(labelText);
-        sb.txt.setColor(isHighlighted ? '#fff4d2' : '#ebd5a7');
-        const tw = Math.max(30, sb.txt.width);
-        const w = tw + 18, h = 19;
-        sb.txt.setPosition(3, 0);
-        sb.bg.clear();
-        sb.bg.fillStyle(0x050a10, 0.52).fillRoundedRect(-w / 2 + 1, -h / 2 + 1.8, w, h, 4);
-        sb.bg.fillStyle(0x0e1722, 0.92).fillRoundedRect(-w / 2, -h / 2, w, h, 4);
-        // Sol hanedan renk şeridi
-        sb.bg.fillStyle(kCol, 0.96).fillRoundedRect(-w / 2 + 2, -h / 2 + 2.5, 4.5, h - 5, 2);
-        sb.bg.lineStyle(isHighlighted ? 1.6 : 1.15, isHighlighted ? 0xf2cf78 : 0xc49f59, isHighlighted ? 0.98 : 0.72)
-          .strokeRoundedRect(-w / 2, -h / 2, w, h, 4);
-      }
-      sb.cont.setPosition(cx, cy).setScale(badgeScale).setVisible(true);
-    };
-
-    let matchedSquadSel = false;
-    for (let sq = 1; sq <= 3; sq++) {
-      const list = groups[sq];
-      const allSel = list.length >= 2 && list.length === groups[0].length && list.every((u) => store.selectedUnitIds.has(u.id));
-      if (allSel) matchedSquadSel = true;
-      renderBadge(sq - 1, list, `${ROMAN_SQUAD[sq]} · ${list.length}`, allSel);
-    }
-
-    if (!matchedSquadSel && groups[0].length >= 2) {
-      renderBadge(3, groups[0], `TABUR · ${groups[0].length}`, true);
-    } else {
-      this.squadBadges[3]?.cont.setVisible(false);
     }
   },
 
@@ -309,6 +257,41 @@ export default {
     return best;
   },
 
+  /** Yakın duran aynı sahipli birlikler tek sancakta toplanır → this._armies (ilk n'i geçerli; kayıtlar yeniden kullanılır) */
+  _clusterArmies(dist2, time) {
+    const A = this._armies || (this._armies = Object.assign([], { n: 0 }));
+    A.n = 0;
+    for (const u of this.unitSprites.values()) {
+      const dxT = u.targetX - u.curX, dyT = u.targetY - u.curY;
+      const moving = u.state === 'walk' || u.state === 'run' || dxT * dxT + dyT * dyT > 36;
+      let cl = null;
+      for (let i = 0; i < A.n && !cl; i++) {
+        const o = A[i], dx = u.curX - o.cx, dy = u.curY - o.cy;
+        if (o.ownerId === u.ownerId && dx * dx + dy * dy <= dist2) cl = o;
+      }
+      if (!cl) {
+        cl = A[A.n] || (A[A.n] = { recs: [], unitIds: [] });
+        A.n++;
+        cl.ownerId = u.ownerId; cl.isWild = u.ownerId === 'wild';
+        cl.recs.length = cl.unitIds.length = 0;
+        cl.count = cl.sumX = cl.sumY = cl.sumFx = cl.sumFy = cl.hitR = 0;
+        cl.anySelected = cl.inCombat = cl.moving = cl.hasAlpha = false;
+      }
+      cl.recs.push(u); cl.unitIds.push(u.id);
+      cl.count++;
+      cl.sumX += u.curX; cl.sumY += u.curY;
+      cl.cx = cl.sumX / cl.count; cl.cy = cl.sumY / cl.count;
+      if (u.ownerId === store.myPlayerId && store.selectedUnitIds.has(u.id)) cl.anySelected = true;
+      if (u.state === 'attack' || u.state === 'hurt' || time < u.combatUntil) cl.inCombat = true;
+      if (moving) { cl.moving = true; cl.sumFx += u.fx || 0; cl.sumFy += u.fy || 0; }
+      if (u.kind === 'wolf_alpha') cl.hasAlpha = true;
+    }
+    // Kendi ordularımız ve büyük düşman orduları her zaman öncelikli gösterilsin
+    const pr = (o) => (o.ownerId === store.myPlayerId ? 2 : o.isWild ? 0 : 1), spare = A.splice(A.n);
+    A.sort((a, b) => pr(b) - pr(a) || b.count - a.count);
+    for (const o of spare) A.push(o);
+  },
+
   /** Harita uzaklaştırıldığında (kıta görünümü) askerlerin kaybolmasını önleyen Stratejik Ordu Önizleme Sancakları */
   _updateStrategicArmyMarkers(camZoom, time) {
     this._armyMarkerHits.length = 0;
@@ -321,84 +304,40 @@ export default {
 
     const alpha = Phaser.Math.Clamp((0.175 - camZoom) / 0.045, 0, 1);
     const clusterDist = Phaser.Math.Clamp(42 / Math.max(0.032, camZoom), 320, 940);
-    const clusterDist2 = clusterDist * clusterDist;
-    const clusters = [];
-
-    for (const u of this.unitSprites.values()) {
-      const isWild = u.ownerId === 'wild';
-      const isSel = u.ownerId === store.myPlayerId && store.selectedUnitIds.has(u.id);
-      const inCombat = u.state === 'attack' || u.state === 'hurt' || time < (u.combatUntil || 0);
-      const moving = u.state === 'walk' || u.state === 'run' || Math.hypot(u.targetX - u.curX, u.targetY - u.curY) > 6;
-
-      let matched = null;
-      for (let i = 0; i < clusters.length; i++) {
-        const cl = clusters[i];
-        if (cl.ownerId !== u.ownerId) continue;
-        const dx = u.curX - cl.cx, dy = u.curY - cl.cy;
-        if (dx * dx + dy * dy <= clusterDist2) {
-          matched = cl;
-          break;
-        }
-      }
-      if (!matched) {
-        clusters.push({
-          ownerId: u.ownerId,
-          isWild,
-          sumX: u.curX, sumY: u.curY, cx: u.curX, cy: u.curY,
-          count: 1,
-          unitIds: [u.id],
-          anySelected: isSel,
-          inCombat,
-          moving,
-          sumFx: moving ? (u.fx || 0) : 0,
-          sumFy: moving ? (u.fy || 0) : 0,
-          hasAlpha: u.kind === 'wolf_alpha',
-        });
-      } else {
-        matched.sumX += u.curX;
-        matched.sumY += u.curY;
-        matched.count += 1;
-        matched.cx = matched.sumX / matched.count;
-        matched.cy = matched.sumY / matched.count;
-        matched.unitIds.push(u.id);
-        if (isSel) matched.anySelected = true;
-        if (inCombat) matched.inCombat = true;
-        if (moving) {
-          matched.moving = true;
-          matched.sumFx += (u.fx || 0);
-          matched.sumFy += (u.fy || 0);
-        }
-        if (u.kind === 'wolf_alpha') matched.hasAlpha = true;
-      }
+    // Kümeler saniyede 5 kez kurulur; aradaki karelerde yalnız sancakların yeri üyelerle birlikte kayar
+    if (time - (this._armyAt ?? -1e9) > 200 || time < this._armyAt || Math.abs(clusterDist - this._armyDist) > clusterDist * 0.05) {
+      this._armyAt = time; this._armyDist = clusterDist;
+      this._clusterArmies(clusterDist * clusterDist, time);
     }
-
-    // Kendi ordularımız ve büyük düşman orduları her zaman öncelikli gösterilsin
-    clusters.sort((a, b) => {
-      const pa = a.ownerId === store.myPlayerId ? 2 : a.isWild ? 0 : 1;
-      const pb = b.ownerId === store.myPlayerId ? 2 : b.isWild ? 0 : 1;
-      if (pa !== pb) return pb - pa;
-      return b.count - a.count;
-    });
 
     const mScale = Phaser.Math.Clamp(0.95 / Math.max(0.024, camZoom), 4.8, 30);
     const pulse = 0.5 + 0.5 * Math.sin(time * 0.0065);
-    const maxSlots = this.armyMarkers.length;
+    const maxSlots = this.armyMarkers.length, clusters = this._armies;
 
     let used = 0;
-    for (let i = 0; i < clusters.length && used < maxSlots; i++) {
+    for (let i = 0; i < clusters.n && used < maxSlots; i++) {
       const cl = clusters[i];
+      let sx = 0, sy = 0, live = 0;
+      for (let j = 0; j < cl.recs.length; j++) {
+        const u = cl.recs[j];
+        if (this.unitSprites.get(u.id) !== u) continue;      // kümeden sonra öldü
+        sx += u.curX; sy += u.curY; live++;
+      }
+      if (!live) continue;
+      cl.cx = sx / live; cl.cy = sy / live;
       const slot = this.armyMarkers[used++];
       const isMe = cl.ownerId === store.myPlayerId;
       const ownerP = !cl.isWild ? store.players?.[cl.ownerId] : null;
-      const col = cl.isWild
-        ? (cl.hasAlpha ? 0xf97316 : 0xd97706)
-        : (hexToInt(ownerP?.color) || (isMe ? 0x3b82f6 : 0xef4444));
-      const pactHex = (!cl.isWild && ownerP?.allianceId && ownerP?.allianceColor) ? ownerP.allianceColor : '';
-      const pactInt = pactHex ? hexToInt(pactHex) : 0;
-      const dirLen = Math.hypot(cl.sumFx, cl.sumFy);
-      const dirKey = cl.moving && dirLen > 0.15 ? `${Math.round(Math.atan2(cl.sumFy, cl.sumFx) * 4)}` : '0';
+      const col = cl.isWild ? (cl.hasAlpha ? 0xf97316 : 0xd97706) : this._ownerColorInt(cl.ownerId);
+      const pactInt = (!cl.isWild && ownerP?.allianceId && ownerP.allianceColor) ? hexToInt(ownerP.allianceColor) : 0;
+      const dirLen = Math.sqrt(cl.sumFx * cl.sumFx + cl.sumFy * cl.sumFy);
+      const dir = cl.moving && dirLen > 0.15 ? Math.round(Math.atan2(cl.sumFy, cl.sumFx) * 4) + 20 : 0;
       const pulseStep = (cl.anySelected || cl.inCombat) ? Math.round(pulse * 5) : 0;
-      const sig = `${cl.ownerId}|${cl.count}|${cl.isWild ? 1 : 0}|${cl.anySelected ? 1 : 0}|${cl.inCombat ? 1 : 0}|${dirKey}|${pulseStep}|${col}|${pactHex}`;
+      // Görünüm imzası tek sayı: her karede yazı birleştirilmez (sahip rengiyle temsil edilir)
+      let sig = Math.imul(cl.count * 2 + (cl.isWild ? 1 : 0), 16777619);
+      sig = Math.imul(sig ^ (dir * 64 + pulseStep * 8 + (cl.anySelected ? 1 : 0) + (cl.inCombat ? 2 : 0) + (isMe ? 4 : 0)), 16777619);
+      sig = Math.imul(sig ^ col, 16777619);
+      sig = Math.imul(sig ^ pactInt, 16777619);
 
       if (slot.lastSig !== sig) {
         slot.lastSig = sig;
@@ -471,13 +410,8 @@ export default {
       }
 
       slot.cont.setPosition(cl.cx, cl.cy).setScale(mScale).setAlpha(alpha).setVisible(true);
-      this._armyMarkerHits.push({
-        ownerId: cl.ownerId,
-        cx: cl.cx,
-        cy: cl.cy,
-        hitR: (cl.isWild ? 18 : 24) * mScale,
-        unitIds: cl.unitIds,
-      });
+      cl.hitR = (cl.isWild ? 18 : 24) * mScale;
+      this._armyMarkerHits.push(cl);       // tıklama ve etiketler okur: { ownerId, cx, cy, hitR, unitIds }
     }
 
     for (let i = used; i < maxSlots; i++) {

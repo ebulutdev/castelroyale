@@ -13,6 +13,7 @@ export default {
     if (this._fpAsleep) return;
     this._fpAsleep = true;
     this._fpHalt();
+    this._fpZoom = this.cameras.main.zoom;     // dönüşte oyuncunun bıraktığı yakınlık geri gelir
     this.input.manager.enabled = false;
     // rAF döner ama kare işlenmez. loop.sleep() kullanılmaz: sekme görünür olunca perf.js/Phaser onu kendiliğinden
     // uyandırır; ayrıca karo yükleme kuyruğu (mapTiles.js) loop.frame'in ilerlemesine bakar.
@@ -30,7 +31,7 @@ export default {
 
   /**
    * Aynı çağrı içinde kuşbakışına dön: birikmiş durum uygulanır, birlikler güncel konuma oturur, kamera komutana
-   * ortalanır ve bir kare hemen çizilir. x, y mantıksal; verilmezse kendi komutanımız, zoom verilmezse standart zoom.
+   * ortalanır ve bir kare hemen çizilir. x, y mantıksal; verilmezse kendi komutanımız, zoom verilmezse girişten önceki zoom.
    * x, y verilirse id numaralı birim de tam orada ve fx, fy yönünde durur: sunucu birkaç yüz ms geriden yetişir,
    * komutan bu sürede geri kaymaz.
    */
@@ -111,9 +112,7 @@ export default {
 
   /** Süren jestleri, kamera hareketini ve basılı tuşları bırak */
   _fpHalt() {
-    this._camTween?.stop();
-    this._camTween = null;
-    this.zoomingTween = false;
+    this._kameraBirak();       // animasyon da, tekerleğin bekleyen yolu da (camera.js)
     this.vel.x = 0; this.vel.y = 0;
     this.power?.setState({ hasInertia: false });
     for (const k in this.camKeys) this.camKeys[k] = false;
@@ -127,7 +126,7 @@ export default {
   },
 
   /** Kamerayı komutana ortala ve o görünümün karolarını/görünürlüğünü hazırla */
-  _fpFollow(x, y, zoom = this.tacticalZoom) {
+  _fpFollow(x, y, zoom = this._fpZoom ?? this.tacticalZoom) {
     let wx = x * WORLD_SCALE, wy = y * WORLD_SCALE;
     if (!Number.isFinite(wx) || !Number.isFinite(wy)) {
       wx = this.focusWx; wy = this.focusWy;
@@ -136,7 +135,6 @@ export default {
       }
     }
     this._applyCamera(wx, wy, zoom);
-    this.cameras.main.preRender();   // worldView çizim beklemeden güncellensin (görünürlük ve karolar buna bakar)
     const now = performance.now();
     this._syncSoftSeasonLayers((now - this._fpSeasonAt) / 1000);
     this._fpSeasonAt = now;

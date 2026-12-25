@@ -1,410 +1,297 @@
 // Bölge sınırları, ad levhaları ve ittifak sancakları. BlitzScene'in parçası: buradaki "this" sahnedir (scene.js birleştirir).
 import { store } from '../store.js';
-import { WORLD_SCALE, ISO_ELLIPSE, edgeBox, hexToInt } from './base.js';
+import { WORLD_SCALE, ISO_ELLIPSE, hexToInt } from './base.js';
+
+/** Uzak bakışta artan siyasi boyama: 0 yakın … 1 en uzak; kıyı seçiminde sabit */
+const siyasiOran = (z) => (store.mode === 'landing' ? 0.24 : Math.min(1, Math.max(0, (0.22 - z) / 0.125)));
+
+/** Dünya pikselindeki nokta dizisini çizgi ağının yoluna çevirir (gpu.js CizgiAgi): köşelerde gönyeli dikme, birikmiş boy */
+function yolKur(P) {
+  const n = P.length / 2, k = new Float32Array(n * 5), yol = { n, k, x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  let boy = 0, ax = 0, ay = 0;                             // önceki parçanın dikmesi
+  for (let i = 0; i < n; i++) {
+    const x = P[i * 2], y = P[i * 2 + 1], o = i * 5;
+    let bx = ax, by = ay, d = 0;
+    if (i < n - 1) {
+      const dx = P[i * 2 + 2] - x, dy = P[i * 2 + 3] - y;
+      d = Math.sqrt(dx * dx + dy * dy);
+      if (d > 1e-3) { bx = -dy / d; by = dx / d; }
+    }
+    if (i === 0) { ax = bx; ay = by; }
+    let mx = ax + bx, my = ay + by;
+    const m = Math.sqrt(mx * mx + my * my) || 1, uz = Math.min(2, 2 / m);
+    mx = mx / m * uz; my = my / m * uz;
+    k[o] = x; k[o + 1] = y; k[o + 2] = mx; k[o + 3] = my; k[o + 4] = boy;
+    boy += d; ax = bx; ay = by;
+    if (x < yol.x0) yol.x0 = x; if (x > yol.x1) yol.x1 = x;
+    if (y < yol.y0) yol.y0 = y; if (y > yol.y1) yol.y1 = y;
+  }
+  return yol;
+}
+
+/** Yolun her noktasından bölge merkezine: birim yön ve içeri kaymanın üst sınırı */
+function icKur(yol, zn) {
+  const ic = new Float32Array(yol.n * 3);
+  for (let i = 0; i < yol.n; i++) {
+    const dx = zn.cx * WORLD_SCALE - yol.k[i * 5], dy = zn.cy * WORLD_SCALE - yol.k[i * 5 + 1], d = Math.sqrt(dx * dx + dy * dy);
+    if (d > 1) { ic[i * 3] = dx / d; ic[i * 3 + 1] = dy / d; ic[i * 3 + 2] = d * 0.28; }
+  }
+  return ic;
+}
+
+/** Kıtanın hiç değişmeyen sınır biçimi: kenar yolları ve bölgelerin dolgu üçgenleri (maç başında bir kez) */
+function bicimKur(c) {
+  const kose = new Map();
+  const koseNo = (x, y) => { const k = `${Math.round(x)},${Math.round(y)}`; if (!kose.has(k)) kose.set(k, kose.size); return kose.get(k); };
+  const kenar = [];
+  for (const e of c.edges) {
+    if (!(e.path?.length > 1)) continue;
+    const y = yolKur(e.path.flatMap((p) => [p[0] * WORLD_SCALE, p[1] * WORLD_SCALE])), s = e.path[e.path.length - 1];
+    y.a = e.zoneA; y.b = e.zoneB;
+    y.icA = icKur(y, c.zones[e.zoneA]);
+    y.icB = e.zoneB >= 0 ? icKur(y, c.zones[e.zoneB]) : null;
+    y.uc0 = koseNo(e.path[0][0], e.path[0][1]); y.uc1 = koseNo(s[0], s[1]);
+    kenar.push(y);
+  }
+  const dolgu = c.zones.map((z) => {
+    const duz = z.poly.flatMap((p) => [p[0] * WORLD_SCALE, p[1] * WORLD_SCALE]), u = Phaser.Geom.Polygon.Earcut(duz);
+    const t = new Float32Array(u.length * 2);
+    for (let i = 0; i < u.length; i++) { t[i * 2] = duz[u[i] * 2]; t[i * 2 + 1] = duz[u[i] * 2 + 1]; }
+    return t;
+  });
+  return { c, kenar, dolgu, koseGoren: new Int32Array(kose.size) };
+}
+
+function ayniBicim(a, b) {
+  if (a === b) return true;
+  if (a.edges.length !== b.edges.length || a.zones.length !== b.zones.length) return false;
+  for (let i = 0; i < a.edges.length; i++) {
+    const p = a.edges[i], q = b.edges[i];
+    if (p.zoneA !== q.zoneA || p.zoneB !== q.zoneB || p.path.length !== q.path.length || p.path[0][0] !== q.path[0][0] || p.path[0][1] !== q.path[0][1]) return false;
+  }
+  return true;
+}
 
 export default {
-  /** Çift katmanlı gravür haritacı bölge sınırları (oyuk koyu gölge + ince sıcak parşömen ışıltısı) */
-  _drawSubtleZoneEdges(edges, px = 5) {
-    const g = this.zoneEdgesGfx;
-    if (!g) return;
-    g.clear();
-    const dashLen = 9.5 * px;
-    const gapLen = 7.5 * px;
-    const drawDashedPass = (lineW, col, alpha, ox, oy) => {
-      g.lineStyle(lineW, col, alpha);
-      for (const e of edges) {
-        if (e.zoneB === -1 || !e.path || e.path.length < 2) continue;
-        let carry = 0;
-        let drawing = true;
-        for (let i = 0; i < e.path.length - 1; i++) {
-          let x0 = e.path[i][0] * WORLD_SCALE + ox, y0 = e.path[i][1] * WORLD_SCALE + oy;
-          const x1 = e.path[i + 1][0] * WORLD_SCALE + ox, y1 = e.path[i + 1][1] * WORLD_SCALE + oy;
-          let segLen = Math.hypot(x1 - x0, y1 - y0);
-          if (segLen < 1e-3) continue;
-          const ux = (x1 - x0) / segLen, uy = (y1 - y0) / segLen;
-          while (segLen > 0) {
-            const target = (drawing ? dashLen : gapLen) - carry;
-            const step = Math.min(segLen, target);
-            const nx = x0 + ux * step, ny = y0 + uy * step;
-            if (drawing) {
-              g.beginPath(); g.moveTo(x0, y0); g.lineTo(nx, ny); g.strokePath();
-            }
-            x0 = nx; y0 = ny; segLen -= step; carry += step;
-            if (carry >= (drawing ? dashLen : gapLen) - 1e-3) {
-              carry = 0; drawing = !drawing;
-            }
-          }
-        }
-      }
-    };
-    // Alt oyuk gölge + 0.7px kaydırılmış sıcak parşömen kenar parıltısı (kabartmalı harita çizgisi)
-    drawDashedPass(1.35 * px, 0x061018, 0.24, 0, 0);
-    drawDashedPass(0.72 * px, 0xf4e8c8, 0.14, 0.7 * px, 0.7 * px);
+  /** Bölgeler arası çift katmanlı gravür çizgi: oyuk koyu gölge + ince sıcak parşömen ışıltısı. Maç boyunca değişmez. */
+  _drawSubtleZoneEdges(kenar) {
+    const ag = this.zoneEdgesGfx?.ag;
+    if (!ag) return;
+    ag.bosalt();
+    ag.acik = 9.5; ag.donem = 17;
+    ag.renk(0x061018, 0.24);
+    for (const y of kenar) if (y.b >= 0) ag.cizgi(y, 1.35, 0, null, 0, 0, true);
+    // 0,7 birim sağa ve aşağı kaydırılmış kenar parıltısı (kabartmalı harita çizgisi)
+    ag.renk(0xf4e8c8, 0.14);
+    for (const y of kenar) {
+      if (y.b < 0) continue;
+      const kay = new Float32Array(y.n * 3);
+      for (let i = 0; i < kay.length; i += 3) { kay[i] = kay[i + 1] = 1; kay[i + 2] = 100; }
+      ag.cizgi(y, 0.72, 0, kay, 0.7, 100, true);
+    }
   },
 
-  /** Profesyonel Northgard kartografik sınır çizimi:
-   *  • Her zoom seviyesinde sabit ekran inceliği (~1.7–2.0 px) — orta zoomda asla kalın boru gibi şişmez!
-   *  • Okyanus kıyısında kalın siyah çizgi YOK; doğal kayalık sahili bozmayan ince kıyı fısıltısı.
-   *  • Kara sınırlarında yumuşak zemin halesi + ince oyuk gölge + zarif hanedan çizgisi + kavşaklarda pirinç/hanedan sınır taşı (◆). */
-  /** Genişleyen bir krallığın sahip olduğu tüm bölgelerin ağırlık merkezine en yakın kendi bölgesini döndürür */
+  /** Krallığın topraklarının ağırlık merkezine en yakın kendi bölgesi (etiket düşman cebine düşmesin). Siyasi durum değişince yenilenir. */
   _computeEmpireCenter(pid) {
-    const c = store.continent;
-    const p = store.players?.[pid];
+    const sakli = this._merkez || (this._merkez = new Map());
+    let m = sakli.get(pid);
+    if (m) return m;
+    const c = store.continent, p = store.players?.[pid];
     if (!c?.zones || !p) return { wx: 0, wy: 0, count: 0, zoneId: 0 };
-    const owned = [];
-    for (let zi = 0; zi < c.zones.length; zi++) {
-      if (store.zoneOwners?.[zi] === pid) owned.push(c.zones[zi]);
+    const own = store.zoneOwners || [], zones = c.zones;
+    let n = 0, sx = 0, sy = 0, ilk = null;
+    for (let i = 0; i < zones.length; i++) if (own[i] === pid) { n++; sx += zones[i].cx; sy += zones[i].cy; ilk = ilk || zones[i]; }
+    let z = zones[p.homeZoneId] || ilk || zones[0];
+    if (n > 1) {
+      let en = Infinity;
+      for (let i = 0; i < zones.length; i++) {
+        if (own[i] !== pid) continue;
+        const d = (zones[i].cx - sx / n) ** 2 + (zones[i].cy - sy / n) ** 2;
+        if (d < en) { en = d; z = zones[i]; }
+      }
     }
-    const homeZ = c.zones[p.homeZoneId] || owned[0] || c.zones[0];
-    if (owned.length <= 1) {
-      return {
-        wx: homeZ.cx * WORLD_SCALE,
-        wy: homeZ.cy * WORLD_SCALE,
-        count: owned.length || 1,
-        zoneId: homeZ.id,
-      };
-    }
-    let sx = 0, sy = 0;
-    for (const zn of owned) { sx += zn.cx; sy += zn.cy; }
-    const ax = sx / owned.length, ay = sy / owned.length;
-    // Etiketin düşman cebine düşmemesi için ağırlık merkezine en yakın KENDİ bölgesini seç
-    let bestZ = homeZ, bestD2 = Infinity;
-    for (const zn of owned) {
-      const d2 = (zn.cx - ax) ** 2 + (zn.cy - ay) ** 2;
-      if (d2 < bestD2) { bestD2 = d2; bestZ = zn; }
-    }
-    return {
-      wx: bestZ.cx * WORLD_SCALE,
-      wy: bestZ.cy * WORLD_SCALE,
-      count: owned.length,
-      zoneId: bestZ.id,
-    };
+    m = { wx: z.cx * WORLD_SCALE, wy: z.cy * WORLD_SCALE, count: n || 1, zoneId: z.id };
+    sakli.set(pid, m);
+    return m;
   },
 
+  /** Sınırların görünüşünü belirleyen durum (sahipler, ittifaklar, lider) son çizimden beri değişti mi. Bellek ayırmaz. */
+  _siyasetDegisti() {
+    const S = this._siyaset || (this._siyaset = []), own = store.zoneOwners || [], pl = store.players;
+    let i = 0, fark = false;
+    const n = own.length;
+    if (S[i] !== store.continent) { S[i] = store.continent; fark = true; } i++;
+    if (S[i] !== store.leaderId) { S[i] = store.leaderId; fark = true; } i++;
+    if (S[i] !== store.myPlayerId) { S[i] = store.myPlayerId; fark = true; } i++;
+    for (let z = 0; z < n; z++, i++) if (S[i] !== own[z]) { S[i] = own[z]; fark = true; }
+    for (const pid in pl) {
+      const p = pl[pid];
+      if (!p) continue;
+      if (S[i] !== pid) { S[i] = pid; fark = true; } i++;
+      if (S[i] !== p.teamId) { S[i] = p.teamId; fark = true; } i++;
+      if (S[i] !== p.allianceId) { S[i] = p.allianceId; fark = true; } i++;
+      if (S[i] !== p.allianceColor) { S[i] = p.allianceColor; fark = true; } i++;
+      if (S[i] !== p.color) { S[i] = p.color; fark = true; } i++;
+      if (S[i] !== !!p.eliminated) { S[i] = !!p.eliminated; fark = true; } i++;
+    }
+    if (S.length !== i) { S.length = i; fark = true; }
+    return fark;
+  },
+
+  /**
+   * Hanedan ve ittifak sınırları. Ağ yalnız siyasi durum değişince kurulur; kalınlık (her yakınlıkta ~2 ekran pikseli), içe kayma
+   * ve uzak bakış boyaması ekran kartında hesaplanır, ekran dışındaki kenar çizilmez (gpu.js pisir).
+   */
   redrawBorders(force = false) {
-    const c = store.continent;
-    if (!c || !this.tacticalBorderGfx) return;
-    const z = Math.max(0.022, this.cameras.main?.zoom || 0.04);
-    const zoomShifted = !this._lastBorderZoom || Math.abs(Math.log(z / this._lastBorderZoom)) > 0.08;
-    const allySig = Object.values(store.players || {})
-      .map((p) => `${p.id}:${p.teamId || ''}:${p.allianceId || ''}:${p.allianceColor || ''}`)
-      .join(';');
-    const sig = `${store.zoneOwners.join(',')}|${store.leaderId}|${this.hoverZoneId}|${store.mode}|${allySig}`;
-    // Phaser çizgileri her karede yeniden üçgenler: yakınken yalnız görünümün çevresindeki kenarlar çizilir,
-    // görünüm çizilen alandan çıkınca yenilenir. Uzak haritada hepsi görünür, ayıklama yapılmaz.
-    const v = this.cameras.main.worldView, cov = this._borderCover;
-    const near = z >= 0.22 && store.mode === 'playing';
-    const covered = near ? cov && v.x >= cov.x0 && v.y >= cov.y0 && v.right <= cov.x1 && v.bottom <= cov.y1 : !cov;
-    if (!force && !zoomShifted && covered && sig === this._lastBorderSig) return;
-    this._lastBorderSig = sig;
-    this._lastBorderZoom = z;
-    const area = this._borderCover = near
-      ? { x0: v.x - v.width * 0.6, y0: v.y - v.height * 0.6, x1: v.right + v.width * 0.6, y1: v.bottom + v.height * 0.6 } : null;
-    const edges = area ? c.edges.filter((e) => {
-      const b = e.box || (e.box = edgeBox(e.path));
-      return b.x1 >= area.x0 && b.x0 <= area.x1 && b.y1 >= area.y0 && b.y0 <= area.y1;
-    }) : c.edges;
-
-    const px = Phaser.Math.Clamp(1 / z, 1.2, 44);
-    this._drawSubtleZoneEdges(edges, px);
-
-    const g = this.tacticalBorderGfx;
-    const sg = this.strategicBorderGfx;
-    const ov = this.overlayGfx;
-    g.clear(); sg?.clear(); ov?.clear();
-
-    const highlightZone = (gfx, zid, colorInt, alpha) => {
-      const zn = c.zones[zid];
-      if (!zn) return;
-      gfx.fillStyle(colorInt, alpha);
-      gfx.beginPath();
-      for (let i = 0; i < zn.poly.length; i++) {
-        const x = zn.poly[i][0] * WORLD_SCALE, y = zn.poly[i][1] * WORLD_SCALE;
-        if (i === 0) gfx.moveTo(x, y); else gfx.lineTo(x, y);
-      }
-      gfx.closePath(); gfx.fillPath();
-    };
-
-    // Not: Eskiden çatışma olan bölgelerin (contestedZones) tüm zemini 0xd97726 açık sarı-turuncuya boyanıyordu
-    // ve asker/kurt her vurduğunda bölge yanıp sönerek karanın gerçek sahibinin rengini bozuyordu.
-    // Artık bölge zemini ASLA turuncu/sarıya boyanmaz; çatışma yalnızca savaşan birlik/ordu kalkanı üzerinde gösterilir!
-    if (this.hoverZoneId >= 0 && store.mode === 'landing') {
-      const hz = c.zones[this.hoverZoneId];
-      if (hz?.isSpawn && store.slots[hz.spawnSlot] === null) {
-        highlightZone(ov, this.hoverZoneId, 0xe8c36e, 0.14);
-        ov.lineStyle(2.0 * px, 0xf2cf78, 0.64);
-        ov.beginPath();
-        for (let i = 0; i < hz.poly.length; i++) {
-          const x = hz.poly[i][0] * WORLD_SCALE, y = hz.poly[i][1] * WORLD_SCALE;
-          if (i === 0) ov.moveTo(x, y); else ov.lineTo(x, y);
-        }
-        ov.closePath(); ov.strokePath();
-      }
+    const c = store.continent, ag = this.tacticalBorderGfx?.ag;
+    if (!c || !ag) return;
+    if (this._siyasetDegisti() || force) {
+      this._merkez?.clear();
+      this._siyasetSurum = (this._siyasetSurum || 0) + 1;
+      if (this._bicim && ayniBicim(this._bicim.c, c)) this._bicim.c = c;   // kıyı seçiminden maça geçiş: aynı harita, yeni nesne
+      else { this._bicim = bicimKur(c); this._drawSubtleZoneEdges(this._bicim.kenar); }
+      this._sinirKur(this._bicim, ag);
+      this._stratejiKur();
     }
+    this._kiyiVurgusu();
+  },
 
-    const ownerOf = (zid) => (zid >= 0 ? store.zoneOwners[zid] || null : null);
-    const strokeScaled = (gfx, path) => {
-      gfx.beginPath();
-      for (let i = 0; i < path.length; i++) {
-        const x = path[i][0] * WORLD_SCALE, y = path[i][1] * WORLD_SCALE;
-        if (i === 0) gfx.moveTo(x, y); else gfx.lineTo(x, y);
-      }
-      gfx.strokePath();
-    };
-    const strokeDashedScaled = (gfx, path, dashWorld, gapWorld) => {
-      if (!path || path.length < 2) return;
-      let carry = 0, drawing = true;
-      for (let i = 0; i < path.length - 1; i++) {
-        let x0 = path[i][0] * WORLD_SCALE, y0 = path[i][1] * WORLD_SCALE;
-        const x1 = path[i + 1][0] * WORLD_SCALE, y1 = path[i + 1][1] * WORLD_SCALE;
-        let segLen = Math.hypot(x1 - x0, y1 - y0);
-        if (segLen < 1e-2) continue;
-        const ux = (x1 - x0) / segLen, uy = (y1 - y0) / segLen;
-        while (segLen > 0) {
-          const lim = (drawing ? dashWorld : gapWorld) - carry;
-          const step = Math.min(segLen, lim);
-          const nx = x0 + ux * step, ny = y0 + uy * step;
-          if (drawing) {
-            gfx.beginPath(); gfx.moveTo(x0, y0); gfx.lineTo(nx, ny); gfx.strokePath();
-          }
-          x0 = nx; y0 = ny; segLen -= step; carry += step;
-          if (carry >= (drawing ? dashWorld : gapWorld) - 1e-2) {
-            carry = 0; drawing = !drawing;
-          }
-        }
-      }
-    };
-    const strokeInsetTowardZone = (gfx, path, zid, insetWorld) => {
-      const zn = c.zones[zid];
-      if (!zn || !path?.length) return;
-      const zcx = zn.cx * WORLD_SCALE, zcy = zn.cy * WORLD_SCALE;
-      gfx.beginPath();
-      for (let i = 0; i < path.length; i++) {
-        const wx = path[i][0] * WORLD_SCALE, wy = path[i][1] * WORLD_SCALE;
-        const dx = zcx - wx, dy = zcy - wy;
-        const d = Math.hypot(dx, dy);
-        const step = d > 1 ? Math.min(insetWorld, d * 0.28) : 0;
-        const ix = d > 1 ? wx + (dx / d) * step : wx;
-        const iy = d > 1 ? wy + (dy / d) * step : wy;
-        if (i === 0) gfx.moveTo(ix, iy); else gfx.lineTo(ix, iy);
-      }
-      gfx.strokePath();
-    };
-
-    // Stratejik harita politik renk geçişi:
-    // • Yakın savaşta (z >= 0.22): %0 zemin boyası -> saf 8K çayır/kaya dokusu korunur.
-    // • Uzaklaştıkça (z -> 0.04): önce yeşil çim kırılımını sıfırlayan koyu arduvaz nötrleştirici katman,
-    //   üstüne krallığın saf canlı rengi uygulanır -> kırmızı/mor/turuncu/pembe asla kahverengiye bulanmaz!
-    const stratT = store.mode === 'landing' ? 0.24 : Phaser.Math.Clamp((0.22 - z) / 0.125, 0, 1);
-    const baseNeutralA = stratT * 0.60;
-    const farWashA = stratT * 0.58;
-    const cushionA = 0.08 + stratT * 0.34;
-    const sharedSeamSeals = [];
-
-    for (const pid of Object.keys(store.players || {})) {
-      const player = store.players[pid];
+  _sinirKur({ kenar, dolgu, koseGoren }, ag) {
+    const own = store.zoneOwners, sahip = (z) => (z >= 0 ? own[z] || null : null), pl = store.players || {};
+    const muhur = this._muhur = [];
+    ag.oran = siyasiOran;
+    ag.bosalt();
+    // 1) Uzak harita siyasi boyaması: çim kırılımını sıfırlayan koyu arduvaz + krallığın saf rengi (kırmızı/mor kahverengiye bulanmaz).
+    //    Yakında (z ≥ 0,22) hiç yok: zemin dokusu korunur. Çatışan bölge ayrıca boyanmaz.
+    for (let z = 0; z < dolgu.length; z++) {
+      const p = pl[own[z]];
+      if (!p) continue;
+      ag.renk(0x0d121a, 0, 0.60); ag.dolgu(dolgu[z]);
+      ag.renk(hexToInt(p.color), 0, own[z] === store.myPlayerId ? 0.62 : 0.58); ag.dolgu(dolgu[z]);
+    }
+    koseGoren.fill(-1);
+    let sira = 0;
+    for (const pid in pl) {
+      const player = pl[pid];
       if (!player) continue;
-      const col = hexToInt(player.color);
-      const hasAlliance = !!(player.allianceId && player.allianceColor);
-      const pactCol = hasAlliance ? hexToInt(player.allianceColor) : 0;
-      const isMe = pid === store.myPlayerId;
-      const isMyAlly = this._isAllyOwner(pid);
-      const isLeader = pid === store.leaderId;
-      const borderEdges = edges.filter((e) => (ownerOf(e.zoneA) === pid) !== (ownerOf(e.zoneB) === pid));
-      if (!borderEdges.length) continue;
+      sira++;
+      const col = hexToInt(player.color), pakt = !!(player.allianceId && player.allianceColor), pactCol = pakt ? hexToInt(player.allianceColor) : 0;
+      const isMe = pid === store.myPlayerId, yakin = isMe || this._isAllyOwner(pid), isLeader = pid === store.leaderId;
+      const kara = [], kiyi = [], icKenar = [];
+      for (const y of kenar) {
+        const a = sahip(y.a) === pid, b = sahip(y.b) === pid;
+        if (a && b) icKenar.push(y);
+        else if (a || b) (y.b < 0 ? kiyi : kara).push(y);
+      }
+      if (!kara.length && !kiyi.length) continue;
+      const ic = (y) => (sahip(y.a) === pid ? y.icA : y.icB);
+      const hepsi = (l, en, enEk, uc = true) => { for (const y of l) ag.cizgi(y, en, enEk, null, 0, 0, false, uc); };
+      const iceri = (l, en, pay, sinir) => { for (const y of l) ag.cizgi(y, en, 0, ic(y), pay, sinir); };
 
-      const landEdges = [];
-      const coastEdges = [];
-      for (const e of borderEdges) {
-        if (e.zoneB === -1) coastEdges.push(e);
-        else landEdges.push(e);
+      // Kendi iç bölge dikişleri: yalnız uzakta, eyalet çizgisi
+      ag.renk(0x050a11, 0, 0.28); hepsi(icKenar, 1.1, 0, false);
+      ag.renk(0xffffff, 0, 0.20); hepsi(icKenar, 0.70, 0, false);
+      // İmparatorluğun dış çevresi boyunca iç kenar renk yastığı
+      ag.renk(col, 0.08, 0.34); iceri(kara, 10.5, 5.2, 150); iceri(kiyi, 10.5, 5.2, 150);
+
+      // 2) Okyanus kıyısı: ittifaktaysa dışta pakt rengi, içte kendi rengi
+      if (pakt) {
+        ag.renk(0x04080f, 0.72); hepsi(kiyi, 4.8, 0);
+        ag.renk(pactCol, 0.96); hepsi(kiyi, 2.4, 0);
+        ag.renk(col, 0.94); iceri(kiyi, 2.0, 5.4, 145);
+      } else {
+        ag.renk(0x04080f, 0.65); hepsi(kiyi, 3.8, 0);
+        ag.renk(col, 0.96); hepsi(kiyi, 1.65, 0.75);
       }
 
-      // 1) UZAK HARİTA 2-KATMANLI POLİTİK TOPRAK BOYAMASI:
-      //    Katman A: Yeşil çayır baskınlığını kıran koyu haritacı arduvazı (3B dağ/orman kabartması net kalır).
-      //    Katman B: Krallığın saf yüksek kontrastlı rengi (kahverengileşme sıfır, her krallık anında ayırt edilir!).
-      if (farWashA > 0.004) {
-        const fillA = isMe ? Math.min(0.64, farWashA * 1.07) : farWashA;
-        for (let zid = 0; zid < c.zones.length; zid++) {
-          if (store.zoneOwners[zid] === pid) {
-            highlightZone(g, zid, 0x0d121a, baseNeutralA);
-            highlightZone(g, zid, col, fillA);
-          }
+      // 3) Kara sınırı: ittifakın dış cephesi pakt rengiyle, iki müttefikin arası kesikli dostluk hattı ve ortak mühürle
+      if (pakt) {
+        const dis = [], ortakK = [];
+        for (const y of kara) {
+          const o = pl[sahip(sahip(y.a) === pid ? y.b : y.a)];
+          (o && o.id !== pid && o.teamId === player.teamId ? ortakK : dis).push(y);
         }
-        // Aynı oyuncunun kendi iç bölge dikişlerine zarif haritacı eyalet çizgisi
-        const internalOwnEdges = edges.filter((e) => e.zoneB >= 0 && ownerOf(e.zoneA) === pid && ownerOf(e.zoneB) === pid);
-        if (internalOwnEdges.length) {
-          g.lineStyle(1.1 * px, 0x050a11, stratT * 0.28);
-          for (const ie of internalOwnEdges) strokeScaled(g, ie.path);
-          g.lineStyle(0.70 * px, 0xffffff, stratT * 0.20);
-          for (const ie of internalOwnEdges) strokeScaled(g, ie.path);
+        ag.renk(pactCol, 0.24, 0.12); hepsi(dis, yakin ? 9.5 : 8.2, 0, false);
+        ag.renk(0x04080f, 0.84); hepsi(dis, yakin ? 5.6 : 4.8, 0);
+        ag.renk(pactCol, 1); hepsi(dis, yakin ? 3.1 : 2.65, 0);
+        ag.renk(0x04080f, 0.76); iceri(dis, isMe ? 4.2 : 3.6, 6.4, 180);
+        ag.renk(col, 0.98); iceri(dis, isMe ? 2.45 : 2.15, 6.4, 180);
+
+        ag.renk(col, 0.92); iceri(ortakK, 2.0, 4.6, 130);
+        for (const y of ortakK) {
+          const oteki = sahip(y.a) === pid ? sahip(y.b) : sahip(y.a);
+          if (pid >= oteki) continue;
+          ag.renk(0x04080f, 0.70); ag.cizgi(y, 3.8, 0, null, 0, 0, true);
+          ag.renk(pactCol, 0.98); ag.cizgi(y, 2.2, 0, null, 0, 0, true);
+          const o = (y.n >> 1) * 5;
+          muhur.push({ wx: y.k[o], wy: y.k[o + 1], pactCol, colA: col, colB: hexToInt(pl[oteki]?.color) });
         }
+      } else {
+        // Koyu dış çerçeve iki komşu rengi keskin ayırır
+        const en = isMe ? 2.55 : 2.15;
+        ag.renk(0x04080f, 0.80); hepsi(kara, en + 2.4, 0.75);
+        ag.renk(col, 1); hepsi(kara, en, 0.75);
       }
 
-      // İmparatorluğun en dış çevresi boyunca zengin iç kenar renk yastığı
-      if (cushionA > 0.02) {
-        const cushInset = Math.min(150, 5.2 * px);
-        g.lineStyle(10.5 * px, col, cushionA);
-        for (const e of borderEdges) {
-          const myZ = ownerOf(e.zoneA) === pid ? e.zoneA : e.zoneB;
-          strokeInsetTowardZone(g, e.path, myZ, cushInset);
-        }
-      }
+      // 4) Sınır köşe mühürleri (izometrik elips)
+      const r = yakin ? 3.6 : 2.9, cerceve = pakt ? pactCol : isMe || isLeader ? 0xd8b366 : col;
+      const tas = (y, no, o) => {
+        if (koseGoren[no] === sira) return;
+        koseGoren[no] = sira;
+        ag.renk(pakt ? col : 0x162330, 0.95); ag.daire(y.k[o], y.k[o + 1], r, ISO_ELLIPSE);
+        ag.renk(cerceve, 0.98); ag.halka(y.k[o], y.k[o + 1], r, 1.25, ISO_ELLIPSE);
+      };
+      for (const y of kara) { tas(y, y.uc0, 0); tas(y, y.uc1, (y.n - 1) * 5); }
+    }
+  },
 
-      // 2) Okyanus kıyısı: ittifaktaysa dışta parlak Pakt rengi + içte kendi krallık rengi
-      if (coastEdges.length) {
-        if (hasAlliance) {
-          const insetC = Math.min(145, 5.4 * px);
-          g.lineStyle(4.8 * px, 0x04080f, 0.72);
-          for (const e of coastEdges) strokeScaled(g, e.path);
-          g.lineStyle(2.4 * px, pactCol, 0.96);
-          for (const e of coastEdges) strokeScaled(g, e.path);
-          g.lineStyle(2.0 * px, col, 0.94);
-          for (const e of coastEdges) {
-            const myZ = ownerOf(e.zoneA) === pid ? e.zoneA : e.zoneB;
-            strokeInsetTowardZone(g, e.path, myZ, insetC);
-          }
-        } else {
-          g.lineStyle(3.8 * px, 0x04080f, 0.65);
-          for (const e of coastEdges) strokeScaled(g, e.path);
-          g.lineStyle((1.65 + stratT * 0.75) * px, col, 0.96);
-          for (const e of coastEdges) strokeScaled(g, e.path);
-        }
-      }
-
-      // 3) Kara sınırları:
-      //    • İttifak Dış Cephesi -> Tüm ittifak bloğunu saran parlak PAKT SÜPER-SINIRI + içeride krallığın KENDİ RENGİ!
-      //    • İki Müttefik Arası Ortak Sınır -> Düşman duvarı yerine kesikli şık Pakt Antlaşma Hattı + Mühür!
-      if (landEdges.length) {
-        if (hasAlliance) {
-          const insetL = Math.min(180, 6.4 * px);
-          const extAllyEdges = [];
-          const sharedAllyEdges = [];
-          for (const e of landEdges) {
-            const myZ = ownerOf(e.zoneA) === pid ? e.zoneA : e.zoneB;
-            const otherZ = myZ === e.zoneA ? e.zoneB : e.zoneA;
-            const otherPid = ownerOf(otherZ);
-            const otherP = otherPid ? store.players?.[otherPid] : null;
-            if (otherP && otherP.id !== pid && otherP.teamId === player.teamId) {
-              sharedAllyEdges.push({ e, myZ, otherPid });
-            } else {
-              extAllyEdges.push({ e, myZ });
-            }
-          }
-
-          // A) İttifak Dış Bloğu Süper-Sınırı (koyu obsidyen hendek + parlak Pakt hattı)
-          if (extAllyEdges.length) {
-            g.lineStyle((isMe || isMyAlly ? 9.5 : 8.2) * px, pactCol, 0.24 + stratT * 0.12);
-            for (const { e } of extAllyEdges) strokeScaled(g, e.path);
-            g.lineStyle((isMe || isMyAlly ? 5.6 : 4.8) * px, 0x04080f, 0.84);
-            for (const { e } of extAllyEdges) strokeScaled(g, e.path);
-            g.lineStyle((isMe || isMyAlly ? 3.1 : 2.65) * px, pactCol, 1.0);
-            for (const { e } of extAllyEdges) strokeScaled(g, e.path);
-
-            // İç paralel şerit: bu bölgenin asıl sahibi olan krallığın kendi rengi!
-            for (const { e, myZ } of extAllyEdges) {
-              g.lineStyle((isMe ? 4.2 : 3.6) * px, 0x04080f, 0.76);
-              strokeInsetTowardZone(g, e.path, myZ, insetL);
-              g.lineStyle((isMe ? 2.45 : 2.15) * px, col, 0.98);
-              strokeInsetTowardZone(g, e.path, myZ, insetL);
-            }
-          }
-
-          // B) İki müttefikin birbirine değen iç dostluk sınırı (kesikli pakt dikişi + ortak mühür)
-          if (sharedAllyEdges.length) {
-            const innerSeamInset = insetL * 0.72;
-            for (const { e, myZ, otherPid } of sharedAllyEdges) {
-              g.lineStyle(2.0 * px, col, 0.92);
-              strokeInsetTowardZone(g, e.path, myZ, innerSeamInset);
-              if (pid < otherPid) {
-                g.lineStyle(3.8 * px, 0x04080f, 0.70);
-                strokeDashedScaled(g, e.path, 11 * px, 7 * px);
-                g.lineStyle(2.2 * px, pactCol, 0.98);
-                strokeDashedScaled(g, e.path, 11 * px, 7 * px);
-                const mid = e.path[Math.floor(e.path.length / 2)];
-                if (mid) {
-                  sharedSeamSeals.push({
-                    wx: mid[0] * WORLD_SCALE,
-                    wy: mid[1] * WORLD_SCALE,
-                    pactCol,
-                    colA: col,
-                    colB: hexToInt(store.players?.[otherPid]?.color),
-                  });
-                }
-              }
-            }
-          }
-        } else {
-          // Tekil (ittifaksız) krallık sınırı — koyu obsidyen dış çerçeve sayesinde iki komşu renk jilet gibi ayrılır!
-          const wMain = (isMe ? 2.55 : 2.15) + stratT * 0.75;
-          g.lineStyle((wMain + 2.4) * px, 0x04080f, 0.80);
-          for (const e of landEdges) strokeScaled(g, e.path);
-          g.lineStyle(wMain * px, col, 1.0);
-          for (const e of landEdges) strokeScaled(g, e.path);
-        }
-
-        // 4) İzometrik (0.62) Sınır Köşe Mühürleri
-        const seenVerts = new Set();
-        const rW = (isMe || isMyAlly ? 3.6 : 2.9) * px;
-        const rH = rW * ISO_ELLIPSE;
-        for (const e of landEdges) {
-          if (!e.path?.length) continue;
-          for (const pt of [e.path[0], e.path[e.path.length - 1]]) {
-            const vk = `${Math.round(pt[0])},${Math.round(pt[1])}`;
-            if (seenVerts.has(vk)) continue;
-            seenVerts.add(vk);
-            const vx = pt[0] * WORLD_SCALE, vy = pt[1] * WORLD_SCALE;
-            g.fillStyle(hasAlliance ? col : 0x162330, 0.95);
-            g.fillEllipse(vx, vy, rW * 2, rH * 2);
-            g.lineStyle(1.25 * px, hasAlliance ? pactCol : (isMe || isLeader ? 0xd8b366 : col), 0.98);
-            g.strokeEllipse(vx, vy, rW * 2, rH * 2);
-          }
+  /** Stratejik ittifak katmanı (yalnız uzak harita): ortak sınırların ortasında çift renkli mühür, müttefik krallıkların arasında yay */
+  _stratejiKur() {
+    const ag = this.strategicBorderGfx?.ag;
+    if (!ag) return;
+    ag.oran = siyasiOran;
+    ag.bosalt();
+    for (const m of this._muhur) {
+      ag.renk(0x09131e, 0, 0.92); ag.daire(m.wx, m.wy, 6.8);
+      ag.renk(m.colA, 0, 0.95); ag.daire(m.wx, m.wy, 5.4, 1, 4, 12);
+      ag.renk(m.colB, 0, 0.95); ag.daire(m.wx, m.wy, 5.4, 1, 12, 20);
+      ag.renk(m.pactCol, 0, 0.98); ag.halka(m.wx, m.wy, 6, 1.8);
+    }
+    for (const aly of store.alliances || []) {
+      const uye = (aly.members || []).filter((id) => store.players?.[id] && !store.players[id].eliminated).map((id) => this._computeEmpireCenter(id));
+      if (uye.length < 2) continue;
+      const renk = hexToInt(aly.color || '#5effd8');
+      for (let i = 0; i < (uye.length === 2 ? 1 : uye.length); i++) {
+        const a = uye[i], b = uye[(i + 1) % uye.length];
+        const mx = (a.wx + b.wx) / 2, my = (a.wy + b.wy) / 2 - Math.min(420, Math.hypot(b.wx - a.wx, b.wy - a.wy) * 0.14);
+        for (let s = 0; s < 18; s += 2) {
+          const P = [];
+          for (const t of [s / 18, (s + 1) / 18]) P.push((1 - t) ** 2 * a.wx + 2 * (1 - t) * t * mx + t * t * b.wx, (1 - t) ** 2 * a.wy + 2 * (1 - t) * t * my + t * t * b.wy);
+          const y = yolKur(P);
+          ag.renk(0x050c14, 0, 0.42); ag.cizgi(y, 3.6, 0);
+          ag.renk(renk, 0, 0.78); ag.cizgi(y, 2.1, 0);
         }
       }
     }
+  },
 
-    // 5) STRATEJİK İTTİFAK KATMANI (sg @ depth 9200):
-    //    • Komşu müttefik sınırlarının ortasında çift renkli Pakt Mührü
-    //    • Uzak haritada (stratT > 0.2) aynı ittifaktaki krallık merkezlerini birbirine bağlayan zarif Pakt Antlaşma Yayları!
-    if (sg && stratT > 0.12) {
-      for (const seal of sharedSeamSeals) {
-        const sr = 5.4 * px;
-        sg.fillStyle(0x09131e, 0.92 * stratT).fillCircle(seal.wx, seal.wy, sr + 1.4 * px);
-        sg.fillStyle(seal.colA, 0.95 * stratT).slice(seal.wx, seal.wy, sr, Phaser.Math.DegToRad(90), Phaser.Math.DegToRad(270), false).fillPath();
-        sg.fillStyle(seal.colB, 0.95 * stratT).slice(seal.wx, seal.wy, sr, Phaser.Math.DegToRad(-90), Phaser.Math.DegToRad(90), false).fillPath();
-        sg.lineStyle(1.8 * px, seal.pactCol, 0.98 * stratT).strokeCircle(seal.wx, seal.wy, sr + 0.6 * px);
-      }
-
-      const alliances = (store.alliances || []).filter((a) => Array.isArray(a.members) && a.members.length >= 2);
-      for (const aly of alliances) {
-        const pactInt = hexToInt(aly.color || '#5effd8');
-        const centers = aly.members
-          .filter((id) => store.players?.[id] && !store.players[id].eliminated)
-          .map((id) => this._computeEmpireCenter(id));
-        if (centers.length < 2) continue;
-
-        for (let i = 0; i < centers.length; i++) {
-          const a = centers[i];
-          const b = centers[(i + 1) % centers.length];
-          if (centers.length === 2 && i === 1) break;
-          const mx = (a.wx + b.wx) * 0.5;
-          const my = (a.wy + b.wy) * 0.5 - Math.min(420, Math.hypot(b.wx - a.wx, b.wy - a.wy) * 0.14);
-          const steps = 18;
-          for (let s = 0; s < steps; s++) {
-            if (s % 2 === 1) continue; // Kesikli zarif diplomasi yayı
-            const t0 = s / steps, t1 = (s + 1) / steps;
-            const qx0 = (1 - t0) ** 2 * a.wx + 2 * (1 - t0) * t0 * mx + t0 ** 2 * b.wx;
-            const qy0 = (1 - t0) ** 2 * a.wy + 2 * (1 - t0) * t0 * my + t0 ** 2 * b.wy;
-            const qx1 = (1 - t1) ** 2 * a.wx + 2 * (1 - t1) * t1 * mx + t1 ** 2 * b.wx;
-            const qy1 = (1 - t1) ** 2 * a.wy + 2 * (1 - t1) * t1 * my + t1 ** 2 * b.wy;
-            sg.lineStyle(3.6 * px, 0x050c14, 0.42 * stratT);
-            sg.beginPath(); sg.moveTo(qx0, qy0); sg.lineTo(qx1, qy1); sg.strokePath();
-            sg.lineStyle(2.1 * px, pactInt, 0.78 * stratT);
-            sg.beginPath(); sg.moveTo(qx0, qy0); sg.lineTo(qx1, qy1); sg.strokePath();
-          }
-        }
-      }
+  /** Kıyı seçiminde imlecin altındaki boş başlangıç kıyısı */
+  _kiyiVurgusu() {
+    const ov = this.overlayGfx, c = store.continent;
+    if (!ov) return;
+    const hz = store.mode === 'landing' && this.hoverZoneId >= 0 ? c.zones[this.hoverZoneId] : null;
+    const zid = hz?.isSpawn && store.slots[hz.spawnSlot] === null ? hz.id : -1;
+    const px = Phaser.Math.Clamp(1 / this.cameras.main.zoom, 1.2, 44);
+    if (zid === this._vurgu && (zid < 0 || Math.abs(px / this._vurguPx - 1) < 0.08)) return;
+    this._vurgu = zid; this._vurguPx = px;
+    ov.clear();
+    if (zid < 0) return;
+    ov.fillStyle(0xe8c36e, 0.14).lineStyle(2.0 * px, 0xf2cf78, 0.64).beginPath();
+    for (let i = 0; i < hz.poly.length; i++) {
+      const x = hz.poly[i][0] * WORLD_SCALE, y = hz.poly[i][1] * WORLD_SCALE;
+      if (i === 0) ov.moveTo(x, y); else ov.lineTo(x, y);
     }
+    ov.closePath().fillPath().strokePath();
   },
 
   _drawNameplate(slotObj, labelText, shieldColorInt, isLeader, isMe, isOpen, pactColorInt = null, isMyAlly = false) {
@@ -412,8 +299,9 @@ export default {
     if (slotObj.lastKey === key) return;
     slotObj.lastKey = key;
 
+    const yaziRengi = isOpen ? '#8bf2d2' : isMe ? '#fce39c' : isMyAlly ? '#a7f3d0' : '#f4ecd8';
+    if (slotObj.txt.style.color !== yaziRengi) slotObj.txt.setColor(yaziRengi);   // her yazım metni baştan çizer
     slotObj.txt.setText(labelText);
-    slotObj.txt.setStyle({ color: isOpen ? '#8bf2d2' : isMe ? '#fce39c' : isMyAlly ? '#a7f3d0' : '#f4ecd8' });
     const tw = Math.max(66, slotObj.txt.width);
     const padL = pactColorInt ? 44 : 36, padR = 14, h = 36;
     const w = padL + tw + padR;
@@ -507,8 +395,8 @@ export default {
     if (slotObj.lastKey === key) return;
     slotObj.lastKey = key;
 
+    if (slotObj.txt.style.color !== '#fff8dc') slotObj.txt.setColor('#fff8dc');
     slotObj.txt.setText(`${pactName} · ${memberCount}/3`);
-    slotObj.txt.setStyle({ color: '#fff8dc' });
     const tw = Math.max(78, slotObj.txt.width);
     const dotsW = memberColorsInt.length * 13;
     const padL = 24 + dotsW, padR = 14, h = 34;
@@ -551,118 +439,101 @@ export default {
 
   _syncAllianceBanners() {
     if (!this.allianceLabels?.length) return;
-    const z = this.cameras.main?.zoom || 0.25;
-    const show = store.mode === 'playing' && z < 0.175;
-    const alliances = show
-      ? (store.alliances || []).filter((a) => Array.isArray(a.members) && a.members.length >= 2)
-      : [];
+    const z = this.cameras.main.zoom, etiket = this.allianceLabels;
+    const alliances = store.mode === 'playing' && z < 0.175 ? store.alliances || [] : [];
     const scale = Phaser.Math.Clamp(0.62 / Math.max(0.020, z), 0.82, 20);
     const alpha = Phaser.Math.Clamp((0.175 - z) / 0.055, 0, 1);
 
-    for (let i = 0; i < this.allianceLabels.length; i++) {
-      const slot = this.allianceLabels[i];
-      if (!slot?.cont) continue;
-      if (i >= alliances.length) {
-        slot.cont.setVisible(false);
-        continue;
+    let i = 0;
+    for (let a = 0; a < alliances.length && i < etiket.length; a++) {
+      const aly = alliances[a], members = aly.members;
+      let n = 0, cx = 0, cy = 0;
+      for (let k = 0; Array.isArray(members) && k < members.length; k++) {
+        const p = store.players?.[members[k]];
+        if (!p || p.eliminated) continue;
+        const ec = this._computeEmpireCenter(p.id);
+        n++; cx += ec.wx; cy += ec.wy;
       }
-      const aly = alliances[i];
-      const activeMembers = aly.members
-        .map((id) => store.players?.[id])
-        .filter((p) => p && !p.eliminated);
-      if (activeMembers.length < 2) {
-        slot.cont.setVisible(false);
-        continue;
-      }
-      let cx = 0, cy = 0;
-      for (const m of activeMembers) {
-        const ec = this._computeEmpireCenter(m.id);
-        cx += ec.wx; cy += ec.wy;
-      }
-      cx /= activeMembers.length;
-      cy = cy / activeMembers.length - 185;
+      if (n < 2) continue;
+      cx /= n; cy = cy / n - 185;
 
       // Krallık etiketleri, ordu kalkanları ve diğer pakt sancaklarıyla çakışmayı önle
-      const sepX = 168 * scale, sepY = 35 * scale;
+      const sepX = 168 * scale, sepY = 35 * scale, hits = this._armyMarkerHits;
       for (let pass = 0; pass < 3; pass++) {
-        for (let s = 0; s < 8; s++) {
-          const sl = this.slotLabels?.[s]?.cont;
-          if (!sl || !sl.visible) continue;
-          if (Math.abs(cx - sl.x) < sepX && Math.abs(cy - sl.y) < sepY) {
-            cy = sl.y + (cy <= sl.y ? -sepY : sepY);
-          }
+        for (let s = 0; s < this.slotLabels.length; s++) {
+          const sl = this.slotLabels[s]?.cont;
+          if (sl?.visible && Math.abs(cx - sl.x) < sepX && Math.abs(cy - sl.y) < sepY) cy = sl.y + (cy <= sl.y ? -sepY : sepY);
         }
         for (let j = 0; j < i; j++) {
-          const prev = this.allianceLabels[j]?.cont;
-          if (!prev || !prev.visible) continue;
-          if (Math.abs(cx - prev.x) < sepX && Math.abs(cy - prev.y) < sepY) {
-            cy = prev.y + (cy <= prev.y ? -sepY : sepY);
-          }
+          const prev = etiket[j]?.cont;
+          if (prev?.visible && Math.abs(cx - prev.x) < sepX && Math.abs(cy - prev.y) < sepY) cy = prev.y + (cy <= prev.y ? -sepY : sepY);
         }
-        if (this._armyMarkerHits?.length) {
-          for (const hm of this._armyMarkerHits) {
-            if (Math.abs(cx - hm.cx) < 105 * scale && Math.abs(cy - hm.cy) < 32 * scale) {
-              cy = hm.cy + (cy < hm.cy ? -33 * scale : 33 * scale);
-            }
-          }
+        for (let h = 0; hits && h < hits.length; h++) {
+          const hm = hits[h];
+          if (Math.abs(cx - hm.cx) < 105 * scale && Math.abs(cy - hm.cy) < 32 * scale) cy = hm.cy + (cy < hm.cy ? -33 * scale : 33 * scale);
         }
       }
 
-      const pactInt = hexToInt(aly.color || '#38f9d7');
-      const mCols = activeMembers.map((m) => hexToInt(m.color));
-      this._drawAllianceCrestPlate(slot, aly.name || 'İttifak', pactInt, mCols, activeMembers.length);
+      const slot = etiket[i++];
+      if (!slot?.cont) continue;
+      // Levha yalnız içerik değişince çizilir
+      const surum = this._siyasetSurum;
+      if (slot.aly !== aly.id || slot.surum !== surum || slot.lastKey === '') {
+        slot.aly = aly.id; slot.surum = surum;
+        const canli = members.map((id) => store.players?.[id]).filter((p) => p && !p.eliminated);
+        this._drawAllianceCrestPlate(slot, aly.name || 'İttifak', hexToInt(aly.color || '#38f9d7'), canli.map((m) => hexToInt(m.color)), canli.length);
+      }
       slot.cont.setPosition(cx, cy).setScale(scale).setAlpha(alpha).setVisible(alpha > 0.02);
     }
+    for (; i < etiket.length; i++) etiket[i]?.cont?.setVisible(false);
   },
 
+  /** Krallık ad levhaları: kıyı seçiminde ve uzak bakışta görünür, yakında gizlidir */
   _syncSlotLabels() {
     const c = store.continent;
     if (!c) return;
-    const z = this.cameras.main?.zoom || 0.25;
-    const isStrategic = store.mode === 'playing' && z < 0.175;
-    const lblScale = Phaser.Math.Clamp((store.mode === 'playing' ? 0.66 : 0.72) / Math.max(0.020, z), 0.78, 22);
-
-    for (let s = 0; s < this.slotLabels.length; s++) {
-      const zid = c.spawnZoneIds[s];
-      const homeZ = c.zones[zid];
-      const pid = store.slots[s];
-      const lbl = this.slotLabels[s];
-      if (!lbl) continue;
-      if (!homeZ) { lbl.cont.setVisible(false); continue; }   // bu haritada olmayan yuva (2/3/6 kişilik)
-
-      if (pid && store.players[pid] && !store.players[pid].eliminated) {
-        const p = store.players[pid];
-        const emp = this._computeEmpireCenter(pid);
-        let posX = isStrategic ? emp.wx : homeZ.cx * WORLD_SCALE;
-        let posY = isStrategic ? (emp.wy + 260) : (homeZ.cy * WORLD_SCALE + 260);
-        if (isStrategic && this._armyMarkerHits?.length) {
-          for (let pass = 0; pass < 2; pass++) {
-            for (const hm of this._armyMarkerHits) {
-              if (Math.abs(posX - hm.cx) < 105 * lblScale && Math.abs(posY - hm.cy) < 31 * lblScale) {
-                posY = hm.cy + 33 * lblScale;
-              }
-            }
+    const z = this.cameras.main.zoom, playing = store.mode === 'playing', n = this.slotLabels.length;
+    const acik = !playing || z < 0.20, isStrategic = playing && z < 0.175;
+    if (acik || this._etiketAcik !== false) {
+      this._etiketAcik = acik;
+      const scale = Phaser.Math.Clamp(0.66 / Math.max(0.020, z), 0.82, 22);
+      const alpha = playing ? Phaser.Math.Clamp((0.20 - z) / 0.07, 0, 1) : 1;
+      for (let s = 0; s < n; s++) {
+        const lbl = this.slotLabels[s], pid = store.slots[s], homeZ = c.zones[c.spawnZoneIds[s]];   // bu haritada olmayan yuva (2/3/6 kişilik): homeZ yok
+        if (!lbl?.cont) continue;
+        const p = pid && homeZ ? store.players[pid] : null;
+        if (!acik || !p || p.eliminated) { lbl.cont.setVisible(false); continue; }
+        const emp = isStrategic ? this._computeEmpireCenter(pid) : null, hits = this._armyMarkerHits;
+        const x = emp ? emp.wx : homeZ.cx * WORLD_SCALE;
+        let y = (emp ? emp.wy : homeZ.cy * WORLD_SCALE) + 260;
+        for (let pass = 0; pass < 2 && emp; pass++) {
+          for (let h = 0; hits && h < hits.length; h++) {
+            const hm = hits[h];
+            if (Math.abs(x - hm.cx) < 105 * scale && Math.abs(y - hm.cy) < 31 * scale) y = hm.cy + 33 * scale;
           }
         }
-        lbl.cont.setPosition(posX, posY);
-
-        const isMe = pid === store.myPlayerId;
-        const isMyAlly = this._isAllyOwner(pid);
-        const isLeader = pid === store.leaderId;
-        const pactInt = (p.allianceId && p.allianceColor) ? hexToInt(p.allianceColor) : null;
-        let plateTitle = p.nickname;
-        if (store.mode === 'playing') {
-          if (isMyAlly) plateTitle = `${p.nickname} · ${emp.count}B · ${p.army ?? 0}`;
-          else if (emp.count >= 2) plateTitle = `${p.nickname} · ${emp.count} Bölge`;
-        }
-        lbl.cont.setVisible(true);
-        this._drawNameplate(lbl, plateTitle, hexToInt(p.color), isLeader, isMe, false, pactInt, isMyAlly);
-      } else {
-        // BOŞ KIYI yazı plakası kaldırıldı — boş kıyılarda yalnızca metinsiz Bronz/Altın Liman-Kalkan Madalyonu çizilir!
-        lbl.lastKey = '';
-        lbl.cont.setVisible(false);
+        this._levhaYaz(s);
+        lbl.cont.setPosition(x, y).setScale(scale).setAlpha(alpha).setVisible(true);
       }
+    } else if (performance.now() - (this._etiketT || 0) > 250) {
+      // Yakında levhalar gizli: yazıları sırayla (saniyede dört) güncel tutulur ki uzaklaşınca hepsi aynı karede çizilmesin
+      this._etiketT = performance.now();
+      this._etiketSira = ((this._etiketSira || 0) + 1) % n;
+      this._levhaYaz(this._etiketSira);
     }
     this._syncAllianceBanners();
+  },
+
+  /** Levhanın yazısını ve çerçevesini, gösterdiği değerlerden biri değiştiyse yeniden çizer */
+  _levhaYaz(s) {
+    const lbl = this.slotLabels[s], pid = store.slots[s], p = pid && store.players[pid];
+    if (!lbl?.cont || !p || p.eliminated) return;
+    const isMe = pid === store.myPlayerId, isMyAlly = this._isAllyOwner(pid), isLeader = pid === store.leaderId, playing = store.mode === 'playing';
+    const bolge = playing ? this._computeEmpireCenter(pid).count : 0, ordu = playing && isMyAlly ? p.army ?? 0 : -1;
+    const pact = p.allianceId && p.allianceColor ? p.allianceColor : null;
+    if (lbl.lastKey && lbl.pid === pid && lbl.ad === p.nickname && lbl.bolge === bolge && lbl.ordu === ordu && lbl.pact === pact && lbl.renk === p.color && lbl.lider === isLeader && lbl.ben === isMe) return;
+    lbl.pid = pid; lbl.ad = p.nickname; lbl.bolge = bolge; lbl.ordu = ordu; lbl.pact = pact; lbl.renk = p.color; lbl.lider = isLeader; lbl.ben = isMe;
+    const baslik = ordu >= 0 ? `${p.nickname} · ${bolge}B · ${ordu}` : bolge >= 2 ? `${p.nickname} · ${bolge} Bölge` : p.nickname;
+    this._drawNameplate(lbl, baslik, hexToInt(p.color), isLeader, isMe, false, pact ? hexToInt(pact) : null, isMyAlly);
   },
 };

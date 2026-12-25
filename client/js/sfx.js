@@ -461,7 +461,7 @@ export function unlockAudio() {
   if (!c) return;
   if (!unlocked) {
     unlocked = true;
-    preloadAll();
+    setTimeout(preloadAll, 0);      // ilk tıklamanın karesi beklemesin
   }
   startMusic();
 }

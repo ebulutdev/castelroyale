@@ -8,6 +8,9 @@ export const IS_MOBILE =
 /** Harita dokusu anahtarı: farklı haritaların karoları Phaser önbelleğinde çakışmasın */
 export const mapKey = (k, mapId = store.mapId) => `${mapId}_${k}`;
 
+// Dokuya yazılacak tuval işlemcide boyanır: ekran kartında boyanan tuvalin her aktarımı ekran kartı sürecini ~80 ms tutuyordu
+export const TUVAL = { willReadFrequently: true };
+
 export const store = {
   profile: null,
   continentId: null,
@@ -21,7 +24,6 @@ export const store = {
   contestedZones: [],
   players: {},
   structures: [],
-  regiments: [],
   units: [],
   wolfDens: [],
   alliances: [],
@@ -38,7 +40,6 @@ export const store = {
   stormRing: 0,
   leaderId: null,
   selectedZoneId: null,
-  selectedRegimentId: null,
   selectedUnitIds: new Set(),
   // Varsayılan 'pan' = parmakla / fareyle haritayı serbestçe sağa-sola kaydır!
   // 'box' = tek seferlik birleşik kutu seçimi (asker + yapı), bırakınca otomatik 'pan'a döner!
@@ -91,7 +92,6 @@ export const store = {
   closeTray: () => {},
   onSelectionChanged: () => {},
   onDemolishChanged: () => {},
-  onZoneSelected: () => {},
   onWolfRaid: () => {},
   onUnderAttack: () => {},
   onZoneChanged: () => {},

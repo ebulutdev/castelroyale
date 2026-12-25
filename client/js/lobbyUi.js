@@ -4,6 +4,7 @@
 import { Router } from './ui/router.js';
 import { Intents, initIntents } from './ui/intents.js';
 import { initLayout } from './ui/layout.js';
+import { qualityPanel } from './ui/kalite.js';
 
 const DURATIONS = [
   { key: 'short', label: '8 dk', title: 'Kısa maç · hızlı ekonomi' },
@@ -11,7 +12,6 @@ const DURATIONS = [
   { key: 'long', label: '18 dk', title: 'Uzun maç · yavaş ekonomi' },
 ];
 const FALLBACK_COLORS = ['#c0392b', '#2f6fb5', '#d4a017', '#3c8d3a', '#8e44ad', '#d35400', '#16a085', '#7f8c8d'];
-const STATE_LABEL = { lobby: 'Bekliyor', countdown: 'Başlıyor', deploy: 'Yer seçimi', running: 'Savaşta', ended: 'Bitti' };
 
 let ctx = null; // { getSocket, store, showToast, haptic, onGoHome, sfx }
 let root = null;
@@ -483,6 +483,7 @@ function toggleGameMenu() {
     h('div', { class: 'parchment confirm-card game-menu' },
       h('h3', { text: 'SEFER MENÜSÜ' }),
       inkBtn('Devam Et', { cls: 'war wide', onclick: close }),
+      qualityPanel(),
       inLobby ? inkBtn('Seferden Ayrıl', { cls: 'danger wide', onclick: () => { close(); confirmLeave(); } }) : null));
   gameMenuEl.addEventListener('click', (e) => { if (e.target === gameMenuEl) close(); });
   document.body.append(gameMenuEl);

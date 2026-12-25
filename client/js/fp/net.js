@@ -18,6 +18,7 @@ const DEAD_M = 0.12;                    // yuvarlama ve tik kayması: düzeltme 
 const SNAP_M = 8;                       // yumuşatılamayacak kadar uzak: doğrudan taşı
 const GLIDE_M = 1.1;                    // bir pakette kapatılan en büyük parça
 const LATE_M = 2.5, LATE_PACKETS = 20;  // yol üstünde bu kadar gerilik, bu kadar paket (2 sn) hoş görülür
+const APART_M = 1;                      // bu kadar sapma 2 sn kapanmıyorsa araya engel girmiştir: süzülerek yetişilemez, doğrudan taşı
 const STM_DEAD = 3;                     // sunucu tam sayı ve en çok bir tik eski dayanıklılık yollar
 
 const seq = new Int32Array(RING);
@@ -26,7 +27,7 @@ const msg = { n: 0, x: 0, y: 0, fx: 0, fy: 1, r: 0, b: 0, s: 0, a: 0 };   // ba�
 
 let motion = null, live = false, n = 0;
 let sentAt = 0, nextAt = 0, sx = 0, sz = 0, syaw = 0;
-let late = 0, lastPn = 0;
+let late = 0, apart = 0, lastPn = 0;
 let stSeq = 0, stAt = 0;                 // elimizdeki son paketin sırası ve geldiği an: sunucu ekrandaki dünyanın yaşını bundan bilir
 
 /** Ölçüm: rtt ms (tik beklemesi dahil), err m (son sapma), maxErr, sent (paket), corrections, snaps */
@@ -76,9 +77,10 @@ function place(i, x, z) {
   const ex = x - rx[i], ez = z - rz[i], d = hypot(ex, ez);
   stats.err = d;
   if (d > stats.maxErr) stats.maxErr = d;
+  if (d <= DEAD_M * 2) apart = 0;
   if (d <= DEAD_M) late = 0;
   else if (late < LATE_PACKETS && onPath(i, x, z)) late++;
-  else if (d > SNAP_M) { correct(ex, ez, true); stats.snaps++; }
+  else if (d > SNAP_M || (++apart > LATE_PACKETS && d > APART_M)) { correct(ex, ez, true); stats.snaps++; apart = 0; }
   else {
     // Paket başına (10 Hz) kapanan pay: küçük sapma görünmez, büyüğü koşu hızında bir süzülmedir
     const k = Math.min(d < 0.5 ? 0.15 : d < 2 ? 0.25 : 0.4, GLIDE_M / d);
@@ -96,7 +98,7 @@ export default {
     motion = null;
     for (let i = 0; i < ctx.modules.length; i++) if (ctx.modules[i].name === 'motion') motion = ctx.modules[i];
     live = false;
-    n = nextAt = late = lastPn = 0;
+    n = nextAt = late = apart = lastPn = 0;
     seq.fill(0);
     stats.rtt = stats.err = stats.maxErr = stats.sent = stats.corrections = stats.snaps = 0;
     msg.b = msg.r = 0;

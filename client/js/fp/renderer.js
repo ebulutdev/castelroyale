@@ -5,25 +5,33 @@
 //  * Ton eşleme son geçiştedir: malzemede toneMapped / colorspace ile uğraşma, doğrusal renk yaz. 1'den parlak değer bloom'a girer.
 //  * gl_PointSize ya da gl_FragCoord kullanan gölgelendirici: uniforms.uRes = stage.uRes (gerçek çizim boyutu, piksel).
 //  * Güneş: stage.sun (tek gölge veren ışık). sky.js yalnız stage.sunDir (güneşe doğru birim yön), sun.color, sun.intensity yazar.
-//  * Kalite: stage.quality hep aynı nesnedir; değişince quality.version artar.
+//  * Kalite: stage.quality hep aynı nesnedir; değişince quality.version artar. İki eksen vardır (perf.js): g ekran kartı, c işlemci.
+//    quality.tier üç değerlidir ('high' | 'balanced' | 'eco'); en alt kademede 'eco' kalır ve quality.min = true olur.
 //  * Son işlem ayarı: stage.post = { vignette, saturation, bloom, blur (0..1 hız bulanıklığı), hurt (0..1 kızıl kenar) }.
 import * as THREE from '../../vendor/three.module.js';
 import { store } from '../store.js';
-import { getSavedProfile } from '../perf.js';
+import { TIERS, getSavedProfile } from '../perf.js';
 import { hypot, clamp } from './mathpool.js';
 import { nextFrame, slicer } from './jobs.js';
 
-const PROFILES = {
-  // px: çizilecek en çok piksel; every: gölge kaç karede bir yenilenir (calm: kamera dururken); radius: gölge kutusunun yarı eni (m)
-  // unitFarDist: birlikler bu mesafeden sonra sade ağla; shadowDist: gerçek gölge veren birliklerin sınırı (sonrası yer dairesi)
-  high:     { px: 3.7e6, samples: 4, bloom: true,  shadowSize: 2048, radius: 30, every: 1, calm: 2, minScale: 0.6,  grass: 1,    drawDist: 170, unitHiDist: 20, unitFarDist: 42, shadowDist: 27 },
-  balanced: { px: 2.1e6, samples: 2, bloom: false, shadowSize: 1024, radius: 22, every: 2, calm: 3, minScale: 0.55, grass: 0.55, drawDist: 120, unitHiDist: 12, unitFarDist: 28, shadowDist: 19 },
-  eco:      { px: 1.0e6, samples: 0, bloom: false, shadowSize: 0,    radius: 0,  every: 1, calm: 1, minScale: 0.5,  grass: 0.2,  drawDist: 80,  unitHiDist: 7,  unitFarDist: 15, shadowDist: 0 },
-};
-// Çözünürlük en alta indiği halde yetişemeyen makinede kademe içi hafifleme (en çok 3 adım): gölgelendirici çeşidi değişmez, takılma olmaz
+// Ekran kartı ekseni. px: çizilecek en çok piksel; out: tuvalin en çok pikseli (altında son geçiş de sade); radius: gölge kutusunun yarı eni (m)
+const GPU = [
+  { px: 3.7e6,  out: 1e9,   samples: 4, bloom: true,  shadowSize: 2048, radius: 30, minScale: 0.6 },
+  { px: 2.1e6,  out: 1e9,   samples: 2, bloom: false, shadowSize: 1024, radius: 22, minScale: 0.6 },
+  { px: 1.0e6,  out: 2.1e6, samples: 0, bloom: false, shadowSize: 0,    radius: 0,  minScale: 0.65 },
+  { px: 0.42e6, out: 0.42e6, samples: 0, bloom: false, shadowSize: 0,   radius: 0,  minScale: 0.6 },
+];
+// İki eksenin kötüsü. every: gölge kaç karede bir yenilenir (calm: kamera dururken); unitFarDist: birlikler bu mesafeden sonra
+// sade ağla; shadowDist: gerçek gölge veren birliklerin sınırı (sonrası yer dairesi)
+const WORLD = [
+  { every: 1, calm: 2, grass: 1,    drawDist: 170, unitHiDist: 20, unitFarDist: 42, shadowDist: 27 },
+  { every: 2, calm: 3, grass: 0.55, drawDist: 120, unitHiDist: 12, unitFarDist: 28, shadowDist: 19 },
+  { every: 4, calm: 6, grass: 0.2,  drawDist: 80,  unitHiDist: 7,  unitFarDist: 15, shadowDist: 11 },
+  { every: 6, calm: 9, grass: 0.06, drawDist: 58,  unitHiDist: 4,  unitFarDist: 9,  shadowDist: 7 },
+];
+// Kademe içi hafifleme (en çok 3 adım): gölgelendirici çeşidi değişmez, takılma olmaz
 const RELIEF = { max: 3, grass: 0.55, dist: 0.85, units: 0.8 };
 const STEP = 0.08;             // uyarlamalı çözünürlüğün tek adımı
-const WINDOW_MS = 700;         // karar penceresi
 const RING = 512;
 
 // Gölge kutusunun kenarı sert bir çizgi gibi kesilmesin: son %15'te yumuşakça söner (yalnız ilk = PCF getShadow)
@@ -61,16 +69,18 @@ vec3 s(vec2 uv) { return texture2D(tex, clamp(uv, px * 0.5, uvMax - px * 0.5)).r
 void main() {
   vec2 uv = vUv * uvMax;
   vec3 c = s(uv);
+  #ifndef LITE
   // Kenar keskinliği; sonuç komşuların aralığını aşmaz (hale oluşmaz)
   vec3 n = s(uv + vec2(0.0, px.y)), e = s(uv + vec2(px.x, 0.0)), w = s(uv - vec2(px.x, 0.0)), d = s(uv - vec2(0.0, px.y));
   vec3 lo = min(c, min(min(n, d), min(e, w))), hi = max(c, max(max(n, d), max(e, w)));
   c = clamp(c + (c - (n + e + w + d) * 0.25) * sharpen, lo, hi);
+  #endif
   if (blur > 0.001) {                       // dalışta merkezden dışa hız bulanıklığı
     vec2 dir = (vec2(0.5) - vUv) * uvMax * blur * 0.16;
     for (int i = 1; i < 9; i++) c += s(uv + dir * (float(i) - 0.5 * fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.00584))))) / 8.0);
     c /= 9.0;
   }
-  #ifdef BLOOM
+  #ifndef LITE
     c += texture2D(bloomTex, vUv).rgb * bloom;
   #endif
   gl_FragColor = vec4(c, 1.0);
@@ -94,6 +104,7 @@ void main() {
  * begin(): isteğe bağlı; kare döngüsünün başında çağrılırsa stats.cpu bütün modüllerin süresini ölçer.
  */
 export function createStage({ hudParent }) {
+  const power = store.scene?.power;
   const canvas = document.createElement('canvas');
   canvas.id = 'fpCanvas';
   canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;visibility:hidden;touch-action:none';
@@ -126,7 +137,7 @@ export function createStage({ hudParent }) {
   scene.add(sun, sun.target);
   const sunDir = new THREE.Vector3(-0.45, 0.72, 0.52).normalize();
 
-  const quality = { tier: '', pixelRatio: 1, shadows: true, shadowSize: 0, grass: 1, drawDist: 0, unitHiDist: 0, unitFarDist: 0, shadowDist: 0, version: 0 };
+  const quality = { tier: '', min: false, pixelRatio: 1, shadows: true, shadowSize: 0, grass: 1, drawDist: 0, unitHiDist: 0, unitFarDist: 0, shadowDist: 0, version: 0 };
   const post = { vignette: 0.34, saturation: 1.08, bloom: 0.55, blur: 0, hurt: 0 };
   const uRes = { value: new THREE.Vector2(1, 1) };
   const stats = createStats(hudParent, renderer);
@@ -144,6 +155,9 @@ export function createStage({ hudParent }) {
     tex: { value: hdr.texture }, bloomTex: { value: bloomRt[0].texture }, px: { value: new THREE.Vector2() }, uvMax: { value: new THREE.Vector2() },
     vignette: { value: 0 }, saturation: { value: 1 }, bloom: { value: 0 }, blur: { value: 0 }, hurt: { value: 0 }, sharpen: { value: 0 }, aspect: { value: 1 }, seed: { value: 0 },
   });
+  const black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+  black.needsUpdate = true;
+  const lite = pass(FINAL, final.uniforms, { defines: { LITE: 1 } });   // en alt kademe: keskinleştirme ve parlama okuması yok
   const tri = new THREE.BufferGeometry();
   tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
   const quad = new THREE.Mesh(tri, final);
@@ -152,11 +166,12 @@ export function createStage({ hudParent }) {
   const depthMat = new THREE.MeshDepthMaterial();
   const blit = (material, rt) => { quad.material = material; renderer.setRenderTarget(rt); renderer.render(quad, quadCam); };
 
-  let prof = PROFILES.high;
-  let visible = false, firstFrame = false, lost = false, sizeDirty = true, warming = false;
+  let prof = GPU[0], world = WORLD[0], gLevel = 0, cLevel = 0;
+  let visible = false, firstFrame = false, lost = false, sizeDirty = true, warming = false, prewarmed = false;
   let relief = 0, shadowAge = 0;                // hafifleme adımı; son gölgeden beri geçen kare
   const shadowEye = new Float32Array(6);        // son gölgenin çizildiği kamera: konum + bakış
   let scale = 1, w = 1, h = 1, frame = 0;        // scale: uyarlamalı oran; w, h: gerçek çizim boyutu
+  let keepPx = 0;                               // kademe değişiminde korunacak piksel sayısı
 
   function applyViewport() {
     w = Math.max(2, Math.round(hdr.width * scale));
@@ -175,13 +190,16 @@ export function createStage({ hudParent }) {
     sizeDirty = false;
     const cw = Math.max(1, hudParent.clientWidth), ch = Math.max(1, hudParent.clientHeight);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const W = Math.round(cw * dpr), H = Math.round(ch * dpr);
+    const full = cw * dpr * ch * dpr, o = Math.min(1, Math.sqrt(prof.out / full));
+    const W = Math.round(cw * dpr * o), H = Math.round(ch * dpr * o);
     if (canvas.width !== W || canvas.height !== H) renderer.setSize(W, H, false);
     const k = Math.min(1, Math.sqrt(prof.px / (W * H)));
     const rw = Math.max(4, Math.round(W * k)), rh = Math.max(4, Math.round(H * k));
     if (hdr.samples !== prof.samples) { hdr.dispose(); hdr.samples = prof.samples; }
     hdr.setSize(rw, rh);
+    if (keepPx) { scale = clamp(Math.sqrt(keepPx / (rw * rh)), prof.minScale, 1); keepPx = 0; }
     bloomRt.forEach((rt, i) => rt.setSize(prof.bloom ? Math.max(1, rw >> (i + 2)) : 1, prof.bloom ? Math.max(1, rh >> (i + 2)) : 1));
+    final.uniforms.bloomTex.value = prof.bloom ? bloomRt[0].texture : black;
     camera.aspect = cw / ch;
     camera.updateProjectionMatrix();
     final.uniforms.aspect.value = cw / ch;
@@ -192,28 +210,77 @@ export function createStage({ hudParent }) {
   function applyRelief(n) {
     relief = n;
     const d = RELIEF.dist ** n, u = RELIEF.units ** n;
-    quality.grass = prof.grass * RELIEF.grass ** n; quality.drawDist = prof.drawDist * d;
-    quality.unitHiDist = prof.unitHiDist * u; quality.unitFarDist = prof.unitFarDist * u; quality.shadowDist = prof.shadowDist * d;
+    quality.grass = world.grass * RELIEF.grass ** n; quality.drawDist = world.drawDist * d;
+    quality.unitHiDist = world.unitHiDist * u; quality.unitFarDist = world.unitFarDist * u;
+    quality.shadowDist = prof.shadowSize ? world.shadowDist * d : 0;
     quality.version++;
   }
 
-  function applyTier(tier) {
-    prof = PROFILES[tier] || PROFILES.high;
-    quality.tier = tier;
+  /** Düzeyleri uygula. Çizilen piksel sayısı sıçramasın diye çözünürlük oranı yeni kademeye çevrilir (keep). */
+  function applyLevels(g, c, keep = false) {
+    const x = Math.max(g, c);
+    keepPx = keep ? w * h : 0;
+    gLevel = g; cLevel = c;
+    prof = GPU[g]; world = WORLD[x];
+    quality.tier = TIERS[Math.min(2, x)]; quality.min = x > 2;
     quality.shadows = prof.shadowSize > 0;
     quality.shadowSize = prof.shadowSize;
     applyRelief(0);
-    renderer.shadowMap.enabled = quality.shadows;
-    sun.castShadow = quality.shadows;
-    if (quality.shadows) sun.shadow.mapSize.set(prof.shadowSize, prof.shadowSize);
-    if (!!final.defines.BLOOM !== prof.bloom) {
-      if (prof.bloom) final.defines.BLOOM = 1; else delete final.defines.BLOOM;
-      final.needsUpdate = true;
+    renderer.shadowMap.enabled = sun.castShadow = quality.shadows;
+    if (quality.shadows && sun.shadow.mapSize.x !== prof.shadowSize) {
+      sun.shadow.mapSize.set(prof.shadowSize, prof.shadowSize);
+      sun.shadow.map?.dispose(); sun.shadow.map = null;              // three boyu yalnız harita yokken okur
+      shadowR = 0;
     }
-    warmed = new WeakSet();
     scale = 1;
-    tuner.reset();
+    tuner.settle(); gpu.drop();
     sizeDirty = true;
+  }
+
+  /**
+   * Düzey değiştir. Gölge açılıp kapanınca bütün malzemelerin gölgelendiricisi değişir: oynarken yeni çeşit önce arka planda
+   * derlenir, hazır olunca geçilir (savaşın ortasında saniyelik donma olmaz). Gizliyken ısıtma yeniden yapılır.
+   * Kademeyle kendi #define'ı değişen malzeme bunu önceden bildirir: material.userData.tierDefines = (tier) => ({ ADIM: 4 }).
+   */
+  let wanted = null;
+  async function setLevels(g, c, keep) {
+    if (g === gLevel && c === cLevel && !wanted) return;
+    const shadows = GPU[g].shadowSize > 0, tier = TIERS[Math.min(2, Math.max(g, c))];
+    if (!visible || !prewarmed || lost) { wanted = null; applyLevels(g, c, keep); warmAgain(); return; }
+    const mine = wanted = { g, c };
+    if (keep) { scale = prof.minScale; applyRelief(RELIEF.max); applyViewport(); }   // derleme sürerken hemen hafifle
+    // Kare zaten yüzlerce ms ise dilim de büyür: yoksa geçiş onlarca kare sürerdi
+    const breathe = slicer(clamp(stats.p50 * 0.25, 4, 150)), done = new Set();
+    for (const o of drawables()) {
+      const key = matKey(o);
+      if (done.has(key)) continue;
+      done.add(key);
+      const on = quality.shadows;
+      const m = o.material, extra = m.userData?.tierDefines?.(tier), own = m.defines;
+      if (shadows === on && !extra) continue;
+      renderer.shadowMap.enabled = sun.castShadow = shadows;          // yalnız bu eşzamanlı satırlar boyunca
+      if (extra) { m.defines = { ...own, ...extra }; m.needsUpdate = true; }
+      renderer.setRenderTarget(hdr);
+      renderer.compile({ traverse: (f) => f(o), traverseVisible() {} }, camera, scene);
+      renderer.setRenderTarget(null);
+      if (extra) { m.defines = own; m.needsUpdate = true; }
+      renderer.shadowMap.enabled = sun.castShadow = on;
+      await breathe();
+      if (wanted !== mine || lost) return;
+    }
+    await compiled();
+    if (wanted !== mine) return;
+    wanted = null;
+    if (!lost) applyLevels(g, c, keep);
+  }
+
+  let warmTimer = 0;
+  /** Otomatik kademe kuşbakışı zorlandığı için değişti: ısıtma onu daha da yormasın, kademe oturunca yapılsın */
+  function warmAgain() {
+    if (!prewarmed && !warming) return;
+    warmed = new WeakSet();
+    clearTimeout(warmTimer);
+    warmTimer = setTimeout(() => { if (!visible) prewarm(); }, power?.auto ? 6000 : 300);   // göze girildiyse gerekenler ilk karede yüklendi
   }
 
   // ---- Gölge kamerası: bakılan alanı izler, texel ızgarasına oturur (kenarlar yürürken titremez) ----
@@ -265,14 +332,29 @@ export function createStage({ hudParent }) {
     const m = camera.matrixWorld.elements, e = shadowEye;
     const dx = m[12] - e[0], dy = m[13] - e[1], dz = m[14] - e[2], fx = m[8] - e[3], fy = m[9] - e[4], fz = m[10] - e[5];
     const calm = dx * dx + dy * dy + dz * dz < 0.0004 && fx * fx + fy * fy + fz * fz < 0.0002;
-    if (++shadowAge < (calm ? prof.calm : prof.every) + relief) return false;
+    if (++shadowAge < (calm ? world.calm : world.every) + relief) return false;
     e[0] = m[12]; e[1] = m[13]; e[2] = m[14]; e[3] = m[8]; e[4] = m[9]; e[5] = m[10];
     shadowAge = 0;
     return true;
   }
 
   // ---- Uyarlamalı çözünürlük ----
-  const tuner = createTuner(() => prof.minScale, () => scale, (s) => { scale = s; applyViewport(); }, () => { if (relief < RELIEF.max) applyRelief(relief + 1); });
+  const tuner = createTuner({
+    get g() { return gLevel; }, get c() { return cLevel; }, get relief() { return relief; },
+    get scale() { return scale; }, get minScale() { return prof.minScale; },
+    get strong() { return !!power?.strong; },
+    setScale(s) { scale = clamp(s, prof.minScale, 1); applyViewport(); },
+    lighten() { applyRelief(relief + 1); },
+    /** Otomatik kademe açıksa düzey iner; oyuncu kademeyi sabitlediyse yalnız çözünürlük ve hafifleme oynar */
+    drop(dg, dc) {
+      const hi = power && !power.auto && power.choice !== 'eco' ? -1 : 3;
+      const g = Math.min(hi, gLevel + dg), c = Math.min(hi, cLevel + dc);
+      if (wanted || g < gLevel || (g === gLevel && c === cLevel)) return false;
+      setLevels(g, c, true);
+      power?.saveFpLevels(g, c);
+      return true;
+    },
+  });
   const gpu = createGpuTimer(gl);
 
   function draw() {
@@ -297,35 +379,40 @@ export function createStage({ hudParent }) {
     const f = final.uniforms;
     f.vignette.value = post.vignette; f.saturation.value = post.saturation; f.bloom.value = post.bloom / 3; f.blur.value = post.blur; f.hurt.value = post.hurt;
     f.seed.value = frame % 61;
-    blit(final, null);
+    blit(gLevel > 2 ? lite : final, null);
   }
 
   // ---- Isıtma: ilk girişte takılma olmasın ----
-  let warmed = new WeakSet();     // mevsim değişince yalnız yeni ağlar ısıtılır
+  function drawables() {
+    const out = [];
+    scene.traverse((o) => { if (o.isMesh || o.isPoints || o.isLine || o.isSprite) out.push(o); });
+    return out;
+  }
+  /** Örnekli / iskeletli ağ aynı malzemenin ayrı bir gölgelendirici çeşididir */
+  const matKey = (o) => `${[].concat(o.material).map((m) => m.uuid)}|${!!o.isInstancedMesh}|${!!o.instanceColor}|${!!o.isSkinnedMesh}|${o.receiveShadow}`;
+  let warmed = new WeakSet(), again = false;     // mevsim değişince yalnız yeni ağlar ısıtılır
   /** Bütün doku, gölgelendirici ve ağları, oyunun karesini ~5 ms'den fazla tutmayan dilimlerle ekran kartına yükler. */
   async function prewarm() {
-    if (warming) return;
+    if (warming) { again = true; return; }           // ısıtırken kademe ya da mevsim değişti: bitince bir kez daha
     warming = true;
+    power?.preparing(20000);
     if (sizeDirty) resize();
     splitDepthMaterials();
-    const breathe = slicer(), objs = [], mats = new Map(), texs = new Set();
+    const breathe = slicer(), objs = drawables(), mats = new Map(), texs = new Set();
     const addTex = (v) => { if (v?.isTexture && !v.isRenderTargetTexture) texs.add(v); };
-    scene.traverse((o) => {
-      if (!(o.isMesh || o.isPoints || o.isLine || o.isSprite)) return;
-      objs.push(o);
+    for (const o of objs) {
+      mats.set(matKey(o), o);
       for (const m of [].concat(o.material)) {
-        // Örnekli / iskeletli ağ aynı malzemenin ayrı bir gölgelendirici çeşididir
-        mats.set(`${m.uuid}|${!!o.isInstancedMesh}|${!!o.instanceColor}|${!!o.isSkinnedMesh}|${o.receiveShadow}`, o);
         for (const k in m) addTex(m[k]);
         for (const k in m.uniforms) [].concat(m.uniforms[k].value).forEach(addTex);
       }
-    });
+    }
     addTex(scene.background); addTex(scene.environment);
     for (const t of texs) {
       if (!lost && (t.image?.width || t.isDataTexture)) renderer.initTexture(t);
       await breathe();
     }
-    for (const [m, rt] of [[final, null], [down, bloomRt[0]], [up, bloomRt[0]]]) {
+    for (const [m, rt] of [[final, null], [lite, null], [down, bloomRt[0]], [up, bloomRt[0]]]) {
       if (lost || (rt && !prof.bloom)) continue;
       quad.material = m;
       renderer.setRenderTarget(rt);
@@ -355,6 +442,9 @@ export function createStage({ hudParent }) {
     if (!lost && !visible) draw();                   // gizli tuvale bir tam kare: hedefler ve son geçiş hazır
     await gpuIdle();
     warming = false;
+    prewarmed = true;
+    power?.preparing(0);
+    if (again) { again = false; prewarm(); }
   }
 
   /** Derlenen gölgelendiriciler hazır olana dek oyunu tutmadan bekler; ilk kullanım bedelini (uniform sorgusu) de burada öder */
@@ -437,8 +527,8 @@ export function createStage({ hudParent }) {
       const now = performance.now();
       if (firstFrame) { firstFrame = false; canvas.style.visibility = 'visible'; }   // önceki girişten kalan kare görünmez
       if (!document.hidden) {
-        const dt = stats.frame(now, now - (cpu0 || t0), now - t0, gpu.ms);
-        if (dt > 0) tuner.sample(now, dt, gpu.ms);
+        const cpu = now - (cpu0 || t0), dt = stats.frame(now, cpu, now - t0, gpu.ms);
+        if (dt > 0) tuner.sample(dt, cpu, gpu);
       }
       cpu0 = 0;
     },
@@ -448,11 +538,15 @@ export function createStage({ hudParent }) {
       visible = true; firstFrame = true;
       hudRoot.style.visibility = 'visible';
       splitDepthMaterials();
-      stats.resume(); tuner.reset(); shadowAge = 99;            // ilk karede gölge taze olsun
+      stats.resume(); tuner.reset(); gpu.drop(); shadowAge = 99;   // ilk karede gölge taze olsun
     },
 
     /** Eşzamanlı ve ucuz: tuval yıkılmaz, yalnız görünmez olur; render() bundan sonra hiçbir şey çizmez. */
     hide() {
+      if (visible && tuner.roomy && power?.auto) {               // bu giriş baştan sona rahattı: sonraki giriş bir kademe yukarıdan
+        const g = Math.max(power.tierLevels[0], gLevel - 1), c = Math.max(power.tierLevels[1], cLevel - 1);
+        if (g < gLevel || c < cLevel) { power.saveFpLevels(g, c); setTimeout(() => { if (!visible && !lost) setLevels(g, c); }, 1500); }
+      }
       visible = false;
       canvas.style.visibility = hudRoot.style.visibility = 'hidden';
       canvas.style.opacity = '';
@@ -462,13 +556,14 @@ export function createStage({ hudParent }) {
     dispose() {
       stage.hide();
       lost = true;
+      clearTimeout(warmTimer);
       offTier?.();
       ro.disconnect();
       window.removeEventListener('resize', markSize);
       canvas.removeEventListener('webglcontextlost', onLost);
       canvas.removeEventListener('webglcontextrestored', onRestored);
       hdr.dispose(); bloomRt.forEach((rt) => rt.dispose());
-      sun.dispose(); tri.dispose(); down.dispose(); up.dispose(); final.dispose(); depthMat.dispose(); depthMats.forEach((m) => m.dispose());
+      sun.dispose(); tri.dispose(); down.dispose(); up.dispose(); final.dispose(); lite.dispose(); black.dispose(); depthMat.dispose(); depthMats.forEach((m) => m.dispose());
       renderer.dispose();
       if (!gl.isContextLost()) renderer.forceContextLoss();   // tarayıcının bağlam sınırına takılmayalım
       stats.dispose();
@@ -476,60 +571,90 @@ export function createStage({ hudParent }) {
     },
   };
 
-  // Kalite, 2B oyunun güç yöneticisiyle aynı profili izler
-  const power = store.scene?.power;
-  const offTier = power?.onTierChange((c) => { if (c.tier !== quality.tier) applyTier(c.tier); });
-  if (!power) applyTier(getSavedProfile());
-  stage.setTier = applyTier;
+  power?.preparing(20000);                                     // modüller kuruluyor: kuşbakışının işlemci yükü ölçüsüz sayılsın
+  // Düzeyler güç yöneticisinden gelir (perf.js). Oynarken otomatik kademeye yalnız buradaki ayarlayıcı karar verir;
+  // oyuncunun elle seçimi hemen uygulanır.
+  let first = true;
+  const offTier = power?.onTierChange(() => {
+    if (visible && power.auto) return;
+    const [g, c] = power.fpLevels();
+    if (first) applyLevels(g, c); else setLevels(g, c);
+    first = false;
+  });
+  if (!power) { const i = TIERS.indexOf(getSavedProfile()); applyLevels(i, i); }
+  stage.setTier = (tier) => { const i = Math.max(0, TIERS.indexOf(tier)); applyLevels(i, i); };
   return stage;
 }
 
 /**
- * Çözünürlük ayarı. GPU süresi ölçülebiliyorsa ona bakar. Ölçülemiyorsa kaçan karelere bakar ve küçültmenin işe yarayıp
- * yaramadığını dener: 3 adımda kare süresi kısalmadıysa darboğaz ekran kartı değildir, eski çözünürlüğe döner ve bekler
- * (dikey eşitlemede tek adım çoğu zaman bir sonraki yenilemeye yetişmez, o yüzden 3). Büyütme hep yavaş ve isteksizdir.
- * Çözünürlük tek başına yetmiyorsa (en altta hâlâ ağır ya da darboğaz işlemcide) lighten() bir adım daha hafifletir.
+ * Uyarlamalı kalite. Pencere pencere ölçer, darboğazı ayırır:
+ *  * Ekran kartı ağırsa çözünürlük iner; en altta da yetmiyorsa kademe (gölge, kenar yumuşatma, parlama). Yük bütçenin katlarıysa
+ *    adım adım inmeden kademe düşer.
+ *  * İşlemci ağırsa önce hafifleme (çimen, uzaklık, birlik ayrıntısı), sonra kademe.
+ *  * Küçültmenin işe yarayıp yaramadığı denetlenir: süre kısalmadıysa yük pikselde değildir (üçgen sayısı, başka program), eski
+ *    çözünürlüğe dönülür ve hafifletilir. Ekran kartı süresi ölçülemiyorsa 3 adım beklenir: dikey eşitlemede tek adım çoğu
+ *    zaman bir sonraki yenilemeye yetişmez.
+ * Tek uzun kare (derleme, çöp toplama, sekme) sayılmaz; art arda uzun kareler sayılır. Büyütme yavaş ve isteksizdir.
  */
-function createTuner(minScale, get, set, lighten) {
-  let t0 = 0, n = 0, sum = 0, miss = 0, gpuSum = 0, over = 0, under = 0;
-  let refresh = 1000, holdUntil = 0, wait = 10000;
-  let from = 0, fromAvg = 0, steps = 0;      // süren küçültme denemesi: başlangıç ölçeği, kare süresi, adım
-  let grew = false, floor = 0;               // floor: en alt çözünürlükte üst üste ağır pencere
-  const change = (s) => { over = under = 0; set(clamp(s, minScale(), 1)); };
+function createTuner(o) {
+  let n = 0, sum = 0, miss = 0, cpuSum = 0, long = 0;
+  let over = 0, under = 0, floor = 0, busy = 0;        // üst üste: ağır, rahat, en altta ağır, işlemcisi ağır pencere
+  let refresh = 1000, clock = 0, holdUntil = 0, wait = 10000;
+  let from = 0, fromCost = 0, steps = 0, grew = false;  // süren küçültme denemesi
+  let fill = true;                                     // çözünürlük işe yarıyor mu
+  let calm = 0, rough = 0;                             // girişten beri rahat ve zor geçen süre
+  const change = (s) => { over = under = 0; o.setScale(s); };
+  const clear = () => { n = sum = miss = cpuSum = 0; };
   return {
-    reset() { t0 = n = sum = miss = gpuSum = over = under = from = floor = 0; grew = false; },
-    sample(now, dt, gpuMs) {
-      if (dt > 250) { this.reset(); return; }
-      if (!t0) t0 = now;
-      const budget = clamp(refresh, 8.3, 16.7);             // hedef: ekran hızı, en çok 120 en az 60 kare/sn
-      n++; sum += dt; gpuSum += gpuMs;
+    /** Giriş boyunca en üst çözünürlükte, hafifletmeden ve bol payla oynandı mı */
+    get roomy() { return calm > 25000 && rough === 0 && o.scale > 0.99 && o.relief === 0; },
+    /** Kademe değişti: süren hesabı bırak */
+    settle() { clear(); long = over = under = floor = busy = from = 0; grew = false; fill = true; rough++; },
+    reset() { this.settle(); calm = rough = 0; },
+    sample(dt, cpu, gpu) {
+      if (dt > 250) { if (++long < 2) return; } else long = 0;
+      // En alt kademede hedef 30 kare: 60 için görüntüyü daha da ezmek oyunu okunmaz yapar
+      const base = o.g > 2 || o.c > 2 ? 30 : 16.7, budget = base > 20 ? base : clamp(refresh, 8.3, base);
+      n++; sum += Math.min(dt, 1000); cpuSum += cpu;
       if (dt > budget * 1.4) miss++;
-      if (now - t0 < WINDOW_MS || n < 12) return;
-      const avg = sum / n, load = gpuSum / n / budget, missed = miss / n, s = get();
-      t0 = now; n = sum = miss = gpuSum = 0;
+      if (sum < 700 || n < (sum < 1500 ? 12 : 3)) return;
+      const span = sum, avg = sum / n, missed = miss / n, cpuAvg = cpuSum / n, ms = gpu.take(), s = o.scale, atFloor = s <= o.minScale + 0.01;
+      clock += span; clear();
       refresh = Math.min(refresh, avg);                      // görülen en hızlı pencere = ekranın yenileme süresi
 
-      const known = load > 0;
-      const slow = known ? load > 0.9 : missed > 0.25;
+      const known = ms > 0, load = ms / budget, heavy = ms / base;
+      const cpuBound = missed > 0.3 && cpuAvg > avg * 0.45 && (!known || cpuAvg > ms);
+      const slow = known ? load > 0.9 : missed > 0.25 && !cpuBound;
       const next = (s + STEP) / s;
-      const idle = known ? load * next * next < 0.62 : missed < 0.04;
+      const idle = !cpuBound && (known ? load * next * next < 0.62 : missed < 0.04);
       over = !slow ? 0 : over + (load > 1.3 || avg > budget * 1.6 ? 2 : 1);   // ağır yükte beklemeden iner
       under = idle ? under + 1 : 0;
+      busy = cpuBound ? busy + 1 : 0;
       if (under > 1) grew = false;                           // büyütülen çözünürlük tutuyor
+      if (missed < 0.06 && cpuAvg < 7 && (!known || ms < 7)) calm += span; else if (slow || cpuBound) rough++;
 
-      if (!known) {
-        if (from && (!slow || avg < fromAvg * 0.94)) from = 0;                // küçültme işe yaradı
-        else if (from && (steps >= 3 || s <= minScale() + 0.01)) {                   // yaramadı: darboğaz işlemci
-          holdUntil = now + (wait = Math.min(120000, wait * 2)); change(from); from = 0; lighten(); return;
-        }
-        if (grew && over) { holdUntil = now + (wait = Math.min(120000, wait * 2)); grew = false; change(s - STEP); return; }   // büyütme tutmadı
-        if (now < holdUntil) return;
+      // Yük bütçenin katları: çözünürlükle kapanmaz. Güçlü kartta bu başka bir programın işidir, kademeye dokunma
+      if (known && heavy > 2 && over >= 2 && !o.strong && o.drop(heavy > 9 ? 3 : heavy > 4 ? 2 : 1, 0)) return;
+      if (busy >= (o.strong ? 6 : 2)) {
+        busy = 0;
+        if (o.relief < RELIEF.max && avg < 40) o.lighten(); else if (!o.drop(0, 1) && o.relief < RELIEF.max) o.lighten();
+        return;
       }
-      floor = over && s <= minScale() + 0.01 ? floor + 1 : 0;
-      if (floor >= 3) { floor = 0; lighten(); }
-      if (over >= 2 && s > minScale() + 0.01) {
-        if (!from) { from = s; fromAvg = avg; steps = 0; }
-        steps++; grew = false; change(s - STEP);
+      const cost = known ? ms : avg, cut = from ? 1 - (s / from) ** 2 : 0;      // cut: denemede atılan piksel payı
+      if (from && (!slow || cost < fromCost * (known ? 1 - cut * 0.35 : 0.94))) from = 0;          // küçültme işe yaradı
+      else if (from && (steps >= (known ? 2 : 3) || atFloor)) {                                      // yaramadı
+        holdUntil = clock + (wait = Math.min(120000, wait * 2)); change(o.g > 2 ? Math.min(from, 0.8) : from); from = 0; fill = !known;
+        if (o.relief < RELIEF.max) o.lighten();
+        return;
+      }
+      if (!known && grew && over) { holdUntil = clock + (wait = Math.min(120000, wait * 2)); grew = false; change(s - STEP); return; }   // büyütme tutmadı
+      if (!known && clock < holdUntil) return;
+      floor = over && (atFloor || !fill) && (!known || ms > base * 0.9) ? floor + 1 : 0;
+      if (floor >= (o.strong ? 8 : 2)) { floor = 0; if (o.drop(1, 0)) return; if (o.relief < RELIEF.max) o.lighten(); return; }
+      if (over >= (o.strong ? 4 : 2) && !atFloor && fill) {
+        if (!from) { from = s; fromCost = cost; steps = 0; }
+        steps++; grew = false;
+        change(known && load > 1.3 ? Math.min(s - STEP, s * Math.sqrt(0.85 / load)) : s - STEP);
       } else if (under >= 4 && s < 0.99) { grew = true; change(s + STEP); }
     },
   };
@@ -539,15 +664,25 @@ function createTuner(minScale, get, set, lighten) {
 function createGpuTimer(gl) {
   const N = 6;
   let ext = null, q = [], busy = new Uint8Array(N), head = 0, tail = 0, open = false;
+  let sum = 0, cnt = 0, peak = 0;
   const t = {
     ms: 0,
+    /** Son çağrıdan beri ortalama (en uzun tek kare hariç); ölçülemediyse 0 */
+    take() {
+      const v = cnt > 3 ? (sum - peak) / (cnt - 1) : cnt ? sum / cnt : 0;
+      sum = cnt = peak = 0;
+      return v;
+    },
+    /** Bekleyen ölçümler eski ayara ait: sonuçlarını sayma */
+    drop() { for (let i = 0; i < N; i++) if (busy[i]) busy[i] = 2; sum = cnt = peak = t.ms = 0; },
     reset() { ext = gl.isContextLost() ? null : gl.getExtension('EXT_disjoint_timer_query_webgl2'); q = []; busy.fill(0); head = tail = 0; open = false; t.ms = 0; },
     begin() {
       if (!ext) return;
       while (busy[tail] && gl.getQueryParameter(q[tail], gl.QUERY_RESULT_AVAILABLE)) {
-        const v = gl.getQueryParameter(q[tail], gl.QUERY_RESULT) / 1e6;
+        const v = gl.getQueryParameter(q[tail], gl.QUERY_RESULT) / 1e6, ok = busy[tail] === 1 && !gl.getParameter(ext.GPU_DISJOINT_EXT);
+        if (ok) { sum += v; cnt++; if (v > peak) peak = v; }
         // Tek tük sıçrama (başka programın araya girmesi) ortalamayı kaldırmasın
-        if (!gl.getParameter(ext.GPU_DISJOINT_EXT)) t.ms = t.ms ? t.ms + (Math.min(v, t.ms * 1.5 + 0.5) - t.ms) * 0.15 : v;
+        if (ok) t.ms = t.ms ? t.ms + (Math.min(v, t.ms * 1.5 + 0.5) - t.ms) * 0.15 : v;
         busy[tail] = 0; tail = (tail + 1) % N;
       }
       if (busy[head]) return;                                 // hepsi beklemede: bu kareyi ölçme
@@ -597,7 +732,8 @@ function createStats(parent, renderer) {
       const r = renderer.info.render;
       stats.calls = r.calls; stats.tris = r.triangles; stats.gpu = gpuMs; stats.cpuRender = cpuRender;
       stats.frames++;
-      if (dt === 0 || dt > 1000) return 0;               // ilk kare ya da arka plan molası
+      if (dt === 0) return 0;
+      if (dt > 1000) return dt;                          // arka plan molası: istatistiğe girmez
       times[head] = dt; cpus[head] = cpu;
       head = (head + 1) % RING; if (len < RING) len++;
       if (dt > stats.max) stats.max = dt;

@@ -84,6 +84,16 @@ export const UnitArt = {
     spr.setOrigin(flip ? 1 - spr._ox : spr._ox, spr._oy);
   },
 
+  /**
+   * Birimin hedefine bu karede alacağı yolun oranı. Yol, sıradaki pakete kadar sabit hızla alınır (left: units.js → _syncUnits);
+   * üstel yaklaşma her pakette fırlayıp yavaşlıyor, ayak yerde kayıyordu.
+   */
+  glide(u, delta) {
+    const left = u.left;
+    u.left = left > delta ? left - delta : 0;
+    return left > delta ? delta / left : 1;
+  },
+
   // Animasyon normal hızda oynarken birimin yerdeki hızı (manifestten; ayak kaymasın diye adım hızı buna göre)
   speed(kind, anim) {
     const s = store.manifest.units[kind]?.speed;

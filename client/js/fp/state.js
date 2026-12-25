@@ -38,18 +38,6 @@ export const fp = {
     yawRate: 0, pitchRate: 0,           // rad/sn, silah salınımı için
   },
 
-  // Ordu komutası durumu. Yazan: hud.js
-  army: {
-    filter: 'all',      // 'all' | 'infantry' | 'archer' | 'cavalry'
-    lastOrder: '',      // son başarılı emir
-    lastAt: 0,          // performance.now()
-    total: 0,
-    infantry: 0,
-    archer: 0,
-    cavalry: 0,
-    nearby: 0,          // komutanın 18 m yakınındaki dost asker sayısı
-  },
-
   // Savaş. Yazan: combat.js
   c: {
     swing: 0,           // 0 yok, 1..3 kombo vuruşu, 4 ağır saldırı
@@ -57,7 +45,7 @@ export const fp = {
     block: false, blockAt: 0, parryAt: 0,
     staggerUntil: 0,
     readyAt: 0,         // sonraki saldırı en erken (ms)
-    cdWarcry: 0, cdBreach: 0,   // eski adlar. Kalan bekleme (sn): fp.c.cd[kimlik], skills.js yüklenince kurulur
+    // Yeteneklerin kalan beklemesi (sn): cd[kimlik]; skills.js yüklenince kurar
   },
 
   // Kamera katkıları. Yazan: juice.js (viewmodel yalnız bobX/bobY/bobRoll). Okuyan: camera.js

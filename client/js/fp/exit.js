@@ -46,7 +46,9 @@ export function performExit(ctx, sebep = '') {
   const at = leftAt(store, old);
   safe('possess', () => release(ctx.socket, at));
   if (document.pointerLockElement) document.exitPointerLock();
-  for (const m of ctx.modules || []) if (m.exit) safe(m.name, () => m.exit(ctx));
+  // Giriş hazırlığı yarıda kesildiyse sıradaki modüller hiç girmemiştir: yalnız girenler çıkar
+  const mods = ctx.modules || [], n = Math.min(mods.length, ctx.entered ?? mods.length);
+  for (let i = 0; i < n; i++) if (mods[i].exit) safe(mods[i].name, () => mods[i].exit(ctx));
 
   if (ctx.hudRoot) ctx.hudRoot.style.display = 'none';
   if (ctx.canvas) ctx.canvas.style.display = 'none';

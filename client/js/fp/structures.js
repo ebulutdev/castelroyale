@@ -13,6 +13,8 @@
 //   Yarıçaplar sunucunun komutanı ittiği dairelerdir (config.heroControl.push, mantıksal birim) → metrede elips.
 //   Komutanın MERKEZİ elipsin dışında kalmalı (komutanın kendi yarıçapı eklenmiş haldedir). Yan yana duvarların
 //   elipsleri birbirine biner, ayrıca duvar kutusu gerekmez.
+//   Kendi ve müttefik duvarı listede YOKTUR (sunucudaki kural: control.js → moveOrder); sahip değişince liste yenilenir.
+// Kapı: komutan kendi ya da müttefik duvarına yaklaşınca önündeki parçalar toprağa alçalır, geçince geri yükselir.
 // Dalış (dive.js) için: structures.topAt(x, z, pay) → o noktadaki yapının tepe yüksekliği ya da -Infinity.
 import * as THREE from '../../vendor/three.module.js';
 import { fp } from './state.js';
@@ -29,6 +31,7 @@ const DEF = { 3: 'def_archer', 4: 'def_fire', 5: 'def_double', 6: 'def_catapult'
 const ARMS = [['px', 1, 0], ['nx', -1, 0], ['py', 0, 1], ['ny', 0, -1]];
 const NEUTRAL = '#8c8a82';           // sahipsiz bölgede kalan yapı (scene.js _ownerColorInt ile aynı)
 const DYING = 2.1;                   // sn, yıkılma
+const GATE_R = 0.56, GATE_SEC = 0.5, GATE_HOLD = 900;       // m: gövdenin duvara en az yolu · sn: kapı kaç sn'lik yol önden açılır · ms: geçtikten sonra açık kalma
 const FX_CAP = 512, BAR_CAP = 24, FOOT_CAP = 256, FOOT_LAYERS = 72, PILES = 24;
 const TAN0 = Math.tan(36 * Math.PI / 180);   // 72° görüş: uzaklık eşikleri buna göredir, dar açıda ölçeklenir
 
@@ -79,9 +82,9 @@ sLow = 9.0;
       #ifdef RUBBLE
       float sink = aFx.x;
       #else
-      float sink = aFx.w > 0.0 ? aFx.x : 0.0;
+      float sink = aFx.w > 0.0 ? aFx.x : -aFx.w;       // eksi aFx.w: kapı gibi alçalan dost duvar (m)
       #endif
-      transformed.y += (g - instanceMatrix[3].y - sink) / sy; sLow = position.y * sy;
+      transformed.y += (g - instanceMatrix[3].y - sink) / sy; sLow = position.y * sy + min(0.0, aFx.w);
     }
     else {
       sLow = w.y - g;
@@ -452,6 +455,7 @@ function newRec(id) {
     id, idx: recs.size, stamp: 0, uid: ++uid, code: -1, level: 0, gx: 0, gy: 0, owner: null, color: '', neutral: false, name: '',
     x: 0, y: 0, z: 0, k: 1, r: 1, top: 1, seed: hash(typeof id === 'number' ? id : 7), hp: 1, mhp: 1, shown: 1,
     hitAt: -1e9, hitPow: 0, flashAt: -1e9, popAt: -1e9, dieAt: 0, damage: 0, stage: 0, burstAt: -1e9, team: new Float32Array([0.5, 0.5, 0.5, 1]), push: 0, parts: [], dist: 1e9, enemy: false,
+    arms: 0, gate: 0, gateAt: -1e9, gateOn: -1e9,       // komşu kolları (bit), kapı açıklığı 0..1, açılmaya başladığı an, en son gerektiği an
   };
   recs.set(id, r); all.push(r); placed = false;
   return r;
@@ -508,7 +512,8 @@ function onState(st) {
     const neutral = s.code !== 99 && s.zoneId >= 0 && zo.length > 0 && zo[s.zoneId] !== s.ownerId;
     const color = neutral ? NEUTRAL : players?.[s.ownerId]?.color || (s.ownerId === me ? '#2e86de' : '#e03c3c');
     if (r.color !== color || r.owner !== s.ownerId) { if (r.owner !== s.ownerId) walls = true; r.owner = s.ownerId; r.color = color; r.neutral = neutral; setTeam(r, color, neutral ? 0.45 : 1); }
-    r.enemy = (players?.[s.ownerId]?.teamId ?? s.ownerId) !== myTeam;
+    const enemy = (players?.[s.ownerId]?.teamId ?? s.ownerId) !== myTeam;
+    if (enemy !== r.enemy) { r.enemy = enemy; if (s.code <= 2) moved = true; }      // dost duvarı engel değildir: el değiştirince liste yenilenir
     setHp(r, s.hp, s.maxHp, now);
   }
 
@@ -597,25 +602,30 @@ function linkWalls() {
   for (const r of cells.values()) {
     const mat = r.code === 1 ? 'wood' : 'stone';
     let n = 1;
+    r.arms = 0;
     for (let i = 0; i < ARMS.length; i++) {
       const A = ARMS[i], nb = cells.get(cellKey(r.gx + A[1], r.gy + A[2]));
-      if (nb && nb.owner === r.owner) setPart(r, n++, `wall_${mat}_${A[0]}`);
+      if (nb && nb.owner === r.owner) { setPart(r, n++, `wall_${mat}_${A[0]}`); r.arms |= 1 << i; }
     }
     if (r.parts.length !== n) r.parts.length = n;
     touch(r);
   }
 }
 
+const SLACK = 0.15;                  // mantıksal birim: bildirilen konum yuvarlanınca (0,1) sunucunun dairesine girmesin
+const isWall = (r) => r.code === 1 || r.code === 2;
+const solid = (r) => r.push > 0 && !r.dieAt && (r.enemy || !isWall(r));
+
 function writeColliders() {
   let n = 0;
-  for (let k = 0; k < all.length; k++) if (all[k].push && !all[k].dieAt) n++;
+  for (let k = 0; k < all.length; k++) if (solid(all[k])) n++;
   if (n * 4 > colliders.discs.length) colliders.discs = new Float32Array(n * 6);
   const d = colliders.discs;
   n = 0;
   for (let k = 0; k < all.length; k++) {
     const r = all[k];
-    if (!r.push || r.dieAt) continue;
-    d[n] = r.x; d[n + 1] = r.z; d[n + 2] = r.push / LX; d[n + 3] = r.push / LY;
+    if (!solid(r)) continue;
+    d[n] = r.x; d[n + 1] = r.z; d[n + 2] = (r.push + SLACK) / LX; d[n + 3] = (r.push + SLACK) / LY;
     n += 4;
   }
   colliders.count = n / 4;
@@ -627,7 +637,7 @@ function topAt(x, z, pad = 0) {
   let top = -Infinity;
   for (let k = 0; k < all.length; k++) {
     const r = all[k];
-    if (r.dieAt || r.code === 0) continue;
+    if (r.dieAt || r.code === 0 || r.gate > 0.5) continue;
     const dx = x - r.x, dz = z - r.z, R = Math.min(r.r, r.code === 99 ? 1.9 : 1.3) + pad;
     if (dx * dx + dz * dz < R * R) top = Math.max(top, r.y + r.top);
   }
@@ -775,6 +785,7 @@ function buildFx(now) {
       if (C) for (let i = 0; i < 6; i++) addFx(1, r.x + C[0] * r.k, r.y + C[1] * r.k, r.z + C[2] * r.k, 0.42, r.seed + i / 6, 1.9, 0.32);
     }
     if (now - r.burstAt < 1900) for (let i = 0; i < 7; i++) addFx(3, r.x, r.y + r.top * 0.3, r.z, clamp(r.r * 0.55, 0.3, 1.1), hash(i * 17 + r.idx), r.burstAt / 1000 % 3600, 0.5);
+    if (now - r.gateAt < 1500) for (let i = 0; i < 4; i++) addFx(3, r.x + (hash(r.idx + i * 5) - 0.5) * 0.7, r.y + 0.04, r.z + (hash(r.idx * 3 + i) - 0.5) * 0.7, 0.3, hash(i * 11 + r.idx), r.gateAt / 1000 % 3600, 0.4);
     if (r.stage > 1 && r.code > 2) {                           // %50: ince duman · %75: kara duman ve alev
       const hot = r.stage > 2, n = hot ? 8 : 4, h = r.code === 17 ? 0.9 : r.top * 0.68, B = m.burn;
       for (let i = 0; i < n; i++) addFx(1, r.x + (hash(r.idx + i) - 0.5) * r.r * 0.8, r.y + h, r.z + (hash(r.idx * 3 + i) - 0.5) * r.r * 0.8, hot ? 0.75 : 0.55, r.seed + i / n, hot ? 3.2 : 2.4, hot ? 1.0 : 0.4);
@@ -864,6 +875,38 @@ function updateBars(cam) {
 
 const heightK = new THREE.Vector4();     // dünya → yükseklik dokusu
 
+/** İki doğru parçasının en kısa uzaklığının karesi (düzlemde) */
+function pointSeg(px, pz, ax, az, bx, bz) {
+  const dx = bx - ax, dz = bz - az, l = dx * dx + dz * dz, t = l ? clamp01(((px - ax) * dx + (pz - az) * dz) / l) : 0, ex = ax + dx * t - px, ez = az + dz * t - pz;
+  return ex * ex + ez * ez;
+}
+function segSeg(ax, az, bx, bz, cx, cz, dx, dz) {
+  const s1 = (bx - ax) * (cz - az) - (bz - az) * (cx - ax), s2 = (bx - ax) * (dz - az) - (bz - az) * (dx - ax);
+  const s3 = (dx - cx) * (az - cz) - (dz - cz) * (ax - cx), s4 = (dx - cx) * (bz - cz) - (dz - cz) * (bx - cx);
+  if (s1 * s2 < 0 && s3 * s4 < 0) return 0;
+  return Math.min(pointSeg(ax, az, cx, cz, dx, dz), pointSeg(bx, bz, cx, cz, dx, dz), pointSeg(cx, cz, ax, az, bx, bz), pointSeg(dx, dz, ax, az, bx, bz));
+}
+
+const path = new Float64Array(5);        // komutanın yarım saniyelik yolu: x0, z0, x1, z1, hız
+
+/** Dost duvarın kapısı: komutanın yolu parçaya değecekse alçal, geçip gidince yüksel */
+function moveGate(r, now, dt) {
+  const dx = r.x - path[0], dz = r.z - path[1], reach = 1.6 + path[4] * GATE_SEC;
+  if (!r.enemy && dx * dx + dz * dz < reach * reach) {
+    let d = pointSeg(r.x, r.z, path[0], path[1], path[2], path[3]);
+    for (let i = 0; i < 4 && d > GATE_R * GATE_R; i++) if (r.arms & (1 << i)) {
+      const a = ARMS[i], ex = r.x + (a[1] - a[2]) * 0.35355, ez = r.z + (a[1] + a[2]) * 0.35355;
+      d = Math.min(d, segSeg(path[0], path[1], path[2], path[3], r.x, r.z, ex, ez));
+    }
+    if (d < GATE_R * GATE_R) r.gateOn = now;
+  }
+  const want = now - r.gateOn < GATE_HOLD ? 1 : 0;
+  if (r.gate === want) return;
+  if (want && r.gate === 0) r.gateAt = now;
+  r.gate = clamp01(r.gate + dt * (want ? Math.max(3.6, path[4] * 0.45) : -1.7));
+  touch(r);
+}
+
 /** Bir parçayı ağın sıradaki yuvasına yaz */
 /** flash: darbe parlaması (yıkılırken ve molozda: gömülme, m) · age: yıkılıştan beri sn */
 function writeInstance(L, r, id, x, y, z, s, sy, tilt, flash, age) {
@@ -922,6 +965,7 @@ function draw(r) {
     s = sy = r.k * (0.82 + 0.18 * t + Math.sin(t * Math.PI) * 0.09);
     id = -(++uid);
   }
+  if (r.dieAt && r.gate > 0.5) return;                    // toprağa alçalmışken yıkıldı: yalnız molozu kalır
   if (r.dieAt) {                                          // çökme: sarsılır, dayanağını yitirip hızlanarak gömülür; küçük parçaları gölgelendirici düşürür
     age = Math.max(0.001, (now - r.dieAt) / 1000);
     const t = clamp01((age - 0.15) / (DYING - 0.6)), e = t * t, q = (1 - t) * Math.min(1, age * 5);
@@ -933,6 +977,7 @@ function draw(r) {
   for (let i = 0; i < r.parts.length; i++) {
     const m = r.parts[i], L = hi ? m.hi : m.lo, v = id < 0 ? id : id * 8 + i;
     if (!m.ready || L.n >= L.cap) continue;
+    if (r.gate > 0 && !r.dieAt) age = -(r.top + 0.12) * smoothstep(0, 1, r.gate * 1.25 - (i ? 0 : 0.25));       // önce kollar, ardından direk
     if (L.ids[L.n] === v) L.n++; else writeInstance(L, r, v, x, y, z, s, sy, tilt, flash, age);      // yuvada zaten bu varsa dokunma
   }
   if (r.stage > 1 && !r.dieAt && r.dist < 45) {          // dökülen parçaların molozu
@@ -967,9 +1012,12 @@ function update() {
   frameF[0] = now; frameF[1] = hiDist;
   cull.test(ctx, seen, all.length, quality.drawDist / zoom);
   const vis = seen.vis, dist = seen.dist;
+  const p = fp.p, ahead = p.speed > 0.4 ? GATE_SEC + 0.35 / p.speed : 0;
+  path[0] = p.x; path[1] = p.z; path[2] = p.x + p.vx * ahead; path[3] = p.z + p.vz * ahead; path[4] = p.speed;
   for (let k = 0; k < all.length; k++) {
     const r = all[k];
     r.dist = dist[k] * zoom;
+    if ((r.code === 1 || r.code === 2) && !r.dieAt && (r.gate > 0 || !r.enemy)) moveGate(r, now, fp.dt);
     if (vis[k] && (!r.dieAt || now - r.dieAt < DYING * 1000)) draw(r);
   }
   for (let k = all.length - 1; k >= 0; k--) if (all[k].dieAt && now - all[k].dieAt > 3000) drop(k);      // tozu dağılana kadar kayıt durur

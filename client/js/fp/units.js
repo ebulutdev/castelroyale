@@ -12,6 +12,7 @@ import * as THREE from '../../vendor/three.module.js';
 import { fp, on } from './state.js';
 import { lx2x, ly2z, yawFromFacing, LX, LY } from './coords.js';
 import { loadPack } from './pack.js';
+import { turn } from './jobs.js';
 import { hypot, clamp, clamp01, damp, dampAngle, hash, smoothstep } from './mathpool.js';
 import cull, { STRIDE as BOX } from './cull.js';
 import { patch, BLOB_VERT, BLOB_FRAG, PLATE_VERT, PLATE_FRAG } from './units_mat.js';
@@ -279,6 +280,7 @@ async function loadKind(kind, root) {
     guard: kind.startsWith('wolf') ? false : true,
   });
   for (const lod of ['hi', 'lo']) {
+    await turn();                              // ağ işleri ayrı karelere: hazırlık kuşbakışını takmasın
     // Komutanın uzak ağında mızrak sapı kaybolmuş: mızrak yakın ağdan gelir
     const graft = kind === 'commander' && lod === 'lo' ? { bone: u.bones.indexOf('r_wrR'), from: 'commander.hi', scale: u.lo.ext / u.hi.ext } : null;
     const ext = graft ? u.hi.ext : u[lod].ext;
@@ -292,7 +294,9 @@ async function loadKind(kind, root) {
     };
     add(lod, geo, lod === 'hi' ? CAP_HI : CAP_LO);
     if (lod === 'hi') continue;
+    await turn();
     add('far', coarse(geo, ext, 0.085 * def.h, u.bones), CAP_FAR);
+    await turn();
     // Gölge: bütün ayrıntı kademeleri için tür başına tek, sade çizim. Ana geçişte örneği 0'dır, yalnız gölge geçişinde çizilir
     const sh = add('shade', coarse(geo, ext, 0.05 * def.h, u.bones), CAP_SHADOW);
     sh.mesh.castShadow = true; sh.mesh.receiveShadow = false;
@@ -454,19 +458,10 @@ function onState(st, ctx) {
 const strikeLead = (r) => { const a = r.def.clips.attack; return Math.min(a.dur * 1000, r.cd) * a.hit; };
 function startHurt(r) { r.snap = true; r.hurt = r.def.clips.hurt.dur * 1.35; }
 
-/** Olaylarda birim kimliği yok: aynı tür ve sahipten, olayın yerine en yakın kayıt */
-function closest(kind, own, lx, ly, max, gone) {
-  const x = lx2x(lx), z = ly2z(ly);
-  let best = null, bd = max * max;
-  for (let i = 0; i < list.length; i++) {
-    const r = list[i];
-    if (r.kind !== kind || r.owner !== own || (gone ? r.seen !== -packetNo || r.dead : r.seen !== packetNo)) continue;
-    const d = (r.sx - x) ** 2 + (r.sz - z) ** 2;
-    // Hazırlığı şu an biten, yanındakinden önce gelir
-    const e = !gone && r.wind && Math.abs(performance.now() - r.hitAt) < 200 ? d - 1.5 : d;
-    if (d < max * max && e < bd) { bd = e; best = r; }
-  }
-  return best;
+/** Ölen paketten düştüğü için byId'de yoktur */
+function fallen(id) {
+  for (let i = 0; i < list.length; i++) if (list[i].id === id && !list[i].dead) return list[i];
+  return null;
 }
 
 function strike(r) {
@@ -491,10 +486,10 @@ function onEvent(ev) {
       r.wind = 0; r.hitAt = -1e9; startHurt(r);
       r.ex += Math.sin(r.yaw) * 0.22; r.ez += Math.cos(r.yaw) * 0.22;
       break;
-    case 'melee': r = closest(ev.kind, ev.o, ev.x0, ev.y0, 1.6, false); if (r) strike(r); break;
-    case 'proj': if (ev.kind === 'arrow' && (r = closest('archer', ev.o, ev.x0, ev.y0, 0.9, false))) strike(r); break;
+    case 'melee': r = byId.get(ev.a); if (r && r.kind === ev.kind) strike(r); break;
+    case 'proj': if (ev.kind === 'arrow' && (r = byId.get(ev.a)) && r.kind === 'archer') strike(r); break;
     case 'death':
-      if ((r = closest(ev.kind, ev.o, ev.x, ev.y, 3, true))) die(r, (ev.kx || 0) / LX, (ev.ky || 0) / LY, ev.kx || ev.ky ? 1.5 : 0);
+      if ((r = fallen(ev.id))) die(r, (ev.kx || 0) / LX, (ev.ky || 0) / LY, ev.kx || ev.ky ? 1.5 : 0);
       break;
     case 'fpSwing': if ((r = byId.get(ev.unitId))) strike(r); break;
     case 'quake': if ((r = byId.get(ev.unitId))) strike(r); break;

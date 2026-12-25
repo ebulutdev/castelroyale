@@ -1,8 +1,7 @@
 // Kuşbakışı çizimini hafifleten Phaser katmanı; görünüm değişmez, yalnız ana iş parçacığının işi azalır.
 //   • Birleşik çizim hattı: sıradan sprite, takım renkli sprite ve parlama (ADD) aynı pakette gider. Eskiden her geçiş ayrı çizim
 //     çağrısıydı: uzak bakışta meşale + asker + bina sırası 700 çağrı ediyordu.
-//   • pisir(gfx): Phaser, Graphics komutlarını her karede yeniden üçgenler. Pişmiş çizimin üçgenleri komutlar değişene kadar
-//     ekran kartında durur; karede yalnız kamera dizeyi yollanır.
+//   • pisir(gfx): sınır çizgilerinin ağı ekran kartında durur; karede yalnız kamera ve yakınlık yollanır, kalınlığı gölgelendirici bulur.
 //   • Isik: gece ışık damgalarının hepsi tek çizimle ışık haritasına basılır.
 //   • Sıralama ve ayıklama tek geçişte, yalnız görünen nesneler için.
 import { TEAM_COLOR_FS, createTeamColorPipeline } from './base.js';
@@ -142,118 +141,234 @@ function karisimKur(R, hat) {
   };
 }
 
-// ---------------------------------------------------------------- pişmiş çizim
+// ---------------------------------------------------------------- çizgi ağı
 
-const PISMIS_VS = `
-#define SHADER_NAME PISMIS_VS
+// Haritadaki çizgiler ekranda sabit kalınlıktadır. Kalınlık, içe kayma ve saydamlık köşe gölgelendiricisinde o karenin
+// yakınlığından hesaplanır: ağ yalnız içerik (siyasi durum) değişince kurulur, yakınlaşırken ve kayarken kurulmaz.
+// Çizgi birimi: yakınlık 1'in altındayken 1 ekran pikseli.
+// Köşe: yer 2 · dikme 2 · en (sabit, oranla artan) 2 · yan, boy 2 · iç kayma x, y, birim başına pay 3 · renk 4 bayt · oranla artan saydamlık 1
+const KOSE_BOY = 13;
+const AG_VS = `
+#define SHADER_NAME AG_VS
 precision highp float;
 uniform mat4 uProjectionMatrix;
 uniform vec4 uDiz;
 uniform vec2 uYer;
+uniform vec3 uBirim;
 attribute vec2 inPosition;
+attribute vec2 inDik;
+attribute vec2 inEn;
+attribute vec2 inIz;
+attribute vec3 inIc;
 attribute vec4 inTint;
-varying vec4 outTint;
+attribute float inEk;
+varying vec4 vRenk;
+varying vec3 vIz;
 void main() {
-  vec2 p = vec2(uDiz.x * inPosition.x + uDiz.z * inPosition.y, uDiz.y * inPosition.x + uDiz.w * inPosition.y) + uYer;
-  gl_Position = uProjectionMatrix * vec4(p, 1.0, 1.0);
-  outTint = inTint;
+  float en = inEn.x + inEn.y * uBirim.y;
+  float dis = en + abs(inIz.x) * uBirim.z;
+  vec2 q = inPosition + inDik * (dis * uBirim.x) + inIc.xy * min(1.0, inIc.z * uBirim.x);
+  vec2 p = vec2(uDiz.x * q.x + uDiz.z * q.y, uDiz.y * q.x + uDiz.w * q.y) + uYer;
+  vRenk = vec4(inTint.bgr, inTint.a + inEk * uBirim.y);
+  vIz = vec3(inIz.x * dis, inIz.x == 0.0 ? 1.0e6 : en, inIz.y);
+  gl_Position = vRenk.a > 0.003 ? uProjectionMatrix * vec4(p, 1.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
-const PISMIS_FS = `
-#define SHADER_NAME PISMIS_FS
+const AG_FS = `
+#define SHADER_NAME AG_FS
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
-uniform float uAlfa;
-varying vec4 outTint;
+#endif
+uniform vec4 uKesik;
+uniform vec2 uSon;
+varying vec4 vRenk;
+varying vec3 vIz;
+float kesik(float d) {
+  float l = uKesik.x * d;
+  return clamp((0.5 * l - abs(mod(vIz.z + 0.5 * (d - l), d) - 0.5 * d)) / uKesik.w + 0.5, 0.0, 1.0);
+}
 void main() {
-  float a = outTint.a * uAlfa;
-  gl_FragColor = vec4(outTint.bgr * a, a);
+  float a = min(vRenk.a, 1.0) * uSon.x * clamp((vIz.y - abs(vIz.x)) / uSon.y + 0.5, 0.0, 1.0);
+  if (vIz.z >= 0.0) a *= mix(kesik(uKesik.y), kesik(2.0 * uKesik.y), uKesik.z);
+  gl_FragColor = vec4(vRenk.rgb * a, a);
 }`;
 
-/** Phaser'ın üçgenleyicisinin çıktısını toplar: hat gibi davranır ama ekrana değil dizilere yazar */
-function toplayiciKur(hat, TransformMatrix) {
-  const t = Object.create(hat);
-  const birim = new TransformMatrix(), calc = new TransformMatrix();
-  Object.assign(t, {
-    calcMatrix: calc, polygonCache: [], firstQuad: [0, 0, 0, 0, 0], prevQuad: [0, 0, 0, 0, 0],
-    fillTint: { TL: 0, TR: 0, BL: 0, BR: 0 }, strokeTint: { TL: 0, TR: 0, BL: 0, BR: 0 },
-    f: new Float32Array(3 * 6 * 4096), u: null, n: 0, ox: 0, oy: 0,
-  });
-  t.u = new Uint32Array(t.f.buffer);
-  t.yer = (k) => {
-    if ((t.n + k) * 3 <= t.f.length) return;
-    const f = new Float32Array(t.f.length * 2);
-    f.set(t.f); t.f = f; t.u = new Uint32Array(f.buffer);
-  };
-  const kose = (x, y, c) => {
-    if (!t.n) { t.ox = Math.round(x); t.oy = Math.round(y); }   // başlangıca göre saklanır: 32 bit kayan noktada piksel altı kayma olmaz
-    const o = t.n++ * 3;
-    t.f[o] = x - t.ox; t.f[o + 1] = y - t.oy; t.u[o + 2] = c;
-  };
-  t.batchQuad = (go, x0, y0, x1, y1, x2, y2, x3, y3, u0, v0, u1, v1, tl, tr, bl, br) => {
-    t.yer(6);
-    kose(x0, y0, tl); kose(x1, y1, bl); kose(x2, y2, br); kose(x0, y0, tl); kose(x2, y2, br); kose(x3, y3, tr);
-  };
-  t.batchTri = (go, x0, y0, x1, y1, x2, y2, u0, v0, u1, v1, tl, tr, bl) => {
-    t.yer(3);
-    kose(x0, y0, tl); kose(x1, y1, tr); kose(x2, y2, bl);
-  };
-  const kam = { alpha: 1, scrollX: 0, scrollY: 0, matrix: birim, addToRenderList: bos };
-  t.renderer = { pipelines: { set: () => t, preBatch: bos, postBatch: bos } };
-  const kaynak = { type: 'Graphics', commandBuffer: null, pipeline: t, alpha: 1, x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, scrollFactorX: 1, scrollFactorY: 1 };
-  t.topla = (render, komut) => {
-    t.n = 0;
-    kaynak.commandBuffer = komut;
-    render(t.renderer, kaynak, kam, null);
-    kaynak.commandBuffer = null;
-    return t.n;
-  };
-  return t;
-}
-
-let ortak = null;       // { R, hat, pismis, toplayici }
+/** Çizgi birimi, dünya pikseli olarak */
+const birim = (yakinlik) => Math.min(44, Math.max(1.2, 1 / yakinlik));
+const CEMBER = Array.from({ length: 17 }, (_, i) => [Math.cos(i * Math.PI / 8), Math.sin(i * Math.PI / 8)]);
 
 /**
- * Graphics'i pişmiş çizime çevir. Kullanımı değişmez (clear / lineStyle / strokePath …); komutlar değişmediği karelerde
- * üçgenleme de yükleme de yapılmaz. Her karede yeniden çizilen katmana kazancı yoktur.
+ * Çizgi, dolgu ve küçük daire biriktirir: bosalt() → renk(...) + dolgu(...) × N → cizgi / daire / halka × N.
+ * Dolguların hepsi önce gelir. Çizginin yolu: { n, k: [x, y, dikme x, dikme y, boy] × n, x0, y0, x1, y1 }.
  */
-export function pisir(gfx) {
-  if (!ortak || !gfx || gfx._pisik) return gfx;
-  const { R } = ortak, proto = Object.getPrototypeOf(gfx);
-  const b = gfx._pisik = { surum: 0, son: -1, uzun: -1, n: 0, ox: 0, oy: 0, tampon: null };
-  gfx.clear = function () { b.surum++; return proto.clear.call(this); };
-  gfx.renderWebGL = function (renderer, src, camera, parent) {
-    const komut = src.commandBuffer;
-    if (!komut.length) return;
-    if (parent) { proto.renderWebGL.call(src, renderer, src, camera, parent); return; }
-    const { pismis: p, toplayici: t } = ortak, gl = renderer.gl;
-    camera.addToRenderList(src);
-    const yeni = b.son !== b.surum || b.uzun !== komut.length;
-    if (yeni) {
-      b.n = t.topla(proto.renderWebGL, komut);
-      b.ox = t.ox; b.oy = t.oy; b.son = b.surum; b.uzun = komut.length;
+class CizgiAgi {
+  constructor() {
+    this.f = new Float32Array(KOSE_BOY * 2048); this.u = new Uint32Array(this.f.buffer);
+    this.parca = new Int32Array(2 * 256); this.kutu = new Float32Array(4 * 256);
+    this.c = 0; this.ek = 0;
+    this.oran = null;                 // (yakınlık) → 0..1: uzak bakışta artan en ve saydamlık
+    this.acik = 11; this.donem = 18;  // kesik çizginin dolu boyu ve dönemi, çizgi birimi
+    this.bosalt();
+  }
+
+  bosalt() { this.n = this.nDolgu = this.nParca = 0; this.ox = this.oy = NaN; this.yeni = true; }
+
+  renk(rgb, saydamlik, ek = 0) { this.c = ((rgb & 0xffffff) | (Math.round(saydamlik * 255) << 24)) >>> 0; this.ek = ek; }
+
+  _yer(k) {
+    if ((this.n + k) * KOSE_BOY <= this.f.length) return;
+    const f = new Float32Array(Math.max(this.f.length * 2, (this.n + k) * KOSE_BOY));
+    f.set(this.f); this.f = f; this.u = new Uint32Array(f.buffer);
+  }
+
+  _kose(x, y, dx, dy, en, enEk, yan, boy, ix, iy, ip) {
+    if (this.ox !== this.ox) { this.ox = Math.round(x); this.oy = Math.round(y); }   // başlangıca göre: 32 bitte piksel altı kayma olmaz
+    const f = this.f, o = this.n++ * KOSE_BOY;
+    f[o] = x - this.ox; f[o + 1] = y - this.oy; f[o + 2] = dx; f[o + 3] = dy; f[o + 4] = en; f[o + 5] = enEk;
+    f[o + 6] = yan; f[o + 7] = boy; f[o + 8] = ix; f[o + 9] = iy; f[o + 10] = ip; this.u[o + 11] = this.c; f[o + 12] = this.ek;
+  }
+
+  /** ucgen: köşe dizisi [x, y] × 3 × N */
+  dolgu(ucgen) {
+    this._yer(ucgen.length / 2);
+    for (let i = 0; i < ucgen.length; i += 2) this._kose(ucgen[i], ucgen[i + 1], 0, 0, 0, 0, 0, -1, 0, 0, 0);
+    this.nDolgu = this.n;
+  }
+
+  _parca(ilk, x0, y0, x1, y1) {
+    const i = this.nParca++;
+    if (i * 2 >= this.parca.length) {
+      const p = new Int32Array(this.parca.length * 2), k = new Float32Array(this.kutu.length * 2);
+      p.set(this.parca); k.set(this.kutu); this.parca = p; this.kutu = k;
     }
-    if (!b.n) return;
+    this.parca[i * 2] = ilk; this.parca[i * 2 + 1] = this.n - ilk;
+    const o = i * 4, k = this.kutu;
+    k[o] = x0; k[o + 1] = y0; k[o + 2] = x1; k[o + 3] = y1;
+  }
+
+  /**
+   * en + enEk × oran kalınlığında çizgi. ic verilirse her nokta [birim x, birim y, en çok] yönünde pay birim (sinir dünya pikselini
+   * geçmeden) içeri kayar. uc: uçları yarım en kadar uzat (birleşen iki kenar arasında çentik kalmasın).
+   */
+  cizgi(yol, en, enEk, ic = null, pay = 0, sinir = 0, kesikli = false, uc = false) {
+    const { n, k } = yol, ilk = this.n, y = en / 2, ye = enEk / 2;
+    this._yer(n * 2 + 2);
+    for (let i = 0; i < n; i++) {
+      const o = i * 5, nx = k[o + 2], ny = k[o + 3], t = uc ? (i === 0 ? -1 : i === n - 1 ? 1 : 0) : 0, boy = kesikli ? k[o + 4] : -1;
+      const tx = ny * t, ty = -nx * t;                    // teğet = dikmenin çeyrek dönüşü
+      let ix = 0, iy = 0, ip = 0;
+      if (ic) { const s = Math.min(sinir, ic[i * 3 + 2]); if (s > 0) { ix = ic[i * 3] * s; iy = ic[i * 3 + 1] * s; ip = pay / s; } }
+      if (i === 0) this._kose(k[o], k[o + 1], nx + tx, ny + ty, y, ye, 1, boy, ix, iy, ip);
+      this._kose(k[o], k[o + 1], nx + tx, ny + ty, y, ye, 1, boy, ix, iy, ip);
+      this._kose(k[o], k[o + 1], tx - nx, ty - ny, y, ye, -1, boy, ix, iy, ip);
+      if (i === n - 1) this._kose(k[o], k[o + 1], tx - nx, ty - ny, y, ye, -1, boy, ix, iy, ip);
+    }
+    this._parca(ilk, yol.x0, yol.y0, yol.x1, yol.y1);
+  }
+
+  /** Dolu daire (bas = 0, son = 16) ya da dilim; r çizgi birimi, basik: dikey sıkışma */
+  daire(x, y, r, basik = 1, bas = 0, son = 16) {
+    const ilk = this.n;
+    this._yer(son - bas + 3);
+    for (let i = 0, a = bas, b = son; a <= b; i++) {      // iki uçtan ortaya: dışbükey çokgenin şeridi
+      const c = CEMBER[(i % 2 ? b-- : a++) % 16], ek = i === 0 || a > b;
+      this._kose(x, y, c[0], c[1] * basik, r, 0, 0, -1, 0, 0, 0);
+      if (ek) this._kose(x, y, c[0], c[1] * basik, r, 0, 0, -1, 0, 0, 0);
+    }
+    this._parca(ilk, x, y, x, y);
+  }
+
+  halka(x, y, r, en, basik = 1) {
+    const ilk = this.n;
+    this._yer(36);
+    for (let i = 0; i <= 16; i++) {
+      const c = CEMBER[i];
+      if (i === 0) this._kose(x, y, c[0], c[1] * basik, r - en / 2, 0, 0, -1, 0, 0, 0);
+      this._kose(x, y, c[0], c[1] * basik, r - en / 2, 0, 0, -1, 0, 0, 0);
+      this._kose(x, y, c[0], c[1] * basik, r + en / 2, 0, 0, -1, 0, 0, 0);
+      if (i === 16) this._kose(x, y, c[0], c[1] * basik, r + en / 2, 0, 0, -1, 0, 0, 0);
+    }
+    this._parca(ilk, x, y, x, y);
+  }
+
+  /** Yalnız ekrana değen parçalar; ekran kartında art arda duranlar tek çizimde birleşir */
+  ciz(gl, v, px, oran) {
+    if (oran > 0.004 && this.nDolgu) gl.drawArrays(gl.TRIANGLES, 0, this.nDolgu);
+    const { parca, kutu, nParca } = this, pay = 14 * px;   // en geniş çizgi + iç kayma
+    const x0 = v.x - pay, y0 = v.y - pay, x1 = v.right + pay, y1 = v.bottom + pay;
+    let bas = -1, son = 0;
+    for (let i = 0, o = 0; i < nParca; i++, o += 4) {
+      if (kutu[o] > x1 || kutu[o + 2] < x0 || kutu[o + 1] > y1 || kutu[o + 3] < y0) continue;
+      const ilk = parca[i * 2], adet = parca[i * 2 + 1];
+      if (bas >= 0 && ilk - son > 200) { gl.drawArrays(gl.TRIANGLE_STRIP, bas, son - bas); bas = -1; }
+      if (bas < 0) bas = ilk;
+      son = ilk + adet;
+    }
+    if (bas >= 0) gl.drawArrays(gl.TRIANGLE_STRIP, bas, son - bas);
+  }
+
+  /** Birleşik hat kurulamadıysa: aynı ağ işlemcide genişletilip Graphics komutlarına yazılır (kesik çizgi soluk düz çizgi olur) */
+  yedek(g, px, oran) {
+    const { f, u } = this, X = [0, 0, 0], Y = [0, 0, 0];
+    const ucgen = (i) => {
+      for (let j = 0; j < 3; j++) {
+        const o = (i + j) * KOSE_BOY, e = (f[o + 4] + f[o + 5] * oran) * px, k = Math.min(1, f[o + 10] * px);
+        X[j] = f[o] + this.ox + f[o + 2] * e + f[o + 8] * k; Y[j] = f[o + 1] + this.oy + f[o + 3] * e + f[o + 9] * k;
+      }
+      const o = i * KOSE_BOY, c = u[o + 11], a = Math.min(1, (c >>> 24) / 255 + f[o + 12] * oran) * (f[o + 7] >= 0 ? 0.6 : 1);
+      if (a > 0.003) g.fillStyle(c & 0xffffff, a).fillTriangle(X[0], Y[0], X[1], Y[1], X[2], Y[2]);
+    };
+    g.clear();
+    for (let i = 0; i < this.nDolgu; i += 3) ucgen(i);
+    for (let i = 0; i < this.nParca; i++) for (let j = 1, b = this.parca[i * 2]; j < this.parca[i * 2 + 1] - 3; j++) ucgen(b + j);
+  }
+}
+
+let ortak = null;       // { R, hat, agHat }
+
+/** Graphics'e çizgi ağı takar: g.ag. Ağ, nesnenin kendi derinliğinde çizilir. */
+export function pisir(gfx) {
+  if (!gfx || gfx.ag) return gfx;
+  const ag = gfx.ag = new CizgiAgi(), proto = Object.getPrototypeOf(gfx);
+  if (!ortak) {
+    let son = 0;
+    const kur = (kamera) => {
+      if (!ag.yeni && Math.abs(Math.log(kamera.zoom / son)) < 0.08) return;
+      ag.yeni = false; son = kamera.zoom;
+      ag.yedek(gfx, birim(son), ag.oran ? ag.oran(son) : 0);
+    };
+    for (const ad of ['renderWebGL', 'renderCanvas']) gfx[ad] = function (r, src, kamera, ...ek) { kur(kamera); proto[ad].call(this, r, src, kamera, ...ek); };
+    return gfx;
+  }
+  const { R, agHat: p } = ortak, gl = R.gl;
+  let tampon = null;
+  gfx.renderWebGL = function (renderer, src, camera) {
+    if (!ag.n) return;
+    camera.addToRenderList(src);
     renderer.pipelines.set(p, src);                      // önce: bekleyen paket kendi tamponuyla boşalsın
-    if (!b.tampon) b.tampon = renderer.createVertexBuffer(12, gl.STATIC_DRAW);
-    gl.bindBuffer(gl.ARRAY_BUFFER, b.tampon.webGLBuffer);
-    p.activeBuffer = b.tampon;
-    if (yeni) gl.bufferData(gl.ARRAY_BUFFER, t.f.subarray(0, b.n * 3), gl.STATIC_DRAW);
+    if (!tampon) tampon = renderer.createVertexBuffer(KOSE_BOY * 4, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, tampon.webGLBuffer);
+    p.activeBuffer = tampon;
+    if (ag.yeni) { ag.yeni = false; gl.bufferData(gl.ARRAY_BUFFER, ag.f.subarray(0, ag.n * KOSE_BOY), gl.STATIC_DRAW); }
     p.currentShader.setAttribPointers();
-    // kamera × nesne × başlangıç kayması (Phaser GetCalcMatrix ile aynı çarpım, çift duyarlıkta)
-    const m = camera.matrix, c = Math.cos(src.rotation), s = Math.sin(src.rotation);
-    const sa = c * src.scaleX, sb = s * src.scaleX, sc = -s * src.scaleY, sd = c * src.scaleY;
-    const se = src.x - camera.scrollX * src.scrollFactorX + sa * b.ox + sc * b.oy;
-    const sf = src.y - camera.scrollY * src.scrollFactorY + sb * b.ox + sd * b.oy;
-    p.set4f('uDiz', m.a * sa + m.c * sb, m.b * sa + m.d * sb, m.a * sc + m.c * sd, m.b * sc + m.d * sd);
-    p.set2f('uYer', m.a * se + m.c * sf + m.e, m.b * se + m.d * sf + m.f);
-    p.set1f('uAlfa', camera.alpha * src.alpha);
-    gl.drawArrays(gl.TRIANGLES, 0, b.n);
+    const m = camera.matrix, z = camera.zoom, px = birim(z), oran = ag.oran ? ag.oran(z) : 0;
+    const x = ag.ox - camera.scrollX, y = ag.oy - camera.scrollY;
+    p.set4f('uDiz', m.a, m.b, m.c, m.d);
+    p.set2f('uYer', m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f);
+    p.set3f('uBirim', px, oran, 1 / (z * px));
+    // Kesik çizginin dönemi yakınlaşırken akmaz: dünyada sabittir, yakınlık iki katına çıkınca yarılanır
+    const kat = Math.log2(px), tam = Math.floor(kat), g = Math.min(1, Math.max(0, (kat - tam - 0.88) / 0.12));
+    p.set4f('uKesik', ag.acik / ag.donem, 1.4 * ag.donem * 2 ** tam, g * g * (3 - 2 * g), 1 / z);
+    p.set2f('uSon', camera.alpha * src.alpha, 1 / (z * px));
+    ag.ciz(gl, camera.worldView, px, oran);
   };
-  const eski = () => { b.son = -1; };                    // ekran kartı bağlantısı geri gelince yeniden yükle
+  const eski = () => { ag.yeni = true; };                // ekran kartı bağlantısı geri gelince yeniden yükle
   R.on('restorewebgl', eski);
   gfx.once('destroy', () => {
     R.off('restorewebgl', eski);
-    if (b.tampon) R.deleteBuffer(b.tampon);
-    b.tampon = null;
+    if (tampon) R.deleteBuffer(tampon);
+    tampon = null;
   });
   return gfx;
 }
@@ -348,16 +463,23 @@ export function hizlandir(scene) {
   try {
     const hat = P.add('Birlesik', birlesikKur(scene.game, Phaser.Renderer.WebGL.Utils));
     P.add('TeamColor', takimKapisi(hat));
-    const pismis = P.add('Pismis', new Phaser.Renderer.WebGL.WebGLPipeline({
-      game: scene.game, name: 'Pismis', batchSize: 1, vertShader: PISMIS_VS, fragShader: PISMIS_FS,
-      attributes: [{ name: 'inPosition', size: 2 }, { name: 'inTint', size: 4, type: { enum: 0x1401, size: 1 }, normalized: true }],
+    const agHat = P.add('CizgiAgi', new Phaser.Renderer.WebGL.WebGLPipeline({
+      game: scene.game, name: 'CizgiAgi', batchSize: 1, vertShader: AG_VS, fragShader: AG_FS,
+      attributes: [{ name: 'inPosition', size: 2 }, { name: 'inDik', size: 2 }, { name: 'inEn', size: 2 }, { name: 'inIz', size: 2 }, { name: 'inIc', size: 3 },
+        { name: 'inTint', size: 4, type: { enum: 0x1401, size: 1 }, normalized: true }, { name: 'inEk', size: 1 }],
     }));
     karisimKur(R, hat);
     P.setDefaultPipeline(hat);
-    ortak = { R, hat, pismis, toplayici: toplayiciKur(hat, Phaser.GameObjects.Components.TransformMatrix) };
+    ortak = { R, hat, agHat };
     return true;
   } catch (e) {
     console.warn('Birleşik çizim hattı kurulamadı:', e);
     return false;
   }
+}
+
+/** Derlemesi uzun süren kaynaklar: açılışta işçi önden derler (js/acilis.js → isit), hizlandir aynılarını sürücü önbelleğinden alır */
+export function agirKaynaklar(R) {
+  const vs = R?.pipelines?.get?.('MultiPipeline')?.config?.vertShader, U = window.Phaser.Renderer.WebGL.Utils;
+  return vs ? [[vs, U.parseFragmentShaderMaxTextures(birlesikKaynak(TEAM_COLOR_FS), R.maxTextures)]] : null;
 }

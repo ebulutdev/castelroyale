@@ -1,7 +1,6 @@
 // Kuşbakışı sahnesinin ortak sabitleri ve küçük yardımcıları (scene.js ve scene/*.js kullanır)
 import { store } from '../store.js';
 
-
 export const WORLD_SCALE = 5;
 export const ISO_ELLIPSE = 0.62;
 // Birlik sprite'ları 1/k ölçekte: dünya pikselinde metre başına PPU1 = 48·√2 (art/build_assets.py)
@@ -179,10 +178,11 @@ export function createTeamColorPipeline(game) {
 const MIP_KEYS = /^(u_|tower_blue_|b_|c_.*_blue|bs_)(?!.*_n$)/;
 const pot = (n) => { const up = 2 ** Math.ceil(Math.log2(n)); return n / (up / 2) <= 1.2 ? up / 2 : up; };
 
-function queueSpriteMips(game) {
+/** O an var olan atlasları sıraya alır: sonradan inenler için yeniden çağrılır (scene.js _sanatHazir) */
+export function queueSpriteMips(game) {
   const gl = game.renderer?.gl;
   if (!gl) return;
-  let keys = null, prog = null, buf = null, uTex, uSize, aPos;
+  let keys = null, prog = null, buf = null, uTex, uSize, aPos, tam = null, sira = 0;
   const compile = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
   const setup = () => {
     prog = gl.createProgram();
@@ -211,7 +211,8 @@ function queueSpriteMips(game) {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+    tam ??= gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;      // sormak ekran kartını bekletir: hepsi aynı biçimde, bir kez yeter
+    if (tam) {
       gl.viewport(0, 0, W, H);
       gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.DEPTH_TEST); gl.disable(gl.STENCIL_TEST); gl.disable(gl.CULL_FACE);
       gl.useProgram(prog);
@@ -233,9 +234,9 @@ function queueSpriteMips(game) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.deleteFramebuffer(fb);
   };
-  // Çizim bittikten sonra karede bir doku: açılışta tek uzun kare oluşmaz
+  // Çizim bittikten sonra, üç karede bir doku: ekran kartı kuyruğu birikip ana iş parçacığını bekletmez
   const step = () => {
-    if (gl.isContextLost()) return;
+    if (sira++ % 3 || gl.isContextLost()) return;
     if (!keys) {
       keys = game.textures.getTextureKeys().filter((k) => MIP_KEYS.test(k));
       // Takım rengi shader'dan geldiği için _red kopyaları hiç çizilmez: ekran kartı belleğini boşalt (~120 MB)
@@ -385,20 +386,6 @@ export function selectTowerBastions(cells, cornerKeys = null, spacing = 3) {
     }
   }
   return [...pickedIdx].sort((a, b) => a - b).map((i) => cells[i]);
-}
-
-export function lineOrRect(a, b) {
-  return pruneWallLumps(gridLine4(a, b));
-}
-
-/** Bölge kenarının dünya pikseli cinsinden kutusu */
-export function edgeBox(path) {
-  const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
-  for (const [x, y] of path || []) {
-    b.x0 = Math.min(b.x0, x * WORLD_SCALE); b.x1 = Math.max(b.x1, x * WORLD_SCALE);
-    b.y0 = Math.min(b.y0, y * WORLD_SCALE); b.y1 = Math.max(b.y1, y * WORLD_SCALE);
-  }
-  return b;
 }
 
 export function hexToInt(hex) {

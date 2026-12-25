@@ -38,8 +38,9 @@ function kit(scene) {
     rings: new SlotPool(CAP.ring, () => ({ x: 0, y: 0, r: 0, col: 0, wave: false, t: 0, dur: 0 })),                 // wave: nara ve fetih dalgası
     texts: new SlotPool(CAP.text, () => ({ x: 0, y: 0, str: '', col: 0, t: 0 })),
     corpses: new SlotPool(CAP.corpse, () => ({ spr: null, t: 0, kx: 0, ky: 0, x0: 0, y0: 0 })),
+    strikers: [],                                                                                                  // vuruş klibi darbeye kilitli birimler
   };
-  const ev = scene.events, clear = () => { k.g.clear(); }, tick = (_, delta) => drawFx(scene, k, Math.min(0.05, delta / 1000));
+  const ev = scene.events, clear = () => { k.g.clear(); }, tick = (_, delta) => { paceStrikes(k, scene.time.now); dropUnnamed(scene); drawFx(scene, k, Math.min(0.05, delta / 1000)); };
   // Çizim karenin sonunda: birimlerin yeni yeri belli olduktan sonra. Kare içinde nişan çizenler (sancak, mevzi) aynı katmana yazar
   ev.on('preupdate', clear); ev.on('postupdate', tick);
   ev.once('shutdown', () => { ev.off('preupdate', clear); ev.off('postupdate', tick); scene._fxKit = null; });
@@ -50,12 +51,53 @@ function clearFx(k) {
   for (const p of [k.arrows, k.slashes, k.sparks, k.rings, k.texts]) p.clear();
   for (const c of k.corpses.items) if (c.live) hideCorpse(k, c);
   k.g.clear(); k.words.clear();
+  k.strikers.length = 0;
 }
 
 function hideCorpse(k, c) {
   k.corpses.drop(c);
   c.spr.anims.stop();
   c.spr.setVisible(false).setActive(false);
+}
+
+// ---------------------------------------------------------------- vuruş klibi ↔ darbe
+
+/**
+ * Darbe olayı: saldıranın klibi vuruş karesine oturur, sonraki turu gerçek vuruş aralığında tamamlar.
+ * (Klip 0,71 sn, vuruş aralığı 0,9 sn: kendi hâlinde dönen klipte can, kılıç arkadayken düşüyor, ok yay gerilmeden çıkıyordu.)
+ */
+function strike(scene, k, id, kind) {
+  const u = scene.unitSprites.get(id);
+  if (!u || u.kind !== kind) return;                 // kule ya da görünmeyen birim
+  const now = scene.time.now, gap = now - u.atkAt, cd = (store.unitStats?.[kind]?.atkCd || 0.9) * 1000 / (store.timeScale || 1);
+  u.atkAt = now;
+  if (!u.atkGap) u.atkGap = cd * 1.05;                                                      // tik yuvarlaması aralığı biraz uzatır
+  if (gap > cd * 0.6 && gap < cd * 1.6) u.atkGap += (gap - u.atkGap) * 0.25;               // olay paketle gelir, titrer: yumuşatılır
+  if (!k.strikers.includes(u)) { k.strikers.push(u); u.atkOn = false; }
+  if (u.animName !== 'attack' || !u.spr.visible) return;
+  const a = u.spr.anims, n = a.currentAnim.frames.length, hit = hitFrame(u, n);
+  let e = (a.currentFrame.index - 1 - hit) / n;
+  e -= Math.round(e);                                // + klip önde, − geride (tur)
+  if (Math.abs(e) > 0.25) { a.setCurrentFrame(a.currentAnim.frames[hit]); e = 0; }
+  u.atkTs = Phaser.Math.Clamp((1 - e * 0.6) * a.currentAnim.duration / u.atkGap, 0.45, 2.2);
+}
+const hitFrame = (u, n) => store.manifest.units[u.uKey]?.anims?.attack?.hit ?? n >> 1;
+
+/** scene.js her karede vuruş klibini hız 1'e döndürür; kare sonunda birimin kendi hızı yazılır */
+function paceStrikes(k, now) {
+  const l = k.strikers;
+  for (let i = l.length - 1; i >= 0; i--) {
+    const u = l[i];
+    if (u.spr._rec !== u || now - u.atkAt > 2500) { l[i] = l[l.length - 1]; l.length--; u.atkGap = 0; continue; }
+    const on = u.animName === 'attack' && u.spr.visible, a = u.spr.anims;
+    if (on && !u.atkOn) {                            // yara ya da yürüyüşten vuruşa döndü: klip baştan değil, sıradaki darbeye yetişecek kareden
+      const F = a.currentAnim.frames, n = F.length, p = hitFrame(u, n) / n - (u.atkAt + u.atkGap - now) / u.atkGap;
+      a.setCurrentFrame(F[Math.floor((p - Math.floor(p)) * n) % n]);
+      u.atkTs = Phaser.Math.Clamp(a.currentAnim.duration / u.atkGap, 0.45, 2.2);
+    }
+    u.atkOn = on;
+    if (on && a.timeScale === 1) a.timeScale = u.atkTs;
+  }
 }
 
 function drawFx(scene, k, dt) {
@@ -169,16 +211,48 @@ function flag(g, x, y, w, h, wave, color, line, edge) {
 }
 
 /** Ölen birimin yerine düşen beden */
+/** Bu pakette silinen birimin son hâli (units.js → _gone); listeden çıkar */
+function lastPose(scene, id) {
+  const gone = scene._gone;
+  for (let i = 0; gone && i < gone.length; i++) {
+    const u = gone[i];
+    if (u.id !== id) continue;
+    gone[i] = gone[gone.length - 1]; gone.length--;
+    return u;
+  }
+  return null;
+}
+
+/** Ölüm olayı gelmeden silinenler (elenen oyuncunun ordusu) bir anda yok olmaz, oldukları yere düşer */
+const NAMELESS = { id: 0, kind: '', o: '', kx: 0, ky: 0 };
+function dropUnnamed(scene) {
+  const gone = scene._gone;
+  if (!gone || !gone.length) return;
+  if (scene._goneOld) { gone.length = 0; return; }
+  view = scene.cameras.main.worldView;
+  while (gone.length) {
+    const u = gone[gone.length - 1];
+    if (!u.spr || !inView(u.curX, u.curY)) { gone.length--; continue; }
+    NAMELESS.id = u.id; NAMELESS.kind = u.kind; NAMELESS.o = u.ownerId;
+    dropCorpse(scene, NAMELESS, u.curX, u.curY);
+    if (gone[gone.length - 1] === u) gone.length--;          // görseli yok: beden de yok
+  }
+}
+
 function dropCorpse(scene, ev, wx, wy) {
   const key = scene._resolveUnitKey(ev.kind, ev.o), um = store.manifest?.units?.[key], tex = 'u_' + key;
   if (!um || !scene.textures.exists(tex)) return;
-  const c = kit(scene).corpses.take(), frame = UnitArt.firstFrame(key), anim = UnitArt.key(key, 'death', 'front');
+  const u = lastPose(scene, ev.id);
+  if (u) { wx = u.curX; wy = u.curY; }
+  const c = kit(scene).corpses.take(), frame = UnitArt.firstFrame(key), anim = UnitArt.key(key, 'death', u ? u.face : 'front');
   if (!c.spr) c.spr = scene.add.sprite(wx, wy, tex, frame);
   const sp = c.spr;
   sp.anims.stop();
-  sp.setTexture(tex, frame).setPosition(wx, wy).setOrigin(um.ax / um.fw, um.ay / um.fh).setScale((KIND_SCALE[ev.kind] || 1) / (um.k || 1.8))
+  sp.setTexture(tex, frame).setPosition(wx, wy).setOrigin(um.ax / um.fw, um.ay / um.fh).setScale((u ? u.baseSc : (KIND_SCALE[ev.kind] || 1) / (um.k || 1.8)) * (scene._unitLodK || 1))
     .setAlpha(1).setVisible(true).setActive(true).setDepth(990 + (wy / TH2) * 10);
-  if (scene.hasTeamShader) scene._applyFx(sp, ev.o, ev.o === 'wild' ? FX_WILD : (ev.kind === 'paladin' ? FX_HEAVY : FX_UNIT) + 0.5);
+  sp._ox = undefined;                    // havuzdaki görsel: orijin yeni türün
+  UnitArt.flip(sp, u ? u.flip : false);
+  if (scene.hasTeamShader) scene._applyFx(sp, ev.o, u ? u.fxCode : ev.o === 'wild' ? FX_WILD : (ev.kind === 'paladin' ? FX_HEAVY : FX_UNIT) + 0.5);
   if (anim) { sp.anims.timeScale = 1; sp.play(anim); sp.anims.repeatCounter = 0; }
   c.t = 0; c.x0 = wx; c.y0 = wy;
   knockCorpse(c, ev);
@@ -201,11 +275,13 @@ export default {
         s.dur = Phaser.Math.Clamp(dist / (rock ? 950 : 1850), 0.18, 0.52);
         s.arc = Math.min(rock ? 220 : 135, dist * (rock ? 0.34 : 0.20));
         if (!rock) battleSound('arrow', Math.max(near(x0, y0), near(x1, y1) * 0.8));
+        if (ev.a) strike(this, k, ev.a, 'archer');
       } else if (ev.type === 'melee') {
         const x0 = ev.x0 * WORLD_SCALE, y0 = ev.y0 * WORLD_SCALE - 24;
         const x1 = ev.x1 * WORLD_SCALE, y1 = ev.y1 * WORLD_SCALE - 24;
         const isWolf = ev.kind === 'wolf' || ev.kind === 'wolf_alpha', s = k.slashes.take();
         s.x = (x0 + x1) * 0.5; s.y = (y0 + y1) * 0.5; s.ang = Math.atan2(y1 - y0, x1 - x0); s.wolf = isWolf; s.t = 0;
+        strike(this, k, ev.a, ev.kind);
         if (inView(x1, y1)) {
           this.spawnBurst(x1, y1, isWolf ? 0xd93838 : 0xffe4a0, isWolf ? 5 : 4);
           if (isWolf) this._playSfxThrottled('wolfBite', 180);
@@ -406,6 +482,9 @@ export default {
     this.structObjs = [];
     this._cellObjs = new Map();
     this._structRec = new Map();
+    this._structQ = null;
+    for (const o of this._falling || []) { this.tweens.killTweensOf(o); o.destroy(); }
+    this._falling?.clear();
     for (const b of this.structBadges) b.destroy();
     this.structBadges = [];
     for (const w of this.structWorkers) w.destroy();
@@ -425,7 +504,6 @@ export default {
     this.ghostArcs = [];
     this.focusTargetFx = null;
     this.formAim = null;
-    for (const sb of this.squadBadges || []) sb.cont.setVisible(false);
     for (const am of this.armyMarkers || []) am.cont.setVisible(false);
     for (const ub of this.upgradeBadges || []) ub.cont.setVisible(false);
     this._armyMarkerHits = [];

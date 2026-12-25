@@ -379,7 +379,6 @@ export default {
     if (edit.snapped && edit.chainIdx >= 0 && chains[edit.chainIdx]) {
       const ch = chains[edit.chainIdx];
       const s0 = edit.s0, s1 = edit.s1;
-      const dir = s1 >= s0 ? 1 : -1;
       const dist = Math.abs(s1 - s0);
       const steps = Math.max(1, Math.ceil(dist / 26));
       let prevCell = null;
@@ -638,10 +637,6 @@ export default {
     const limMsg = zoneLimitMessage(me.id, cz, code);
     if (limMsg) return { ok: false, reason: zoneLimitShort(me.id, cz, code) || 'Sınır dolu', detail: limMsg };
     return { ok: true, reason: '' };
-  },
-
-  _canPlaceCamp(ax, ay, code) {
-    return this._checkCampPlace(ax, ay, code).ok;
   },
 
   _drawCampGhost(ax, ay, code) {

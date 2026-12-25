@@ -159,7 +159,7 @@ function stampFlow(data, M, edges) {
 }
 
 /** Yükseklik ızgarasından derinlik (r) ve açık deniz maskesi (g, kenarları yumuşak) */
-function buildDepth(H, M, edges) {
+async function buildDepth(H, M, edges) {
   const { cols, rows, hScale } = M, n = cols * rows, wet = M.waterY * hScale, data = new Uint8Array(n * 4);
   const seaMask = new Uint8Array(n), stack = new Int32Array(n);
   let top = 0;
@@ -171,10 +171,12 @@ function buildDepth(H, M, edges) {
     if (i >= cols && !seaMask[i - cols] && H[i - cols] < wet) { seaMask[i - cols] = 1; stack[top++] = i - cols; }
     if (i < n - cols && !seaMask[i + cols] && H[i + cols] < wet) { seaMask[i + cols] = 1; stack[top++] = i + cols; }
   }
+  await turn();                                              // hazırlık kuşbakışını takmasın
   // İki yönlü tarama: deniz maskesi kıyıdan içeri ~6 hücrede söner (nehir ağzında sert sınır olmaz)
   const m = new Uint8Array(n), fall = 42;
   for (let i = 0; i < n; i++) m[i] = seaMask[i] ? 255 : Math.max(0, (i % cols ? m[i - 1] : 0) - fall, (i >= cols ? m[i - cols] : 0) - fall);
   for (let i = n - 1; i >= 0; i--) m[i] = Math.max(m[i], ((i + 1) % cols ? m[i + 1] : 0) - fall, (i < n - cols ? m[i + cols] : 0) - fall);
+  await turn();
   for (let i = 0; i < n; i++) {
     data[i * 4] = Math.max(0, Math.min(255, Math.round(((H[i] / hScale - TOP) / SPAN + 1) * 255)));
     data[i * 4 + 1] = m[i];
@@ -286,12 +288,13 @@ function tint(ctx, k) {
 
 /** Kıyı yansıması: zemin hazır olunca ve kaliteye göre açılır */
 const REFLECT = { high: 7, balanced: 4, eco: 0 };
+const reflect = (tier) => ({ REFLECT_STEPS: sea.material.uniforms.uHeight.value ? REFLECT[tier] ?? 7 : 0 });
 let version = -1;
 function applyQuality(ctx) {
   const m = sea.material, u = m.uniforms;
   version = ctx.quality.version;
   if (ctx.ground?.heightTex) { u.uHeight.value = ctx.ground.heightTex; u.uMapColor = ctx.ground.mapColor; }
-  const steps = u.uHeight.value ? REFLECT[ctx.quality.tier] ?? 7 : 0;
+  const steps = reflect(ctx.quality.tier).REFLECT_STEPS;
   if (m.defines.REFLECT_STEPS !== steps) { m.defines.REFLECT_STEPS = steps; m.needsUpdate = true; }
 }
 
@@ -313,7 +316,7 @@ export default {
   async init(ctx) {
     const pack = await loadPack(`assets/fp/map_${store.mapId}.kfp`), M = pack.meta, H = pack.get('height');
     await turn();
-    const d = buildDepth(H, M, store.continent?.edges);
+    const d = await buildDepth(H, M, store.continent?.edges);
     await turn();
     depthTex = d.tex;
     const w = (M.x1 - M.x0) * M.cols / (M.cols - 1), h = (M.z1 - M.z0) * M.rows / (M.rows - 1);      // örnek noktaları texel ortasında
@@ -327,10 +330,12 @@ export default {
     });
     sea = new THREE.Mesh(buildDisk(), mat);
     sea.name = 'fpWater';
+    mat.userData.tierDefines = reflect;                     // renderer.js öteki kademenin çeşidini önceden derler
     sea.userData.waterY = M.waterY;
     sea.frustumCulled = false;
     sea.renderOrder = -10;                                  // saydamların ilki: parçacık ve izler suyun üstüne çizilir
     ctx.root.add(sea);
+    await turn();
     const g = buildIce(H, M, d.seaMask);
     if (g) {
       ice = new THREE.Mesh(g, await iceMaterial(M.waterY));

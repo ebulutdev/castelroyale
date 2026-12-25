@@ -297,3 +297,20 @@ test('Kalenin itme merkezi kendi hücresidir: çevresindeki asker her yanda ayn�
   assert.ok(Math.max(...far) - Math.min(...far) < 1.5, `uzaklıklar eşit değil: ${far.map((d) => d.toFixed(1))}`);
   w.done();
 });
+
+test('Birim ve yapı nesneleri maç boyunca tek biçimde kalır: sonradan alan eklenmez (tik 2,4 kat yavaşlıyordu)', () => {
+  const blitz = new BlitzManager({ sockets: { sockets: new Map() }, to() { return { emit() {} }; }, emit() {} }, { claimMatchReward: () => ({ profile: null }) });
+  const c = blitz.createContinent({ players: 3 });
+  clearTimeout(c._timer);
+  c.status = 'running';
+  const shape = { birim: null, yapı: null };
+  const look = (kind, o) => { const k = Object.keys(o).join(); shape[kind] ??= k; assert.strictEqual(k, shape[kind], `${kind} başka biçimde: yeni alanı blitz.js → _createUnit / newStruct içinde de aç`); };
+  while (c.elapsed < 170 && c.status === 'running') {
+    c._tick();
+    if (c.tickCount % 50) continue;
+    for (const u of c.units.values()) look('birim', u);
+    for (const p of c.players.values()) for (const s of p.structures) look('yapı', s);
+  }
+  assert.ok(c.units.size > 20 && shape['yapı']);
+  for (const cc of blitz.continents.values()) cc.destroy();
+});

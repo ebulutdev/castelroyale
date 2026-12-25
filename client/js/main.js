@@ -1,20 +1,31 @@
 // Kule İttifakı — Dikey (9:16) Saf Northgard 3D Kıta & 1v1 Kart Yelpazesi Kontrolcüsü
 import { SERVER_URL } from './config.js';
-import { BlitzScene, WORLD_SCALE } from './scene.js';
+import { WORLD_SCALE } from './scene/base.js';
 import { receiveState } from './netState.js';
-import { store, IS_MOBILE } from './store.js';
-import { getSavedProfile } from './perf.js';
+import { store } from './store.js';
+import { isit, ilkBoya, phaserBetigi, kare, ilerle, perdeAc, perdeHata, portre } from './acilis.js';
 import { sfx, unlockAudio } from './sfx.js';
 import { LobbyUi } from './lobbyUi.js';
+import { openQualityDialog } from './ui/kalite.js';
 import { zoneTypeLimit, zoneLimitMessage } from './buildLimits.js';
 import { setupHeroBar, updateHeroBar, pressAbility, cancelAim } from './heroBar.js';
 import { setupTreasury, refreshTreasury } from './treasury.js';
 import { renderEndSummary } from './endSummary.js';
 import { setupGuide, startGuide, updateGuide } from './guide.js';
-import { setupFp, isFpActive, preloadFp, exitFp, closeFp, fpState } from './fp/index.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
+
+// Komutanın gözü three.js'i de getirir (2 MB): ilk ekranı bekletmesin diye kıta göründükten sonra iner (loadFp)
+let fpMod = null, fpJob = null;
+const loadFp = () => (fpJob ||= import('./fp/index.js').then((m) => {
+  m.setupFp({ socket: () => socket, toast: showToast, onExit: () => { if (store.mode === 'playing') refreshRtsUi(); } });
+  fpMod = m;
+}).catch((e) => { fpJob = null; console.warn('[fp] inmedi:', e.message); }));
+const isFpActive = () => !!fpMod?.isFpActive();
+const exitFp = (why) => !!fpMod?.exitFp(why);
+const closeFp = (why) => fpMod?.closeFp(why);
+const preloadFp = () => loadFp().then(() => fpMod?.preloadFp());
 const TOKEN_KEY = 'kule_player_token';
 const NICK_KEY = 'kule_player_nick';
 
@@ -1230,24 +1241,16 @@ function selectSquad(sq) {
 }
 
 function syncWarbandPortraits() {
-  if (wbIconsSynced || !store.scene?.textures) return;
-  const S = store.scene;
-  let any = false;
+  if (wbIconsSynced || !portre.size) return;
   for (const kind of ['soldier', 'archer', 'knight', 'paladin', 'commander']) {
     const sl = wbTypeSlots[kind];
     if (!sl) continue;
-    const texKey = S.textures.exists(`u_${kind}_blue`) ? `u_${kind}_blue` : (kind === 'paladin' && S.textures.exists('u_soldier_blue') ? 'u_soldier_blue' : null);
-    if (!texKey) continue;
-    try {
-      const url = S.textures.getBase64(texKey, 'f_0');
-      if (url) {
-        sl.ico.style.backgroundImage = `url(${url})`;
-        sl.ico.textContent = '';
-        any = true;
-      }
-    } catch {}
+    const url = portre.get(`u_${kind}_blue`) || (kind === 'paladin' && portre.get('u_soldier_blue'));
+    if (!url) continue;
+    sl.ico.style.backgroundImage = `url(${url})`;
+    sl.ico.textContent = '';
   }
-  if (any) wbIconsSynced = true;
+  wbIconsSynced = true;
 }
 
 function refreshSelectionUi() {
@@ -1362,33 +1365,63 @@ window.__handleMobileBack = () => {
   return false;
 };
 
+const json = (url) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+const META_M8 = 'assets/continent/meta.json';
+
+/**
+ * Açılış sırası: lobi hemen kurulur ve çalışır; ekran kartı o sırada ayrı iş parçacığında uyanır; sonra Phaser, ilk kıta
+ * görüntüsü ve sahne. Kıta görününce perde açılır. Birlik görüntüleri, öteki mevsimler ve komutanın gözü en son iner.
+ */
 async function boot() {
-  try {
-    const res = await fetch('assets/manifest.json');
-    if (res.ok) store.manifest = await res.json();
-  } catch {}
-  try {
-    const cRes = await fetch(store.manifest?.continent3d || 'assets/continent/meta.json');
-    if (cRes.ok) store.continent3d = await cRes.json();
-  } catch {}
+  const uyandi = isit();
+  const [manifest, meta] = await Promise.all([json('assets/manifest.json'), json(META_M8)]);
+  store.manifest = manifest;
+  const yol = manifest?.continent3d || META_M8;
+  store.continent3d = yol === META_M8 ? meta : await json(yol);
   store.mapId = 'm8';
   if (store.continent3d) store.continent3dByMap.m8 = store.continent3d;
   buildPalette();
   buildWarbandRail();
+  setupUiHandlers();
+  connectServer();
 
-  const profile = getSavedProfile();
-  const maxDpr = IS_MOBILE ? (profile === 'eco' ? 1.0 : 1.5) : Math.min(2, window.devicePixelRatio || 1);
-  const w = Math.max(320, app.clientWidth || window.innerWidth);
-  const h = Math.max(480, app.clientHeight || window.innerHeight);
-
-  window.game = new Phaser.Game({
-    type: Phaser.AUTO,
-    parent: 'game',
-    backgroundColor: '#0b1622',
-    scale: { mode: Phaser.Scale.RESIZE, width: w, height: h },
-    render: { antialias: true, powerPreference: 'high-performance', resolution: maxDpr },
-    scene: [BlitzScene],
-  });
+  try {
+    await uyandi;
+    await ilkBoya();
+    // Ses aygıtı soğukken ilk tıklamadaki ses bağlamı (sfx.js) ana iş parçacığını 100-600 ms tutar: tarayıcının ses hizmeti önden, eşzamansız uyansın
+    navigator.mediaDevices?.enumerateDevices?.().catch(() => {});
+    await isit();
+    ilerle('betik', 0.4);
+    await phaserBetigi();
+    ilerle('betik', 1);
+    const [{ BlitzScene }, gpu, zemin] = await Promise.all([import('./scene.js'), import('./scene/gpu.js'), import('./zemin.js')]);
+    await kare();
+    await new Promise((ok) => {
+      window.game = new Phaser.Game({
+        type: Phaser.AUTO,
+        parent: 'game',
+        backgroundColor: '#0b1622',
+        scale: { mode: Phaser.Scale.RESIZE, width: Math.max(320, app.clientWidth || window.innerWidth), height: Math.max(480, app.clientHeight || window.innerHeight) },
+        render: { antialias: true, powerPreference: 'high-performance' },
+        // Ses sfx.js'tedir, Phaser efekti kullanılmıyor: ses bağlamı (~35 ms) ve 15 efekt gölgelendiricisi (~90 ms) kurulmasın
+        audio: { noAudio: true }, disablePreFX: true, disablePostFX: true,
+        callbacks: { postBoot: ok },
+      });
+      // Oyunun kullanmadığı çizim hatları: gölgelendiricileri açılışta boşuna derlenmesin (~50 ms)
+      const W = Phaser.Renderer.WebGL?.Pipelines, hatlar = window.game.renderer?.pipelines?.classes;
+      if (hatlar) for (const ad of [W.LIGHT_PIPELINE, W.POINTLIGHT_PIPELINE, W.ROPE_PIPELINE, W.BITMAPMASK_PIPELINE]) hatlar.delete(ad);
+    });
+    ilerle('sahne', 0.5);
+    // Birleşik çizim hattı tek başına ~120 ms derlenir: önce işçi derler, sahne aynı kaynağı önbellekten alır
+    const kaynak = [...(gpu.agirKaynaklar?.(window.game.renderer) || []), ...(zemin.agirKaynaklar?.() || [])];
+    if (kaynak.length) await isit(kaynak);
+    await kare();
+    await new Promise((ok) => { store.onSceneReady = ok; window.game.scene.add('blitz', BlitzScene, true); });
+  } catch (e) {
+    console.error('Harita açılamadı:', e);
+    perdeHata('Harita açılamadı. Sayfayı yenile.');
+    return;
+  }
 
   const syncCanvasSize = () => {
     const cw = Math.max(320, app.clientWidth);
@@ -1398,14 +1431,37 @@ async function boot() {
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(syncCanvasSize).observe(app);
   window.addEventListener('resize', syncCanvasSize);
 
-  setupUiHandlers();
-  connectServer();
-
   // Google Fonts (Alegreya SC / Alegreya / Manrope) yüklendikten sonra Phaser canvas metinlerini keskinleştir
-  document.fonts?.ready?.then(() => {
-    store.scene?.refreshTypography?.();
-  });
+  document.fonts?.ready?.then(() => store.scene?.refreshTypography?.());
+
+  // Kıta sunucudan gelir; bağlantı gecikirse perde yine de açılır (lobi kendi uyarısını verir)
+  for (let i = 0; !store.continent && i < 40; i++) await new Promise((r) => setTimeout(r, 100));
+  lookHome(0);
+  store.scene.power?.onTierChange?.((pw) => document.documentElement.toggleAttribute('data-sade', pw?.q?.backdrop === false));
+  await kare();
+  perdeAc();
+  // Kıtanın ilk karelerinde ekran kartı doludur; doku yazmaya o bitince başla
+  await bosAn();
+  store.scene._sanatYukle();
+  await bosAn();
+  loadFp();
 }
+const bosAn = () => new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 1500 }) : setTimeout(r, 300)));
+
+/** Oyuncunun kalesine süzül. Kamerayı maç başında yalnız burası oynatır: iki çağrı iki süzülmeyi çakıştırıyordu */
+function lookHome(ms) {
+  const z = store.mode === 'playing' ? store.players?.[store.myPlayerId]?.homeZoneId : null;
+  if (z !== undefined && z !== null) store.scene?.zoomToZone(z, null, ms);
+}
+
+/** Birlik görüntüleri inerken maça girildiyse ne beklendiği görünsün */
+store.onArtProgress = (p) => {
+  const el = $('sanatNotu');
+  if (!el) return;
+  setText(el.lastElementChild, `%${Math.round(p * 100)}`);
+  el.classList.toggle('hidden', p >= 1 || store.mode !== 'playing');
+};
+store.onArtReady = () => { $('sanatNotu')?.remove(); syncWarbandPortraits(); };
 
 let socket = null;
 function connectServer() {
@@ -1479,7 +1535,7 @@ function connectServer() {
     }
     store.scene?.syncState();
     if (st.events?.length) store.scene?.handleCombatEvents?.(st.events);
-    fpState(st);
+    fpMod?.fpState(st);
   });
 
   socket.on('continent:ended', (ev) => {
@@ -1556,6 +1612,8 @@ function refreshRtsUi() {
 function applyContinentInit(data, isReconnect) {
   // Yeni bağlantı hep kuşbakışında başlar (sunucu komutanı bırakır); başka maça geçildiyse sahne de boşaltılır
   // Kısa kopmada seçim elde kalır (ölenleri refreshSelectionUi ayıklar); başka maça geçince sıfırlanır
+  // Yer seçiminden maça geçiş aynı kıtadadır: kamera en uzak bakışa atlamaz, oyuncunun baktığı yerden kalesine süzülür
+  const sameLand = data.continentId === store.continentId && !!store.continent && data.continent?.worldW === store.continent.worldW;
   const keepSel = isReconnect && data.continentId === store.continentId && data.myPlayerId === store.myPlayerId ? [...store.selectedUnitIds] : [];
   if (data.continentId === store.continentId) exitFp('yeniden bağlanma');
   else {
@@ -1595,7 +1653,7 @@ function applyContinentInit(data, isReconnect) {
 
   if (data.myPlayerId) {
     store.myPlayerId = data.myPlayerId;
-    enterPlayingMode(store.players[data.myPlayerId]?.homeZoneId, !isReconnect);
+    enterPlayingMode(store.players[data.myPlayerId]?.homeZoneId);
   } else {
     store.myPlayerId = null; store.mode = 'landing';
     store.showcase = !!data.showcase;
@@ -1607,13 +1665,12 @@ function applyContinentInit(data, isReconnect) {
   $('finaleBanner')?.classList.add('hidden');
 
   updateLandingMeta();
-  store.scene?.loadContinent(store.continent);
+  store.scene?.loadContinent(store.continent, { preserveCamera: sameLand });
   ensureContinentMap(store.continent?.mapId || 'm8');
   store.scene?.syncState();
   refreshSelectionUi();
-  if (data.myPlayerId && store.players[data.myPlayerId]) {
-    store.scene?.zoomToZone(store.players[data.myPlayerId].homeZoneId, null, isReconnect ? 350 : 1050);
-  }
+  // Kısa kopmada oyuncu baktığı yerde kalır
+  if (!isReconnect || !sameLand) lookHome(isReconnect ? 350 : 1050);
 }
 
 /** Sunucunun tanıdığı yeteneklerin düğmeleri görünür (ayarı gelmeyen gizli kalır); basmayı ve beklemeyi heroBar.js yönetir */
@@ -1626,20 +1683,17 @@ function syncAbilityButtons() {
   }
 }
 
-function enterPlayingMode(homeZoneId, cinematic = true) {
+function enterPlayingMode(homeZoneId) {
   store.mode = 'playing';
   app.classList.remove('mode-landing'); app.classList.add('mode-playing');
   $('gameHud')?.setAttribute('aria-hidden', 'false');
-  if (homeZoneId !== undefined && homeZoneId !== null) {
-    store.selectedZoneId = homeZoneId;
-    if (cinematic) store.scene?.zoomToZone(homeZoneId, null, 1050);
-  }
+  if (homeZoneId !== undefined && homeZoneId !== null) store.selectedZoneId = homeZoneId;
   startGuide();
   syncAbilityButtons();
   updateGameHud();
   refreshSelectionUi();
   // Komutan gözü: açılış süzülmesi bitince, savaş kızışmadan arka planda hazırlansın (düşük kademede komutan seçilince)
-  setTimeout(() => { if (store.mode === 'playing' && store.scene?.power?.tier !== 'eco') preloadFp(); }, 3500);
+  setTimeout(() => { const t = store.scene?.power?.tier; if (store.mode === 'playing' && t !== 'eco' && t !== 'min') preloadFp(); }, 3500);
 }
 
 function updateLandingMeta() {
@@ -1793,10 +1847,6 @@ function setupUiHandlers() {
   setupMonthlyModal();
   setupTreasury({ socket: () => socket, toast: showToast, esc: escHtml });
   setupGuide();
-  setupFp({
-    socket: () => socket, toast: showToast,
-    onExit: () => { if (store.mode === 'playing') refreshRtsUi(); },
-  });
   setupHeroBar({
     socket: () => socket, toast: showToast, refreshSelection: refreshSelectionUi, worldScale: WORLD_SCALE,
     beforeAim: () => { if (store.tool) setTool(0); if (store.selectMode === 'box') setSelectMode('pan'); if (store.demolishMode) setDemolishMode(false); if (store.rallyPlacementMode) setRallyMode(false); },
@@ -1827,6 +1877,7 @@ function setupUiHandlers() {
     if (!nickInput.value.trim() && store.profile?.nickname) nickInput.value = store.profile.nickname;
   });
 
+  $('btnQuality')?.addEventListener('click', () => { haptic('light'); openQualityDialog(); });
   $('btnCopyInvite')?.addEventListener('click', () => { haptic('light'); LobbyUi.joinByCode(''); });
 
   store.claimSlot = (slotIndex, quick = false) => {
@@ -2174,7 +2225,7 @@ function setupUiHandlers() {
     if (isFpActive()) { if (k === 'escape') exitFp('esc'); return; }
     if (k === 'escape' && performance.now() - (store._escConsumedAt || 0) < 80) return;
     if (k === 'escape') {
-      const busy = !!store.abilityAim || isStandingsModalOpen() || isAllianceModalOpen() || store.rallyPlacementMode || store.selectMode === 'box' || store.demolishMode || store.selectedStructIds.size > 0 || store.tool || store.selectedUnitIds.size > 0;
+      const busy = !!store.abilityAim || isStandingsModalOpen() || isAllianceModalOpen() || store.rallyPlacementMode || store.selectMode === 'box' || store.demolishMode || store.selectedStructIds.size > 0 || store.tool || openCat || store.selectedUnitIds.size > 0;
       if (busy) store._escConsumedAt = performance.now();
       if (cancelAim()) return;
       if (isStandingsModalOpen()) closeStandingsModal();
@@ -2183,6 +2234,7 @@ function setupUiHandlers() {
       else if (store.selectMode === 'box') { setSelectMode('pan'); store.scene?._cancelSelBox?.(); }
       else if (store.demolishMode || store.selectedStructIds.size > 0) setDemolishMode(false);
       else if (store.tool) setTool(0);
+      else if (openCat) store.closeTray();
       else if (store.selectedUnitIds.size > 0) { store.selectedUnitIds.clear(); refreshSelectionUi(); }
     } else if (k === 'tab') {
       e.preventDefault();
@@ -2538,10 +2590,10 @@ function pushAllianceNotice({ kind = 'formed', urgent = false, color = '#5effd8'
   box.innerHTML = `<span class="ally-notice-ico" aria-hidden="true">${ico}</span><div class="ally-notice-txt">${html}</div>`;
   wrap.appendChild(box);
   setTimeout(() => {
-    box.style.transition = 'opacity 0.28s, transform 0.28s';
+    box.style.transition = 'opacity .2s, transform .2s';
     box.style.opacity = '0';
     box.style.transform = 'translateX(12px)';
-    setTimeout(() => box.remove(), 300);
+    setTimeout(() => box.remove(), 220);
   }, dur);
 }
 
@@ -2801,7 +2853,6 @@ function renderStandingsModal() {
     });
 
   const fmtNum = (n) => Number(n || 0).toLocaleString('tr-TR');
-  const alliances = (store.alliances || []).filter((a) => Array.isArray(a.members) && a.members.length >= 2);
   if (subEl) {
     setHtmlIfChanged(subEl, `${claimedTotal}/${totalZones} bölge`);
   }

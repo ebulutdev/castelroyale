@@ -1,4 +1,8 @@
-// Komutan gözü — sinematik dalış: kuşbakışından komutanın gözüne 0,82–0,95 sn.
+// Komutan gözü — sinematik dalış: kuşbakışından komutanın gözüne 0,82–0,95 sn; kareler seyrekleştikçe kısalır.
+//
+// Saat ilk kare çizildikten sonra başlar ve gerçek süreyle ilerler (index.js → prepare ilk çizimin bitmesini bekler). Tek bir
+// uzun kare yolu atlatmaz: bir karede en çok STEP_MAX (kareler hep seyrekse ortalama kare süresi) kadar ilerlenir. Kart kareyi SLOW_MS'den uzun sürede çiziyorsa yol
+// gösterilmez, göz görüntüsü kuşbakışının üstünde kısa bir geçişle belirir.
 //
 // İlk kare Phaser'ın son karesiyle hizalıdır: 45° yükseklik, dar görüş açısı (paralele yakın), aynı merkez ve ölçek. 3B tuval
 // kısa bir geçişle 2B'nin üstünde belirir; aynı anda kamera komutana yaklaşırken görüş açısı açılır (dolly-zoom) ve arkasından
@@ -21,20 +25,26 @@ import motion from './motion.js';
 
 const EL0 = -Math.PI / 4;              // kuşbakışı yükselişi
 const FOV0 = 1.5;                      // derece; kuşbakışıyla köşe farkı tan(FOV0 / 2) ≈ %1,3
-const FADE_MS = 160;                   // 2B → 3B geçişi
+const FADE_MS = 160, FADE_STEP = 0.25; // 2B → 3B geçişi; bir karede saydamlığın en büyük adımı
+const FADE_K = 0.22;                   // geçiş bitmeden yolun en çok bu kadarı alınır: iki görüntü hizalıyken karışsın
+const STEP_MAX = 1 / 15;               // sn: beklenmedik uzun bir karede yolda en çok ilerleme
+const SLOW_MS = 150;                   // ilk karenin ekran kartındaki süresi bunu aşarsa yalnız geçiş
 // Varış yolları [eğim, yandan dolanma (radyan), dar], beğeni sırasıyla: ilk engelsiz olan, yoksa engele en az değen seçilir.
 // Komutanın arkasında yapı, ağaç ya da yamaç varsa kamera daha dik iner ya da omzun yanından dolanır. dar = 1: sırtı
 // duvara dayalıysa önce göze kapanır, bakış ondan sonra ufka kalkar.
 const APPROACH = [[0.2, 0, 0], [0.42, 0, 0], [0.3, 0.7, 0], [0.3, -0.7, 0], [0.65, 0, 0], [0.55, 0.9, 0], [0.55, -0.9, 0], [0.9, 0, 0],
   [0.4, 1.5, 0], [0.4, -1.5, 0], [0.75, 0, 1], [0.6, 1.1, 1], [0.6, -1.1, 1], [1.05, 0, 1], [0.9, 1.5, 1], [0.9, -1.5, 1], [1.4, 0, 1]];
-const SAMPLES = 36, CLEAR = 0.5;
+const SAMPLES = 36, CLEAR = 0.5, PICK_MS = 1.5;     // PICK_MS: yol seçiminin bir karede tuttuğu süre
+const NEAR_TREE = 45;                  // kamera daha uzakta ağaç boyunun üstündedir
 const TREE_H = 1.6, TREE_R = 0.6;      // ağacın boyu ve taç yarıçapı, ölçeğinin katı (harita paketinden ölçüldü)
 
 const eye = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 72 };
 const now = { ...eye, back: 0, size: 1 };           // back: görüntünün, kameranın durduğu yerin kaç m gerisinden bakılmış sayıldığı
 const from = { x: 0, z: 0, size: 20, reach: 40 };   // başlangıç kadrajı: odak, görünen yükseklik (m), kameranın en çok uzaklığı
-let forest = [], trees = [], cam = null, fade = null, body = null;     // trees: [x, z, tepe y, yarıçap]
-let active = false, clock = 0, dur = 0.9, path = APPROACH[0], swing = 0;
+let forest = [], cam = null, body = null;
+const trees = [];                                   // çevredeki ağaçlar: [x, z, tepe y, yarıçap]
+let active = false, k = 0, last = 0, pace = 0, alpha = 0, direct = false, path = APPROACH[0], swing = 0;     // pace: kare süresinin ortalaması (sn)
+let way = 0, least = Infinity;                      // yol seçimi: sıradaki aday, şimdiye kadarki en az değme
 
 /** Kübik bezier zamanlama eğrisi (x1, y1, x2, y2), CSS'teki gibi */
 function bezier(x1, y1, x2, y2, x) {
@@ -51,6 +61,7 @@ function bezier(x1, y1, x2, y2, x) {
 
 function stop(ctx) {
   active = false;
+  ctx.canvas.style.opacity = '';
   body.visible = false;
   ctx.post.blur = 0;
 }
@@ -101,14 +112,13 @@ function hits(ground, way) {
   return n;
 }
 
+/** Yol seçimi geçiş karelerine yayılır: yolların başlangıcı aynıdır, seçim yola çıkmadan biter */
 function choosePath(ground) {
-  let best = APPROACH[0], least = Infinity;
-  for (const way of APPROACH) {
-    const n = hits(ground, way);
-    if (n < least) { least = n; best = way; }
-    if (!n) break;
+  for (const t0 = performance.now(); way < APPROACH.length && performance.now() - t0 < PICK_MS;) {
+    const n = hits(ground, APPROACH[way]);
+    if (n < least) { least = n; path = APPROACH[way]; }
+    way = n ? way + 1 : APPROACH.length;
   }
-  return best;
 }
 
 /** Kamerayı yerin en az CLEAR üstünde tutar; sınıra yaklaşırken yumuşar, kırılma yapmaz */
@@ -163,7 +173,7 @@ export default {
 
   enter(ctx) {
     cam = ctx.camera;
-    active = true; clock = 0;
+    active = true; k = last = alpha = way = pace = 0; least = Infinity; path = APPROACH[0];
     const v = ctx.store.scene?.fpView?.();
     eyePose(ctx, eye);
     if (v) {
@@ -171,26 +181,48 @@ export default {
     } else { from.x = eye.x; from.z = eye.z; from.size = 20; }
     from.reach = Math.max(40, from.size * 0.6 + 6);      // kadrajın alt kenarındaki yer kameranın önünde kalsın
     swing = angDiff(eye.yaw, 0);
-    dur = 0.82 + 0.13 * Math.abs(swing) / Math.PI;
-    trees = forest.map(([x, z, k]) => [x, z, (ctx.ground?.height(x, z) ?? 0) + TREE_H * k + 0.15, TREE_R * k + 0.15]);   // flora.js mevsimle değiştirir
-    path = choosePath(ctx.ground);
-    writeCamera(poseAt(0, path, now));
-    fade?.cancel();
-    fade = ctx.canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: 'ease-in-out' });
+    trees.length = 0;
+    for (const [x, z, t] of forest) {                    // flora.js mevsimle değiştirir
+      if (Math.abs(x - eye.x) < NEAR_TREE && Math.abs(z - eye.z) < NEAR_TREE) trees.push([x, z, (ctx.ground?.height(x, z) ?? 0) + TREE_H * t + 0.15, TREE_R * t + 0.15]);
+    }
+    ctx.canvas.style.opacity = '0';
   },
 
   update(ctx) {
     if (!active) return;
     if (fp.mode !== MODE.ENTERING) { stop(ctx); return; }
-    clock += Math.min(fp.dt, 1 / 30);                    // ilk karelerdeki takılma yolu atlatmasın
-    const k = clamp01(clock / dur);
     eyePose(ctx, eye);                                   // komutan dönüyor ya da kayıyorsa hedef de onunla gider
     swing += angDiff(eye.yaw, swing);
+    if (!last) {                                         // ilk kare görünmeden çizilir, saat ondan sonra başlar
+      last = fp.now;
+      writeCamera(poseAt(0, path, now));
+      return;
+    }
+    if (!alpha) {
+      direct = ctx.firstDrawMs > SLOW_MS;
+      pace = clamp(ctx.firstDrawMs / 1000, 1 / 60, STEP_MAX);
+      last = fp.now - 1000 / 60;                         // hazırlıkta geçen süre yoldan sayılmaz
+    }
+    const dt = (fp.now - last) / 1000;
+    last = fp.now;
+    if (alpha < 1) {
+      alpha = Math.min(1, alpha + Math.min(dt * 1000 / FADE_MS, FADE_STEP));
+      ctx.canvas.style.opacity = alpha < 1 ? alpha.toFixed(3) : '';
+    } else if (direct) k = 1;
+    if (!direct) {
+      choosePath(ctx.ground);
+      const step = Math.min(dt, Math.max(STEP_MAX, pace));
+      pace += (Math.min(dt, 0.5) - pace) * 0.3;
+      const dur = (0.82 + 0.13 * Math.abs(swing) / Math.PI) * (1 - 0.4 * smoothstep(0.024, 0.06, pace));
+      k = Math.min(1, k + step / dur);
+      if (alpha < 1) k = Math.min(k, FADE_K * alpha);
+    }
     if (k >= 1) {
       stop(ctx);
       ctx.arrive();                                      // bu karenin pozunu artık camera.js yazar
       return;
     }
+    if (direct) { writePose(cam, eye); return; }
     const d = poseAt(k, path, now);
     if (ctx.ground && !now.back) now.y = liftOff(now.y, ctx.ground.height(now.x, now.z));
     writeCamera(d);
@@ -202,11 +234,7 @@ export default {
     ctx.post.blur = 0.55 * smoothstep(0.2, 0.5, k) * (1 - smoothstep(0.62, 0.95, k));
   },
 
-  exit(ctx) {
-    stop(ctx);
-    fade?.cancel();
-    fade = null;
-  },
+  exit: stop,
 
   dispose() {
     body.removeFromParent();

@@ -18,7 +18,7 @@ import { fp, MODE, emit } from './state.js';
 import { performExit, FP_CLASS } from './exit.js';
 import { lx2x, ly2z, yawFromFacing } from './coords.js';
 import { clearPacks } from './pack.js';
-import { slicer, turn } from './jobs.js';
+import { slicer, turn, kamerayiBekle } from './jobs.js';
 import { store, IS_MOBILE } from '../store.js';
 
 const HERO = 'commander';
@@ -26,7 +26,11 @@ const BEFORE_RENDER = ['guard', 'input', 'motion', 'combat', 'skills', 'net', 'g
 const AFTER_RENDER = ['hud', 'eye', 'audio'];
 const NAMES = [...BEFORE_RENDER, ...AFTER_RENDER];
 const REINIT_ON_SEASON = ['ground', 'flora', 'water'];
-const DIVE_MAX_MS = 2500;       // dive.js takılırsa oyuncu dalışta kalmasın
+const DIVE_MAX_MS = 2500, DIVE_MAX_FRAMES = 30;   // dive.js takılırsa oyuncu dalışta kalmasın (ilk çizimden sayılır, ikisi birden aşılınca)
+const STEP_MS = 6;              // giriş hazırlığının bir karede tuttuğu süre
+const DRAW_MAX_MS = 1500;       // ilk kare ekran kartında bu sürede bitmezse beklenmez
+// Provada çalışanlar: yalnız görüntü kuran, oyuna ve sunucuya dokunmayan modüller
+const REHEARSE = ['ground', 'sky', 'water', 'weather', 'flora', 'structures', 'units'];
 const MAX_ERRORS = 120;         // art arda bu kadar hata veren modül maç sonuna kadar susturulur
 
 let deps = {};
@@ -37,6 +41,8 @@ let gen = 0;                    // maç bitince artar: yarım yükleme kendini b
 let ready = false, progress = 0, waiting = false;   // waiting: düğmeye basıldı, hazır olunca girilecek
 let retryAt = 0;                // yükleme bozulduysa bundan önce yeniden denenmez
 let raf = 0, lastT = 0;
+let steps = [], step = 0;       // giriş adımları (relist kurar) ve sıradaki adım
+let fence = null, drawnAt = 0, dived = 0;   // ilk karenin ekran kartındaki bitişini haber veren işaret; ilk karenin çizildiği an; ondan sonraki kare sayısı
 const mods = new Map();         // ad -> modül (bu maçta init'i başarılı olanlar)
 const stale = new Set();        // mevsimi eskiyen, kuşbakışında yenilenecek modüller
 const errors = new Map();       // modül adı -> art arda hata sayısı
@@ -44,11 +50,13 @@ const warned = new Set();
 let pre = [], post = [];        // çizimden önce / sonra güncellenenler
 
 const ctx = {
-  store, modules: [], ground: null, collide: null, pools: {}, stage: null, layer: null, season: 'spring', state: null,
+  store, modules: [], entered: 0, ground: null, collide: null, pools: {}, stage: null, layer: null, season: 'spring', state: null,
   get socket() { return deps.socket?.() || null; },
   get progress() { return progress; },
   toast: (msg, opt) => deps.toast?.(msg, opt),
+  get waiting() { return waiting; },
   arrive, enterFp, exitFp, canEnterFp, preloadFp,
+  forgetFp() { waiting = false; },     // hazırlanırken komutan bırakıldı: hazır olunca dalınmasın
 };
 
 // ---------------------------------------------------------------- dışarıya açık
@@ -70,6 +78,16 @@ export function setupFp(d) {
   }).catch((e) => warn('eye', 'init', e));
   window.__fpCtx = ctx;         // geliştirme: konsoldan bakmak için
 }
+
+// Hazırlık, kayan ya da yakınlaşan kuşbakışını bekler; oyuncu düğmeye basıp bekliyorsa beklemez (jobs.js)
+let camX = 0, camY = 0, camZ = 0;
+kamerayiBekle(() => {
+  const c = fp.mode === MODE.RTS && !waiting && window.game?.scene?.scenes[0]?.cameras?.main;
+  if (!c) return false;
+  const moved = Math.abs(c.scrollX - camX) + Math.abs(c.scrollY - camY) > 0.01 || c.zoom !== camZ;
+  camX = c.scrollX; camY = c.scrollY; camZ = c.zoom;
+  return moved;
+});
 
 export const isFpActive = () => fp.mode !== MODE.RTS;
 
@@ -119,6 +137,7 @@ export function exitFp(why = '') {
   waiting = false;
   if (!performExit(ctx, why)) return false;
   cancelAnimationFrame(raf);
+  dropFence();
   stage?.hide();
   fp.heroId = null;
   deps.onExit?.(why);
@@ -142,6 +161,7 @@ export function fpState(st) {
   const h = myHero();
   if (!h || h.id !== fp.heroId) { exitFp('ölüm'); return; }
   fp.p.hp = h.hp; fp.p.maxHp = h.mhp;
+  if (step < steps.length) return;             // giriş hazırlığı sürüyor: modüller son paketi kendi adımlarında alır
   for (const m of ctx.modules) call(m, 'onState', st);
   const evs = st.events;
   if (evs) for (let i = 0; i < evs.length && fp.mode !== MODE.RTS; i++) {
@@ -153,7 +173,6 @@ export function fpState(st) {
 
 function begin() {
   const h = myHero(), p = fp.p;
-  const old = fp.mode;
   fp.mode = MODE.ENTERING;
   fp.modeAt = performance.now();
   fp.heroId = h.id;
@@ -171,11 +190,10 @@ function begin() {
   store.scene?.fpSleep?.();                    // önce: dalış, duran kuşbakışı kamerasını okur
   document.getElementById('app').classList.add(FP_CLASS);
   ctx.canvas.style.display = ctx.hudRoot.style.display = '';
-  stage.show();
   errors.clear();
-  for (const m of ctx.modules) call(m, 'enter');
-  emit('mode', fp.mode, old);
-  if (ctx.state) for (const m of ctx.modules) call(m, 'onState', ctx.state);
+  ctx.entered = step = drawnAt = dived = 0;
+  fp.now = fp.modeAt; fp.dt = 1 / 60;
+  prepare();
 
   const at = fp.modeAt;
   ctx.socket?.emit('continent:possess', { on: true }, (r) => {
@@ -186,6 +204,46 @@ function begin() {
   });
   lastT = 0;
   raf = requestAnimationFrame(frame);
+}
+
+/**
+ * Giriş hazırlığı: her modülün enter'ı, ilk paketi ve ilk güncellemesi, sonra ilk çizim. Bir kareye sığmayan adım sonrakine
+ * kalır; o sırada ekranda kuşbakışının son karesi durur. Sıra modül sırasıdır: guard ve input ilk karede bağlanır, ESC
+ * baştan çalışır. false dönen adım sonraki karede yeniden sorulur. Dönen: bitti mi.
+ */
+function prepare() {
+  const t0 = performance.now();
+  do {
+    if (steps[step]() === false) return false;
+    if (fp.mode === MODE.RTS) return false;
+    step++;
+  } while (step < steps.length && performance.now() - t0 < STEP_MS);
+  return step >= steps.length;
+}
+
+function buildSteps() {
+  const each = (list, fn) => list.map((m) => () => call(m, fn));
+  steps = [
+    () => stage.show(),
+    ...ctx.modules.map((m) => () => { ctx.entered++; call(m, 'enter'); }),
+    () => emit('mode', MODE.ENTERING, MODE.RTS),
+    ...ctx.modules.map((m) => () => { if (ctx.state) call(m, 'onState', ctx.state); }),
+    ...each(pre, 'update'),
+    () => { stage.render(); dropFence(); const gl = ctx.renderer.getContext(); fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); drawnAt = performance.now(); },
+    ...each(post, 'update'),
+    // Dalış, ilk kare gerçekten çizilince başlar: ekran kartı yavaşsa solma ondan önce bitip görüntü sıçramasın
+    () => {
+      const gl = ctx.renderer.getContext(), ms = performance.now() - drawnAt;
+      if (fence && !stage.lost && ms < DRAW_MAX_MS && gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED) return false;
+      dropFence();
+      ctx.firstDrawMs = ms;
+    },
+  ];
+}
+
+function dropFence() {
+  if (fence && stage && !stage.lost) ctx.renderer.getContext().deleteSync(fence);
+  fence = null;
 }
 
 /** Dalış bitti: kamera komutanın gözünde, oyun girdisi açılır */
@@ -204,7 +262,8 @@ function frame(t) {
   lastT = t;
   fp.now = t;
   fp.frame++;
-  if (fp.mode === MODE.ENTERING && (!mods.has('dive') || t - fp.modeAt > DIVE_MAX_MS)) arrive();
+  if (step < steps.length && !prepare()) return;
+  if (fp.mode === MODE.ENTERING && (!mods.has('dive') || ++dived > DIVE_MAX_FRAMES && t - drawnAt > DIVE_MAX_MS)) arrive();
   for (let i = 0; i < pre.length; i++) {
     call(pre[i], 'update');
     if (fp.mode === MODE.RTS) return;          // modül çıkışı istedi
@@ -283,6 +342,40 @@ async function warm() {
   await turn();                                 // ilk doku yüklemesi, modüllerin kurulumuyla aynı kareye düşmesin
   await stage.prewarm();
   for (const m of ctx.modules) if (m.warm) try { await turn(); await m.warm(ctx); } catch (e) { warn(m.name, 'warm', e); }
+  await rehearse();
+}
+
+/**
+ * Prova: görüntü modülleri komutanın bulunduğu yerde birkaç kez güncellenir, gizli tuvale kuşbakışı ve göz bakışından birer
+ * kare çizilir. İlk çalıştırmanın derleme ve ilk çizimin yükleme bedeli düğmeye basmadan önce, dilim dilim ödenir.
+ */
+async function rehearse() {
+  const h = myHero(), id = gen, cam = ctx.camera, p = fp.p;
+  if (!h || fp.mode !== MODE.RTS || !ctx.ground) return;
+  p.x = lx2x(h.x); p.z = ly2z(h.y); p.y = ctx.ground.height(p.x, p.z);
+  const yaw = yawFromFacing(h.fx, h.fy);
+  for (let i = 0; i < 6; i++) {
+    for (const name of REHEARSE) {
+      if (i && waiting) break;                  // oyuncu bekliyor: bir tur yeter
+      await turn();
+      if (id !== gen || fp.mode !== MODE.RTS) return;
+      const m = mods.get(name);
+      fp.now = performance.now(); fp.dt = 1 / 60;
+      if (i & 1) { cam.position.set(p.x, p.y + 1.5, p.z); cam.rotation.set(0, yaw, 0); }
+      else { cam.position.set(p.x, p.y + 28, p.z + 28); cam.rotation.set(-Math.PI / 4, 0, 0); }
+      cam.updateMatrixWorld();
+      if (m?.update) call(m, 'update');
+    }
+    if (i > 1 || !stage || stage.lost) continue;
+    await turn();
+    if (id !== gen || fp.mode !== MODE.RTS) return;
+    const t0 = performance.now();
+    ctx.canvas.style.display = 'none';
+    stage.show(); stage.render(); stage.hide();
+    ctx.canvas.style.display = '';
+    await stage.compiled();
+    if (performance.now() - t0 > 250) return;   // ekran kartı çok zayıf: ikinci çizim kuşbakışını takıltmasın
+  }
 }
 
 async function init(m) {
@@ -296,6 +389,7 @@ function relist() {
   pre = pick(BEFORE_RENDER).filter((m) => m.update);
   if (deps.afterInput) pre.splice(pick(['guard', 'input']).filter((m) => m.update).length, 0, { name: 'geliştirme', update: deps.afterInput });
   post = pick(AFTER_RENDER).filter((m) => m.update);
+  buildSteps();
 }
 
 /** GPU belleğini bırak. Süren yükleme varsa onun durmasını bekler; eye yaşamayı sürdürür. */

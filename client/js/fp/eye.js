@@ -33,7 +33,7 @@ function show(on) {
   shown = on;
   box.classList.toggle('on', on);
   btn.tabIndex = on ? 0 : -1;
-  if (!on) { btn.blur(); if (state === 'waiting') setState('loading'); }
+  if (!on) btn.blur();
 }
 
 /** Yüklemeyi başlat ve izle. Mevsim ya da bağlam değişince iş yenilenir: yeni iş görülürse yeniden beklenir. */
@@ -85,7 +85,11 @@ export default {
   updateRts() {
     if (!box) return;
     const id = selectedHero();
-    if (id === null) { show(false); checkAt = 0; return; }
+    if (id === null) {
+      show(false); checkAt = 0;
+      if (state === 'waiting') { ctx.forgetFp(); setState('loading'); }     // komutan bırakıldı: hazır olunca kendiliğinden dalınmasın
+      return;
+    }
     const now = performance.now();
     if (now >= checkAt) {
       checkAt = now + CHECK_MS;

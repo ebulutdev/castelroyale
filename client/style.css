@@ -66,7 +66,7 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 
 .hud-scrim {
   position: absolute; left: 0; right: 0; pointer-events: none; z-index: 6;
-  transition: opacity .35s ease, transform .35s cubic-bezier(.22, 1, .36, 1);
+  transition: opacity .22s ease, transform .22s cubic-bezier(.22, 1, .36, 1);
 }
 .hud-scrim.top {
   top: 0; height: calc(var(--st) + 62px);
@@ -114,11 +114,11 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   pointer-events: none;
   display: flex; flex-direction: column; justify-content: space-between;
   padding: calc(var(--st) + 6px) max(12px, var(--sr)) calc(var(--sb) + 14px) max(12px, var(--sl));
-  transition: opacity 0.32s ease;
+  transition: opacity .2s ease;
 }
 #app.mode-playing #landingUi,
 #app.mode-playing #landingUi * {
-  opacity: 0; pointer-events: none !important; visibility: hidden;
+  opacity: 0; pointer-events: none !important; visibility: hidden; animation: none !important;
 }
 
 .land-top {
@@ -132,7 +132,7 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 }
 .land-corner { pointer-events: auto; display: flex; align-items: center; }
 .land-left { justify-self: start; }
-.land-right { justify-self: end; }
+.land-right { justify-self: end; display: flex; gap: 8px; }
 
 /* Sol Üst: Kompakt Lord Arması */
 .lord-plate {
@@ -215,7 +215,6 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   white-space: nowrap;
 }
 .brand-ribbon #landContinentMeta { color: #ffd97d; font-variant-numeric: tabular-nums; }
-.br-dot { color: #c59b49; }
 
 /* Sağ Üst: Pakt Davet Rozeti */
 .pact-btn {
@@ -281,29 +280,18 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 }
 .cta-war-txt { line-height: 1; padding-top: 1px; }
 
-.medal-btn {
-  width: 48px; height: 48px; padding: 0; border: 0;
-  background: url('assets/ui/frame_medal.webp') center / contain no-repeat;
-  display: inline-flex; align-items: center; justify-content: center;
-  cursor: pointer;
-  filter: drop-shadow(0 5px 10px rgba(3, 8, 15, 0.68));
-}
-.medal-btn:hover {
-  background-image: url('assets/ui/frame_medal_active.webp');
-  filter: brightness(1.1) drop-shadow(0 5px 12px rgba(3, 8, 15, 0.75));
-}
-.medal-btn:active { transform: translateY(2px) scale(0.94); }
-
 /* ============================================================================
    OYUN İÇİ: YÜZEN 3 FİZİKSEL PLAKA (#topBar)
    ============================================================================ */
 #gameHud {
   position: absolute; inset: 0; z-index: 25;
-  pointer-events: none; opacity: 0; transition: opacity 0.35s ease;
+  pointer-events: none; opacity: 0; transition: opacity .2s ease;
 }
+/* Görünmeyen arayüzün sonsuz canlandırmaları da durur */
+#fpEye:not(.on) *, #app:not(.mode-playing) #fpEye *, #app.mode-fp #fpEye * { animation: none !important; }
 #app.mode-landing #gameHud,
 #app.mode-landing #gameHud * {
-  opacity: 0; pointer-events: none !important; visibility: hidden;
+  opacity: 0; pointer-events: none !important; visibility: hidden; animation: none !important;
 }
 #app.mode-playing #gameHud { opacity: 1; visibility: visible; }
 
@@ -408,12 +396,11 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 .hearth-pill .hearth-svg svg { width: 17px; height: 17px; }
 .hearth-pill.warn { color: #fde68a; }
 .hearth-pill.warn .hearth-svg { color: #fb923c; }
-.hearth-pill.danger { color: #bef264; animation: hearthPulse 1.1s ease-in-out infinite; }
-.hearth-pill.danger .hearth-svg { color: #84cc16; }
-@keyframes hearthPulse {
-  0%, 100% { filter: drop-shadow(0 0 2px rgba(132, 204, 22, 0.35)); opacity: 1; }
-  50% { filter: drop-shadow(0 0 8px rgba(132, 204, 22, 0.95)); opacity: 0.82; }
-}
+.hearth-pill.danger { color: #bef264; }
+.hearth-pill.danger .hearth-svg { color: #84cc16; filter: drop-shadow(0 0 4px rgba(132, 204, 22, 0.8)); animation: nabiz 1.1s ease-in-out infinite; }
+/* Sonsuz canlandırmalar yalnız opacity ve transform kullanır: her karede yeniden boyama olmaz */
+@keyframes nabiz { 50% { opacity: .5; } }
+@keyframes nabizAc { from { opacity: 0; } to { opacity: 1; } }
 
 /* ============================================================================
    ALT İNŞA DOCK'U & 3B BLENDER KART YELPAZESİ (#palette)
@@ -433,7 +420,7 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   pointer-events: none;
   font-family: var(--font-ui);
   transform: translate3d(0, 130%, 0); opacity: 0;
-  transition: transform .26s cubic-bezier(.22, 1.2, .36, 1), opacity .20s ease;
+  transition: transform .22s cubic-bezier(.22, 1.2, .36, 1), opacity .18s ease;
   will-change: transform, opacity;
   z-index: 20;
 }
@@ -502,11 +489,11 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   padding: 6px 0 8px;
   background: none; box-shadow: none; border-radius: 0;
   opacity: 0; visibility: hidden; transform: translateY(28px) scale(.92);
-  transition: transform .28s cubic-bezier(.25, 1.4, .5, 1), opacity .2s, visibility 0s .28s;
+  transition: transform .2s cubic-bezier(.25, 1.4, .5, 1), opacity .16s, visibility 0s .2s;
 }
 #palette.open .tray {
   opacity: 1; visibility: visible; transform: none;
-  transition: transform .28s cubic-bezier(.25, 1.4, .5, 1), opacity .2s;
+  transition: transform .2s cubic-bezier(.25, 1.4, .5, 1), opacity .16s;
 }
 #palette .hand {
   display: none; justify-content: center; align-items: flex-end;
@@ -523,8 +510,8 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   --arc: calc(var(--mid, 0) * var(--mid, 0) * 2.2px);
   transform: translateY(var(--arc)) rotate(var(--rot));
   transition: transform .18s cubic-bezier(.3, 1.5, .5, 1);
-  animation: cardDeal .30s cubic-bezier(.25, 1.45, .5, 1) backwards;
-  animation-delay: calc(var(--i) * 35ms);
+  animation: cardDeal .22s cubic-bezier(.25, 1.45, .5, 1) backwards;
+  animation-delay: calc(var(--i) * 18ms);
 }
 #palette .hand[data-cat="eco"] .card {
   --rot: calc(var(--mid, 0) * 1.8deg);
@@ -1076,7 +1063,7 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   padding: 2px 8px; border-radius: 6px; background: #142030; border: 1.5px solid #f07a64;
   font-weight: 800; font-size: 11px; letter-spacing: .8px; color: #ff9a85;
 }
-#palette .card.deny { animation: deny .3s; }
+#palette .card.deny { animation: deny .24s; }
 @keyframes deny {
   20%, 60% { transform: translateY(var(--arc)) translateX(-6px) rotate(-4deg); }
   40%, 80% { transform: translateY(var(--arc)) translateX(6px) rotate(4deg); }
@@ -1110,24 +1097,11 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   padding: 6px 4px; text-align: center;
   filter: drop-shadow(0 18px 42px rgba(0, 0, 0, 0.78));
 }
-.end-chest-art { width: 62px; height: 62px; object-fit: contain; margin: 0 auto 4px; display: block; filter: drop-shadow(0 8px 16px rgba(0,0,0,0.65)); }
 .norse-rule {
   height: 2px; margin: 6px 14px 10px;
   background: linear-gradient(90deg, transparent, var(--norse-brass), transparent);
 }
-.end-rw-chip {
-  display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 6px;
-  background: #14202d; border: 1.5px solid #8097ad; font-size: 12.5px; color: #f6ebd0;
-}
-.end-rw-chip img { width: 18px; height: 18px; object-fit: contain; }
-.end-rw-chip .trophy-svg { width: 16px; height: 16px; }
 .end-card h2 { font-family: var(--font-display); font-size: 19px; line-height: 1.15; letter-spacing: 0.9px; color: #fff1cc; margin-bottom: 2px; text-shadow: 0 2px 4px rgba(0, 0, 0, 0.85); }
-.end-rewards { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-bottom: 10px; font-size: 12.5px; font-weight: 800; }
-.end-standings {
-  display: flex; flex-direction: column; gap: 2px;
-  max-height: none; overflow: visible;
-  margin-bottom: 12px; text-align: left;
-}
 .st-row {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 4px 8px; border-radius: 4px;
@@ -1267,7 +1241,6 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   .lord-plate, .pact-btn, .tb-wing { min-height: 34px; }
   .cta-war { width: 216px; height: 44px; font-size: 16px; }
   .cta-horn { width: 32px; height: 32px; }
-  .medal-btn { width: 44px; height: 44px; }
   .season-crest { height: 36px; padding: 0 12px 2px; }
 
   /* Yatay telefonda genişlik yeterli (667-932px) olduğu için topBar tek satır 3 sütun kalır! */
@@ -1338,12 +1311,8 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   /* Yatay telefonda (390px yükseklik) Maç Sonu ekranı 2 sütunlu, sıfır kaydırmalı */
   #endModal { padding: 8px; }
   .end-card { max-width: 580px; border-width: 9px 16px; padding: 4px 4px; }
-  .end-chest-art { width: 42px; height: 42px; margin-bottom: 2px; }
   .end-card h2 { font-size: 16px; }
   .norse-rule { margin: 4px 12px 6px; }
-  .end-rewards { gap: 5px; margin-bottom: 7px; }
-  .end-rw-chip { padding: 2.5px 8px; font-size: 11px; }
-  .end-standings { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 8px; margin-bottom: 8px; }
   .st-row { padding: 3px 6px; font-size: 11px; }
   .st-meta { font-size: 10.5px; }
   .end-cta { height: 38px; font-size: 14.5px; }
@@ -1516,82 +1485,6 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   flex-direction: column;
   gap: 6px;
 }
-.ally-vote-card {
-  pointer-events: auto;
-  background: linear-gradient(180deg, rgba(16, 27, 38, 0.96), rgba(9, 16, 24, 0.98));
-  border: 1.5px solid #e5c168;
-  border-left: 4px solid var(--sender-col, #5effd8);
-  border-radius: 7px;
-  padding: 7px 9px;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 236, 179, 0.18);
-  animation: allySlideIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.ally-vote-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 7px;
-}
-.ally-vote-copy {
-  min-width: 0;
-  flex: 1;
-}
-.ally-vote-tag {
-  display: inline-block;
-  font-family: var(--font-display);
-  font-size: 10px;
-  letter-spacing: 0.5px;
-  color: #fde68a;
-  text-transform: uppercase;
-}
-.ally-vote-msg {
-  font-size: 11.8px;
-  font-weight: 700;
-  line-height: 1.28;
-  color: #f4ecd8;
-  margin-top: 1px;
-}
-.ally-vote-msg b { color: #fff6dc; }
-.ally-vote-meta {
-  margin-top: 3px;
-  font-size: 10.5px;
-  font-weight: 700;
-  color: #86efac;
-  font-variant-numeric: tabular-nums;
-}
-.ally-vote-btns {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-}
-.ally-v-btn {
-  width: 31px;
-  height: 31px;
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  border: 1.5px solid transparent;
-  transition: transform 0.1s, filter 0.12s;
-}
-.ally-v-btn > * { pointer-events: none; }
-.ally-v-btn svg { width: 17px; height: 17px; }
-.ally-v-btn:active { transform: scale(0.93); }
-.ally-v-btn.yes {
-  background: linear-gradient(180deg, #22c55e, #15803d);
-  border-color: #bbf7d0;
-  color: #ffffff;
-  box-shadow: 0 2px 0 #052e16;
-}
-.ally-v-btn.no {
-  background: linear-gradient(180deg, #ef4444, #b91c1c);
-  border-color: #fecaca;
-  color: #ffffff;
-  box-shadow: 0 2px 0 #450a0a;
-}
-.ally-v-btn:hover { filter: brightness(1.1); }
 
 /* Sağ Taraf Küçük Yazı & Uyarı Kutuları (İttifak Kuruldu / Bozuldu / Reddedildi) */
 .ally-notice-box {
@@ -1674,14 +1567,6 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   gap: 9px;
   min-width: 0;
 }
-.ally-head-ico {
-  width: 28px; height: 28px; border-radius: 6px;
-  background: rgba(20, 74, 60, 0.85);
-  border: 1px solid rgba(94, 255, 216, 0.55);
-  color: #5effd8;
-  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
-}
-.ally-head-ico svg { width: 18px; height: 18px; }
 .ally-modal-head h3 {
   font-family: var(--font-display);
   font-size: 15.5px;
@@ -1689,12 +1574,6 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   color: #fff1cc;
   margin: 0;
   letter-spacing: 0.6px;
-}
-.ally-sub {
-  display: block;
-  font-size: 11px;
-  color: #a9bfd4;
-  font-weight: 600;
 }
 .ally-active-box {
   margin-top: 9px;
@@ -1722,11 +1601,6 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   font-family: var(--font-display);
   font-size: 14px;
   color: #fff6dc;
-}
-.ally-pact-swatch {
-  width: 12px; height: 12px; border-radius: 3px;
-  border: 1.5px solid #ffffff;
-  box-shadow: 0 0 8px currentColor;
 }
 .ally-joint-army {
   font-size: 12px;
@@ -1756,14 +1630,6 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   font-size: 11.5px;
   color: #cbd5e1;
   line-height: 1.35;
-}
-.ally-list-title {
-  margin: 9px 0 5px;
-  font-family: var(--font-display);
-  font-size: 12px;
-  letter-spacing: 0.5px;
-  color: #e5c372;
-  text-transform: uppercase;
 }
 .ally-rivals-list {
   display: flex;
@@ -1841,10 +1707,6 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   color: #9fb4c8;
   font-variant-numeric: tabular-nums;
 }
-.ally-row-sub .joint-highlight {
-  color: #86efac;
-  font-weight: 800;
-}
 .ally-act-btn {
   height: 29px;
   padding: 0 10px;
@@ -1894,14 +1756,10 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   #allianceModal { padding: 8px; }
   .ally-modal-card { max-height: 88dvh; padding: 9px 10px; }
   .ally-modal-head h3 { font-size: 14px; }
-  .ally-sub { font-size: 10.2px; }
   .ally-row { flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
   .ally-row-left { min-width: 170px; }
   .ally-act-btn { margin-left: auto; height: 28px; padding: 0 9px; font-size: 10.8px; }
   .ally-break-btn { width: 100%; justify-content: center; margin-top: 4px; }
-  .ally-vote-card { padding: 6px 8px; }
-  .ally-vote-msg { font-size: 11px; }
-  .ally-v-btn { width: 29px; height: 29px; }
 }
 @media (max-height: 460px) {
   #allianceFeed {
@@ -1911,7 +1769,6 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   }
   .ally-modal-card { max-height: 90dvh; padding: 8px 10px; }
 }
-
 
 /* ============================================================================
    SAĞ ÜST #rRank TIKLANABİLİR ROZET & ANLIK KITA SIRALAMA TABLOSU (#standingsModal)
@@ -1969,26 +1826,6 @@ button.norse-rank:active { transform: scale(0.94); }
   padding-bottom: 11px;
   border-bottom: 1px solid rgba(213, 174, 94, 0.24);
 }
-.lb-title-group {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  min-width: 0;
-}
-.lb-head-ico {
-  width: 36px;
-  height: 36px;
-  border-radius: 9px;
-  background: linear-gradient(180deg, #4b3616 0%, #261a09 100%);
-  border: 1px solid rgba(238, 198, 107, 0.78);
-  box-shadow: inset 0 1px 0 rgba(255, 240, 194, 0.28), 0 4px 10px rgba(0, 0, 0, 0.45);
-  color: #ffd86f;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.lb-head-ico svg { width: 19px; height: 19px; }
 .lb-title-stack {
   display: flex;
   flex-direction: column;
@@ -2014,22 +1851,6 @@ button.norse-rank:active { transform: scale(0.94); }
   font-size: 11.5px;
   font-weight: 600;
   color: #9fb2c7;
-}
-.lb-sub-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1.5px 7px;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.055);
-  border: 1px solid rgba(148, 174, 201, 0.18);
-  color: #dbe7f3;
-  font-weight: 600;
-}
-.lb-sub-chip.pact {
-  background: rgba(46, 255, 139, 0.10);
-  border-color: rgba(94, 234, 212, 0.34);
-  color: #99f6e4;
 }
 
 .lb-head-actions {
@@ -2086,98 +1907,6 @@ button.norse-rank:active { transform: scale(0.94); }
   gap: 8px;
   margin-top: 10px;
 }
-.lb-pact-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 7px 11px 7px 12px;
-  border-radius: 9px;
-  background:
-    linear-gradient(95deg, color-mix(in srgb, var(--pcol, #5effd8) 13%, rgba(15, 27, 41, 0.96)) 0%, rgba(11, 19, 30, 0.96) 72%);
-  border: 1px solid color-mix(in srgb, var(--pcol, #5effd8) 44%, rgba(148, 163, 184, 0.25));
-  border-left: 3.5px solid var(--pcol, #5effd8);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.38);
-}
-.lb-pact-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 5px 8px;
-}
-.lb-pact-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-family: var(--font-ui);
-  font-size: 11.6px;
-  font-weight: 800;
-  letter-spacing: 0.2px;
-  text-transform: uppercase;
-  color: #f8fafc;
-  white-space: nowrap;
-}
-.lb-pact-gem {
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  background: var(--pcol, #5effd8);
-  box-shadow: 0 0 8px var(--pcol, #5effd8);
-  flex-shrink: 0;
-}
-.lb-pact-cap {
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  font-size: 10.5px;
-  font-weight: 700;
-  color: #cbd5e1;
-}
-.lb-pact-metrics {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.lb-pm-score { color: #fde68a; }
-.lb-pm-zones { color: #cbd5e1; font-weight: 600; }
-.lb-pm-army {
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: rgba(34, 197, 94, 0.15);
-  border: 1px solid rgba(74, 222, 128, 0.32);
-  color: #86efac;
-  font-size: 11px;
-}
-.lb-pact-members {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-.lb-mem-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: rgba(7, 13, 21, 0.62);
-  border: 1px solid rgba(148, 174, 201, 0.18);
-  font-size: 11.2px;
-  font-weight: 600;
-  color: #e2e8f0;
-}
-.lb-mem-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  border: 1px solid rgba(255, 255, 255, 0.78);
-  flex-shrink: 0;
-}
 
 /* Canlı Sıralama Tablosu */
 .lb-table-wrap {
@@ -2208,7 +1937,6 @@ button.norse-rank:active { transform: scale(0.94); }
   text-align: left;
   border-bottom: 1px solid rgba(213, 174, 94, 0.25);
 }
-.lb-table th.col-lv, .lb-table td.col-lv { text-align: center; }
 .lb-table th.col-ar, .lb-table td.col-ar,
 .lb-table th.col-sc, .lb-table td.col-sc {
   text-align: right;
@@ -2237,39 +1965,6 @@ button.norse-rank:active { transform: scale(0.94); }
   line-height: 1.25;
   color: #e6edf5;
   vertical-align: middle;
-}
-
-/* Sıra Rozeti */
-.lb-rk-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 28px;
-  height: 23px;
-  padding: 0 6px;
-  border-radius: 6px;
-  font-family: var(--font-ui);
-  font-size: 12px;
-  font-weight: 800;
-  background: rgba(24, 37, 52, 0.85);
-  border: 1px solid rgba(148, 174, 201, 0.26);
-  color: #9fb2c7;
-}
-.lb-rk-badge.r1 {
-  background: linear-gradient(180deg, #8b6318 0%, #4d350a 100%);
-  border-color: #ffd86b;
-  color: #fff6d1;
-  box-shadow: 0 2px 6px rgba(255, 200, 60, 0.25);
-}
-.lb-rk-badge.r2 {
-  background: linear-gradient(180deg, #526273 0%, #2e3945 100%);
-  border-color: #cbd5e1;
-  color: #f8fafc;
-}
-.lb-rk-badge.r3 {
-  background: linear-gradient(180deg, #744424 0%, #422411 100%);
-  border-color: #e9a270;
-  color: #ffedd5;
 }
 
 /* Krallık Arması + Ad + İttifak Etiketi */
@@ -2311,61 +2006,8 @@ button.norse-rank:active { transform: scale(0.94); }
   text-overflow: ellipsis;
   max-width: 156px;
 }
-.lb-me-tag {
-  padding: 1.5px 6px;
-  border-radius: 4px;
-  background: rgba(245, 198, 84, 0.20);
-  border: 1px solid rgba(245, 198, 84, 0.72);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.4px;
-  color: #fde68a;
-}
-.lb-dead-tag {
-  padding: 1.5px 6px;
-  border-radius: 4px;
-  background: rgba(185, 28, 28, 0.26);
-  border: 1px solid rgba(248, 113, 113, 0.62);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.3px;
-  color: #fecaca;
-}
-.lb-pact-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--pcol, #5effd8) 14%, rgba(11, 19, 30, 0.92));
-  border: 1px solid color-mix(in srgb, var(--pcol, #5effd8) 58%, rgba(255, 255, 255, 0.2));
-  font-size: 10.8px;
-  font-weight: 600;
-  letter-spacing: 0.1px;
-  color: #f1f5f9;
-  white-space: nowrap;
-}
-.lb-pact-pill i {
-  width: 6.5px;
-  height: 6.5px;
-  border-radius: 50%;
-  background: var(--pcol, #5effd8);
-  box-shadow: 0 0 6px var(--pcol, #5effd8);
-  display: inline-block;
-  flex-shrink: 0;
-}
 
 /* Kale Seviyesi, Toprak Çubuğu, Ordu ve Puan Hücreleri */
-.lb-lv-pill {
-  display: inline-block;
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(148, 174, 201, 0.18);
-  font-size: 11.5px;
-  font-weight: 700;
-  color: #cbd5e1;
-}
 .lb-zn-wrap {
   display: flex;
   flex-direction: column;
@@ -2400,32 +2042,10 @@ button.norse-rank:active { transform: scale(0.94); }
 }
 
 /* Alt İpucu Çubuğu */
-.lb-foot-hint {
-  margin-top: 8px;
-  padding-top: 7px;
-  border-top: 1px solid rgba(148, 174, 201, 0.14);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 11.2px;
-  font-weight: 500;
-  color: #8ba1b8;
-}
-.lb-kbd-hint {
-  padding: 1.5px 7px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(148, 174, 201, 0.2);
-  font-size: 10.5px;
-  font-weight: 700;
-  color: #cbd5e1;
-}
 
 @media (max-width: 580px) {
   #standingsModal { padding: 7px; }
   .lb-modal-card { padding: 10px 10px 8px; max-height: 90dvh; border-radius: 11px; }
-  .lb-head-ico { width: 30px; height: 30px; }
   .lb-modal-head h3 { font-size: 14.5px; }
   .lb-ally-jump { height: 30px; padding: 0 9px; font-size: 11px; }
   .lb-ally-jump span { display: inline; }
@@ -2435,18 +2055,14 @@ button.norse-rank:active { transform: scale(0.94); }
   .lb-table td { padding: 6.5px 5px; font-size: 11.8px; }
   .lb-kg-cell { gap: 7px; }
   .lb-kg-name { max-width: 102px; font-size: 12px; }
-  .lb-pact-pill { font-size: 9.8px; padding: 1px 6px; }
   .lb-zn-wrap { min-width: 54px; }
   .lb-zn-label { font-size: 11.5px; }
-  .col-lv, .lb-kbd-hint { display: none; }
 }
 @media (max-height: 460px) {
   .lb-modal-card { max-height: 93dvh; padding: 8px 12px; }
   .lb-pacts-row { margin-top: 6px; }
   .lb-table td { padding: 5px 7px; font-size: 11.8px; }
-  .lb-foot-hint { display: none; }
 }
-
 
 /* ============================================================================
    SADE OYUN PANELİ KATMANI — Sıralama, İttifak ve Bildirimler
@@ -2667,8 +2283,12 @@ button.norse-rank:active { transform: scale(0.94); }
 /* Son seviyedeki yapı: yükseltme yuvası kilitli rozet olarak kalır */
 #btnDmUpgrade.maxed { filter: saturate(.35) brightness(.9); cursor: default; }
 /* İki adımlı yıkım: kurulu durumda nabız atan kırmızı */
-#btnDmConfirm.armed { animation: dmArmed .6s ease-in-out infinite alternate; }
-@keyframes dmArmed { to { filter: brightness(1.35); box-shadow: 0 0 0 2px #ffd2a0, 0 0 14px rgba(255, 80, 40, .7); } }
+#btnDmConfirm.armed { position: relative; }
+#app.demolishing #btnDmConfirm.armed::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: rgba(255, 220, 190, .28); box-shadow: 0 0 0 2px #ffd2a0, 0 0 14px rgba(255, 80, 40, .7);
+  animation: nabizAc .6s ease-in-out infinite alternate;
+}
 
 /* ============================================================================
    İTTİFAK DAVETİ & DİPLOMASİ BİLDİRİMLERİ — parşömen tomar teması
@@ -2692,7 +2312,7 @@ button.norse-rank:active { transform: scale(0.94); }
     inset 0 0 16px 3px rgba(120, 78, 32, 0.45),
     0 2px 0 rgba(60, 36, 14, 0.55),
     0 10px 22px rgba(0, 0, 0, 0.6);
-  animation: allyScrollIn 0.26s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+  animation: allyScrollIn .22s cubic-bezier(0.2, 0.9, 0.25, 1) both;
 }
 .ally-scroll::before, .ally-scroll::after {
   content: '';
@@ -2894,13 +2514,6 @@ button.norse-rank:active { transform: scale(0.94); }
   text-shadow: 0 1px 0 rgba(255, 244, 214, 0.6);
 }
 .lb-sub-pills { color: #6a4e30; font-family: var(--font-serif); font-size: 13px; font-weight: 700; font-style: italic; }
-.lb-sub-chip {
-  background: rgba(92, 60, 26, 0.10);
-  border: 1px solid rgba(92, 60, 26, 0.3);
-  color: #4a3320;
-  font-style: normal;
-}
-.lb-sub-chip.pact { background: rgba(47, 107, 42, 0.14); border-color: rgba(47, 107, 42, 0.5); color: #24521f; }
 
 .lb-ally-jump, .lb-close-x {
   border-radius: 50%;
@@ -2938,52 +2551,15 @@ button.norse-rank:active { transform: scale(0.94); }
 .lb-table tbody tr.is-ally { background: linear-gradient(90deg, rgba(47, 107, 42, 0.28) 0%, rgba(47, 107, 42, 0.05) 100%); }
 .lb-table td { color: #2b1d10; font-family: var(--font-serif); font-size: 15px; font-weight: 700; }
 
-.lb-rk-badge {
-  background: rgba(92, 60, 26, 0.14);
-  border: 1px solid rgba(92, 60, 26, 0.4);
-  color: #4a3320;
-  font-family: var(--font-display);
-  font-size: 13px;
-}
-.lb-rk-badge.r1 { background: radial-gradient(circle at 35% 30%, #f0cd6c, #b07d22 70%); border-color: #7a5410; color: #3a2606; box-shadow: 0 1px 3px rgba(60, 36, 14, 0.5); }
-.lb-rk-badge.r2 { background: radial-gradient(circle at 35% 30%, #e6e9ee, #98a3b0 70%); border-color: #5b6673; color: #26303a; }
-.lb-rk-badge.r3 { background: radial-gradient(circle at 35% 30%, #e0a574, #9a5a2c 70%); border-color: #5e3216; color: #2e1708; }
-
 .lb-k-swatch { border-color: rgba(43, 29, 16, 0.85); box-shadow: inset 0 2px 3px rgba(255, 255, 255, 0.3), 0 1px 3px rgba(60, 36, 14, 0.55); }
 .lb-k-swatch.allied { box-shadow: 0 0 0 2px #ead7ad, 0 0 0 3.5px var(--pcol, #2f6b2a), inset 0 2px 3px rgba(255, 255, 255, 0.28); }
 .lb-kg-name { color: #2b1d10; font-size: 15.5px; font-weight: 800; }
-.lb-me-tag { background: rgba(176, 125, 34, 0.25); border-color: rgba(122, 84, 16, 0.7); color: #5a3a08; font-family: var(--font-serif); font-size: 11px; }
-.lb-dead-tag { background: rgba(142, 31, 23, 0.16); border-color: rgba(142, 31, 23, 0.6); color: #7a1a12; }
-.lb-pact-pill {
-  background: color-mix(in srgb, var(--pcol, #2f6b2a) 16%, rgba(255, 248, 225, 0.5));
-  border-color: color-mix(in srgb, var(--pcol, #2f6b2a) 65%, rgba(43, 29, 16, 0.4));
-  color: #24521f; font-family: var(--font-serif); font-size: 12px; font-weight: 800;
-}
-.lb-pact-pill i { box-shadow: none; }
-.lb-lv-pill { background: rgba(92, 60, 26, 0.1); border-color: rgba(92, 60, 26, 0.3); color: #4a3320; }
 .lb-zn-label { color: #2b1d10; font-size: 14.5px; }
 .lb-zn-bar { background: rgba(92, 60, 26, 0.2); box-shadow: inset 0 1px 2px rgba(60, 36, 14, 0.35); }
 .lb-table td.col-ar { color: #4a3320; font-size: 15px; }
 .lb-table td.col-sc { color: #6b1a14; font-size: 16px; font-weight: 800; }
 
 .lb-pacts-row { margin-top: 9px; }
-.lb-pact-card {
-  background: linear-gradient(95deg, color-mix(in srgb, var(--pcol, #2f6b2a) 20%, rgba(255, 248, 225, 0.55)) 0%, rgba(255, 248, 225, 0.35) 75%);
-  border: 1px solid rgba(92, 60, 26, 0.4);
-  border-left: 4px solid var(--pcol, #2f6b2a);
-  border-radius: 4px;
-  box-shadow: inset 0 0 12px rgba(120, 78, 32, 0.2), 0 2px 3px rgba(60, 36, 14, 0.3);
-}
-.lb-pact-name { color: #3b2410; font-family: var(--font-display); font-size: 13.5px; }
-.lb-pact-gem { box-shadow: none; border: 1px solid rgba(43, 29, 16, 0.6); }
-.lb-pact-cap { background: rgba(92, 60, 26, 0.14); color: #4a3320; }
-.lb-pm-score { color: #6b1a14; }
-.lb-pm-zones { color: #4a3320; }
-.lb-pm-army { background: rgba(47, 107, 42, 0.16); border-color: rgba(47, 107, 42, 0.5); color: #24521f; }
-.lb-mem-chip { background: rgba(255, 248, 225, 0.5); border-color: rgba(92, 60, 26, 0.32); color: #2b1d10; font-size: 12.5px; font-weight: 700; }
-.lb-mem-dot { border-color: rgba(43, 29, 16, 0.75); }
-.lb-foot-hint { color: #6a4e30; border-top-color: rgba(92, 60, 26, 0.3); }
-.lb-kbd-hint { background: rgba(92, 60, 26, 0.12); border-color: rgba(92, 60, 26, 0.35); color: #4a3320; }
 
 /* Sıralama numaraları parşömen üzerinde okunur */
 .lb-rk { color: #4a3320; font-family: var(--font-display); font-size: 17px; font-weight: 800; }
@@ -3037,7 +2613,6 @@ button.norse-rank:active { transform: scale(0.94); }
   filter: url(#inkBleed);
 }
 .lb-sub-pills { font-family: var(--pen); font-style: italic; font-size: 15px; color: #6a4a28; font-weight: 400; text-shadow: 0 1px 0 rgba(255, 244, 214, 0.6); }
-.lb-sub-chip { font-family: var(--pen); font-size: 14px; background: rgba(92, 60, 26, 0.12); box-shadow: inset 0 1px 2px rgba(60, 36, 14, 0.4), 0 1px 0 rgba(255, 244, 214, 0.6); }
 
 /* Mühür düğmeleri biraz daha kabartmalı */
 .lb-ally-jump, .lb-close-x {
@@ -3093,9 +2668,6 @@ button.norse-rank:active { transform: scale(0.94); }
 
 .lb-kg-name { font-family: var(--pen); font-size: 19px; font-weight: 700; color: var(--ink); letter-spacing: 0.3px; filter: url(#inkBleed); }
 .lb-k-swatch { width: 20px; height: 23px; border: 2px solid rgba(42, 25, 11, 0.85); box-shadow: inset 0 2px 3px rgba(255, 255, 255, 0.45), inset 0 -2px 3px rgba(0, 0, 0, 0.35), 0 2px 3px rgba(40, 20, 8, 0.55); }
-.lb-me-tag { font-family: var(--pen); font-style: italic; font-size: 13px; font-weight: 700; letter-spacing: 0.3px; color: #4a2c06; background: rgba(255, 244, 200, 0.55); border: 1px solid rgba(122, 84, 16, 0.75); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7); text-shadow: none; }
-.lb-dead-tag { font-family: var(--pen); font-size: 13px; }
-.lb-pact-pill { font-family: var(--pen); font-size: 13.5px; font-weight: 700; }
 
 /* Toprak çubuğu: derin oyuk içinde mürekkep dolgu */
 .lb-zn-label { font-family: var(--pen); font-size: 17px; font-weight: 700; }
@@ -3103,17 +2675,6 @@ button.norse-rank:active { transform: scale(0.94); }
 .lb-zn-bar > span { box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.45), inset 0 -1.5px 0 rgba(0, 0, 0, 0.3); }
 .lb-table td.col-ar { font-size: 18px; color: #4a3320; }
 .lb-table td.col-sc { font-size: 20px; font-weight: 700; color: #6b1a14; text-shadow: 0 0 1px rgba(107, 26, 20, 0.6), 0 1px 0 rgba(255, 244, 214, 0.7); filter: url(#inkBleed); }
-
-/* İttifak kartları da kabartmalı mühürlü şerit */
-.lb-pact-card {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--pcol, #2f6b2a) 20%, #f6e8c4) 0%, color-mix(in srgb, var(--pcol, #2f6b2a) 18%, #dcc592) 100%);
-  border: 0; border-left: 5px solid var(--pcol, #2f6b2a); border-radius: 8px;
-  box-shadow: inset 0 1.5px 0 rgba(255, 252, 235, 0.9), inset 0 -2px 0 rgba(120, 78, 32, 0.4), 0 3px 3px rgba(60, 36, 14, 0.45);
-}
-.lb-pact-name { font-family: var(--pen-sc); font-weight: 400; font-size: 16px; letter-spacing: 1px; color: var(--ink); }
-.lb-mem-chip { font-family: var(--pen); font-size: 14px; }
-.lb-pm-score, .lb-pm-zones, .lb-pm-army, .lb-pact-cap { font-family: var(--pen); font-size: 14px; }
-.lb-foot-hint { font-family: var(--pen); font-style: italic; font-size: 13px; }
 
 /* "sen" etiketi ve rakam okunurluğu */
 .lb-you {
@@ -3335,13 +2896,12 @@ button.norse-rank:active { transform: scale(0.94); }
   position: absolute; left: 50%; top: 24%; transform: translateX(-50%); z-index: 45; pointer-events: none; text-align: center;
   width: min(92vw, 460px); padding: 12px 18px; color: #fff1cc;
   background: linear-gradient(90deg, transparent, rgba(85, 22, 12, .92) 18%, rgba(85, 22, 12, .92) 82%, transparent);
-  animation: finaleIn .45s cubic-bezier(.2, 1, .3, 1);
+  animation: finaleIn .25s cubic-bezier(.2, 1, .3, 1);
 }
 #finaleBanner b { display: block; font: 800 30px/1.1 var(--font-display); letter-spacing: 2px; text-shadow: 0 2px 0 #2c0c05; }
 #finaleBanner span { font: 700 14px/1.35 var(--font-ui); }
 @keyframes finaleIn { from { opacity: 0; transform: translateX(-50%) scale(1.25); } }
-#seasonBadge.finale #matchClock { color: #ff9b86; animation: finalePulse 1s ease-in-out infinite; }
-@keyframes finalePulse { 50% { opacity: .55; } }
+#seasonBadge.finale #matchClock { color: #ff9b86; animation: nabiz 1s ease-in-out infinite; }
 
 #guideCard {
   pointer-events: auto; position: absolute; left: max(72px, calc(var(--sl) + 72px)); top: calc(var(--st) + 56px); z-index: 23; width: min(250px, calc(100vw - 150px));
@@ -3379,7 +2939,7 @@ button.norse-rank:active { transform: scale(0.94); }
 .tr-chest:hover { background: rgba(120, 78, 32, .28); }
 .tr-chest img { width: 48px; height: 48px; object-fit: contain; }
 .tr-chest span { font: 800 12.5px/1 var(--font-ui); color: #6b1a14; }
-.tr-reveal { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-radius: 10px; background: linear-gradient(180deg, #fbe9a4, #e3bb5c); animation: trPop .45s cubic-bezier(.2, 1.4, .4, 1); }
+.tr-reveal { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-radius: 10px; background: linear-gradient(180deg, #fbe9a4, #e3bb5c); animation: trPop .25s cubic-bezier(.2, 1.4, .4, 1); }
 .tr-reveal img { width: 62px; height: 62px; object-fit: contain; }
 .tr-reveal b { display: block; font: 800 20px/1.2 var(--font-ui); }
 .tr-reveal span { font-size: 15px; font-weight: 600; }
@@ -3410,7 +2970,7 @@ button.norse-rank:active { transform: scale(0.94); }
 }
 #endModal .end-card {
   width: 100%; max-width: 470px; max-height: calc(100dvh - 48px); margin: 0; padding: 20px 18px 16px; filter: none; border-width: 0; border-image: none;
-  display: flex; flex-direction: column; color: var(--ink); text-align: center; animation: esUnroll .6s cubic-bezier(.2, .9, .3, 1);
+  display: flex; flex-direction: column; color: var(--ink); text-align: center; animation: esUnroll .25s cubic-bezier(.2, .9, .3, 1);
 }
 @keyframes esUnroll { from { clip-path: inset(46% -20px 46% -20px); } to { clip-path: inset(-20px -20px -20px -20px); } }
 .end-head { display: flex; align-items: center; justify-content: center; gap: 12px; padding-bottom: 4px; }
@@ -3426,7 +2986,7 @@ button.norse-rank:active { transform: scale(0.94); }
 .es-cloth {
   position: relative; display: grid; place-items: center; align-content: center; width: 60px; height: 62px; margin: 5px 0 6px; padding-bottom: 12px;
   background: linear-gradient(90deg, rgba(0, 0, 0, .28), rgba(255, 255, 255, .16) 28%, rgba(0, 0, 0, .1) 55%, rgba(255, 255, 255, .12) 78%, rgba(0, 0, 0, .3)), var(--k);
-  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%); color: #fff; transform-origin: top; animation: esDrop .7s .25s cubic-bezier(.2, 1.3, .4, 1) backwards;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%); color: #fff; transform-origin: top; animation: esDrop .25s .15s cubic-bezier(.2, 1.3, .4, 1) backwards;
 }
 .es-banner::before { content: ''; width: 76px; height: 6px; margin-bottom: -5px; border-radius: 3px; background: linear-gradient(#e2c58a, #7d5a2c 70%, #4e3317); box-shadow: 0 2px 2px rgba(40, 20, 8, .5); z-index: 1; }
 @keyframes esDrop { from { transform: scaleY(0); } }
@@ -3455,7 +3015,7 @@ button.norse-rank:active { transform: scale(0.94); }
 .es-line.me path { stroke-width: 3.8; } .es-line.me .ink { stroke-width: 6; opacity: 1; }
 .es-reveal { transform-origin: left; animation: esInk 2.2s .3s linear backwards; }
 @keyframes esInk { from { transform: scaleX(0); } }
-.es-pop { transform-box: fill-box; transform-origin: center; animation: esPop .35s var(--d, 0s) cubic-bezier(.2, 1.6, .4, 1) backwards; }
+.es-pop { transform-box: fill-box; transform-origin: center; animation: esPop .24s var(--d, 0s) cubic-bezier(.2, 1.6, .4, 1) backwards; }
 @keyframes esPop { from { opacity: 0; transform: scale(.2); } }
 .es-flag { stroke: #2a190b; stroke-width: 1.2; stroke-linejoin: round; }
 .es-chart svg .es-no { font-size: 11.5px; font-weight: 700; text-anchor: middle; fill: #fff; stroke: #1c1006; stroke-width: 2.4; paint-order: stroke; }
@@ -3531,3 +3091,20 @@ button.norse-rank:active { transform: scale(0.94); }
   #finaleBanner, .tr-reveal, #seasonBadge.finale #matchClock,
   #endModal .end-card, .es-cloth, .es-reveal, .es-pop, .end-chest img { animation: none; }
 }
+
+/* Pencereler: açılış kısa ve yalnız opacity/transform; kapanış anında (girdi bir canlandırmayı beklemez) */
+@keyframes pencereAc { from { opacity: 0; transform: translateY(8px) scale(.985); } }
+#standingsModal > *, #allianceModal > *, #monthlyModal > *, #treasuryModal > *, .confirm-card { animation: pencereAc .16s cubic-bezier(.2, .9, .3, 1); }
+@media (prefers-reduced-motion: reduce) { #standingsModal > *, #allianceModal > *, #monthlyModal > *, #treasuryModal > *, .confirm-card { animation: none; } }
+
+/* Zayıf ekran kartı (main.js → html[data-sade]): oyun tuvalinin üstündeki bulanıklık her karede yeniden hesaplanır, süs canlandırmaları da durur */
+html[data-sade] #standingsModal, html[data-sade] #allianceModal, html[data-sade] #monthlyModal { backdrop-filter: none; -webkit-backdrop-filter: none; }
+html[data-sade] #palette .cat.has::before, html[data-sade] #palette .cat.has .medal, html[data-sade] .end-chest img { animation: none; }
+
+/* Birlik görüntüleri inerken maça girildiyse (main.js → onArtProgress) */
+#sanatNotu {
+  position: absolute; left: 50%; top: calc(var(--st) + 62px); transform: translateX(-50%); z-index: 24; pointer-events: none;
+  padding: 6px 14px; border-radius: 6px; background: rgba(9, 18, 28, .86); color: var(--norse-ivory); font: 700 13px/1.3 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+#sanatNotu b { color: var(--norse-brass-hi); }

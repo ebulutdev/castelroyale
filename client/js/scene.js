@@ -16,8 +16,9 @@ import { computeTacticalSlots } from './tactics.js';
 import { tickUnitFeel } from './battlefeel.js';
 import { QuadGfx } from './worldfx.js';
 import { hizlandir, pisir } from './scene/gpu.js';
+import { hizliGoruntu, dokulariGeriYukle, portreler, kare, ilerle } from './acilis.js';
 import {
-  WORLD_SCALE, ISO_ELLIPSE, UNIT_PPU, DEN_SCALE, FORM_ISO_Y, createTeamColorPipeline, HERO_KINDS, dirToFace, isCamp,
+  WORLD_SCALE, ISO_ELLIPSE, UNIT_PPU, DEN_SCALE, FORM_ISO_Y, createTeamColorPipeline, queueSpriteMips, HERO_KINDS, dirToFace, isCamp,
 } from './scene/base.js';
 import world from './scene/world.js';
 import borders from './scene/borders.js';
@@ -31,6 +32,9 @@ import select from './scene/select.js';
 
 export { WORLD_SCALE };
 
+// Birlik ve yapı görüntüleri ilk ekrandan sonra iner: o ana kadar onları çizen işlevler susturulur (_sanatHazir geri verir)
+const SANAT_ISTER = ['_syncUnits', '_syncStructures', '_syncWolfDens', '_syncTraps', 'handleCombatEvents'];
+const bos = () => {};
 const TORCH_FRAMES = Array.from({ length: 20 }, (_, i) => `t_${i}`);   // elde tutulan meşale atlası
 
 export class BlitzScene extends Phaser.Scene {
@@ -44,8 +48,6 @@ export class BlitzScene extends Phaser.Scene {
     this.oceanCausticsTile = null;
     this.sunWashImg = null;
     this.overviewImg = null;
-    this.overviewBlendImg = null;
-    this.overviewNightImg = null;
     this.dayNight = null;
     this.tileStreamer = null;   // kıta karo akışı (mapTiles.js): yalnız görünen karolar GPU'da
     this.blendMapSeason = null;
@@ -107,7 +109,6 @@ export class BlitzScene extends Phaser.Scene {
     this.ghostArcs = [];
     this.focusTargetFx = null;
     this.formAim = null;
-    this.squadBadges = [];
     this._lastSfxTs = {};
     this.lastGroundTap = { wx: 0, wy: 0, t: 0 };
 
@@ -135,48 +136,46 @@ export class BlitzScene extends Phaser.Scene {
     this.pinchLockUntil = 0;
     this.zoomingTween = false;
     this._resizeTimer = null;
-    this._lastBorderSig = '';
-    this._lastBorderZoom = 0;
     this.power = null;
 
     this._fpAsleep = false;     // Komutan gözü: Phaser çizimi ve girdisi kapalı (fpSleep/fpWake)
   }
 
+  /** İlk ekranın görüntüleri: yalnız o anki mevsimin kıtası ve deniz. Gerisi _sanatYukle'de */
   preload() {
-    // 1) 8K 3D Blender Cycles kıtasının hızlı genel bakış katmanlarını hemen yükle (<100ms!)
     this._ovMapId = store.mapId;
-    this._queueSmallOverviews(store.continent3d, store.mapId);
-
-    const M = store.manifest;
+    hizliGoruntu(Phaser);
+    const c3d = store.continent3d, ms = this._resolveMapSeason(store.season);
+    if (c3d?.seasons?.[ms]) this._queueSmallOverviews({ seasons: { [ms]: c3d.seasons[ms] } }, store.mapId);
     this._initTeamShader();
-    if (!M) return;
-
-    // 2) 4D Torus Dikişsiz Sonsuz Okyanus & Buz Dokuları
-    const B4 = M.biomes || {};
+    // Dikişsiz sonsuz okyanus
+    const B4 = store.manifest?.biomes || {};
     this.load.image('ocean_deep', B4.ocean_deep?.file || 'assets/biomes/ocean_deep.webp');
     this.load.image('ocean_caustics', B4.ocean_caustics?.file || 'assets/biomes/ocean_caustics.webp');
-    this.load.image('ice_frozen', B4.ice_frozen?.file || 'assets/biomes/ice_frozen.webp');
-    // Blender: elde tutulan meşale (20 kare, kendi alev ışığıyla) + atlının kare kare el izi
-    const FX = store.manifest?.fx || {};
-    if (FX.torch_held?.atlas && FX.torch_held?.json) this.load.atlas('torch_held', FX.torch_held.atlas, FX.torch_held.json);
-    if (FX.knight_hand) this.load.json('knight_hand', FX.knight_hand);
+    this.load.on('progress', (p) => ilerle('harita', p));
+  }
 
-    // 3) Yeni Blender 5.3 Blitz Yapıları & 16 Kare Animasyonlu Odak Objeleri
+  /** Birlikler, yapılar, efekt atlasları; perde açılınca main.js çağırır. Kendi yükleyicisiyle: harita değişirse yeni kıta bunları beklemez */
+  _sanatYukle() {
+    const M = store.manifest;
+    if (!M) return;
+    const L = new Phaser.Loader.LoaderPlugin(this);
+    const { torch_held, knight_hand } = M.fx || {};
+    // Blender: elde tutulan meşale (20 kare, kendi alev ışığıyla) + atlının kare kare el izi
+    if (torch_held?.atlas && torch_held?.json) L.atlas('torch_held', torch_held.atlas, torch_held.json);
+    if (knight_hand) L.json('knight_hand', knight_hand);
+
+    // Yapılar ve 16 karelik dönen değirmen
     const BS = M.blitz_structures || {};
     for (const k of [
       'c_lumber', 'c_lumber_lv2', 'c_lumber_lv3', 'c_lumber_lv4', 'c_lumber_lv5',
       'outpost_frontier', 'outpost_frontier_lv2', 'outpost_frontier_lv3', 'outpost_frontier_lv4', 'outpost_frontier_lv5',
       'wolf_den', 'wolf_den_ruined', 'wolf_trap', 'wolf_trap_sprung', 'wolf_totem', 'scout_tower_1', 'scout_tower_2', 'scout_tower_3', 'scout_tower_4', 'scout_tower_5',
     ]) {
-      if (BS[k]?.file) this.load.image(`bs_${k}`, BS[k].file);
+      if (BS[k]?.file) L.image(`bs_${k}`, BS[k].file);
     }
-    const P3 = M.props3d || {};
-    if (P3.node_fertile_mill_anim?.file) {
-      this.load.spritesheet('anim_fertile_mill', P3.node_fertile_mill_anim.file, { frameWidth: P3.node_fertile_mill_anim.fw || 256, frameHeight: P3.node_fertile_mill_anim.fh || 256 });
-    }
-    if (P3.node_rune_monolith_anim?.file) {
-      this.load.spritesheet('anim_rune_monolith', P3.node_rune_monolith_anim.file, { frameWidth: P3.node_rune_monolith_anim.fw || 256, frameHeight: P3.node_rune_monolith_anim.fh || 256 });
-    }
+    const mill = M.props3d?.node_fertile_mill_anim;
+    if (mill?.file) L.spritesheet('anim_fertile_mill', mill.file, { frameWidth: mill.fw || 256, frameHeight: mill.fh || 256 });
 
     const wantSprites = [
       'tower_blue_1', 'tower_blue_2', 'tower_blue_3', 'tower_blue_4', 'tower_blue_5',
@@ -196,11 +195,39 @@ export class BlitzScene extends Phaser.Scene {
     ];
     for (const k of wantSprites) {
       if (this.hasTeamShader && /_red(_|$)/.test(k)) continue;
-      if (M.sprites?.[k]?.file) this.load.image(k, M.sprites[k].file);
+      if (M.sprites?.[k]?.file) L.image(k, M.sprites[k].file);
     }
-    if (M.ui?.banner_blue?.file) this.load.image('ui_banner_blue', M.ui.banner_blue.file);
-    if (M.ui?.banner_red?.file) this.load.image('ui_banner_red', M.ui.banner_red.file);
-    if (M.units) UnitArt.preload(this);
+    if (M.ui?.banner_blue?.file) L.image('ui_banner_blue', M.ui.banner_blue.file);
+    if (M.ui?.banner_red?.file) L.image('ui_banner_red', M.ui.banner_red.file);
+    if (M.units) UnitArt.preload({ hasTeamShader: this.hasTeamShader, load: L });
+    L.on('progress', (p) => store.onArtProgress?.(p));
+    L.once('complete', () => this._sanatHazir());
+    L.start();
+  }
+
+  /** Görüntüler ekran kartında: canlandırmalar kurulur, susturulan işlevler geri gelir, sonra öteki mevsimlerin kıtası iner */
+  async _sanatHazir() {
+    const M = store.manifest;
+    if (M.units) UnitArt.create(this);
+    if (this.textures.exists('anim_fertile_mill') && !this.anims.exists('spin_mill')) {
+      this.anims.create({ key: 'spin_mill', frames: this.anims.generateFrameNumbers('anim_fertile_mill', { start: 0, end: 15 }), frameRate: 10, repeat: -1 });
+    }
+    await kare();
+    // Mip zinciri yalnız kurulduğu anda var olan dokulara bakar (base.js): atlaslar sonradan geldiği için bir kez daha
+    if (this.hasTeamShader) queueSpriteMips(this.game);
+    for (const k of SANAT_ISTER) delete this[k];
+    this._lastStructSig = '';
+    if (store.continent) this._populateLivingLandmarks(store.continent);
+    this.syncState();
+    this.sanatHazir = true;
+    portreler(Object.entries(M.units || {}).filter(([k]) => k.endsWith('_blue')).map(([k, u]) => ({ ad: 'u_' + k, atlas: u.atlas, json: u.json }))).then(() => store.onArtReady?.());
+    await kare();
+    const id = store.mapId;
+    if (this._ovMapId === id && this._queueSmallOverviews(store.continent3d, id) > 0) {
+      // Bunlar inerken harita değiştiyse eski kıtanın geç gelen görüntüleri bellekte kalmasın
+      this.load.once('complete', () => { if (this._ovMapId !== id) for (const k of this.textures.getTextureKeys()) if (k.startsWith(`${id}_`)) this.textures.remove(k); });
+      this.load.start();
+    }
   }
 
   /** Takım rengi hattı. İndirmeden önce kurulur: çalışıyorsa düşman renkli (_red) kopyalar hiç indirilmez (21 dosya, 14 MB) */
@@ -221,25 +248,26 @@ export class BlitzScene extends Phaser.Scene {
     }
   }
 
-  create() {
+  /** Kurulum üç kareye bölünür: hepsi bir arada tek uzun görev oluyordu. Bitene kadar update çalışmaz, store.scene boştur */
+  async create() {
     this.cameras.main.setBackgroundColor('#0b1826');
     if (store.manifest?.proj) setProj(store.manifest.proj);
     this.power = new PowerManager(this.game);
     store.power = this.power;
-    if (store.manifest?.units) UnitArt.create(this);
-
     this._buildTorchGlowTexture();
     this._buildAtmosphereTextures();
+    for (const k of SANAT_ISTER) this[k] = bos;     // görüntüleri _sanatYukle getirene kadar
+    await kare();
 
     // 1) SONSUZ CANLI 2 KATMANLI 4D OKYANUS (Sıfır dikdörtgen kesik / sıfır boşluk!)
     const vw = Math.max(320, this.scale.width);
     const vh = Math.max(400, this.scale.height);
     if (this.textures.exists('ocean_deep')) {
-      this.oceanDeepTile = this.add.tileSprite(vw / 2, vh / 2, vw + 12, vh + 12, 'ocean_deep')
+      this.oceanDeepTile = this.add.tileSprite(0, 0, 64, 64, 'ocean_deep')      // boyu deniz.js verir; ekran boyu kurulursa boş tuval de dokuya yazılır
         .setOrigin(0.5, 0.5).setScrollFactor(0).setDepth(-100);
     }
     if (this.textures.exists('ocean_caustics')) {
-      this.oceanCausticsTile = this.add.tileSprite(vw / 2, vh / 2, vw + 12, vh + 12, 'ocean_caustics')
+      this.oceanCausticsTile = this.add.tileSprite(0, 0, 64, 64, 'ocean_caustics')
         .setOrigin(0.5, 0.5).setScrollFactor(0).setDepth(-99)
         .setBlendMode(Phaser.BlendModes.SCREEN).setAlpha(0.16);
     }
@@ -248,10 +276,6 @@ export class BlitzScene extends Phaser.Scene {
     const initOv = this._resolveOverviewKey('spring');
     if (initOv) {
       this.overviewImg = this.add.image(0, 0, initOv).setOrigin(0, 0).setDisplaySize(this.tacticalW, this.tacticalH).setDepth(2);
-      this.overviewBlendImg = this.add.image(0, 0, initOv).setOrigin(0, 0).setDisplaySize(this.tacticalW, this.tacticalH).setDepth(2.5).setAlpha(0).setVisible(false);
-      // Gece genel bakışı gündüz karolarının (3..3.6) ÜSTÜNDE, gece karolarının (3.7) altında: gece karosu henüz
-      // yüklenmemiş bölgede gündüz karosu parlak sızmasın diye yedek gece zemini olarak örter (bkz. _ovNightCover)
-      this.overviewNightImg = this.add.image(0, 0, initOv).setOrigin(0, 0).setDisplaySize(this.tacticalW, this.tacticalH).setDepth(3.65).setAlpha(0).setVisible(false);
     }
     this.tileStreamer = new ContinentTileStreamer(this);
     this.dayNight = new DayNight(this);
@@ -260,18 +284,13 @@ export class BlitzScene extends Phaser.Scene {
       this.dayNight?.destroy(); this.dayNight = null;
     });
 
+    await kare();
+    ilerle('kurulum', 0.5);
+
     // Canlı kıyı köpüğü & iç göl parıltısı katmanı
     this.waterFxGfx = new QuadGfx(this, 8);
 
-    // 16 kare animasyon tanımları (değirmen & rün taşı)
-    if (this.textures.exists('anim_fertile_mill') && !this.anims.exists('spin_mill')) {
-      this.anims.create({ key: 'spin_mill', frames: this.anims.generateFrameNumbers('anim_fertile_mill', { start: 0, end: 15 }), frameRate: 10, repeat: -1 });
-    }
-    if (this.textures.exists('anim_rune_monolith') && !this.anims.exists('pulse_rune')) {
-      this.anims.create({ key: 'pulse_rune', frames: this.anims.generateFrameNumbers('anim_rune_monolith', { start: 0, end: 15 }), frameRate: 10, repeat: -1 });
-    }
-
-    // Seyrek değişen çizgi katmanları pişmiş çizimdir (scene/gpu.js)
+    // Sınır çizgilerinin ağı ekran kartında durur; kalınlığı gölgelendirici bulur (scene/gpu.js pisir)
     this.zoneEdgesGfx = pisir(this.add.graphics().setDepth(10));
     this.tacticalBorderGfx = pisir(this.add.graphics().setDepth(14));
     this.gridGfx = this.add.graphics().setDepth(50).setVisible(false);
@@ -322,20 +341,7 @@ export class BlitzScene extends Phaser.Scene {
       this.allianceLabels.push({ cont, bg, txt, lastKey: '' });
     }
 
-    // 5) Bölük Sancak Rozetleri (I · 8, II · 4, III · 2 ve Seçili Tabur) — saha içi yüzen flama rozetleri
-    this.squadBadges = [];
-    for (let i = 0; i < 4; i++) {
-      const cont = this.add.container(0, 0).setDepth(8880).setVisible(false);
-      const bg = this.add.graphics();
-      const txt = this.add.text(4, 0, '', {
-        fontFamily: 'Manrope, -apple-system, sans-serif', fontSize: '12px', fontStyle: '800',
-        color: '#f5e8c8', padding: { x: 1, y: 2 },
-      }).setOrigin(0.5, 0.5);
-      cont.add([bg, txt]);
-      this.squadBadges.push({ cont, bg, txt, lastSig: '' });
-    }
-
-    // 6) Uzak Kıta Haritası Stratejik Ordu Önizleme Sancakları (harita büyütülünce / uzaklaşınca askerler ASLA kaybolmaz!)
+    // 5) Uzak Kıta Haritası Stratejik Ordu Önizleme Sancakları (harita büyütülünce / uzaklaşınca askerler ASLA kaybolmaz!)
     this.armyMarkers = [];
     this._armyMarkerHits = [];
     this._lastFocusedZoneId = null;
@@ -356,7 +362,10 @@ export class BlitzScene extends Phaser.Scene {
 
     if (store.continent) this.loadContinent(store.continent);
     this.syncState();
+    this.renderer.on?.('restorewebgl', dokulariGeriYukle);
+    this._kuruldu = true;
     store.scene = this;
+    store.onSceneReady?.();
   }
 
   toGridF(wx, wy) {
@@ -390,7 +399,6 @@ export class BlitzScene extends Phaser.Scene {
 
     if (!preserveCamera) {
       this._clearDynamicSprites();
-      this._lastBorderSig = '';
       this._lastStructSig = '';
       this._recalcZoomBounds();
       this.focusWx = this.tacticalW / 2;
@@ -406,8 +414,6 @@ export class BlitzScene extends Phaser.Scene {
     if (!store.continent) return;
     if (this._fpAsleep) { this._fpSyncLight(); return; }
     this._syncSoftSeasonLayers(0.05, true);
-    this.redrawBorders(false);
-    this._syncSlotLabels();
     this._syncStructures();
     this._syncWolfDens();
     this._syncTraps();
@@ -416,6 +422,7 @@ export class BlitzScene extends Phaser.Scene {
   }
 
   update(time, delta) {
+    if (!this._kuruldu) return;
     const dtSec = Math.min(0.05, delta / 1000);
     this.tileStreamer?.drain();
     if (store.mode === 'playing' || store.mode === 'landing') {
@@ -429,21 +436,8 @@ export class BlitzScene extends Phaser.Scene {
         coast: this._coastNearness(time),
       });
     }
+    this._kaydir(delta);      // tuşlar ve bırakılan sürükleme (scene/camera.js); deniz ve hava kameranın bu karedeki son yerini okur
     this._syncOceanAndAtmosphere(time, dtSec);
-
-    // WASD / Ok tuşlarıyla akıcı kamera hareketi
-    if (store.mode === 'playing' && !this.zoomingTween) {
-      const kx = (this.camKeys.d || this.camKeys.right ? 1 : 0) - (this.camKeys.a || this.camKeys.left ? 1 : 0);
-      const ky = (this.camKeys.s || this.camKeys.down ? 1 : 0) - (this.camKeys.w || this.camKeys.up ? 1 : 0);
-      if (kx !== 0 || ky !== 0) {
-        const cam = this.cameras.main;
-        const sp = (680 / Math.max(0.05, cam.zoom)) * dtSec;
-        const len = Math.hypot(kx, ky);
-        this._applyCamera(this.focusWx + (kx / len) * sp, this.focusWy + (ky / len) * sp, cam.zoom);
-        this._updateLodVisibility();
-        if (this.gridVisible) this._redrawGrid();
-      }
-    }
 
     if (this.holdState && this.holdRing) {
       const hs = this.holdState;
@@ -470,17 +464,6 @@ export class BlitzScene extends Phaser.Scene {
         }
         this.holdRing.strokePath();
       }
-    }
-
-    if (!this.dragging && !this.zoomingTween && (Math.abs(this.vel.x) > 0.5 || Math.abs(this.vel.y) > 0.5)) {
-      this._applyCamera(this.focusWx + this.vel.x, this.focusWy + this.vel.y, this.cameras.main.zoom);
-      const damp = Math.pow(0.86, delta / 16.6);
-      this.vel.x *= damp; this.vel.y *= damp;
-      if (Math.abs(this.vel.x) < 0.6 && Math.abs(this.vel.y) < 0.6) {
-        this.vel.x = 0; this.vel.y = 0; this.power?.setState({ hasInertia: false });
-      }
-      this._updateLodVisibility();
-      if (this.gridVisible) this._redrawGrid();
     }
 
     const t = time * 0.008;
@@ -518,7 +501,6 @@ export class BlitzScene extends Phaser.Scene {
     }
 
     // ---- Bireysel birliklerin 120 Hz uyumlu üstel interpolasyonu, 8-yön animasyonu ve can çubukları ----
-    const lerpAlpha = 1 - Math.exp(-delta / 65);
     const uig = this.unitUiGfx;
     uig?.clear();
     const camZoom = this.cameras.main.zoom;
@@ -533,8 +515,9 @@ export class BlitzScene extends Phaser.Scene {
       if (frozen) {
         // yerinde kalır; sonraki karelerde yumuşakça yetişir
       } else if (dist > 1.5) {
-        u.curX += dx * lerpAlpha;
-        u.curY += dy * lerpAlpha;
+        const k = UnitArt.glide(u, delta);   // sıradaki pakete kadar sabit hız: adım yere oturur
+        u.curX += dx * k;
+        u.curY += dy * k;
       } else {
         u.curX = u.targetX; u.curY = u.targetY;
       }
@@ -705,7 +688,6 @@ export class BlitzScene extends Phaser.Scene {
       }
     }
 
-    this._updateSquadBadges(camZoom);
     this._updateStrategicArmyMarkers(camZoom, time);
     this._updateUpgradeBadges(camZoom, time);
     if (uig && store.mode === 'playing' && camZoom >= 0.16) {

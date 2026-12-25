@@ -181,18 +181,18 @@ void main() {
     c = mix(c, uAmbient * uGround + uLight * uGround * max(uLightDir.y, 0.0) * 0.32, smoothstep(0.03, -0.12, d.y));
   #else
     vec4 cl = clouds(d);
-    if (uNight > 0.01) {
+    if (uNight > 0.01 && cl.a > 0.02) {             // kapalı bulutun arkasındaki yıldız ve ay hesaplanmaz
       float up = smoothstep(0.02, 0.35, d.y) * uNight;
       vec3 s = stars(d);
       float off = dot(d, normalize(vec3(0.62, 0.30, -0.72)));           // samanyolu: ince yapılı, ortası tozlu kuşak
-      float dust = texture2D(uNoise, d.xy * 1.1 + 0.2).r * 0.6 + texture2D(uNoise, d.zy * 2.3).g * 0.4;
+      float dust = textureLod(uNoise, d.xy * 1.1 + 0.2, 0.0).r * 0.6 + textureLod(uNoise, d.zy * 2.3, 0.6).g * 0.4;
       float band = exp(-off * off * 26.0) * smoothstep(0.34, 0.78, dust) * (1.0 - 0.55 * exp(-off * off * 260.0));
       c += (s * (1.0 + 1.5 * band) + vec3(0.085, 0.10, 0.155) * band) * up;
       float a = acos(clamp(dot(d, uMoonDir), -1.0, 1.0)), R = 0.040;
       vec3 e = normalize(cross(uMoonDir, vec3(0.0, 1.0, 0.0)));
       vec2 q = vec2(dot(d, e), dot(d, cross(e, uMoonDir))) / R;
       float disc = smoothstep(R, R * 0.95, a);
-      float sea = texture2D(uNoise, q * 0.13 + 0.31).r;
+      float sea = textureLod(uNoise, q * 0.13 + 0.31, 0.0).r;
       vec3 moon = vec3(1.0, 0.96, 0.86) * mix(0.42, 1.15, smoothstep(0.36, 0.66, sea)) * (1.0 - 0.35 * dot(q, q)) * smoothstep(-1.15, 0.2, q.x * 0.8 + q.y * 0.4 + 0.25);
       c = mix(c, moon * 1.9, disc * uNight);
       c += vec3(0.42, 0.56, 0.95) * uNight * (0.20 * exp(-a * 9.0) + 0.30 * exp(-a * 32.0)) * (1.0 - disc);
@@ -304,7 +304,8 @@ function dirTo(out, az, el) {
 }
 
 let dome, range, hemi, noiseRt, cubeRt, cubeCam, envScene, pmrem, envRt = null, envMat;
-let envStep = -1, qualityVersion = -1, tierFog = 0.0106;
+const FULL_FOG = 1.75 / 170;          // en yüksek kademenin mesafe sisi
+let envStep = -1, qualityVersion = -1, tierFog = FULL_FOG;
 let night = 0, rain = 0, storm = 0, cover = 0;
 const envKey = new Float32Array(8), envNow = new Float32Array(8);
 
@@ -353,7 +354,8 @@ function paint(ctx) {
 
   // Sis: yüksekten bakarken (dalış) incelir ki 2B haritadan geçiş kesintisiz olsun
   const cy = ctx.camera.position.y, high = 1 / (1 + Math.max(0, cy - 5) * 0.09);
-  fog.density = tierFog * lerp(dayN.fog, 1.12, n) * (1 + rain * 0.35 + env.snow * 0.45 + storm * 1.5) * high;
+  // Yağış görüşü her kademede aynıdır: düşük kademenin mesafe sisi zaten yakındır, tipi onu bir de çarpıp savaşı gizlemez
+  fog.density = Math.max(tierFog, FULL_FOG * (1 + rain * 0.35 + env.snow * 0.45 + storm * 1.5)) * lerp(dayN.fog, 1.12, n) * high;
   U.fogDensity.value = fog.density;
   fogData[7] = 0.42;
   fogData[8] = (dayN.mist + 0.0045 * wDusk + 0.0040 * wNight + 0.004 * rain) * (1 + env.snow * 0.5) * high;
@@ -404,11 +406,12 @@ function envTick(ctx) {
   }
 }
 
+const cloudSteps = (tier) => ({ CLOUD_STEPS: tier === 'high' ? 10 : tier === 'balanced' ? 7 : 4 });
 function applyQuality(ctx) {
   qualityVersion = ctx.quality.version;
   // Görüş uzaklığının sonunda nesne bütünüyle pusta: sınırda "belirme" görünmez
   tierFog = 1.75 / ctx.quality.drawDist;
-  const steps = ctx.quality.tier === 'high' ? 10 : ctx.quality.tier === 'balanced' ? 7 : 4;
+  const steps = cloudSteps(ctx.quality.tier).CLOUD_STEPS;
   if (dome.material.defines.CLOUD_STEPS !== steps) { dome.material.defines.CLOUD_STEPS = steps; dome.material.needsUpdate = true; }
 }
 
@@ -440,6 +443,7 @@ export default {
 
     const ball = new THREE.IcosahedronGeometry(1, 3);
     dome = new THREE.Mesh(ball, new THREE.ShaderMaterial({ vertexShader: DOME_VERT, fragmentShader: DOME, uniforms: { ...atmo }, defines: { CLOUD_STEPS: 10 }, side: THREE.BackSide, depthWrite: false }));
+    dome.material.userData.tierDefines = cloudSteps;      // renderer.js öteki kademenin çeşidini önceden derler
     dome.name = 'fpSky';
     dome.frustumCulled = false;
     dome.renderOrder = 1000;            // opakların en sonuncusu: yalnız boş kalan pikseller boyanır

@@ -30,15 +30,20 @@ let field = null;
 export function cloudField() {
   if (field) return field;
   const N = SHADE_N, v = new Float32Array(N * N);
-  let seed = 90210;
+  let seed = 221745;                     // 320 tohum içinden: döşenince satır ya da sütun boyunca yığılmayan desen
   const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
-  for (const [cells, amp] of [[3, 1], [6, 0.62], [13, 0.30], [27, 0.12]]) {
-    const g = new Float32Array(cells * cells);
-    for (let i = 0; i < g.length; i++) g[i] = rnd();
+  // Eğim gürültüsü, örgüsü dalgayla bükülür: değer gürültüsü ızgaraya dik, cetvelle çizilmiş gibi kenarlar veriyordu
+  const T = (Math.PI * 2) / N, B = N * 0.045;
+  for (const [cells, amp] of [[4, 1], [6, 0.6], [13, 0.32], [27, 0.16]]) {
+    const gx = new Float32Array(cells * cells), gy = new Float32Array(cells * cells);
+    for (let i = 0; i < gx.length; i++) { const a = rnd() * Math.PI * 2; gx[i] = Math.cos(a); gy[i] = Math.sin(a); }
+    const kose = (i, j, dx, dy) => { const c = (j % cells) * cells + (i % cells); return gx[c] * dx + gy[c] * dy; };
     for (let y = 0, k = 0; y < N; y++) for (let x = 0; x < N; x++, k++) {
-      const u = (x / N) * cells, w = (y / N) * cells, i = u | 0, j = w | 0, a = smooth(0, 1, u - i), b = smooth(0, 1, w - j);
-      const i1 = (i + 1) % cells, j1 = ((j + 1) % cells) * cells, j0 = j * cells;
-      v[k] += amp * ((g[j0 + i] * (1 - a) + g[j0 + i1] * a) * (1 - b) + (g[j1 + i] * (1 - a) + g[j1 + i1] * a) * b);
+      const u = ((x + N + B * (Math.sin(T * y + 0.8) + 0.6 * Math.sin(T * (2 * y + x) + 2.1))) / N) * cells;
+      const w = ((y + N + B * (Math.sin(T * x + 3.7) + 0.6 * Math.sin(T * (2 * x - y) + 5.2))) / N) * cells;
+      const i = u | 0, j = w | 0, p = u - i, q = w - j, a = smooth(0, 1, p), b = smooth(0, 1, q);
+      v[k] += amp * ((kose(i, j, p, q) * (1 - a) + kose(i + 1, j, p - 1, q) * a) * (1 - b)
+        + (kose(i, j + 1, p, q - 1) * (1 - a) + kose(i + 1, j + 1, p - 1, q - 1) * a) * b);
     }
   }
   const sorted = v.slice().sort();       // sıra → değer: örtü oranı kesin olsun

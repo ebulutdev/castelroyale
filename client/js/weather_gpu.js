@@ -34,6 +34,7 @@ export class GpuWeatherLayer {
     this.pollenAmt = 0;
     this._syncedOnce = false;
     this._containerVisible = false;
+    this._acik = new Uint8Array(6);        // havuz başına görünen tane
 
     // Kamera 3B paralaks takibi (ışınlanma korumalı)
     this._hasCam = false;
@@ -201,6 +202,14 @@ export class GpuWeatherLayer {
     }
   }
 
+  /** Havuzun ilk n tanesi görünür kalır. Yalnız değişen aralığa dokunulur: boştaki havuz karede gezilmez. */
+  _goster(k, list, n) {
+    const o = this._acik[k];
+    for (let i = n; i < o; i++) list[i].setVisible(false);
+    for (let i = o; i < n; i++) list[i].setVisible(true);
+    this._acik[k] = n;
+  }
+
   /** cl: { rain, storm, snow, leaves, pollen } hedef miktarlar (0..1). İlk çağrıda hemen oturur: kışın ortasında açılınca kar beklemez. */
   setClimate(cl) {
     this.want = cl;
@@ -281,13 +290,9 @@ export class GpuWeatherLayer {
     const blizDrift = 1.0 + 1.05 * this.blizAmt;
     const swayScale = 1.0 - 0.42 * this.blizAmt;
     const blizRot = Math.atan2(88 * blizFall, this.windX * 94 * blizDrift);
-    for (let i = 0; i < MAX_SNOW; i++) {
+    this._goster(0, this.snowSprites, snActive);
+    for (let i = 0; i < snActive; i++) {
       const spr = this.snowSprites[i];
-      if (i >= snActive) {
-        if (spr.visible) spr.setVisible(false);
-        continue;
-      }
-      if (!spr.visible) spr.setVisible(true);
       const layer = this.snLayer[i];
       const par = layer === 0 ? 0.26 : (layer === 1 ? 0.62 : 1.14);
       const fallSpd = (layer === 0 ? 48 : (layer === 1 ? 88 : 136)) * blizFall;
@@ -319,13 +324,9 @@ export class GpuWeatherLayer {
       : 0;
     const wsBaseSpd = (210 + 145 * Math.abs(this.windX)) * gust;
     const wsDir = Math.sign(this.windX || -1);
-    for (let i = 0; i < MAX_WISP; i++) {
+    this._goster(1, this.wispSprites, wsActive);
+    for (let i = 0; i < wsActive; i++) {
       const spr = this.wispSprites[i];
-      if (i >= wsActive) {
-        if (spr.visible) spr.setVisible(false);
-        continue;
-      }
-      if (!spr.visible) spr.setVisible(true);
       let x = spr.x + wsDir * wsBaseSpd * this.wsSpd[i] * dt - camDx * 0.45;
       const bandY = this.wsBand[i] * H * 1.3 - H * 0.3 + (x / W) * H * 0.33 + Math.sin(t * 0.55 + i * 1.9) * 26;   // rüzgâr ekranda sağ aşağı eser
       spr.rotation = 0.32;
@@ -343,13 +344,9 @@ export class GpuWeatherLayer {
     const rWx = this.windX * 330;
     const rWy = 860;
     const rainRot = Math.atan2(-rWx, rWy);
-    for (let i = 0; i < MAX_RAIN; i++) {
+    this._goster(2, this.rainSprites, rnActive);
+    for (let i = 0; i < rnActive; i++) {
       const spr = this.rainSprites[i];
-      if (i >= rnActive) {
-        if (spr.visible) spr.setVisible(false);
-        continue;
-      }
-      if (!spr.visible) spr.setVisible(true);
       const z = this.rnZ[i];
       let x = spr.x + rWx * z * dt - camDx * (0.4 + 0.5 * z);
       let y = spr.y + rWy * z * dt - camDy * (0.4 + 0.5 * z);
@@ -365,13 +362,9 @@ export class GpuWeatherLayer {
     const spActive = this.rainAmt > 0.015
       ? Math.min(MAX_SPLASH, Math.round(MAX_SPLASH * this.rainAmt * qScale))
       : 0;
-    for (let i = 0; i < MAX_SPLASH; i++) {
+    this._goster(3, this.splashSprites, spActive);
+    for (let i = 0; i < spActive; i++) {
       const spr = this.splashSprites[i];
-      if (i >= spActive) {
-        if (spr.visible) spr.setVisible(false);
-        continue;
-      }
-      if (!spr.visible) spr.setVisible(true);
       this.spT[i] += dt / this.spD[i];
       if (this.spT[i] >= 1) {
         this.spT[i] = 0;
@@ -386,13 +379,9 @@ export class GpuWeatherLayer {
 
     // 4) 3B SONBAHAR YAPRAKLARI
     const lfActive = this.leafAmt > 0.015 ? Math.min(MAX_LEAF, Math.round(MAX_LEAF * this.leafAmt * qScale)) : 0;
-    for (let i = 0; i < MAX_LEAF; i++) {
+    this._goster(4, this.leafSprites, lfActive);
+    for (let i = 0; i < lfActive; i++) {
       const spr = this.leafSprites[i];
-      if (i >= lfActive) {
-        if (spr.visible) spr.setVisible(false);
-        continue;
-      }
-      if (!spr.visible) spr.setVisible(true);
       const v = this.lfV[i];
       let x = spr.x + (this.windX * 340 * gust + Math.sin(t * 1.9 + i) * 34) * v * dt - camDx * 0.55;
       let y = spr.y + (62 * gust + Math.cos(t * 2.3 + i) * 26) * v * dt - camDy * 0.55;
@@ -410,13 +399,9 @@ export class GpuWeatherLayer {
 
     // 5) YAZ ALTIN POLEN & ATEŞBÖCEKLERİ
     const plActive = this.pollenAmt > 0.015 ? Math.min(MAX_POLLEN, Math.round(MAX_POLLEN * this.pollenAmt * qScale)) : 0;
-    for (let i = 0; i < MAX_POLLEN; i++) {
+    this._goster(5, this.pollenSprites, plActive);
+    for (let i = 0; i < plActive; i++) {
       const spr = this.pollenSprites[i];
-      if (i >= plActive) {
-        if (spr.visible) spr.setVisible(false);
-        continue;
-      }
-      if (!spr.visible) spr.setVisible(true);
       const ph = this.plP[i];
       let x = spr.x + (18 + Math.sin(t * 0.9 + ph) * 20) * dt - camDx * 0.40;
       let y = spr.y + (-14 + Math.cos(t * 1.2 + ph) * 12) * dt - camDy * 0.40;

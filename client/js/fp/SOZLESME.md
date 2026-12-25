@@ -38,6 +38,9 @@ Bağlantı önce three.js için hazırdır (eksen çevirme gerekmez).
 
 ## 4. Durum makinesi
 `RTS_MODE → ENTERING_FPS → COMMANDER_FPS_MODE → (aynı kare) RTS_MODE`. ENTERING sırasında ESC de anında RTS'e döner.
+`enterFp()` girişi `index.js → prepare()` adımlarına böler (karede en çok 6 ms): modüllerin `enter`'ı, ilk `onState`'i, ilk `update`'i, ilk çizim.
+O sırada ekranda kuşbakışının son karesi durur. Dalış, ilk kare ekran kartında bitince başlar (`ctx.firstDrawMs`). Çıkışta kamera komutana ortalanır,
+yakınlık girişten önceki değerdir (`scene._fpZoom`).
 `index.js` dışarıya verir: `setupFp({ socket, toast, … })`, `canEnterFp()`, `enterFp()`, `exitFp(sebep)`, `isFpActive()`, `preloadFp()`.
 Durum `state.js → fp` nesnesindedir; her alanın tek yazarı oradaki açıklamadadır.
 
@@ -53,10 +56,17 @@ Her modül `export default` ile şu nesneyi verir (kullanmadığı işlevi yazma
   exit(ctx),           // eşzamanlı ve ucuz: dinleyici/zamanlayıcı bırak. GPU nesnesi bellekte sıcak kalır
   dispose(ctx) }       // maç bitince / harita değişince: GPU belleğini bırak
 ```
+- Bir modülün `enter`, ilk `onState` ve ilk `update` çağrıları ayrı karelere düşebilir. Hazırlık bitene kadar yeni paket ve olay iletilmez; `exit` yalnız
+  `enter`'ı çağrılmış modüllere gider (`ctx.entered`).
+- Yükleme sonunda `ground, sky, water, weather, flora, structures, units` modüllerinin `update`'i kuşbakışındayken birkaç kez çağrılır (prova).
+  Bu modüllerin `update`'i oyuna, sese ve sunucuya dokunmaz.
+
 `ctx = { THREE, renderer, scene, root, camera, canvas, hudRoot, store, socket, toast, quality, ground, collide, pools }`
 - `ctx.ground.height(x, z)` → yürünebilir zemin yüksekliği (köprü ve buz dahil); `ctx.ground.blocked(x, z)` → arazi engeli.
 - `ctx.collide(x, z, r, out)` → itilmiş konum `out.x/out.z` (yapı, ağaç, arazi).
 - `ctx.quality = { tier:'high'|'balanced'|'eco', pixelRatio, shadows, shadowSize, grass (0..1), drawDist, unitHiDist, unitFarDist, shadowDist, version }`: `unitFarDist`'ten sonra sade ağ, `shadowDist`'e kadar gerçek gölge; ayar değişince `version` artar
+  `quality.tier` üç değerlidir ('high' | 'balanced' | 'eco'); en alt kademede 'eco' kalır ve `quality.min = true` olur. Kademeyle `#define`'ı değişen
+  malzeme bunu bildirir: `material.userData.tierDefines = (tier) => ({ ADIM: 4 })`; renderer.js yeni çeşidi geçişten önce arka planda derler.
 
 Kare sırası: input → motion → combat → skills → net → ground → sky → flora → structures → units → viewmodel → juice → dive/camera → render → hud → audio.
 Bir modül yoksa ya da hata verirse index.js onu atlar ve konsola bir kez yazar; diğerleri çalışmayı sürdürür.
@@ -107,12 +117,16 @@ C ve 1–7: ordu emri (`fp.in.orderEdge`) · T: emri alacak sınıf · Tab: imle
 | 14 Anlık çıkış | `fp/exit.js`, `scene.js` |
 
 ## 10. Aşama 1'de netleşenler
-- `ctx.arrive()`: dive.js dalış bitince çağırır (çağırmazsa 2,5 sn sonra kendiliğinden FPS moduna geçilir).
+- `ctx.arrive()`: dive.js dalış bitince çağırır (çağırmazsa ilk çizimden sonra hem 2,5 sn hem 30 kare geçince kendiliğinden FPS moduna geçilir).
+  `ctx.waiting`: düğmeye basıldı, hazırlanıyor. `ctx.forgetFp()`: bekleyen isteği siler.
 - `ctx.season`: zemin görünümü (spring, summer, autumn, frost, winter). Mevsime bağlı modül (ground, flora, water, sky, weather) `onSeason(ctx)` yazar ve görünümü oyuncu içerideyken değiştirir.
 - `ctx.state`: son `continent:state` paketi. `eye.updateRts(ctx)`: kuşbakışında her Phaser karesinde.
 - `units[].sg = 1`: komutan sersem, yürüyemez.
 - `ctx.ground`'u ground.js, `ctx.collide`'ı motion.js kurar; yapı verisini `structures.colliders`, ağaçları harita paketinin `trees` listesinden alır.
-  Yapı itme yarıçapları `config.heroControl.push` (mantıksal birimde daire = metrede elips). Komutan kendi/müttefik duvarından sunucuda geçebilir; istemci duvar ağının içinden geçirmez, kapı gibi açık bırakmaz.
+  Yapı itme yarıçapları `config.heroControl.push` (mantıksal birimde daire = metrede elips).
+  Komutan kendi ve müttefik duvarından geçer (sunucu ve istemci aynı kural): `structures.colliders` yalnız düşman duvarını içerir, yoldaki dost duvar
+  parçası kapı gibi yere iner ve geçince kalkar; sahip değişince liste yeniden yazılır. Düşman duvarı, kule, kamp ve kale katıdır.
+  `motion.guide`: 0 yol oyuncunun, 1 at engeli dolanıyor, 2 engel boyunca yana süzülüyor.
 - net.js oyuncu dururken de girdi yollar: 1,5 sn sessizlikte sunucu durdurur, 5 sn sonra bırakır; paketteki `fp` alanının kaybolduğunu guard.js izler.
 - Sunucuda komutanı kalabalık itmez; düşman safının direnci fp_crowd.js'in işidir.
 - Mevsim ağlarındaki (`map_<id>_<mevsim>.kfp`) siyah `col` hatası GİDERİLDİ; 20 dosya yeniden aktarıldı, renkler dolu. Yeniden araştırmaya gerek yok.
@@ -141,6 +155,7 @@ C ve 1–7: ordu emri (`fp.in.orderEdge`) · T: emri alacak sınıf · Tab: imle
 
 ## 12. Başarım kuralları (ön hazırlık oyunun karesini tutmaz)
 - Ağır hazırlık `<modül>_data.js` içindeki `build(iş)`'tedir ve `jobs.js → compute()` ile ayrı iş parçacığında çalışır; sonuç düz dizi ya da ImageBitmap'tir, kopyalanmadan devredilir. Bu dosyalar `document`'e dokunmaz.
+- Ana iş parçacığında kalan hazırlık adımı `await turn()` ya da `slicer()` ile sıraya girer. Sıra, oyuncu kuşbakışını kaydırıp yakınlaştırırken (en çok 8 sn) bekler; göz düğmesine basılmışsa beklemez (`kamerayiBekle`).
 - Ana iş parçacığında kalan uzun iş `slicer()` ile dilimlenir, tek parça ağır adımdan önce `await turn()` yazılır (modüller aynı karede üst üste binmez).
 - Doku `pack.js → loadTexture / loadBitmap` ile çözülür (`TextureLoader` çözmeyi ana iş parçacığında yapar). Dizi dokusu katman katman yüklenirken `generateMipmaps` değiştirilmez: three dokuyu boş baştan kurar.
 - `stage.compiled()`: derlenen gölgelendiriciler ekran kartında hazır olana kadar bekler. `ground.heightTex`: zeminin yükseklik dokusu (R metre, G engel örtüsü), flora.js de bunu okur.

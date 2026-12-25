@@ -400,27 +400,22 @@ export default {
       // Komutan gözünden W basılıyken dönülürse tuş tekrarı kuşbakışı kamerayı kaydırmasın
       if (down && (this._fpAsleep || ev.repeat)) return;
       if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
-      const k = ev.key.toLowerCase();
-      if (k === 'w') this.camKeys.w = down;
-      else if (k === 'a') this.camKeys.a = down;
-      else if (k === 's') this.camKeys.s = down;
-      else if (k === 'd') this.camKeys.d = down;
-      else if (k === 'arrowup') this.camKeys.up = down;
-      else if (k === 'arrowdown') this.camKeys.down = down;
-      else if (k === 'arrowleft') this.camKeys.left = down;
-      else if (k === 'arrowright') this.camKeys.right = down;
+      const k = ev.key.toLowerCase().replace('arrow', '');
+      if (!(k in this.camKeys)) return;
+      this.camKeys[k] = down;
+      if (down && this.zoomingTween && store.mode === 'playing') this._kameraBirak();   // oyuncu kaydırıyor: süren animasyon bırakılır
     };
     window.addEventListener('keydown', (e) => setKey(e, true));
     window.addEventListener('keyup', (e) => setKey(e, false));
     window.addEventListener('blur', () => { for (const k of Object.keys(this.camKeys)) this.camKeys[k] = false; });
 
     this.input.on('pointerdown', (p) => {
-      if (this.zoomingTween) return;
       this.power?.markActive(2500);
       store.closeTray?.();
 
       if (this.input.pointer1.isDown && this.input.pointer2.isDown) {
         this._clearHold(); this.cancelEdit(); this._cancelSelBox(); this.dragging = false; this.panBtn = 0;
+        if (this.zoomingTween) this._kameraBirak();
         const p1 = this.input.pointer1, p2 = this.input.pointer2;
         this.pinchDist = Phaser.Math.Distance.Between(p1.x, p1.y, p2.x, p2.y);
         this.pinchMid = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
@@ -431,18 +426,16 @@ export default {
       if (!this._isTouchPtr(p) && (p.rightButtonDown() || p.middleButtonDown())) {
         this._clearHold(); this.cancelEdit(); this._cancelSelBox();
         this.dragging = true; this.dragMoved = false; this.panBtn = 2;
-        this.dragStart = { x: p.x, y: p.y }; this.dragPrev = { x: p.x, y: p.y };
-        this.vel = { x: 0, y: 0 };
+        this._surukleBasla(p);
         return;
       }
 
       if (store.mode === 'playing' && store.tool > 0 && !this.input.pointer2.isDown) {
-        if (this.startEdit(p, store.tool)) { store.haptic?.('light'); return; }
+        if (this.startEdit(p, store.tool)) { if (this.zoomingTween) this._kameraBirak(); store.haptic?.('light'); return; }
       }
 
       this.dragging = true; this.dragMoved = false; this.panBtn = 1;
-      this.dragStart = { x: p.x, y: p.y }; this.dragPrev = { x: p.x, y: p.y };
-      this.vel = { x: 0, y: 0 };
+      this._surukleBasla(p);
 
       const cam = this.cameras.main;
       if (store.mode === 'playing' && !store.tool && !store.abilityAim && !store.demolishMode && store.selectMode === 'pan' && cam.zoom >= 0.14) {
@@ -499,7 +492,6 @@ export default {
     });
 
     this.input.on('pointermove', (p) => {
-      if (this.zoomingTween) return;
       const cam = this.cameras.main;
 
       // 2 parmakla aynı anda hem harita kaydırma hem yakınlaştırma (pinch + pan)!
@@ -509,18 +501,13 @@ export default {
         const p1 = this.input.pointer1, p2 = this.input.pointer2;
         const d = Phaser.Math.Distance.Between(p1.x, p1.y, p2.x, p2.y);
         const mx = (p1.x + p2.x) * 0.5, my = (p1.y + p2.y) * 0.5;
-        let nextZoom = cam.zoom;
-        if (this.pinchDist > 10 && d > 10) nextZoom = cam.zoom * (d / this.pinchDist);
-        let nextWx = this.focusWx, nextWy = this.focusWy;
-        if (this.pinchMid) {
-          nextWx -= (mx - this.pinchMid.x) / cam.zoom;
-          nextWy -= (my - this.pinchMid.y) / cam.zoom;
-        }
-        this._applyCamera(nextWx, nextWy, nextZoom);
-        this._updateLodVisibility();
-        if (this.gridVisible) this._redrawGrid();
+        const z0 = cam.zoom, z1 = this.pinchDist > 10 && d > 10 ? Phaser.Math.Clamp(z0 * (d / this.pinchDist), this.minZoom, this.maxZoom) : z0;
+        // Parmakların arasındaki dünya noktası parmaklarla birlikte gider
+        const m = this.pinchMid || (this.pinchMid = { x: mx, y: my }), ox = cam.width / 2, oy = cam.height / 2;
+        this._applyCamera(this.focusWx + (m.x - ox) / z0 - (mx - ox) / z1, this.focusWy + (m.y - oy) / z0 - (my - oy) / z1, z1);
+        this._kameraOynadi();
         this.pinchDist = d;
-        this.pinchMid = { x: mx, y: my };
+        m.x = mx; m.y = my;
         this.dragMoved = true;
         return;
       }
@@ -553,6 +540,7 @@ export default {
         const distFromStart = Math.hypot(p.x - this.dragStart.x, p.y - this.dragStart.y);
         const thresh = this._isTouchPtr(p) ? 10 : 6;
         if (distFromStart > thresh) {
+          if (!this.dragMoved && this.zoomingTween) this._kameraBirak();
           this.dragMoved = true;
           this._clearHold();
 
@@ -599,12 +587,14 @@ export default {
         if (this.dragMoved) {
           const dx = p.x - this.dragPrev.x, dy = p.y - this.dragPrev.y;
           this._applyCamera(this.focusWx - dx / cam.zoom, this.focusWy - dy / cam.zoom, cam.zoom);
-          this.vel = { x: -dx / cam.zoom, y: -dy / cam.zoom };
+          // Bırakınca süren kayma: 1/60 sn'deki dünya pikseli, son birkaç olayın ortalaması
+          const simdi = performance.now(), k = 16.7 / Math.max(4, simdi - this._surT) / cam.zoom;
+          this._surT = simdi;
+          this.vel.x += (-dx * k - this.vel.x) * 0.5; this.vel.y += (-dy * k - this.vel.y) * 0.5;
           this.power?.setState({ hasInertia: true });
-          this._updateLodVisibility();
-          if (this.gridVisible) this._redrawGrid();
+          this._kameraOynadi();
         }
-        this.dragPrev = { x: p.x, y: p.y };
+        this.dragPrev.x = p.x; this.dragPrev.y = p.y;
         return;
       }
 
@@ -667,10 +657,14 @@ export default {
         return;
       }
 
+      // El durduktan sonra bırakıldıysa harita kendi kendine kaymaz
+      if (this.dragging && this.dragMoved && performance.now() - this._surT > 60) {
+        this.vel.x = 0; this.vel.y = 0; this.power?.setState({ hasInertia: false });
+      }
       const wasClick = this.dragging && !this.dragMoved;
       const btn = this.panBtn;
       this.dragging = false; this.panBtn = 0;
-      if (!wasClick || this.zoomingTween || this.time.now < this.pinchLockUntil) return;
+      if (!wasClick || this.time.now < this.pinchLockUntil) return;
 
       // Tek seferlik kutu SEÇ aktifken sürüklemek yerine tıklandıysa serbest harita moduna dön
       if (store.selectMode === 'box') store.setSelectMode('pan');
@@ -774,6 +768,7 @@ export default {
       }
 
       if (this.cameras.main.zoom < 0.22 && store.selectedUnitIds.size === 0 && store.selectedStructIds.size === 0) {
+        if (this.zoomingTween) return;       // maç başı süzülmesi: kaçan bir tıklama kamerayı başka yere götürmesin
         store.selectedZoneId = zid;
         this.zoomToZone(zid, this.tacticalZoom, 620);
         return;
@@ -905,22 +900,30 @@ export default {
       store.selectedZoneId = zid;
     });
 
-    this.input.on('wheel', (_p, _objs, _dx, dy) => {
-      if (this.zoomingTween) return;
+    this.input.on('wheel', (p, _objs, _dx, dy) => {
       this.power?.markActive(1500);
-      this._applyCamera(this.focusWx, this.focusWy, this.cameras.main.zoom * (dy > 0 ? 0.87 : 1.15));
-      this._updateLodVisibility();
-      if (this.gridVisible) this._redrawGrid();
-      if (!IS_MOBILE && store.tool > 0 && this.hoverCell && !this.edit) {
-        if (this.cameras.main.zoom >= MIN_BUILD_ZOOM) {
-          if (store.tool === 18) this._drawBannerGhost(this.hoverCell.x, this.hoverCell.y);
-          else if (store.tool === 19) this._drawTrapGhost(this.hoverCell.x, this.hoverCell.y);
-          else if (isCamp(store.tool)) this._drawCampGhost(this.hoverCell.x, this.hoverCell.y, store.tool);
-          else this._drawWallGhost([[this.hoverCell.x, this.hoverCell.y]], store.tool);
-        } else {
-          this._clearGhost();
-        }
-      }
+      // Olay satır ya da sayfa cinsinden gelebilir (Firefox); dokunmatik yüzeyde iki parmakla açma ctrlKey ve küçük paylarla gelir
+      const ev = p.event;
+      let pay = Math.sign(dy) * 100;                                // olaysız çağrı: bir kademe
+      if (ev?.type === 'wheel') pay = dy * (ev.deltaMode === 1 ? 33 : ev.deltaMode === 2 ? 300 : 1) * (ev.ctrlKey && Math.abs(dy) < 50 ? 7 : 1);
+      this._tekerle(pay, p.x, p.y);
     });
+  },
+
+  _surukleBasla(p) {
+    this.dragStart.x = this.dragPrev.x = p.x; this.dragStart.y = this.dragPrev.y = p.y;
+    this.vel.x = 0; this.vel.y = 0;
+    this._surT = performance.now();
+  },
+
+  /** Tekerlek yakınlaşması bitti: imleçteki inşa hayaleti yeni yakınlığa göre çizilsin ya da çok uzaktaysa kalksın */
+  _hayaletYenile() {
+    if (IS_MOBILE || !(store.tool > 0) || !this.hoverCell || this.edit) return;
+    const { x, y } = this.hoverCell;
+    if (this.cameras.main.zoom < MIN_BUILD_ZOOM) this._clearGhost();
+    else if (store.tool === 18) this._drawBannerGhost(x, y);
+    else if (store.tool === 19) this._drawTrapGhost(x, y);
+    else if (isCamp(store.tool)) this._drawCampGhost(x, y, store.tool);
+    else this._drawWallGhost([[x, y]], store.tool);
   },
 };

@@ -1,30 +1,29 @@
 // Mevsim, atmosfer, okyanus ve kıta görünümü. BlitzScene'in parçası: buradaki "this" sahnedir (scene.js birleştirir).
-import { store, mapKey } from '../store.js';
+import { store, mapKey, TUVAL } from '../store.js';
 import { sfx } from '../sfx.js';
-import { ContinentTileStreamer } from '../mapTiles.js';
+import { ContinentTileStreamer, havaDokulari } from '../mapTiles.js';
 import { QuadGfx } from '../worldfx.js';
 import { WORLD_SCALE } from './base.js';
 import { GpuWeatherLayer } from '../weather_gpu.js';
-import { SHADE_N, SHADE_M, cloudField, cloudOffset, rainAt, stormAt } from '../weather.js';
+import { SHADE_N, SHADE_M, cloudOffset, rainAt, stormAt } from '../weather.js';
+import { Deniz } from '../deniz.js';
 
 // Bulut gölgesi deseni: fp/sky.js ile aynı alan, aynı yer. 1 m = 13,5765 × 9,6 mantıksal birim
 const SHADE_TEX = SHADE_N * 2, SHADE_SX = (SHADE_M * 13.5765 * WORLD_SCALE) / SHADE_TEX, SHADE_SY = (SHADE_M * 9.6 * WORLD_SCALE) / SHADE_TEX;
 
 export default {
-  /** Etkin haritanın küçük (2048) overview'larını yükleme kuyruğuna ekler; eklenen sayıyı döner */
+  /**
+   * İlk görünecek küçük (2048) genel bakışı yükleme kuyruğuna ekler; eklenen sayıyı döner. Öteki mevsimler ve geceler
+   * ayrı iş parçacığında, akışla gelir (mapTiles.js): on görüntünün ana iş parçacığında çözülmesi açılışı tutuyordu.
+   */
   _queueSmallOverviews(c3d, mapId) {
     let n = 0;
     if (!c3d?.seasons) return n;
+    const ilk = this._resolveMapSeason(store.season || 'spring');
     for (const [sName, sMeta] of Object.entries(c3d.seasons)) {
-      // Küçük (2048) overview her mevsim için hemen yüklenir; masaüstünde 4096 olan akışla sonradan gelir
+      if (sName !== ilk && this.renderer?.gl) continue;      // WebGL yoksa akış da yok: hepsi baştan
       const ovUrl = sMeta?.overviewSmall || sMeta?.overview;
       const key = mapKey(`cont3d_ov_${sName}`, mapId);
-      if (ovUrl && !this.textures.exists(key)) { this.load.image(key, ovUrl); n++; }
-    }
-    // Ay ışıklı gece render'ları ('<mevsim>_n'): küçük overview'ları da hazır olsun
-    for (const [sName, sMeta] of Object.entries(c3d.nights || {})) {
-      const ovUrl = sMeta?.overviewSmall || sMeta?.overview;
-      const key = mapKey(`cont3d_ov_${sName}_n`, mapId);
       if (ovUrl && !this.textures.exists(key)) { this.load.image(key, ovUrl); n++; }
     }
     return n;
@@ -39,9 +38,7 @@ export default {
     this.tileStreamer?.destroy();
     this.tileStreamer = null;
     // Eski dokuları gösteren katmanları önce gizle (silinen dokuya bağlı görüntü kalmasın)
-    for (const img of [this.overviewImg, this.overviewBlendImg, this.overviewNightImg]) {
-      if (img) img.setTexture('__DEFAULT').setVisible(false).setAlpha(img === this.overviewImg ? 1 : 0);
-    }
+    this.overviewImg?.setTexture('__DEFAULT').setVisible(false);
     if (prevId !== mapId) {
       const pre = mapKey('', prevId);
       for (const k of this.textures.getTextureKeys()) if (k.startsWith(pre)) this.textures.remove(k);
@@ -50,17 +47,6 @@ export default {
     const finish = () => {
       if (this._ovMapId !== mapId) return;   // bu arada başka haritaya geçildi
       this.tileStreamer = new ContinentTileStreamer(this);
-      const k = this._resolveOverviewKey(this.activeMapSeason || 'spring');
-      if (k) {
-        if (!this.overviewImg) {
-          this.overviewImg = this.add.image(0, 0, k).setOrigin(0, 0).setDepth(2);
-          this.overviewBlendImg = this.add.image(0, 0, k).setOrigin(0, 0).setDepth(2.5).setAlpha(0).setVisible(false);
-          this.overviewNightImg = this.add.image(0, 0, k).setOrigin(0, 0).setDepth(3.65).setAlpha(0).setVisible(false);
-        }
-        this.overviewImg.setTexture(k).setDisplaySize(this.tacticalW, this.tacticalH).setVisible(true);
-        this.overviewBlendImg.setDisplaySize(this.tacticalW, this.tacticalH);
-        this.overviewNightImg.setDisplaySize(this.tacticalW, this.tacticalH);
-      }
       this._syncSoftSeasonLayers?.(0.016, true);
       onReady?.();
     };
@@ -90,29 +76,28 @@ export default {
       const x = Phaser.Math.Clamp(t, 0, 1);
       return x * x * (3 - 2 * x);
     };
-    let from = 'spring', to = 'summer', blend = 0, winterFactor = 0, preload = 'summer';
+    let from = 'spring', to = 'summer', blend = 0, winterFactor = 0;
     if (s === 'spring') {
-      from = 'spring'; to = 'summer'; preload = 'summer';
+      from = 'spring'; to = 'summer';
       blend = p > 0.45 ? smooth((p - 0.45) / 0.55) : 0;
       winterFactor = 0;
     } else if (s === 'summer') {
-      from = 'summer'; to = 'autumn'; preload = 'autumn';
+      from = 'summer'; to = 'autumn';
       blend = p > 0.45 ? smooth((p - 0.45) / 0.55) : 0;
       winterFactor = 0;
     } else if (s === 'autumn') {
-      from = 'autumn'; to = 'frost'; preload = 'frost';
+      from = 'autumn'; to = 'frost';
       blend = p > 0.42 ? smooth((p - 0.42) / 0.58) : 0;
       winterFactor = blend * 0.38;
     } else {
       // Kış: önce 'frost' (yumuşak erken kırağı) ile başlar, ilk %65 boyunca (~117 sn!) yumuşakça 'winter' karına erir!
-      from = 'frost'; to = 'winter'; preload = 'winter';
+      from = 'frost'; to = 'winter';
       blend = p < 0.65 ? smooth(p / 0.65) : 1;
       winterFactor = 0.38 + blend * 0.62;
     }
     return {
       from: this._resolveMapSeason(from),
       to: this._resolveMapSeason(to),
-      preload: this._resolveMapSeason(preload),
       blend,
       winterFactor,
     };
@@ -167,23 +152,14 @@ export default {
     this.blendMapSeason = blendOn ? blendSeason : null;
     this._blendLayerA = blendOn ? a : 0;
     const ts = this.tileStreamer;
-    const ovKeyOf = (season) => (ts ? ts.overviewKey(season) : this._resolveOverviewKey(season));
-
-    if (this.overviewImg) {
-      const k = ovKeyOf(st.from);
-      if (k && this.overviewImg.texture.key !== k) this.overviewImg.setTexture(k).setDisplaySize(this.tacticalW, this.tacticalH);
-      // Haritanın render'ı yoksa (ör. henüz üretilmemiş) eski haritanın görüntüsü asla kalmaz: yalnız okyanus + sınırlar
-      this.overviewImg.setVisible(!!k);
+    // Zemin tek görüntüdür: taban mevsim, geçiş ve gece mapTiles.js + zemin.js'te bir arada çizilir
+    const img = this.overviewImg || (this.overviewImg = this.add.image(0, 0, '__DEFAULT').setOrigin(0, 0).setDepth(2));
+    if (!ts?.zemin) {        // WebGL yok: yalnız taban mevsimin genel bakışı
+      const k = this._resolveOverviewKey(st.from);
+      if (k && img.texture.key !== k) img.setTexture(k).setDisplaySize(this.tacticalW, this.tacticalH);
     }
-    if (this.overviewBlendImg) {
-      const k = blendOn ? ovKeyOf(blendSeason) : null;
-      if (k) {
-        if (this.overviewBlendImg.texture.key !== k) this.overviewBlendImg.setTexture(k).setDisplaySize(this.tacticalW, this.tacticalH);
-        this.overviewBlendImg.setVisible(true).setAlpha(a);
-      } else {
-        this.overviewBlendImg.setVisible(false).setAlpha(0);
-      }
-    }
+    // Haritanın render'ı yoksa (ör. henüz üretilmemiş) eski haritanın görüntüsü asla kalmaz: yalnız okyanus + sınırlar
+    img.setVisible(!!store.continent3d?.seasons?.[st.from]);
     // Gece / gündüz: gece katmanı, mevsim geçişinde baskın olan mevsimin ay ışıklı render'ı
     const dn = this.dayNight;
     // Sunucu mesajından gelen çağrı gece süzülmesini ilerletmez (yalnız kare döngüsü ilerletir → sabit hız)
@@ -201,33 +177,17 @@ export default {
     const nKey = dn && nA > 0.002 && dn.hasNightTiles(nSeason) ? `${nSeason}_n` : null;
     this._nightKey = nKey;
     this._nightA = nA;
-    // Gece karoları görünümü tamamen kaplamıyorsa (zoom/pan ile yeni karo yükleniyor ya da overview seviyesi)
-    // gece genel bakışı gündüz karolarını örter; hepsi hazır olunca ~0.3 sn'de çekilir. Eskiden genel bakış
-    // gündüz karolarının ALTINDAYDI: gece zoom yapınca yeni bölgede gündüz karosu parlayıp sonra kararıyordu.
-    const coverT = ts?._nightReady ? 0 : 1;
-    // Örtü ANINDA gelir (eksik bölgede tek kare bile gündüz sızmasın), yalnız çekilirken yumuşar
-    if (this._ovNightCover === undefined || coverT > this._ovNightCover) this._ovNightCover = coverT;
-    else if (!fromState) {
-      this._ovNightCover += (coverT - this._ovNightCover) * (1 - Math.exp(-dtSec / 0.3));
-      if (Math.abs(coverT - this._ovNightCover) < 0.002) this._ovNightCover = coverT;
+    if (ts) {
+      ts.ters = !!live;
+      ts.update(st.from, this.blendMapSeason, a, nKey, nA);
     }
-    if (this.overviewNightImg) {
-      const k = nKey ? ovKeyOf(nKey) : null;
-      if (k) {
-        if (this.overviewNightImg.texture.key !== k) this.overviewNightImg.setTexture(k).setDisplaySize(this.tacticalW, this.tacticalH);
-        this.overviewNightImg.setVisible(true).setAlpha(nA * this._ovNightCover);
-      } else if (this.overviewNightImg.visible) {
-        this.overviewNightImg.setVisible(false).setAlpha(0);
-      }
-    }
-    ts?.update(st.from, blendOn ? blendSeason : null, a, nKey, nA);
   },
 
   _buildTorchGlowTexture() {
     if (this.textures.exists('torch_glow')) return;
     const c = document.createElement('canvas');
     c.width = 128; c.height = 128;
-    const ctx = c.getContext('2d');
+    const ctx = c.getContext('2d', TUVAL);
     const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
     g.addColorStop(0, 'rgba(255, 224, 140, 0.95)');
     g.addColorStop(0.32, 'rgba(255, 146, 48, 0.45)');
@@ -239,97 +199,17 @@ export default {
   },
 
   _buildAtmosphereTextures() {
-    // 1) Bulut gölgesi: döşenen tek desen (weather.js), komutan gözündeki gölgeyle aynı yerdedir
-    if (!this.textures.exists('cloud_shade')) {
-      const S = SHADE_TEX, N = SHADE_N, F = cloudField(), c = document.createElement('canvas');
-      c.width = c.height = S;
-      const ctx = c.getContext('2d'), img = ctx.createImageData(S, S), d = img.data;
-      for (let y = 0, o = 0; y < S; y++) for (let x = 0; x < S; x++, o += 4) {
-        const u = x / 2, v = y / 2, i = u | 0, j = v | 0, a = u - i, b = v - j, i1 = (i + 1) % N, j1 = (j + 1) % N;
-        const f = ((F[j * N + i] * (1 - a) + F[j * N + i1] * a) * (1 - b) + (F[j1 * N + i] * (1 - a) + F[j1 * N + i1] * a) * b) / 255;
-        const t = Phaser.Math.Clamp((f - 0.53) / 0.26, 0, 1);
-        d[o] = 7; d[o + 1] = 16; d[o + 2] = 28; d[o + 3] = 255 * t * t * (3 - 2 * t);
-      }
-      ctx.putImageData(img, 0, 0);
-      this.textures.addCanvas('cloud_shade', c);
-    }
-
-    // 1b) Gece sis bulutları: alan-bükülmeli fBm gürültüsünden yumuşak, tüylü kenarlı sis kütleleri (3 çeşit).
-    //     Yoğun gövde koyu arduvaz-lacivert, üst kenarlar ay ışığıyla hafif aydınlanır → hacimli ama beyaza yanmaz.
-    //     Ayrıca gece kenar karartması (vinyet): ekran kenarlarını derin laciverte indirir, ortayı açık bırakır.
-    for (let v = 0; v < 3; v++) {
-      const key = 'night_fog_' + v;
-      if (this.textures.exists(key)) continue;
-      const W = 512, H = 288;
-      const c = document.createElement('canvas');
-      c.width = W; c.height = H;
-      const ctx = c.getContext('2d');
-      const img = ctx.createImageData(W, H);
-      // Tohumlu değer gürültüsü
-      const G = 64, grid = new Float32Array(G * G);
-      let seed = 9001 + v * 7919;
-      for (let k = 0; k < grid.length; k++) { seed = (seed * 16807) % 2147483647; grid[k] = seed / 2147483647; }
-      const vn = (x, y) => {
-        const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
-        const u = xf * xf * (3 - 2 * xf), w = yf * yf * (3 - 2 * yf);
-        const g = (a, b) => grid[((b & (G - 1)) * G) + (a & (G - 1))];
-        const a0 = g(xi, yi) + (g(xi + 1, yi) - g(xi, yi)) * u;
-        const a1 = g(xi, yi + 1) + (g(xi + 1, yi + 1) - g(xi, yi + 1)) * u;
-        return a0 + (a1 - a0) * w;
-      };
-      const fbm = (x, y) => { let s = 0, a = 0.5, f = 1; for (let o = 0; o < 5; o++) { s += a * vn(x * f, y * f); f *= 2.03; a *= 0.5; } return s; };
-      const dens = new Float32Array(W * H);
-      for (let y = 0; y < H; y++) {
-        for (let x = 0; x < W; x++) {
-          const nx = x / W, ny = y / H;
-          // Alan bükme: tüylü, akışkan sis kıvrımları
-          const wx = fbm(nx * 3 + 11 + v, ny * 3) * 1.6, wy = fbm(nx * 3 + 4, ny * 3 + 7 + v) * 1.6;
-          const n = fbm(nx * 4.2 + wx, ny * 4.2 + wy);
-          // Yumuşak elips maske (alt kenar biraz daha düz → bulut tabanı)
-          const dx = (nx - 0.5) / 0.48, dy = (ny - 0.54) / (ny > 0.54 ? 0.40 : 0.46);
-          const m = Math.max(0, 1 - (dx * dx + dy * dy));
-          dens[y * W + x] = Math.max(0, (n - 0.30) * 2.1) * Math.pow(m, 0.85);
-        }
-      }
-      for (let y = 0; y < H; y++) {
-        for (let x = 0; x < W; x++) {
-          const k = y * W + x, d = dens[k];
-          const t = Math.min(1, d);
-          const a = t * t * (3 - 2 * t);
-          // Üst kenar ay ışığı: yukarıdaki yoğunluk düşükse kenar aydınlanır
-          const up = y > 10 ? dens[k - 10 * W] : 0;
-          const rim = Math.max(0, Math.min(1, (d - up) * 2.4)) * (1 - t * 0.5);
-          const off = k * 4;
-          // Ay ışığında sis: koyu denizin üstünde okunması için denizden açık, soğuk gri-mavi (gövde koyu, kenar aydınlık)
-          img.data[off] = 62 + rim * 96 + (1 - t) * 22;
-          img.data[off + 1] = 74 + rim * 100 + (1 - t) * 24;
-          img.data[off + 2] = 102 + rim * 104 + (1 - t) * 26;
-          img.data[off + 3] = Math.round(a * 235);
-        }
-      }
-      ctx.putImageData(img, 0, 0);
-      this.textures.addCanvas(key, c);
-    }
-    if (!this.textures.exists('night_vignette')) {
-      const S = 256;
-      const c = document.createElement('canvas');
-      c.width = S; c.height = S;
-      const ctx = c.getContext('2d');
-      const g = ctx.createRadialGradient(S / 2, S / 2, S * 0.18, S / 2, S / 2, S * 0.72);
-      g.addColorStop(0, 'rgba(4, 7, 18, 0)');
-      g.addColorStop(0.45, 'rgba(4, 7, 18, 0.10)');
-      g.addColorStop(0.75, 'rgba(4, 7, 18, 0.42)');
-      g.addColorStop(1, 'rgba(3, 5, 14, 0.80)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, S, S);
-      this.textures.addCanvas('night_vignette', c);
-    }
-
-    // 2) Sağ-üstten sol-alta sıcak kuzey altın saat güneş yıkaması
+    // Bulut gölgesi ve gece sisi ayrı iş parçacığında pişer (karo_isci.js); gelince katmanları kurulur
+    if (!this.textures.exists('cloud_shade')) havaDokulari().then((h) => {
+      this.textures.addImage('cloud_shade', h.golge);
+      h.sis.forEach((s, v) => this.textures.addImage('night_fog_' + v, s));
+      this._gokKatmanlari();
+    });
+    // Sağ-üstten sol-alta sıcak kuzey altın saat güneş yıkaması
     if (!this.textures.exists('warm_sun_wash')) {
       const c = document.createElement('canvas');
       c.width = 256; c.height = 256;
-      const ctx = c.getContext('2d');
+      const ctx = c.getContext('2d', TUVAL);
       const g = ctx.createLinearGradient(256, 0, 0, 256);
       g.addColorStop(0, 'rgba(255, 224, 158, 0.22)');
       g.addColorStop(0.42, 'rgba(255, 210, 130, 0.05)');
@@ -340,43 +220,17 @@ export default {
     }
   },
 
-  _initLivingAtmosphere() {
+  /** Bulut gölgesi ve gece sisi: dokuları ayrı iş parçacığından gelince kurulur */
+  _gokKatmanlari() {
     // Bulut gölgeleri: ekranı kaplayan tek döşeme; desen dünyaya çakılıdır ve ortak rüzgârla kayar
     this.cloudShade = this.add.tileSprite(0, 0, 64, 64, 'cloud_shade').setOrigin(0.5, 0.5).setScrollFactor(0).setDepth(4820).setAlpha(0);
+  },
 
+  _initLivingAtmosphere() {
     // Kar, tipi, yağmur, yaprak, polen: tek atlas, tek çizim. Doku ilk ihtiyaçta iner
     this.weatherLayer = null;
     this._weatherAsked = false;
     this._climate = { rain: 0, storm: 0, snow: 0, leaves: 0, pollen: 0 };
-
-    // Gece sis halkası: adanın çevresindeki denizde, kıyıyı saran bir halka hâlinde süzülen sis bulutları
-    // (+ karanın üstünde birkaç ince tül). Işık haritasının (4880) üstünde, meşale alevlerinin (4890) altında.
-    // Gece çökerken dışarıdan kıyıya doğru toplanır; şafakta genişleyip dağılarak yumuşakça açılır.
-    this.nightClouds = [];
-    if (this.textures.exists('night_fog_0')) {
-      const baseSc = (this.tacticalW * 0.34) / 512;
-      let seed = 4242;
-      const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-      const RING = 18, INNER = 5;
-      for (let i = 0; i < RING + INNER; i++) {
-        const inner = i >= RING;
-        const spr = this.add.image(0, 0, 'night_fog_' + (i % 3))
-          .setDepth(inner ? 4881 : 4882 + rnd() * 0.5).setAlpha(0).setVisible(false)
-          .setFlipX(rnd() < 0.5);
-        this.nightClouds.push({
-          spr, inner,
-          th: inner ? rnd() * Math.PI * 2 : (i / RING) * Math.PI * 2 + (rnd() - 0.5) * 0.25,
-          rr: inner ? 0.08 + rnd() * 0.24 : 0.41 + rnd() * 0.11,        // elips yarıçap oranı (halka kıyıyı sarar)
-          w: inner ? 0.26 + rnd() * 0.12 : 0.72 + rnd() * 0.28,        // görünürlük ağırlığı
-          sc: baseSc * (inner ? 1.25 + rnd() * 0.5 : 0.85 + rnd() * 0.55),
-          om: (0.0035 + rnd() * 0.003) * (inner ? 0.6 : 1),            // yörünge hızı (rad/sn)
-          ph: rnd() * Math.PI * 2,
-        });
-      }
-    }
-    this.nightVignette = this.textures.exists('night_vignette')
-      ? this.add.image(0, 0, 'night_vignette').setOrigin(0.5, 0.5).setScrollFactor(0).setDepth(4884).setAlpha(0).setVisible(false)
-      : null;
 
     // Sıcak güneş aydınlatması (ekran kilitli, kamera zoom'una göre ters ölçekli)
     const vw = Math.max(320, this.scale.width);
@@ -408,7 +262,6 @@ export default {
         this._coastEdgePaths.push(e.path.map(([x, y]) => [x * WORLD_SCALE, y * WORLD_SCALE]));
       }
     }
-    const profile = this.power?.profile || 'balanced';
     for (const z of continent.zones || []) {
       const wx = z.cx * WORLD_SCALE;
       const wy = z.cy * WORLD_SCALE;
@@ -419,7 +272,7 @@ export default {
       if (z.biome === 'fertile' && !z.isSpawn && this.textures.exists('anim_fertile_mill')) {
         const sp = this.add.sprite(wx + 190, wy - 140, 'anim_fertile_mill', 0)
           .setOrigin(0.5, 0.72).setScale(0.72).setDepth(45);
-        if (profile !== 'eco' && this.anims.exists('spin_mill')) sp.play('spin_mill');
+        if (this.power?.tier !== 'eco' && this.power?.tier !== 'min' && this.anims.exists('spin_mill')) sp.play('spin_mill');
         this.landmarkSprites.push(sp);
       }
     }
@@ -437,34 +290,17 @@ export default {
     const wf = Phaser.Math.Clamp(this._winterFactorVisual || 0, 0, 1);
     const nightN = Phaser.Math.Clamp(this.dayNight?.night || 0, 0, 1);
 
-    // 1) Sonsuz 2 katmanlı 4D okyanus — kamera zoom'undan bağımsız %100 viewport kaplar!
-    const ts = Phaser.Math.Clamp(z * 2.85, 0.28, 1.85);
+    // 1) Deniz: dünyaya çakılı döşeme (deniz.js). Çizimden hemen önce kameranın son yerine göre yayılır
     const worldCx = cam.scrollX + cam.width * 0.5;
     const worldCy = cam.scrollY + cam.height * 0.5;
-    if (this.oceanDeepTile) {
-      this.oceanDeepTile
-        .setPosition(vw / 2, vh / 2)
-        .setSize(vw + 16, vh + 16)
-        .setScale(invZ)
-        .setTileScale(ts, ts);
-      this.oceanDeepTile.tilePositionX = (worldCx * z) / ts + tSec * 14;
-      this.oceanDeepTile.tilePositionY = (worldCy * z) / ts + tSec * 7;
-      // Gece: kara gece karosuna geçip karardığı oranda deniz de kararır (aynı sprite gece çarpanı)
-      const nm = this.dayNight?.spriteMul || [1, 1, 1];
-      const rO = Math.round((255 - wf * (255 - 174)) * nm[0]);
-      const gO = Math.round((255 - wf * (255 - 200)) * nm[1]);
-      const bO = Math.round((255 - wf * (255 - 220)) * nm[2]);
-      this.oceanDeepTile.setTint((rO << 16) | (gO << 8) | bO);
-    }
-    if (this.oceanCausticsTile) {
-      this.oceanCausticsTile
-        .setPosition(vw / 2, vh / 2)
-        .setSize(vw + 16, vh + 16)
-        .setScale(invZ)
-        .setTileScale(ts * 0.92, ts * 0.92)
-        .setAlpha(Phaser.Math.Linear(0.14 + 0.03 * Math.sin(tSec * 0.9), 0.06, wf) * (1 - 0.75 * nightN));
-      this.oceanCausticsTile.tilePositionX = (worldCx * z) / (ts * 0.92) - tSec * 19;
-      this.oceanCausticsTile.tilePositionY = (worldCy * z) / (ts * 0.92) + tSec * 12;
+    this.deniz ??= new Deniz(this);
+    this.deniz.guncelle(tSec, wf, nightN, this.dayNight?.spriteMul || [1, 1, 1]);
+    // Ekranı baştan başa kara kaplıyorsa altındaki tam ekran deniz katmanları boyanmaz
+    const hw = cam.width * 0.5 * invZ, hh = cam.height * 0.5 * invZ;
+    const acik = this.tileStreamer?.denizVar(worldCx - hw, worldCy - hh, worldCx + hw, worldCy + hh) ?? true;
+    if (this.oceanDeepTile && this.oceanDeepTile.visible !== acik) {
+      this.oceanDeepTile.setVisible(acik);
+      this.oceanCausticsTile?.setVisible(acik);
     }
     if (this.sunWashImg) {
       this.sunWashImg
@@ -527,9 +363,8 @@ export default {
     }
 
     // 3) Kayan bulut gölgeleri: güneş yokken (gece, yağmur, tipi) gölge de yoktur
-    const profile = this.power?.profile || 'balanced';
-    const showClouds = profile !== 'eco';
-    this._syncWeather(time, dtSec, z, nightN, wf, profile);
+    const q = this.power?.q, showClouds = q?.clouds ?? true;
+    this._syncWeather(time, dtSec, z, nightN, wf, q?.weather ?? 0.75);
     const cl = this.cloudShade;
     if (cl) {
       const a = showClouds ? 0.30 * (1 - nightN) * (1 - 0.8 * Math.max(this.weatherLayer?.rainAmt || 0, this.weatherLayer?.blizAmt || 0)) : 0;
@@ -541,45 +376,13 @@ export default {
       }
     }
 
-    // 3b) Gece sis halkası. nA: gecenin yumuşatılmış oranı; open = 1 - nA ile bulutlar dışarı doğru genişleyip
-    //     büyüyerek incelir (şafakta "açılma"), gece çökerken aynı yoldan kıyıya toplanır. Zoom yaklaştıkça
-    //     sürekli incelir (oyunu kapatmaz). Her bulut kendi fazında hafifçe nefes alır ve döner.
-    if (this.nightClouds?.length) {
-      const nA = nightN * nightN * (3 - 2 * nightN);
-      const open = 1 - nA;
-      const zf = 1 - 0.65 * Phaser.Math.Clamp((z - 0.10) / 0.45, 0, 1);
-      const cxW = this.tacticalW / 2, cyW = this.tacticalH / 2;
-      for (let i = 0; i < this.nightClouds.length; i++) {
-        const nc = this.nightClouds[i];
-        nc.th += nc.om * dtSec;
-        const breath = 0.88 + 0.12 * Math.sin(tSec * 0.21 + nc.ph);
-        const a = 0.62 * nc.w * nA * zf * breath;
-        const vis = showClouds && a > 0.004;
-        if (nc.spr.visible !== vis) nc.spr.setVisible(vis);
-        if (!vis) continue;
-        const r = nc.rr * (1 + (nc.inner ? 0.6 : 0.32) * open) + 0.012 * Math.sin(tSec * 0.13 + nc.ph);
-        nc.spr.setPosition(cxW + Math.cos(nc.th) * this.tacticalW * r, cyW + Math.sin(nc.th) * this.tacticalH * r);
-        const sc = nc.sc * (1 + 0.45 * open) * (0.97 + 0.03 * Math.sin(tSec * 0.17 + nc.ph * 1.7));
-        nc.spr.setScale(sc, sc * 0.82).setRotation(0.06 * Math.sin(tSec * 0.05 + nc.ph)).setAlpha(a);
-      }
-    }
-    if (this.nightVignette) {
-      const vA = 0.85 * nightN * nightN * (3 - 2 * nightN);
-      const on = vA > 0.004;
-      if (this.nightVignette.visible !== on) this.nightVignette.setVisible(on);
-      if (on) {
-        this.nightVignette.setPosition(vw / 2, vh / 2)
-          .setScale(invZ * ((vw + 24) / 256), invZ * ((vh + 24) / 256)).setAlpha(vA);
-      }
-    }
-
     // 4) Süzülen martılar
     const ag = this.atmoGfx;
     if (ag) {
       ag.clear();
       const view = cam.worldView;
       // Deniz üzerinde yavaşça süzülen 3 zarif martı silüeti (gece martı yok)
-      if (profile !== 'eco' && nightN < 0.5) {
+      if (nightN < 0.5) {
         const wingS = Phaser.Math.Clamp(9 * invZ, 5, 110);
         ag.lineStyle(Math.max(1.5 * invZ, 1.5), 0xf6f9fc, 0.72);
         for (let i = 0; i < this.seabirds.length; i++) {
@@ -600,7 +403,7 @@ export default {
   },
 
   /** Hava olayları: takvim komutan gözüyle ortaktır (weather.js). Uzak bakışta kıta okunsun diye söner. */
-  _syncWeather(time, dtSec, z, nightN, wf, profile) {
+  _syncWeather(time, dtSec, z, nightN, wf, yogun) {
     const c = this._climate, season = store.season || 'spring', p = Number(store.seasonProgress) || 0;
     const live = store.mode === 'playing' || store.mode === 'landing';
     c.rain = live ? rainAt(season, p) : 0;
@@ -622,7 +425,7 @@ export default {
     }
     const near = Phaser.Math.Clamp((z - 0.08) / 0.12, 0, 1);
     W.setClimate(c);
-    W.update(time, dtSec, near * (1 - 0.45 * nightN), profile === 'eco' ? 0.4 : profile === 'balanced' ? 0.75 : 1);
+    W.update(time, dtSec, near * (1 - 0.45 * nightN), yogun);
   },
 
   /** Deniz sesi için: kamera kıyıya ne kadar yakın (0 = iç kara, 1 = kıyı ekranın ortasında). ~2 Hz'de hesaplanır. */

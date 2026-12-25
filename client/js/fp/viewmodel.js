@@ -22,6 +22,7 @@ const S = 0.72;                               // modelin sahne ölçeği (export
 const SWINGS = [null, 'thrust', 'sweepR', 'sweepWide', 'heavy'];
 const PEN = 4, PEN_SEG = 0.16 * S, PEN_H = 1 / 120;
 const REIN = 7, REIN_STEP = 0.15 * S;
+const QUAKE_LEAD = 0.14;                      // sn: yer darbesinde mızrak, yer sarsılırken iner (kaldırış atlanır)
 const SHADOW_SKIP = 2.2;                      // m: komutanın kendi gölge gövdesi görünüm modelini karartmasın
 const TAU = Math.PI * 2;
 
@@ -525,9 +526,10 @@ const viewmodel = {
       on('swing', onSwing),
       on('block', () => { play('blockHit', 'guard', 60); sDrop.v -= 0.5; scar(0.05); }),
       on('parry', () => { play('parry', 'guard', 55); scar(0.02); }),
-      on('ability', (e) => { if (e.id === 'warcry' || e.id === 'rally' || e.id === 'shieldwall') play('cry', 'free', 16); else if (e.id === 'quake') play(SWINGS[4], 'free', 30); }),
+      on('ability', (e) => { if (e.id === 'warcry' || e.id === 'rally' || e.id === 'shieldwall') play('cry', 'free', 16); else if (e.id === 'quake') { play(SWINGS[4], 'free', 30); M.t = clips.heavy.dur * clips.heavy.hit - QUAKE_LEAD; } }),
       on('hurt', (e) => {
         const side = e.dirX * Math.cos(fp.p.yaw) - e.dirZ * Math.sin(fp.p.yaw);     // + sağdan geldi
+        if (M.hurtT < 1) M.blend = 1;                 // önceki irkilme sürüyordu: baştan başlarken poz atlamasın
         M.hurtT = 0; M.hurtK = 0.7 + 0.5 * clamp01(e.dmg / fp.p.maxHp * 8);
         sRoll.v += side * 1.4; sYaw.v += side * 0.9;
         scar(0.03 + 0.8 * clamp01(e.dmg / fp.p.maxHp));

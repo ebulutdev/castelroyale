@@ -1,7 +1,7 @@
 // Komutan gözü — Baş Komutanın beş yeteneği: tuş (fp.in.skill) → nişan → continent:heroAbility → yanıt.
 // Kuralları sunucu koyar (server/heroes/abilities.js); burada yalnız bekleme öngörülür ki tuş basıldığı karede yanıt versin.
 //
-// Yazdığı alan: fp.c.cd[kimlik] = kalan saniye, her kare (hud.js okur). fp.c.cdWarcry ve fp.c.cdBreach eski adlarıdır.
+// Yazdığı alan: fp.c.cd[kimlik] = kalan saniye, her kare (hud.js okur).
 // Yaydığı olaylar: 'ability' { id } basıldığı karede, sunucuyu beklemeden · 'denied' (neden, kimlik): kimlik yalnız sunucu reddettiyse
 //   doludur; o yeteneğin öngörülen hareketi (yarma dalışı) geri alınır. Yerel ret (bekleme, sersemlik) yalnız nedeni verir.
 // Nişan: breach bakış yönüne; rally nişangâhın üstündeki düşman, yapı ya da ine, yoksa bakılan yere. Ötekiler nişansızdır.
@@ -117,9 +117,6 @@ function sync(force) {
   }
 }
 
-/** Eski adlar: hud.js ve combat.js cd'ye geçene kadar */
-function mirror() { fp.c.cdWarcry = cd.warcry; fp.c.cdBreach = cd.breach; }
-
 export default {
   name: 'skills',
 
@@ -128,7 +125,6 @@ export default {
     want = sentId = ''; sentFrame = -1; holdUntil = dashUntil = 0;
     offs = [on('ability', onAbility)];
     sync(true);
-    mirror();
   },
 
   onState() { if (fp.mode !== MODE.RTS) sync(false); },
@@ -149,7 +145,6 @@ export default {
         }
       }
     }
-    mirror();
   },
 
   exit() {

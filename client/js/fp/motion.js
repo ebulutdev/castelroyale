@@ -10,6 +10,7 @@
 //   motion.stride  0..1 yürüyüş çevrimi (tek çevrim = dört ayağın birer basışı), motion.gait  0 duruyor · 1 tırıs · 2 dörtnal (ara değerli)
 //   motion.accel   ileri ivme (m/sn², yumuşatılmış), motion.lean  viraj (rad/sn × hız payı, + sola): gövde ve kamera yatması için
 //   motion.slope   gidilen yöndeki eğim (dy/dx)
+//   motion.guide   0 yol oyuncunun · 1 at engeli dolanıyor · 2 engel boyunca yana süzülüyor
 //   motion.rockTop(x, z, pay)  o noktadaki kayanın tepe yüksekliği (y) ya da -Infinity (dive.js)
 // Olaylar: step({ foot 0..3, run }), exhausted().
 // ctx.collide(x, z, r, out) → out.x/out.z itilmiş konum, out.hit itildi mi, out.stuck hâlâ engelin içinde mi.
@@ -33,32 +34,48 @@ const GRIP_SLOW = 10, GRIP_FAST = 4.6;       // yana savrulmanın sönmesi (1/sn
 const HILL = 0.42, HILL_MAX = 0.3;           // yokuşta yavaşlama
 const DRAG = 0.1, DRAG_MAX = 3, TOUCH = 1.15, FLAT = 0.82;   // önünde temas eden her düşman (server/heroes/fp_crowd.js ile aynı ölçü)
 const MOUNT = 0.8, MOUNT_IN = 0.5;           // m: atlının gövde ekseninden itibaren yavaşlama başlar / tam durur (başı ve boynu göz hizasındadır)
+const SHOVE_V = 2.6;                // m/sn: yolu tıkayan atlıların arasından zorlayarak geçme hızı
 const SIDLE = 2.8, SIDLE_ACC = 45;           // ağaca ya da atlıya dümdüz gelen atın yana kayma hızı (m/sn) ve ivmesi
 const SQUEEZE = 0.5;                // iki ağaç arasına sıkışınca ağaç payı bu orana iner: dallar yol verir, at çakılı kalmaz
 const CADENCE = 1.0, CADENCE_V = 0.108;      // adım çevrimi/sn = CADENCE + hız × CADENCE_V
+const OUT_V = 5;                    // m/sn: engelin içinde kalan komutan (üstüne dikilen yapı, eriyen buz) dışarı bu hızla süzülür, ışınlanmaz
+const DASH_EASE = 3.2;              // m: yarma menzilin son bölümünde yavaşlar, fazladan kaymaz
+// Kurtarma: tuş basılıyken ilerleyemeyen komutana yakın çevrede yol aranır (GRID² hücre), at o yoldan yumuşakça dolanır
+const GRID = 41, CELL = 0.2, FINE = 0.1, MID = GRID >> 1, WAY = 200, CRUMBS = 24;      // FINE: geniş ızgaranın kaçırdığı dar yarık için
+const HELP_AFTER = 0.18, HELP_SIDE = 0.26;    // sn: engelin arkasına yol varsa / yalnız yana gidilebiliyorsa bu kadar beklenir
+const HELP_STUCK = 1.1, HELP_SIDE_V = 2.6;   // m/sn: bundan yavaşsa ilerlemiyor sayılır; yana süzülme hızı
 const BEATS_TROT = [0, 0.5], BEATS_GALLOP = [0, 0.17, 0.33, 0.5];
 
 const cur = { x: 0, z: 0 }, prev = { x: 0, z: 0 }, out = { x: 0, z: 0, hit: false, stuck: false };
 const fix = { x: 0, z: 0 };         // henüz uygulanmamış sunucu düzeltmesi
 const stepEv = { foot: 0, run: false };
 const crowd = [];                   // units.near çıktısı
-const walls = new Float32Array(4 * 64);   // yakındaki engeller: x, z, rx, rz
+const WALLS = 160;
+const walls = new Float32Array(4 * WALLS);   // yakındaki engeller: x, z, rx, rz
 let wallCount = 0, wallX = 1e9, wallZ = 1e9, wallVer = -1;
 let rocks = null, edges = null, rockCount = 0;      // motion_data.js
 const nearRocks = new Int32Array(24), spot = { x: 0, z: 0 };
 let rockEdge = 0, squeeze = 0, treesOnly = false;   // squeeze 0..1: ağaçlara sıkışma; treesOnly: son collide yalnız ağaca değdi
+let cell = CELL;                    // yol aramasının o anki hücre boyu (m)
+let shove = 0;                      // 0..1: atlılar ve askerler yolu tıkadı, at aralarından zorlayarak geçer (sunucuda kalabalık komutanı durdurmaz)
 let trees = null, acc = 0, wroteX = NaN, wroteZ = NaN;
 let restAt = 0, tired = false, lastStamina = 100, run = false;
-let dashX = 0, dashZ = 0, dashUntil = 0, dashAt = 0;
+let dashX = 0, dashZ = 0, dashV = 0, dashM = 0, dashUntil = 0;     // yarma: yön (birim), hız, kalan yol (m) ve en geç bitiş
 let lastY = NaN, riseV = 0;         // zemin yüksekliği (önceki kare) ve değişim hızı
 const mounts = new Float32Array(3 * 8);   // yakındaki atlılar: dışa doğru yön x, z ve sertlik 0..1
-let mountCount = 0;
-let pushX = 0, pushZ = 0, drag = 0, yaw0 = 0, foot = 0, stagger = false, offs = [], ground = null;
+let mountCount = 0, around = 0;           // around: 2,2 m içindeki birlik sayısı
+const gridCost = new Int16Array(GRID * GRID), gridFrom = new Int16Array(GRID * GRID), gridFree = new Uint8Array(GRID * GRID), queue = new Int16Array(4096);
+const way = new Float32Array(2 * WAY), crumbs = new Float32Array(2 * CRUMBS), riders = new Float32Array(5 * 16);
+let wayN = 0, wayI = 0, crumbN = 0, riderN = 0, hand = 0, sideways = false, tight = true;   // hand: dolanılan yan (±1); sideways: engelin arkasına yol yok; tight: dar yarıktan da geç
+let helping = false, helpX = 0, helpZ = 0, hitX = 0, hitZ = 0, blocked = 0, goX = 0, goZ = 0, seenX = 0, seenZ = 0, calmAt = 0, askAt = 0;
+let pushX = 0, pushZ = 0, drag = 0, yaw0 = 0, foot = 0, stagger = false, buried = false, offs = [], ground = null;
+let leaveX = NaN, leaveZ = NaN, inX = 0, inZ = 0;        // engelin içinden çıkılan yer; içeride kalınan yer
+let srvX = 0, srvZ = 0, buriedAt = 0;   // sunucunun son bildirdiği yer (m); engelin içinde kalınan an
 
 // ---------------------------------------------------------------- çarpışma
 
 function addWall(x, z, rx, rz, cx, cz) {
-  if (wallCount >= 64 || Math.abs(x - cx) > NEAR_M + rx || Math.abs(z - cz) > NEAR_M + rz) return;
+  if (wallCount >= WALLS || Math.abs(x - cx) > NEAR_M + rx || Math.abs(z - cz) > NEAR_M + rz) return;
   const i = wallCount++ * 4;
   walls[i] = x; walls[i + 1] = z; walls[i + 2] = rx; walls[i + 3] = rz;
 }
@@ -102,6 +119,18 @@ function corner(i, j, x, z) {
   return true;
 }
 
+/** Noktada gövde engelden uzak mı? land, rock: arazi ve kaya payı (m); disc: elipsin karesel payı (1 = tam sınır) */
+function clear(x, z, land, disc, rock) {
+  if (ground && ground.distance(x, z) < land) return false;
+  for (let i = 0; i < wallCount * 4; i += 4) {
+    const k = walls[i + 2] === walls[i + 3] ? 1 - squeeze * (1 - SQUEEZE) : 1, u = (x - walls[i]) / (walls[i + 2] * k), v = (z - walls[i + 1]) / (walls[i + 3] * k);
+    if (u * u + v * v < disc) return false;
+  }
+  for (let k = 0; k < rockCount; k++) if (rockDist(nearRocks[k], x, z) < rock) return false;
+  return true;
+}
+const inside = (x, z) => !clear(x, z, BODY * 0.5, 0.985, ROCK_BODY * 0.7);
+
 /** Konumu yapı, ağaç ve araziden dışarı iter (kayma buradan çıkar) */
 function collide(x, z, r, o) {
   gather(x, z);
@@ -140,22 +169,35 @@ function collide(x, z, r, o) {
     if (!moved) break;
   }
   if (deep) {                       // yakınsamadı: gerçekten engelin içinde mi?
-    deep = !!ground && ground.distance(x, z) < r * 0.5;
-    for (let i = 0; !deep && i < wallCount * 4; i += 4) {
-      const k = walls[i + 2] === walls[i + 3] ? 1 - squeeze * (1 - SQUEEZE) : 1;
-      deep = ((x - walls[i]) / (walls[i + 2] * k)) ** 2 + ((z - walls[i + 1]) / (walls[i + 3] * k)) ** 2 < 0.985;
-    }
-    for (let k = 0; !deep && k < rockCount; k++) deep = rockDist(nearRocks[k], x, z) < ROCK_BODY * 0.7;
+    deep = !clear(x, z, r * 0.5, 0.985, ROCK_BODY * 0.7);
   }
   o.x = x; o.z = z; o.stuck = deep;
   o.hit = Math.abs(x - x0) + Math.abs(z - z0) > 1e-5;
   return o;
 }
 
+/**
+ * Engelin içinden çıkılacak yer → spot: sunucu komutanı çoktan dışarı aldıysa orası (iki yan duvarın ayrı yanına çıkmasın),
+ * yoksa en yakın boş nokta. Üst üste binen daireler (duvar hattı) sırayla itince çözüm içeride dönüp duruyordu.
+ */
+function wayOut(x, z) {
+  if (hypot(srvX - x, srvZ - z) < 4 && clear(srvX, srvZ, BODY * 0.9, 0.98, ROCK_BODY)) { spot.x = srvX; spot.z = srvZ; return true; }
+  if (fp.now - buriedAt < 200) { spot.x = x; spot.z = z; return true; }      // sunucunun çıktığı yer bir iki paket sonra gelir
+  // Bulunan yer çıkana kadar değişmez: ortadaki komutan iki yanın arasında gidip gelmesin
+  if (leaveX === leaveX && clear(leaveX, leaveZ, BODY, 1, ROCK_BODY)) { spot.x = leaveX; spot.z = leaveZ; return true; }
+  // Sunucu çıktı ama orada istemcinin bir engeli (ağaç, kaya) var: aynı yana, onun yakınına çık
+  const out2 = hypot(srvX - x, srvZ - z) < 4 && hypot(srvX - inX, srvZ - inZ) > 0.3, cx = out2 ? srvX : x, cz = out2 ? srvZ : z;
+  for (let r = 0.1; r < 4; r += 0.15) for (let i = 0; i < 16; i++) {
+    const a = i * Math.PI / 8, px = cx + Math.cos(a) * r, pz = cz + Math.sin(a) * r;
+    if (clear(px, pz, BODY, 1, ROCK_BODY)) { spot.x = leaveX = px; spot.z = leaveZ = pz; return true; }
+  }
+  return false;
+}
+
 /** Yakındaki birlikler: yumuşak itme, düşman safında yavaşlama */
 function sense(ctx) {
   pushX = pushZ = drag = mountCount = 0;
-  const n = ctx.units?.near?.(cur.x, cur.z, 2.2, crowd) || 0, p = fp.p;
+  const n = around = ctx.units?.near?.(cur.x, cur.z, 2.2, crowd) || 0, p = fp.p;
   // Temas sunucunun ölçüsünde sayılır (mantıksal birim, dikeyi basık): yavaşlama iki yanda aynı anda başlar
   const lx = p.vx * LX, lz = (p.vz * LY) / FLAT, ll = hypot(lx, lz), hx = p.speed > 1 ? lx / ll : 0, hz = p.speed > 1 ? lz / ll : 0;
   for (let i = 0; i < n; i++) {
@@ -170,7 +212,8 @@ function sense(ctx) {
     pushX += (dx / d) * k; pushZ += (dz / d) * k;
   }
   const l = hypot(pushX, pushZ);
-  if (l > 2.2) { pushX *= 2.2 / l; pushZ *= 2.2 / l; }
+  const ease = (l > 2.2 ? 2.2 / l : 1) * (1 - 0.85 * shove);
+  pushX *= ease; pushZ *= ease;
   drag = 1 - DRAG * Math.min(DRAG_MAX, drag);
 }
 
@@ -187,37 +230,178 @@ function mount(u, dx, dz) {
 /** Atlılara doğru giden hızı kes; dümdüz gelince at yana kayar, üstümüze yürüyen atlı da bizi yana iter */
 function slideMounts(vx, vz, moving) {
   for (let i = 0; i < mountCount * 3; i += 3) {
-    const nx = mounts[i], nz = mounts[i + 1], k = mounts[i + 2], vn = vx * nx + vz * nz, cut = (vn < 0 ? -vn * k : 0) + (k >= 1 ? 1.5 : 0);
-    const side = vz * nx - vx * nz, s = moving && vn < 0 && Math.abs(side) < SIDLE * k ? (side < 0 ? -SIDLE_ACC : SIDLE_ACC) * H : 0;
+    const nx = mounts[i], nz = mounts[i + 1], k = mounts[i + 2], vn = vx * nx + vz * nz, over = (k >= 1 ? 1.5 * (1 - shove) : 0) - SHOVE_V * shove - vn, cut = over > 0 ? over * k : 0;
+    const side = vz * nx - vx * nz, s = moving && !helping && vn < 0 && Math.abs(side) < SIDLE * k ? (side < 0 ? -SIDLE_ACC : SIDLE_ACC) * H : 0;
     vx += nx * cut - nz * s; vz += nz * cut + nx * s;
   }
   spot.x = vx; spot.z = vz;
 }
 
+// ---------------------------------------------------------------- kurtarma
+
+/** Yol araması için: gövde sığıyor ve atlı yok. tight: engele sürtünen yer de sayılır (ızgara dar yarığı kaçırmasın) */
+function open(x, z) {
+  if (!clear(x, z, tight ? BODY * 0.8 : BODY, tight ? 0.9 : 1, tight ? ROCK_BODY * 0.8 : ROCK_BODY)) return false;
+  const near = tight ? 0.22 : 0.36;
+  for (let i = 0; i < riderN * 5; i += 5) {
+    const dx = x - riders[i], dz = z - riders[i + 1], fx = riders[i + 2], fz = riders[i + 3], t = clamp(dx * fx + dz * fz, -riders[i + 4] * 0.8, riders[i + 4]);
+    if ((dx - fx * t) ** 2 + (dz - fz * t) ** 2 < near) return false;
+  }
+  return true;
+}
+
+function gridOpen(c) {
+  if (!gridFree[c]) gridFree[c] = open(cur.x + (c % GRID - MID) * cell, cur.z + ((c / GRID | 0) - MID) * cell) ? 1 : 2;
+  return gridFree[c] === 1;
+}
+
+/** Çentiğin ağzına (ex, ez) düz çizgide, engele yalnız sürtünerek çıkılıyor mu? */
+function slit(ex, ez) {
+  for (let s = 0.2; s < 1; s += 0.2) if (!clear(cur.x + ex * s, cur.z + ez * s, BODY * 0.7, 0.88, ROCK_BODY * 0.7)) return false;
+  return true;
+}
+
+/** Yol ara: önce son işe yarayan payla, sonra ötekiyle, en son sık ızgarayla */
+function seek(ctx, wx, wz) {
+  cell = CELL;
+  if (findWay(ctx, wx, wz)) return true;
+  tight = !tight;
+  if (findWay(ctx, wx, wz)) return true;
+  cell = FINE; tight = true;
+  return findWay(ctx, wx, wz);
+}
+
+/** İstenen yönde (wx, wz) en çok ilerleten, az dolaşan ve az önce geçilmemiş yere yol bul → way. Yol yoksa false */
+function findWay(ctx, wx, wz) {
+  wallX = 1e9; gather(cur.x, cur.z);                       // önbellek 2 m bayat olabilir
+  riderN = 0;
+  const n = ctx.units?.near?.(cur.x, cur.z, 5, crowd) || 0;
+  for (let i = 0; i < n && riderN < 16 && shove < 0.5; i++) {
+    const u = crowd[i];
+    if (u.kind !== 'commander' && u.kind !== 'knight') continue;
+    const q = riderN++ * 5;
+    riders[q] = u.x; riders[q + 1] = u.z; riders[q + 2] = -Math.sin(u.yaw); riders[q + 3] = -Math.cos(u.yaw); riders[q + 4] = u.kind === 'commander' ? 0.9 : 0.65;
+  }
+  const S1 = Math.round(cell * 100), S2 = Math.round(cell * 141);       // maliyet: cm
+  gridFree.fill(0); gridCost.fill(32000);
+  let head = 0, tail = 0;
+  // Komutan engele dayalıdır: yakındaki ilk boş hücrelerden başla; dar bir çentiğin ucundaysa 1 m'ye kadar bak
+  for (let R = 2; R <= 5 && !tail; R += 3) for (let j = MID - R; j <= MID + R; j++) for (let i = MID - R; i <= MID + R; i++) {
+    const c = j * GRID + i, d = hypot(i - MID, j - MID);
+    if (d < R + 0.3 && gridOpen(c) && (R === 2 || slit((i - MID) * cell, (j - MID) * cell))) { gridCost[c] = d * S1; gridFrom[c] = -1; queue[tail++] = c; }
+  }
+  while (head !== tail) {
+    const c = queue[head++ & 4095], i = c % GRID, j = c / GRID | 0;
+    head &= 4095;
+    for (let k = 0; k < 8; k++) {
+      const a = k < 4 ? (k & 1 ? 0 : k - 1) : (k & 1 ? 1 : -1), b = k < 4 ? (k & 1 ? k - 2 : 0) : (k < 6 ? 1 : -1), x = i + a, y = j + b;
+      if (x < 0 || y < 0 || x >= GRID || y >= GRID) continue;
+      const q = y * GRID + x, g = gridCost[c] + (a && b ? S2 : S1);
+      if (g >= gridCost[q] || !gridOpen(q) || (a && b && !(gridOpen(j * GRID + x) && gridOpen(y * GRID + i)))) continue;
+      gridCost[q] = g; gridFrom[q] = c;
+      queue[tail] = q; tail = (tail + 1) & 4095;
+    }
+  }
+  let best = -1, top = -1e9, side = 0, adv = 0;
+  for (let c = 0; c < GRID * GRID; c++) {
+    if (gridCost[c] < 100 || gridCost[c] >= 32000) continue;
+    const ex = (c % GRID - MID) * cell, ez = ((c / GRID | 0) - MID) * cell, ahead = ex * wx + ez * wz, lat = ez * wx - ex * wz;
+    let v = ahead - gridCost[c] * 0.003 + hand * lat * 0.5;
+    if (v <= top) continue;
+    for (let i = 0; i < Math.min(crumbN, CRUMBS) * 2; i += 2) if ((cur.x + ex - crumbs[i]) ** 2 + (cur.z + ez - crumbs[i + 1]) ** 2 < 0.4) v -= 0.8;
+    if (v > top) { top = v; best = c; side = lat; adv = ahead; }
+  }
+  if (best < 0) return false;
+  if (Math.abs(side) > 0.3) hand = side < 0 ? -1 : 1;
+  sideways = adv < 0.6;
+  let len = 0;
+  for (let c = best; c >= 0; c = gridFrom[c]) if (++len > WAY) return false;
+  wayN = len; wayI = 0;
+  for (let c = best; len > 0; c = gridFrom[c]) { len--; way[len * 2] = cur.x + (c % GRID - MID) * cell; way[len * 2 + 1] = cur.z + ((c / GRID | 0) - MID) * cell; }
+  return true;
+}
+
+function dropCrumb() { const i = (crumbN++ % CRUMBS) * 2; crumbs[i] = cur.x; crumbs[i + 1] = cur.z; }
+
+/** Karede bir: basılı tuşla ilerleyemeyen komutanı açık yola çevir. Işınlamaz, engelden geçirmez; yalnız yürüyüş yönünü değiştirir */
+function help(ctx, dt, C, ts) {
+  const I = fp.in, p = fp.p, l = fp.mode === MODE.FPS && I.active && !stagger && !p.dead ? hypot(I.fwd, I.right) : 0;
+  const k = 1 - Math.exp(-13 * dt);
+  goX += ((cur.x - seenX) / dt - goX) * k; goZ += ((cur.z - seenZ) / dt - goZ) * k;      // yönlü ortalama: yerinde titremek ilerlemek değildir
+  seenX = cur.x; seenZ = cur.z;
+  if (fp.c.swing || I.attack || fp.c.block) calmAt = fp.now + 900;      // savaşırken at yerini korur
+  if (l < 0.05 || dashM > 0 || fp.now < calmAt) { helping = false; blocked = shove = 0; return; }
+  const sin = Math.sin(p.yaw), cos = Math.cos(p.yaw), wx = (-sin * I.fwd + cos * I.right) / l, wz = (-cos * I.fwd - sin * I.right) / l;
+  if (wx * helpX + wz * helpZ < 0.8) { helping = false; blocked = Math.min(blocked, HELP_AFTER * 0.5); hand = crumbN = 0; tight = true; helpX = wx; helpZ = wz; }      // oyuncu başka yöne döndü
+  blocked = hypot(goX, goZ) < Math.min(HELP_STUCK, C.speed * ts * 0.3) ? blocked + dt : Math.max(0, blocked - dt * 2);
+  shove = clamp01(shove + (blocked > 0.3 && around ? 5 : mountCount ? 0 : -1.5) * dt);
+
+  if (helping) {
+    // İlk takıldığı yeri geçti ve önü açık: yolu yeniden oyuncunundur
+    if ((cur.x - hitX) * wx + (cur.z - hitZ) * wz > 0.15) {
+      const was = tight; let s = 0;                      // durduğu yer de geniş payla boş olmalı: yoksa pay büyüyünce geri itilir
+      tight = false;
+      while (s < 1.3 && open(cur.x + wx * s, cur.z + wz * s)) s += 0.2;
+      tight = was;
+      if (s >= 1.3) { helping = false; blocked = 0; return; }
+    }
+    while (wayI < wayN && (way[wayI * 2] - cur.x) ** 2 + (way[wayI * 2 + 1] - cur.z) ** 2 < (cell < CELL ? 0.03 : 0.12)) { if (!(wayI & 1)) dropCrumb(); wayI++; }
+    if (wayI < wayN && blocked < 0.45) return;
+    if (wayI < wayN) tight = !tight;                       // bu yol yürünemedi: ötekiyle ara
+    helping = seek(ctx, wx, wz);
+    blocked = 0; askAt = fp.now + 400;
+  } else if (blocked > HELP_AFTER && fp.now >= askAt) {
+    askAt = fp.now + 200;
+    if (!seek(ctx, wx, wz) || (sideways && blocked < HELP_SIDE)) return;
+    if (!crumbN || (cur.x - hitX) * wx + (cur.z - hitZ) * wz > 0.8) { crumbN = 0; hitX = cur.x; hitZ = cur.z; }       // önceki engel geride kaldı
+    dropCrumb();
+    helping = true; blocked = 0;
+  }
+}
+
 // ---------------------------------------------------------------- bir adım
+
+/** out'a git; adım, hızın ve OUT_V'nin izin verdiğinden uzunsa süzülerek (ışınlanma olmaz) */
+function glide(vx, vz, ts) {
+  const mx = out.x - cur.x, mz = out.z - cur.z, l = hypot(mx, mz), most = Math.max(OUT_V * ts, hypot(vx, vz) * 1.3 + 1) * H, s = l > most ? most / l : 1;
+  cur.x += mx * s; cur.z += mz * s;
+}
 
 function advance(C, ts) {
   const p = fp.p, I = fp.in, sin = Math.sin(p.yaw), cos = Math.cos(p.yaw);
   let vx = p.vx, vz = p.vz;
   const speed = hypot(vx, vz);
-  const dashing = fp.now < dashUntil;
+  const dashing = dashM > 0;
   let f = 0, r = 0;
   if (fp.mode === MODE.FPS && I.active && !stagger && !p.dead) { f = I.fwd; r = I.right; }
   const len = Math.min(1, hypot(f, r));
+  const push = helping ? 0.35 : 1;                // dolanırken kalabalık atı yoldan savurmaz
+  let px = pushX * push, pz = pushZ * push;
 
-  if (dashing) { vx = dashX; vz = dashZ; run = false; } else if (len > 0.05) {
-    const l = hypot(f, r), dx = (-sin * f + cos * r) / l, dz = (-cos * f - sin * r) / l, ahead = f / l;
-    run = I.run && !tired && !fp.c.block && ahead > C.dirCos;
+  if (dashing) {
+    const end = C.speed * ts * (len > 0.05 && !fp.c.block ? C.runMult : 0.35), v = end + (dashV - end) * Math.min(1, dashM / DASH_EASE);      // tuş basılıysa dörtnala bağlanır
+    vx = dashX * v; vz = dashZ * v; run = false;
+    dashM -= v * H;
+  } else if (len > 0.05) {
+    const l = hypot(f, r);
+    let dx = (-sin * f + cos * r) / l, dz = (-cos * f - sin * r) / l, ahead = f / l, most = 1e9;
+    if (helping && wayI < wayN) {                 // dolanma: yol üstünde biraz ilerideki noktaya
+      const i = Math.min(wayI + (blocked > 0.1 ? 0 : 1), wayN - 1) * 2, gx = way[i] - cur.x, gz = way[i + 1] - cur.z, gl = hypot(gx, gz) || 1;
+      dx = gx / gl; dz = gz / gl; ahead = -sin * dx - cos * dz; most = sideways ? HELP_SIDE_V * ts : C.speed * ts * 0.8;
+    }
+    run = I.run && !tired && !fp.c.block && ahead > C.dirCos && !helping;
     const climb = clamp((ground ? ground.height(cur.x + dx * 0.7, cur.z + dz * 0.7) - ground.height(cur.x, cur.z) : 0) / 0.7 * HILL, 0, HILL_MAX);
-    const want = C.speed * ts * len * (ahead > C.dirCos ? 1 : ahead < -C.dirCos ? C.backMult : C.sideMult)
-      * (run ? C.runMult : 1) * (fp.c.block ? C.blockMult : 1) * (1 - climb) * drag;
+    const want = Math.min(most, C.speed * ts * len * (ahead > C.dirCos ? 1 : ahead < -C.dirCos ? C.backMult : C.sideMult)
+      * (run ? C.runMult : 1) * (fp.c.block ? C.blockMult : 1) * (1 - climb) * drag);
     // İstenen yöndeki hız ivmeyle artar; yana kalan hız atın tutunması kadar sürer
     let along = vx * dx + vz * dz;
     const grip = Math.exp(-lerp(GRIP_SLOW, GRIP_FAST, clamp01(speed / 12)) * H), sx = (vx - dx * along) * grip, sz = (vz - dz * along) * grip;
-    if (along < 0) along = Math.min(0, along + BRAKE * H);
+    if (along < -1e-3) along = Math.min(0, along + BRAKE * H);      // 0 ile karşılaştırılmaz: yuvarlama artığı atı yerinde kilitliyordu
     else if (along < want) along = Math.min(want, along + ACCEL * ts * (1.15 - 0.75 * along / (C.speed * C.runMult * ts)) * H);
     else along = Math.max(want, along - BRAKE * 0.6 * H);
     vx = dx * along + sx; vz = dz * along + sz;
+    const back = -(px * dx + pz * dz) - want * 0.4;         // kalabalık yavaşlatır ama tuşa basılıyken geri itip durduramaz
+    if (back > 0) { px += dx * back; pz += dz * back; }
     const v = hypot(vx, vz), cap = Math.max(want, speed - BRAKE * 0.6 * H);   // savrulma toplam hızı sınırın üstüne çıkarmaz
     if (v > cap && v > 0) { vx *= cap / v; vz *= cap / v; }
   } else {
@@ -227,10 +411,19 @@ function advance(C, ts) {
   }
 
   if (mountCount && !dashing) { slideMounts(vx, vz, len > 0); vx = spot.x; vz = spot.z; }      // yarma dalışı safı delip geçer
-  const tx = cur.x + (vx + pushX) * H, tz = cur.z + (vz + pushZ) * H;
-  collide(tx, tz, BODY, out);
-  if (out.stuck && !collideFree) {                // köşeye sıkıştı: ilerleme, yerinde kal
-    vx = vz = 0;
+  const tx = cur.x + (vx + px) * H, tz = cur.z + (vz + pz) * H;
+  collide(tx, tz, helping && tight ? BODY * 0.8 : BODY, out);      // dar yol hangi payla arandıysa (open) onunla yürünür
+  if (out.stuck && !inside(tx, tz)) {             // iki engel arasında çözüm gidip geliyor ama yerin kendisi boş
+    cur.x = tx; cur.z = tz;
+  } else if (helping && wayI < wayN && (out.stuck || (blocked > 0.12 && !wayI))) {      // iki engelin arasına kısıldı: bulunan yolun ilk boş hücresine (en çok 0,5 m) yavaşça süzül
+    const gx = way[wayI * 2] - cur.x, gz = way[wayI * 2 + 1] - cur.z, s = Math.min(1, 1.6 * H / (hypot(gx, gz) || 1));
+    if (clear(cur.x + gx * s, cur.z + gz * s, BODY * 0.4, 0.8, ROCK_BODY * 0.4)) { cur.x += gx * s; cur.z += gz * s; }
+    vx *= 0.8; vz *= 0.8;
+  } else if (out.stuck && !inside(cur.x, cur.z)) {       // köşe: tek eksende kayılabiliyorsa kay, yoksa yerinde kal
+    const ax = collide(tx, cur.z, BODY, out).stuck ? 0 : Math.abs(out.x - cur.x), bx = out.x, bz = out.z, az = collide(cur.x, tz, BODY, out).stuck ? 0 : Math.abs(out.z - cur.z);
+    if (ax > az) { out.x = bx; out.z = bz; }
+    if (ax > 0 || az > 0) glide(vx + px, vz + pz, ts);
+    vx *= 0.8; vz *= 0.8;
   } else {
     if (out.hit) {
       const nx = out.x - tx, nz = out.z - tz, l = hypot(nx, nz);
@@ -239,17 +432,20 @@ function advance(C, ts) {
         if (vn < 0) {
           vx -= (nx / l) * vn; vz -= (nz / l) * vn;
           const side = (vx * -nz + vz * nx) / l;  // ağaca ya da köşeye dümdüz gelince at kendiliğinden yana kayar
-          if (treesOnly && len > 0) {
+          if (helping) { /* yön zaten yolun */ } else if (treesOnly && len > 0) {
             if (Math.abs(side) < SIDLE) { const s = (side < 0 ? -SIDLE_ACC : SIDLE_ACC) * H / l; vx += -nz * s; vz += nx * s; }
           } else if (Math.abs(side) < -vn * 0.3 && len > 0) { const s = (side < 0 ? -1 : 1) * -vn * 0.3 / l; vx += -nz * s; vz += nx * s; }
-          if (dashing && -vn > 0.9 * hypot(dashX, dashZ)) dashUntil = 0;   // sunucu gibi: sıyırıyorsa kayarak sürer
+          if (dashing && -vn > 0.9 * hypot(vx + (nx / l) * vn, vz + (nz / l) * vn)) dashM = 0;   // sunucu gibi: sıyırıyorsa kayarak sürer
         }
       }
     }
-    cur.x = out.x; cur.z = out.z;
+    // İçeride başladıysa (doğma, sunucu düzeltmesi, üstüne dikilen yapı) dışarı süzülür
+    if (!buried) { buriedAt = fp.now; leaveX = NaN; inX = cur.x; inZ = cur.z; buried = (out.stuck || hypot(out.x - cur.x, out.z - cur.z) > 0.3) && !clear(cur.x, cur.z, BODY * 0.3, 0.88, ROCK_BODY * 0.4); }
+    else if (clear(cur.x, cur.z, BODY * 0.95, 0.999, ROCK_BODY * 0.95)) buried = false;
+    if (buried && wayOut(cur.x, cur.z)) { out.x = spot.x; out.z = spot.z; }
+    glide(vx + px, vz + pz, ts);
   }
   squeeze = clamp01(squeeze + (len > 0 && treesOnly && (out.hit || out.stuck) && hypot(vx, vz) < 2 ? 3 : -1.5) * H);
-  collideFree = out.stuck;                        // içeride başladıysa (doğma, sunucu düzeltmesi) çıkana kadar serbest
   p.vx = vx; p.vz = vz;
 
   const S = C.stamina;
@@ -260,7 +456,6 @@ function advance(C, ts) {
   } else if (fp.now >= restAt) p.stamina = Math.min(p.staminaMax, p.stamina + S.regen * ts * H);
   if (tired && p.stamina >= S.recover) tired = false;
 }
-let collideFree = false;
 
 /** Adım çevrimi: sıklık hızla artar; dörtnalda dört vuruş peş peşe, sonra havada kalış */
 function gaitStep(dt, ts) {
@@ -288,17 +483,17 @@ function onAbility(e) {
   const ab = store.config?.heroAbilities?.commander?.breach;
   if (!ab) return;
   // Sunucudaki dalışın aynısı: mantıksal birimde sabit hız, bakış yönünde
-  const ts = store.timeScale || 1, fx = -Math.sin(fp.p.yaw) * LX, fy = -Math.cos(fp.p.yaw) * LY, k = (ab.speed * ts) / hypot(fx, fy);
-  dashX = (fx * k) / LX; dashZ = (fy * k) / LY;
-  dashAt = fp.now;
-  dashUntil = fp.now + (ab.range / ab.speed / ts) * 1000;
+  const ts = store.timeScale || 1, fx = -Math.sin(fp.p.yaw) * LX, fy = -Math.cos(fp.p.yaw) * LY, k = ab.range / hypot(fx, fy), x = (fx * k) / LX, z = (fy * k) / LY;
+  dashM = hypot(x, z); dashX = x / dashM; dashZ = z / dashM;
+  dashV = dashM * ab.speed * ts / ab.range;
+  dashUntil = fp.now + (ab.range / ab.speed / ts) * 1700;
 }
 
 // ---------------------------------------------------------------- modül
 
 const motion = {
   name: 'motion',
-  stride: 0, gait: 0, accel: 0, lean: 0, slope: 0,
+  stride: 0, gait: 0, accel: 0, lean: 0, slope: 0, guide: 0,
 
   async init(ctx) {
     ctx.collide = collide;
@@ -319,19 +514,19 @@ const motion = {
     ground = ctx.ground;
     acc = 0; wroteX = wroteZ = lastY = NaN;
     fix.x = fix.z = 0;
-    dashUntil = restAt = squeeze = 0; run = stagger = collideFree = false;
+    dashM = restAt = squeeze = shove = blocked = calmAt = askAt = goX = goZ = hand = crumbN = 0; run = stagger = buried = helping = false;
     tired = fp.p.stamina < (fp.cfg?.stamina.recover ?? 22) && fp.p.stamina <= 0;
     lastStamina = fp.p.stamina;
     yaw0 = fp.p.yaw;
     wallX = wallZ = 1e9;
     foot = 0;
     motion.stride = motion.gait = motion.accel = motion.lean = motion.slope = 0;
-    offs.push(on('ability', onAbility), on('denied', (_, id) => { if (id === 'breach') dashUntil = 0; }));
+    offs.push(on('ability', onAbility), on('denied', (_, id) => { if (id === 'breach') dashM = 0; }));
   },
 
   onState(st) {
     const us = st.units;
-    for (let i = 0; i < us.length; i++) if (us[i].id === fp.heroId) { stagger = !!us[i].sg; return; }
+    for (let i = 0; i < us.length; i++) if (us[i].id === fp.heroId) { stagger = !!us[i].sg; srvX = us[i].x / LX; srvZ = us[i].y / LY; return; }
   },
 
   reconcile(dx, dz, snap) {
@@ -346,16 +541,19 @@ const motion = {
     const p = fp.p, C = fp.cfg, dt = fp.dt, ts = store.timeScale || 1;
     if (!C) return;
     ground = ctx.ground;
-    if (p.x !== wroteX || p.z !== wroteZ) { cur.x = prev.x = p.x; cur.z = prev.z = p.z; lastY = NaN; }   // giriş ya da dışarıdan taşıma
+    if (p.x !== wroteX || p.z !== wroteZ) { cur.x = prev.x = p.x; cur.z = prev.z = seenZ = p.z; seenX = p.x; lastY = NaN; helping = false; crumbN = 0; }   // giriş ya da dışarıdan taşıma
     if (p.stamina < lastStamina - 0.01) restAt = fp.now + (C.stamina.regenDelay / ts) * 1000;   // saldırı harcadı
     if (p.stamina <= 0) tired = true;
 
+    if (fp.now > dashUntil) dashM = 0;
     if (fix.x || fix.z) {
       const d = hypot(fix.x, fix.z), k = d < 0.004 ? 1 : 1 - Math.exp(-(d > 1.2 ? 16 : 10) * dt), ax = fix.x * k, az = fix.z * k;
       cur.x += ax; cur.z += az; prev.x += ax; prev.z += az;
       fix.x -= ax; fix.z -= az;
     }
     sense(ctx);
+    if (dt > 0) help(ctx, dt, C, ts);
+    motion.guide = helping ? (sideways ? 2 : 1) : 0;
     const v0 = p.speed;
     for (acc += dt; acc >= H; acc -= H) { prev.x = cur.x; prev.z = cur.z; advance(C, ts); }
     const a = acc / H;

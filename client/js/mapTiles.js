@@ -1,24 +1,71 @@
-// Kıta haritası karo akışı (Blender 15360 px render → 3 seviye):
-//   overview (masaüstü 4096 / mobil 2048) → mid 4×3 karo (7680 px) → hi 8×6 karo (15360 px)
-// • Yalnız ekranda (ve küçük bir kenar payında) görünen karolar yüklenir; uzun süre kullanılmayan
-//   karolar LRU ile GPU'dan atılır. Bütçe iki mevsimin (geçiş anında) TOPLAMI için geçerlidir.
-// • Phaser'ın ortak Loader kuyruğu yerine kendi küçük kuyruğu: her karonun durumu (queued/loading/ready)
-//   izlenir; artık gerekmeyen istek iptal edilir (bekleyen de, inen de), çözülmüş karo asla silinmez → yarış yok.
-// • Karo fetch → createImageBitmap ile ana iş parçacığı dışında çözülür: dokuya geçişi ~3 ms (<img>'den 40-80 ms).
-//   Çözülmüş kopya (~13 MB) yüklenince kapatılır; ekran kartı bağlantısı yenilenirse karo yeniden indirilir.
-// • Karolar CONT_TILE_PAD px taşma payıyla gelir: çekirdek dikdörtgen birebir yerleşir, taşma komşunun
-//   altında kalır → WebGL bilinear örneklemede karo dikişi görünmez.
+// Kıta haritası karo akışı (Blender 15360 px render → 4 seviye):
+//   küçük genel bakış (2048) → büyük genel bakış (4096) → orta karo (7680 px) → keskin karo (15360 px)
+// • Karar her karede bir kez, zemin çizilirken verilir: kamera son hâlindedir. update() yalnız mevsim ve geceyi not eder.
+// • Harita hücrelere bölünür (orta ve keskin karoların bütün sınırları). Her hücre, her mevsim için elindeki en uygun
+//   dokuyu gösterir ve değişince FADE_MS'de ona süzülür. Üçünün karışımını zemin.js tek geçişte çizer.
+// • Yalnız ekranda (ve küçük bir kenar payında) görünen karolar yüklenir; kullanılmayan karo bütçe aşılınca en eskiden
+//   başlayarak GPU'dan atılır. Küçük genel bakışlar atılmaz: hangi mevsime geçilirse geçilsin yedek zemin hazırdır.
+// • İndirme ve çözme ayrı iş parçacığındadır (karo_isci.js). Karo şeritler hâlinde gelir, kare başına bütçe kadarı yüklenir.
+// • Karolar CONT_TILE_PAD px taşma payıyla gelir: hücre yalnız çekirdeği çizer, pay süzgecin komşu pikseli içindir.
 
 import { store, IS_MOBILE, mapKey } from './store.js';
+import { SHADE_N } from './weather.js';
+import { karoCoz, havaPisir, KARA_W, KARA_H } from './karo_isci.js';
+import { Zemin } from './zemin.js';
 
 const MARGIN = 0.18;           // görünüm çevresinde önden yüklenen pay (görünüm boyutunun oranı)
 const SWITCH = 1.15;           // alt seviye bu oranın üstünde büyütülüyorsa bir üst seviyeye geç
+const GERI = 1.02;             // …dönüş daha aşağıda: eşikte gidip gelen zoom seviyeyi çevirip durmaz
 const EVICT_GRACE_MS = 2500;   // görünümden yeni çıkan karo hemen atılmaz (hızlı pan geri dönüşü)
-const ABORT_MS = 700;           // bu kadar süredir istenmeyen inen karonun indirmesi kesilir
-const RETRY_MS = 5000;          // indirilemeyen karo bundan sonra yeniden denenir
-const DONUS_MS = 400;           // komutan gözünden dönüşte ekran kartı arayüzü yeniden çizer: o sırada doku yüklemek ~130 ms bekletiyordu
-const FADE_MS = 260;           // yeni gelen keskin karo bulanık olanın üstünde yumuşakça belirir (pop yok)
+const ABORT_MS = 700;          // bu kadar süredir istenmeyen inen karonun indirmesi kesilir
+const RETRY_MS = 5000;         // indirilemeyen karo bundan sonra yeniden denenir
+const DONUS_MS = 400;          // komutan gözünden dönüşte ekran kartı arayüzü yeniden çizer: o sırada doku yüklemek ~130 ms bekletiyordu
+const FADE_MS = 260;           // hücrenin dokusu değişince eskisinden yenisine süzülme
+const GIRIS_MS = 600;          // genel bakışı geç inen katman (bağlantı yavaş) birden değil bu sürede belirir
+const KARE_BAYT = 13e6;        // bir karede yüklenen en çok bayt: ekran kartı kuyruğu da tıkanmasın
+const TAM_GECE = 0.995;        // gece bunun üstündeyken gündüz görünmez: istenmez de okunmaz da
+
+const hazir = (K, s, i) => { const k = K[s] && K[s][i]; return !!k && k.tex !== null; };
 const easeFade = (t) => { const x = Math.min(1, Math.max(0, t)); return x * x * (3 - 2 * x); };
+
+// ---------------------------------------------------------------- iş parçacığı
+
+let isci = null, sonId = 0;
+const bekleyen = new Map();      // iş no -> { ok, no }
+
+function isciyeVer(url, id = ++sonId, kara = false) {
+  return new Promise((ok, no) => {
+    bekleyen.set(id, { ok, no });
+    if (!isci) {
+      isci = new Worker(new URL('./karo_isci.js', import.meta.url), { type: 'module' });
+      isci.onmessage = ({ data: { id, v, hata } }) => { const b = bekleyen.get(id); bekleyen.delete(id); if (hata) b?.no(new Error(hata)); else b?.ok(v); };
+      isci.onerror = (e) => {      // açılamadı: bekleyenler ve sonrakiler ana iş parçacığında çözülür
+        console.warn('karo iş parçacığı:', e.message);
+        isci.bozuk = true;
+        for (const [k, b] of bekleyen) { bekleyen.delete(k); b.no(new Error('iş parçacığı')); }
+      };
+    }
+    isci.postMessage({ id, url, kara });
+  });
+}
+
+const adres = (url) => new URL(url, document.baseURI).href;
+// Yüklenen şeridin belleği (karo başına ~14 MB) işçiye geri verilir: çöp toplama oyunun iş parçacığında olmaz
+const geriVer = (s) => { if (isci && !isci.bozuk) isci.postMessage({ geri: s.buffer }, [s.buffer]); };
+const karoIste = (url, id, kara) => (isci?.bozuk ? karoCoz(adres(url), null, kara) : isciyeVer(adres(url), id, kara).catch((e) => { if (isci.bozuk) return karoCoz(adres(url), null, kara); throw e; }));
+
+/** Bulut gölgesi, gece sisi ve benek dokuları: { golge, sis: [3], benek } */
+let hava = null;
+export const havaDokulari = () => (hava ||= (isci?.bozuk ? havaPisir() : isciyeVer(null).catch(havaPisir)));
+
+// ---------------------------------------------------------------- harita bilgisi
+
+const BIRIM = new Float32Array([1, 1, 0, 0]);
+
+/** Bir doku: durumu kendi üstündedir. d = harita (0..1) → doku koordinatı (ölçek, kayma); x, y = merkezi (0..1) */
+const karoYap = (key, url, d, x, y) => ({
+  key, url, d, x, y, state: 'bos', tex: null, dolan: null, serit: null, si: 0, satir: 0, w: 0, h: 0, bytes: 0, id: 0, prio: 0, retryAt: 0, lastUsed: 0, keskin: false, buyuk: false, kucuk: false, phaser: false,
+});
 
 export class ContinentTileStreamer {
   constructor(scene) {
@@ -26,99 +73,42 @@ export class ContinentTileStreamer {
     // Akış tek bir haritaya bağlıdır; harita değişince sahne bu nesneyi yok edip yenisini kurar
     this.mapId = store.mapId;
     this.meta = store.continent3d;
-    this._ovLPrefix = mapKey('cont3d_ovL_', this.mapId);
-    this.entries = new Map();   // texKey -> { state, url, img, lastUsed, prio }
-    this.sprites = new Map();   // `${layer}|${texKey}` -> Phaser.Image
+    this.entries = new Map();    // doku anahtarı -> karo (istenen ya da bellekte duran)
+    this.needed = new Set();     // o anki görünümün istediği dokular
+    this.kucukler = [];          // küçük genel bakışlar: atılmaz
+    this.tablolar = new Map();   // mevsim ('winter', 'winter_n') -> karo tablosu | null
+    this.izgara = null;
     this.maxConcurrent = IS_MOBILE ? 3 : 5;
-    this.budget = IS_MOBILE ? 14 : 40;          // aynı anda GPU'da tutulan en fazla karo dokusu
-    // Tam çözünürlüklü (hi) karo ayrı sınır: 1920×1652 RGBA ≈ 12.7 MB VRAM. Ekranda gereken karo asla atılmaz;
-    // sınır yalnız görünümden çıkmış olanları LRU ile erken bırakır (mobil WebView VRAM'i şişmesin).
+    this.budget = IS_MOBILE ? 14 : 40;           // aynı anda GPU'da tutulan en fazla karo dokusu
+    // Keskin karo ayrı sınır: 1920×1652 RGBA ≈ 12.7 MB VRAM. Ekranda gereken karo asla atılmaz;
+    // sınır yalnız görünümden çıkmış olanları erken bırakır (mobil WebView VRAM'i şişmesin).
     this.hiBudget = IS_MOBILE ? 8 : 28;
-    this.useBigOverview = !IS_MOBILE;
+    this.maxBytes = (IS_MOBILE ? 110 : 460) * 1048576;   // sayılar tutsa da aşılırsa en eski görünmeyen karo gider
     this.active = 0;
-    this.needed = new Set();
-    this.readyTick = 0;
-    // Ekran kartı belleği tavanı (bayt): bütçe sayıları tutsa da aşılırsa en eski görünmeyen karo gider
-    this.maxBytes = (IS_MOBILE ? 110 : 460) * 1048576;
-    this._son = new Float64Array(12);   // son yerleşimin girdileri: değişmediyse yerleşim yeniden hesaplanmaz
-    this._sonAd = ['', '', ''];
-    this._buyuk = new Map();     // mevsim -> büyük genel bakış anahtarı
-    this._kucuk = new Map();     // mevsim -> küçük genel bakış anahtarı
-    // GPU yükleme kuyruğu: çözülmüş görüntüler kare başına en fazla N adet dokuya çevrilir
-    // (tek karede birkaç 1924×1656 doku yüklemek 10–30 ms takılma yapıyordu)
-    this._yukle = [];
+    this._yukle = [];            // çözülmüş, dokuya geçmeyi bekleyen karolar
     this._uploadFrame = -1;
-    this._sonCagri = this._bekle = 0;
-    this._shownAt = new Map();   // sprite anahtarı -> görünür olduğu an (belirme geçişi)
-    this._fading = new Set();
-    this._fadeTick = 0;
+    this._sonCagri = this._bekle = this._sonAt = this._sonrakiler = 0;
+    this._fading = { size: 0 };  // o an süzülen hücre sayısı
+    this._tur = 1;
+    this._sev = 0;
+    this._giren = { base: null, blend: null, a: 0, night: null, nightA: 0 };
+    this._taban = null;
+    this.ters = false;           // geçiş katmanı yeni gelen değil, sönen eski mevsim (world.js _seasonCarry)
+    this.kat = [{ tab: null, a: 1 }, { tab: null, a: 0 }, { tab: null, a: 0 }];   // çizilecek katmanlar: taban, geçiş, gece
+    this.tekParca = false; this.ilkHucre = 0;
+    this.sprites = new Map();    // karo artık ayrı görüntü değildir; ölçüm betikleri bu alanı gezer
+    const R = scene.renderer;
+    this.zemin = R?.gl ? new Zemin(R) : null;
+    this._kara = null;           // haritanın tam opak yerleri (KARA_W × KARA_H)
+    this._sahip = null;
+    this._ciz = (renderer, src, camera) => {
+      camera.addToRenderList(src);
+      this._yerles();
+      if (this.izgara && (this.kat[0].tab || this.kat[2].tab)) this.zemin.ciz(this, camera, scene.tacticalW, scene.tacticalH);
+    };
     this._onRestore = () => this._geriYukle();
-    scene.renderer?.on?.('restorewebgl', this._onRestore);
-  }
-
-  /** Belirme geçişindeki karoların alfasını ilerlet; biten olursa yerleşimi yeniden hesaplat */
-  _stepFades(alphaOf) {
-    if (!this._fading.size) return;
-    const now = performance.now();
-    for (const sk of [...this._fading]) {
-      const spr = this.sprites.get(sk);
-      const t0 = this._shownAt.get(sk);
-      if (!spr || !spr.visible || t0 === undefined) { this._fading.delete(sk); continue; }
-      const k = easeFade((now - t0) / FADE_MS);
-      spr.setAlpha((alphaOf[sk[0]] ?? 1) * k);
-      if (k >= 1) { this._fading.delete(sk); this._fadeTick++; }
-    }
-  }
-
-  _isFading(sk) {
-    return this._fading.has(sk) || !this._shownAt.has(sk);
-  }
-
-  /** Çözülmüş karolardan en çok birini ekran kartına yükle. Karede bir kez çalışır; sahne döngüsü ve update() çağırır. */
-  drain() {
-    const now = performance.now(), fp = this.scene._fpAsleep;
-    if (!fp) {
-      if (now - this._sonCagri > 1000) this._bekle = now + DONUS_MS;
-      this._sonCagri = now;
-    }
-    if (!this._yukle.length || (!fp && now < this._bekle)) return;
-    const frame = this.scene.game?.loop?.frame ?? 0;
-    if (frame === this._uploadFrame && !fp) return;   // komutan gözünde oyun karesi ilerlemez
-    this._uploadFrame = frame;
-    for (let bitti = false; !bitti && this._yukle.length;) {
-      const { key, e, img } = this._yukle.shift();
-      if (!e.cancelled && this.entries.get(key) === e) {
-        const T = this.scene.textures;
-        if (!T.exists(key)) {
-          T.addImage(key, img);
-          const g = T.get(key).source[0].glTexture;
-          if (g) g.pixels = null;             // kapanan kopyadan yeniden yükleme denenmesin (bkz. _geriYukle)
-        }
-        e.bytes = img.width * img.height * 4;
-        e.state = 'ready';
-        this.readyTick++;
-        bitti = true;
-      }
-      if (this.scene.renderer?.gl) img.close();
-    }
-  }
-
-  /** Ekran kartı bağlantısı yenilendi: eldeki karoların görüntüsünü yeniden indirip aynı dokulara yaz */
-  _geriYukle() {
-    for (const [key, e] of this.entries) {
-      if (e.state !== 'ready') continue;
-      this._cek(e.url).then((bmp) => {
-        const g = !this._destroyed && this.entries.get(key) === e && this.scene.textures.exists(key) && this.scene.textures.get(key).source[0].glTexture;
-        if (g) { g.update(bmp, bmp.width, bmp.height, g.flipY, g.wrapS, g.wrapT, g.minFilter, g.magFilter, g.format); g.pixels = null; }
-        bmp.close();
-      }).catch(() => {});
-    }
-  }
-
-  async _cek(url, signal) {
-    const r = await fetch(url, { signal });
-    if (!r.ok) throw new Error(`${url}: ${r.status}`);
-    return createImageBitmap(await r.blob());
+    R?.on?.('restorewebgl', this._onRestore);
+    if (this.zemin) havaDokulari().then((h) => { if (!this._destroyed) this.zemin.benekKoy(h.benek, SHADE_N); });
   }
 
   /** 'spring' → gündüz, 'spring_n' → aynı mevsimin ay ışıklı gece render'ı (meta.nights) */
@@ -129,30 +119,6 @@ export class ContinentTileStreamer {
     return c3d?.seasons?.[season] || null;
   }
 
-  /** Overview doku anahtarı: masaüstünde büyük (4096) hazırsa onu, değilse önceden yüklü küçük olanı verir. */
-  overviewKey(season) {
-    const sm = this.seasonMeta(season);
-    if (!sm) return null;
-    let small = this._kucuk.get(season);
-    if (!small) this._kucuk.set(season, (small = mapKey(`cont3d_ov_${season}`, this.mapId)));
-    if (this.useBigOverview && sm.overviewSmall && sm.overview) {
-      const big = this._buyukKey(season);
-      const e = this.entries.get(big);
-      if (e?.state === 'ready' && this.scene.textures.exists(big)) {
-        e.lastUsed = performance.now();
-        return big;
-      }
-      if (!e || e.state === 'failed') this._enqueue(big, sm.overview, -1);  // en yüksek öncelik
-    }
-    return this.scene.textures.exists(small) ? small : null;
-  }
-
-  _buyukKey(season) {
-    let k = this._buyuk.get(season);
-    if (!k) this._buyuk.set(season, (k = `${this._ovLPrefix}${season}`));
-    return k;
-  }
-
   _levels(season) {
     const sm = this.seasonMeta(season);
     if (!sm?.tiles?.length) return null;
@@ -161,380 +127,384 @@ export class ContinentTileStreamer {
     return { hi, mid };
   }
 
+  /** Karonun dünyadaki çekirdek dikdörtgeni */
   _rect(level, t) {
-    const S = this.scene;
-    const kx = S.tacticalW / level.fullW;
-    const ky = S.tacticalH / level.fullH;
-    const pl = t.pl ?? 0, pt = t.pt ?? 0, pr = t.pr ?? 0, pb = t.pb ?? 0;
-    const legacy = t.pl === undefined ? 1.5 : 0;   // eski (taşmasız) karolar: eski +1.5 px örtüşme
-    return {
-      // çekirdek (görünürlük testi)
-      x0: t.x * kx, y0: t.y * ky, x1: (t.x + t.w) * kx, y1: (t.y + t.h) * ky,
-      // taşma dahil çizim dikdörtgeni
-      dx: (t.x - pl) * kx, dy: (t.y - pt) * ky,
-      dw: (t.w + pl + pr) * kx + legacy, dh: (t.h + pt + pb) * ky + legacy,
-    };
-  }
-
-  /** hi karo → örtüştüğü mid karolar (mevsim meta'sı başına bir kez hesaplanır) */
-  _midParents(lv) {
-    this._parentCache = this._parentCache || new WeakMap();
-    let m = this._parentCache.get(lv.hi.tiles);
-    if (m) return m;
-    m = new Map();
-    const f = lv.mid.fullW / lv.hi.fullW;
-    const g = lv.mid.fullH / lv.hi.fullH;
-    for (const t of lv.hi.tiles) {
-      const x0 = t.x * f, y0 = t.y * g, x1 = (t.x + t.w) * f, y1 = (t.y + t.h) * g;
-      m.set(t, lv.mid.tiles.filter((mt) => mt.x < x1 - 0.5 && mt.x + mt.w > x0 + 0.5 && mt.y < y1 - 0.5 && mt.y + mt.h > y0 + 0.5));
-    }
-    this._parentCache.set(lv.hi.tiles, m);
-    return m;
+    const kx = this.scene.tacticalW / level.fullW, ky = this.scene.tacticalH / level.fullH;
+    return { x0: t.x * kx, y0: t.y * ky, x1: (t.x + t.w) * kx, y1: (t.y + t.h) * ky };
   }
 
   _texKey(season, level, t) {
     return mapKey(`ct_${season}_${level.name}_${t.r}_${t.c}`, this.mapId);
   }
 
-  _enqueue(key, url, prio) {
-    let e = this.entries.get(key);
-    if (!e) {
-      e = { state: 'queued', url, abort: null, bytes: 0, retryAt: 0, lastUsed: performance.now(), prio };
-      this.entries.set(key, e);
-    } else if (e.state === 'queued') {
-      e.prio = Math.min(e.prio, prio);
-    } else if (e.state === 'failed' && performance.now() > e.retryAt) e.state = 'queued';
-    e.lastUsed = performance.now();
-    return e;
+  /** Hücreler: orta ve keskin karoların bütün sınırlarının ağı. Küçük haritalarda bir keskin karo iki orta karoya taşar. */
+  _izgaraKur(lv) {
+    const cizgi = (eksen, boy, tam) => {
+      const v = [0, 1];
+      for (const l of [lv?.hi, lv?.mid]) for (const t of l?.tiles || []) v.push(t[eksen] / l[tam], (t[eksen] + t[boy]) / l[tam]);
+      return v.sort((a, b) => a - b).filter((q, i) => q >= 0 && q <= 1 && (!i || q - v[i - 1] > 1e-5));
+    };
+    const X = cizgi('x', 'w', 'fullW'), Y = cizgi('y', 'h', 'fullH'), n = (X.length - 1) * (Y.length - 1);
+    const kutu = new Float64Array(n * 4), kose = new Float32Array((n + 1) * 12);
+    for (let i = 0; i <= n; i++) {
+      const c = i % (X.length - 1), r = Math.floor(i / (X.length - 1));
+      const [x0, y0, x1, y1] = i === n ? [0, 0, 1, 1] : [X[c], Y[r], X[c + 1], Y[r + 1]];      // son dörtgen: bütün harita
+      if (i < n) kutu.set([x0, y0, x1, y1], i * 4);
+      kose.set([x0, y0, x0, y1, x1, y1, x0, y0, x1, y1, x1, y0], i * 12);
+    }
+    return { n, kutu, kose };
+  }
+
+  /** Mevsimin karo tablosu: K[seviye][hücre] = karo | null; en[seviye] = o seviyede bütün haritanın eni (px), 0: yok */
+  _tablo(season) {
+    if (!season) return null;
+    let t = this.tablolar.get(season);
+    if (t !== undefined) return t;
+    this.tablolar.set(season, null);
+    const sm = this.seasonMeta(season);
+    if (!sm?.overview && !sm?.overviewSmall) return null;
+    const lv = this._levels(season), iz = this.izgara || (this.izgara = this._izgaraKur(lv)), T = this.scene.textures;
+    const kucuk = karoYap(mapKey(`cont3d_ov_${season}`, this.mapId), sm.overviewSmall || sm.overview, BIRIM, 0.5, 0.5);
+    if (T.exists(kucuk.key)) { kucuk.tex = T.get(kucuk.key).source[0].glTexture; kucuk.state = 'ready'; kucuk.phaser = true; }
+    else kucuk.state = 'queued';
+    kucuk.kucuk = true;
+    this.kucukler.push(kucuk);
+    t = {
+      K: [new Array(iz.n).fill(kucuk), null, null, null], en: [sm.overviewSmall ? 2048 : 4096, 0, 0, 0],
+      cur: new Uint8Array(iz.n), alt: new Uint8Array(iz.n), t0: new Float64Array(iz.n), gor: new Int32Array(iz.n), giris: -1,
+    };
+    if (!IS_MOBILE && sm.overviewSmall && sm.overview) {
+      const b = karoYap(mapKey(`cont3d_ovL_${season}`, this.mapId), sm.overview, BIRIM, 0.5, 0.5);
+      b.buyuk = true;
+      t.K[1] = new Array(iz.n).fill(b); t.en[1] = 4096;
+    }
+    for (const [s, l] of [[2, lv?.mid], [3, lv?.hi]]) {
+      if (!l || l.fullW < 1.1 * Math.max(...t.en)) continue;     // m2'de orta karo büyük genel bakıştan iri değil: atlanır
+      t.en[s] = l.fullW;
+      const dizi = t.K[s] = new Array(iz.n).fill(null);
+      for (const q of l.tiles) {
+        if (q.empty || !q.file) continue;
+        const pl = q.pl ?? 0, pt = q.pt ?? 0, w = q.w + pl + (q.pr ?? 0), h = q.h + pt + (q.pb ?? 0);
+        const k = karoYap(this._texKey(season, l, q), q.file, new Float32Array([l.fullW / w, l.fullH / h, (pl - q.x) / w, (pt - q.y) / h]), (q.x + q.w / 2) / l.fullW, (q.y + q.h / 2) / l.fullH);
+        k.keskin = s === 3;
+        const x0 = q.x / l.fullW, x1 = (q.x + q.w) / l.fullW, y0 = q.y / l.fullH, y1 = (q.y + q.h) / l.fullH;
+        for (let i = 0; i < iz.n; i++) {
+          const cx = (iz.kutu[i * 4] + iz.kutu[i * 4 + 2]) / 2, cy = (iz.kutu[i * 4 + 1] + iz.kutu[i * 4 + 3]) / 2;
+          if (cx > x0 && cx < x1 && cy > y0 && cy < y1) dizi[i] = k;
+        }
+      }
+    }
+    this.tablolar.set(season, t);
+    return t;
+  }
+
+  // -------------------------------------------------------------- istek ve indirme
+
+  /** Karo bu görünümde gerekiyor: yoksa sıraya girer. prio küçükse önce iner. */
+  _iste(k, prio, now) {
+    if (k.kucuk) k.prio = prio;
+    else {
+      if (k !== this.entries.get(k.key)) { this.entries.set(k.key, k); k.state = 'queued'; k.tex = null; }
+      k.prio = this.needed.has(k.key) ? Math.min(k.prio, prio) : prio;
+      this.needed.add(k.key);
+    }
+    if (k.state === 'failed' && now > k.retryAt) k.state = 'queued';
+    k.lastUsed = now;
+  }
+
+  _birak(k) {
+    if (k.tex && !k.phaser) this.scene.renderer.deleteTexture(k.tex);
+    if (k.dolan) this.scene.renderer.deleteTexture(k.dolan);
+    if (k.serit) for (let i = k.si; i < k.serit.length; i++) geriVer(k.serit[i]);
+    k.tex = k.dolan = k.serit = null; k.state = 'bos'; k.bytes = 0;
+    if (this.entries.get(k.key) === k) this.entries.delete(k.key);
   }
 
   _pump() {
-    if (this.active >= this.maxConcurrent) return;
-    let waiting = null;
-    for (const [k, e] of this.entries) if (e.state === 'queued') (waiting ||= []).push([k, e]);
-    if (!waiting) return;
-    waiting.sort((a, b) => a[1].prio - b[1].prio);
-    for (const [key, e] of waiting) {
-      if (this.active >= this.maxConcurrent) break;
-      // Kuyrukta beklerken gereksizleşen karo hiç başlatılmaz (overview anahtarları her zaman geçerli)
-      if (!key.startsWith(this._ovLPrefix) && !this.needed.has(key)) {
-        this.entries.delete(key);
-        continue;
+    while (this.active < this.maxConcurrent && this._yukle.length < 6) {
+      let en = null;
+      for (const k of this.kucukler) if (k.state === 'queued' && (!en || k.prio < en.prio)) en = k;
+      for (const k of this.entries.values()) {
+        if (k.state !== 'queued') continue;
+        if (!this.needed.has(k.key)) this.entries.delete(k.key);     // kuyrukta beklerken gereksizleşti: hiç başlatılmaz
+        else if (!en || k.prio < en.prio) en = k;
       }
-      this._start(key, e);
+      if (!en) return;
+      this._start(en);
     }
   }
 
-  _start(key, e) {
-    e.state = 'loading';
+  _start(k) {
+    k.state = 'loading';
     this.active++;
-    e.abort = new AbortController();
-    this._cek(e.url, e.abort.signal).then((img) => this._geldi(key, e, img), () => this._geldi(key, e, null));
-  }
-
-  _geldi(key, e, img) {
-    this.active = Math.max(0, this.active - 1);
-    e.abort = null;
-    if (e.cancelled || this.entries.get(key) !== e) img?.close();
-    else if (img && this.scene.sys?.isActive() !== false) {
-      // 'uploading': çözüldü, GPU'ya yüklenmeyi bekliyor (silinemez; yarış yok)
-      e.state = 'uploading';
-      this._yukle.push({ key, e, img });
-    } else {
-      img?.close();
-      e.state = 'failed';
-      e.retryAt = performance.now() + RETRY_MS;
-    }
-    if (!this._destroyed) this._pump();
+    const id = k.id = ++sonId;
+    const bitti = (v) => {
+      this.active--;
+      if (this._destroyed || k.id !== id) { v?.serit.forEach(geriVer); return; }
+      if (v?.kara) this._kara = v.kara;
+      if (v) { k.state = 'uploading'; k.w = v.w; k.h = v.h; k.serit = v.serit; k.si = k.satir = 0; this._yukle.push(k); }
+      else { k.state = 'failed'; k.retryAt = performance.now() + RETRY_MS; }
+      this._pump();
+    };
+    karoIste(k.url, id, k.kucuk && !this._kara).then(bitti, () => bitti(null));
   }
 
   /** Bütün hatlar doluyken inen ama artık istenmeyen karonun indirmesini kes: sıra gerekli olana geçsin */
   _iptal(now) {
     if (this.active < this.maxConcurrent) return;
-    for (const [k, e] of this.entries) {
-      if (e.state !== 'loading' || this.needed.has(k) || k.startsWith(this._ovLPrefix) || now - e.lastUsed < ABORT_MS) continue;
-      e.cancelled = true;
-      this.entries.delete(k);
-      e.abort?.abort();
+    for (const k of this.entries.values()) {
+      if (k.state !== 'loading' || this.needed.has(k.key) || now - k.lastUsed < ABORT_MS) continue;
+      isci?.postMessage({ id: k.id, birak: true });
+      k.id = 0;
+      this._birak(k);
     }
   }
 
-  _drop(key) {
-    const e = this.entries.get(key);
-    if (!e || e.state === 'loading' || e.state === 'uploading') return false;   // yüklenmekte olan karo silinmez (yarış yok)
-    for (const [sk, spr] of this.sprites) {
-      if (sk.endsWith(`|${key}`)) { spr.destroy(); this.sprites.delete(sk); this._shownAt.delete(sk); this._fading.delete(sk); }
+  /** Çözülmüş karoların şeritlerini kare bütçesi kadar dokuya yaz. Karede bir kez, sahne döngüsünden. */
+  drain() {
+    const now = performance.now(), fp = this.scene._fpAsleep, Y = this._yukle, R = this.scene.renderer;
+    if (!fp) {
+      if (now - this._sonCagri > 1000) this._bekle = now + DONUS_MS;
+      this._sonCagri = now;
     }
-    if (e.state === 'ready' && this.scene.textures.exists(key)) this.scene.textures.remove(key);
-    this.entries.delete(key);
-    return true;
-  }
-
-  _evict(keepOverviews) {
-    const now = performance.now();
-    this._iptal(now);
-    let resident = 0, bytes = 0;
-    for (const [k, e] of this.entries) if (!k.startsWith(this._ovLPrefix) && (e.state === 'ready' || e.state === 'loading' || e.state === 'uploading')) resident++;
-    // Büyük overview: yalnız etkin/geçiş mevsimleri tutulur
-    for (const [k, e] of [...this.entries]) {
-      if (k.startsWith(this._ovLPrefix) && !keepOverviews.has(k) && e.state !== 'loading' && e.state !== 'uploading') {
-        // overviewImg hâlâ bu dokuyu gösteriyorsa önce küçük olana döndürülmüş olmalı
-        const S = this.scene;
-        if (S.overviewImg?.texture?.key === k || S.overviewBlendImg?.texture?.key === k) continue;
-        this._drop(k);
+    if (!Y.length || !R?.gl || (!fp && now < this._bekle)) return;
+    const frame = this.scene.game?.loop?.frame ?? 0;
+    if (frame === this._uploadFrame && !fp) return;   // komutan gözünde oyun karesi ilerlemez
+    this._uploadFrame = frame;
+    const butce = Math.min(fp ? 3 : 99, this.scene.power?.q?.uploadMs ?? (IS_MOBILE ? 3 : 6)), gl = R.gl;
+    gl.activeTexture(gl.TEXTURE0);
+    const onceki = gl.getParameter(gl.TEXTURE_BINDING_2D), carp = gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL);
+    let bayt = 0, adet = 0;
+    do {
+      let j = 0;                                      // yarım kalan önce biter; sonra en gerekli olan
+      if (!Y[0].si) for (let i = 1; i < Y.length; i++) if (Y[i].prio < Y[j].prio) j = i;
+      const k = Y[j];
+      if (j) { Y[j] = Y[0]; Y[0] = k; }
+      if (!k.si && !k.kucuk && !this.needed.has(k.key) && now - k.lastUsed > ABORT_MS) { Y.shift(); this._birak(k); continue; }
+      if (!k.dolan) k.dolan = R.createTexture2D(0, gl.LINEAR, gl.LINEAR, gl.CLAMP_TO_EDGE, gl.CLAMP_TO_EDGE, gl.RGBA, null, k.w, k.h, true, true, false);
+      const s = k.serit[k.si], sh = s.length / (4 * k.w);
+      gl.bindTexture(gl.TEXTURE_2D, k.dolan.webGLTexture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);      // şerit zaten alfayla çarpılı (createTexture2D bu ayarı açar)
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, k.satir, k.w, sh, gl.RGBA, gl.UNSIGNED_BYTE, s);
+      k.satir += sh;
+      bayt += s.length;
+      geriVer(s);
+      adet++;
+      if (++k.si === k.serit.length) {
+        Y.shift();
+        k.tex = k.dolan; k.dolan = k.serit = null;
+        k.bytes = k.w * k.h * 4;
+        k.state = 'ready';
       }
+    } while (Y.length && bayt < KARE_BAYT && (performance.now() - now) * (1 + 1 / Math.max(1, adet)) < butce);   // sıradaki şerit de bütçeye sığmalı
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, carp);
+    gl.bindTexture(gl.TEXTURE_2D, onceki);
+  }
+
+  /** Ekran kartı bağlantısı yenilendi: Phaser boş dokuları geri kurar, içlerini doldurmak için karolar yeniden iner */
+  _geriYukle() {
+    for (const k of [...this.kucukler, ...this.entries.values()]) {
+      if (k.phaser || (k.state !== 'ready' && k.state !== 'uploading')) continue;
+      this._birak(k);
+      if (k.kucuk) k.state = 'queued';
     }
-    this._evictHi(now);
-    for (const e of this.entries.values()) bytes += e.bytes;
-    if (resident <= this.budget && bytes <= this.maxBytes) return;
-    const cands = [];
-    for (const [k, e] of this.entries) {
-      if (k.startsWith(this._ovLPrefix) || this.needed.has(k)) continue;
-      if (e.state !== 'ready') continue;
-      cands.push([k, e]);
+    this._yukle.length = 0;
+  }
+
+  /** Bütçe aşıldıysa en eski görünmeyen karolar atılır */
+  _at(now) {
+    this._sonAt = now;
+    this._iptal(now);
+    const enCok = (this.scene.power?.q?.hiTiles ?? true) ? this.maxBytes : this.maxBytes / 2;      // keskin karo kapalıysa kart da zayıftır
+    let sayi = 0, hi = 0, bayt = 0;
+    for (const k of this.entries.values()) {
+      if (k.buyuk && k.state === 'ready' && now - k.lastUsed > 20000) { this._birak(k); continue; }     // başka mevsimin büyük genel bakışı
+      if (!k.buyuk && k.state !== 'queued' && k.state !== 'failed') { sayi++; if (k.keskin) hi++; }
+      bayt += k.bytes;
     }
-    cands.sort((a, b) => a[1].lastUsed - b[1].lastUsed);
-    for (const [k, e] of cands) {
-      if (resident <= this.budget && bytes <= this.maxBytes) break;
-      if (now - e.lastUsed < EVICT_GRACE_MS && resident <= this.budget * 1.25 && bytes <= this.maxBytes * 1.15) break;
-      if (this._drop(k)) { resident--; bytes -= e.bytes; }
+    for (;;) {
+      const cokHi = hi > this.hiBudget, cok = sayi > this.budget || bayt > enCok;
+      if (!cok && !cokHi) return;
+      let en = null;
+      for (const k of this.entries.values()) if (k.state === 'ready' && !this.needed.has(k.key) && (cok || k.keskin) && (!en || k.lastUsed < en.lastUsed)) en = k;
+      if (!en || (now - en.lastUsed < EVICT_GRACE_MS && hi <= this.hiBudget * 1.25 && sayi <= this.budget * 1.25 && bayt <= enCok * 1.15)) return;
+      if (!en.buyuk) { sayi--; if (en.keskin) hi--; }
+      bayt -= en.bytes;
+      this._birak(en);
     }
   }
 
-  _evictHi(now) {
-    let hi = 0;
-    const cands = [];
-    for (const [k, e] of this.entries) {
-      if (!k.includes('_h_') || k.startsWith(this._ovLPrefix)) continue;
-      if (e.state === 'ready' || e.state === 'loading' || e.state === 'uploading') hi++;
-      if (e.state === 'ready' && !this.needed.has(k)) cands.push([k, e]);
-    }
-    if (hi <= this.hiBudget) return;
-    cands.sort((a, b) => a[1].lastUsed - b[1].lastUsed);
-    for (const [k, e] of cands) {
-      if (hi <= this.hiBudget) break;
-      if (now - e.lastUsed < EVICT_GRACE_MS && hi <= this.hiBudget * 1.25) break;
-      if (this._drop(k)) hi--;
-    }
-  }
-
-  /** İmza alanı: değiştiyse yazar, 0 döner */
-  _koy(i, v) {
-    if (this._son[i] === v) return 1;
-    this._son[i] = v;
-    return 0;
-  }
+  // -------------------------------------------------------------- yerleşim
 
   /**
-   * @param base     etkin mevsim (alfa 1)
-   * @param blend    geçiş mevsimi (alfa a) veya null
-   * @param a        geçiş alfası
+   * @param base     etkin mevsim
+   * @param blend    geçiş mevsimi (oranı a) veya null
    * @param night    gece katmanı anahtarı ('<mevsim>_n') veya null
-   * @param nightA   gece katmanı alfası (0 gündüz … 1 tam gece; şafak/alacakaranlıkta yumuşak geçiş)
+   * @param nightA   gecenin oranı (0 gündüz … 1 tam gece)
    */
   update(base, blend, a, night = null, nightA = 0) {
-    const S = this.scene;
-    const cam = S.cameras?.main;
-    if (!cam || !S.tacticalW) return;
-    this.drain();
-    const view = cam.worldView;
-    const dpr = (S.game?.canvas?.width && S.scale?.width) ? S.game.canvas.width / S.scale.width : 1;
-    const ze = cam.zoom * dpr;
-    const nightOn = !!(night && nightA > 0.002 && this.seasonMeta(night));
+    const g = this._giren, img = this.scene.overviewImg;
+    g.base = base; g.blend = blend; g.a = a; g.night = night; g.nightA = nightA;
+    if (this.zemin && img && img !== this._sahip) { this._sahip = img; img.renderWebGL = this._ciz; }     // zemini bu görüntünün sırasında çiz
+    if (this.scene._fpAsleep) this._yerles();         // komutan gözündeyken çizim yok: dönülecek yerin karoları yine de hazır tutulur
+  }
+
+  /** Katmanın genel bakışı var mı; sonradan geldiyse yumuşakça girer (0..1) */
+  _giris(t, now) {
+    if (!t.K[0][0].tex) { t.giris = 0; return 0; }
+    if (t.giris === 0) t.giris = now;
+    return t.giris < 0 ? 1 : easeFade((now - t.giris) / GIRIS_MS);
+  }
+
+  /** Görünümün istediği seviye: 0 küçük, 1 büyük genel bakış, 2 orta, 3 keskin karo. px: ekranda bütün haritanın eni */
+  _seviye(t, px) {
+    const keskinVar = this.scene.power?.q?.hiTiles ?? true;
+    let s = 0;
+    for (let k = 1; k < 4; k++) {
+      if (!t.en[k] || (k === 3 && !keskinVar)) continue;
+      if (px <= t.en[s] * (k <= this._sev ? GERI : SWITCH)) break;
+      s = k;
+    }
+    return (this._sev = s);
+  }
+
+  _yerles() {
+    const S = this.scene, cam = S.cameras?.main, g = this._giren, now = performance.now(), W = S.tacticalW, H = S.tacticalH;
+    if (!cam || !W || !g.base) return;
+    const tur = ++this._tur, kb = this.kat[0], kx = this.kat[1], kn = this.kat[2], view = cam.worldView;
+    this.needed.clear();
+    // Katmanlar. Genel bakışı daha inmemiş mevsim gösterilemez: taban için son gösterilen mevsim durur
+    const taban = this._tablo(g.base), gecis = g.blend && g.blend !== g.base ? this._tablo(g.blend) : null, gece = g.night ? this._tablo(g.night) : null;
+    for (const t of this.kucukler) t.prio = 1e6;
+    if (taban) { this._iste(taban.K[0][0], -3e4, now); if (taban.K[0][0].tex) this._taban = taban; } else this._taban = null;
+    if (gecis) this._iste(gecis.K[0][0], -2e4, now);
+    if (gece) this._iste(gece.K[0][0], -2e4, now);
+    kn.a = gece ? this._giris(gece, now) * g.nightA : 0;
+    kn.tab = kn.a > 0.002 ? gece : null;
+    kx.a = gecis && this.zemin?.benek ? this._giris(gecis, now) * g.a : 0;
     // Tam gecede gündüz karoları tamamen örtülür: istenmez, bütçe gece karolarına kalır
-    const dayOn = !(nightOn && nightA >= 0.995 && this._nightReady);
-    const alphaOf = this._alfa || (this._alfa = { b: 1, x: 0, n: 0 });
-    alphaOf.x = a; alphaOf.n = nightA;
-    const xOn = dayOn && blend && blend !== base;
+    const gunduz = kn.a < TAM_GECE;
+    // Geçiş tamamsa (kışın son üçte biri) eski mevsim hiç görünmez; tabanın genel bakışı daha inmediyse de yenisi gösterilir
+    const bitti = gecis && gecis.K[0][0].tex && ((kx.a > 0.998 && !this.ters) || !this._taban);
+    kb.tab = !gunduz ? null : bitti ? gecis : this._taban;
+    kx.tab = gunduz && kb.tab && kx.a > 0.002 && !bitti ? gecis : null;
+    if (!gunduz) kn.a = 1;
+    const asil = kb.tab || kn.tab;
+    if (!asil) { this._pump(); return; }
 
-    // Yerleşimi belirleyen her şey; biri bile değişmediyse yalnız alfalar güncellenir
-    const son = this._son, ad = this._sonAd;
-    const same = this._koy(0, S.tacticalW) & this._koy(1, S.tacticalH) & this._koy(2, Math.round(view.x / 64)) & this._koy(3, Math.round(view.y / 64))
-      & this._koy(4, Math.round(view.width / 64)) & this._koy(5, Math.round(view.height / 64)) & this._koy(6, Math.round(ze * 1000))
-      & this._koy(7, this.readyTick) & this._koy(8, this._fadeTick) & this._koy(9, dayOn ? 1 : 0) & this._koy(10, xOn ? 1 : 0) & this._koy(11, nightOn ? 1 : 0);
-    const adAyni = ad[0] === base && ad[1] === blend && ad[2] === night;
-    ad[0] = base; ad[1] = blend; ad[2] = night;
-    if (same && adAyni && son[0]) {
-      if (this._fading.size) this._stepFades(alphaOf);
-      // Yalnız alfa değişti: mevcut geçiş / gece karolarının saydamlığını güncelle
-      for (const [sk, spr] of this.sprites) {
-        if (!spr.visible || this._fading.has(sk)) continue;
-        const id = sk[0];
-        if (id !== 'b') spr.setAlpha(alphaOf[id] ?? 1);
+    const dpr = (S.game?.canvas?.width && S.scale?.width) ? S.game.canvas.width / S.scale.width : 1;
+    const sev = this._seviye(asil, cam.zoom * dpr * W);
+    const vx0 = view.x / W, vy0 = view.y / H, vx1 = view.right / W, vy1 = view.bottom / H;
+    const mx = (vx1 - vx0) * MARGIN, my = (vy1 - vy0) * MARGIN, cx = (vx0 + vx1) / 2, cy = (vy0 + vy1) / 2;
+    const { n, kutu } = this.izgara;
+    let suzulen = 0;
+    for (let j = 0; j < 3; j++) {
+      const t = this.kat[j].tab;
+      if (!t) continue;
+      // Öncelik: ekranda payı büyük olan katman ve ekranın ortasına yakın hücre önce iner
+      const pay = j === 2 ? kn.a : (1 - kn.a) * (j ? (this.ters ? 1 - kx.a : kx.a) : kx.tab ? (this.ters ? kx.a : 1 - kx.a) : 1);
+      const oncelik = (1 - pay) * 6000;
+      if (sev && t.K[1]) this._iste(t.K[1][0], sev === 1 ? oncelik : 3e4, now);
+      for (let i = 0, o = 0; i < n; i++, o += 4) {
+        const x0 = kutu[o], y0 = kutu[o + 1], x1 = kutu[o + 2], y1 = kutu[o + 3];
+        if (x1 < vx0 - mx || x0 > vx1 + mx || y1 < vy0 - my || y0 > vy1 + my) continue;
+        let s = sev;
+        while (s > 1 && !t.K[s]?.[i]) s--;            // boş karo (açık deniz): alt seviyeden okunur
+        if (s === 1 && !t.K[1]) s = 0;
+        const gorunur = x1 > vx0 && x0 < vx1 && y1 > vy0 && y0 < vy1;
+        if (s > 1) {
+          const k = t.K[s][i], dx = (k.x - cx) * W, dy = (k.y - cy) * H;
+          this._iste(k, oncelik + Math.sqrt(dx * dx + dy * dy) + (gorunur ? 0 : 1e4), now);
+        }
+        if (gorunur) suzulen += this._hucre(t, i, s, now, tur);
       }
-      // Kamera dururken de bekleme süresi dolan fazla karoları zamanlı olarak at (bütçe aşılı kalmasın)
-      const now = performance.now();
-      if (now - (this._lastEvict || 0) > 600) {
-        this._lastEvict = now;
-        this._evict(this._keepOv || (this._keepOv = new Set()));
-      }
-      this._pump();
-      return;
     }
-    const layers = [];
-    if (dayOn) {
-      layers.push({ id: 'b', season: base, alpha: 1, depth: 3 });
-      if (xOn) layers.push({ id: 'x', season: blend, alpha: a, depth: 3.5 });
-    }
-    if (nightOn) layers.push({ id: 'n', season: night, alpha: nightA, depth: 3.7 });
-    // Uzaklaşırken yeni (daha kaba) karo keskin olanın yerine geçer: belirme geçişi yapılmaz (bulanık yanıp sönme olmaz)
-    const zoomingOut = this._lastZe !== undefined && ze < this._lastZe * 0.995;
-    this._lastZe = ze;
-
-    const mx = view.width * MARGIN, my = view.height * MARGIN;
-    const vx0 = view.x - mx, vy0 = view.y - my, vx1 = view.right + mx, vy1 = view.bottom + my;
-    const cx = view.centerX, cy = view.centerY;
-    const show = new Set();
-    this.needed = new Set();
-    const keepOv = new Set();
-
-    let nightTiles = 0, nightReadyTiles = 0;
-    layers.forEach((L, li) => {
-      if (this.useBigOverview) keepOv.add(`${this._ovLPrefix}${L.season}`);
-      const lv = this._levels(L.season);
-      if (!lv) return;
-      const sm = this.seasonMeta(L.season);
-      const ovDensity = (this.useBigOverview && sm.overviewSmall ? 4096 : 2048) / S.tacticalW;
-      if (ze <= ovDensity * SWITCH) return;   // overview yeterli
-      const midDensity = lv.mid ? lv.mid.fullW / S.tacticalW : 0;
-      const useHi = !lv.mid || ze > midDensity * SWITCH;
-
-      const visible = (level) => level.tiles.filter((t) => {
-        if (t.empty || !t.file) return false;
-        const r = this._rect(level, t);
-        return r.x1 >= vx0 && r.x0 <= vx1 && r.y1 >= vy0 && r.y0 <= vy1;
-      });
-      const want = (level, t) => {
-        const key = this._texKey(L.season, level, t);
-        const r = this._rect(level, t);
-        const d = Math.hypot((r.x0 + r.x1) / 2 - cx, (r.y0 + r.y1) / 2 - cy);
-        this.needed.add(key);
-        // Öncelik: gece geçişinde baskın katman önce yüklensin
-        const pr = L.id === 'n' ? (nightA > 0.5 ? 0 : 2) : (L.id === 'b' ? (nightA > 0.5 ? 1 : 0) : 3);
-        const e = this._enqueue(key, t.file, pr * 1e7 + d);
-        if (L.id === 'n') { nightTiles++; if (e.state === 'ready') nightReadyTiles++; }
-        return { key, e, r };
-      };
-      const display = (key, r) => show.add(JSON.stringify([L.id, key, r.dx, r.dy, r.dw, r.dh]));
-
-      if (!useHi) {
-        for (const t of visible(lv.mid)) {
-          const w = want(lv.mid, t);
-          if (w.e.state === 'ready') display(w.key, w.r);
-        }
-        return;
-      }
-      const his = visible(lv.hi);
-      if (!lv.mid) {
-        for (const t of his) {
-          const w = want(lv.hi, t);
-          if (w.e.state === 'ready') display(w.key, w.r);
-        }
-        return;
-      }
-      // hi seviyesi: mid ebeveyn(ler) piksel örtüşmesiyle bulunur (mid = hi görüntüsünün 2× küçültülmüşü).
-      // 8 kişilikte (hi 8×6, mid 4×3) her mid tam 2×2 hi kapsar; küçük haritalarda (ör. m6 hi 7×5, mid 5×5)
-      // bir hi karo iki mid karoya taşabilir → her iki ebeveynin grubuna da girer.
-      // Bir ebeveynin çocuklarının hepsi hazırsa hi gösterilir, değilse yedek olarak mid gösterilir.
-      const parentsOf = this._midParents(lv);
-      const byParent = new Map();
-      for (const t of his) {
-        const w = want(lv.hi, t);
-        for (const mt of parentsOf.get(t) || []) {
-          if (!byParent.has(mt)) byParent.set(mt, []);
-          byParent.get(mt).push(w);
-        }
-      }
-      for (const [mt, kids] of byParent) {
-        const mk = !mt.empty && mt.file ? this._texKey(L.season, lv.mid, mt) : null;
-        const me = mk ? this.entries.get(mk) : null;
-        if (kids.every((k) => k.e.state === 'ready')) {
-          for (const k of kids) display(k.key, k.r);
-          // Keskin karolar belirirken altındaki orta seviye karo da kalsın (arada bulanık overview görünmesin)
-          if (kids.some((k) => this._isFading(`${L.id}|${k.key}`)) && me?.state === 'ready') {
-            this.needed.add(mk);
-            me.lastUsed = performance.now();
-            display(mk, this._rect(lv.mid, mt));
-          }
-          continue;
-        }
-        if (me?.state === 'ready') {
-          this.needed.add(mk);
-          me.lastUsed = performance.now();
-          display(mk, this._rect(lv.mid, mt));
-        } else {
-          for (const k of kids) if (k.e.state === 'ready') display(k.key, k.r);
-        }
-      }
-    });
-
-    // Sprite eşitle: gösterilecekleri oluştur/göster, diğerlerini gizle
-    const shownKeys = new Set();
-    const layerById = Object.fromEntries(layers.map((L) => [L.id, L]));
-    for (const s of show) {
-      const [lid, key, dx, dy, dw, dh] = JSON.parse(s);
-      const L = layerById[lid];
-      const sk = `${lid}|${key}`;
-      shownKeys.add(sk);
-      let spr = this.sprites.get(sk);
-      if (!spr || !spr.active) {
-        // Aynı doku başka katman kimliğiyle zaten ekrandaysa (mevsim sınırında taban 'b' ↔ geçiş 'x' yer değiştirir)
-        // sprite'ı yeni kimliğe taşı: yeniden oluşturup 0'dan belirtmek tüm karoları bir an saydamlaştırıp
-        // alttaki bulanık overview'u gösteriyordu (sınırda yanıp sönme).
-        for (const olid of ['b', 'x', 'n']) {
-          if (olid === lid) continue;
-          const osk = `${olid}|${key}`;
-          const ospr = this.sprites.get(osk);
-          if (!ospr || !ospr.active || shownKeys.has(osk)) continue;
-          this.sprites.delete(osk);
-          this.sprites.set(sk, ospr);
-          if (this._shownAt.has(osk)) { this._shownAt.set(sk, this._shownAt.get(osk)); this._shownAt.delete(osk); }
-          if (this._fading.delete(osk)) this._fading.add(sk);
-          spr = ospr;
-          break;
-        }
-      }
-      if (!spr || !spr.active) {
-        if (!S.textures.exists(key)) continue;
-        spr = S.add.image(dx, dy, key).setOrigin(0, 0);
-        this.sprites.set(sk, spr);
-      }
-      const isHi = key.includes('_h_');
-      const wasVisible = spr.visible && this._shownAt.has(sk);
-      if (!wasVisible) {
-        this._shownAt.set(sk, zoomingOut ? -1e9 : performance.now());
-        if (!zoomingOut) this._fading.add(sk);
-      }
-      const fk = this._fading.has(sk) ? easeFade((performance.now() - this._shownAt.get(sk)) / FADE_MS) : 1;
-      spr.setPosition(dx, dy).setDisplaySize(dw, dh)
-        .setDepth(L.depth + (isHi ? 0.1 : 0))
-        .setAlpha(L.alpha * fk).setVisible(true);
-      const e = this.entries.get(key);
-      if (e) e.lastUsed = performance.now();
-    }
-    for (const [sk, spr] of this.sprites) {
-      if (!shownKeys.has(sk) && spr.visible) { spr.setVisible(false); this._shownAt.delete(sk); this._fading.delete(sk); }
-    }
-    // Gece katmanı görünümü tamamen kaplıyorsa (tüm karolar hazır) gündüz katmanı bırakılabilir
-    this._nightReady = nightOn && nightTiles > 0 && nightReadyTiles === nightTiles;
-    this._keepOv = keepOv;
-    this._lastEvict = performance.now();
-    this._evict(keepOv);
+    this._fading.size = suzulen;
+    this._tekMi();
+    if (now - this._sonAt > 400) this._at(now);
+    if (now > this._bekle) this._hepsiniIste(now);
     this._pump();
+  }
+
+  /** Hücrenin göstereceği doku: istenen seviye hazır değilse eldeki daha keskini, o da yoksa daha kabası. Süzülüyorsa 1 döner. */
+  _hucre(t, i, s, now, tur) {
+    const K = t.K;
+    let en = s;
+    if (!hazir(K, en, i)) {
+      en = 0;
+      for (let k = s + 1; k < 4; k++) if (hazir(K, k, i)) { en = k; break; }
+      if (!en) for (let k = s - 1; k > 0; k--) if (hazir(K, k, i)) { en = k; break; }
+    }
+    // Görünüme yeni giren (ya da dokusu elinden alınan) hücre beklemeden en iyisini gösterir
+    if (t.gor[i] !== tur - 1 || !hazir(K, t.cur[i], i)) { t.cur[i] = t.alt[i] = en; t.t0[i] = -1e9; }
+    else if (en !== t.cur[i] && now - t.t0[i] >= FADE_MS) { t.alt[i] = t.cur[i]; t.cur[i] = en; t.t0[i] = now; }
+    t.gor[i] = tur;
+    const suz = now - t.t0[i] < FADE_MS;
+    if (!suz || !hazir(K, t.alt[i], i)) t.alt[i] = t.cur[i];      // komşu katman süzülürken de okunur: hep geçerli olmalı
+    if (t.cur[i]) this._iste(K[t.cur[i]][i], 5e4, now);          // ekrandaki doku atılmasın
+    if (t.alt[i] !== t.cur[i] && t.alt[i]) this._iste(K[t.alt[i]][i], 5e4, now);
+    return suz ? 1 : 0;
+  }
+
+  /** Bütün görünen hücreler aynı genel bakışı gösteriyorsa bütün harita tek dörtgendir (uzak bakış) */
+  _tekMi() {
+    this.tekParca = false;
+    if (this._fading.size) return;
+    let ilk = -1;
+    for (let i = 0; i < this.izgara.n; i++) {
+      if (!this.gorunur(i)) continue;
+      if (ilk < 0) ilk = i;
+      for (let j = 0; j < 3; j++) { const t = this.kat[j].tab; if (t && (t.cur[i] > 1 || t.cur[i] !== t.cur[ilk])) return; }
+    }
+    this.ilkHucre = ilk;
+    this.tekParca = ilk >= 0;
+  }
+
+  /** Bu dünya dikdörtgeninde deniz görünüyor mu? Görünmüyorsa altındaki iki tam ekran deniz katmanı boyanmaz. */
+  denizVar(x0, y0, x1, y1) {
+    const W = this.scene.tacticalW, H = this.scene.tacticalH, K = this._kara;
+    if (!K || !(this.kat[0].tab || this.kat[2].tab)) return true;
+    // İki göz pay: kamera bu kare içinde biraz daha kayabilir
+    const c0 = Math.floor((x0 / W) * KARA_W) - 2, c1 = Math.floor((x1 / W) * KARA_W) + 2, r0 = Math.floor((y0 / H) * KARA_H) - 2, r1 = Math.floor((y1 / H) * KARA_H) + 2;
+    if (c0 < 0 || r0 < 0 || c1 >= KARA_W || r1 >= KARA_H) return true;
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) if (!K[r * KARA_W + c]) return true;
+    return false;
+  }
+
+  gorunur(i) {
+    return (this.kat[0].tab || this.kat[2].tab).gor[i] === this._tur;
+  }
+
+  /** Hücrenin üç katmanının süzülme oranları F'ye; süzülen yoksa false */
+  belirme(i, F) {
+    let v = false;
+    for (let j = 0; j < 3; j++) {
+      const t = this.kat[j].tab, f = t ? easeFade((performance.now() - t.t0[i]) / FADE_MS) : 1;
+      F[j] = f;
+      if (f < 1) v = true;
+    }
+    return v;
+  }
+
+  /** Boş anda öteki mevsimlerin küçük genel bakışları da iner: geçiş başlarken beklenmez */
+  _hepsiniIste(now) {
+    if (this._sonrakiler || this.active || this._yukle.length) return;
+    this._sonrakiler = now;
+    for (const s of Object.keys(this.meta?.seasons || {})) this._tablo(s);
+    for (const s of Object.keys(this.meta?.nights || {})) this._tablo(`${s}_n`);
   }
 
   destroy() {
     this._destroyed = true;
     this.scene.renderer?.off?.('restorewebgl', this._onRestore);
-    for (const q of this._yukle) q.img.close();
+    if (this._sahip) delete this._sahip.renderWebGL;
+    this._sahip = null;
+    for (const k of [...this.entries.values(), ...this.kucukler]) { if (k.state === 'loading') isci?.postMessage({ id: k.id, birak: true }); this._birak(k); }
     this._yukle.length = 0;
-    for (const spr of this.sprites.values()) spr.destroy();
-    this.sprites.clear();
-    for (const [k, e] of this.entries) {
-      if (e.state === 'loading' || e.state === 'uploading') { e.cancelled = true; e.abort?.abort(); }
-      else if (e.state === 'ready' && this.scene.textures.exists(k)) this.scene.textures.remove(k);
-    }
     this.entries.clear();
     this.needed.clear();
+    this.tablolar.clear();
+    this.zemin?.destroy();
   }
 }
