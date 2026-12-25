@@ -139,7 +139,7 @@ export default {
     this.selBox = null;
     this.selBoxGfx?.clear().setVisible(false);
     this._hideSelBoxHud();
-    for (const u of this.unitSprites.values()) u.prevRing.setVisible(false);
+    for (const u of this.unitSprites.values()) { u.kutuda = false; u.prevRing.setVisible(false); }
     if (this.demolishPreviewIds.size > 0) {
       this.demolishPreviewIds.clear();
       this.syncDemolishVisuals();
@@ -158,9 +158,10 @@ export default {
     let uCount = 0;
     const byKind = { soldier: 0, paladin: 0, archer: 0, knight: 0 };
     for (const u of this.unitSprites.values()) {
-      const inside = u.ownerId === store.myPlayerId && u.spr.visible &&
+      const inside = u.ownerId === store.myPlayerId && cam.zoom >= 0.11 &&      // düşük kademede asker yerine sancak görünür: yine de seçilir
         u.curX >= x0 && u.curX <= x1 && (u.curY - u.h * 0.35) >= y0 && (u.curY - u.h * 0.35) <= y1;
-      u.prevRing.setVisible(inside);
+      u.kutuda = inside;
+      u.prevRing.setVisible(inside && u.spr.visible);
       if (inside) { uCount++; byKind[u.kind] = (byKind[u.kind] || 0) + 1; }
     }
 
@@ -219,7 +220,7 @@ export default {
     if (!this.selBox) return;
     const pickedUnits = [];
     for (const u of this.unitSprites.values()) {
-      if (u.prevRing.visible && u.ownerId === store.myPlayerId) pickedUnits.push(u.id);
+      if (u.kutuda && u.ownerId === store.myPlayerId) pickedUnits.push(u.id);
     }
     const pickedStructs = [...this.demolishPreviewIds];
     this._cancelSelBox();
@@ -751,7 +752,7 @@ export default {
       }
 
       // Uzak kıta görünümünde dost Stratejik Ordu Önizleme Sancağına tıklama -> Bölüğü anında seç!
-      if (this.cameras.main.zoom < 0.175) {
+      if (this._armyMarkerHits?.length) {
         const ownMarker = this._pickArmyMarkerAt(wp.x, wp.y, 'own');
         if (ownMarker && ownMarker.unitIds.length > 0) {
           store.selectedStructIds.clear();

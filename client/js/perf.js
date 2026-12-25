@@ -25,6 +25,8 @@ const TABLE = {
   clouds:     ['g', true,  true,     false, false],   // kayan bulut gölgesi
   backdrop:   ['g', true,  false,    false, false],   // CSS backdrop-filter
   res:        ['g', 1,     0.9,      0.75,  0.6],     // çizim çözünürlüğü / ekran
+  birimZoom:  ['x', 0.11,  0.11,     0.15,  0.2],     // bu yakınlığın altında asker yerine ordu sancağı
+  detayZoom:  ['x', 0,     0.15,     0.24,  0.32],    // altında kule meşalesi, küçük haleler ve asker gölgesi çizilmez (3-6 px)
   uploadMs:   ['c', 8,     6,        4,     3],       // kare başına dokuya yükleme bütçesi
   farAnim:    ['c', 1,     2,        3,     4],       // uzak birlik kaç karede bir canlanır
 };
@@ -50,11 +52,11 @@ export function getSavedProfile() {
   return v !== 'auto' ? v : IS_MOBILE ? 'balanced' : 'high';
 }
 
-/** Kart adından ilk tahmin: [kademe, güçlü mü]. Güçlü kartta düşüş için çok daha uzun kanıt aranır. */
+/** Kart adından ilk tahmin: [kademe, güçlü mü]. Güçlü kartta ekran kartı kademesi inmeden çok daha uzun kanıt aranır. */
 function guessGpu(name) {
   const s = name.toLowerCase();
   if (/swiftshader|llvmpipe|softpipe|basic render|software/.test(s)) return [3, false];
-  if (/rtx|gtx 1[06][5-8]0|radeon rx [5-9]\d{3}|radeon pro|apple m\d|arc\(?t?m?\)? [ab]\d/.test(s)) return [0, true];
+  if (/rtx|gtx (10[678]|166)0|radeon rx [5-9]\d{3}|radeon pro|apple m\d|arc\(?t?m?\)? [ab]\d/.test(s)) return [0, true];
   if (/intel/.test(s) && /hd graphics|uhd graphics|gma/.test(s)) return [2, false];
   if (/iris|vega \d+ graphics|radeon(\(tm\))? (graphics|\d{3}m)|geforce (mx|gt )|mali|adreno|powervr/.test(s)) return [1, false];
   return [0, false];
@@ -212,8 +214,10 @@ export class PowerManager {
       if (IS_MOBILE) { g = Math.max(g, 1); c = Math.max(c, 1); }
       let s = null;
       try { s = JSON.parse(read(AUTO_KEY)); } catch {}
-      // Güçlü bilgisayar hep en üstten başlar: geçen oturumda başka bir program yormuş olabilir
-      if (s?.gpu === this.gpuName && !this.strong) { g = s.g | 0; c = s.c | 0; this._fpG = s.fg | 0; this._fpC = s.fc | 0; }
+      // Güçlü kart hep en üstten başlar: geçen oturumda başka bir program yormuş olabilir. Kartın adı işlemciyi anlatmaz: onun ölçümü geçerlidir
+      const ayni = s?.gpu === this.gpuName;
+      if (ayni) c = s.c | 0;
+      if (ayni && !this.strong) { g = s.g | 0; this._fpG = s.fg | 0; this._fpC = s.fc | 0; }
       else { this._fpG = g; this._fpC = c; }
     }
     this._bad = this._good = 0; this._need = HOLD_MS; this._trial = null;
@@ -293,8 +297,10 @@ export class PowerManager {
 
   _judge(now, ms, avg, missed, steady, gKnown) {
     const cpu = this.cpuMs, gpu = this.gpuMs;
-    // Tek takılma pencerenin çoğunu oluşturamaz: karelerin yarısına yakını kaçmalı. Yükün kendisi bütçeye dayanmışsa dörtte biri yeter
-    let slow = missed >= 0.45 || (!this.strong && missed >= 0.25 && Math.max(gpu, cpu) > 15);
+    // Kart boştayken yük işlemcidedir: kartın adının güçlü olması orada bir şey söylemez, zayıf bilgisayar gibi hızlı inilir
+    const islemci = gKnown && gpu < avg * 0.35 && (cpu > avg * 0.35 || cpu > 12), strong = this.strong && !islemci;
+    // Tek takılma pencerenin çoğunu oluşturamaz: karelerin yarısına yakını kaçmalı. Yük bütçeye dayanmışsa dörtte biri yeter (işlemcide 10 ms: tarayıcının kendi işi de bir o kadar tutar)
+    let slow = missed >= 0.45 || (!strong && missed >= 0.25 && (gpu > 15 || cpu > 10));
     // Kareler hep aynı aralıkta ve iki taraf da boşta: ekran 30 Hz ya da tarayıcı kısıyor, kalite düşürmek işe yaramaz
     if (slow && steady && gKnown && gpu < avg * 0.4 && cpu < avg * 0.4) slow = false;
 
@@ -302,7 +308,7 @@ export class PowerManager {
       this._good = 0;
       if (now < this._prepUntil && !(gKnown && gpu > 14 && gpu > cpu)) return;
       const heavy = avg > 45;
-      if ((this._bad += heavy && !this.strong ? 1.5 : 1) < (this.strong ? 12 : 3)) return;
+      if ((this._bad += heavy && !strong ? 1.5 : 1) < (strong ? 12 : 3)) return;
       this._bad = 1;
       if (this._trial && avg > this._trial.avg * 0.94 && Math.max(this._g, this._c) >= 2) {
         // Ekran kartı süresi ölçülemiyor ve iki kademe inmek kareyi kısaltmadı: neden kalite değil, geri dön ve uzun süre dokunma
@@ -311,7 +317,7 @@ export class PowerManager {
         if (this._apply(t.g, t.c)) { this._save(); this._restart(800); }
         return;
       }
-      const step = heavy && !this.strong ? 2 : 1;
+      const step = heavy && !strong ? 2 : 1;
       let g = this._g, c = this._c;
       if (gKnown && Math.max(gpu, cpu) > avg * 0.35) {
         if (gpu >= cpu || gpu > 14) g += step;
@@ -328,7 +334,7 @@ export class PowerManager {
       return;
     }
 
-    this._bad = Math.max(Math.min(this._bad, 0), this._bad - (this.strong ? 1 : 0.34));
+    this._bad = Math.max(Math.min(this._bad, 0), this._bad - (strong ? 1 : islemci ? 0.15 : 0.34));      // işlemci yükü yakınlığa göre gelip gider: ara rahatlama kanıtı silmez
     if (this._g <= this._lo && this._c <= this._lo) return;
     // Bir üst kademenin yükü bile rahat sığmalı
     const gOk = this._g > this._lo && (gKnown ? gpu * 1.7 < 11 : missed < 0.04);

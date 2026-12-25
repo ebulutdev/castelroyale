@@ -75,7 +75,7 @@ docs/concept.webp  Görsel referans
 
 ## Birlik kontrolü
 - Doğan birlik kendi kampının önünde sıraya girer (kule askerleri kulenin önünde).
-- Seçim (`client/js/selection.js`):
+- Seçim (`client/js/scene/select.js`):
   - **Dokun**: birliği seç / bırak (seçime ekler). Seçili birliğin ayağında takım renginde halka, başının üstünde işaret.
   - **Çift dokun**: ekranda görünen aynı türden tüm birlikler.
   - **Uzun bas + sürükle** (boş zeminde): kutu seçimi; sürüklerken kutuya girenler önizlenir, köşede kaç birlik seçileceği yazar.

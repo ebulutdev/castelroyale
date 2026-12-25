@@ -22,6 +22,7 @@ const RETRY_MS = 5000;         // indirilemeyen karo bundan sonra yeniden deneni
 const DONUS_MS = 400;          // komutan gözünden dönüşte ekran kartı arayüzü yeniden çizer: o sırada doku yüklemek ~130 ms bekletiyordu
 const FADE_MS = 260;           // hücrenin dokusu değişince eskisinden yenisine süzülme
 const GIRIS_MS = 600;          // genel bakışı geç inen katman (bağlantı yavaş) birden değil bu sürede belirir
+const YEDEK = 1e6;            // o an gösterilmeyen mevsimin genel bakışı: acelesi yok, kamera süzülürken yazılmaz, sonra karede bir şerit
 const KARE_BAYT = 13e6;        // bir karede yüklenen en çok bayt: ekran kartı kuyruğu da tıkanmasın
 const TAM_GECE = 0.995;        // gece bunun üstündeyken gündüz görünmez: istenmez de okunmaz da
 
@@ -221,9 +222,10 @@ export class ContinentTileStreamer {
   }
 
   _pump() {
+    const suzul = this.scene.zoomingTween && !this.scene._fpAsleep;
     while (this.active < this.maxConcurrent && this._yukle.length < 6) {
       let en = null;
-      for (const k of this.kucukler) if (k.state === 'queued' && (!en || k.prio < en.prio)) en = k;
+      for (const k of this.kucukler) if (k.state === 'queued' && !(suzul && k.prio >= YEDEK) && (!en || k.prio < en.prio)) en = k;
       for (const k of this.entries.values()) {
         if (k.state !== 'queued') continue;
         if (!this.needed.has(k.key)) this.entries.delete(k.key);     // kuyrukta beklerken gereksizleşti: hiç başlatılmaz
@@ -278,7 +280,9 @@ export class ContinentTileStreamer {
     do {
       let j = 0;                                      // yarım kalan önce biter; sonra en gerekli olan
       if (!Y[0].si) for (let i = 1; i < Y.length; i++) if (Y[i].prio < Y[j].prio) j = i;
-      const k = Y[j];
+      const k = Y[j], yedek = k.kucuk && k.prio >= YEDEK;
+      // Maç başında bütün mevsimler aynı anda inip süzülmenin ortasında art arda yazılıyordu: ekran kartı kuyruğu doluyor, kare 90 ms bekliyordu
+      if (yedek && (adet || (!fp && this.scene.zoomingTween))) break;
       if (j) { Y[j] = Y[0]; Y[0] = k; }
       if (!k.si && !k.kucuk && !this.needed.has(k.key) && now - k.lastUsed > ABORT_MS) { Y.shift(); this._birak(k); continue; }
       if (!k.dolan) k.dolan = R.createTexture2D(0, gl.LINEAR, gl.LINEAR, gl.CLAMP_TO_EDGE, gl.CLAMP_TO_EDGE, gl.RGBA, null, k.w, k.h, true, true, false);
@@ -376,7 +380,7 @@ export class ContinentTileStreamer {
     this.needed.clear();
     // Katmanlar. Genel bakışı daha inmemiş mevsim gösterilemez: taban için son gösterilen mevsim durur
     const taban = this._tablo(g.base), gecis = g.blend && g.blend !== g.base ? this._tablo(g.blend) : null, gece = g.night ? this._tablo(g.night) : null;
-    for (const t of this.kucukler) t.prio = 1e6;
+    for (const t of this.kucukler) t.prio = YEDEK;
     if (taban) { this._iste(taban.K[0][0], -3e4, now); if (taban.K[0][0].tex) this._taban = taban; } else this._taban = null;
     if (gecis) this._iste(gecis.K[0][0], -2e4, now);
     if (gece) this._iste(gece.K[0][0], -2e4, now);

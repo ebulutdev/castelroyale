@@ -1,11 +1,12 @@
 // Kıta zemininin çizimi. Taban mevsim, geçiş mevsimi ve gece TEK gölgelendiricide karışır; hücre başına bir dörtgen:
 //   • Her piksel bir kez boyanır: karolar üst üste binmez, yarı saydam katmanda dikiş çizgisi ("katlanmış kağıt") çıkmaz.
 //   • Keskin karosu gelmemiş katman kendi genel bakışından okunur: karışım oranı her karede doğrudur, mevsim gidip gelmez.
+//   • Mevsim zemini bütün haritada birlikte döner; yalnız yeri değişen ağaç ve kaya sırayla, tek hamlede yer değiştirir.
 //   • Eskiden aynı ekran beş kez boyanıyordu (genel bakış, karo, geçiş, gece genel bakışı, gece karosu).
 import { WORLD_SCALE } from './scene/base.js';
 
 const BENEK_EN = 1000 * WORLD_SCALE;      // benek deseninin dünyadaki eni
-const YUMUSAK = 0.10;                     // benek kenarının yumuşaklığı (karışım oranı cinsinden)
+const FARK_GOZ = 240;                     // iki mevsimin renk farkı bu irilikteki gözlerde ortalanır (ağaçtan iri, bölgeden ufak)
 
 const VS = (g, x, n, f) => `
 precision highp float;
@@ -17,7 +18,7 @@ ${[['G', g], ['X', x], ['N', n]].map(([k, v]) => (v ? `uniform vec4 u${k}u; vary
 void main() {
   gl_Position = vec4(aM * uK.xy + uK.zw, 0.0, 1.0);
   vec2 b = aM * uBenekK;                  // döndürülür: desenin ağ yönü ekranın yatay ve dikeyine denk gelmesin
-  vB = vec4(0.84 * b.x - 0.54 * b.y, 0.54 * b.x + 0.84 * b.y, 3.1 * b.x + 4.9 * b.y, 3.1 * b.y - 4.9 * b.x);
+  vB = vec4(0.84 * b.x - 0.54 * b.y, 0.54 * b.x + 0.84 * b.y, aM);
   ${[['G', g], ['X', x], ['N', n]].map(([k, v]) => (v ? `v${k}u = aM * u${k}u.xy + u${k}u.zw;${f ? ` v${k}a = aM * u${k}a.xy + u${k}a.zw;` : ''}` : '')).join('\n  ')}
 }`;
 
@@ -26,28 +27,53 @@ const oku = (k, i, f) => (f ? `mix(texture2D(t${k}a, v${k}a), texture2D(t${k}u, 
 const FS = (g, x, n, f) => `
 precision highp float;
 varying vec4 vB;
-uniform sampler2D tBenek;
+uniform sampler2D tBenek, tFark;
 uniform vec3 uF;
 uniform float uW, uTers, uGece;
 ${[['G', g], ['X', x], ['N', n]].map(([k, v]) => (v ? `uniform sampler2D t${k}u; varying vec2 v${k}u;${f ? ` uniform sampler2D t${k}a; varying vec2 v${k}a;` : ''}` : '')).join('\n')}
 void main() {
   ${g ? `vec4 c = ${oku('G', 0, f)};` : ''}
   ${x ? `
-  // Mevsim yer yer ilerler: benek deseni sırası gelen yeri yeni mevsime geçirir. Bütün harita aynı anda yarı saydam
-  // karışsaydı iki görüntüde yeri farklı olan ağaçlar çift görünürdü. Görüntüler ayrıştıkça (ağaç, kaya) geçiş keskinleşir.
+  // Zeminin rengi bütün haritada birlikte döner. İki görüntüde ağaçların yeri farklıdır; onlar da öyle karışsaydı geçiş boyunca
+  // çift görünürlerdi. Bölgesel renk farkından (tFark) ayrı düşen piksel, benek deseninin sırası gelince birden değişir ve o
+  // anki zemin rengine göre tonlanır: silinen ağacın yerinde iz kalmaz.
   vec4 y = ${oku('X', 1, f)};
-  float e = 0.72 * texture2D(tBenek, vB.xy).r + 0.28 * texture2D(tBenek, vB.zw).r;
-  float s = mix(${YUMUSAK.toFixed(3)}, 0.02, clamp((abs(dot(y.rgb - c.rgb, vec3(0.35, 0.45, 0.2))) - 0.06) * 6.0, 0.0, 1.0));
-  c = mix(c, y, abs(uTers - smoothstep(e - s, e + s, uW)));` : ''}
+  float w = abs(uTers - uW), e = 0.3 + 0.4 * texture2D(tBenek, vB.xy).r;
+  vec3 fark = texture2D(tFark, vB.zw).rgb * 2.0 - 1.0, ayri = y.rgb - c.rgb - fark;
+  float nesne = clamp((abs(dot(ayri, vec3(0.35, 0.45, 0.2))) - 0.07) * 9.0, 0.0, 1.0);
+  float a = mix(c.a, y.a, w);
+  c = vec4(clamp(c.rgb + w * fark + mix(w, abs(uTers - smoothstep(e - 0.05, e + 0.05, uW)), nesne) * ayri, 0.0, a), a);` : ''}
   ${n ? (g ? `c = mix(c, ${oku('N', 2, f)}, uGece);` : `vec4 c = ${oku('N', 2, f)};`) : ''}
   gl_FragColor = c;
 }`;
 
+// İki genel bakışın bölgesel renk farkı (0,5 = fark yok): göz başına 12×12 örnek, göz eninin 2,4 katına yayılır
+const FARK_VS = `
+attribute vec2 aM;
+varying vec2 v;
+void main() { v = aM; gl_Position = vec4(aM * 2.0 - 1.0, 0.0, 1.0); }`;
+const FARK_FS = `
+precision highp float;
+varying vec2 v;
+uniform sampler2D tGu, tXu;
+uniform vec2 uGoz;
+void main() {
+  vec3 t = vec3(0.0);
+  float k = 0.0;
+  for (int i = 0; i < 12; i++) for (int j = 0; j < 12; j++) {
+    vec2 q = (vec2(float(i), float(j)) - 5.5) / 6.0;
+    float g = (1.0 - abs(q.x)) * (1.0 - abs(q.y));
+    t += g * (texture2D(tXu, v + q * 1.2 * uGoz).rgb - texture2D(tGu, v + q * 1.2 * uGoz).rgb);
+    k += g;
+  }
+  gl_FragColor = vec4(t / k * 0.5 + 0.5, 1.0);
+}`;
+
 /** Kurulan biçimler: [katman bitleri, ara doku]. Açılışta işçi aynı kaynakları önden derler (js/acilis.js → isit), burada sürücü önbelleğinden gelir */
 const BICIMLER = [1, 3, 5, 7, 4].flatMap((k) => [[k, 0], [k, 8]]);
-export const agirKaynaklar = () => BICIMLER.map(([k, f]) => [VS(k & 1, k & 2, k & 4, f), FS(k & 1, k & 2, k & 4, f), ['aM']]);
+export const agirKaynaklar = () => BICIMLER.map(([k, f]) => [VS(k & 1, k & 2, k & 4, f), FS(k & 1, k & 2, k & 4, f), ['aM']]).concat([[FARK_VS, FARK_FS, ['aM']]]);
 
-const ADLAR = ['Gu', 'Ga', 'Xu', 'Xa', 'Nu', 'Na'];      // doku birimi = sıra; benek = 6
+const ADLAR = ['Gu', 'Ga', 'Xu', 'Xa', 'Nu', 'Na'];      // doku birimi = sıra; benek = 6, renk farkı = 7
 
 export class Zemin {
   constructor(renderer) {
@@ -55,6 +81,7 @@ export class Zemin {
     this.izgara = null;
     this.vbo = null;
     this.benek = null;
+    this.fark = null;                     // { tex, fb, w, h, g, x }: g ve x genel bakışlarının renk farkı
     this.F = new Float32Array(3);
     this.bagli = [null, null, null, null, null, null];    // birimlere bağlı dokular (yalnız bir çizim boyunca)
     this._kur = () => this._programlar();
@@ -65,21 +92,23 @@ export class Zemin {
   /** Bütün biçimler baştan derlenmeye verilir, sonucu ilk kullanımda sorulur: maç ortasında derleme beklenmez */
   _programlar() {
     const gl = this.R.gl;
-    this.vbo = null;
+    this.vbo = this.fark = null;
     this.prog = [];
-    for (const [k, f] of BICIMLER) {
+    const kur = (vs, fs) => {
       const p = gl.createProgram();
-      for (const [tur, kod] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) {
+      for (const [tur, kod] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
         const s = gl.createShader(tur);
-        gl.shaderSource(s, kod(k & 1, k & 2, k & 4, f));
+        gl.shaderSource(s, kod);
         gl.compileShader(s);
         gl.attachShader(p, s);
         gl.deleteShader(s);
       }
       gl.bindAttribLocation(p, 0, 'aM');
       gl.linkProgram(p);
-      this.prog[k + f] = { p, u: null };
-    }
+      return p;
+    };
+    for (const [k, f] of BICIMLER) this.prog[k + f] = { p: kur(VS(k & 1, k & 2, k & 4, f), FS(k & 1, k & 2, k & 4, f)), u: null };
+    this.farkProg = kur(FARK_VS, FARK_FS);
   }
 
   _program(k) {
@@ -92,6 +121,7 @@ export class Zemin {
       g.u.yer = ADLAR.map((ad) => gl.getUniformLocation(g.p, `u${ad}`));
       ADLAR.forEach((ad, i) => gl.uniform1i(gl.getUniformLocation(g.p, `t${ad}`), i));
       gl.uniform1i(gl.getUniformLocation(g.p, 'tBenek'), 6);
+      gl.uniform1i(gl.getUniformLocation(g.p, 'tFark'), 7);
     }
     return g.u;
   }
@@ -100,6 +130,49 @@ export class Zemin {
   benekKoy(veri, n) {
     const gl = this.R.gl;
     this.benek = this.R.createTexture2D(0, gl.LINEAR, gl.LINEAR, gl.REPEAT, gl.REPEAT, gl.LUMINANCE, veri, n, n, false, true, false);
+  }
+
+  /** g → x geçişinin renk farkı dokusu: geçiş başına bir kez çizilir. Köşe tamponu bağlı olmalı; n = bütün haritanın dörtgeni */
+  _farkKur(g, x, n, W, H) {
+    const { gl } = this.R;
+    let f = this.fark;
+    if (f && f.g === g && f.x === x) { gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, f.tex); return; }
+    const w = Math.max(8, Math.round(W / FARK_GOZ)), h = Math.max(8, Math.round(H / FARK_GOZ));
+    if (!f || f.w !== w || f.h !== h) {
+      this._farkSil();
+      f = this.fark = { tex: gl.createTexture(), fb: gl.createFramebuffer(), w, h, g: null, x: null };
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_2D, f.tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      for (const [ad, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, ad, v);
+    }
+    f.g = g; f.x = x;
+    const fb = gl.getParameter(gl.FRAMEBUFFER_BINDING), kesik = gl.isEnabled(gl.SCISSOR_TEST), karis = gl.isEnabled(gl.BLEND);
+    gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, null);      // çizilen doku aynı anda okunur görünmesin
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, g.webGLTexture);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, x.webGLTexture);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f.fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, f.tex, 0);
+    gl.viewport(0, 0, w, h);
+    gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND);
+    const p = this.farkProg;
+    gl.useProgram(p);
+    gl.uniform1i(gl.getUniformLocation(p, 'tGu'), 0);
+    gl.uniform1i(gl.getUniformLocation(p, 'tXu'), 1);
+    gl.uniform2f(gl.getUniformLocation(p, 'uGoz'), 1 / w, 1 / h);
+    gl.drawArrays(gl.TRIANGLES, n * 6, 6);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.viewport(0, 0, this.R.width, this.R.height);
+    if (kesik) gl.enable(gl.SCISSOR_TEST);
+    if (karis) gl.enable(gl.BLEND);
+    gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, f.tex);
+  }
+
+  _farkSil() {
+    if (!this.fark) return;
+    this.R.gl.deleteFramebuffer(this.fark.fb);
+    this.R.gl.deleteTexture(this.fark.tex);
+    this.fark = null;
   }
 
   _izgaraKoy(iz) {
@@ -125,7 +198,10 @@ export class Zemin {
     const bx = (m.e - m.a * camera.scrollX) * kx - 1, by = (m.f - m.d * camera.scrollY) * ky + 1;
     const tur = (K[0].tab ? 1 : 0) + (K[1].tab ? 2 : 0) + (K[2].tab ? 4 : 0);
     this.bagli.fill(null);
-    if (K[1].tab) { gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.benek.webGLTexture); }
+    if (K[1].tab) {
+      this._farkKur(K[0].tab.K[0][0].tex, K[1].tab.K[0][0].tex, iz.n, W, H);
+      gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.benek.webGLTexture);
+    }
     let son = -1, u = null;
     for (let i = A.tekParca ? iz.n : 0; i <= iz.n; i++) {
       if (i === iz.n ? !A.tekParca : !A.gorunur(i)) continue;
@@ -137,8 +213,7 @@ export class Zemin {
         gl.uniform4f(u.uK, ax, ay, bx, by);
         if (K[1].tab) {
           gl.uniform2f(u.uBenekK, W / BENEK_EN, H / BENEK_EN);
-          // Oran 0 ve 1'de hiçbir yer arada kalmasın diye benek kenarı kadar taşırılır
-          gl.uniform1f(u.uW, (A.ters ? 1 - K[1].a : K[1].a) * (1 + 2 * YUMUSAK) - YUMUSAK);
+          gl.uniform1f(u.uW, A.ters ? 1 - K[1].a : K[1].a);
           gl.uniform1f(u.uTers, A.ters ? 1 : 0);
         }
         if (K[2].tab) gl.uniform1f(u.uGece, K[2].a);
@@ -168,6 +243,8 @@ export class Zemin {
     const { R } = this, { gl } = R;
     R.off('restorewebgl', this._kur);
     for (const g of this.prog) if (g) gl.deleteProgram(g.p);
+    gl.deleteProgram(this.farkProg);
+    this._farkSil();
     if (this.vbo) gl.deleteBuffer(this.vbo);
     if (this.benek) R.deleteTexture(this.benek);
     this.vbo = this.benek = null;

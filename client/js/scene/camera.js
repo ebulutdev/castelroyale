@@ -14,16 +14,16 @@ const TEKER_ADIM = 0.00139;    // 100 birimlik bir tekerlek kademesi: ×1,15 (es
 const cikis = (t) => 1 - (1 - t) ** 3;
 const girisCikis = (t) => (t < 0.5 ? 4 * t * t * t : 1 - 4 * (1 - t) ** 3);
 
-/** Listedeki nesnelerden yalnız kutunun içindekiler görünür */
-function gorunur(liste, acik, x0, y0, x1, y1) {
+/** Listedeki nesnelerden yalnız kutunun içindekiler görünür; ince: ufak ayrıntılar (_ince) da çizilsin mi */
+function gorunur(liste, acik, x0, y0, x1, y1, ince = true) {
   for (let i = 0; i < liste.length; i++) {
-    const o = liste[i], v = acik && o.x >= x0 && o.x <= x1 && o.y >= y0 && o.y <= y1;
+    const o = liste[i], v = acik && (ince || !o._ince) && o.x >= x0 && o.x <= x1 && o.y >= y0 && o.y <= y1;
     if ((o.renderFlags & 1) !== +v) o.setVisible(v);      // 1. bit visible'dır: 1000 nesnede erişim işlevi çağrılmaz
   }
 }
 
-/** Nesne türlerinin göründüğü yakınlık basamağı */
-const kademe = (z) => (z >= 0.08) + (z >= 0.11) + (z >= 0.17);
+/** Nesne türlerinin göründüğü yakınlık basamağı; q: kalite kademesinin sayıları (perf.js) */
+const kademe = (z, q) => (z >= 0.08) + 2 * (z >= (q?.birimZoom ?? 0.11)) + 4 * (z >= 0.17) + 8 * (z >= (q?.detayZoom ?? 0));
 
 export default {
   _taranan: { k: -1, x0: 0, y0: 0, x1: 0, y1: 0 },     // nesne görünürlüğünün en son hesaplandığı alan
@@ -226,15 +226,15 @@ export default {
   /** Son taranan alan bu görünümü (nesne payı 360 ile) örtüyor ve gereğinden çok büyük değil mi */
   _taramaYeter(v, z) {
     const a = this._taranan;
-    return a.k === kademe(z) && v.x - 360 >= a.x0 && v.right + 360 <= a.x1 && v.y - 360 >= a.y0 && v.bottom + 360 <= a.y1 &&
+    return a.k === kademe(z, this.power?.q) && v.x - 360 >= a.x0 && v.right + 360 <= a.x1 && v.y - 360 >= a.y0 && v.bottom + 360 <= a.y1 &&
       a.x1 - a.x0 < v.width * 1.5 + 720;
   },
 
   _nesneTara(v, z, playing) {
     const px = 360 + v.width * 0.08, py = 360 + v.height * 0.08, a = this._taranan;
     const x0 = a.x0 = v.x - px, x1 = a.x1 = v.right + px, y0 = a.y0 = v.y - py, y1 = a.y1 = v.bottom + py;
-    a.k = kademe(z);
-    const showUnits = z >= 0.11, showDens = z >= 0.08 && playing;
+    a.k = kademe(z, this.power?.q);
+    const showUnits = z >= (this.power?.q?.birimZoom ?? 0.11), ince = z >= (this.power?.q?.detayZoom ?? 0), showDens = z >= 0.08 && playing;
     for (const d of this.wolfDenSprites.values()) {
       const inView = showDens && d.wx >= x0 && d.wx <= x1 && d.wy >= y0 && d.wy <= y1;
       if (d.img.visible !== inView) d.img.setVisible(inView);
@@ -245,11 +245,12 @@ export default {
       const tv = showUnits && t.wx >= x0 && t.wx <= x1 && t.wy >= y0 && t.wy <= y1;
       if (t.img.visible !== tv) t.img.setVisible(tv);
     }
-    gorunur(this.structObjs, true, x0, y0, x1, y1);
+    gorunur(this.structObjs, true, x0, y0, x1, y1, ince);
     gorunur(this.structBadges, z >= 0.17, x0, y0, x1, y1);
     gorunur(this.structWorkers, showUnits, x0, y0, x1, y1);
     for (const u of this.unitSprites.values()) {
       const inView = showUnits && u.curX >= x0 && u.curX <= x1 && u.curY >= y0 && u.curY <= y1;
+      if (u.shadow.visible !== (inView && ince)) u.shadow.setVisible(inView && ince);
       if (u.spr.visible === inView) continue;
       // Gizliyken yeri yazılmıyordu: belirdiği karede doğru yerde dursun
       if (inView) {
@@ -259,7 +260,6 @@ export default {
         u.prevRing.setPosition(u.curX, u.curY + 2);
       } else u.prevRing.setVisible(false);
       u.spr.setVisible(inView);
-      u.shadow.setVisible(inView);
       u.selRing.setVisible(inView && u.ownerId === store.myPlayerId && store.selectedUnitIds.has(u.id));
     }
   },

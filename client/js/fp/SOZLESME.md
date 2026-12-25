@@ -158,6 +158,9 @@ C ve 1–7: ordu emri (`fp.in.orderEdge`) · T: emri alacak sınıf · Tab: imle
 - Ana iş parçacığında kalan hazırlık adımı `await turn()` ya da `slicer()` ile sıraya girer. Sıra, oyuncu kuşbakışını kaydırıp yakınlaştırırken (en çok 8 sn) bekler; göz düğmesine basılmışsa beklemez (`kamerayiBekle`).
 - Ana iş parçacığında kalan uzun iş `slicer()` ile dilimlenir, tek parça ağır adımdan önce `await turn()` yazılır (modüller aynı karede üst üste binmez).
 - Doku `pack.js → loadTexture / loadBitmap` ile çözülür (`TextureLoader` çözmeyi ana iş parçacığında yapar). Dizi dokusu katman katman yüklenirken `generateMipmaps` değiştirilmez: three dokuyu boş baştan kurar.
+- Ana iş parçacığında 2B tuvale geçişli dolgu çizilmez (ekran kartında ilk derlemesi kuşbakışını 70-100 ms durdurur): `*_data.js`'te ya da `{ willReadFrequently: true }` ile çizilir.
+- `stage.readyToDraw(ms)`: kademe değişti ve ısıtma bitmeden göze girildiyse giriş hazırlığı eksik gölgelendiricileri ilk çizimden önce arka planda derletir.
+- sky.js yansıma haritasını kareye bir parça düşecek biçimde süzer (`filterStep`); three'nin tek seferlik `fromCubemap`'i oyun sırasında çağrılmaz.
 - `stage.compiled()`: derlenen gölgelendiriciler ekran kartında hazır olana kadar bekler. `ground.heightTex`: zeminin yükseklik dokusu (R metre, G engel örtüsü), flora.js de bunu okur.
 - Kare ve paket yolunda `Math.hypot` yerine `mathpool.js → hypot`; `Map`/`Set` üstünde `for…of` yerine düz liste (ikisi de her çağrıda bellek ayırır).
 - Kalabalık çizen modül neyin görüneceğini `cull.js`'e sorar: `cull.set(n)` init'te bir kez, `set.put(…)` yer değişince, `cull.test(ctx, set, n, uzak)` her kare, sonra `set.vis[i]` / `set.dist[i]`.

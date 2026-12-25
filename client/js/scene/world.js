@@ -367,7 +367,8 @@ export default {
     this._syncWeather(time, dtSec, z, nightN, wf, q?.weather ?? 0.75);
     const cl = this.cloudShade;
     if (cl) {
-      const a = showClouds ? 0.30 * (1 - nightN) * (1 - 0.8 * Math.max(this.weatherLayer?.rainAmt || 0, this.weatherLayer?.blizAmt || 0)) : 0;
+      // Uzaktan bakınca gölge küçülüp lekeye döner: orada soluklaşır
+      const a = showClouds ? Phaser.Math.Clamp(0.16 + 0.35 * (z - 0.1), 0.16, 0.30) * (1 - nightN) * (1 - 0.8 * Math.max(this.weatherLayer?.rainAmt || 0, this.weatherLayer?.blizAmt || 0)) : 0;
       if (cl.visible !== a > 0.004) cl.setVisible(a > 0.004);
       if (a > 0.004) {
         cl.setAlpha(a).setPosition(vw / 2, vh / 2).setSize(vw + 16, vh + 16).setScale(invZ).setTileScale(SHADE_SX * z, SHADE_SY * z);
