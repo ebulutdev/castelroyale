@@ -274,7 +274,7 @@ function makeTorchTexture(scene) {
     ctx.globalCompositeOperation = 'source-over';
   }
   const tex = scene.textures.addCanvas('dn_torch', c);
-  for (let f = 0; f < N; f++) tex.add(f, 0, f * W, 0, W, H);
+  for (let f = 0; f < N; f++) { tex.add(f, 0, f * W, 0, W, H); tex.add('alev_' + f, 0, f * W, 0, W, H * 0.455); }      // alev_: sapsız, yapının kendi demirine oturur
 }
 
 export class DayNight {

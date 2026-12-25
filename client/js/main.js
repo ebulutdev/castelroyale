@@ -212,7 +212,7 @@ function cardArt(tier, team = 'blue') {
     return { bg: "url('assets/ui/banner_blue.webp')", wall: false };
   }
   if (tier === 19) {
-    const f = M.blitz_structures?.wolf_trap?.file || 'assets/props/wolf_trap.webp';
+    const f = M.sprites?.kurt_kapan?.file || '';
     return { bg: `url('${f}')`, wall: false };
   }
   if (tier === 17) {
@@ -764,7 +764,7 @@ function structLabel(st) {
 
 function getStructPreviewUrl(code, level = 1) {
   const lv = Math.min(5, Math.max(1, level || 1));
-  if (code === 99) return `assets/sprites/tower_blue_${lv}.png`;
+  if (code === 99) return `assets/sprites/tower_blue_${lv}.webp`;
   if (code === 11) return lv >= 2 ? `assets/sprites/c_knight_blue_lv${lv}.png` : 'assets/sprites/c_knight_blue.png';
   if (code === 12) return lv >= 2 ? `assets/sprites/c_archer_blue_lv${lv}.png` : 'assets/sprites/c_archer_blue.png';
   if (code === 13) return lv >= 2 ? `assets/sprites/c_mine_blue_lv${lv}.png` : 'assets/sprites/c_mine_blue.png';
@@ -773,12 +773,12 @@ function getStructPreviewUrl(code, level = 1) {
   if (code === 16) return lv >= 2 ? `assets/props/c_lumber_lv${lv}.webp` : 'assets/props/c_lumber.webp';
   if (code === 17) return lv >= 2 ? `assets/props/outpost_frontier_lv${lv}.webp` : 'assets/props/outpost_frontier.webp';
   const tierMap = {
-    1: 'assets/sprites/b_wood_post.png',
-    2: 'assets/sprites/b_stone_post.png',
-    3: 'assets/sprites/b_archer_blue.png',
-    4: 'assets/sprites/b_fire_blue.png',
-    5: 'assets/sprites/b_double_blue.png',
-    6: 'assets/sprites/b_catapult_blue.png',
+    1: 'assets/sprites/b_wood_post.webp',
+    2: 'assets/sprites/b_stone_post.webp',
+    3: 'assets/sprites/b_archer_blue.webp',
+    4: 'assets/sprites/b_fire_blue.webp',
+    5: 'assets/sprites/b_double_blue.webp',
+    6: 'assets/sprites/b_catapult_blue.webp',
   };
   return tierMap[code] || '';
 }

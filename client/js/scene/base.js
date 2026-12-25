@@ -5,8 +5,6 @@ export const WORLD_SCALE = 5;
 export const ISO_ELLIPSE = 0.62;
 // Birlik sprite'ları 1/k ölçekte: dünya pikselinde metre başına PPU1 = 48·√2 (art/build_assets.py)
 export const UNIT_PPU = 48 * Math.SQRT2;
-// Kurt İni sprite ölçeği (v2 modeli ağaç ve kalelerin yanında okunsun diye eski 0.46'dan büyük)
-export const DEN_SCALE = 0.56;
 export const FORM_ISO_Y = 0.82;
 export const MIN_BUILD_ZOOM = 0.10;
 
@@ -21,6 +19,8 @@ export const FX_HEAVY = 5;       // ağır zırhlı birim (Şövalye): çeliği 
 export const FX_WILD = 6;        // takım rengi olmayan birim/efekt (kurt, gölge, duman)
 export const FX_STRUCT = 7;      // yapı: +1 hasarlı, +2 ağır hasarlı
 export const FX_ABANDONED = 10;  // sahipsiz yapı: +1, +2 aynı
+export const FX_ZEMIN = 3.5;      // çevrenin yere yapışık kısmı: karın örttüğü yerde haritanın kendi karı görünür
+export const FX_YER = 3;          // yerleşim çevresi (toprak, patika, eşya): kenar koyuluğu yok, uzakta söner
 export const FX_PLAIN = 13;      // takım rengi olmayan yapı (duvar, kurt ini): +1, +2 aynı
 // Şövalye ağır zırhlıdır: Kılıçlı'dan belirgin iri durur (yalnız görüntü)
 export const KIND_SCALE = { paladin: 1.13 };
@@ -41,6 +41,8 @@ export const TEAM_COLOR_FS = [
   'uniform vec3 uRimLight;',   // gece: siluetin iç kenarına düşen soluk ay ışığı
   'uniform float uNight;',     // 0 gündüz … 1 gece
   'uniform float uTime;',
+  'uniform float uYer;',       // yerleşim çevresinin saydamlığı (uzak bakışta söner)
+  'uniform vec2 uMevsim;',     // x: sonbahar, y: kar (haritanın geçişiyle birlikte)
   'float gSoft;',
   // Mip zincirinden iki okuma: hafif keskin renk + bulanık alfa (kenarın ekrandaki kalınlığı yakınlıktan bağımsız)
   'vec4 readSprite(sampler2D s, vec2 uv) {',
@@ -96,7 +98,7 @@ export const TEAM_COLOR_FS = [
   '    float hueMask = 1.0 - smoothstep(0.085, 0.148, hDist);',
   // Güneş gören kiremit/kumaş soluk mavidir (doygunluk 0,2–0,3), gölgedeki taş ise koyu ve mavimsidir: eşik parlaklığa göre kayar
   '    float lit = fx > 6.5 ? smoothstep(0.26, 0.56, hsv.z) : 0.0;',
-  '    float satMask = fx > 6.5 ? smoothstep(mix(0.52, 0.08, lit), mix(0.72, 0.21, lit), hsv.y) : smoothstep(0.18, 0.36, hsv.y);',
+  '    float satMask = fx > 6.5 ? smoothstep(mix(0.52, 0.08, lit), mix(0.72, 0.21, lit), hsv.y) : fx == 3.0 ? smoothstep(0.50, 0.68, hsv.y) : smoothstep(0.18, 0.36, hsv.y);',
   '    float blueDom = smoothstep(0.025, 0.11, src.b - max(src.r, src.g * 0.94));',
   '    if (fx > 6.5) blueDom *= smoothstep(0.05, 0.13, src.b - src.r);',
   '    mask = hueMask * satMask * blueDom;',
@@ -105,6 +107,13 @@ export const TEAM_COLOR_FS = [
   '    float newSat = clamp(pow(hsv.y, 0.68) * clamp(tHsv.y / 0.70, 0.04, 1.25), 0.0, 0.90);',
   '    float newVal = clamp(hsv.z * mix(0.84, 1.20, tHsv.z), 0.0, 1.0);',
   '    col = mix(src, hsv2rgb(vec3(tHsv.x, newSat, newVal)), mask);',
+  '  }',
+  // Mevsim: sonbaharda yapının dibindeki ot sararır; kışın renksiz yüzeyler (taş, kar) haritanın soğuk ışığını alır
+  '  if (fx == 3.0 || fx > 6.5) {',
+  '    float lum = dot(src, vec3(0.30, 0.59, 0.11));',
+  '    col = mix(col, vec3(1.42, 0.98, 0.26) * lum * 1.12, smoothstep(0.008, 0.07, src.g - max(src.r, src.b)) * uMevsim.x);',
+  '    if (fx == 3.0) { col *= mix(vec3(1.0), vec3(1.07, 0.97, 0.80), uMevsim.x); a *= uYer * (1.0 - uMevsim.y * step(0.25, seed) * smoothstep(0.0, 0.06, src.b - src.r) * smoothstep(0.34, 0.54, lum)); }',
+  '    col *= mix(vec3(1.0), vec3(0.88, 0.95, 1.06), uMevsim.y * (1.0 - mask) * (1.0 - smoothstep(0.14, 0.40, hsv.y)));',
   '  }',
   '  float solid = smoothstep(0.60, 0.97, a);',
   '  if (fx > 3.5 && fx < 6.5) {',
@@ -136,7 +145,9 @@ export const TEAM_COLOR_FS = [
   '    }',
   '  }',
   '  float edge = fx > 3.5 ? solid * (1.0 - smoothstep(0.42, 0.90, gSoft)) : 0.0;',
-  '  vec3 finalRgb = col * (1.0 - edge * uRimDark) * uNightMul + uRimLight * edge;',
+  // Gece pencere ve ocak ışığı sönmez: resimdeki en parlak sıcak noktalar ay ışığına inmez
+  '  float lamba = fx > 6.5 && fx < 9.5 ? uNight * (1.0 - mask) * smoothstep(0.80, 0.96, src.r) * smoothstep(0.16, 0.36, src.r - src.b) : 0.0;',
+  '  vec3 finalRgb = col * (1.0 - edge * uRimDark) * mix(uNightMul, vec3(2.1, 1.55, 0.95), lamba) + uRimLight * edge;',
   '  float outA = min(a, 1.0) * outTint.a;',
   '  gl_FragColor = vec4(finalRgb * outA, outA);',
   '}',
@@ -164,6 +175,8 @@ export function createTeamColorPipeline(game) {
       this.set1f('uRimDark', (0.42 + 0.16 * this.snow) * (1 - 0.7 * night) * near);
       this.set3f('uRimLight', 0.26 * night, 0.32 * night, 0.44 * night);
       this.set1f('uNight', night);
+      this.set1f('uYer', Math.min(1, Math.max(0, (z - 0.13) / 0.05)));
+      this.set2f('uMevsim', store.scene?._guzVisual || 0, store.scene?._winterFactorVisual || 0);
       this.set1f('uTime', (this.game.loop.time * 0.001) % 628.3185);
     }
   }
@@ -175,14 +188,15 @@ export function createTeamColorPipeline(game) {
 // ---------------------------------------------------------------- mip zinciri
 // Atlaslar ekrandakinden 2–9 kat büyük; mip'siz küçültme uzakta pırpır ve kırık siluet üretiyordu. WebGL1 yalnız 2'nin
 // kuvveti dokuda mip yapar: doku ekran kartında (bikübik) uygun boya çizilir, UV'ler oransal olduğundan kareler değişmez.
-const MIP_KEYS = /^(u_|tower_blue_|b_|c_.*_blue|bs_)(?!.*_n$)/;
+const MIP_KEYS = /^(u_|tower_blue_|b_|c_.*_blue|bs_|kurt_|cevre$)(?!.*(_n|_kar)$)/;
 const pot = (n) => { const up = 2 ** Math.ceil(Math.log2(n)); return n / (up / 2) <= 1.2 ? up / 2 : up; };
 
-/** O an var olan atlasları sıraya alır: sonradan inenler için yeniden çağrılır (scene.js _sanatHazir) */
-export function queueSpriteMips(game) {
+const araclar = new WeakMap();       // oyun başına bir çizim programı
+function mipAraci(game) {
   const gl = game.renderer?.gl;
-  if (!gl) return;
-  let keys = null, prog = null, buf = null, uTex, uSize, aPos, tam = null, sira = 0;
+  if (!gl) return null;
+  if (araclar.has(game)) return araclar.get(game);
+  let prog = null, buf = null, uTex, uSize, aPos, tam = null;
   const compile = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
   const setup = () => {
     prog = gl.createProgram();
@@ -229,11 +243,31 @@ export function queueSpriteMips(game) {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.deleteTexture(wrap.webGLTexture);
+      wrap.mipW = W; wrap.mipH = H;
       wrap.webGLTexture = tex;   // bağlam kaybında Phaser kaynaktan yeniden kurar (yalnız mip gider, görüntü kalır)
     } else gl.deleteTexture(tex);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.deleteFramebuffer(fb);
   };
+  /** wrap: Phaser dokusu; bittiğinde boyu 2'nin kuvveti ve küçük boyları hazırdır (mipW, mipH) */
+  const kur = (wrap, w, h) => {
+    if (!wrap?.webGLTexture || gl.isContextLost()) return;
+    const P = game.renderer.pipelines, scissor = gl.isEnabled(gl.SCISSOR_TEST);
+    P.clear();
+    if (prog && !gl.isProgram(prog)) prog = null;          // bağlam kaybından sonra
+    if (prog || setup()) upgrade(wrap, w, h);
+    gl.enable(gl.BLEND); if (scissor) gl.enable(gl.SCISSOR_TEST);
+    P.rebind();
+  };
+  araclar.set(game, kur);
+  return kur;
+}
+
+/** O an var olan atlasları sıraya alır: sonradan inenler için yeniden çağrılır (scene.js _sanatHazir) */
+export function queueSpriteMips(game) {
+  const gl = game.renderer?.gl, kur = mipAraci(game);
+  if (!kur) return;
+  let keys = null, sira = 0;
   // Çizim bittikten sonra, üç karede bir doku: ekran kartı kuyruğu birikip ana iş parçacığını bekletmez
   const step = () => {
     if (sira++ % 3 || gl.isContextLost()) return;
@@ -244,16 +278,29 @@ export function queueSpriteMips(game) {
       keys = keys.filter((k) => !/_red(_|$)/.test(k));
     }
     const k = keys.shift();
-    if (k === undefined) { game.events.off('postrender', step); if (buf) gl.deleteBuffer(buf); if (prog) gl.deleteProgram(prog); return; }
+    if (k === undefined) { game.events.off('postrender', step); return; }
     const src = game.textures.get(k)?.source[0], wrap = src?.glTexture;
-    if (!wrap?.webGLTexture) return;
-    const P = game.renderer.pipelines, scissor = gl.isEnabled(gl.SCISSOR_TEST);
-    P.clear();
-    if (prog || setup()) upgrade(wrap, src.width, src.height);
-    gl.enable(gl.BLEND); if (scissor) gl.enable(gl.SCISSOR_TEST);
-    P.rebind();
+    if (wrap && !wrap.mipW) kur(wrap, src.width, src.height);
   };
   game.events.on('postrender', step);
+}
+
+/** Dokuyu ilk hâline döndürür (kar eridi): bitmap çözülmüş hazır gelir, ekran kartına yeniden yüklenir */
+export function dokuyuTazele(game, ad, bitmap) {
+  const gl = game.renderer?.gl, src = game.textures.get(ad)?.source[0], wrap = src?.glTexture, kur = mipAraci(game);
+  if (!kur || !wrap?.webGLTexture) return;
+  const tex = gl.createTexture();
+  game.renderer.pipelines.clear();
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);      // bitmap zaten çarpılmış
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  for (const [a, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, v);
+  gl.deleteTexture(wrap.webGLTexture);
+  wrap.webGLTexture = tex;
+  kur(wrap, src.width, src.height);
 }
 
 export const UNIT_LABELS = { soldier: 'Kılıçlı', archer: 'Okçu', knight: 'Atlı', paladin: 'Şövalye', wolf: 'Kurt', wolf_alpha: 'Alfa Kurt', commander: 'Baş Komutan' };
@@ -287,14 +334,6 @@ export function dirToFace(dx, dy) {
 
 export const ARMS = { px: [1, 0, 0.3], nx: [-1, 0, -0.3], py: [0, 1, 0.3], ny: [0, -1, -0.3] };
 export const TIER_KIND = [null, 'wood', 'stone', 'archer', 'fire', 'double', 'catapult'];
-// Savunma kulesi meşale yuvaları (yapı hücresi noktasına göre dünya px): korkuluk / mazgal köşeleri.
-// b_<kule>_* sprite'ları üzerinde ölçüldü (kaynak px / k=2).
-export const TOWER_TORCH_MOUNTS = {
-  archer: [[-40, -92], [41, -92]],
-  fire: [[-40, -67], [40, -70]],
-  double: [[-44, -114], [41, -114]],
-  catapult: [[-46, -91], [44, -88]],
-};
 export const CAMP_KIND = { 11: 'knight', 12: 'archer', 13: 'mine', 14: 'cook', 15: 'scout', 16: 'lumber', 17: 'outpost' };
 export const isCamp = (c) => c >= 11 && c <= 17;
 export const campCells = (x, y) => [[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]];

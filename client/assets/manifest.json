@@ -1666,284 +1666,228 @@
  },
  "sprites": {
   "tower_red_1": {
-   "w": 861,
-   "h": 622,
-   "ax": 261.45,
-   "ay": 450.67,
+   "w": 824,
+   "h": 637,
+   "ax": 324.81,
+   "ay": 391.95,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_1_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/tower_red_1.png"
+   "file": "assets/sprites/tower_red_1.webp"
   },
   "tower_red_2": {
-   "w": 887,
-   "h": 645,
-   "ax": 261.44,
-   "ay": 473.68,
+   "w": 922,
+   "h": 748,
+   "ax": 327.26,
+   "ay": 490.29,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_2_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/tower_red_2.png"
+   "file": "assets/sprites/tower_red_2.webp"
   },
   "tower_red_3": {
-   "w": 913,
-   "h": 668,
-   "ax": 261.42,
-   "ay": 496.69,
+   "w": 968,
+   "h": 791,
+   "ax": 322.76,
+   "ay": 535.1,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_3_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/tower_red_3.png"
+   "file": "assets/sprites/tower_red_3.webp"
   },
   "tower_red_4": {
-   "w": 1056,
-   "h": 795,
-   "ax": 261.32,
-   "ay": 623.54,
+   "w": 1091,
+   "h": 905,
+   "ax": 326.72,
+   "ay": 651.39,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_4_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/tower_red_4.png"
+   "file": "assets/sprites/tower_red_4.webp"
   },
   "tower_red_5": {
-   "w": 1125,
-   "h": 872,
-   "ax": 261.56,
-   "ay": 700.74,
+   "w": 1212,
+   "h": 1000,
+   "ax": 331.38,
+   "ay": 742.55,
    "k": 2.0,
-   "normal": "assets/sprites/tower_red_5_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/tower_red_5.png"
+   "file": "assets/sprites/tower_red_5.webp"
   },
   "tower_blue_1": {
-   "w": 873,
-   "h": 634,
-   "ax": 267.45,
-   "ay": 456.67,
+   "w": 824,
+   "h": 637,
+   "ax": 324.81,
+   "ay": 391.95,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_1_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/tower_blue_1.png"
+   "file": "assets/sprites/tower_blue_1.webp"
   },
   "tower_blue_2": {
-   "w": 899,
-   "h": 657,
-   "ax": 267.44,
-   "ay": 479.68,
+   "w": 922,
+   "h": 748,
+   "ax": 327.26,
+   "ay": 490.29,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_2_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/tower_blue_2.png"
+   "file": "assets/sprites/tower_blue_2.webp"
   },
   "tower_blue_3": {
-   "w": 927,
-   "h": 698,
-   "ax": 269.48,
-   "ay": 502.98,
+   "w": 968,
+   "h": 791,
+   "ax": 322.76,
+   "ay": 535.1,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_3_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/tower_blue_3.png"
+   "file": "assets/sprites/tower_blue_3.webp"
   },
   "tower_blue_4": {
-   "w": 1070,
-   "h": 824,
-   "ax": 269.38,
-   "ay": 629.34,
+   "w": 1091,
+   "h": 905,
+   "ax": 326.72,
+   "ay": 651.39,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_4_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/tower_blue_4.png"
+   "file": "assets/sprites/tower_blue_4.webp"
   },
   "tower_blue_5": {
-   "w": 1140,
-   "h": 902,
-   "ax": 270.56,
-   "ay": 707.04,
+   "w": 1212,
+   "h": 1000,
+   "ax": 331.38,
+   "ay": 742.55,
    "k": 2.0,
-   "normal": "assets/sprites/tower_blue_5_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/tower_blue_5.png"
+   "file": "assets/sprites/tower_blue_5.webp"
   },
   "b_wood_post": {
-   "w": 157,
-   "h": 138,
-   "ax": 22.45,
-   "ay": 116.8,
+   "w": 191,
+   "h": 180,
+   "ax": 35.41,
+   "ay": 139.35,
    "k": 2.0,
-   "normal": "assets/sprites/b_wood_post_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_wood_post.png"
+   "file": "assets/sprites/b_wood_post.webp"
   },
   "b_wood_px": {
-   "w": 179,
-   "h": 156,
-   "ax": 2.34,
-   "ay": 100.52,
+   "w": 216,
+   "h": 183,
+   "ax": 45.71,
+   "ay": 114.71,
    "k": 2.0,
-   "normal": "assets/sprites/b_wood_px_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_wood_px.png"
+   "file": "assets/sprites/b_wood_px.webp"
   },
   "b_wood_nx": {
-   "w": 147,
-   "h": 126,
-   "ax": 50.12,
-   "ay": 122.87,
+   "w": 207,
+   "h": 175,
+   "ax": 81.54,
+   "ay": 140.66,
    "k": 2.0,
-   "normal": "assets/sprites/b_wood_nx_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_wood_nx.png"
+   "file": "assets/sprites/b_wood_nx.webp"
   },
   "b_wood_py": {
-   "w": 165,
-   "h": 148,
-   "ax": 69.25,
-   "ay": 92.52,
+   "w": 209,
+   "h": 181,
+   "ax": 84.85,
+   "ay": 112.88,
    "k": 2.0,
-   "normal": "assets/sprites/b_wood_py_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_wood_py.png"
+   "file": "assets/sprites/b_wood_py.webp"
   },
   "b_wood_ny": {
-   "w": 183,
-   "h": 140,
-   "ax": 21.1,
-   "ay": 136.08,
+   "w": 209,
+   "h": 188,
+   "ax": 34.12,
+   "ay": 149.6,
    "k": 2.0,
-   "normal": "assets/sprites/b_wood_ny_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_wood_ny.png"
+   "file": "assets/sprites/b_wood_ny.webp"
   },
   "b_stone_post": {
-   "w": 222,
-   "h": 179,
-   "ax": 57.26,
-   "ay": 138.09,
+   "w": 255,
+   "h": 221,
+   "ax": 74.87,
+   "ay": 152.18,
    "k": 2.0,
-   "normal": "assets/sprites/b_stone_post_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_stone_post.png"
+   "file": "assets/sprites/b_stone_post.webp"
   },
   "b_stone_px": {
-   "w": 166,
-   "h": 132,
-   "ax": 25.73,
-   "ay": 79.92,
+   "w": 216,
+   "h": 185,
+   "ax": 44.64,
+   "ay": 103.46,
    "k": 2.0,
-   "normal": "assets/sprites/b_stone_px_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_stone_px.png"
+   "file": "assets/sprites/b_stone_px.webp"
   },
   "b_stone_nx": {
-   "w": 166,
-   "h": 133,
-   "ax": 73.73,
-   "ay": 113.8,
+   "w": 221,
+   "h": 206,
+   "ax": 98.5,
+   "ay": 157.63,
    "k": 2.0,
-   "normal": "assets/sprites/b_stone_nx_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_stone_nx.png"
+   "file": "assets/sprites/b_stone_nx.webp"
   },
   "b_stone_py": {
-   "w": 166,
-   "h": 133,
-   "ax": 73.73,
-   "ay": 79.87,
+   "w": 216,
+   "h": 192,
+   "ax": 96.5,
+   "ay": 110.71,
    "k": 2.0,
-   "normal": "assets/sprites/b_stone_py_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_stone_py.png"
+   "file": "assets/sprites/b_stone_py.webp"
   },
   "b_stone_ny": {
-   "w": 166,
-   "h": 132,
-   "ax": 25.73,
-   "ay": 113.56,
+   "w": 234,
+   "h": 192,
+   "ax": 44.24,
+   "ay": 144.25,
    "k": 2.0,
-   "normal": "assets/sprites/b_stone_ny_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_stone_ny.png"
+   "file": "assets/sprites/b_stone_ny.webp"
   },
   "b_archer_red": {
-   "w": 386,
-   "h": 354,
-   "ax": 94.86,
-   "ay": 290.01,
+   "w": 637,
+   "h": 520,
+   "ax": 159.11,
+   "ay": 399.34,
    "k": 2.0,
-   "normal": "assets/sprites/b_archer_red_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_archer_red.png"
+   "file": "assets/sprites/b_archer_red.webp"
   },
   "b_archer_blue": {
-   "w": 386,
-   "h": 354,
-   "ax": 94.86,
-   "ay": 290.01,
+   "w": 637,
+   "h": 520,
+   "ax": 159.11,
+   "ay": 399.34,
    "k": 2.0,
-   "normal": "assets/sprites/b_archer_blue_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_archer_blue.png"
+   "file": "assets/sprites/b_archer_blue.webp"
   },
   "b_fire_red": {
-   "w": 377,
-   "h": 274,
-   "ax": 124.83,
-   "ay": 209.47,
+   "w": 483,
+   "h": 427,
+   "ax": 153.41,
+   "ay": 314.46,
    "k": 2.0,
-   "normal": "assets/sprites/b_fire_red_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_fire_red.png"
+   "file": "assets/sprites/b_fire_red.webp"
   },
   "b_fire_blue": {
-   "w": 377,
-   "h": 274,
-   "ax": 124.83,
-   "ay": 209.47,
+   "w": 483,
+   "h": 427,
+   "ax": 153.41,
+   "ay": 314.46,
    "k": 2.0,
-   "normal": "assets/sprites/b_fire_blue_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_fire_blue.png"
+   "file": "assets/sprites/b_fire_blue.webp"
   },
   "b_double_red": {
-   "w": 470,
-   "h": 448,
-   "ax": 98.6,
-   "ay": 363.03,
+   "w": 575,
+   "h": 510,
+   "ax": 157.49,
+   "ay": 390.12,
    "k": 2.0,
-   "normal": "assets/sprites/b_double_red_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_double_red.png"
+   "file": "assets/sprites/b_double_red.webp"
   },
   "b_double_blue": {
-   "w": 470,
-   "h": 448,
-   "ax": 98.6,
-   "ay": 363.03,
+   "w": 575,
+   "h": 510,
+   "ax": 157.49,
+   "ay": 390.12,
    "k": 2.0,
-   "normal": "assets/sprites/b_double_blue_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_double_blue.png"
+   "file": "assets/sprites/b_double_blue.webp"
   },
   "b_catapult_red": {
-   "w": 441,
-   "h": 359,
-   "ax": 104.07,
-   "ay": 282.8,
+   "w": 458,
+   "h": 422,
+   "ax": 152.14,
+   "ay": 304.47,
    "k": 2.0,
-   "normal": "assets/sprites/b_catapult_red_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_catapult_red.png"
+   "file": "assets/sprites/b_catapult_red.webp"
   },
   "b_catapult_blue": {
-   "w": 441,
-   "h": 359,
-   "ax": 104.07,
-   "ay": 282.8,
+   "w": 458,
+   "h": 422,
+   "ax": 152.14,
+   "ay": 304.47,
    "k": 2.0,
-   "normal": "assets/sprites/b_catapult_blue_n.png",
-   "nfmt": 2,
-   "file": "assets/sprites/b_catapult_blue.png"
+   "file": "assets/sprites/b_catapult_blue.webp"
   },
   "crate_0": {
    "w": 143,
@@ -2702,6 +2646,466 @@
    "normal": "assets/sprites/c_cook_blue_lv5_n.png",
    "nfmt": 2,
    "file": "assets/sprites/c_cook_blue_lv5.png"
+  },
+  "tower_blue_5_kar": {
+   "w": 606,
+   "h": 500,
+   "ax": 165.69,
+   "ay": 371.27,
+   "k": 1.0,
+   "file": "assets/sprites/tower_blue_5_kar.webp",
+   "kar": 1
+  },
+  "tower_blue_5_yer_kar": {
+   "w": 536,
+   "h": 373,
+   "ax": 268.0,
+   "ay": 175.46,
+   "k": 1.0,
+   "file": "assets/sprites/tower_blue_5_yer_kar.webp",
+   "kar": 1
+  },
+  "tower_blue_5_yer": {
+   "w": 1071,
+   "h": 746,
+   "ax": 535.5,
+   "ay": 350.92,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_5_yer.webp"
+  },
+  "tower_blue_4_kar": {
+   "w": 546,
+   "h": 452,
+   "ax": 163.51,
+   "ay": 325.34,
+   "k": 1.0,
+   "file": "assets/sprites/tower_blue_4_kar.webp",
+   "kar": 1
+  },
+  "tower_blue_4_yer_kar": {
+   "w": 536,
+   "h": 373,
+   "ax": 268.0,
+   "ay": 175.46,
+   "k": 1.0,
+   "file": "assets/sprites/tower_blue_4_yer_kar.webp",
+   "kar": 1
+  },
+  "tower_blue_4_yer": {
+   "w": 1071,
+   "h": 746,
+   "ax": 535.5,
+   "ay": 350.92,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_4_yer.webp"
+  },
+  "tower_blue_3_kar": {
+   "w": 484,
+   "h": 396,
+   "ax": 161.38,
+   "ay": 267.89,
+   "k": 1.0,
+   "file": "assets/sprites/tower_blue_3_kar.webp",
+   "kar": 1
+  },
+  "tower_blue_3_yer_kar": {
+   "w": 536,
+   "h": 373,
+   "ax": 268.0,
+   "ay": 175.46,
+   "k": 1.0,
+   "file": "assets/sprites/tower_blue_3_yer_kar.webp",
+   "kar": 1
+  },
+  "tower_blue_3_yer": {
+   "w": 1071,
+   "h": 746,
+   "ax": 535.5,
+   "ay": 350.92,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_3_yer.webp"
+  },
+  "tower_blue_2_kar": {
+   "w": 461,
+   "h": 374,
+   "ax": 163.63,
+   "ay": 245.15,
+   "k": 1.0,
+   "file": "assets/sprites/tower_blue_2_kar.webp",
+   "kar": 1
+  },
+  "tower_blue_2_yer_kar": {
+   "w": 536,
+   "h": 373,
+   "ax": 268.0,
+   "ay": 175.46,
+   "k": 1.0,
+   "file": "assets/sprites/tower_blue_2_yer_kar.webp",
+   "kar": 1
+  },
+  "tower_blue_2_yer": {
+   "w": 1071,
+   "h": 746,
+   "ax": 535.5,
+   "ay": 350.92,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_2_yer.webp"
+  },
+  "tower_blue_1_kar": {
+   "w": 412,
+   "h": 318,
+   "ax": 162.41,
+   "ay": 195.67,
+   "k": 1.0,
+   "file": "assets/sprites/tower_blue_1_kar.webp",
+   "kar": 1
+  },
+  "tower_blue_1_yer_kar": {
+   "w": 536,
+   "h": 373,
+   "ax": 268.0,
+   "ay": 175.46,
+   "k": 1.0,
+   "file": "assets/sprites/tower_blue_1_yer_kar.webp",
+   "kar": 1
+  },
+  "tower_blue_1_yer": {
+   "w": 1071,
+   "h": 746,
+   "ax": 535.5,
+   "ay": 350.92,
+   "k": 2.0,
+   "file": "assets/sprites/tower_blue_1_yer.webp"
+  },
+  "b_double_blue_kar": {
+   "w": 288,
+   "h": 255,
+   "ax": 78.88,
+   "ay": 195.06,
+   "k": 1.0,
+   "file": "assets/sprites/b_double_blue_kar.webp",
+   "kar": 1
+  },
+  "b_double_blue_yer_kar": {
+   "w": 214,
+   "h": 152,
+   "ax": 107.0,
+   "ay": 71.89,
+   "k": 1.0,
+   "file": "assets/sprites/b_double_blue_yer_kar.webp",
+   "kar": 1
+  },
+  "b_double_blue_yer": {
+   "w": 429,
+   "h": 305,
+   "ax": 214.5,
+   "ay": 144.25,
+   "k": 2.0,
+   "file": "assets/sprites/b_double_blue_yer.webp"
+  },
+  "b_stone_py_kar": {
+   "w": 108,
+   "h": 96,
+   "ax": 48.25,
+   "ay": 55.35,
+   "k": 1.0,
+   "file": "assets/sprites/b_stone_py_kar.webp",
+   "kar": 1
+  },
+  "b_stone_ny_kar": {
+   "w": 117,
+   "h": 96,
+   "ax": 22.12,
+   "ay": 72.12,
+   "k": 1.0,
+   "file": "assets/sprites/b_stone_ny_kar.webp",
+   "kar": 1
+  },
+  "b_stone_px_kar": {
+   "w": 108,
+   "h": 92,
+   "ax": 22.32,
+   "ay": 51.45,
+   "k": 1.0,
+   "file": "assets/sprites/b_stone_px_kar.webp",
+   "kar": 1
+  },
+  "b_stone_nx_kar": {
+   "w": 110,
+   "h": 103,
+   "ax": 49.03,
+   "ay": 78.81,
+   "k": 1.0,
+   "file": "assets/sprites/b_stone_nx_kar.webp",
+   "kar": 1
+  },
+  "b_stone_post_kar": {
+   "w": 128,
+   "h": 110,
+   "ax": 37.58,
+   "ay": 75.75,
+   "k": 1.0,
+   "file": "assets/sprites/b_stone_post_kar.webp",
+   "kar": 1
+  },
+  "b_stone_burc_kar": {
+   "w": 250,
+   "h": 209,
+   "ax": 49.71,
+   "ay": 167.5,
+   "k": 1.0,
+   "file": "assets/sprites/b_stone_burc_kar.webp",
+   "kar": 1
+  },
+  "b_stone_burc": {
+   "w": 500,
+   "h": 418,
+   "ax": 99.42,
+   "ay": 335.0,
+   "k": 2.0,
+   "file": "assets/sprites/b_stone_burc.webp"
+  },
+  "b_stone_ara_kar": {
+   "w": 108,
+   "h": 97,
+   "ax": 33.87,
+   "ay": 64.71,
+   "k": 1.0,
+   "file": "assets/sprites/b_stone_ara_kar.webp",
+   "kar": 1
+  },
+  "b_stone_ara": {
+   "w": 216,
+   "h": 194,
+   "ax": 67.74,
+   "ay": 129.42,
+   "k": 2.0,
+   "file": "assets/sprites/b_stone_ara.webp"
+  },
+  "b_archer_blue_kar": {
+   "w": 318,
+   "h": 260,
+   "ax": 79.43,
+   "ay": 199.67,
+   "k": 1.0,
+   "file": "assets/sprites/b_archer_blue_kar.webp",
+   "kar": 1
+  },
+  "b_archer_blue_yer_kar": {
+   "w": 214,
+   "h": 152,
+   "ax": 107.0,
+   "ay": 71.89,
+   "k": 1.0,
+   "file": "assets/sprites/b_archer_blue_yer_kar.webp",
+   "kar": 1
+  },
+  "b_archer_blue_yer": {
+   "w": 429,
+   "h": 305,
+   "ax": 214.5,
+   "ay": 144.25,
+   "k": 2.0,
+   "file": "assets/sprites/b_archer_blue_yer.webp"
+  },
+  "b_fire_blue_kar": {
+   "w": 242,
+   "h": 214,
+   "ax": 76.86,
+   "ay": 157.6,
+   "k": 1.0,
+   "file": "assets/sprites/b_fire_blue_kar.webp",
+   "kar": 1
+  },
+  "b_fire_blue_yer_kar": {
+   "w": 214,
+   "h": 152,
+   "ax": 107.0,
+   "ay": 71.89,
+   "k": 1.0,
+   "file": "assets/sprites/b_fire_blue_yer_kar.webp",
+   "kar": 1
+  },
+  "b_fire_blue_yer": {
+   "w": 429,
+   "h": 305,
+   "ax": 214.5,
+   "ay": 144.25,
+   "k": 2.0,
+   "file": "assets/sprites/b_fire_blue_yer.webp"
+  },
+  "b_catapult_blue_kar": {
+   "w": 229,
+   "h": 211,
+   "ax": 76.07,
+   "ay": 152.24,
+   "k": 1.0,
+   "file": "assets/sprites/b_catapult_blue_kar.webp",
+   "kar": 1
+  },
+  "b_catapult_blue_yer_kar": {
+   "w": 214,
+   "h": 152,
+   "ax": 107.0,
+   "ay": 71.89,
+   "k": 1.0,
+   "file": "assets/sprites/b_catapult_blue_yer_kar.webp",
+   "kar": 1
+  },
+  "b_catapult_blue_yer": {
+   "w": 429,
+   "h": 305,
+   "ax": 214.5,
+   "ay": 144.25,
+   "k": 2.0,
+   "file": "assets/sprites/b_catapult_blue_yer.webp"
+  },
+  "b_wood_py_kar": {
+   "w": 104,
+   "h": 90,
+   "ax": 42.22,
+   "ay": 56.13,
+   "k": 1.0,
+   "file": "assets/sprites/b_wood_py_kar.webp",
+   "kar": 1
+  },
+  "b_wood_ny_kar": {
+   "w": 104,
+   "h": 94,
+   "ax": 16.98,
+   "ay": 74.8,
+   "k": 1.0,
+   "file": "assets/sprites/b_wood_ny_kar.webp",
+   "kar": 1
+  },
+  "b_wood_px_kar": {
+   "w": 108,
+   "h": 92,
+   "ax": 22.86,
+   "ay": 57.67,
+   "k": 1.0,
+   "file": "assets/sprites/b_wood_px_kar.webp",
+   "kar": 1
+  },
+  "b_wood_nx_kar": {
+   "w": 104,
+   "h": 88,
+   "ax": 40.97,
+   "ay": 70.73,
+   "k": 1.0,
+   "file": "assets/sprites/b_wood_nx_kar.webp",
+   "kar": 1
+  },
+  "b_wood_post_kar": {
+   "w": 96,
+   "h": 90,
+   "ax": 17.8,
+   "ay": 69.67,
+   "k": 1.0,
+   "file": "assets/sprites/b_wood_post_kar.webp",
+   "kar": 1
+  },
+  "kurt_in_kar": {
+   "w": 315,
+   "h": 258,
+   "ax": 145.52,
+   "ay": 157.31,
+   "k": 1.0,
+   "file": "assets/sprites/kurt_in_kar.webp",
+   "kar": 1
+  },
+  "kurt_in": {
+   "w": 630,
+   "h": 515,
+   "ax": 291.04,
+   "ay": 314.01,
+   "k": 2.0,
+   "file": "assets/sprites/kurt_in.webp"
+  },
+  "kurt_in_yer_kar": {
+   "w": 373,
+   "h": 226,
+   "ax": 186.5,
+   "ay": 86.07,
+   "k": 1.0,
+   "file": "assets/sprites/kurt_in_yer_kar.webp",
+   "kar": 1
+  },
+  "kurt_in_yer": {
+   "w": 746,
+   "h": 453,
+   "ax": 373.0,
+   "ay": 172.53,
+   "k": 2.0,
+   "file": "assets/sprites/kurt_in_yer.webp"
+  },
+  "kurt_in_yikik_kar": {
+   "w": 300,
+   "h": 236,
+   "ax": 140.63,
+   "ay": 125.69,
+   "k": 1.0,
+   "file": "assets/sprites/kurt_in_yikik_kar.webp",
+   "kar": 1
+  },
+  "kurt_in_yikik": {
+   "w": 601,
+   "h": 472,
+   "ax": 281.72,
+   "ay": 251.39,
+   "k": 2.0,
+   "file": "assets/sprites/kurt_in_yikik.webp"
+  },
+  "kurt_in_yikik_yer_kar": {
+   "w": 373,
+   "h": 226,
+   "ax": 186.5,
+   "ay": 86.07,
+   "k": 1.0,
+   "file": "assets/sprites/kurt_in_yikik_yer_kar.webp",
+   "kar": 1
+  },
+  "kurt_in_yikik_yer": {
+   "w": 746,
+   "h": 453,
+   "ax": 373.0,
+   "ay": 172.53,
+   "k": 2.0,
+   "file": "assets/sprites/kurt_in_yikik_yer.webp"
+  },
+  "kurt_kapan_kar": {
+   "w": 136,
+   "h": 98,
+   "ax": 63.18,
+   "ay": 50.38,
+   "k": 1.0,
+   "file": "assets/sprites/kurt_kapan_kar.webp",
+   "kar": 1
+  },
+  "kurt_kapan": {
+   "w": 271,
+   "h": 196,
+   "ax": 125.9,
+   "ay": 100.76,
+   "k": 2.0,
+   "file": "assets/sprites/kurt_kapan.webp"
+  },
+  "kurt_kapan_kapali_kar": {
+   "w": 136,
+   "h": 98,
+   "ax": 63.18,
+   "ay": 50.38,
+   "k": 1.0,
+   "file": "assets/sprites/kurt_kapan_kapali_kar.webp",
+   "kar": 1
+  },
+  "kurt_kapan_kapali": {
+   "w": 271,
+   "h": 196,
+   "ax": 125.9,
+   "ay": 100.76,
+   "k": 2.0,
+   "file": "assets/sprites/kurt_kapan_kapali.webp"
   }
  },
  "towers": {
@@ -4775,5 +5179,687 @@
   "m6": "assets/continent_m6/meta.json",
   "m3": "assets/continent_m3/meta.json",
   "m2": "assets/continent_m2/meta.json"
+ },
+ "bina": {
+  "tower_blue_5": {
+   "ates": [
+    [
+     -83.04,
+     -23.88
+    ],
+    [
+     -36.48,
+     9.04
+    ],
+    [
+     -103.68,
+     17.52
+    ],
+    [
+     -61.44,
+     47.39
+    ]
+   ],
+   "baca": [
+    26.36,
+    -354.72
+   ],
+   "tepe": [
+    0.0,
+    -366.72
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "tower_blue_4": {
+   "ates": [
+    [
+     -83.04,
+     -23.88
+    ],
+    [
+     -36.48,
+     9.04
+    ],
+    [
+     -103.68,
+     17.52
+    ],
+    [
+     -61.44,
+     47.39
+    ]
+   ],
+   "baca": [
+    26.36,
+    -309.12
+   ],
+   "tepe": [
+    0.0,
+    -321.12
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "tower_blue_3": {
+   "ates": [
+    [
+     -73.92,
+     -15.92
+    ],
+    [
+     -35.52,
+     11.23
+    ],
+    [
+     -103.68,
+     17.52
+    ],
+    [
+     -61.44,
+     47.39
+    ]
+   ],
+   "baca": [
+    34.56,
+    -227.87
+   ],
+   "tepe": [
+    0.0,
+    -242.88
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "tower_blue_2": {
+   "ates": [
+    [
+     -54.72,
+     -25.43
+    ],
+    [
+     -22.08,
+     -2.35
+    ],
+    [
+     -103.68,
+     17.52
+    ],
+    [
+     -61.44,
+     47.39
+    ]
+   ],
+   "baca": [
+    43.2,
+    -204.99
+   ],
+   "tepe": [
+    0.0,
+    -220.8
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "tower_blue_1": {
+   "ates": [
+    [
+     -49.44,
+     -27.52
+    ],
+    [
+     -17.76,
+     -5.12
+    ],
+    [
+     -103.68,
+     17.52
+    ],
+    [
+     -61.44,
+     47.39
+    ]
+   ],
+   "baca": [
+    42.24,
+    -178.0
+   ],
+   "tepe": [
+    0.0,
+    -183.36
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "b_double_blue": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -154.56
+   ],
+   "govde": [
+    0.0,
+    -108.96
+   ]
+  },
+  "b_stone_py": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -57.6
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "b_stone_ny": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -57.6
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "b_stone_px": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -57.6
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "b_stone_nx": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -57.6
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "b_stone_post": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -57.6
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "b_stone_burc": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -158.4
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "b_stone_ara": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -57.6
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "b_archer_blue": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -184.8
+   ],
+   "govde": [
+    0.0,
+    -75.84
+   ]
+  },
+  "b_fire_blue": {
+   "ates": [
+    [
+     0.0,
+     -88.32
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -125.76
+   ],
+   "govde": [
+    0.0,
+    -71.52
+   ]
+  },
+  "b_catapult_blue": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -120.96
+   ],
+   "govde": [
+    0.0,
+    -70.56
+   ]
+  },
+  "b_wood_py": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -57.6
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "b_wood_ny": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -57.6
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "b_wood_px": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -57.6
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "b_wood_nx": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -57.6
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "b_wood_post": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -57.6
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "kurt_in": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -91.2
+   ],
+   "govde": [
+    0.0,
+    -62.4
+   ]
+  },
+  "kurt_in_yikik": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -91.2
+   ],
+   "govde": [
+    0.0,
+    -62.4
+   ]
+  },
+  "kurt_kapan": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -57.6
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "kurt_kapan_kapali": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -57.6
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  }
+ },
+ "cevre": {
+  "file": "assets/sprites/cevre.webp",
+  "kar": "assets/sprites/cevre_kar.webp",
+  "k": 2,
+  "f": {
+   "y_d": [
+    8,
+    8,
+    296,
+    213,
+    145.5,
+    108.7
+   ],
+   "y_kurt": [
+    312,
+    8,
+    265,
+    189,
+    131.0,
+    95.7
+   ],
+   "k_agac": [
+    585,
+    8,
+    241,
+    181,
+    33.5,
+    129.1
+   ],
+   "y_tas": [
+    8,
+    229,
+    248,
+    177,
+    127.0,
+    87.6
+   ],
+   "y_tas2": [
+    264,
+    229,
+    235,
+    171,
+    115.5,
+    89.2
+   ],
+   "y_kurt2": [
+    507,
+    229,
+    239,
+    168,
+    111.0,
+    88.2
+   ],
+   "y_a": [
+    754,
+    229,
+    223,
+    156,
+    111.5,
+    76.9
+   ],
+   "y_b": [
+    8,
+    414,
+    217,
+    156,
+    112.5,
+    78.6
+   ],
+   "y_c": [
+    233,
+    414,
+    227,
+    154,
+    112.0,
+    79.8
+   ],
+   "p_silah": [
+    468,
+    414,
+    175,
+    150,
+    49.6,
+    100.4
+   ],
+   "k_totem": [
+    651,
+    414,
+    195,
+    137,
+    33.5,
+    100.5
+   ],
+   "p_araba": [
+    854,
+    414,
+    155,
+    129,
+    73.0,
+    65.8
+   ],
+   "p_kuyu": [
+    8,
+    578,
+    140,
+    118,
+    47.0,
+    78.0
+   ],
+   "y_ot2": [
+    156,
+    578,
+    148,
+    116,
+    75.5,
+    73.0
+   ],
+   "p_citx": [
+    312,
+    578,
+    122,
+    115,
+    45.7,
+    60.5
+   ],
+   "k_kaya": [
+    442,
+    578,
+    130,
+    112,
+    59.6,
+    54.0
+   ],
+   "p_city": [
+    580,
+    578,
+    123,
+    111,
+    49.3,
+    59.6
+   ],
+   "k_les": [
+    711,
+    578,
+    163,
+    111,
+    53.2,
+    77.4
+   ],
+   "p_saman": [
+    882,
+    578,
+    92,
+    107,
+    43.6,
+    54.4
+   ],
+   "p_ates": [
+    8,
+    704,
+    117,
+    102,
+    57.2,
+    54.5
+   ],
+   "y_ot": [
+    133,
+    704,
+    178,
+    100,
+    92.4,
+    55.5
+   ],
+   "p_ok": [
+    319,
+    704,
+    122,
+    99,
+    48.5,
+    55.8
+   ],
+   "k_kaya2": [
+    449,
+    704,
+    93,
+    99,
+    38.3,
+    47.7
+   ],
+   "p_tas": [
+    550,
+    704,
+    103,
+    94,
+    49.7,
+    40.1
+   ],
+   "p_fici": [
+    661,
+    704,
+    89,
+    92,
+    34.0,
+    45.9
+   ],
+   "p_kereste": [
+    758,
+    704,
+    105,
+    92,
+    50.1,
+    46.5
+   ],
+   "p_sandik": [
+    871,
+    704,
+    111,
+    90,
+    50.5,
+    42.0
+   ],
+   "p_cali": [
+    8,
+    814,
+    90,
+    82,
+    41.8,
+    45.2
+   ],
+   "p_cuval": [
+    106,
+    814,
+    93,
+    79,
+    44.2,
+    47.2
+   ],
+   "k_kemik": [
+    207,
+    814,
+    100,
+    79,
+    40.8,
+    53.9
+   ],
+   "p_odun": [
+    315,
+    814,
+    114,
+    78,
+    53.3,
+    36.5
+   ],
+   "p_kutuk": [
+    437,
+    814,
+    85,
+    78,
+    41.8,
+    31.9
+   ],
+   "k_kazik": [
+    530,
+    814,
+    122,
+    78,
+    56.0,
+    42.9
+   ],
+   "y_iz": [
+    660,
+    814,
+    104,
+    66,
+    53.7,
+    32.2
+   ],
+   "p_kaya": [
+    772,
+    814,
+    76,
+    64,
+    36.6,
+    34.6
+   ],
+   "p_cicek": [
+    856,
+    814,
+    81,
+    55,
+    41.0,
+    27.7
+   ]
+  }
  }
 }

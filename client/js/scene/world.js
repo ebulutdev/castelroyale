@@ -144,6 +144,8 @@ export default {
       if (Math.abs(this._seasonBlendTarget - this._seasonBlendVisual) < 0.001) this._seasonBlendVisual = this._seasonBlendTarget;
     }
     if (!fromState) this._winterFactorVisual += (st.winterFactor - this._winterFactorVisual) * Math.min(1, dtSec * 0.35);
+    const guz = { autumn: 1, frost: 0.5 };
+    if (!fromState) this._guzVisual += ((guz[st.from] || 0) * (1 - st.blend) + (guz[st.to] || 0) * st.blend - this._guzVisual) * Math.min(1, dtSec * 0.35);
 
     const live = this._seasonCarry;
     const a = live ? live.a : Phaser.Math.Clamp(this._seasonBlendVisual, 0, 1);

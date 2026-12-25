@@ -949,9 +949,8 @@ export default {
     g.fillStyle(col, 0.12).fillEllipse(wx, wy, rr * 2, rr * 2 * ISO_ELLIPSE);
     g.lineStyle(2, col, 0.85).strokeEllipse(wx, wy, rr * 2, rr * 2 * ISO_ELLIPSE);
     this.ghostObjs.push(g);
-    if (this.textures.exists('bs_wolf_trap')) {
-      const tm = this._bsMeta('wolf_trap', 0.26);
-      const img = this.add.image(wx, wy, 'bs_wolf_trap').setOrigin(tm.ox, tm.oy).setScale(tm.sc).setAlpha(0.75).setDepth(4991);
+    const img = this._placeSprite('kurt_kapan', wx, wy, 4991, 0.85);
+    if (img) {
       if (!good) img.setTint(0xff8080);
       this.ghostObjs.push(img);
     }

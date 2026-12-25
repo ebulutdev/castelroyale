@@ -344,7 +344,7 @@ export default {
         const mine = ev.ownerId === store.myPlayerId;
         if (mine) {
           const rec = this.trapSprites.get(ev.trapId);
-          if (rec && this.textures.exists('bs_wolf_trap_sprung')) { rec.key = 'bs_wolf_trap_sprung'; rec.img.setTexture(rec.key).setAlpha(1); }
+          if (rec) { this._kapanKapat(rec); rec.img.setAlpha(1); }
         }
         if (inView(wx, wy)) {
           this.spawnBurst(wx, wy - 10, 0xcbd5e1, 9);
@@ -480,6 +480,7 @@ export default {
   _clearDynamicSprites() {
     for (const o of this.structObjs) o.destroy();
     this.structObjs = [];
+    this._cevreTemizle();
     this._cellObjs = new Map();
     this._structRec = new Map();
     this._structQ = null;
@@ -494,7 +495,7 @@ export default {
       this._freeUnitSprites(u);
     }
     this.unitSprites.clear();
-    for (const d of this.wolfDenSprites.values()) { d.img.destroy(); for (const t of d.totems || []) t.destroy(); }
+    for (const d of this.wolfDenSprites.values()) this._denSil(d);
     this.wolfDenSprites.clear();
     for (const t of this.trapSprites.values()) t.img.destroy();
     this.trapSprites.clear();

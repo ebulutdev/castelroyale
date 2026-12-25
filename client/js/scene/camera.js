@@ -22,6 +22,8 @@ function gorunur(liste, acik, x0, y0, x1, y1, ince = true) {
   }
 }
 
+const ALT = 520;       // ekranın altında kalan yapının payı: en yüksek kale 370 px + bayrak
+
 /** Nesne türlerinin göründüğü yakınlık basamağı; q: kalite kademesinin sayıları (perf.js) */
 const kademe = (z, q) => (z >= 0.08) + 2 * (z >= (q?.birimZoom ?? 0.11)) + 4 * (z >= 0.17) + 8 * (z >= (q?.detayZoom ?? 0));
 
@@ -226,18 +228,18 @@ export default {
   /** Son taranan alan bu görünümü (nesne payı 360 ile) örtüyor ve gereğinden çok büyük değil mi */
   _taramaYeter(v, z) {
     const a = this._taranan;
-    return a.k === kademe(z, this.power?.q) && v.x - 360 >= a.x0 && v.right + 360 <= a.x1 && v.y - 360 >= a.y0 && v.bottom + 360 <= a.y1 &&
+    return a.k === kademe(z, this.power?.q) && v.x - 360 >= a.x0 && v.right + 360 <= a.x1 && v.y - 360 >= a.y0 && v.bottom + ALT <= a.y1 &&
       a.x1 - a.x0 < v.width * 1.5 + 720;
   },
 
   _nesneTara(v, z, playing) {
     const px = 360 + v.width * 0.08, py = 360 + v.height * 0.08, a = this._taranan;
-    const x0 = a.x0 = v.x - px, x1 = a.x1 = v.right + px, y0 = a.y0 = v.y - py, y1 = a.y1 = v.bottom + py;
+    const x0 = a.x0 = v.x - px, x1 = a.x1 = v.right + px, y0 = a.y0 = v.y - py, y1 = a.y1 = v.bottom + py + ALT - 360;
     a.k = kademe(z, this.power?.q);
     const showUnits = z >= (this.power?.q?.birimZoom ?? 0.11), ince = z >= (this.power?.q?.detayZoom ?? 0), showDens = z >= 0.08 && playing;
     for (const d of this.wolfDenSprites.values()) {
       const inView = showDens && d.wx >= x0 && d.wx <= x1 && d.wy >= y0 && d.wy <= y1;
-      if (d.img.visible !== inView) d.img.setVisible(inView);
+      if (d.img && d.img.visible !== inView) { d.img.setVisible(inView); d.yer?.setVisible(inView); }
       const tv = inView && !d.dead && showUnits;
       for (let i = 0; d.totems && i < d.totems.length; i++) if (d.totems[i].visible !== tv) d.totems[i].setVisible(tv);
     }

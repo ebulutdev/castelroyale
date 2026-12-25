@@ -18,7 +18,7 @@ import { QuadGfx } from './worldfx.js';
 import { hizlandir, pisir } from './scene/gpu.js';
 import { hizliGoruntu, dokulariGeriYukle, portreler, kare, ilerle } from './acilis.js';
 import {
-  WORLD_SCALE, ISO_ELLIPSE, UNIT_PPU, DEN_SCALE, FORM_ISO_Y, createTeamColorPipeline, queueSpriteMips, HERO_KINDS, dirToFace, isCamp,
+  WORLD_SCALE, ISO_ELLIPSE, UNIT_PPU, FORM_ISO_Y, createTeamColorPipeline, queueSpriteMips, HERO_KINDS, dirToFace, isCamp,
 } from './scene/base.js';
 import world from './scene/world.js';
 import borders from './scene/borders.js';
@@ -29,6 +29,8 @@ import combat from './scene/combat.js';
 import fpbridge from './scene/fpbridge.js';
 import camera from './scene/camera.js';
 import select from './scene/select.js';
+import cevre from './scene/yerlesim.js';
+import { KarOrtu } from './scene/kar.js';
 
 export { WORLD_SCALE };
 
@@ -36,6 +38,8 @@ export { WORLD_SCALE };
 const SANAT_ISTER = ['_syncUnits', '_syncStructures', '_syncWolfDens', '_syncTraps', 'handleCombatEvents'];
 const bos = () => {};
 const TORCH_FRAMES = Array.from({ length: 20 }, (_, i) => `t_${i}`);   // elde tutulan meşale atlası
+
+const ALEV = Array.from({ length: 6 }, (_, i) => `alev_${i}`);                  // yapı ateşi (daynight.js dn_torch)
 
 export class BlitzScene extends Phaser.Scene {
   constructor() {
@@ -57,6 +61,7 @@ export class BlitzScene extends Phaser.Scene {
     this._seasonBlendTarget = 0;
     this._seasonBlendVisual = 0;
     this._winterFactorVisual = 0;
+    this._guzVisual = 0;        // sonbahar payı: yapıların dibindeki ot sararır
 
     this.waterFxGfx = null;
     this.atmoGfx = null;
@@ -170,7 +175,7 @@ export class BlitzScene extends Phaser.Scene {
     for (const k of [
       'c_lumber', 'c_lumber_lv2', 'c_lumber_lv3', 'c_lumber_lv4', 'c_lumber_lv5',
       'outpost_frontier', 'outpost_frontier_lv2', 'outpost_frontier_lv3', 'outpost_frontier_lv4', 'outpost_frontier_lv5',
-      'wolf_den', 'wolf_den_ruined', 'wolf_trap', 'wolf_trap_sprung', 'wolf_totem', 'scout_tower_1', 'scout_tower_2', 'scout_tower_3', 'scout_tower_4', 'scout_tower_5',
+      'scout_tower_1', 'scout_tower_2', 'scout_tower_3', 'scout_tower_4', 'scout_tower_5',
     ]) {
       if (BS[k]?.file) L.image(`bs_${k}`, BS[k].file);
     }
@@ -190,13 +195,16 @@ export class BlitzScene extends Phaser.Scene {
       'b_wood_post', 'b_wood_px', 'b_wood_nx', 'b_wood_py', 'b_wood_ny',
       'b_stone_post', 'b_stone_px', 'b_stone_nx', 'b_stone_py', 'b_stone_ny',
       'b_archer_blue', 'b_archer_red', 'b_fire_blue', 'b_fire_red',
-      'b_double_blue', 'b_double_red', 'b_catapult_blue', 'b_catapult_red',
+      'b_double_blue', 'b_double_red', 'b_catapult_blue', 'b_catapult_red', 'b_stone_ara', 'b_stone_burc',
+      ...['tower_blue_1', 'tower_blue_2', 'tower_blue_3', 'tower_blue_4', 'tower_blue_5', 'b_archer_blue', 'b_fire_blue', 'b_double_blue', 'b_catapult_blue', 'kurt_in', 'kurt_in_yikik'].map((k) => k + '_yer'),
+      'kurt_in', 'kurt_in_yikik', 'kurt_kapan', 'kurt_kapan_kapali',
       'pine_grove_10', 'weapon_rack_7', 'crate_0', 'barrel_3',
     ];
     for (const k of wantSprites) {
       if (this.hasTeamShader && /_red(_|$)/.test(k)) continue;
       if (M.sprites?.[k]?.file) L.image(k, M.sprites[k].file);
     }
+    if (M.cevre?.file) L.image('cevre', M.cevre.file);
     if (M.ui?.banner_blue?.file) L.image('ui_banner_blue', M.ui.banner_blue.file);
     if (M.ui?.banner_red?.file) L.image('ui_banner_red', M.ui.banner_red.file);
     if (M.units) UnitArt.preload({ hasTeamShader: this.hasTeamShader, load: L });
@@ -214,7 +222,7 @@ export class BlitzScene extends Phaser.Scene {
     }
     await kare();
     // Mip zinciri yalnız kurulduğu anda var olan dokulara bakar (base.js): atlaslar sonradan geldiği için bir kez daha
-    if (this.hasTeamShader) queueSpriteMips(this.game);
+    if (this.hasTeamShader) { queueSpriteMips(this.game); this.karOrtu ??= new KarOrtu(this); }
     for (const k of SANAT_ISTER) delete this[k];
     this._lastStructSig = '';
     if (store.continent) this._populateLivingLandmarks(store.continent);
@@ -428,6 +436,7 @@ export class BlitzScene extends Phaser.Scene {
     }
     this._kaydir(delta);      // tuşlar ve bırakılan sürükleme (scene/camera.js); deniz ve hava kameranın bu karedeki son yerini okur
     this._syncOceanAndAtmosphere(time, dtSec);
+    this._cevreAdim();
 
     if (this.holdState && this.holdRing) {
       const hs = this.holdState;
@@ -481,7 +490,7 @@ export class BlitzScene extends Phaser.Scene {
           // Kareler eş boydadır: boyut ve orijin yeniden hesaplanmaz, aynı kare yeniden yazılmaz
           const held = tg.torch.texture.key === 'torch_held';
           const fr = held ? Math.floor(time * 0.02 + tg.frame0 * 3 + tg.phase * 2) % 20 : Math.floor(time * 0.011 + tg.frame0 + tg.phase) % 6;
-          if (tg.frameNow !== fr) { tg.frameNow = fr; tg.torch.setFrame(held ? TORCH_FRAMES[fr] : fr, false, false); }
+          if (tg.frameNow !== fr) { tg.frameNow = fr; tg.torch.setFrame(held ? TORCH_FRAMES[fr] : ALEV[fr], false, false); }
         }
         tg.spr.setScale(tg.baseScale * flick * (1 + 0.35 * nb)).setAlpha(Math.min(0.85, (0.22 + 0.42 * nb) * flick));
         continue;
@@ -692,7 +701,7 @@ export class BlitzScene extends Phaser.Scene {
         const bw = st.code === 99 ? 90 : isCamp(st.code) ? 62 : 44;
         const bh = 7;
         const bx = p.x - bw * 0.5;
-        const by = p.y - (st.code === 99 ? 142 : st.code === 17 ? this._outpostTopY(st.level) + (st.level >= 2 ? 26 : 8) : 96);
+        const by = p.y - (st.code === 17 ? this._outpostTopY(st.level) + (st.level >= 2 ? 26 : 8) : isCamp(st.code) ? 96 : this._yapiOlcu(st.code, st.level).tepe + 8);
         const frac = Phaser.Math.Clamp(st.hp / Math.max(1, st.maxHp), 0, 1);
         // Kendini onaran karakol: can çubuğu sıcak altın nabızla parlar
         const col = st.sh ? (Math.sin(time * 0.01) > 0 ? 0xffd27a : 0xf5b84a) : this._ownerColorInt(st.ownerId);
@@ -703,7 +712,7 @@ export class BlitzScene extends Phaser.Scene {
         if (den.dead || !den.mhp || den.hp >= den.mhp) continue;
         const wx = den.wx * WORLD_SCALE, wy = den.wy * WORLD_SCALE;
         const bw = 68, bh = 7;
-        const bx = wx - bw * 0.5, by = wy - 104;
+        const bx = wx - bw * 0.5, by = wy - 146;
         const frac = Phaser.Math.Clamp(den.hp / Math.max(1, den.mhp), 0, 1);
         uig.fillStyle(0x070d14, 0.86).fillRect(bx - 2, by - 2, bw + 4, bh + 4);
         uig.fillStyle(0xf97316, 0.96).fillRect(bx, by, bw * frac, bh);
@@ -894,8 +903,7 @@ export class BlitzScene extends Phaser.Scene {
           if (den.alive > 0 && uig) {
             const eyeAlpha = Phaser.Math.Clamp(0.28 + ((den.hun || 0) / 100) * 0.52 + pulse * 0.20, 0.25, 1.0);
             const eyeCol = isRaiding ? 0xff3b1f : isHungry ? 0xff9f1a : 0xf5b942;
-            // Mağara ağzının karanlık boşluğunun ortası: sprite çapasına göre (-16, +2) px · DEN_SCALE
-            const ex = wx - 16 * DEN_SCALE, ey = wy + 2 * DEN_SCALE;
+            const ex = wx - 9, ey = wy + 20;      // mağara ağzının karanlığı (art/gorsel/kurt.py kurtgoz)
             // Gözler arada bir kırpışır
             const blink = ((this.pulsePhase * 0.37 + den.z * 0.61) % 4.0) < 0.12 ? 0.25 : 1.0;
             uig.fillStyle(eyeCol, eyeAlpha * 0.30).fillEllipse(ex - 5.5, ey, 9.5, 7.0);
@@ -930,6 +938,6 @@ export class BlitzScene extends Phaser.Scene {
 }
 
 // Sahnenin konu dosyaları: yöntemler sınıfın kendi yöntemi gibi davranır
-for (const part of [world, borders, structures, build, units, combat, fpbridge, camera, select]) {
+for (const part of [world, borders, structures, build, units, combat, fpbridge, camera, select, cevre]) {
   for (const k of Object.keys(part)) Object.defineProperty(BlitzScene.prototype, k, { value: part[k], writable: true, configurable: true });
 }
