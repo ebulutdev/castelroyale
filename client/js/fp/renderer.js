@@ -100,7 +100,7 @@ void main() {
 
 /**
  * { THREE, renderer, scene, root, camera, canvas, hudRoot, quality, sun, sunDir, post, uRes, stats,
- *   prewarm(), compiled(), begin(), render(), resize(), show(), hide(), dispose(), onContextLost }
+ *   prewarm(), compiled(), readyToDraw(ms), begin(), render(), resize(), show(), hide(), dispose(), onContextLost }
  * begin(): isteğe bağlı; kare döngüsünün başında çağrılırsa stats.cpu bütün modüllerin süresini ölçer.
  */
 export function createStage({ hudParent }) {
@@ -279,6 +279,7 @@ export function createStage({ hudParent }) {
   function warmAgain() {
     if (!prewarmed && !warming) return;
     warmed = new WeakSet();
+    cold = true;
     clearTimeout(warmTimer);
     warmTimer = setTimeout(() => { if (!visible) prewarm(); }, power?.auto ? 6000 : 300);   // göze girildiyse gerekenler ilk karede yüklendi
   }
@@ -390,6 +391,56 @@ export function createStage({ hudParent }) {
   }
   /** Örnekli / iskeletli ağ aynı malzemenin ayrı bir gölgelendirici çeşididir */
   const matKey = (o) => `${[].concat(o.material).map((m) => m.uuid)}|${!!o.isInstancedMesh}|${!!o.instanceColor}|${!!o.isSkinnedMesh}|${o.receiveShadow}`;
+  function compileQuads() {
+    for (const [m, rt] of [[final, null], [lite, null], [down, bloomRt[0]], [up, bloomRt[0]]]) {
+      if (lost || (rt && !prof.bloom)) continue;
+      quad.material = m;
+      renderer.setRenderTarget(rt);
+      renderer.compile(quad, quadCam);
+    }
+    renderer.setRenderTarget(null);
+  }
+  function compileOne(o) {
+    renderer.setRenderTarget(hdr);                 // ton eşlemesiz, doğrusal çeşit derlensin
+    const one = { traverse: (f) => f(o), traverseVisible() {} };
+    renderer.compile(one, camera, scene);
+    if (quality.shadows && o.castShadow) {         // gölge geçişinin derinlik çeşidi
+      const own = o.material;
+      o.material = o.customDepthMaterial || depthMat;
+      renderer.compile(one, camera, scene);
+      o.material = own;
+    }
+    renderer.setRenderTarget(null);
+  }
+
+  let cold = false, queue = null, since = 0;
+  /**
+   * Kademe yeni değişti, ısıtma daha başlamadan göze girildi: eksik gölgelendiriciler ilk çizimden önce arka planda derlenir
+   * (ilk çizim onları beklerken ekran 1-2,5 sn donuyordu). Giriş hazırlığı karede bir çağırır; true: çizilebilir.
+   */
+  function readyToDraw(ms) {
+    if (!cold || lost) return true;
+    const t0 = performance.now();
+    if (!queue) {
+      since = t0;
+      if (sizeDirty) resize();
+      splitDepthMaterials();
+      compileQuads();
+      queue = [...new Map(drawables().map((o) => [matKey(o), o])).values()];
+    }
+    while (queue.length) {
+      if (performance.now() - t0 > ms) return false;
+      compileOne(queue.pop());
+    }
+    for (const p of renderer.info.programs) {
+      if (p.usedTimes < 1 || t0 - since > 5000) continue;
+      if (!p.isReady() || performance.now() - t0 > ms) return false;
+      p.getUniforms();
+    }
+    queue = null; cold = false;
+    return true;
+  }
+
   let warmed = new WeakSet(), again = false;     // mevsim değişince yalnız yeni ağlar ısıtılır
   /** Bütün doku, gölgelendirici ve ağları, oyunun karesini ~5 ms'den fazla tutmayan dilimlerle ekran kartına yükler. */
   async function prewarm() {
@@ -412,24 +463,10 @@ export function createStage({ hudParent }) {
       if (!lost && (t.image?.width || t.isDataTexture)) renderer.initTexture(t);
       await breathe();
     }
-    for (const [m, rt] of [[final, null], [lite, null], [down, bloomRt[0]], [up, bloomRt[0]]]) {
-      if (lost || (rt && !prof.bloom)) continue;
-      quad.material = m;
-      renderer.setRenderTarget(rt);
-      renderer.compile(quad, quadCam);
-    }
+    compileQuads();
     for (const o of mats.values()) {
       if (lost) break;
-      renderer.setRenderTarget(hdr);                 // ton eşlemesiz, doğrusal çeşit derlensin
-      const one = { traverse: (f) => f(o), traverseVisible() {} };
-      renderer.compile(one, camera, scene);
-      if (quality.shadows && o.castShadow) {         // gölge geçişinin derinlik çeşidi
-        const own = o.material;
-        o.material = o.customDepthMaterial || depthMat;
-        renderer.compile(one, camera, scene);
-        o.material = own;
-      }
-      renderer.setRenderTarget(null);
+      compileOne(o);
       await breathe();
     }
     await compiled();
@@ -443,6 +480,7 @@ export function createStage({ hudParent }) {
     await gpuIdle();
     warming = false;
     prewarmed = true;
+    cold = again;
     power?.preparing(0);
     if (again) { again = false; prewarm(); }
   }
@@ -514,7 +552,7 @@ export function createStage({ hudParent }) {
     onContextLost: null,
     get visible() { return visible; },
     get lost() { return lost; },
-    prewarm, compiled, resize,
+    prewarm, compiled, readyToDraw, resize,
 
     begin() { cpu0 = performance.now(); },
 
@@ -547,7 +585,7 @@ export function createStage({ hudParent }) {
         const g = Math.max(power.tierLevels[0], gLevel - 1), c = Math.max(power.tierLevels[1], cLevel - 1);
         if (g < gLevel || c < cLevel) { power.saveFpLevels(g, c); setTimeout(() => { if (!visible && !lost) setLevels(g, c); }, 1500); }
       }
-      visible = false;
+      visible = false; queue = null;
       canvas.style.visibility = hudRoot.style.visibility = 'hidden';
       canvas.style.opacity = '';
       post.blur = post.hurt = 0;

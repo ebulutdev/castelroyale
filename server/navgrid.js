@@ -31,6 +31,10 @@ const DIRS = [
 ];
 const DIR_X = Int8Array.from(DIRS, (d) => d[0]), DIR_Y = Int8Array.from(DIRS, (d) => d[1]), DIR_LEN = Float64Array.from(DIRS, (d) => d[2]);
 
+const FIELDS = 4;              // aynı anda saklanan yol alanı
+const FIELD_FROM = 1500;       // bu kadar hücre açtıran hedef sonraki askerler için ortak alana alınır
+const sameMask = (a, b) => { if (!a || !b) return !a && !b; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+
 // Blender engel dosyaları: 8 kişilik harita (seed 254052) mevcut adıyla `terrain_obstacles_254052.json`;
 // diğer haritalar `terrain_obstacles_<mapId>_<seed>.json` (aynı seed farklı oyuncu sayısında farklı kıta üretir).
 const _obstacleCache = new Map(); // dosya adı -> { mountains, grid }
@@ -123,6 +127,8 @@ class NavGrid {
     this._costGrids = new Map(); // _costGrid önbelleği
     this.work = 0;               // açılan A* hücresi (tik bütçesi: blitz.js → PATH_WORK_PER_TICK)
     this.dynVersion = 0;         // yapı/duvar katmanı her değişiminde artar
+    this._fields = [];           // pahalı hedeflerin paylaşılan yol alanları (_field)
+    this._fieldUse = 0;
 
     this.mountains = [];
     this.lakes = [];
@@ -829,35 +835,85 @@ class NavGrid {
     return this.hasClearLine(r0.cx, r0.cy, r1.cx, r1.cy, myTeamIdx, lakesFrozen, avoidZones, freeZone);
   }
 
-  /** A* En Kısa Yol + String-Pulling Yumuşatma. Döndürdüğü dizi: [{ wx, wy }, ...] */
-  findPath(startWx, startWy, goalWx, goalWy, {
-    teamId = null,
-    lakesFrozen = false,
-    allowBreach = true,
-    isWild = false,
-    maxExpansions = 16000,
-    avoidZones = null,
-  } = {}) {
-    const myTeamIdx = this._teamIdx(teamId);
-    const sc = this.toCell(startWx, startWy);
-    let gc = this.toCell(goalWx, goalWy);
-
-    // Hedef hücre geçilemez arazideyse (göl/dağ/bina/duvar), en yakın temiz kenara çek
-    if (this._cellCost(gc.idx, myTeamIdx, lakesFrozen, allowBreach, isWild, -1, sc.idx) === 0) {
-      const near = this.findNearestWalkable(goalWx, goalWy, lakesFrozen, teamId, 14);
-      gc = { cx: near.cx, cy: near.cy, idx: near.idx };
-      goalWx = near.wx;
-      goalWy = near.wy;
+  /** Bu hedefin yol alanı; yoksa ve add ise en uzun süredir kullanılmayan alan ona verilir */
+  _field(goal, cost, avoid, add) {
+    const L = this._fields;
+    let old = null;
+    for (const f of L) {
+      if (f.goal === goal && f.cost === cost && f.ver === this.dynVersion && sameMask(f.avoid, avoid)) { f.used = ++this._fieldUse; return f; }
+      if (!old || f.used < old.used) old = f;
     }
-
-    if (sc.idx === gc.idx) return [{ wx: goalWx, wy: goalWy }];
-
-    // O(D) Hızlı Geniş Düz Hat Kontrolü: omuz payıyla arada engel ve düşman bölgesi yoksa doğrudan git!
-    if (this.hasWideClearLine(startWx, startWy, goalWx, goalWy, 5.8, myTeamIdx, lakesFrozen, avoidZones)) {
-      return [{ wx: goalWx, wy: goalWy }];
+    if (!add) return null;
+    if (L.length < FIELDS) {
+      const n = this.size;
+      old = { dist: new Float32Array(n), next: new Int32Array(n), seen: new Uint32Array(n), done: new Uint32Array(n), nodes: new Int32Array(n * 4), f: new Float32Array(n * 4), stamp: 0 };
+      L.push(old);
     }
+    old.goal = goal; old.cost = cost; old.ver = this.dynVersion; old.avoid = avoid ? avoid.slice() : null;
+    old.used = ++this._fieldUse;
+    old.alt = -1;                // hedefe yol yoksa ona en yakın ulaşılan hücre
+    if (++old.stamp >= 0x7ffffff0) { old.seen.fill(0); old.done.fill(0); old.stamp = 1; }
+    old.nodes[0] = goal; old.f[0] = 0; old.dist[goal] = 0; old.next[goal] = -1; old.seen[goal] = old.stamp;
+    old.heap = 1;
+    return old;
+  }
 
-    // A* arama (Binary Min-Heap, sıfır GC!)
+  /**
+   * Alanı hedeften geriye doğru, istenen başlangıç hücresine varana dek büyütür (kaldığı yerden sürer). Aynı hedefe koşan
+   * kalabalıkta haritayı asker başına yeniden taramak yerine herkes aynı alanı okur. Dönen: başlangıçtan hedefe yol var mı?
+   */
+  _growField(f, start) {
+    const { dist, next, seen, done, nodes, f: key, stamp, cost, avoid, goal } = f;
+    const cols = this.cols, rows = this.rows, cellZone = this.cellZone;
+    let n = f.heap, opened = 0;
+    while (n > 0 && done[start] !== stamp) {
+      const cur = nodes[0];
+      if (--n > 0) {
+        const lastN = nodes[n], lastF = key[n], half = n >> 1;
+        let i = 0;
+        while (i < half) {
+          let ch = (i << 1) + 1;
+          const r = ch + 1;
+          if (r < n && key[r] < key[ch]) ch = r;
+          if (lastF <= key[ch]) break;
+          nodes[i] = nodes[ch]; key[i] = key[ch];
+          i = ch;
+        }
+        nodes[i] = lastN; key[i] = lastF;
+      }
+      if (done[cur] === stamp) continue;
+      done[cur] = stamp;
+      opened++;
+      // Adımın bedeli girilen hücrenindir (findPath ile aynı); geriye giderken girilen hücre cur'dur
+      let enter = cur === goal ? 1 : cost[cur];
+      if (avoid) { const z = cellZone[cur]; if (z >= 0 && avoid[z]) enter += avoid[z] === 2 ? 0.6 : 6; }
+      const cx = cur % cols, cy = (cur - cx) / cols, g = dist[cur];
+      for (let d = 0; d < 8; d++) {
+        const ox = DIR_X[d], oy = DIR_Y[d], nx = cx + ox, ny = cy + oy;
+        if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
+        const j = ny * cols + nx;
+        if (done[j] === stamp || cost[j] <= 0) continue;
+        if (ox !== 0 && oy !== 0 && (cost[cy * cols + nx] <= 0 || cost[ny * cols + cx] <= 0)) continue;
+        const t = Math.fround(g + DIR_LEN[d] * enter);
+        if (seen[j] === stamp && t >= dist[j]) continue;
+        seen[j] = stamp; dist[j] = t; next[j] = cur;
+        let i = n++;
+        while (i > 0) {
+          const p = (i - 1) >> 1;
+          if (key[p] <= t) break;
+          nodes[i] = nodes[p]; key[i] = key[p];
+          i = p;
+        }
+        nodes[i] = j; key[i] = t;
+      }
+    }
+    f.heap = n;
+    this.work += opened;
+    return done[start] === stamp;
+  }
+
+  /** A* arama (Binary Min-Heap, sıfır GC!): yolu out'a yazar; dönen: hedefe varıldı mı (varılmadıysa yol en yakın hücreye gider) */
+  _search(sc, gc, cost, avoidZones, lakesFrozen, maxExpansions, out) {
     if (++this._stamp >= 0x7ffffff0) {
       this._closed.fill(0);
       this._visited.fill(0);
@@ -872,7 +928,6 @@ class NavGrid {
     const hNodes = this._heapNodes;
     const hF = this._heapF;
     const cellZone = this.cellZone;
-    const cost = this._costGrid(myTeamIdx, lakesFrozen, allowBreach, isWild);
     // Başlangıç ve hedef hücresi (bina/duvar içinde olsa da) geçilir sayılır; arama bitince ızgara eski hâline döner
     const scIdx = sc.idx, gcIdx = gc.idx, scCost = cost[scIdx], gcCost = cost[gcIdx];
     cost[scIdx] = this._isStaticBlockedIdx(scIdx, lakesFrozen) ? 0 : 1;
@@ -961,18 +1016,70 @@ class NavGrid {
     cost[scIdx] = scCost;
     this.work += expanded;
 
+    // Pahalıya mal olan hedef işaretlenir: sıradaki asker haritayı yeniden taramaz (_field)
+    if (expanded > FIELD_FROM && !this._isStaticBlockedIdx(gcIdx, lakesFrozen)) {
+      const f = this._field(gcIdx, cost, avoidZones, true);
+      if (!found && heapSize === 0) f.alt = bestNode;
+    }
+
     // Yolu geri çıkar
-    const rawCells = [];
     let cur = found ? gc.idx : bestNode;
     let guard = 0;
     while (cur >= 0 && guard++ < 1500) {
       const cx = cur % cols;
       const cy = (cur - cx) / cols;
-      rawCells.push({ cx, cy, idx: cur });
+      out.push({ cx, cy, idx: cur });
       if (cur === sc.idx) break;
       cur = parent[cur];
     }
-    rawCells.reverse();
+    out.reverse();
+    return found;
+  }
+
+  /** A* En Kısa Yol + String-Pulling Yumuşatma. Döndürdüğü dizi: [{ wx, wy }, ...] */
+  findPath(startWx, startWy, goalWx, goalWy, {
+    teamId = null,
+    lakesFrozen = false,
+    allowBreach = true,
+    isWild = false,
+    maxExpansions = 16000,
+    avoidZones = null,
+  } = {}) {
+    const myTeamIdx = this._teamIdx(teamId);
+    const sc = this.toCell(startWx, startWy);
+    let gc = this.toCell(goalWx, goalWy);
+
+    // Hedef hücre geçilemez arazideyse (göl/dağ/bina/duvar), en yakın temiz kenara çek
+    if (this._cellCost(gc.idx, myTeamIdx, lakesFrozen, allowBreach, isWild, -1, sc.idx) === 0) {
+      const near = this.findNearestWalkable(goalWx, goalWy, lakesFrozen, teamId, 14);
+      gc = { cx: near.cx, cy: near.cy, idx: near.idx };
+      goalWx = near.wx;
+      goalWy = near.wy;
+    }
+
+    if (sc.idx === gc.idx) return [{ wx: goalWx, wy: goalWy }];
+
+    // O(D) Hızlı Geniş Düz Hat Kontrolü: omuz payıyla arada engel ve düşman bölgesi yoksa doğrudan git!
+    if (this.hasWideClearLine(startWx, startWy, goalWx, goalWy, 5.8, myTeamIdx, lakesFrozen, avoidZones)) {
+      return [{ wx: goalWx, wy: goalWy }];
+    }
+
+    const cols = this.cols, rows = this.rows;
+    const cost = this._costGrid(myTeamIdx, lakesFrozen, allowBreach, isWild);
+    const rawCells = [];
+    let found = false;
+
+    // Bu hedef az önce pahalıya mal olduysa ortak alandan okunur (başlangıcı bina içinde kalan birim kendi aramasını yapar)
+    let field = this._fields.length && cost[sc.idx] > 0 ? this._field(gc.idx, cost, avoidZones, false) : null;
+    if (field) {
+      found = this._growField(field, sc.idx);
+      if (!found && field.alt >= 0) {            // hedef kapalı: herkes ona en yakın ulaşılan yere gider
+        field = this._field(field.alt, cost, avoidZones, true);
+        if (!this._growField(field, sc.idx)) field = null;
+      } else if (!found) field = null;
+      if (field) for (let c = sc.idx, guard = 0; c >= 0 && guard++ < 1500; c = field.next[c]) rawCells.push({ cx: c % cols, cy: (c / cols) | 0, idx: c });
+    }
+    if (!field) found = this._search(sc, gc, cost, avoidZones, lakesFrozen, maxExpansions, rawCells);
     if (rawCells.length <= 1) return [{ wx: goalWx, wy: goalWy }];
 
     // Line-of-Sight String Pulling (Omuz paylı geniş görüş kontrolü: kapı ve sur köşelerine sürtünmez!)

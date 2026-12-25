@@ -565,8 +565,8 @@ export default {
           ? this.add.image(p.x + tx, p.y + ty - flameDy, 'torch_glow')
             .setBlendMode(Phaser.BlendModes.ADD).setScale(0.30).setAlpha(0.35).setDepth(baseD + 4.3)
           : null;
-        ex.objs.push(torch);
-        if (glow) ex.objs.push(glow);
+        torch._ince = true; ex.objs.push(torch);
+        if (glow) { glow._ince = true; ex.objs.push(glow); }
         ex.torch.push({
           spr: glow || torch, torch, baseScale: 0.30, phase: Math.random() * 10, small: true,
           frame0: ti * 3,
@@ -630,9 +630,9 @@ export default {
     }
 
     // Görünürlük bir sonraki LOD hesabını beklemesin: ekran dışında ya da uzak bakışta bir an görünüp kaybolmasın
-    const cam = this.cameras.main, z = cam.zoom, vis = seen(cam.worldView, ckey(st.gx, st.gy));
-    if (!vis) for (const o of ex.objs) o.setVisible(false);
-    if (!vis || z < 0.11) for (const w of ex.workers) w.setVisible(false);
+    const cam = this.cameras.main, z = cam.zoom, vis = seen(cam.worldView, ckey(st.gx, st.gy)), q = this.power?.q, ince = z >= (q?.detayZoom ?? 0);
+    for (const o of ex.objs) if (!vis || (o._ince && !ince)) o.setVisible(false);
+    if (!vis || z < (q?.birimZoom ?? 0.11)) for (const w of ex.workers) w.setVisible(false);
     if (!vis || z < 0.17) for (const b of ex.badges) b.setVisible(false);
   },
 

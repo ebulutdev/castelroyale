@@ -15,7 +15,7 @@ import { nightFromSeason } from '../daynight.js';
 import { WIND_X, WIND_Z, SHADE_N, SHADE_M, cloudField, cloudOffset, rainAt, stormAt } from '../weather.js';
 import { store } from '../store.js';
 import { loadPack } from './pack.js';
-import { turn } from './jobs.js';
+import { turn, nextFrame } from './jobs.js';
 
 // ---------------------------------------------------------------- ortak sis (malzemeler derlenmeden önce)
 
@@ -303,7 +303,7 @@ function dirTo(out, az, el) {
   return out.set(Math.cos(az) * c, Math.sin(e), Math.sin(az) * c);
 }
 
-let dome, range, hemi, noiseRt, cubeRt, cubeCam, envScene, pmrem, envRt = null, envMat;
+let dome, range, hemi, noiseRt, cubeRt, cubeCam, envScene, pmrem, envRt = null, envMat, lite;
 const FULL_FOG = 1.75 / 170;          // en yüksek kademenin mesafe sisi
 let envStep = -1, qualityVersion = -1, tierFog = FULL_FOG;
 let night = 0, rain = 0, storm = 0, cover = 0;
@@ -384,7 +384,32 @@ function paint(ctx) {
   envMat.uniforms.uGround.value.copy(day.ground);
 }
 
-/** Yansıma haritası: 6 yüz + süzme = 7 kare; step < 0 iken boşta */
+const GGX = 256, GGX_LITE = 32;       // three'nin süzmedeki örnek sayısı ve zayıf kademedeki karşılığı
+/**
+ * Süzmenin k. parçası. three bütün seviyeleri tek karede süzüyor, çok zayıf kart saniyede bir ~300 ms donuyordu: burada kareye
+ * ağır seviyelerde (0-2) bir yüz, küçüklerde bir seviye düşer. Harita yerinde yenilenir; fark %5'i geçmediği için görünmez.
+ * Zayıf kademe daha az örnek alır: örnek azaldıkça kaynağın daha küçük seviyesi okunur (lodBias), gürültü çıkmaz.
+ * @returns {boolean} bitti mi
+ */
+function filterStep(ctx, k) {
+  const size = pmrem._cubeSize, top = Math.log2(size) - 3, big = k < 18, lod = big ? (k / 6) | 0 : k - 15;
+  const few = ctx.quality.tier === 'eco', wide = lod > top - 3, m = wide ? pmrem._integrationMaterial : few ? lite : pmrem._ggxMaterial;
+  const rough = 1 - Math.sqrt(1 - lod / top), U = m.uniforms, cube = pmrem._cubeMapGenerator, R = ctx.renderer;
+  U.envMap.value = pmrem._sourceTarget.texture;
+  U.roughness.value = rough;
+  if (!wide) U.lodBias.value = lod ? Math.log2(size) + 0.5 * Math.log2(6 / ((few ? GGX_LITE : GGX) * rough ** 4)) + 0.5 : 0;
+  cube._boxMesh.material = m;
+  envRt.viewport.set(0, 0, size >> lod, size >> lod);
+  for (let f = big ? k % 6 : 0, end = big ? f + 1 : 6; f < end; f++) {
+    R.setRenderTarget(envRt, f, lod);
+    R.render(cube._boxMesh, cube._cubeCamera.children[f]);
+  }
+  R.setRenderTarget(null);
+  envRt.viewport.set(0, 0, size, size);
+  return lod >= top;
+}
+
+/** Yansıma haritası: 6 yüz + kaynak + süzme parçaları, kareye bir adım; step < 0 iken boşta */
 function envTick(ctx) {
   envNow[0] = night; envNow[1] = rain; envNow[2] = fp.env.snow;
   for (let i = 0; i < 5; i++) envNow[3 + i] = w5[i];
@@ -400,10 +425,10 @@ function envTick(ctx) {
     ctx.renderer.render(envScene, cubeCam.children[envStep]);
     ctx.renderer.setRenderTarget(null);
     envStep++;
-  } else {
-    pmrem.fromCubemap(cubeRt.texture, envRt);
-    envStep = -1;
-  }
+  } else if (envStep === 6) {
+    pmrem._cubeMapGenerator.fromTexture(cubeRt.texture, pmrem._sourceTarget);
+    envStep++;
+  } else envStep = filterStep(ctx, envStep - 7) ? -1 : envStep + 1;
 }
 
 const cloudSteps = (tier) => ({ CLOUD_STEPS: tier === 'high' ? 10 : tier === 'balanced' ? 7 : 4 });
@@ -481,8 +506,16 @@ export default {
     };
     R.render = R.compile;
     try { bake(); } finally { R.render = draw; }
+    pmrem._ggxMaterial.uniforms.envMap.value = null;      // hedef dokusu kopyalanamaz; filterStep her parçada kendisi yazar
+    lite = pmrem._ggxMaterial.clone();
+    lite.fragmentShader = lite.fragmentShader.replace(`GGX_SAMPLES ${GGX}u`, `GGX_SAMPLES ${GGX_LITE}u`);
+    pmrem._cubeMapGenerator._boxMesh.material = lite;
+    R.setRenderTarget(envRt); R.compile(pmrem._cubeMapGenerator._boxMesh, cam); R.setRenderTarget(null);
     await ctx.stage.compiled();
-    bake();
+    R.setRenderTarget(noiseRt); R.render(noise, cam); R.setRenderTarget(null);
+    cubeCam.update(R, envScene);
+    pmrem._cubeMapGenerator.fromTexture(cubeRt.texture, pmrem._sourceTarget);
+    for (let k = 0, son = false; !son; k++) { await nextFrame(); son = filterStep(ctx, k); }     // zayıf kartta kuşbakışı takılmasın
     noise.geometry.dispose(); noise.material.dispose();
     ctx.scene.environment = envRt.texture;
     envKey[0] = night; envKey[1] = rain; envKey[2] = fp.env.snow; envKey.set(w5, 3);
@@ -514,7 +547,7 @@ export default {
     ctx.scene.fog = ctx.scene.environment = null;
     ctx.root.remove(range, dome, hemi);
     dome.geometry.dispose(); dome.material.dispose(); range.geometry.dispose(); range.material.dispose(); envMat.dispose();
-    hemi.dispose(); noiseRt.dispose(); cubeRt.dispose(); envRt.dispose(); pmrem.dispose();
+    hemi.dispose(); noiseRt.dispose(); cubeRt.dispose(); envRt.dispose(); lite.dispose(); pmrem.dispose();
     atmo.uNoise.value = envRt = null;
     envStep = -1;
   },

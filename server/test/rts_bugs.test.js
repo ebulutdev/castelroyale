@@ -248,6 +248,29 @@ test('A* maliyet ızgarası hücre kuralıyla aynıdır ve sur örülünce yenil
   w.done();
 });
 
+test('surun içindeki hedefe koşan kalabalık haritayı bir kez tarar; sur yıkılınca yol yenilenir', () => {
+  const w = makeWorld(); const { c, A, B } = w; const N = c.nav;
+  const { x, y } = plain(c, 110);
+  const g = worldToIso(x * 5, y * 5), ring = [];
+  for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) if (Math.max(Math.abs(i), Math.abs(j)) === 3) ring.push(put(c, A, 2, g.gx + i, g.gy + j));
+  run(c, 0.1);
+  const from = Array.from({ length: 40 }, (_, i) => ({ x: x + Math.cos(i / 6.4) * (80 + i % 3 * 10), y: y + Math.sin(i / 6.4) * (80 + i % 3 * 10) }));
+  const go = (breach) => { N.work = 0; return from.map((q) => N.findPath(q.x, q.y, x, y, { teamId: B.teamId, allowBreach: breach, maxExpansions: 45000 }).at(-1)); };
+  const off = (p) => Math.hypot(p.wx - x, p.wy - y);
+
+  assert.ok(go(true).every((p) => off(p) < 1), 'gedik açabilen asker hedefe varmalı');
+  assert.ok(N.work < N.size, `${from.length} asker ${N.work} hücre açtı (harita ${N.size})`);
+  const ends = go(false);                       // gedik yasak: yol yok, herkes surun dibinde aynı yakınlığa gider
+  assert.ok(N.work < N.size, `kapalı hedefte ${from.length} asker ${N.work} hücre açtı`);
+  assert.ok(ends.every((p) => off(p) > 10 && off(p) < 60), `surun dibi yerine ${ends.map((p) => off(p).toFixed(0))}`);
+  // Sur kalkınca saklanan yol kullanılmaz
+  for (const s of ring) s.hp = 0;
+  A.structures = A.structures.filter((s) => s.hp > 0);
+  N.markDirty(); run(c, 0.1);
+  assert.ok(go(false).every((p) => off(p) < 1), 'sur yıkıldı ama eski yol kullanıldı');
+  w.done();
+});
+
 test('İnşa: istemciye giden engel maskesi sunucu kararıyla aynı, kayaya taşan kamp reddedilir', () => {
   const w = makeWorld({ players: 3 }); const { c, A } = w; const N = c.nav;
   const g = c.getInitPayload(null).terrainGrid;

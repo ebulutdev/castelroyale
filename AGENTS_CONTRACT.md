@@ -264,3 +264,14 @@ windup(e) { const r = e.ms > 0 && mineIs(e.targetId) && C.units?.get(e.unitId); 
 
 ### Denge (Dalga 3'te bakılacak)
 Eşit iki orduda (komutan + 14 asker, 40 düello) yeteneği yalnız bir taraf kullanınca kazanma: nara, duvar, darbe, yarma %100; boru %55; yeteneksiz %55. İki tarafın da kullandığı durum ölçülmedi (`g3/denge.cjs`).
+
+## Performans turu (25 Aralık 2026)
+
+- **Kalite:** kademe sayıları yalnız `perf.js → TABLE`'dadır; kod `store.scene?.power?.q?.<ad> ?? <varsayılan>` okur. Oyuncunun seçimi `power.setChoice(...)`, 30 kare sınırı `power.setCap(true|false)`. Konsol: `__perf.snapshot()`.
+- **Göz modu:** `quality.tier` üç değerlidir; en alt kademede `eco` kalır ve `quality.min = true` olur (`fp/SOZLESME.md`).
+- **Zemin:** mevsim geçişi bütün haritada aynı oranda karışır; benek eşiği yalnız yeri değişen nesnelerde kullanılır (`zemin.js`). Karo dokusu yalnız `mapTiles.js → _birak` ile bırakılır.
+- **Deniz:** desen dünyaya bağlıdır (`deniz.js`), ekran kenarına ya da yakınlığa bağlanmaz.
+- **Ordu sancakları:** gerektikçe kurulur, sayı sınırı yoktur. Uzakta gizlenen her askerin sancağı görünmelidir (`scene/units.js`).
+- **Silinenler:** `client/js/seasons.js`, `barriers.js`, `fog.js`, `selection.js`, `server/fog.js`. Seçim `scene/select.js`'tedir.
+
+Kalanlar: ekran kartı olmayan bilgisayarda 8 kişilik kış gecesinde zoom; 6 kat yavaş işlemcide maçın ilk uzaklaştırması ve göze ilk giriş; oyunu tarayıcıda ilk kez açanın ilk maç başındaki 0,2-0,35 sn'lik duraklama (arayüz gölgelendiricilerinin derlenmesi); büyük kayaya dik yürürken sağa sola salınma (`fp/motion.js`). Gerçek zayıf bilgisayarda denenmedi.

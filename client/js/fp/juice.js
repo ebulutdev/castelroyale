@@ -10,6 +10,8 @@ import { lx2x, ly2z, grid2x, grid2z, LX, LY } from './coords.js';
 import { hypot, Pool, clamp, clamp01, damp, lerp, smoothstep, spring, noise1 } from './mathpool.js';
 import * as THREE from '../../vendor/three.module.js';
 import { store } from '../store.js';
+import { compute } from './jobs.js';
+import { T_SOFT, T_PUFF, T_PUFF2, T_FLAME, T_STREAK, T_STAR, T_RING } from './juice_data.js';
 
 const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 const FAR = 75;                 // m: ötesindeki olay için efekt üretilmez
@@ -29,9 +31,6 @@ const C = {
 const DUST = { spring: [0.36, 0.29, 0.18], summer: [0.42, 0.33, 0.2], autumn: [0.37, 0.26, 0.15], frost: [0.6, 0.61, 0.62], winter: [0.82, 0.86, 0.92] };
 // 1'in üstünde: ton eşlemeden sonra beyaz beyaz kalsın
 const TXT = { hit: [2.6, 2.5, 2.3], heavy: [2.4, 1.25, 0.12], kill: [2.4, 0.42, 0.08], loot: [2.2, 1.5, 0.3] };
-
-// Parça dokusu: 4×2 karo
-const T_SOFT = 0, T_PUFF = 1, T_PUFF2 = 2, T_FLAME = 3, T_STREAK = 4, T_STAR = 5, T_RING = 6;
 
 // ---- Parça türleri: ömür + rastgele pay (sn), ilk ve son boy (m), renkler, saydamlık, ışıma (1 = ışık, 0 = örten duman) ----
 const kind = (tile, life, lifeVar, s0, s1, c0, c1, alpha, add, drag = 0, grav = 0, stretch = 0, turn = 0) => ({ tile, life, lifeVar, s0, s1, c0, c1, alpha, add, drag, grav, stretch, turn });
@@ -983,46 +982,13 @@ function material(vertexShader, fragmentShader, extra = {}, map = null, solid = 
 function canvasTexture(w, h, draw, mip) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
-  draw(c.getContext('2d'));
+  // İşlemcide çizilir: ekran kartında 2B çizimin ilk derlemesi kuşbakışını donduruyordu
+  draw(c.getContext('2d', { willReadFrequently: true }));
   const t = new THREE.CanvasTexture(c);
   t.generateMipmaps = mip;
   t.minFilter = mip ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
   textures.push(t);
   return t;
-}
-
-/** Parça karoları (4×2, 128 px). Beyaz çizilir; rengi örnek verir. Duman öbekleri üstten aydınlık. */
-function drawParts(g) {
-  const Z = 128;
-  const blob = (x, y, r, l, a) => {
-    const q = g.createRadialGradient(x, y, 0, x, y, r);
-    q.addColorStop(0, `rgba(${l},${l},${l},${a})`); q.addColorStop(0.5, `rgba(${l},${l},${l},${a * 0.55})`); q.addColorStop(1, `rgba(${l},${l},${l},0)`);
-    g.fillStyle = q; g.fillRect(x - r, y - r, r * 2, r * 2);
-  };
-  const cell = (n, fn) => { g.save(); g.translate((n % 4) * Z, Math.floor(n / 4) * Z); g.beginPath(); g.rect(1, 1, Z - 2, Z - 2); g.clip(); fn(); g.restore(); };
-  cell(T_SOFT, () => { blob(64, 64, 62, 255, 0.85); blob(64, 64, 26, 255, 1); });
-  let n = 7;
-  const r = () => { n = (n * 16807) % 2147483647; return n / 2147483647; };
-  for (const t of [T_PUFF, T_PUFF2]) cell(t, () => {
-    for (let i = 0; i < 46; i++) {
-      const a = r() * 6.283, q = Math.sqrt(r()) * 36, x = 64 + Math.cos(a) * q, y = 64 + Math.sin(a) * q, s = 12 + r() * 16;
-      blob(x, y, Math.min(s, 62 - q), 175 + Math.round((1 - y / Z) * 80), 0.34);
-    }
-  });
-  cell(T_FLAME, () => {                      // yumuşak kenarlı, eğri dil
-    blob(64, 82, 44, 255, 0.3);
-    for (let i = 0; i < 34; i++) { const k = i / 33; blob(64 + Math.sin(k * 5.2 + 0.6) * 9 * k + (r() - 0.5) * 40 * (1 - k), 90 - k * 74, 32 - k * 24, 255, 0.15); }
-  });
-  cell(T_STREAK, () => { g.scale(0.32, 1); g.translate(136, 0); blob(64, 64, 62, 255, 0.9); blob(64, 64, 34, 255, 1); });
-  cell(T_STAR, () => {
-    for (const [sx, sy] of [[1, 0.05], [0.05, 1]]) { g.save(); g.translate(64, 64); g.rotate(0.35); g.scale(sx, sy); blob(0, 0, 62, 255, 1); blob(0, 0, 40, 255, 1); g.restore(); }
-    blob(64, 64, 18, 255, 0.9);
-  });
-  cell(T_RING, () => {
-    const q = g.createRadialGradient(64, 64, 34, 64, 64, 62);
-    q.addColorStop(0, 'rgba(255,255,255,0)'); q.addColorStop(0.6, 'rgba(255,255,255,.12)'); q.addColorStop(0.86, 'rgba(255,255,255,.95)'); q.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = q; g.fillRect(0, 0, Z, Z);
-  });
 }
 
 /** Yazı atlası: tek satır rakam */
@@ -1089,7 +1055,8 @@ export default {
     const quad = new THREE.PlaneGeometry(1, 1);
     quad.deleteAttribute('normal'); quad.deleteAttribute('uv');
     baseGeos.push(quad);
-    const sheet = canvasTexture(512, 256, drawParts, true), glyphs = canvasTexture(SHEET_W, SHEET_H, drawGlyphs, true);
+    const { px } = await compute('./juice_data.js', {});
+    const sheet = canvasTexture(512, 256, (g) => g.putImageData(new ImageData(px, 512), 0, 0), true), glyphs = canvasTexture(SHEET_W, SHEET_H, drawGlyphs, true);
     parts = new Stream(quad, material(PART_V, PART_F, { side: THREE.DoubleSide }, sheet), 1600, { p0: 4, v0: 4, c0: 4, c1: 4, s0: 4, m0: 4 }, 21);
     debris = new Stream(chunkGeometry(), material(DEBRIS_V, DEBRIS_F, {}, null, true), 320, { p0: 4, v0: 4, c0: 4, s0: 4, r0: 4 }, 0);
     arrows = new Stream(arrowGeometry(), material(ARROW_V, ARROW_F, { side: THREE.DoubleSide }, null, true), ARROWS, { a0: 4, a1: 4, a2: 4 }, 0);

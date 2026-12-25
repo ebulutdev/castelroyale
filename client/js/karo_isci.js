@@ -53,13 +53,31 @@ export async function karoCoz(url, signal, kara) {
   return out;
 }
 
-/** Bulut gölgesi: döşenen tek desen (weather.js), komutan gözündeki gölgeyle aynı yerdedir */
+/** Döşenen alanı yumuşatır (üç geçiş, r örnek yarıçap): kenarlar taşınca karşı kenardan sürer */
+function yumusat(F, N, r) {
+  let a = Float32Array.from(F), b = new Float32Array(N * N);
+  for (let g = 0; g < 6; g++) {
+    const dx = g & 1 ? 0 : 1, dy = 1 - dx;
+    for (let y = 0, k = 0; y < N; y++) for (let x = 0; x < N; x++, k++) {
+      let t = 0;
+      for (let q = -r; q <= r; q++) t += a[((y + q * dy + N) % N) * N + ((x + q * dx + N) % N)];
+      b[k] = t / (2 * r + 1);
+    }
+    [a, b] = [b, a];
+  }
+  return a;
+}
+
+/**
+ * Bulut gölgesi: döşenen tek desen (weather.js), komutan gözündeki gölgeyle aynı yerdedir. Kuşbakışında örtünün ince
+ * kıvrımları denizde kenarı belirgin yağ lekesi gibi duruyordu: burada yalnız iri kütlesi kalır, kenarı geniş geçişlidir.
+ */
 function bulutGolgesi() {
-  const N = SHADE_N, S = N * 2, F = cloudField(), img = new ImageData(S, S), d = img.data;
+  const N = SHADE_N, S = N * 2, F = yumusat(cloudField(), N, 3), img = new ImageData(S, S), d = img.data;
   for (let y = 0, o = 0; y < S; y++) for (let x = 0; x < S; x++, o += 4) {
     const u = x / 2, v = y / 2, i = u | 0, j = v | 0, a = u - i, b = v - j, i1 = (i + 1) % N, j1 = (j + 1) % N;
     const f = ((F[j * N + i] * (1 - a) + F[j * N + i1] * a) * (1 - b) + (F[j1 * N + i] * (1 - a) + F[j1 * N + i1] * a) * b) / 255;
-    const t = Math.min(1, Math.max(0, (f - 0.53) / 0.26));
+    const t = Math.min(1, Math.max(0, (f - 0.46) / 0.44));
     d[o] = 7; d[o + 1] = 16; d[o + 2] = 28; d[o + 3] = 255 * t * t * (3 - 2 * t);
   }
   return img;

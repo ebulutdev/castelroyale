@@ -343,18 +343,8 @@ export class BlitzScene extends Phaser.Scene {
 
     // 5) Uzak Kıta Haritası Stratejik Ordu Önizleme Sancakları (harita büyütülünce / uzaklaşınca askerler ASLA kaybolmaz!)
     this.armyMarkers = [];
-    this._armyMarkerHits = [];
+    this._armyMarkerHits = [];      // sancaklar gerektikçe kurulur (scene/units.js)
     this._lastFocusedZoneId = null;
-    for (let i = 0; i < 32; i++) {
-      const cont = this.add.container(0, 0).setDepth(9450).setVisible(false);
-      const bg = this.add.graphics();
-      const txt = this.add.text(0, 1, '', {
-        fontFamily: 'Manrope, -apple-system, sans-serif', fontSize: '12px', fontStyle: '800',
-        color: '#fff8e6', stroke: '#070d14', strokeThickness: 3, padding: { x: 1, y: 1 },
-      }).setOrigin(0.5, 0.5);
-      cont.add([bg, txt]);
-      this.armyMarkers.push({ cont, bg, txt, lastSig: '' });
-    }
 
     this._bindInputs();
     this._bindResize();

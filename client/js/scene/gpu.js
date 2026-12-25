@@ -44,7 +44,32 @@ function birlesikKur(game, Utils) {
   const hat = createTeamColorPipeline(game);
   hat.config.fragShader = Utils.parseFragmentShaderMaxTextures(birlesikKaynak(TEAM_COLOR_FS), game.renderer.maxTextures);
   hat.ek = 0;                         // o an çizilen nesnenin tür eki
+  hat.batchSprite = hizliSprite(hat.batchSprite);
   return Object.assign(hat, KOSE);
+}
+
+/**
+ * Dönmemiş, kırpılmamış, efektsiz sprite'ın dört köşesi doğrudan hesaplanır (Phaser: sprite başına üç dizey, ~20 erişim işlevi).
+ * Uzak bakışta 2000+ sprite vardı. Ötekiler Phaser'ın yolundan gider. Alanlar "_" iledir: erişim işlevi çağrılmaz.
+ */
+function hizliSprite(asil) {
+  return function (o, cam, parent) {
+    const m = cam.matrix.matrix, f = o.frame, dr = f.data;
+    if (parent || o.isCropped || o._rotation !== 0 || o.hasPostPipeline || cam.roundPixels || cam.renderRoundPixels || m[1] !== 0 || m[2] !== 0) { asil.call(this, o, cam, parent); return; }
+    if (this.manager.current !== this || this.currentShader !== this.shaders[0] || this._kare !== this.game.loop.frame) { this._kare = this.game.loop.frame; this.manager.set(this, o); }
+    const w = dr.cut.w, h = dr.cut.h, ox = o._displayOriginX, oy = o._displayOriginY;
+    let x0 = f.x - ox, y0 = f.y - oy, sx = o._scaleX, sy = o._scaleY;
+    if (o.flipX) { if (!f.customPivot) x0 += 2 * ox - dr.sourceSize.w; sx = -sx; }
+    if (o.flipY) { if (!f.customPivot) y0 += 2 * oy - dr.sourceSize.h; sy = -sy; }
+    sx *= m[0]; sy *= m[3];
+    const tx = (o.x - cam.scrollX * o.scrollFactorX) * m[0] + m[4], ty = (o.y - cam.scrollY * o.scrollFactorY) * m[3] + m[5];
+    const l = x0 * sx + tx, r = (x0 + w) * sx + tx, t = y0 * sy + ty, b = (y0 + h) * sy + ty, a = cam._alpha * 255;
+    const c0 = (((o._alphaTL * a) & 255) << 24 | o.tintTopLeft) >>> 0, c1 = (((o._alphaTR * a) & 255) << 24 | o.tintTopRight) >>> 0;
+    const c2 = (((o._alphaBL * a) & 255) << 24 | o.tintBottomLeft) >>> 0, c3 = (((o._alphaBR * a) & 255) << 24 | o.tintBottomRight) >>> 0;
+    if (this.vertexCount + 6 > this.vertexCapacity) this.flush();
+    const doku = f.source.glTexture, unit = this.pushBatch(doku);
+    this.batchQuad(o, l, t, l, b, r, b, r, t, f.u0, f.v0, f.u1, f.v1, c0, c1, c2, c3, o.tintFill, doku, unit);
+  };
 }
 
 /** Phaser'ın dörtgen ve üçgen yazıcıları; tek fark tür eki */

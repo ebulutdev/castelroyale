@@ -229,6 +229,7 @@ function buildSteps() {
     () => emit('mode', MODE.ENTERING, MODE.RTS),
     ...ctx.modules.map((m) => () => { if (ctx.state) call(m, 'onState', ctx.state); }),
     ...each(pre, 'update'),
+    () => stage.readyToDraw(STEP_MS),
     () => { stage.render(); dropFence(); const gl = ctx.renderer.getContext(); fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); drawnAt = performance.now(); },
     ...each(post, 'update'),
     // Dalış, ilk kare gerçekten çizilince başlar: ekran kartı yavaşsa solma ondan önce bitip görüntü sıçramasın

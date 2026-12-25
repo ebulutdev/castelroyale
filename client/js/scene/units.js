@@ -292,17 +292,32 @@ export default {
     for (const o of spare) A.push(o);
   },
 
+  _sancakKur() {
+    const cont = this.add.container(0, 0).setDepth(9450).setVisible(false);
+    const bg = this.add.graphics();
+    const txt = this.add.text(0, 1, '', {
+      fontFamily: 'Manrope, -apple-system, sans-serif', fontSize: '12px', fontStyle: '800',
+      color: '#fff8e6', stroke: '#070d14', strokeThickness: 3, padding: { x: 1, y: 1 },
+    }).setOrigin(0.5, 0.5);
+    cont.add([bg, txt]);
+    const m = { cont, bg, txt, lastSig: '', key: null, tick: 0 };
+    this.armyMarkers.push(m);
+    return m;
+  },
+
   /** Harita uzaklaştırıldığında (kıta görünümü) askerlerin kaybolmasını önleyen Stratejik Ordu Önizleme Sancakları */
   _updateStrategicArmyMarkers(camZoom, time) {
     this._armyMarkerHits.length = 0;
     this._unitLod(camZoom);
-    if (!this.armyMarkers?.length) return;
-    if (store.mode !== 'playing' || camZoom >= 0.175) {
-      for (const m of this.armyMarkers) m.cont.setVisible(false);
-      return;
-    }
+    if (!this.armyMarkers) return;
+    // Kalite kademesi düşükse askerler daha erken gizlenir (perf.js → birimZoom): sancak onların yerini tam opak alır
+    const birimZoom = this.power?.q?.birimZoom ?? 0.11, sinir = Math.max(0.175, birimZoom);
+    const goster = camZoom < sinir;
+    if (!goster) for (const m of this.armyMarkers) if (m.cont.visible) m.cont.setVisible(false);
+    // Sınıra yaklaşırken sancaklar görünmeden hazırlanır: askerler gizlendiği karede yerleri boş kalmaz
+    if (store.mode !== 'playing' || camZoom >= sinir * 1.35) return;
 
-    const alpha = Phaser.Math.Clamp((0.175 - camZoom) / 0.045, 0, 1);
+    const alpha = camZoom < birimZoom ? 1 : Phaser.Math.Clamp((0.175 - camZoom) / 0.045, 0, 1);
     const clusterDist = Phaser.Math.Clamp(42 / Math.max(0.032, camZoom), 320, 940);
     // Kümeler saniyede 5 kez kurulur; aradaki karelerde yalnız sancakların yeri üyelerle birlikte kayar
     if (time - (this._armyAt ?? -1e9) > 200 || time < this._armyAt || Math.abs(clusterDist - this._armyDist) > clusterDist * 0.05) {
@@ -312,10 +327,11 @@ export default {
 
     const mScale = Phaser.Math.Clamp(0.95 / Math.max(0.024, camZoom), 4.8, 30);
     const pulse = 0.5 + 0.5 * Math.sin(time * 0.0065);
-    const maxSlots = this.armyMarkers.length, clusters = this._armies;
+    const clusters = this._armies, v = this.cameras.main.worldView, pay = 30 * mScale;
+    const tick = this._sancakTick = (this._sancakTick || 0) + 1, yerler = this._sancakYer || (this._sancakYer = new Map());
 
-    let used = 0;
-    for (let i = 0; i < clusters.n && used < maxSlots; i++) {
+    // Sancak yalnız ekrandaki kümelere verilir; küme önceki karedeki sancağını korur ki görünümü yeniden çizilmesin
+    for (let i = 0; i < clusters.n; i++) {
       const cl = clusters[i];
       let sx = 0, sy = 0, live = 0;
       for (let j = 0; j < cl.recs.length; j++) {
@@ -323,9 +339,41 @@ export default {
         if (this.unitSprites.get(u.id) !== u) continue;      // kümeden sonra öldü
         sx += u.curX; sy += u.curY; live++;
       }
-      if (!live) continue;
-      cl.cx = sx / live; cl.cy = sy / live;
-      const slot = this.armyMarkers[used++];
+      if (live) { cl.cx = sx / live; cl.cy = sy / live; }
+      cl.ekranda = live > 0 && cl.cx > v.x - pay && cl.cx < v.right + pay && cl.cy > v.y - pay && cl.cy < v.bottom + pay;
+      const m = cl.ekranda ? yerler.get(cl.unitIds[0]) : null;
+      if (m) m.tick = tick;
+    }
+
+    // Sayı yazmak pahalıdır (tuval + dokuya yükleme): karede en çok 3 yeni sancak ve 2 sayı değişimi, kendi orduların ve büyükler önce
+    let bos = 0, yeni = 0, yazi = 0;
+    for (let i = 0; i < clusters.n; i++) {
+      const cl = clusters[i];
+      if (!cl.ekranda) continue;
+      const key = cl.unitIds[0], renk = cl.isWild ? (cl.hasAlpha ? '#fed7aa' : '#fde68a') : cl.ownerId === store.myPlayerId ? '#fff4d2' : '#f8fafc';
+      const adet = String(cl.count);
+      let slot = yerler.get(key);
+      if (!slot) {
+        // Küme bölündü ya da ilk üyesi değişti: üyelerinden birinin boşta kalan sancağı devralınır, yanıp sönmez
+        for (let j = 1; j < cl.unitIds.length && !slot; j++) {
+          const m = yerler.get(cl.unitIds[j]);
+          if (m && m.tick !== tick) slot = m;
+        }
+        if (!slot) {
+          if (yeni >= 3) continue;
+          yeni++;
+          while (bos < this.armyMarkers.length && this.armyMarkers[bos].tick === tick) bos++;
+          slot = this.armyMarkers[bos] || this._sancakKur();
+          slot.txt.style.color = '';                         // yeni sahip: sayı bütçe beklemeden yazılır
+        }
+        if (yerler.get(slot.key) === slot) yerler.delete(slot.key);
+        slot.key = key; slot.tick = tick; yerler.set(key, slot);
+      }
+      const t = slot.txt;
+      if (t.style.color !== renk || (t.text !== adet && yazi++ < 2)) {
+        t.style.color = renk;                                // tek çizim: rengi yazıyla birlikte işlenir
+        if (t.text !== adet) t.setText(adet); else t.updateText();
+      }
       const isMe = cl.ownerId === store.myPlayerId;
       const ownerP = !cl.isWild ? store.players?.[cl.ownerId] : null;
       const col = cl.isWild ? (cl.hasAlpha ? 0xf97316 : 0xd97706) : this._ownerColorInt(cl.ownerId);
@@ -354,7 +402,7 @@ export default {
           g.fillStyle(0x050a10, 0.58).fillPoints(dPts.map((pt) => ({ x: pt.x + 1.2, y: pt.y + 1.8 })), true);
           g.fillStyle(0x1b1510, 0.94).fillPoints(dPts, true);
           g.lineStyle(cl.hasAlpha ? 2.1 : 1.6, col, 0.96).strokePoints(dPts, true);
-          slot.txt.setText(String(cl.count)).setFontSize('10px').setColor(cl.hasAlpha ? '#fed7aa' : '#fde68a').setPosition(0, 0.5);
+          t.setScale(0.84).setPosition(0, 0.5);
         } else {
           // Krallık Taburu: Hanedan Kalkan Sancağı + adet + hareket/çatışma göstergesi
           const w = cl.count >= 10 ? 15.5 : 13.5;
@@ -405,19 +453,18 @@ export default {
           g.fillStyle(pactInt ? pactInt : (isMe ? 0xfff0c2 : col), 0.96);
           g.fillTriangle(0, hTop - 5.5, -3.2, hTop, 3.2, hTop);
 
-          slot.txt.setText(String(cl.count)).setFontSize('12px').setColor(isMe ? '#fff4d2' : '#f8fafc').setPosition(0, 2.5);
+          t.setScale(1).setPosition(0, 2.5);
         }
       }
 
+      if (!goster) continue;
       slot.cont.setPosition(cl.cx, cl.cy).setScale(mScale).setAlpha(alpha).setVisible(true);
       cl.hitR = (cl.isWild ? 18 : 24) * mScale;
       this._armyMarkerHits.push(cl);       // tıklama ve etiketler okur: { ownerId, cx, cy, hitR, unitIds }
     }
 
-    for (let i = used; i < maxSlots; i++) {
-      this.armyMarkers[i].cont.setVisible(false);
-    }
-    if (camZoom < 0.175 && (!this._lastStratLabelSync || time - this._lastStratLabelSync > 200)) {
+    for (const m of this.armyMarkers) if (m.tick !== tick && m.cont.visible) m.cont.setVisible(false);
+    if (goster && (!this._lastStratLabelSync || time - this._lastStratLabelSync > 200)) {
       this._lastStratLabelSync = time;
       this._syncSlotLabels();
     }

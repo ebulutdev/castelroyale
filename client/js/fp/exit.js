@@ -1,10 +1,13 @@
 // Birinci şahıstan ANLIK çıkış: tek eşzamanlı çağrı, tek kare. await, setTimeout ve tween yoktur (SOZLESME.md §1.2).
 // Çağıran yalnız index.js → exitFp(sebep). Beklediği ek alanlar: ctx.modules (yüklenen modüller, kare sırasında).
 import { fp, MODE, emit } from './state.js';
-import { x2lx, z2ly, facingFromYaw } from './coords.js';
+import { x2lx, z2ly, lx2x, ly2z, facingFromYaw } from './coords.js';
 
 /** RTS arayüzünü gizleyen sınıf (#app üstünde); girişte index.js ekler */
 export const FP_CLASS = 'mode-fp';
+
+const APART_M = 3;        // aynı girdide bundan fazla sapma: tahmin sunucudan kopmuş (net.js'in yol üstünde hoş gördüğü gerilikten büyük)
+const BEHIND_SEC = 1.2;   // sunucu dörtnalda en çok bu kadar geride kalabilir; fazlası takılan hat değil kopan hattır
 
 /** Bir parça hata verse de çıkış yarıda kalmaz: oyuncu her durumda kuşbakışına döner */
 function safe(what, fn) {
@@ -13,15 +16,19 @@ function safe(what, fn) {
 
 /**
  * Komutanın bırakıldığı yer ve yön (mantıksal). Oyuncunun gördüğü, yani tahmin edilen konumdur; sunucu bunun birkaç yüz ms
- * gerisindedir. Öldüyse öldüğü yer. Tahmin sunucudan kopmuşsa sunucununki geçerlidir.
+ * gerisindedir. Öldüyse öldüğü yer. Tahmin sunucudan kopmuşsa sunucununki geçerlidir; kopma, geride kalınan yolla değil aynı
+ * girdideki sapmayla ölçülür: dörtnalda yalnız ağ gecikmesi 5 m'yi aşan bir gerilik bırakır.
  * Dalış sürerken null: fp.p henüz geçerli olmayabilir, sahne komutanı kendi kayıtlarından bulur.
  */
-function leftAt(store, mode) {
+function leftAt(ctx, store, mode) {
   if (mode !== MODE.FPS) return null;
   const u = store.units.find((v) => v.id === fp.heroId);
   const at = { id: fp.heroId, x: x2lx(fp.p.x), y: z2ly(fp.p.z), ...facingFromYaw(fp.p.yaw), left: 0 };
-  if (u) at.left = Math.hypot(at.x - u.x, at.y - u.y);     // sunucunun tamamlayacağı yol
-  if (at.left > 60) { at.x = u.x; at.y = u.y; at.left = 0; }
+  if (!u) return at;
+  at.left = Math.hypot(fp.p.x - lx2x(u.x), fp.p.z - ly2z(u.y));     // sunucunun tamamlayacağı yol, m
+  const c = fp.cfg, v = (c?.speed || 7.7) * (store.timeScale || 1), net = ctx.modules?.find((m) => m.name === 'net')?.stats;
+  if (net?.err > APART_M || at.left > v * (c?.runMult || 1.5) * BEHIND_SEC) { at.x = u.x; at.y = u.y; at.left = 0; }
+  else at.walkMs = at.left / v * 1000 + (net?.rtt || 0) + 200;
   return at;
 }
 
@@ -29,7 +36,7 @@ function leftAt(store, mode) {
 function release(s, at) {
   if (!s?.connected) return;           // kopukken yollanan, yeniden bağlanınca bayat emir olurdu; sunucu kopunca kendi bırakır
   s.emit('continent:possess', { on: false }, () => {});
-  if (at?.left > 1.5) s.emit('continent:commandUnits', { unitIds: [at.id], wx: at.x, wy: at.y, fx: at.fx, fy: at.fy, forceMove: true }, () => {});
+  if (at?.left > 0.12) s.emit('continent:commandUnits', { unitIds: [at.id], wx: at.x, wy: at.y, fx: at.fx, fy: at.fy, forceMove: true }, () => {});
 }
 
 /** @returns {boolean} gerçekten çıkıldıysa true (zaten kuşbakışındaysa false) */
@@ -43,7 +50,7 @@ export function performExit(ctx, sebep = '') {
   fp.hitStop = 0;
   store._escConsumedAt = t0;   // bu ESC sefer menüsünü açmasın (lobbyUi.js)
 
-  const at = leftAt(store, old);
+  const at = leftAt(ctx, store, old);
   safe('possess', () => release(ctx.socket, at));
   if (document.pointerLockElement) document.exitPointerLock();
   // Giriş hazırlığı yarıda kesildiyse sıradaki modüller hiç girmemiştir: yalnız girenler çıkar
@@ -52,7 +59,12 @@ export function performExit(ctx, sebep = '') {
 
   if (ctx.hudRoot) ctx.hudRoot.style.display = 'none';
   if (ctx.canvas) ctx.canvas.style.display = 'none';
-  safe('fpWake', () => store.scene.fpWake(at || {}));
+  safe('fpWake', () => {
+    store.scene.fpWake(at || {});
+    // Sunucu kalan yolu yürüyene kadar komutan bırakıldığı yerde durur (fpbridge.js en az 1 sn tutar)
+    const hold = at && store.scene.unitSprites.get(at.id)?.fpHold;
+    if (hold && at.walkMs) hold.until = Math.max(hold.until, t0 + at.walkMs);
+  });
   document.getElementById('app')?.classList.remove(FP_CLASS);
 
   emit('mode', MODE.RTS, old);
