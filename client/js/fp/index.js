@@ -321,13 +321,14 @@ async function load(id) {
     if (ok) mods.set(m.name, m); else if (m.name === 'ground') throw new Error('zemin kurulamadı');
     progress += step;
   };
-  const ground = found.find((m) => m.name === 'ground');
+  const ground = found.find((m) => m.name === 'ground'), ilk = ctx.season;
   if (ground) await start(ground);
   const jobs = [], breathe = slicer();
   for (const m of found) if (m !== ground) { jobs.push(start(m)); await breathe(); }   // hepsi aynı görevde başlarsa kare düşer
   await Promise.all(jobs);
   if (!alive()) return false;
   relist();
+  if (ctx.season !== ilk) seasonChanged();      // yüklerken mevsim döndü: kurulmuş modüller haberi almadı
   await warm();
   if (!alive()) return false;
   progress = 1;
