@@ -18,7 +18,7 @@ import { QuadGfx } from './worldfx.js';
 import { hizlandir, pisir } from './scene/gpu.js';
 import { hizliGoruntu, dokulariGeriYukle, portreler, kare, ilerle } from './acilis.js';
 import {
-  WORLD_SCALE, ISO_ELLIPSE, UNIT_PPU, FORM_ISO_Y, createTeamColorPipeline, queueSpriteMips, HERO_KINDS, dirToFace, isCamp,
+  WORLD_SCALE, ISO_ELLIPSE, UNIT_PPU, FORM_ISO_Y, createTeamColorPipeline, queueSpriteMips, HERO_KINDS, dirToFace, isCamp, CAMP_KIND,
 } from './scene/base.js';
 import world from './scene/world.js';
 import borders from './scene/borders.js';
@@ -170,28 +170,14 @@ export class BlitzScene extends Phaser.Scene {
     if (torch_held?.atlas && torch_held?.json) L.atlas('torch_held', torch_held.atlas, torch_held.json);
     if (knight_hand) L.json('knight_hand', knight_hand);
 
-    // Yapılar ve 16 karelik dönen değirmen
-    const BS = M.blitz_structures || {};
-    for (const k of [
-      'c_lumber', 'c_lumber_lv2', 'c_lumber_lv3', 'c_lumber_lv4', 'c_lumber_lv5',
-      'outpost_frontier', 'outpost_frontier_lv2', 'outpost_frontier_lv3', 'outpost_frontier_lv4', 'outpost_frontier_lv5',
-      'scout_tower_1', 'scout_tower_2', 'scout_tower_3', 'scout_tower_4', 'scout_tower_5',
-    ]) {
-      if (BS[k]?.file) L.image(`bs_${k}`, BS[k].file);
-    }
+    // 16 karelik dönen değirmen
     const mill = M.props3d?.node_fertile_mill_anim;
     if (mill?.file) L.spritesheet('anim_fertile_mill', mill.file, { frameWidth: mill.fw || 256, frameHeight: mill.fh || 256 });
 
     const wantSprites = [
       'tower_blue_1', 'tower_blue_2', 'tower_blue_3', 'tower_blue_4', 'tower_blue_5',
       'tower_red_1', 'tower_red_2', 'tower_red_3', 'tower_red_4', 'tower_red_5',
-      'c_mine_blue', 'c_mine_red', 'c_cook_blue', 'c_cook_red',
-      'c_knight_blue', 'c_knight_red', 'c_archer_blue', 'c_archer_red',
-      'c_knight_blue_lv2', 'c_knight_blue_lv3', 'c_knight_blue_lv4', 'c_knight_blue_lv5',
-      'c_archer_blue_lv2', 'c_archer_blue_lv3', 'c_archer_blue_lv4', 'c_archer_blue_lv5',
-      'c_mine_blue_lv2', 'c_mine_blue_lv3', 'c_mine_blue_lv4', 'c_mine_blue_lv5',
-      'c_cook_blue_lv2', 'c_cook_blue_lv3', 'c_cook_blue_lv4', 'c_cook_blue_lv5',
-      'c_scout_blue', 'c_scout_red',
+      ...Object.values(CAMP_KIND).flatMap((t) => ['blue', 'red'].flatMap((r) => [1, 2, 3, 4, 5].map((n) => `kamp_${t}_${r}_${n}`))), 'kamp_yer_1', 'kamp_yer_2',
       'b_wood_post', 'b_wood_px', 'b_wood_nx', 'b_wood_py', 'b_wood_ny',
       'b_stone_post', 'b_stone_px', 'b_stone_nx', 'b_stone_py', 'b_stone_ny',
       'b_archer_blue', 'b_archer_red', 'b_fire_blue', 'b_fire_red',
@@ -701,7 +687,7 @@ export class BlitzScene extends Phaser.Scene {
         const bw = st.code === 99 ? 90 : isCamp(st.code) ? 62 : 44;
         const bh = 7;
         const bx = p.x - bw * 0.5;
-        const by = p.y - (st.code === 17 ? this._outpostTopY(st.level) + (st.level >= 2 ? 26 : 8) : isCamp(st.code) ? 96 : this._yapiOlcu(st.code, st.level).tepe + 8);
+        const by = p.y - (this._yapiOlcu(st.code, st.level).tepe + (isCamp(st.code) ? 2 : 8));
         const frac = Phaser.Math.Clamp(st.hp / Math.max(1, st.maxHp), 0, 1);
         // Kendini onaran karakol: can çubuğu sıcak altın nabızla parlar
         const col = st.sh ? (Math.sin(time * 0.01) > 0 ? 0xffd27a : 0xf5b84a) : this._ownerColorInt(st.ownerId);

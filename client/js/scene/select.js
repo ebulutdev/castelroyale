@@ -51,7 +51,7 @@ export default {
       if (!st || st.hp <= 0 || !this._isHostileOwner(st.ownerId)) continue;
       const sp = isCamp(st.code) ? iso(st.gx + 0.5, st.gy + 0.5) : iso(st.gx, st.gy);
       const baseR = st.code === 99 ? 116 : isCamp(st.code) ? 74 : 46;
-      const visualH = isCamp(st.code) ? 114 : this._yapiOlcu(st.code, st.level).tepe * (st.code === 99 ? 0.95 : 1.02);
+      const visualH = this._yapiOlcu(st.code, st.level).tepe * (st.code === 99 ? 0.95 : isCamp(st.code) ? 0.88 : 1.02);
       const halfW = st.code === 99 ? 88 : isCamp(st.code) ? 58 : 38;
       const halfH = visualH * 0.55;
       const colCenterY = sp.y - visualH * 0.45;

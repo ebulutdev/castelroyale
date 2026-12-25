@@ -3106,6 +3106,915 @@
    "ay": 100.76,
    "k": 2.0,
    "file": "assets/sprites/kurt_kapan_kapali.webp"
+  },
+  "kamp_yer_1_kar": {
+   "w": 342,
+   "h": 240,
+   "ax": 171.0,
+   "ay": 113.2,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_yer_1_kar.webp",
+   "kar": 1
+  },
+  "kamp_yer_1": {
+   "w": 683,
+   "h": 479,
+   "ax": 341.5,
+   "ay": 225.93,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_yer_1.webp"
+  },
+  "kamp_yer_2_kar": {
+   "w": 342,
+   "h": 240,
+   "ax": 171.0,
+   "ay": 113.2,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_yer_2_kar.webp",
+   "kar": 1
+  },
+  "kamp_yer_2": {
+   "w": 683,
+   "h": 479,
+   "ax": 341.5,
+   "ay": 225.93,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_yer_2.webp"
+  },
+  "kamp_knight_blue_1_kar": {
+   "w": 280,
+   "h": 236,
+   "ax": 115.55,
+   "ay": 163.41,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_knight_blue_1_kar.webp",
+   "kar": 1
+  },
+  "kamp_knight_blue_1": {
+   "w": 560,
+   "h": 473,
+   "ax": 231.1,
+   "ay": 327.51,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_knight_blue_1.webp"
+  },
+  "kamp_knight_red_1": {
+   "w": 560,
+   "h": 473,
+   "ax": 231.1,
+   "ay": 327.51,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_knight_red_1.webp"
+  },
+  "kamp_archer_blue_1_kar": {
+   "w": 218,
+   "h": 175,
+   "ax": 93.11,
+   "ay": 108.2,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_archer_blue_1_kar.webp",
+   "kar": 1
+  },
+  "kamp_archer_blue_1": {
+   "w": 437,
+   "h": 350,
+   "ax": 186.64,
+   "ay": 216.41,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_archer_blue_1.webp"
+  },
+  "kamp_archer_red_1": {
+   "w": 437,
+   "h": 350,
+   "ax": 186.64,
+   "ay": 216.41,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_archer_red_1.webp"
+  },
+  "kamp_cook_blue_1_kar": {
+   "w": 254,
+   "h": 236,
+   "ax": 93.7,
+   "ay": 164.29,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_cook_blue_1_kar.webp",
+   "kar": 1
+  },
+  "kamp_cook_blue_1": {
+   "w": 508,
+   "h": 472,
+   "ax": 187.41,
+   "ay": 328.59,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_cook_blue_1.webp"
+  },
+  "kamp_cook_red_1": {
+   "w": 508,
+   "h": 472,
+   "ax": 187.41,
+   "ay": 328.59,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_cook_red_1.webp"
+  },
+  "kamp_knight_blue_2_kar": {
+   "w": 323,
+   "h": 218,
+   "ax": 112.05,
+   "ay": 144.32,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_knight_blue_2_kar.webp",
+   "kar": 1
+  },
+  "kamp_knight_blue_2": {
+   "w": 646,
+   "h": 436,
+   "ax": 224.09,
+   "ay": 288.65,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_knight_blue_2.webp"
+  },
+  "kamp_knight_red_2": {
+   "w": 646,
+   "h": 436,
+   "ax": 224.09,
+   "ay": 288.65,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_knight_red_2.webp"
+  },
+  "kamp_archer_blue_2_kar": {
+   "w": 305,
+   "h": 208,
+   "ax": 101.48,
+   "ay": 137.01,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_archer_blue_2_kar.webp",
+   "kar": 1
+  },
+  "kamp_archer_blue_2": {
+   "w": 610,
+   "h": 416,
+   "ax": 202.96,
+   "ay": 274.02,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_archer_blue_2.webp"
+  },
+  "kamp_archer_red_2": {
+   "w": 610,
+   "h": 416,
+   "ax": 202.96,
+   "ay": 274.02,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_archer_red_2.webp"
+  },
+  "kamp_cook_blue_2_kar": {
+   "w": 287,
+   "h": 244,
+   "ax": 94.18,
+   "ay": 166.41,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_cook_blue_2_kar.webp",
+   "kar": 1
+  },
+  "kamp_cook_blue_2": {
+   "w": 574,
+   "h": 487,
+   "ax": 188.36,
+   "ay": 332.13,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_cook_blue_2.webp"
+  },
+  "kamp_cook_red_2": {
+   "w": 574,
+   "h": 487,
+   "ax": 188.36,
+   "ay": 332.13,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_cook_red_2.webp"
+  },
+  "kamp_knight_blue_3_kar": {
+   "w": 320,
+   "h": 228,
+   "ax": 112.51,
+   "ay": 153.53,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_knight_blue_3_kar.webp",
+   "kar": 1
+  },
+  "kamp_knight_blue_3": {
+   "w": 641,
+   "h": 455,
+   "ax": 225.38,
+   "ay": 306.38,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_knight_blue_3.webp"
+  },
+  "kamp_knight_red_3": {
+   "w": 641,
+   "h": 455,
+   "ax": 225.38,
+   "ay": 306.38,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_knight_red_3.webp"
+  },
+  "kamp_archer_blue_3_kar": {
+   "w": 362,
+   "h": 240,
+   "ax": 101.01,
+   "ay": 168.99,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_archer_blue_3_kar.webp",
+   "kar": 1
+  },
+  "kamp_archer_blue_3": {
+   "w": 725,
+   "h": 481,
+   "ax": 202.29,
+   "ay": 338.68,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_archer_blue_3.webp"
+  },
+  "kamp_archer_red_3": {
+   "w": 725,
+   "h": 481,
+   "ax": 202.29,
+   "ay": 338.68,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_archer_red_3.webp"
+  },
+  "kamp_cook_blue_3_kar": {
+   "w": 294,
+   "h": 232,
+   "ax": 93.22,
+   "ay": 155.51,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_cook_blue_3_kar.webp",
+   "kar": 1
+  },
+  "kamp_cook_blue_3": {
+   "w": 589,
+   "h": 465,
+   "ax": 186.76,
+   "ay": 311.69,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_cook_blue_3.webp"
+  },
+  "kamp_cook_red_3": {
+   "w": 589,
+   "h": 465,
+   "ax": 186.76,
+   "ay": 311.69,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_cook_red_3.webp"
+  },
+  "kamp_knight_blue_4_kar": {
+   "w": 402,
+   "h": 271,
+   "ax": 115.04,
+   "ay": 185.41,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_knight_blue_4_kar.webp",
+   "kar": 1
+  },
+  "kamp_knight_blue_4": {
+   "w": 805,
+   "h": 542,
+   "ax": 230.37,
+   "ay": 370.81,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_knight_blue_4.webp"
+  },
+  "kamp_knight_red_4": {
+   "w": 805,
+   "h": 542,
+   "ax": 230.37,
+   "ay": 370.81,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_knight_red_4.webp"
+  },
+  "kamp_archer_blue_4_kar": {
+   "w": 384,
+   "h": 260,
+   "ax": 101.59,
+   "ay": 187.57,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_archer_blue_4_kar.webp",
+   "kar": 1
+  },
+  "kamp_archer_blue_4": {
+   "w": 767,
+   "h": 520,
+   "ax": 202.91,
+   "ay": 375.15,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_archer_blue_4.webp"
+  },
+  "kamp_archer_red_4": {
+   "w": 767,
+   "h": 520,
+   "ax": 202.91,
+   "ay": 375.15,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_archer_red_4.webp"
+  },
+  "kamp_cook_blue_4_kar": {
+   "w": 294,
+   "h": 232,
+   "ax": 93.22,
+   "ay": 155.41,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_cook_blue_4_kar.webp",
+   "kar": 1
+  },
+  "kamp_cook_blue_4": {
+   "w": 589,
+   "h": 465,
+   "ax": 186.76,
+   "ay": 311.49,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_cook_blue_4.webp"
+  },
+  "kamp_cook_red_4": {
+   "w": 589,
+   "h": 465,
+   "ax": 186.76,
+   "ay": 311.49,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_cook_red_4.webp"
+  },
+  "kamp_knight_blue_5_kar": {
+   "w": 414,
+   "h": 322,
+   "ax": 119.2,
+   "ay": 232.81,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_knight_blue_5_kar.webp",
+   "kar": 1
+  },
+  "kamp_knight_blue_5": {
+   "w": 828,
+   "h": 643,
+   "ax": 238.4,
+   "ay": 464.9,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_knight_blue_5.webp"
+  },
+  "kamp_knight_red_5": {
+   "w": 828,
+   "h": 643,
+   "ax": 238.4,
+   "ay": 464.9,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_knight_red_5.webp"
+  },
+  "kamp_archer_blue_5_kar": {
+   "w": 420,
+   "h": 295,
+   "ax": 101.23,
+   "ay": 220.23,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_archer_blue_5_kar.webp",
+   "kar": 1
+  },
+  "kamp_archer_blue_5": {
+   "w": 840,
+   "h": 590,
+   "ax": 202.46,
+   "ay": 440.46,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_archer_blue_5.webp"
+  },
+  "kamp_archer_red_5": {
+   "w": 840,
+   "h": 590,
+   "ax": 202.46,
+   "ay": 440.46,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_archer_red_5.webp"
+  },
+  "kamp_cook_blue_5_kar": {
+   "w": 337,
+   "h": 277,
+   "ax": 101.22,
+   "ay": 186.72,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_cook_blue_5_kar.webp",
+   "kar": 1
+  },
+  "kamp_cook_blue_5": {
+   "w": 674,
+   "h": 554,
+   "ax": 202.45,
+   "ay": 373.43,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_cook_blue_5.webp"
+  },
+  "kamp_cook_red_5": {
+   "w": 674,
+   "h": 554,
+   "ax": 202.45,
+   "ay": 373.43,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_cook_red_5.webp"
+  },
+  "kamp_scout_blue_1_kar": {
+   "w": 313,
+   "h": 269,
+   "ax": 97.08,
+   "ay": 183.82,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_scout_blue_1_kar.webp",
+   "kar": 1
+  },
+  "kamp_scout_blue_1": {
+   "w": 626,
+   "h": 538,
+   "ax": 194.15,
+   "ay": 367.64,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_scout_blue_1.webp"
+  },
+  "kamp_scout_red_1": {
+   "w": 626,
+   "h": 538,
+   "ax": 194.15,
+   "ay": 367.64,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_scout_red_1.webp"
+  },
+  "kamp_lumber_blue_1_kar": {
+   "w": 279,
+   "h": 202,
+   "ax": 106.78,
+   "ay": 130.92,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_lumber_blue_1_kar.webp",
+   "kar": 1
+  },
+  "kamp_lumber_blue_1": {
+   "w": 558,
+   "h": 405,
+   "ax": 213.57,
+   "ay": 262.49,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_lumber_blue_1.webp"
+  },
+  "kamp_lumber_red_1": {
+   "w": 558,
+   "h": 405,
+   "ax": 213.57,
+   "ay": 262.49,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_lumber_red_1.webp"
+  },
+  "kamp_outpost_blue_1_kar": {
+   "w": 257,
+   "h": 214,
+   "ax": 96.53,
+   "ay": 140.25,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_outpost_blue_1_kar.webp",
+   "kar": 1
+  },
+  "kamp_outpost_blue_1": {
+   "w": 514,
+   "h": 429,
+   "ax": 193.06,
+   "ay": 281.15,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_outpost_blue_1.webp"
+  },
+  "kamp_outpost_red_1": {
+   "w": 514,
+   "h": 429,
+   "ax": 193.06,
+   "ay": 281.15,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_outpost_red_1.webp"
+  },
+  "kamp_scout_blue_2_kar": {
+   "w": 333,
+   "h": 287,
+   "ax": 98.06,
+   "ay": 200.66,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_scout_blue_2_kar.webp",
+   "kar": 1
+  },
+  "kamp_scout_blue_2": {
+   "w": 666,
+   "h": 574,
+   "ax": 196.13,
+   "ay": 401.32,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_scout_blue_2.webp"
+  },
+  "kamp_scout_red_2": {
+   "w": 666,
+   "h": 574,
+   "ax": 196.13,
+   "ay": 401.32,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_scout_red_2.webp"
+  },
+  "kamp_lumber_blue_2_kar": {
+   "w": 283,
+   "h": 228,
+   "ax": 109.15,
+   "ay": 145.04,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_lumber_blue_2_kar.webp",
+   "kar": 1
+  },
+  "kamp_lumber_blue_2": {
+   "w": 566,
+   "h": 456,
+   "ax": 218.3,
+   "ay": 290.09,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_lumber_blue_2.webp"
+  },
+  "kamp_lumber_red_2": {
+   "w": 566,
+   "h": 456,
+   "ax": 218.3,
+   "ay": 290.09,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_lumber_red_2.webp"
+  },
+  "kamp_outpost_blue_2_kar": {
+   "w": 285,
+   "h": 242,
+   "ax": 103.18,
+   "ay": 159.26,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_outpost_blue_2_kar.webp",
+   "kar": 1
+  },
+  "kamp_outpost_blue_2": {
+   "w": 570,
+   "h": 483,
+   "ax": 206.36,
+   "ay": 317.86,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_outpost_blue_2.webp"
+  },
+  "kamp_outpost_red_2": {
+   "w": 570,
+   "h": 483,
+   "ax": 206.36,
+   "ay": 317.86,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_outpost_red_2.webp"
+  },
+  "kamp_scout_blue_3_kar": {
+   "w": 325,
+   "h": 280,
+   "ax": 97.73,
+   "ay": 194.12,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_scout_blue_3_kar.webp",
+   "kar": 1
+  },
+  "kamp_scout_blue_3": {
+   "w": 650,
+   "h": 559,
+   "ax": 195.46,
+   "ay": 387.54,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_scout_blue_3.webp"
+  },
+  "kamp_scout_red_3": {
+   "w": 650,
+   "h": 559,
+   "ax": 195.46,
+   "ay": 387.54,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_scout_red_3.webp"
+  },
+  "kamp_lumber_blue_3_kar": {
+   "w": 285,
+   "h": 230,
+   "ax": 109.69,
+   "ay": 146.91,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_lumber_blue_3_kar.webp",
+   "kar": 1
+  },
+  "kamp_lumber_blue_3": {
+   "w": 570,
+   "h": 459,
+   "ax": 219.39,
+   "ay": 293.19,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_lumber_blue_3.webp"
+  },
+  "kamp_lumber_red_3": {
+   "w": 570,
+   "h": 459,
+   "ax": 219.39,
+   "ay": 293.19,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_lumber_red_3.webp"
+  },
+  "kamp_outpost_blue_3_kar": {
+   "w": 283,
+   "h": 241,
+   "ax": 98.97,
+   "ay": 160.23,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_outpost_blue_3_kar.webp",
+   "kar": 1
+  },
+  "kamp_outpost_blue_3": {
+   "w": 566,
+   "h": 482,
+   "ax": 197.94,
+   "ay": 320.46,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_outpost_blue_3.webp"
+  },
+  "kamp_outpost_red_3": {
+   "w": 566,
+   "h": 482,
+   "ax": 197.94,
+   "ay": 320.46,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_outpost_red_3.webp"
+  },
+  "kamp_scout_blue_4_kar": {
+   "w": 301,
+   "h": 277,
+   "ax": 97.86,
+   "ay": 197.51,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_scout_blue_4_kar.webp",
+   "kar": 1
+  },
+  "kamp_scout_blue_4": {
+   "w": 602,
+   "h": 554,
+   "ax": 195.71,
+   "ay": 395.03,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_scout_blue_4.webp"
+  },
+  "kamp_scout_red_4": {
+   "w": 602,
+   "h": 554,
+   "ax": 195.71,
+   "ay": 395.03,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_scout_red_4.webp"
+  },
+  "kamp_lumber_blue_4_kar": {
+   "w": 287,
+   "h": 227,
+   "ax": 109.9,
+   "ay": 147.97,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_lumber_blue_4_kar.webp",
+   "kar": 1
+  },
+  "kamp_lumber_blue_4": {
+   "w": 574,
+   "h": 454,
+   "ax": 219.8,
+   "ay": 295.93,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_lumber_blue_4.webp"
+  },
+  "kamp_lumber_red_4": {
+   "w": 574,
+   "h": 454,
+   "ax": 219.8,
+   "ay": 295.93,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_lumber_red_4.webp"
+  },
+  "kamp_outpost_blue_4_kar": {
+   "w": 369,
+   "h": 254,
+   "ax": 116.25,
+   "ay": 171.14,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_outpost_blue_4_kar.webp",
+   "kar": 1
+  },
+  "kamp_outpost_blue_4": {
+   "w": 738,
+   "h": 507,
+   "ax": 232.5,
+   "ay": 341.61,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_outpost_blue_4.webp"
+  },
+  "kamp_outpost_red_4": {
+   "w": 738,
+   "h": 507,
+   "ax": 232.5,
+   "ay": 341.61,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_outpost_red_4.webp"
+  },
+  "kamp_scout_blue_5_kar": {
+   "w": 370,
+   "h": 313,
+   "ax": 100.19,
+   "ay": 231.12,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_scout_blue_5_kar.webp",
+   "kar": 1
+  },
+  "kamp_scout_blue_5": {
+   "w": 739,
+   "h": 626,
+   "ax": 200.1,
+   "ay": 462.25,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_scout_blue_5.webp"
+  },
+  "kamp_scout_red_5": {
+   "w": 739,
+   "h": 626,
+   "ax": 200.1,
+   "ay": 462.25,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_scout_red_5.webp"
+  },
+  "kamp_lumber_blue_5_kar": {
+   "w": 318,
+   "h": 257,
+   "ax": 111.56,
+   "ay": 175.93,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_lumber_blue_5_kar.webp",
+   "kar": 1
+  },
+  "kamp_lumber_blue_5": {
+   "w": 637,
+   "h": 514,
+   "ax": 223.48,
+   "ay": 351.85,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_lumber_blue_5.webp"
+  },
+  "kamp_lumber_red_5": {
+   "w": 637,
+   "h": 514,
+   "ax": 223.48,
+   "ay": 351.85,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_lumber_red_5.webp"
+  },
+  "kamp_outpost_blue_5_kar": {
+   "w": 369,
+   "h": 295,
+   "ax": 115.79,
+   "ay": 203.69,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_outpost_blue_5_kar.webp",
+   "kar": 1
+  },
+  "kamp_outpost_blue_5": {
+   "w": 738,
+   "h": 590,
+   "ax": 231.58,
+   "ay": 407.38,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_outpost_blue_5.webp"
+  },
+  "kamp_outpost_red_5": {
+   "w": 738,
+   "h": 590,
+   "ax": 231.58,
+   "ay": 407.38,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_outpost_red_5.webp"
+  },
+  "kamp_mine_blue_1_kar": {
+   "w": 252,
+   "h": 196,
+   "ax": 92.31,
+   "ay": 129.58,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_mine_blue_1_kar.webp",
+   "kar": 1
+  },
+  "kamp_mine_blue_1": {
+   "w": 505,
+   "h": 391,
+   "ax": 184.98,
+   "ay": 258.49,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_mine_blue_1.webp"
+  },
+  "kamp_mine_red_1": {
+   "w": 505,
+   "h": 391,
+   "ax": 184.98,
+   "ay": 258.49,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_mine_red_1.webp"
+  },
+  "kamp_mine_blue_2_kar": {
+   "w": 252,
+   "h": 196,
+   "ax": 92.33,
+   "ay": 129.12,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_mine_blue_2_kar.webp",
+   "kar": 1
+  },
+  "kamp_mine_blue_2": {
+   "w": 505,
+   "h": 392,
+   "ax": 185.03,
+   "ay": 258.24,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_mine_blue_2.webp"
+  },
+  "kamp_mine_red_2": {
+   "w": 505,
+   "h": 392,
+   "ax": 185.03,
+   "ay": 258.24,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_mine_red_2.webp"
+  },
+  "kamp_mine_blue_3_kar": {
+   "w": 274,
+   "h": 198,
+   "ax": 114.28,
+   "ay": 129.52,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_mine_blue_3_kar.webp",
+   "kar": 1
+  },
+  "kamp_mine_blue_3": {
+   "w": 549,
+   "h": 395,
+   "ax": 228.97,
+   "ay": 258.39,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_mine_blue_3.webp"
+  },
+  "kamp_mine_red_3": {
+   "w": 549,
+   "h": 395,
+   "ax": 228.97,
+   "ay": 258.39,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_mine_red_3.webp"
+  },
+  "kamp_mine_blue_4_kar": {
+   "w": 288,
+   "h": 198,
+   "ax": 114.77,
+   "ay": 129.53,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_mine_blue_4_kar.webp",
+   "kar": 1
+  },
+  "kamp_mine_blue_4": {
+   "w": 575,
+   "h": 395,
+   "ax": 229.14,
+   "ay": 258.4,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_mine_blue_4.webp"
+  },
+  "kamp_mine_red_4": {
+   "w": 575,
+   "h": 395,
+   "ax": 229.14,
+   "ay": 258.4,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_mine_red_4.webp"
+  },
+  "kamp_mine_blue_5_kar": {
+   "w": 320,
+   "h": 232,
+   "ax": 116.95,
+   "ay": 159.62,
+   "k": 1.0,
+   "file": "assets/sprites/kamp_mine_blue_5_kar.webp",
+   "kar": 1
+  },
+  "kamp_mine_blue_5": {
+   "w": 639,
+   "h": 463,
+   "ax": 233.53,
+   "ay": 318.56,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_mine_blue_5.webp"
+  },
+  "kamp_mine_red_5": {
+   "w": 639,
+   "h": 463,
+   "ax": 233.53,
+   "ay": 318.56,
+   "k": 2.0,
+   "file": "assets/sprites/kamp_mine_red_5.webp"
   }
  },
  "towers": {
@@ -4444,103 +5353,123 @@
  "cards": {
   "camp_knight_red": {
    "file": "assets/cards/camp_knight_red.webp",
-   "w": 396,
-   "h": 460
+   "w": 318,
+   "h": 346
   },
   "camp_knight_blue": {
    "file": "assets/cards/camp_knight_blue.webp",
-   "w": 396,
-   "h": 460
+   "w": 318,
+   "h": 346
   },
   "camp_archer_red": {
    "file": "assets/cards/camp_archer_red.webp",
-   "w": 460,
-   "h": 459
+   "w": 318,
+   "h": 262
   },
   "camp_archer_blue": {
    "file": "assets/cards/camp_archer_blue.webp",
-   "w": 460,
-   "h": 459
+   "w": 318,
+   "h": 262
   },
   "camp_mine_red": {
    "file": "assets/cards/camp_mine_red.webp",
-   "w": 355,
-   "h": 460
+   "w": 319,
+   "h": 294
   },
   "camp_mine_blue": {
    "file": "assets/cards/camp_mine_blue.webp",
-   "w": 355,
-   "h": 460
+   "w": 319,
+   "h": 294
   },
   "camp_cook_red": {
    "file": "assets/cards/camp_cook_red.webp",
-   "w": 441,
-   "h": 460
+   "w": 319,
+   "h": 347
   },
   "camp_cook_blue": {
    "file": "assets/cards/camp_cook_blue.webp",
-   "w": 441,
-   "h": 460
+   "w": 319,
+   "h": 347
   },
   "camp_scout_red": {
    "file": "assets/cards/camp_scout_red.webp",
-   "w": 233,
-   "h": 461
+   "w": 318,
+   "h": 377
   },
   "camp_scout_blue": {
    "file": "assets/cards/camp_scout_blue.webp",
-   "w": 233,
-   "h": 461
+   "w": 318,
+   "h": 377
   },
   "wall_wood": {
    "file": "assets/cards/wall_wood.webp",
-   "w": 397,
-   "h": 460
+   "w": 347,
+   "h": 450
   },
   "wall_stone": {
    "file": "assets/cards/wall_stone.webp",
-   "w": 448,
-   "h": 460
+   "w": 410,
+   "h": 450
   },
   "tower_archer_red": {
    "file": "assets/cards/tower_archer_red.webp",
-   "w": 242,
-   "h": 460
+   "w": 265,
+   "h": 423
   },
   "tower_archer_blue": {
    "file": "assets/cards/tower_archer_blue.webp",
-   "w": 242,
-   "h": 460
+   "w": 265,
+   "h": 423
   },
   "tower_fire_red": {
    "file": "assets/cards/tower_fire_red.webp",
-   "w": 369,
-   "h": 460
+   "w": 281,
+   "h": 420
   },
   "tower_fire_blue": {
    "file": "assets/cards/tower_fire_blue.webp",
-   "w": 369,
-   "h": 460
+   "w": 281,
+   "h": 420
   },
   "tower_double_red": {
    "file": "assets/cards/tower_double_red.webp",
-   "w": 209,
-   "h": 460
+   "w": 252,
+   "h": 421
   },
   "tower_double_blue": {
    "file": "assets/cards/tower_double_blue.webp",
-   "w": 209,
-   "h": 460
+   "w": 252,
+   "h": 421
   },
   "tower_catapult_red": {
    "file": "assets/cards/tower_catapult_red.webp",
-   "w": 264,
-   "h": 460
+   "w": 289,
+   "h": 429
   },
   "tower_catapult_blue": {
    "file": "assets/cards/tower_catapult_blue.webp",
-   "w": 264,
-   "h": 460
+   "w": 289,
+   "h": 429
+  },
+  "camp_lumber_blue": {
+   "file": "assets/cards/camp_lumber_blue.webp",
+   "w": 318,
+   "h": 298
+  },
+  "camp_lumber_red": {
+   "file": "assets/cards/camp_lumber_red.webp",
+   "w": 318,
+   "h": 298
+  },
+  "camp_outpost_blue": {
+   "file": "assets/cards/camp_outpost_blue.webp",
+   "w": 318,
+   "h": 311
+  },
+  "camp_outpost_red": {
+   "file": "assets/cards/camp_outpost_red.webp",
+   "w": 318,
+   "h": 311
   }
  },
  "clouds": [
@@ -5565,6 +6494,712 @@
     0.0,
     -48.0
    ]
+  },
+  "kamp_knight_blue_1": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -87.36
+   ],
+   "govde": [
+    0.0,
+    -55.68
+   ]
+  },
+  "kamp_archer_blue_1": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -86.4
+   ],
+   "govde": [
+    0.0,
+    -48.0
+   ]
+  },
+  "kamp_cook_blue_1": {
+   "ates": [
+    [
+     -16.32,
+     22.3,
+     0.23
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -115.2
+   ],
+   "govde": [
+    0.0,
+    -52.8
+   ]
+  },
+  "kamp_knight_blue_2": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -90.24
+   ],
+   "govde": [
+    0.0,
+    -58.56
+   ]
+  },
+  "kamp_archer_blue_2": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -110.4
+   ],
+   "govde": [
+    0.0,
+    -57.6
+   ]
+  },
+  "kamp_cook_blue_2": {
+   "ates": [
+    [
+     51.84,
+     -6.32,
+     0.12
+    ],
+    [
+     -16.32,
+     22.3,
+     0.23
+    ]
+   ],
+   "baca": [
+    61.44,
+    -112.47
+   ],
+   "tepe": [
+    0.0,
+    -115.2
+   ],
+   "govde": [
+    0.0,
+    -52.8
+   ]
+  },
+  "kamp_knight_blue_3": {
+   "ates": [
+    [
+     -43.68,
+     -64.46
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -87.36
+   ],
+   "govde": [
+    0.0,
+    -55.68
+   ]
+  },
+  "kamp_archer_blue_3": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -159.36
+   ],
+   "govde": [
+    0.0,
+    -54.53
+   ]
+  },
+  "kamp_cook_blue_3": {
+   "ates": [
+    [
+     -16.32,
+     22.3,
+     0.23
+    ]
+   ],
+   "baca": [
+    -1.92,
+    -148.25
+   ],
+   "tepe": [
+    0.0,
+    -120.96
+   ],
+   "govde": [
+    0.0,
+    -52.8
+   ]
+  },
+  "kamp_knight_blue_4": {
+   "ates": [
+    [
+     -43.68,
+     -64.46
+    ],
+    [
+     -46.08,
+     -13.7
+    ],
+    [
+     -60.48,
+     -49.68
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -163.2
+   ],
+   "govde": [
+    0.0,
+    -55.68
+   ]
+  },
+  "kamp_archer_blue_4": {
+   "ates": [
+    [
+     -18.24,
+     -43.47
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -177.6
+   ],
+   "govde": [
+    0.0,
+    -69.12
+   ]
+  },
+  "kamp_cook_blue_4": {
+   "ates": [
+    [
+     36.04,
+     25.93,
+     0.1
+    ],
+    [
+     -16.32,
+     22.3,
+     0.23
+    ]
+   ],
+   "baca": [
+    -1.92,
+    -148.25
+   ],
+   "tepe": [
+    0.0,
+    -120.96
+   ],
+   "govde": [
+    0.0,
+    -52.8
+   ]
+  },
+  "kamp_knight_blue_5": {
+   "ates": [
+    [
+     -43.68,
+     -64.46
+    ],
+    [
+     -46.08,
+     -13.7
+    ],
+    [
+     -60.48,
+     -49.68
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -172.8
+   ],
+   "govde": [
+    0.0,
+    -55.68
+   ]
+  },
+  "kamp_archer_blue_5": {
+   "ates": [
+    [
+     -18.24,
+     -43.47
+    ],
+    [
+     -50.88,
+     -49.68
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -194.88
+   ],
+   "govde": [
+    0.0,
+    -82.94
+   ]
+  },
+  "kamp_cook_blue_5": {
+   "ates": [
+    [
+     36.04,
+     25.93,
+     0.1
+    ],
+    [
+     -16.32,
+     22.3,
+     0.23
+    ],
+    [
+     -38.4,
+     -0.02,
+     0.15
+    ],
+    [
+     -1.92,
+     36.53
+    ]
+   ],
+   "baca": [
+    -1.92,
+    -178.97
+   ],
+   "tepe": [
+    0.0,
+    -151.68
+   ],
+   "govde": [
+    0.0,
+    -52.8
+   ]
+  },
+  "kamp_scout_blue_1": {
+   "ates": [
+    [
+     -28.8,
+     8.02
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -170.4
+   ],
+   "govde": [
+    0.0,
+    -74.4
+   ]
+  },
+  "kamp_lumber_blue_1": {
+   "ates": [],
+   "tepe": [
+    0.0,
+    -110.88
+   ],
+   "govde": [
+    0.0,
+    -48.48
+   ]
+  },
+  "kamp_outpost_blue_1": {
+   "ates": [
+    [
+     -71.04,
+     -9.63
+    ],
+    [
+     -23.04,
+     24.31
+    ],
+    [
+     2.88,
+     1.28,
+     0.24
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -130.56
+   ],
+   "govde": [
+    0.0,
+    -52.8
+   ]
+  },
+  "kamp_scout_blue_2": {
+   "ates": [
+    [
+     -28.8,
+     8.02
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -187.2
+   ],
+   "govde": [
+    0.0,
+    -91.2
+   ]
+  },
+  "kamp_lumber_blue_2": {
+   "ates": [],
+   "baca": [
+    -1.92,
+    -137.85
+   ],
+   "tepe": [
+    0.0,
+    -112.32
+   ],
+   "govde": [
+    0.0,
+    -49.92
+   ]
+  },
+  "kamp_outpost_blue_2": {
+   "ates": [
+    [
+     -68.16,
+     -8.95
+    ],
+    [
+     -24.0,
+     22.28
+    ],
+    [
+     0.0,
+     1.96,
+     0.24
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -148.8
+   ],
+   "govde": [
+    0.0,
+    -52.8
+   ]
+  },
+  "kamp_scout_blue_3": {
+   "ates": [
+    [
+     -28.8,
+     8.02
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -178.56
+   ],
+   "govde": [
+    0.0,
+    -77.76
+   ]
+  },
+  "kamp_lumber_blue_3": {
+   "ates": [
+    [
+     -51.84,
+     -55.79
+    ]
+   ],
+   "baca": [
+    -1.92,
+    -139.29
+   ],
+   "tepe": [
+    0.0,
+    -113.76
+   ],
+   "govde": [
+    0.0,
+    -51.36
+   ]
+  },
+  "kamp_outpost_blue_3": {
+   "ates": [
+    [
+     0.96,
+     -18.25,
+     0.24
+    ],
+    [
+     -39.36,
+     -46.76,
+     0.24
+    ],
+    [
+     -66.24,
+     -2.16
+    ],
+    [
+     -33.6,
+     20.92
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -150.24
+   ],
+   "govde": [
+    0.0,
+    -52.8
+   ]
+  },
+  "kamp_scout_blue_4": {
+   "ates": [
+    [
+     9.6,
+     -130.38,
+     0.62
+    ],
+    [
+     -28.8,
+     8.02
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -170.4
+   ],
+   "govde": [
+    0.0,
+    -98.4
+   ]
+  },
+  "kamp_lumber_blue_4": {
+   "ates": [
+    [
+     -51.84,
+     -55.79
+    ]
+   ],
+   "baca": [
+    -1.92,
+    -140.73
+   ],
+   "tepe": [
+    0.0,
+    -115.2
+   ],
+   "govde": [
+    0.0,
+    -52.8
+   ]
+  },
+  "kamp_outpost_blue_4": {
+   "ates": [
+    [
+     0.96,
+     -24.01,
+     0.24
+    ],
+    [
+     -39.36,
+     -52.52,
+     0.24
+    ],
+    [
+     -66.24,
+     -2.16
+    ],
+    [
+     -33.6,
+     20.92
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -160.8
+   ],
+   "govde": [
+    0.0,
+    -52.8
+   ]
+  },
+  "kamp_scout_blue_5": {
+   "ates": [
+    [
+     62.4,
+     -37.32,
+     0.36
+    ],
+    [
+     -28.8,
+     8.02
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -216.0
+   ],
+   "govde": [
+    0.0,
+    -100.8
+   ]
+  },
+  "kamp_lumber_blue_5": {
+   "ates": [
+    [
+     -51.84,
+     -55.79
+    ]
+   ],
+   "baca": [
+    -1.92,
+    -167.13
+   ],
+   "tepe": [
+    0.0,
+    -141.6
+   ],
+   "govde": [
+    0.0,
+    -54.24
+   ]
+  },
+  "kamp_outpost_blue_5": {
+   "ates": [
+    [
+     0.96,
+     -30.73,
+     0.24
+    ],
+    [
+     -39.36,
+     -59.24,
+     0.24
+    ],
+    [
+     -65.28,
+     -2.84
+    ],
+    [
+     -32.64,
+     20.24
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -174.72
+   ],
+   "govde": [
+    0.0,
+    -52.8
+   ]
+  },
+  "kamp_mine_blue_1": {
+   "ates": [
+    [
+     -7.2,
+     -16.45
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -110.4
+   ],
+   "govde": [
+    0.0,
+    -57.6
+   ]
+  },
+  "kamp_mine_blue_2": {
+   "ates": [
+    [
+     -7.2,
+     -16.45
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -110.4
+   ],
+   "govde": [
+    0.0,
+    -57.6
+   ]
+  },
+  "kamp_mine_blue_3": {
+   "ates": [
+    [
+     -38.88,
+     -38.17
+    ],
+    [
+     -2.4,
+     -12.37
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -110.4
+   ],
+   "govde": [
+    0.0,
+    -57.6
+   ]
+  },
+  "kamp_mine_blue_4": {
+   "ates": [
+    [
+     -38.88,
+     -38.17
+    ],
+    [
+     -2.4,
+     -12.37
+    ],
+    [
+     42.65,
+     14.24,
+     0.1
+    ]
+   ],
+   "baca": [
+    61.44,
+    -87.44
+   ],
+   "tepe": [
+    0.0,
+    -110.4
+   ],
+   "govde": [
+    0.0,
+    -57.6
+   ]
+  },
+  "kamp_mine_blue_5": {
+   "ates": [
+    [
+     -38.88,
+     -38.17
+    ],
+    [
+     -2.4,
+     -12.37
+    ],
+    [
+     42.65,
+     14.24,
+     0.1
+    ]
+   ],
+   "baca": [
+    61.44,
+    -113.84
+   ],
+   "tepe": [
+    0.0,
+    -144.0
+   ],
+   "govde": [
+    0.0,
+    -57.6
+   ]
   }
  },
  "cevre": {
@@ -5660,16 +7295,24 @@
     33.5,
     100.5
    ],
-   "p_araba": [
+   "p_siper": [
     854,
     414,
+    155,
+    130,
+    52.4,
+    86.2
+   ],
+   "p_araba": [
+    8,
+    578,
     155,
     129,
     73.0,
     65.8
    ],
    "p_kuyu": [
-    8,
+    171,
     578,
     140,
     118,
@@ -5677,15 +7320,23 @@
     78.0
    ],
    "y_ot2": [
-    156,
+    319,
     578,
     148,
     116,
     75.5,
     73.0
    ],
+   "p_merdiven": [
+    475,
+    578,
+    190,
+    116,
+    73.1,
+    54.9
+   ],
    "p_citx": [
-    312,
+    673,
     578,
     122,
     115,
@@ -5693,7 +7344,7 @@
     60.5
    ],
    "k_kaya": [
-    442,
+    803,
     578,
     130,
     112,
@@ -5701,160 +7352,160 @@
     54.0
    ],
    "p_city": [
-    580,
-    578,
+    8,
+    715,
     123,
     111,
     49.3,
     59.6
    ],
    "k_les": [
-    711,
-    578,
+    139,
+    715,
     163,
     111,
     53.2,
     77.4
    ],
    "p_saman": [
-    882,
-    578,
+    310,
+    715,
     92,
     107,
     43.6,
     54.4
    ],
    "p_ates": [
-    8,
-    704,
+    410,
+    715,
     117,
     102,
     57.2,
     54.5
    ],
    "y_ot": [
-    133,
-    704,
+    535,
+    715,
     178,
     100,
     92.4,
     55.5
    ],
    "p_ok": [
-    319,
-    704,
+    721,
+    715,
     122,
     99,
     48.5,
     55.8
    ],
    "k_kaya2": [
-    449,
-    704,
+    851,
+    715,
     93,
     99,
     38.3,
     47.7
    ],
    "p_tas": [
-    550,
-    704,
+    8,
+    834,
     103,
     94,
     49.7,
     40.1
    ],
    "p_fici": [
-    661,
-    704,
+    119,
+    834,
     89,
     92,
     34.0,
     45.9
    ],
    "p_kereste": [
-    758,
-    704,
+    216,
+    834,
     105,
     92,
     50.1,
     46.5
    ],
    "p_sandik": [
-    871,
-    704,
+    329,
+    834,
     111,
     90,
     50.5,
     42.0
    ],
    "p_cali": [
-    8,
-    814,
+    448,
+    834,
     90,
     82,
     41.8,
     45.2
    ],
    "p_cuval": [
-    106,
-    814,
+    546,
+    834,
     93,
     79,
     44.2,
     47.2
    ],
    "k_kemik": [
-    207,
-    814,
+    647,
+    834,
     100,
     79,
     40.8,
     53.9
    ],
    "p_odun": [
-    315,
-    814,
+    755,
+    834,
     114,
     78,
     53.3,
     36.5
    ],
    "p_kutuk": [
-    437,
-    814,
+    877,
+    834,
     85,
     78,
     41.8,
     31.9
    ],
    "k_kazik": [
-    530,
-    814,
+    8,
+    936,
     122,
     78,
     56.0,
     42.9
    ],
    "y_iz": [
-    660,
-    814,
+    138,
+    936,
     104,
     66,
     53.7,
     32.2
    ],
    "p_kaya": [
-    772,
-    814,
+    250,
+    936,
     76,
     64,
     36.6,
     34.6
    ],
    "p_cicek": [
-    856,
-    814,
+    334,
+    936,
     81,
     55,
     41.0,

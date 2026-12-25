@@ -35,9 +35,8 @@ Bağlantı önce three.js için hazırdır (eksen çevirme gerekmez).
   Yakın ayrıntı katmanları `detail_struct.webp`. Üretim: `--only=ad` modeli yeniden pişirir, `--parca` yalnız parça bilgisini ekler, `--ayrinti` yalnız ayrıntı dokusunu çizer.
   Merkez = hücre merkezi (2×2 kamplarda gx+0.5, gy+0.5). Adlar: `tower_1..5` (kale, kod 99), `camp_{knight,archer,mine,cook}_{1..5}` (11–14), `scout_1..5` (15), `lumber_1..5` (16),
   `outpost_1..5` (17), `wall_{wood,stone}_{post,px,nx,py,ny}` (kod 1, 2), `def_{archer,fire,double,catapult}` (kod 3–6), `den`, `den_ruined`, `totem`, `trap`, `trap_sprung`.
-  Kale, kamp, duvar, savunma kulesi ölçek 1; diğerleri 2B oyundaki ölçek × `manifest.blitz_structures[ad].k`.
-  Yeni modeller (`meta.kabartma`): `art/gorsel/fp_yapi.py` ile kuşbakışındaki modelin kendisinden pişer. Nesne uzayı normali `<doku>_n.webp`'dedir;
-  meşale ve baca yerleri `meta.ates`, `meta.baca`; `meta.doku` varsa doku paylaşılır (`esya`, `sur`). Kaleler, savunma kuleleri, surlar, in, totem, kapan ve eşya böyledir.
+  Hepsi ölçek 1'dir ve `art/gorsel/fp_yapi.py` ile kuşbakışındaki modelin kendisinden pişer (kamplar `art/gorsel/kamp.py`). Nesne uzayı normali `<doku>_n.webp`'dedir;
+  meşale ve baca yerleri `meta.ates`, `meta.baca`; `meta.doku` varsa doku paylaşılır (`esya`, `sur`).
 - Yapı çevresi (fıçı, araba, patika…): liste kuşbakışıyla ortaktır (`../cevre.js`), `yerlesim.js` → `cevre(ctx, st)`. Eşyayı `structures.js` çizer (kod 0, çarpışmasız),
   toprak ve taş döşemeyi `yamalar.js` (tek çizim çağrısı; `yama.webp`, `art/gorsel/fp_yama.py`).
   Takım rengi: maske > 0 VE doku maviyse `lum(doku)/lum(ref) × sahip rengi` (doğrusal ref: kumaş .035,.11,.48 · çatı .075,.14,.36 · boya .05,.13,.40).

@@ -188,7 +188,7 @@ export function createTeamColorPipeline(game) {
 // ---------------------------------------------------------------- mip zinciri
 // Atlaslar ekrandakinden 2–9 kat büyük; mip'siz küçültme uzakta pırpır ve kırık siluet üretiyordu. WebGL1 yalnız 2'nin
 // kuvveti dokuda mip yapar: doku ekran kartında (bikübik) uygun boya çizilir, UV'ler oransal olduğundan kareler değişmez.
-const MIP_KEYS = /^(u_|tower_blue_|b_|c_.*_blue|bs_|kurt_|cevre$)(?!.*(_n|_kar)$)/;
+const MIP_KEYS = /^(u_|tower_blue_|b_|kamp_|kurt_|cevre$)(?!.*(_n|_kar)$)/;
 const pot = (n) => { const up = 2 ** Math.ceil(Math.log2(n)); return n / (up / 2) <= 1.2 ? up / 2 : up; };
 
 const araclar = new WeakMap();       // oyun başına bir çizim programı

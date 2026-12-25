@@ -1,62 +1,21 @@
-// Yapı modelleri: elle ölçülmüş ek veri (kaynak: art/world/blitz_structures.py ve modellerin kendisi) ve modelin hazırlanması.
-// structures.js hazırlığı ayrı iş parçacığında çalıştırır (jobs.js); sonuç düz dizilerdir.
-// 2B oyunun modelleri yalnız kameraya bakan yüzlerde bitmişti; birinci şahısta görünen boşluklar burada tamamlanır.
+// Yapı modellerinin hazırlanması: art/gorsel/fp_yapi.py'nin yazdığı paket (kuşbakışındaki modelin kendisi) → köşe dizileri,
+// uzak kademe, temas gölgesi, yangın yerleri. structures.js bunu ayrı iş parçacığında çalıştırır (jobs.js); sonuç düz dizilerdir.
 import { loadPack, loadBitmap } from './pack.js';
 import { clamp01 } from './mathpool.js';
 import { serve } from './jobs.js';
-
-const R2 = Math.SQRT1_2;
-
-/** Çatı altı boşluğu. Izgara eksenlerinde: gövde kutusu [x0, y0, x1, y1, üstü], çatı [orta y, alt z, yarı derinlik, yükseklik] */
-const ATTIC = {
-  scout_2: [[-0.55, -0.55, 0.55, 0.55, 1.65, 0, 1.68, 0.66, 0.58]],
-  scout_3: [[-0.52, -0.52, 0.52, 0.52, 1.85, 0, 1.88, 0.64, 0.62], [-1.05, -0.38, -0.5, 0.42, 0.72, 0.02, 0.70, 0.48, 0.36]],
-  lumber_1: [[-0.78, -0.62, 0.12, 0.32, 0.78, -0.15, 0.76, 0.56, 0.48]],
-  lumber_2: [[-0.82, -0.66, 0.14, 0.34, 0.92, -0.16, 0.90, 0.62, 0.52]],
-  lumber_3: [[-0.86, -0.68, 0.18, 0.36, 1.05, -0.16, 1.04, 0.66, 0.58]],
-  lumber_4: [[-0.88, -0.72, 0.20, 0.38, 1.24, -0.17, 1.24, 0.68, 0.60]],
-  lumber_5: [[-0.86, -0.70, 0.18, 0.36, 1.54, -0.17, 1.52, 0.70, 0.64]],
-};
-
-/** Eksik direkler (ızgara eksenlerinde): [x, y, alt, üst, yarı kalınlık]. scout_1'in çatısı havada duruyordu */
-const POSTS = {
-  scout_1: [[-0.42, -0.42, 1.34, 1.87, 0.045], [0.42, -0.42, 1.34, 1.87, 0.045], [-0.42, 0.42, 1.34, 1.87, 0.045], [0.42, 0.42, 1.34, 1.87, 0.045]],
-};
-
-/** Ateşler (model metresi): [x, y, z, alev boyu, modelden çıkarılacak meşale küresinin yarıçapı] */
-const FIRES = {
-  camp_knight_5: [[-0.93, 0.28, 0.01, 0.28, 0], [-0.01, 0.28, 0.93, 0.28, 0]],
-  camp_cook_1: [[-0.46, 0.1, 0.6, 0.24, 0]], camp_cook_2: [[0.05, 0.08, 0.53, 0.24, 0]], camp_cook_3: [[0.05, 0.08, 0.53, 0.24, 0]],
-  camp_cook_4: [[0.05, 0.08, 0.54, 0.24, 0]], camp_cook_5: [[0.02, 0.08, 0.53, 0.24, 0], [0.11, 0.27, 0.86, 0.26, 0]],
-  scout_4: [[0, 2.2, 0, 0.62, 0.43]], scout_5: [[0, 1.84, 0.6, 0.26, 0.12], [-0.6, 1.84, 0, 0.26, 0.12]],
-  lumber_2: [[-0.86, 0.72, -0.3, 0.22, 0.12]], lumber_3: [[-0.93, 0.79, -0.32, 0.22, 0.12]],
-  lumber_4: [[-0.94, 0.87, -0.29, 0.22, 0.12], [-0.19, 0.87, 0.48, 0.22, 0.12]], lumber_5: [[-0.96, 0.93, -0.29, 0.22, 0.12], [-0.19, 0.93, 0.51, 0.22, 0.12]],
-  outpost_1: [[0, 0.5, 0.75, 0.3, 0.15]], outpost_2: [[-0.21, 0.68, 0.48, 0.3, 0.15], [0.21, 0.68, 0.48, 0.3, 0.15]],
-  outpost_3: [[-0.1, 0.96, 0.69, 0.26, 0.12], [0.1, 0.96, 0.69, 0.26, 0.12]], outpost_4: [[-0.1, 1.06, 0.74, 0.26, 0.12], [0.1, 1.06, 0.74, 0.26, 0.12]],
-  outpost_5: [[-0.19, 1.16, 0.78, 0.28, 0.14], [0.19, 1.16, 0.78, 0.28, 0.14], [0.43, 0.7, 0.9, 0.26, 0.13], [0.9, 0.7, 0.44, 0.26, 0.13]],
-};
-
-/** Tüten bacaların ağzı (model metresi) */
-const CHIMNEYS = {
-  camp_cook_1: [-0.12, 1.48, -0.83], camp_cook_2: [0.02, 1.63, -0.97], camp_cook_3: [0, 1.87, -0.97], camp_cook_4: [0, 2.11, -0.97], camp_cook_5: [0, 2.35, -0.99],
-  camp_mine_5: [0.71, 2.32, -0.11], lumber_5: [0.283, 2.28, -0.354],
-};
 
 // ---------------------------------------------------------------- hazırlık
 
 /** Köşenin malzeme kodu (aExt.w): sınıf × 8 + damar ekseni × 2 + örgü taş yüz mü. Sınıflar: art/fp/export_structs.py → SINIF */
 const codeOf = (T, k) => T[k * 8] * 8 + Math.min(T[k * 8 + 1], 2) * 2 + (T[k * 8 + 2] ? 1 : 0);
 
-/** Ham paket → köşe listesi; kaynakta kameradan görünmediği için boş kalan yerler tamamlanır */
+/** Ham paket → köşe listesi: iki yüzlü parçaların arkası eklenir */
 function readArrays(pack, name) {
-  const { ext, top, kabartma } = pack.meta, part = pack.get('part') || new Uint16Array(1e5), T = pack.get('prt') || new Uint8Array(8), pos = pack.get('pos'), nrm = pack.get('nrm'), ex = pack.get('ext'), uv = pack.get('uv'), src = pack.get('idx');
+  const { ext, top } = pack.meta, part = pack.get('part') || new Uint16Array(1e5), T = pack.get('prt') || new Uint8Array(8), pos = pack.get('pos'), nrm = pack.get('nrm'), ex = pack.get('ext'), uv = pack.get('uv'), src = pack.get('idx');
   const V = { p: [], n: [], e: [], u: [], k: [] };          // k: köşenin parçası
   const n = pos.length / 3;
-  const fires = FIRES[name] || [];
   const P = new Float32Array(pos.length);
   for (let i = 0; i < pos.length; i++) P[i] = pos[i] / 32767 * ext;
-  // İnin düz çamur tabanı zeminin altına iner: kenarını eriten saydamlık dışa aktarımda yok, keskin koyu bir daire kalıyordu
-  if (!kabartma && name.startsWith('den')) for (let i = 1; i < P.length; i += 3) if (Math.abs(P[i] - 0.005) < 0.0025) P[i] = -0.4;
   const idx = [], owner = new Int32Array(n).fill(-1), twins = new Map();
   /** İki parçanın paylaştığı köşe ikilenir: malzeme ve kopma bilgisi üçgen boyunca tek olmalı */
   const own = (v, k) => {
@@ -82,73 +41,9 @@ function readArrays(pack, name) {
     return w;
   };
   for (let t = 0; t < src.length; t += 3) {
-    const a = src[t] * 3, b = src[t + 1] * 3, c = src[t + 2] * 3;
-    if (!kabartma && name.startsWith('trap')) {                       // toprak pedi: 3B'de arazi zaten var
-      if (Math.max(P[a + 1], P[b + 1], P[c + 1]) < 0.028) continue;
-    }
-    if (ex[src[t] * 4] < 77) {                           // meşale küresi yerine canlı alev çizilir
-      const x = (P[a] + P[b] + P[c]) / 3, y = (P[a + 1] + P[b + 1] + P[c + 1]) / 3, z = (P[a + 2] + P[b + 2] + P[c + 2]) / 3;
-      let cut = false;
-      for (const f of fires) if (f[4] && Math.hypot(x - f[0], y - f[1] - f[4] * 0.55, z - f[2]) < f[4]) cut = true;
-      if (cut) continue;
-    }
     const k = part[t / 3], A = own(src[t], k), B = own(src[t + 1], k), C = own(src[t + 2], k);
     idx.push(A, B, C);
-    if (kabartma ? T[k * 8 + 7] : T[k * 8] === 5) idx.push(back(src[t], k), back(src[t + 2], k), back(src[t + 1], k));      // tek yüzlü sancak arkadan da görünsün
-  }
-  const quad = (pts, normal, uvs, code) => {
-    const o = n + V.p.length / 3;
-    for (let i = 0; i < pts.length; i++) {
-      const [gx, gy, h] = pts[i];
-      V.p.push((gx - gy) * R2, h, (gx + gy) * R2);
-      V.n.push((normal[0] - normal[1]) * R2 * 127, normal[2] * 127, (normal[0] + normal[1]) * R2 * 127);
-      V.u.push(uvs[i][0], uvs[i][1]); V.e.push(0, 215, 0, code); V.k.push(-1);
-    }
-    // Sarım yönü normale uysun
-    const [A, B, C] = pts, e1 = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], e2 = [C[0] - A[0], C[1] - A[1], C[2] - A[2]];
-    const d = (e1[1] * e2[2] - e1[2] * e2[1]) * normal[0] + (e1[2] * e2[0] - e1[0] * e2[2]) * normal[1] + (e1[0] * e2[1] - e1[1] * e2[0]) * normal[2];
-    for (let i = 1; i < pts.length - 1; i++) d > 0 ? idx.push(o, o + i, o + i + 1) : idx.push(o, o + i + 1, o + i);
-  };
-  /** Kutunun içinde kalan en geniş düz yüzün doku bölgesi: { u, v, r } iç çember */
-  const wallUv = (x0, y0, x1, y1, z0, z1) => {
-    let best = { u: 0.5, v: 0.5, r: 0, code: 0 };
-    for (let t = 0; t < idx.length; t += 3) {
-      const [a, b, c] = [idx[t], idx[t + 1], idx[t + 2]];
-      if (a >= n || ex[a * 4 + 2] || ex[a * 4] || Math.abs(nrm[a * 3 + 1]) > 30) continue;
-      let inside = true;
-      for (const k of [a, b, c]) {
-        const x = P[k * 3], y = P[k * 3 + 1], z = P[k * 3 + 2], gx = (x + z) * R2, gy = (z - x) * R2;
-        if (gx < x0 - 0.02 || gx > x1 + 0.02 || gy < y0 - 0.02 || gy > y1 + 0.02 || y < z0 - 0.02 || y > z1 + 0.02) inside = false;
-      }
-      if (!inside) continue;
-      const q = [a, b, c].map((k) => [uv[k * 2] / 65535, uv[k * 2 + 1] / 65535]);
-      const l = [Math.hypot(q[1][0] - q[2][0], q[1][1] - q[2][1]), Math.hypot(q[0][0] - q[2][0], q[0][1] - q[2][1]), Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1])];
-      const s = l[0] + l[1] + l[2], area = Math.abs((q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[0][0])) / 2;
-      const r = s ? 2 * area / s : 0;
-      if (r > best.r) best = { r, code: codeOf(T, owner[a]), u: (l[0] * q[0][0] + l[1] * q[1][0] + l[2] * q[2][0]) / s, v: (l[0] * q[0][1] + l[1] * q[1][1] + l[2] * q[2][1]) / s };
-    }
-    return best;
-  };
-  for (const [x0, y0, x1, y1, zt, cy, z0, hd, h] of ATTIC[name] || []) {       // çatı altı boşluğu: üçgen duvarlar ve saçak arası
-    const w = wallUv(x0, y0, x1, y1, 0, zt), roof = (y) => z0 + h * (1 - Math.abs(y - cy) / hd) - 0.025;
-    const mid = (zt + z0 + h) / 2, half = Math.max((y1 - y0) / 2, (z0 + h - zt) / 2) * 1.1;
-    const map = (s, t) => [w.u + s / half * w.r * 0.7, w.v + (t - mid) / half * w.r * 0.7];
-    for (const [x, nx] of [[x0, -1], [x1, 1]]) {
-      const pts = [[x, y0, zt], [x, y1, zt], [x, y1, roof(y1)], [x, cy, roof(cy)], [x, y0, roof(y0)]];
-      quad(pts, [nx, 0, 0], pts.map((p) => map(p[1] - (y0 + y1) / 2, p[2])), w.code);
-    }
-    for (const [y, ny] of [[y0, -1], [y1, 1]]) {
-      const pts = [[x0, y, zt], [x1, y, zt], [x1, y, roof(y)], [x0, y, roof(y)]];
-      quad(pts, [0, ny, 0], pts.map((p) => map((p[0] - (x0 + x1) / 2) * 0.8, p[2])), w.code);
-    }
-  }
-  for (const [x, y, z0, z1, r] of POSTS[name] || []) {                          // eksik direkler
-    const w = wallUv(-0.5, -0.5, 0.5, 0.5, 0, 1.45), c = [[-r, -r], [r, -r], [r, r], [-r, r]];
-    for (let k = 0; k < 4; k++) {
-      const [ax, ay] = c[k], [bx, by] = c[(k + 1) % 4], d = r * 2;
-      quad([[x + ax, y + ay, z0], [x + bx, y + by, z0], [x + bx, y + by, z1], [x + ax, y + ay, z1]], [(ax + bx) / d, (ay + by) / d, 0],
-        [[w.u - w.r * 0.5, w.v - w.r * 0.5], [w.u + w.r * 0.5, w.v - w.r * 0.5], [w.u + w.r * 0.5, w.v + w.r * 0.5], [w.u - w.r * 0.5, w.v + w.r * 0.5]], 26);            // dik damarlı ahşap
-    }
+    if (T[k * 8 + 7]) idx.push(back(src[t], k), back(src[t + 2], k), back(src[t + 1], k));      // tek yüzlü sancak arkadan da görünsün
   }
   const m = n + V.p.length / 3;
   const out = { n: m, pos: new Float32Array(m * 3), nrm: new Int8Array(m * 4), ext: new Uint8Array(m * 4), uv: new Float32Array(m * 2), idx: m > 65535 ? new Uint32Array(idx) : new Uint16Array(idx) };
@@ -171,7 +66,7 @@ function readArrays(pack, name) {
   return out;
 }
 
-/** Bayrak kumaşları: direğe bağlı kenarda 0, serbest uçta 1 (kumaş = takım maskesi + kumaş pürüzü) */
+/** Bayrak kumaşları: direğe bağlı kenarda 0, serbest uçta 1 (kumaş = kumaş pürüzü, 217) */
 function waveWeights(A, name) {
   const w = new Uint8Array(A.n * 4);
   const cloth = [];
@@ -342,21 +237,21 @@ async function detail(url) {
 }
 
 /** Dokunun küçük kopyası (uzak kademenin rengi). Aynı dokuyu paylaşan eşyalar bir kez çözer */
-async function smallTexels(url, kept) {
-  const bmp = await loadBitmap(url, { imageOrientation: 'flipY', ...(kept ? {} : { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'medium' }) }), tw = bmp.width, g = new OffscreenCanvas(tw, tw).getContext('2d', { willReadFrequently: true });
+async function smallTexels(url) {
+  const bmp = await loadBitmap(url, { imageOrientation: 'flipY', resizeWidth: 512, resizeHeight: 512, resizeQuality: 'medium' }), tw = bmp.width, g = new OffscreenCanvas(tw, tw).getContext('2d', { willReadFrequently: true });
   g.drawImage(bmp, 0, 0); bmp.close();
   return { tw, data: g.getImageData(0, 0, tw, tw).data };
 }
 
 const THIN = /^([pky]_|totem|trap|wall_wood)/;       // ince parçalı eşya: kaba ızgarada dallar ve kazıklar parçalanır
 async function prepare(dir, name, sheets) {
-  const pack = await loadPack(`${dir}${name}.kfp`), { top, rad, doku, kabartma, ates, baca } = pack.meta, sheet = doku || name;
-  if (!sheets.has(sheet)) sheets.set(sheet, smallTexels(`${dir}${sheet}.webp`, !kabartma && name.startsWith('wall')));
+  const pack = await loadPack(`${dir}${name}.kfp`), { top, rad, doku, ates, baca } = pack.meta, sheet = doku || name;
+  if (!sheets.has(sheet)) sheets.set(sheet, smallTexels(`${dir}${sheet}.webp`));
   const { tw, data } = await sheets.get(sheet), A = readArrays(pack, name);
-  return { hi: A, lo: decimate(A, Math.max(top, rad * 2), data, tw, THIN.test(name) ? Math.max(0.022, Math.max(top, rad) / 60) : undefined), burn: burnSpots(A, top), foot: footprint(A, rad + 0.5), top, rad, sheet, relief: !!kabartma, fires: kabartma ? ates : FIRES[name] || null, chimney: kabartma ? baca : CHIMNEYS[name] || null };
+  return { hi: A, lo: decimate(A, Math.max(top, rad * 2), data, tw, THIN.test(name) ? Math.max(0.022, Math.max(top, rad) / 60) : undefined), burn: burnSpots(A, top), foot: footprint(A, rad + 0.5), top, rad, sheet, fires: ates, chimney: baca };
 }
 
-/** { dir, names } → { ad: { hi, lo, burn, foot, top, rad, sheet, relief, fires, chimney } ya da { fail } } · { detail: adres } → { data, size, layers } */
+/** { dir, names } → { ad: { hi, lo, burn, foot, top, rad, sheet, fires, chimney } ya da { fail } } · { detail: adres } → { data, size, layers } */
 export async function build({ dir, names, detail: sheet }) {
   if (sheet) return detail(sheet);
   const out = {}, sheets = new Map();

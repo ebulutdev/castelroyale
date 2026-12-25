@@ -7,12 +7,12 @@ AR = dict(x.split('=', 1) for x in sys.argv[sys.argv.index('--') + 1:] if '=' in
 import bpy
 import numpy as np
 import OpenImageIO as oiio
-import orgu as Q, kale, cevre as CV, kurt, pisir, onizle
+import orgu as Q, kale, cevre as CV, kurt, kamp, pisir, onizle
 
 CIKTI = AR.get('cikti') or os.path.join(_KOK, 'client', 'assets', 'fp'); BOY = 2048
 YON, KURT_YON = 90.0, 135.0
 # ad → (yarı boy m, px/m)
-LISTE = {**{k: (1.05, 160) for k in ('y_a', 'y_b', 'y_c', 'y_tas', 'y_tas2', 'y_kurt', 'y_kurt2')}, 'y_d': (1.25, 134), 'y_iz': (.62, 200), **{f'yer_tower_{i}': (2.75, 91) for i in range(1, 6)}, **{f'yer_{k}': (1.15, 145) for k in ('def_archer', 'def_fire', 'def_double', 'def_catapult')}, 'yer_den': (2.55, 98), 'yer_den_ruined': (2.55, 98)}
+LISTE = {**{f'yer_kamp_{i}': (1.55, 108) for i in (1, 2)}, **{k: (1.05, 160) for k in ('y_a', 'y_b', 'y_c', 'y_tas', 'y_tas2', 'y_kurt', 'y_kurt2')}, 'y_d': (1.25, 134), 'y_iz': (.62, 200), **{f'yer_tower_{i}': (2.75, 91) for i in range(1, 6)}, **{f'yer_{k}': (1.15, 145) for k in ('def_archer', 'def_fire', 'def_double', 'def_catapult')}, 'yer_den': (2.55, 98), 'yer_den_ruined': (2.55, 98)}
 
 
 def oku(yol):
@@ -47,6 +47,7 @@ def yay(mats, normal):
 def ciz(ad):
     yari, k = LISTE[ad]; kol = bpy.data.collections.new(ad); bpy.context.scene.collection.children.link(kol); m = ad[4:]
     if ad.startswith('y_'): CV.kur(ad, kol)
+    elif m.startswith('kamp'): kamp.kur(m.replace('kamp', 'kamp_yer'), kol, don=YON)
     elif m.startswith('den'): kurt.kur({'den': 'k_in', 'den_ruined': 'k_in_yikik'}[m], kol, don=KURT_YON, zemin=True)
     else: kale.kur(m, kol, 'mavi', don=YON, zemin=True, govde=False)
     for o in list(kol.all_objects):                       # ot ekranda üç boyutlu biter; yere yapışık resmi olmaz

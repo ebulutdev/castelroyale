@@ -12,9 +12,9 @@ export function serp(a, b, c = 0) {
 // Yapının işine göre eşya: ilk sıradakiler önce konur
 const ESYA = {
   99: ['p_kuyu', 'p_araba', 'p_saman', 'p_silah', 'p_fici', 'p_odun', 'p_cali', 'p_sandik', 'p_cicek'],
-  11: ['p_silah', 'p_saman', 'p_citx', 'p_city', 'p_cali'], 12: ['p_ok', 'p_silah', 'p_odun', 'p_cicek'], 13: ['p_tas', 'p_araba', 'p_kaya', 'p_kutuk'],
-  14: ['p_cuval', 'p_ates', 'p_fici', 'p_saman'], 15: ['p_kaya', 'p_cali', 'p_ates'], 16: ['p_kereste', 'p_kutuk', 'p_odun', 'p_araba'], 17: ['p_ates', 'p_silah', 'p_cali'],
-  3: ['p_ok', 'p_cali', 'p_fici'], 4: ['p_odun', 'p_fici', 'p_kaya'], 5: ['p_silah', 'p_sandik', 'p_cali'], 6: ['p_tas', 'p_kaya', 'p_kereste'],
+  11: ['p_silah', 'p_saman', 'p_citx', 'p_merdiven', 'p_city', 'p_cali'], 12: ['p_siper', 'p_ok', 'p_silah', 'p_odun', 'p_cicek'], 13: ['p_tas', 'p_araba', 'p_kaya', 'p_kutuk'],
+  14: ['p_cuval', 'p_ates', 'p_fici', 'p_saman'], 15: ['p_kaya', 'p_cali', 'p_ates'], 16: ['p_kereste', 'p_kutuk', 'p_odun', 'p_araba'], 17: ['p_siper', 'p_merdiven', 'p_ates', 'p_silah', 'p_cali'],
+  3: ['p_ok', 'p_cali', 'p_fici'], 4: ['p_odun', 'p_fici', 'p_kaya'], 5: ['p_silah', 'p_sandik', 'p_cali'], 6: ['p_tas', 'p_merdiven', 'p_kaya', 'p_kereste'],
   1: ['p_kereste', 'p_kutuk', 'p_cicek', 'p_cali'], 2: ['p_tas', 'p_cali', 'p_kaya', 'p_cicek'],
 };
 const ADET = { 99: 8, 1: 0, 2: 0 };
@@ -72,7 +72,7 @@ export function yerlesim(structs, engel, inler = [], bolge = null) {
       if (engel(s.gx, s.gy + y) || dolu.has(ak(s.gx, s.gy + y))) break;
       out.push({ ad: y === 2 ? 'y_tas' : 'y_tas2', gx: s.gx, gy: s.gy + y - 0.1, f: false });
     }
-    else out.push({ ad: 'y_d', gx: s.gx + (kamp(s.code) ? 0.5 : 0), gy: s.gy + (kamp(s.code) ? 0.5 : 0), f: false });
+    else if (!kamp(s.code)) out.push({ ad: 'y_d', gx: s.gx, gy: s.gy, f: false });        // kampın meydanı kendi resmindedir (kamp_yer)
   }
   // patikalar: her sahibin yapıları kaleden başlayarak en yakınına bağlanır
   for (const L of orta.values()) {

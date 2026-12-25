@@ -204,10 +204,6 @@ let openCat = null;
 function cardArt(tier, team = 'blue') {
   const M = store.manifest;
   if (!M) return { bg: '', wall: false };
-  if (tier === 16) {
-    const f = M.blitz_structures?.c_lumber?.file || 'assets/props/c_lumber.webp';
-    return { bg: `url('${f}')`, wall: false };
-  }
   if (tier === 18) {
     return { bg: "url('assets/ui/banner_blue.webp')", wall: false };
   }
@@ -215,20 +211,12 @@ function cardArt(tier, team = 'blue') {
     const f = M.sprites?.kurt_kapan?.file || '';
     return { bg: `url('${f}')`, wall: false };
   }
-  if (tier === 17) {
-    const f = M.blitz_structures?.outpost_frontier?.file || 'assets/props/outpost_frontier.webp';
-    return { bg: `url('${f}')`, wall: false };
-  }
-  if (tier === 15) {
-    const f = M.blitz_structures?.scout_tower_2?.file || 'assets/props/scout_tower_2.webp';
-    return { bg: `url('${f}')`, wall: false };
-  }
   if (tier >= 11) {
     const ck = `camp_${CAMP_KIND_MAP[tier]}_${team}`;
     const card = M.cards?.[ck];
     if (card?.file) return { bg: `url('${card.file}')`, wall: false };
-    const sp = M.camps?.[CAMP_KIND_MAP[tier]]?.[team];
-    return { bg: sp && M.sprites?.[sp]?.file ? `url('${M.sprites[sp].file}')` : '', wall: false };
+    const sp = M.sprites?.[`kamp_${CAMP_KIND_MAP[tier]}_${team}_3`];
+    return { bg: sp ? `url('${sp.file}')` : '', wall: false };
   }
   const kind = KINDS[tier - 1];
   const ck = tier <= 2 ? `wall_${kind}` : `tower_${kind}_${team}`;
@@ -765,13 +753,7 @@ function structLabel(st) {
 function getStructPreviewUrl(code, level = 1) {
   const lv = Math.min(5, Math.max(1, level || 1));
   if (code === 99) return `assets/sprites/tower_blue_${lv}.webp`;
-  if (code === 11) return lv >= 2 ? `assets/sprites/c_knight_blue_lv${lv}.png` : 'assets/sprites/c_knight_blue.png';
-  if (code === 12) return lv >= 2 ? `assets/sprites/c_archer_blue_lv${lv}.png` : 'assets/sprites/c_archer_blue.png';
-  if (code === 13) return lv >= 2 ? `assets/sprites/c_mine_blue_lv${lv}.png` : 'assets/sprites/c_mine_blue.png';
-  if (code === 14) return lv >= 2 ? `assets/sprites/c_cook_blue_lv${lv}.png` : 'assets/sprites/c_cook_blue.png';
-  if (code === 15) return `assets/props/scout_tower_${lv}.webp`;
-  if (code === 16) return lv >= 2 ? `assets/props/c_lumber_lv${lv}.webp` : 'assets/props/c_lumber.webp';
-  if (code === 17) return lv >= 2 ? `assets/props/outpost_frontier_lv${lv}.webp` : 'assets/props/outpost_frontier.webp';
+  if (CAMP_KIND_MAP[code]) return `assets/sprites/kamp_${CAMP_KIND_MAP[code]}_blue_${lv}.webp`;
   const tierMap = {
     1: 'assets/sprites/b_wood_post.webp',
     2: 'assets/sprites/b_stone_post.webp',

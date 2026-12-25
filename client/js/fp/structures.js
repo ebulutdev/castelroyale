@@ -301,8 +301,8 @@ function model(name) {
 
 const sheets = new Map();            // doku adı -> { map, nrm }: surlar ve eşyalar aynı dokuyu paylaşır
 
-/** Yapının dokusu (renk, varsa kabartma); ekran kartına geçince ana bellekteki kopyası bırakılır */
-async function loadSheet(name, relief) {
+/** Yapının dokusu (renk, kabartma); ekran kartına geçince ana bellekteki kopyası bırakılır */
+async function loadSheet(name) {
   const { quality, renderer } = ctx, tier = quality.tier, size = tier === 'eco' ? 512 : tier === 'balanced' && /^(tower|esya|sur)/.test(name) ? 1024 : 0, id = life;
   const one = async (file, srgb) => {
     const get = () => loadBitmap(`${DIR}${file}.webp`, { imageOrientation: 'flipY', ...(size ? { resizeWidth: size, resizeHeight: size, resizeQuality: 'medium' } : {}) }), bmp = await get().catch(get);
@@ -317,8 +317,8 @@ async function loadSheet(name, relief) {
     renderer.initTexture(t);
     return t;
   };
-  const map = await one(name, true), nrm = relief ? await one(`${name}_n`, false) : null;
-  return map && (nrm || !relief) ? { map, nrm } : null;
+  const map = await one(name, true), nrm = await one(`${name}_n`, false);
+  return map && nrm ? { map, nrm } : null;
 }
 
 /** Modelleri yükle: geometri ayrı iş parçacığında hazırlanır, dokular dilim dilim ekran kartına geçer */
@@ -327,7 +327,7 @@ async function loadModels(names) {
   for (let i = 0; i < names.length; i++) {
     const name = names[i], D = data[name];
     if (id !== life) return;                         // arada kapandı: sessizce bırak
-    if (!D.fail && !sheets.has(D.sheet)) sheets.set(D.sheet, loadSheet(D.sheet, D.relief));
+    if (!D.fail && !sheets.has(D.sheet)) sheets.set(D.sheet, loadSheet(D.sheet));
     const S = D.fail ? null : await sheets.get(D.sheet).catch((e) => { D.fail = String(e); return null; });
     if (id !== life) return;
     if (!S) { sheets.delete(D.sheet); console.warn(`[fp] yapı modeli yüklenemedi: ${name}`, D.fail || 'doku'); continue; }
@@ -470,15 +470,6 @@ function modelName(code, lv) {
   return code === 99 ? `tower_${lv}` : KIND[code] ? `${KIND[code]}_${lv}` : code === 1 ? 'wall_wood_post' : code === 2 ? 'wall_stone_post' : DEF[code];
 }
 
-/** 2B oyundaki ölçek × manifestteki birim ölçek (scene.js _composeStructures ile aynı katsayılar) */
-function scaleOf(code, lv) {
-  const B = ctx.store.manifest?.blitz_structures, grow = 1 + (lv - 1) * 0.025, sfx = lv > 1 ? `_lv${lv}` : '';
-  if (code === 15) return 0.40 * grow * (B?.[`scout_tower_${lv}`]?.k ?? 1.7);
-  if (code === 16) return (lv >= 5 ? 0.30 : lv >= 4 ? 0.31 : 0.32) * grow * (B?.[`c_lumber${sfx}`]?.k ?? 2.2);
-  if (code === 17) return 0.32 * 1.3845 * 1.3 * grow;
-  return 1;
-}
-
 /** Zeminin en alçak kenarına otur: eğimde bir köşesi havada kalmasın */
 function groundY(x, z, r) {
   const g = ctx.ground;
@@ -542,7 +533,7 @@ function onState(st) {
         if (!fresh && r.code === s.code) r.popAt = now;
         const c = KIND[s.code] ? 0.5 : 0, camp = c > 0;
         r.code = s.code; r.level = lv; r.gx = s.gx; r.gy = s.gy;
-        place(r, m.name, grid2x(s.gx + c, s.gy + c), grid2z(s.gx + c, s.gy + c), scaleOf(s.code, lv),
+        place(r, m.name, grid2x(s.gx + c, s.gy + c), grid2z(s.gx + c, s.gy + c), 1,
           push ? (s.code === 99 ? push.castle : camp ? push.camp : s.code <= 2 ? push.wall : push.tower) : 15);
         moved = true; if (s.code <= 6) walls = true;
         clearPiles(r);

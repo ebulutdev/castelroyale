@@ -8,14 +8,14 @@ import bpy
 import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
-import orgu as Q, kale, cevre as CV, kurt, pisir, onizle
+import orgu as Q, kale, cevre as CV, kurt, kamp, pisir, onizle
 from doldur import doldur
 
 CIKTI = AR.get('cikti') or os.path.join(_KOK, 'client', 'assets', 'fp')
 YON, KURT_YON = 90.0, 135.0                    # kus.py ile aynı: kapı oyunun +gy yüzünde, inin ağzı ekranda aşağı
 # kayıttaki ad: model adı (sur kolları oyunun eksenlerine çevrilir, kus.py AD ile aynı)
-ADLAR = {'den': 'k_in', 'den_ruined': 'k_in_yikik', 'trap': 'k_kapan', 'trap_sprung': 'k_kapan_kapali', 'totem': 'k_totem', **{f'wall_{m}_{y}': f'wall_{m}_{k}' for m in ('stone', 'wood') for k, y in (('px', 'py'), ('nx', 'ny'), ('py', 'px'), ('ny', 'nx'))}}
-BOY = lambda ad: 2048 if ad.startswith('tower') else 1024 if ad.startswith(('def', 'den')) else 512
+ADLAR = {**{(f'camp_{t}' if t in ('knight', 'archer', 'mine', 'cook') else t) + f'_{i}': f'kamp_{t}_{i}' for t in kamp.YAPI for i in range(1, 6)}, 'den': 'k_in', 'den_ruined': 'k_in_yikik', 'trap': 'k_kapan', 'trap_sprung': 'k_kapan_kapali', 'totem': 'k_totem', **{f'wall_{m}_{y}': f'wall_{m}_{k}' for m in ('stone', 'wood') for k, y in (('px', 'py'), ('nx', 'ny'), ('py', 'px'), ('ny', 'nx'))}}
+BOY = lambda ad: 2048 if ad.startswith('tower') else 1024 if ad.startswith(('def', 'den')) or ADLAR.get(ad, '').startswith('kamp') else 512
 # malzeme sınıfı (structures.js: 1 taş 2 kaya 3 ahşap 4 kiremit 5 kumaş 6 metal 7 sıva 8 ışıyan), metal, pürüz
 SINIF = {'tas': (1, 0, .90), 'tas2': (1, 0, .86), 'harc': (1, 0, .95), 'moloz': (2, 0, .92), 'kayalik': (2, 0, .90), 'bez': (5, 0, .851), 'kurk': (0, 0, .95), 'demir': (6, .9, .55), 'pas': (6, .7, .75), 'altin': (6, .95, .38), 'kursun': (6, .6, .55), 'cam': (8, 0, .4), 'kurtgoz': (8, 0, .4), 'kor': (8, 0, .8), 'kemik': (7, 0, .62), 'halat': (0, 0, .95)}
 sinif = lambda m: SINIF.get(m) or ((3, 0, .84) if m.startswith('ahsap') else (4, 0, .78) if m.startswith(('cati', 'kiremit', 'pedavra')) else (0, 0, .92))
@@ -172,7 +172,7 @@ def modeli_kur(kayit, kol):
     """→ Yapi, dönüş, sade gövde (V, F, parça, tür)"""
     ad = ADLAR.get(kayit, kayit); Q.SADE = True; parca = ad in CV.PARCA
     don = (KURT_YON if ad in ('k_totem', 'k_les', 'k_kemik') else 0.0) if parca else 0.0 if ad.startswith('wall') and ad[-2:] in kale.YON else KURT_YON if ad.startswith('k_') else YON
-    Y = CV.kur(ad, kol, don=don) if parca else (kurt if ad in kurt.BUYUK else kale).kur(ad, kol, 'mavi', don=don, zemin=False); Q.SADE = False
+    Y = kamp.kur(ad, kol, 'mavi', don=don) if ad.startswith('kamp') else CV.kur(ad, kol, don=don) if parca else (kurt if ad in kurt.BUYUK else kale).kur(ad, kol, 'mavi', don=don, zemin=False); Q.SADE = False
     V, F, K, T = govde(Y.D); n0 = len(F); F, K = gorunen(V, F, K, T); k, K = np.unique(K, return_inverse=True); v, F = np.unique(F, return_inverse=True); return Y, don, (V[v], F.reshape(-1, 3), K.ravel(), [T[i] for i in k]), n0
 
 
@@ -189,7 +189,7 @@ def aktar(kayitlar, atlas=None, boy=None):
     ag = np.where(C[K] == 5, 1.35, 1.0) * np.where(ny[:, 2] < -.6, .55, 1.0) * np.where((ny[:, 2] > .8) & (V[F][..., 2].min(1) > 1.4), .7, 1.0) * np.where(np.array([q in ('yaprak', 'ot') for q, _ in T])[K], .6, 1.0); boy = boy or BOY(kayitlar[0]); t1 = time.time(); yog, ada = doku_ac(ob, F, ag, boy); t2 = time.time(); K2 = pis(nesne, ob, boy); t3 = time.time()
     r = np.clip(K2['renk'], 0, 1); isik = (r[..., 0] > .8) & (r[..., 2] < .35); ao = np.where(isik, 1, .32 + .68 * np.clip(K2['ao'][..., 0], 0, 1)); lin = r * ao[..., None]; srgb = np.where(lin <= .0031308, lin * 12.92, 1.055 * np.power(np.maximum(lin, 1e-6), 1 / 2.4) - .055)
     t = ((K2['nrm'] * 2 - 1) * (K2['yon'] * 2 - 1)).sum(-1) < 0; K2['nrm'][t] = 1 - K2['nrm'][t]            # yoğun modelde içe bakan yüz (kumaş)
-    N_ = (K2['nrm'] * 2 - 1) @ UC.T.astype(np.float32); N_ /= np.maximum(np.linalg.norm(N_, axis=-1, keepdims=True), 1e-6); bos = np.abs(K2['nrm']).sum(-1) < .02; srgb, N_ = doldur(srgb, ~bos), doldur(N_, ~bos); os.makedirs(CIKTI, exist_ok=True); yol = os.path.join(CIKTI, 'struct_' + (atlas or kayitlar[0])); pisir._webp(srgb, yol + '.webp', 88); pisir._webp(N_ * .5 + .5, yol + '_n.webp', 90)
+    N_ = (K2['nrm'] * 2 - 1) @ UC.T.astype(np.float32); N_ /= np.maximum(np.linalg.norm(N_, axis=-1, keepdims=True), 1e-6); bos = np.abs(K2['nrm']).sum(-1) < .02; srgb, N_ = doldur(srgb, ~bos), doldur(N_, ~bos); os.makedirs(CIKTI, exist_ok=True); yol = os.path.join(CIKTI, 'struct_' + (atlas or kayitlar[0])); pisir._webp(srgb, yol + '.webp', 88); N_ = N_.reshape(boy // 2, 2, boy // 2, 2, 3).mean((1, 3)) if ADLAR.get(kayitlar[0], '').startswith('kamp') else N_; pisir._webp(N_ * .5 + .5, yol + '_n.webp', 90)
     LN = np.empty(len(F) * 9, np.float32); me.corner_normals.foreach_get('vector', LN); LN = LN.reshape(-1, 3, 3) @ UC.T; LU = np.empty(len(F) * 6, np.float32); me.uv_layers[0].data.foreach_get('uv', LU); LU = LU.reshape(-1, 3, 2); fn = np.cumsum([0] + [len(p[3][1]) for p in P_])
     for i, (kayit, Y, don, (v, f, k, tur), n0, kay) in enumerate(P_): nk, bayt = yaz(kayit, Y, don, v, f, k, tur, LN[fn[i]:fn[i + 1]], LU[fn[i]:fn[i + 1]], atlas); print(f'[fp] {kayit}: sade {n0} → {len(f)} üçgen, {nk} köşe, {len(tur)} parça, {bayt // 1024}KB', flush=True)
     print(f"[fp] {atlas or kayitlar[0]}: yoğun {yogun} yüz · doku {boy}, {yog:.0f} px/m, {ada} ada, boş %{bos.mean() * 100:.0f} · AO {ao.mean():.2f} · " + ' '.join(f'{os.path.getsize(yol + e) // 1024}KB' for e in ('.webp', '_n.webp')) + f' · kur {t1 - t0:.0f} aç {t2 - t1:.0f} pişir {t3 - t2:.0f} sn', flush=True)

@@ -10,6 +10,10 @@ import { YER_DERIN } from './yerlesim.js';
 
 const colInt = new Map();       // '#rrggbb' → sayı: her pakette yüzlerce kez sorulur
 const KULE_RESIM = { 3: 'b_archer_blue', 4: 'b_fire_blue', 5: 'b_double_blue', 6: 'b_catapult_blue' };
+/** Kampın resmi (art/gorsel/kamp.py): kamp_<tür>_<takım>_<seviye> */
+const kampResim = (code, lv, team = 'blue') => `kamp_${CAMP_KIND[code]}_${team}_${lv}`;
+// İşçinin durduğu yer, kampın ortasından (hücre): maden arabasının yanı, kazanın başı, kütüğün önü
+const ISCI_YER = { 13: [0.24, 0.74], 14: [0.54, 0.34], 16: [-0.46, 0.50] };
 const ALEV0 = 'alev_0';
 const SLICE_MS = 3;             // yapı görsellerini kurmaya bir karede ayrılan süre
 const FALL_MS = 460, FALL_MAX = 40;
@@ -21,21 +25,14 @@ function seen(v, k) {
 }
 
 export default {
-  /** Uzun sancaklı karakolun mızrak ucunun zeminden ekran yüksekliği (rozet / can çubuğu sancağın üstüne oturur) */
-  _outpostTopY(lv) {
-    const L = Math.min(5, Math.max(1, lv || 1));
-    const poleH = [3.90, 4.20, 4.55, 4.85, 5.20][L - 1];
-    return (poleH + 0.62) * 21.3 * 1.3 * (1 + (L - 1) * 0.025);
-  },
-
   /**
    * Yapı görselinin ölçüleri, dünya pikseli (manifest.bina, art/gorsel/kus.py yazar): tepe ve gövde yüksekliği, ateş ve baca yerleri.
-   * Kendi modeli olmayan yapıda (kamp, sur) sabit değer.
+   * Kendi modeli olmayan yapıda (sur) sabit değer.
    */
   _yapiOlcu(code, level) {
-    const lv = Math.min(5, Math.max(1, level || 1)), b = store.manifest?.bina?.[code === 99 ? `tower_blue_${lv}` : KULE_RESIM[code]];
+    const lv = Math.min(5, Math.max(1, level || 1)), b = store.manifest?.bina?.[code === 99 ? `tower_blue_${lv}` : isCamp(code) ? kampResim(code, lv) : KULE_RESIM[code]];
     if (b) return { tepe: -b.tepe[1], govde: -b.govde[1], ates: b.ates || [], baca: b.baca || null };
-    return { tepe: code === 17 ? this._outpostTopY(level) : isCamp(code) ? 104 : 62, govde: isCamp(code) ? 70 : 48, ates: [], baca: null };
+    return { tepe: isCamp(code) ? 104 : 62, govde: isCamp(code) ? 70 : 48, ates: [], baca: null };
   },
 
   /** Tüm oyuncuların gördüğü ortak kanonik krallık rengi (0xRRGGBB) */
@@ -134,7 +131,7 @@ export default {
       if (objs) for (const o of objs) if (o._fxBase) { o._fxCode = o._fxBase + stage; o.tintFill = o._fxCode; }
       if (stage === 2 && !rec.smoke && st.code > 2) {
         const p = iso(st.gx + half, st.gy + half);
-        const up = st.code === 17 ? 26 : camp ? 62 : this._yapiOlcu(st.code, st.level).govde * 0.85;
+        const up = this._yapiOlcu(st.code, st.level).govde * (camp ? 0.7 : 0.85);
         rec.smoke = this._smokeSprite(p.x + (st.code === 99 ? 22 : camp ? 8 : 0), p.y - up, st.code === 99 ? 2.0 : camp ? 1.1 : 0.9, 1000 + (st.gx + st.gy + half * 2) * 10 + 6);
         this.structObjs.push(rec.smoke);
       } else if (stage < 2 && rec.smoke) {
@@ -213,14 +210,13 @@ export default {
 
   /** Yapının dibindeki toprak ve döşeme: yapılardan ayrı, zemine yapışık resim (komşu binanın üstüne binmez) */
   _placeYer(name, gx, gy, depthBase, alpha, tint) {
-    const img = this._placeIsoSprite(name + '_yer', gx, gy, depthBase === 1000 ? YER_DERIN + 0.5 : depthBase - 5, alpha, tint);
+    const img = this._placeIsoSprite(name, gx, gy, depthBase === 1000 ? YER_DERIN + 0.5 : depthBase - 5, alpha, tint);
     if (img && tint === null) this._applyFx(img, null, FX_ZEMIN);
     return img;
   },
 
   _composeStructures(cellsMap, { onlyKeys = null, depthBase = 1000, alpha = 1, tint = null, collectHits = false } = {}) {
     const B = store.manifest?.barriers;
-    const C = store.manifest?.camps;
     const objs = [];
     const hits = [];
 
@@ -242,7 +238,7 @@ export default {
           if (useTeamColor) this._applyStructFx(img, shadeOwner, fxBase, c.structId);
           this._checkUpgradePop(c.structId, cLv, img, gx, gy);
           objs.push(img);
-          const yer = this._placeYer(tk, gx, gy, depthBase, alpha, tint);
+          const yer = this._placeYer(tk + '_yer', gx, gy, depthBase, alpha, tint);
           if (yer) objs.push(yer);
           if (collectHits) hits.push({ img, gx, gy, structId: c.structId });
         }
@@ -250,94 +246,15 @@ export default {
       }
 
       if (isCamp(c.code)) {
-        const kind = CAMP_KIND[c.code];
         const lv = Math.min(5, Math.max(1, c.level || 1));
-        const lumberKey = lv >= 2 && this.textures.exists(`bs_c_lumber_lv${lv}`) ? `bs_c_lumber_lv${lv}` : 'bs_c_lumber';
-        const outpostKey = lv >= 2 && this.textures.exists(`bs_outpost_frontier_lv${lv}`) ? `bs_outpost_frontier_lv${lv}` : 'bs_outpost_frontier';
-
-        if (c.code === 16 && this.textures.exists(lumberKey)) {
-          const p = iso(gx, gy);
-          const baseSc = lv >= 5 ? 0.30 : lv >= 4 ? 0.31 : 0.32;
-          const lm = store.manifest?.blitz_structures?.[lumberKey.slice(3)];   // zemin çapası: kulübe hücrenin ortasında, komutan gözündekiyle aynı yerde
-          const img = this.add.image(p.x, p.y + (lm?.ax ? 0 : 8), lumberKey).setOrigin(lm?.ax ? lm.ax / lm.w : 0.5, lm?.ay ? lm.ay / lm.h : 0.68).setScale(baseSc * (1 + (lv - 1) * 0.025)).setDepth(d + 2).setAlpha(alpha);
-          if (tint !== null) img.setTint(tint);
-          else if (useTeamColor) this._applyStructFx(img, shadeOwner, fxBase, c.structId);
+        const img = this._placeIsoSprite(kampResim(c.code, lv, c.team), gx, gy, d + 2, alpha, tint);
+        if (img) {
+          if (useTeamColor) this._applyStructFx(img, shadeOwner, fxBase, c.structId);
           this._checkUpgradePop(c.structId, lv, img, gx, gy);
           objs.push(img);
+          const yer = this._placeYer(lv < 3 || c.code === 16 ? 'kamp_yer_1' : 'kamp_yer_2', gx, gy, depthBase, alpha, tint);      // büyüyen kampın meydanı taş döşenir
+          if (yer) objs.push(yer);
           if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
-        } else if (c.code === 17 && this.textures.exists(outpostKey)) {
-          const p = iso(gx, gy);
-          // Uzun sancaklı render: görsel kare ve sancak boyu kademeye göre değişir; manifestteki zemin çapası (ax/ay)
-          // ve ölçek (k) kullanılır → kaide her kademede 2×2 kampın tam ortasına, aynı dünya ölçeğinde oturur.
-          const om = store.manifest?.blitz_structures?.[outpostKey.slice(3)];
-          let img;
-          if (om?.k && Number.isFinite(om.ax) && Number.isFinite(om.ay)) {
-            const sc = (0.32 * 1.3845 * 1.3) * (1 + (lv - 1) * 0.025) / om.k; // eski karakoldan %30 iri: sancak uzaktan okunur
-            img = this.add.image(p.x, p.y, outpostKey).setOrigin(om.ax / om.w, om.ay / om.h).setScale(sc).setDepth(d + 2).setAlpha(alpha);
-          } else {
-            const baseSc = lv >= 5 ? 0.31 : lv >= 4 ? 0.315 : 0.32;
-            img = this.add.image(p.x, p.y + 8, outpostKey).setOrigin(0.5, 0.68).setScale(baseSc * (1 + (lv - 1) * 0.025)).setDepth(d + 2).setAlpha(alpha);
-          }
-          if (tint !== null) img.setTint(tint);
-          else if (useTeamColor) this._applyStructFx(img, shadeOwner, fxBase, c.structId);
-          this._checkUpgradePop(c.structId, lv, img, gx, gy);
-          objs.push(img);
-          if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
-        } else if (c.code === 15 && this.textures.exists(`bs_scout_tower_${lv}`)) {
-          const p = iso(gx, gy);
-          const sk = `bs_scout_tower_${lv}`;
-          // Kule karenin solunda duruyor: manifestteki taban çapası kullanılır (rozet, ışık ve halka kuleyle hizalı)
-          const sm = store.manifest?.blitz_structures?.[sk.slice(3)];
-          const img = this.add.image(p.x, p.y + 8, sk).setOrigin(sm?.ax ? sm.ax / sm.w : 0.5, sm?.ay ? sm.ay / sm.h : 0.72)
-            .setScale(0.40 * (1 + (lv - 1) * 0.025)).setDepth(d + 2).setAlpha(alpha);
-          if (tint !== null) img.setTint(tint);
-          else if (useTeamColor) this._applyStructFx(img, shadeOwner, fxBase, c.structId);
-          this._checkUpgradePop(c.structId, lv, img, gx, gy);
-          objs.push(img);
-          if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
-        } else if (c.code === 16) {
-          const p = iso(gx, gy);
-          const cont = this.add.container(p.x, p.y).setDepth(d + 2).setAlpha(alpha);
-          const addPart = (sk, ox, oy, sc) => {
-            if (!this.textures.exists(sk)) return;
-            const im = this.add.image(ox, oy, sk).setScale(sc);
-            if (tint !== null) im.setTint(tint);
-            cont.add(im);
-          };
-          addPart('pine_grove_10', -28, -24, 0.36);
-          addPart('weapon_rack_7', 8, -4, 0.52);
-          addPart('crate_0', 26, 14, 0.54);
-          addPart('barrel_3', -20, 16, 0.54);
-          objs.push(cont);
-          if (collectHits) hits.push({ img: cont, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
-        } else if (c.code === 17) {
-          const p = iso(gx, gy);
-          const cont = this.add.container(p.x, p.y).setDepth(d + 2).setAlpha(alpha);
-          const bKey = c.team === 'blue' ? 'ui_banner_blue' : 'ui_banner_red';
-          if (this.textures.exists('b_wood_post')) {
-            const post = this.add.image(0, 8, 'b_wood_post').setOrigin(0.5, 0.85).setScale(0.55);
-            if (tint !== null) post.setTint(tint);
-            cont.add(post);
-          }
-          if (this.textures.exists(bKey)) {
-            const ban = this.add.image(0, -34, bKey).setOrigin(0.5, 0.72).setScale(0.54);
-            if (tint !== null) ban.setTint(tint);
-            else if (useTeamColor) this._applyTeamShader(ban, shadeOwner);
-            cont.add(ban);
-          }
-          objs.push(cont);
-          if (collectHits) hits.push({ img: cont, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
-        } else if (C?.[kind]?.[c.team]) {
-          const tieredKey = lv >= 2 && this.textures.exists(`c_${kind}_blue_lv${lv}`)
-            ? `c_${kind}_blue_lv${lv}`
-            : C[kind][c.team];
-          const img = this._placeIsoSprite(tieredKey, gx, gy, d + 2, alpha, tint);
-          if (img) {
-            if (useTeamColor) this._applyStructFx(img, shadeOwner, fxBase, c.structId);
-            this._checkUpgradePop(c.structId, lv, img, gx, gy);
-            objs.push(img);
-            if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
-          }
         }
         continue;
       }
@@ -368,7 +285,7 @@ export default {
           if (img) {
             if (useTeamColor) this._applyStructFx(img, shadeOwner, fxBase, c.structId);
             objs.push(img);
-            const yer = this._placeYer(tk, gx, gy, depthBase, alpha, tint);
+            const yer = this._placeYer(tk + '_yer', gx, gy, depthBase, alpha, tint);
             if (yer) objs.push(yer);
             if (collectHits) hits.push({ img, gx, gy, structId: c.structId });
           }
@@ -583,38 +500,29 @@ export default {
     // Yapının kendi ateşleri (meşale, mangal, çanak): yerleri modelden gelir (manifest.bina), üstlerine canlı alev ve küçük hale oturur.
     // Işık havuzu yapı başına TEK kaynak olarak dibe düşer (daynight.js, kümelenir; beyaza yanmaz). Sahipsiz yapıda ateş yanmaz.
     const sLv = st.level || 1, kale = st.code === 99, kuleler = st.code >= 3 && st.code <= 6, glowVar = this.textures.exists('torch_glow');
-    if (!neutral && (kale || kuleler) && glowVar && this.textures.exists('dn_torch')) {
-      const o = this._yapiOlcu(st.code, sLv), buyuk = st.code === 4 ? 1.15 : 0.42;
-      o.ates.forEach(([tx, ty], ti) => {
+    if (!neutral && (kale || kuleler || isCamp(st.code)) && glowVar && this.textures.exists('dn_torch')) {
+      const o = this._yapiOlcu(st.code, sLv);
+      o.ates.forEach(([tx, ty, boy], ti) => {
+        const buyuk = st.code === 4 ? 1.15 : isCamp(st.code) && boy ? Math.min(1.5, boy * 2.6) : 0.42;       // boy: mangal ve ocağın alevi (m)
         const alev = this.add.image(p.x + tx, p.y + ty + 2, 'dn_torch', ALEV0).setOrigin(0.5, 0.98).setScale(buyuk).setDepth(baseD + 4.2);
         const glow = this.add.image(p.x + tx, p.y + ty - 18 * buyuk, 'torch_glow').setBlendMode(Phaser.BlendModes.ADD).setScale(buyuk * 0.72).setAlpha(0.35).setDepth(baseD + 4.3);
         alev._ince = glow._ince = true;
         ex.objs.push(alev, glow);
         ex.torch.push({ spr: glow, torch: alev, baseScale: buyuk * 0.72, phase: Math.random() * 10, small: true, frame0: ti * 3, pool: ti === 0 ? { x: p.x, y: p.y + 10, r: kale ? 760 : 560 } : null, top: { x: p.x + tx, y: p.y + ty - 8 } });
       });
-      if (!o.ates.length) {        // ateşi olmayan kule: pencerelerinin sıcak ışığı dibine düşer
+      if (!o.ates.length) {        // ateşi olmayan yapı: pencerelerinin sıcak ışığı dibine düşer
         const glow = this.add.image(p.x, p.y - o.govde * 0.55, 'torch_glow').setBlendMode(Phaser.BlendModes.ADD).setScale(0.30).setAlpha(0.3).setDepth(baseD + 4.3);
         glow._ince = true; ex.objs.push(glow);
         ex.torch.push({ spr: glow, torch: null, baseScale: 0.30, phase: Math.random() * 10, small: true, frame0: 0, pool: { x: p.x, y: p.y + 6, r: 560 }, top: null });
       }
     }
-    if (!neutral && isCamp(st.code) && st.code !== 17 && sLv >= 3 && glowVar) {
-      for (const [tx, ty] of sLv >= 5 ? [[-26, -34], [26, -34]] : [[0, -48]]) {
-        const tg = this.add.image(p.x + tx, p.y + ty, 'torch_glow')
-          .setBlendMode(Phaser.BlendModes.ADD).setScale(0.78).setAlpha(0.72).setDepth(baseD + 4);
-        ex.objs.push(tg);
-        ex.torch.push({ spr: tg, baseScale: tg.scale, phase: Math.random() * 10 });
-      }
-    }
-
     // Sınır Karakolu = şifa sancağı: halka yerine sıcak altın ışık. Zeminde yumuşak ışık havuzu + güneş armasında
     // nefes alır gibi parıltı; karakol kendini onarırken (sh) ikisi de belirgin biçimde güçlenir.
     if (st.code === 17 && !neutral && this.textures.exists('torch_glow')) {
       const lvS = 1 + ((st.level || 1) - 1) * 0.025;
-      const embZ = [3.14, 3.40, 3.70, 3.98, 4.25][Math.min(5, Math.max(1, st.level || 1)) - 1];
       const pool = this.add.image(p.x, p.y + 2, 'torch_glow')
         .setBlendMode(Phaser.BlendModes.ADD).setScale(2.8 * lvS, 1.4 * lvS).setAlpha(0.3).setDepth(baseD - 1);
-      const emb = this.add.image(p.x, p.y - embZ * 21.3 * 1.3 * lvS, 'torch_glow')
+      const emb = this.add.image(p.x, p.y - this._yapiOlcu(17, st.level).tepe * 0.70, 'torch_glow')
         .setBlendMode(Phaser.BlendModes.ADD).setScale(0.95 * lvS).setAlpha(0.35).setDepth(baseD + 4);
       ex.objs.push(pool, emb);
       const ph = Math.random() * 10;
@@ -626,7 +534,7 @@ export default {
       const uKey = `${st.code === 14 ? 'cook' : 'miner'}_${team}`;
       const um = store.manifest.units[uKey];
       if (um && this.textures.exists('u_' + uKey)) {
-        const wp = iso(st.gx + 1.05, st.gy + 0.95);
+        const [ix, iy] = ISCI_YER[st.code], wp = iso(st.gx + 0.5 + ix, st.gy + 0.5 + iy);
         const worker = this.add.sprite(wp.x, wp.y, 'u_' + uKey, UnitArt.firstFrame(uKey))
           .setOrigin(um.ax / um.fw, um.ay / um.fh).setScale(1 / (um.k || 1.8)).setDepth(baseD + 5);
         if (this.hasTeamShader) this._applyFx(worker, st.ownerId, FX_UNIT + 0.5);
@@ -640,7 +548,7 @@ export default {
     // Yükseltilmiş tüm yapılar (Kale, Kışlalar, Maden/Aşçı/Oduncu, İzci, Karakol · Sv.2..Sv.5) üzerinde zarif seviye rozeti
     if ((st.code === 99 || isCamp(st.code)) && (st.level || 1) >= 2) {
       // Can çubuğunun (scene.js) hemen üstünde durur: hasarlı yapıda ikisi üst üste binmez
-      const yOff = st.code === 99 ? -this._yapiOlcu(99, st.level).tepe - 24 : st.code === 17 ? -this._outpostTopY(st.level) - 6 : -111;
+      const yOff = -this._yapiOlcu(st.code, st.level).tepe - (st.code === 99 ? 24 : 16);
       const badge = this.add.image(p.x, p.y + yOff, this._levelBadge(this._ownerColorInt(neutral ? NEUTRAL_OWNER : st.ownerId), st.level))
         .setDepth(baseD + 12).setScale((this._badgeK || 1) / 2);
       badge.type = 'StructBadge';          // arayüz işareti: gece tonu (daynight → Image/Sprite) uygulanmaz
@@ -817,7 +725,7 @@ export default {
       if (ub.sec !== sec) { ub.sec = sec; ub.txt.setText(`${sec} sn`); }
 
       const p = isCamp(st.code) ? iso(st.gx + 0.5, st.gy + 0.5) : iso(st.gx, st.gy);
-      const yOff = (st.code === 99 ? 172 + Math.max(0, st.level - 3) * 8 : st.code === 17 ? this._outpostTopY(st.level) + 22 : isCamp(st.code) ? 126 : 98)
+      const yOff = (st.code === 99 ? 172 + Math.max(0, st.level - 3) * 8 : isCamp(st.code) ? this._yapiOlcu(st.code, st.level).tepe + 30 : 98)
         + (st.level >= 2 && (st.code === 99 || isCamp(st.code)) ? 11 * (this._badgeK || 1) : 0) + 4 * badgeScale;
       ub.cont.setPosition(p.x, p.y - yOff).setScale(badgeScale).setVisible(true);
 

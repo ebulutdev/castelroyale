@@ -21,7 +21,8 @@ export function cevre(ctx, st) {
   son.gizli = new Set(inler.filter((n) => S.some((s) => Math.hypot(s.gx - n.gx, s.gy - n.gy) < 2.6)).map((n) => n.id));      // harabenin üstüne karakol kurulmuş
   son.liste = yerlesim(S, engel, inler, bolge).map((e) => ({ ad: e.ad, x: grid2x(e.gx, e.gy), z: grid2z(e.gx, e.gy), ownerId: e.ownerId, f: e.f }));
   son.yer = [...inler.map((n) => ({ ad: n.olu ? 'yer_den_ruined' : 'yer_den', x: n.x, z: n.z })),
-    ...S.filter((s) => s.code === 99 || SAVUNMA[s.code]).map((s) => ({ ad: s.code === 99 ? `yer_tower_${Math.min(5, Math.max(1, s.level || 1))}` : `yer_${SAVUNMA[s.code]}`, x: grid2x(s.gx, s.gy), z: grid2z(s.gx, s.gy) }))];
+    ...S.filter((s) => s.code === 99 || SAVUNMA[s.code]).map((s) => ({ ad: s.code === 99 ? `yer_tower_${Math.min(5, Math.max(1, s.level || 1))}` : `yer_${SAVUNMA[s.code]}`, x: grid2x(s.gx, s.gy), z: grid2z(s.gx, s.gy) })),
+    ...S.filter((s) => s.code >= 11 && s.code <= 17).map((s) => ({ ad: (s.level || 1) < 3 || s.code === 16 ? 'yer_kamp_1' : 'yer_kamp_2', x: grid2x(s.gx + 0.5, s.gy + 0.5), z: grid2z(s.gx + 0.5, s.gy + 0.5) }))];
   return son;
 }
 /** Sahne kapandı: sonraki maçta baştan */

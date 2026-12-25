@@ -19,7 +19,7 @@ def kar(ad, yer, info):
     """→ (RGBA yarı boy): beyaz çizimin rengi × örtü"""
     a, n, b = r(ad + '.png'), r(ad + '_n.webp'), r(ad + '_beyaz.png'); h, w = a.shape[:2]; g = gurultu(h, w, 46, 7 + sum(map(ord, ad)))
     if yer:          # yerde: dışa doğru tam kar, kapı önü ve bina dibi çiğnenmiş
-        y, x = np.mgrid[:h, :w]; d = np.hypot((x - info['ax']) / 1.0, (y - info['ay']) / .707) / (info['k'] * 67.88); R = 1.36 if 'tower' in ad or 'kurt_in' in ad else .30 if 'kapan' in ad else .46 if ad[:2] != 'y_' else .16; ort = ss(.36, .60, g + .42 * (d - R * 1.32) / (R * .5 + .2)); m = n[..., 3] * ort * .96
+        y, x = np.mgrid[:h, :w]; d = np.hypot((x - info['ax']) / 1.0, (y - info['ay']) / .707) / (info['k'] * 67.88); R = 1.36 if 'tower' in ad or 'kurt_in' in ad else .74 if 'kamp' in ad else .30 if 'kapan' in ad else .46 if ad[:2] != 'y_' else .16; ort = ss(.36, .60, g + .42 * (d - R * 1.32) / (R * .5 + .2)); m = n[..., 3] * ort * .96
     else:
         nz = np.sqrt(np.clip(1 - (n[..., 0] * 2 - 1) ** 2 - (n[..., 1] * 2 - 1) ** 2, 0, 1)); m = n[..., 3] * ss(.10, .52, n[..., 2] * (.55 + .9 * g)) * ss(.30, .62, nz)
     yesil = ss(.02, .10, a[..., 1] - np.maximum(a[..., 0], a[..., 2])) * a[..., 3]; m = np.maximum(m, yesil * (.55 + .4 * g))          # ot kırağı tutar
@@ -47,7 +47,7 @@ def atlas(L, en):
 def main():
     J = json.load(open(os.path.join(K, 'kus.json'), encoding='utf-8')); mp = os.path.join(KOK, 'client', 'assets', 'manifest.json'); M = json.load(open(mp, encoding='utf-8')); B = M.setdefault('bina', {}); top = 0; PA, PK = [], {}
     for ad, (i, nk) in J.items():
-        yer = ad.endswith('#yer') or ad.startswith('y_'); dosya = i['ad']; im = Image.open(os.path.join(K, dosya + '.png')).convert('RGBA')
+        yer = ad.endswith('#yer') or ad.startswith(('y_', 'kamp_yer')); dosya = i['ad']; im = Image.open(os.path.join(K, dosya + '.png')).convert('RGBA')
         if ad[:2] in ('p_', 'y_', 'k_') and not dosya.startswith('kurt_'):          # çevre parçası: kendi dosyası yok, atlasa girer
             x0, y0, x1, y1 = im.getbbox(); x0, y0 = x0 // 2 * 2, y0 // 2 * 2; q = kar(dosya, yer, i); PA.append((ad, im.crop((x0, y0, x1, y1)), i['ax'] - x0, i['ay'] - y0)); PK[ad] = q.crop((x0 // 2, y0 // 2, (x1 + 1) // 2, (y1 + 1) // 2))
             if OYUN: continue
