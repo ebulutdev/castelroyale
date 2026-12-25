@@ -146,8 +146,9 @@ export const TEAM_COLOR_FS = [
   '  }',
   '  float edge = fx > 3.5 ? solid * (1.0 - smoothstep(0.42, 0.90, gSoft)) : 0.0;',
   // Gece pencere ve ocak ışığı sönmez: resimdeki en parlak sıcak noktalar ay ışığına inmez
-  '  float lamba = fx > 6.5 && fx < 9.5 ? uNight * (1.0 - mask) * smoothstep(0.80, 0.96, src.r) * smoothstep(0.16, 0.36, src.r - src.b) : 0.0;',
-  '  vec3 finalRgb = col * (1.0 - edge * uRimDark) * mix(uNightMul, vec3(2.1, 1.55, 0.95), lamba) + uRimLight * edge;',
+  '  float lamba = (fx > 6.5 && fx < 9.5) || fx > 12.5 ? uNight * (1.0 - mask) * smoothstep(0.80, 0.96, src.r) * smoothstep(0.16, 0.36, src.r - src.b) : 0.0;',
+  '  float runik = fx > 12.5 ? uNight * smoothstep(0.42, 0.80, src.b) * smoothstep(0.16, 0.40, src.b - src.r) : 0.0;',
+  '  vec3 finalRgb = col * (1.0 - edge * uRimDark) * mix(mix(uNightMul, vec3(2.1, 1.55, 0.95), lamba), vec3(1.5, 1.8, 2.2), runik) + uRimLight * edge;',
   '  float outA = min(a, 1.0) * outTint.a;',
   '  gl_FragColor = vec4(finalRgb * outA, outA);',
   '}',
@@ -188,7 +189,7 @@ export function createTeamColorPipeline(game) {
 // ---------------------------------------------------------------- mip zinciri
 // Atlaslar ekrandakinden 2–9 kat büyük; mip'siz küçültme uzakta pırpır ve kırık siluet üretiyordu. WebGL1 yalnız 2'nin
 // kuvveti dokuda mip yapar: doku ekran kartında (bikübik) uygun boya çizilir, UV'ler oransal olduğundan kareler değişmez.
-const MIP_KEYS = /^(u_|tower_blue_|b_|kamp_|kurt_|cevre$)(?!.*(_n|_kar)$)/;
+const MIP_KEYS = /^(u_|tower_blue_|b_|kamp_|kurt_|cevre$|sus$)(?!.*(_n|_kar)$)/;
 const pot = (n) => { const up = 2 ** Math.ceil(Math.log2(n)); return n / (up / 2) <= 1.2 ? up / 2 : up; };
 
 const araclar = new WeakMap();       // oyun başına bir çizim programı

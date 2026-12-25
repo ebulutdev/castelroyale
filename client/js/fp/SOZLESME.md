@@ -41,6 +41,11 @@ Bağlantı önce three.js için hazırdır (eksen çevirme gerekmez).
   toprak ve taş döşemeyi `yamalar.js` (tek çizim çağrısı; `yama.webp`, `art/gorsel/fp_yama.py`).
   Takım rengi: maske > 0 VE doku maviyse `lum(doku)/lum(ref) × sahip rengi` (doğrusal ref: kumaş .035,.11,.48 · çatı .075,.14,.36 · boya .05,.13,.40).
 - **Harita** `map_<m2|m3|m6|m8>.kfp`: `meta {waterY,hScale=4000,cols,rows,x0,x1,z0,z1,trees:[[x,z,ölçek]]}`, `height` (i2, satır = Z, sütun = X, m = değer/4000).
+  `meta.kaya`: `[ad, x, z, y, dönüş, ölçek x, y, z, ton]`, `meta.ozel`: `[ad, x, z, y, dönüş]` (köprü, kuyu, değirmen, dikilitaş, damar, goblin ocağı). Kayaları zemine `art/fp/kaya_otur.py` oturtur;
+  görüntü (`kayalar.js`) ve çarpışma (`motion_data.js`) aynı satırları okur. Yapraklı ağacın rengi kuşbakışındaki kopyasından gelir (`export_map.py → yaprak_boya`; yalnız ağaçlar için `--agac`).
+- **Doğa** `doga_set.kfp` + `doga_base|nrm.webp` (`fp_yapi.py adlar=doga` → `fp_doga.py`): `meta.parts[ad] = { hi, lo, r, top, low }`. `kayalar.js` hepsini tek toplu ağda çizer. `ctx.dogaAtes`: ocak ve mangal alevleri
+  `[x, y, z, boy, evre, kaya]`, `structures.js` çizer. Üstüne yapı kurulan bölge süsü kalkar: `yerlesim.js → kalkti(x, z)`; kural `client/js/cevre.js`'te, iki bakış da oradan okur.
+- **Bitki** `bitki_<harita>.json` (`scripts/bitki.mjs`): eşyanın konmayacağı ağaç ve kaya kareleri (`store.bitki(gx, gy)`) ve `olu` listesi (asılı adam, ölüler; kan ayarı kapalıysa çizilmez).
   `map_<id>_<spring|summer|autumn|frost|winter>.webp` = tepeden zemin rengi (x0..x1 × z0..z1). Aynı adlı `.kfp` = ağaç/kaya/köprü ağı (`pos` f4×3 dünya, `nrm`, `col` sRGB, `idx` u4).
 - Zemin ayrıntı dokuları: `client/assets/biomes/*.webp` + `_n.webp`.
 
@@ -154,6 +159,7 @@ C ve 1–7: ordu emri (`fp.in.orderEdge`) · T: emri alacak sınıf · Tab: imle
   Yapının `ug` alanı 4 değerdir: hedef seviye, kalan sn, toplam sn, bitiş (oyun saati).
 - Sunucuda `control.js → posAt(c, u, msAgo, out)` birimin geçmişteki yerini, `seenAt(c, komutan, u, out)` oyuncunun ekranındaki yerini verir. Vuruş tespiti henüz kullanmıyor.
 - `fp.env.storm` tipi, `fp.env.cover` birikmiş kar (0..1); yazan sky.js.
+- `fp.env.wet` ıslaklık, `over` kapalı gök, `flash` ve `bolt` şimşek (0..1); yazan sky.js. Saatleri `weather.js`: `rainAt`, `overcastAt`, `duskAt`, `flashAt`. `ground.heightMap`, `ground.waterY`: birikinti ve damla halkası için.
 - `ground.tracks`, `ground.foot`, `ground.mapColor` uniform nesneleridir: iz dokusu, penceresi (flora.js bağlar) ve harita rengi (water.js okur).
 - Sis ve bulut gölgesi sky.js'te ortaktır (`fpFog[4]`, `fpShade`): `fog: true` olan ışıklı malzeme ikisini de kendiliğinden alır.
 - Rüzgâr, yağmur, tipi ve bulut deseni iki bakışta aynıdır, tek kaynak `client/js/weather.js`: `WIND_X`, `WIND_Z`, `rainAt`, `stormAt`, `cloudField`, `cloudOffset`.

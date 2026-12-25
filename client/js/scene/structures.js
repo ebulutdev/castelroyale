@@ -456,6 +456,7 @@ export default {
     this.structObjs = objs;
     this.structBadges = badges;
     this.structWorkers = workers;
+    if (this._susTorch) torch.push(...this._susTorch);          // çapulcu ocakları (yerlesim.js)
     this.torchGlows = torch;
     this.allHits = hits;
     this.ownHits = hits.filter((h) => !!this.ownOcc.get(ckey(h.gx, h.gy)));

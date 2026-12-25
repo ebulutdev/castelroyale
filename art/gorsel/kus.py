@@ -5,7 +5,7 @@ _B = os.path.dirname(os.path.abspath(__file__)); _A = os.path.dirname(_B); sys.p
 AR = dict(x.split('=', 1) for x in sys.argv[sys.argv.index('--') + 1:] if '=' in x and not x.startswith('--'))
 _src = open(os.path.join(_A, 'build_assets.py'), encoding='utf-8').read().rstrip(); __file__ = os.path.join(_A, 'build_assets.py')
 exec(compile(_src[:-len('main()')], __file__, 'exec'))
-import kale, orgu as Q, cevre as CV, kurt, kamp
+import kale, orgu as Q, cevre as CV, kurt, kamp, doga
 from kfp import Kfp
 
 # model adı → oyundaki resim adı. Ön yüz ekranda sola-aşağı bakar (oyunun +gy yüzü): modelde −Y, burada 90° döner
@@ -54,7 +54,56 @@ def ciz_kus(ad, klasor, yer=False, **q):
     drop_coll(col); info['ad'] = os.path.basename(yol)[:-4]; return info, nk
 
 
-if __name__ == '__main__' or AR.get('adlar'):
+def _bir(yol, col, k, kutu=None, golge=True):
+    """Resim + aynı sahnenin bembeyazı (kar katmanı için)"""
+    info = render_view(yol, [col], (0.0, 0.0, 0.0), k=k, pad=10, emit_normal=True, bbox=kutu, shadow=golge); vl = bpy.context.view_layer; vl.material_override = kar_mal(); render_view(yol[:-4] + '_beyaz.png', [col], (0.0, 0.0, 0.0), k=k, pad=10, emit_normal=True, bbox=kutu, shadow=golge); vl.material_override = None
+    info['ad'] = os.path.basename(yol)[:-4]; return info
+
+
+def ciz_sus(klasor, turler):
+    """Bölge süsleri (art/gorsel/doga.py OZEL): ayrı duran her parça ayrı resim, derinliği yanında → kus_paket.py 'sus' atlası"""
+    out = {}
+    for tur in turler:
+        for i in range(doga.OZEL[tur][0]):
+            Y = doga.ozel_yap(tur, i); Y.don = YON; P, D = doga.parcala(Y)
+            for n, (Z, d) in enumerate(zip(P, D)):
+                if Z is None: continue
+                ad = f'{tur}_{i}_{n}'; col = new_coll('sus_' + ad); Z.bitir(col); alev = [(m, V) for m in ('kor', 'runisik') for V in Z.B.get(m, {'V': []})['V']]
+                if tur == 'goblin' and any(m == 'kor' for m, _ in alev): doga._alev(col, (0, 0, .45), 60.0)
+                if tur == 'rune' and alev: q = np.concatenate([V for _, V in alev]).mean(0); q = np.array([-q[1], q[0], q[2]]); doga._alev(col, tuple(q * [1.12, 1.12, 1] - [.25, 0, 0] + [0, 0, .1]), 7.0, (.25, .60, 1.0))
+                t = time.time(); info = _bir(os.path.join(klasor, f'sus_{ad}.png'), col, 2.0); info['d'] = None if d is None else round(d, 2); drop_coll(col); out['sus_' + ad] = info; print('ÇİZİLDİ', ad, '%.1f sn' % (time.time() - t), info, flush=True)
+    return out
+
+
+def ciz_olu(klasor):
+    """Savaş alanının ölüleri ve asılı adam (komutan gözündeki parçalar), sekiz yönde: sus atlasına girer. Yönler set_<harita>.json'dakiyle aynı derece"""
+    import alan_harita as AH; out = {}; mal = AH.malzeme_()
+    for ad in ('olu_yuzustu', 'olu_sirtustu', 'olu_yan', 'asili'):
+        for i in range(8):
+            col = new_coll(f'olu_{ad}_{i}')
+            if ad == 'asili': AH.asili(col, i * 45.0, mal); h = AH.paket()[0]['hang']; a = math.radians(i * 45.0); d = (-h[0] * math.sin(a) + h[2] * math.cos(a)) * math.sqrt(2)
+            else: AH.nesne(col, ad, AH.durus(ad, 0, 0, 0, i * 45.0), mal); d = None
+            q = _bir(os.path.join(klasor, f'sus_{ad}_{i}_0.png'), col, 2.0); q['d'] = None if d is None else round(d, 2); drop_coll(col); out[f'sus_{ad}_{i}_0'] = q; print('ÇİZİLDİ', ad, i, q, flush=True)
+    return out
+
+
+KARE = 12
+def ciz_degirmen(klasor, k=1.6):
+    """Dönen değirmen: çeyrek dönüş 12 kare (dört kanat eş, döngü kesintisiz); her karede kanadın duvara ve yere düşen gölgesi de var"""
+    out = {}; kutu = None; gov = new_coll('deg_g'); Y = doga.ozel_yap('degirmen', 0); Y.don = YON; Y.bitir(gov); isiklar(Y, gov, YON); K_ = []
+    for n in range(KARE): c = new_coll(f'deg_k{n}'); Z = doga.Yapi(f'kanat{n}', 3); doga.degirmen_kanat(Z, n / KARE); Z.don = YON; Z.bitir(c); K_.append(c)
+    show_only([gov, *K_], True); bpy.context.view_layer.update(); os_ = [o for c in [gov, *K_] for o in c.all_objects if o.type == 'MESH']; a, b = proj_bbox(os_, (0, 0, 0), True), proj_bbox(os_, (0, 0, 0), False); g = shadow_spill(b); kutu = [min(a[0], b[0] - g), max(a[1], b[1] + g), min(a[2], b[2]), max(a[3], b[3] + g)]
+    for n, c in enumerate(K_):
+        for o in c.objects: gov.objects.link(o)
+        out[f'degirmen_{n}'] = _bir(os.path.join(klasor, f'degirmen_{n}.png'), gov, k, kutu); print('ÇİZİLDİ degirmen', n, out[f'degirmen_{n}'], flush=True)
+        for o in list(c.objects): gov.objects.unlink(o)
+    return out
+
+
+if AR.get('sus'):
+    setup_scene(); render_profile('world'); Q.pencere_isigi(24.0); K = AR['cikti']; os.makedirs(K, exist_ok=True); T_ = AR['sus'].split(','); p = os.path.join(K, 'sus.json'); E_ = json.load(open(p, encoding='utf-8')) if os.path.exists(p) else {}
+    E_.update(ciz_sus(K, [t for t in T_ if t in doga.OZEL and t != 'degirmen'])); E_.update(ciz_olu(K) if 'olu' in T_ else {}); E_.update(ciz_degirmen(K) if 'degirmen' in T_ else {}); json.dump(E_, open(p, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+elif __name__ == '__main__' or AR.get('adlar'):
     setup_scene(); render_profile('world'); Q.pencere_isigi(24.0); K = AR['cikti']; os.makedirs(K, exist_ok=True); D_ = {}
     for ad in [a + e for a in AR['adlar'].split(',') for e in (('',) if a.startswith(('wall', 'kamp')) or a in CV.PARCA else ('', '#yer'))]: t = time.time(); D_[ad] = ciz_kus(ad.split('#')[0], K, ad.endswith('#yer')); print('ÇİZİLDİ', ad, '%.1f sn' % (time.time() - t), D_[ad], flush=True)
     p = os.path.join(K, 'kus.json'); E_ = json.load(open(p, encoding='utf-8')) if os.path.exists(p) else {}; E_.update(D_); json.dump(E_, open(p, 'w', encoding='utf-8'), ensure_ascii=False)

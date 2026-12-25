@@ -1,4 +1,4 @@
-// Komutan gözü hareketinin hesap işi: haritanın iri kayaları (ağaç/kaya/köprü ağından) → dışbükey çarpışma çokgenleri.
+// Komutan gözü hareketinin hesap işi: haritanın iri kayaları ve bölge süsleri (kayalar.js'in ağı) → dışbükey çarpışma çokgenleri.
 // Kayalar sunucuda engel değildir; istemci göz ve at kayanın içinden geçmesin diye kendisi durur (sunucu istemcinin yolunu izler).
 // motion.js bunu ayrı iş parçacığında çalıştırır (jobs.js).
 import { loadPack } from './pack.js';
@@ -7,7 +7,6 @@ import { serve } from './jobs.js';
 const LOW = 0.45, HIGH = 2.0;   // m: kayanın at gövdesi ile göz arasındaki dilimi
 const TOP_MIN = 0.65;           // bundan alçak taşın üstünden geçilir
 const WIDE_MIN = 0.35, TALL = 1.25;     // ince parça (direk, ot) yalnız göz hizasına çıkıyorsa engeldir: göldeki buz dikitleri
-const BRIDGE = 3;               // m: köprünün kendi parçaları engel değildir
 
 /** Noktaların dışbükey çevresi (saat yönünün tersi) */
 function hull(P) {
@@ -21,39 +20,52 @@ function hull(P) {
   return [...half(P), ...half(P.reverse())];
 }
 
+/** Parçanın ağı, bağlı öbeklere ayrılmış: aynı yerdeki köşeler (doku dikişinde ayrı durur) birleştirilir */
+function bagli(K, ad) {
+  const p = K.get(`${ad}.lo.pos`), idx = K.get(`${ad}.lo.idx`), k = K.meta.parts[ad].lo.ext / 32767, n = p.length / 3, P = new Float32Array(p.length), up = new Int32Array(n), seen = new Map();
+  const find = (a) => { while (up[a] !== a) a = up[a] = up[up[a]]; return a; };
+  for (let i = 0; i < p.length; i++) P[i] = p[i] * k;
+  for (let i = 0; i < n; i++) {
+    const a = `${Math.round(P[i * 3] * 200)},${Math.round(P[i * 3 + 1] * 200)},${Math.round(P[i * 3 + 2] * 200)}`, j = seen.get(a);
+    if (j === undefined) { seen.set(a, i); up[i] = i; } else up[i] = find(j);
+  }
+  for (let i = 0; i < idx.length; i += 3) { const a = find(idx[i]); up[find(idx[i + 1])] = a; up[find(idx[i + 2])] = a; }
+  const parts = new Map();
+  for (let i = 0; i < idx.length; i += 3) { const r = find(idx[i]), l = parts.get(r); if (l) l.push(i); else parts.set(r, [i]); }
+  return { P, idx, parts: [...parts.values()] };
+}
+
 /**
- * job: { map, props (paket adresleri; ilkbahar ağı: ağaç listesi onundur, kayalar her mevsim aynı yerde), bridges: [[x, z]…] }
+ * job: { map, doga } (paket adresleri: yerler haritada, ağlar doga_set.kfp'nin uzak kademesinde)
  * → rocks: Float32Array, kaya başına 6: merkez x, z, yarıçap, tepe y, ilk kenar, kenar sayısı · edges: kenar başına 3: dış normal x, z ve uzaklık
  */
-export async function build({ map, props, bridges }) {
-  const [M, K] = await Promise.all([loadPack(map), loadPack(props)]);
-  const { cols, rows, x0, x1, z0, z1, hScale, trees } = M.meta, H = M.get('height'), pos = K.get('pos'), idx = K.get('idx'), n = pos.length / 3;
+export async function build({ map, doga }) {
+  const [M, K] = await Promise.all([loadPack(map), loadPack(doga)]);
+  const { cols, rows, x0, x1, z0, z1, hScale } = M.meta, H = M.get('height');
   const ground = (x, z) => {
     const u = Math.max(0, Math.min(cols - 1.001, ((x - x0) / (x1 - x0)) * (cols - 1))), v = Math.max(0, Math.min(rows - 1.001, ((z - z0) / (z1 - z0)) * (rows - 1)));
     const i = u | 0, j = v | 0, a = u - i, b = v - j, k = j * cols + i;
     return ((H[k] * (1 - a) + H[k + 1] * a) * (1 - b) + (H[k + cols] * (1 - a) + H[k + cols + 1] * a) * b) / hScale;
   };
 
-  // Bağlı parçalar: aynı yerdeki köşeler (düz gölgeli ağda ayrı ayrı durur) birleştirilir
-  const up = new Int32Array(n), find = (a) => { while (up[a] !== a) a = up[a] = up[up[a]]; return a; }, seen = new Map();
-  for (let i = 0; i < n; i++) {
-    const k = Math.round(pos[i * 3] * 200) * 4e9 + Math.round(pos[i * 3 + 2] * 200) * 4e4 + Math.round(pos[i * 3 + 1] * 200), j = seen.get(k);
-    if (j === undefined) { seen.set(k, i); up[i] = i; } else up[i] = find(j);
+  const rocks = [], edges = [], agi = new Map();
+  for (const [ad, x, z, y, don, sx = 1, sy = 1, sz = 1] of [...(M.meta.kaya || []), ...(M.meta.ozel || [])]) {
+    if (ad.startsWith('kopru') || !K.meta.parts[ad]) continue;             // köprünün kendi parçaları engel değildir
+    if (!agi.has(ad)) agi.set(ad, bagli(K, ad));
+    const { P: Q, idx, parts } = agi.get(ad), pos = new Float32Array(Q.length), c = Math.cos(don), s = Math.sin(don);
+    for (let i = 0; i < Q.length; i += 3) { const a = Q[i] * sx, b = Q[i + 2] * sz; pos[i] = x + a * c + b * s; pos[i + 1] = y + Q[i + 1] * sy; pos[i + 2] = z - a * s + b * c; }
+    for (const tris of parts) kaya(tris, pos, idx);
   }
-  for (let i = 0; i < idx.length; i += 3) { const a = find(idx[i]); up[find(idx[i + 1])] = a; up[find(idx[i + 2])] = a; }
-  const parts = new Map();
-  for (let i = 0; i < idx.length; i += 3) { const r = find(idx[i]), l = parts.get(r); if (l) l.push(i); else parts.set(r, [i]); }
+  return { rocks: Float32Array.from(rocks), edges: Float32Array.from(edges) };
 
-  const rocks = [], edges = [];
-  for (const tris of parts.values()) {
+  function kaya(tris, pos, idx) {
     let ax = 1e9, bx = -1e9, az = 1e9, bz = -1e9, topY = -1e9;
     for (const t of tris) for (let c = 0; c < 3; c++) {
       const p = idx[t + c] * 3;
       ax = Math.min(ax, pos[p]); bx = Math.max(bx, pos[p]); az = Math.min(az, pos[p + 2]); bz = Math.max(bz, pos[p + 2]); topY = Math.max(topY, pos[p + 1]);
     }
     const cx = (ax + bx) / 2, cz = (az + bz) / 2, r = Math.max(bx - ax, bz - az) / 2;
-    if (topY < ground(cx, cz) + TOP_MIN - 0.4) continue;
-    if (trees.some((t) => (t[0] - cx) ** 2 + (t[1] - cz) ** 2 < (0.5 * t[2]) ** 2) || bridges.some((b) => (b[0] - cx) ** 2 + (b[1] - cz) ** 2 < BRIDGE * BRIDGE)) continue;
+    if (topY < ground(cx, cz) + TOP_MIN - 0.4) return;
     // Üçgenlerin LOW–HIGH dilimine düşen köşeleri ve kesişimleri
     const P = [];
     let top = 0;
@@ -63,7 +75,7 @@ export async function build({ map, props, bridges }) {
       if (ha >= LOW && ha <= HIGH) P.push([pos[a], pos[a + 2]]);
       for (const y of [LOW, HIGH]) if ((ha < y) !== (hb < y)) { const k = (y - ha) / (hb - ha); P.push([pos[a] + (pos[b] - pos[a]) * k, pos[a + 2] + (pos[b + 2] - pos[a + 2]) * k]); }
     }
-    if (top < (r < WIDE_MIN ? TALL : TOP_MIN) || P.length < 3) continue;
+    if (top < (r < WIDE_MIN ? TALL : TOP_MIN) || P.length < 3) return;
     const h = hull(P), first = edges.length / 3;
     let rad = 0, count = 0;
     for (let i = 0; i < h.length; i++) {
@@ -73,10 +85,9 @@ export async function build({ map, props, bridges }) {
       edges.push(dz / l, -dx / l, (dz * a[0] - dx * a[1]) / l);
       count++;
     }
-    if (count < 3) { edges.length = first * 3; continue; }
+    if (count < 3) { edges.length = first * 3; return; }
     rocks.push(cx, cz, rad, topY, first, count);
   }
-  return { rocks: Float32Array.from(rocks), edges: Float32Array.from(edges) };
 }
 
 serve(build);

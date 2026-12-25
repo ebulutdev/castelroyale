@@ -16,6 +16,7 @@
 // ctx.collide(x, z, r, out) → out.x/out.z itilmiş konum, out.hit itildi mi, out.stuck hâlâ engelin içinde mi.
 import { fp, MODE, on, emit } from './state.js';
 import { LX, LY } from './coords.js';
+import { kalkti } from './yerlesim.js';
 import { loadPack } from './pack.js';
 import { compute } from './jobs.js';
 import { store } from '../store.js';
@@ -94,7 +95,7 @@ function gather(x, z) {
   rockCount = 0;
   if (rocks) for (let i = 0; i < rocks.length && rockCount < nearRocks.length; i += 6) {
     const R = rocks[i + 2] + NEAR_M;
-    if (Math.abs(rocks[i] - x) < R && Math.abs(rocks[i + 1] - z) < R) nearRocks[rockCount++] = i;
+    if (Math.abs(rocks[i] - x) < R && Math.abs(rocks[i + 1] - z) < R && !kalkti(rocks[i], rocks[i + 1])) nearRocks[rockCount++] = i;
   }
 }
 
@@ -503,10 +504,9 @@ const motion = {
     ctx.collide = collide;
     propTrees = () => ctx.propTrees;
     ctx.motion = motion;
-    const dir = new URL('../../assets/fp/', import.meta.url).href, map = `${dir}map_${store.mapId}.kfp`, bridges = [];
+    const dir = new URL('../../assets/fp/', import.meta.url).href, map = `${dir}map_${store.mapId}.kfp`;
     trees = (await loadPack(map)).meta.trees;
-    for (const e of store.continent.edges) if (e.kind === 'bridge') { const m = e.path[e.path.length >> 1]; bridges.push([m[0] / LX, m[1] / LY]); }
-    try { ({ rocks, edges } = await compute('./motion_data.js', { map, props: `${dir}map_${store.mapId}_spring.kfp`, bridges })); } catch (e) { console.warn('[fp] kayalar engelsiz', e); }
+    try { ({ rocks, edges } = await compute('./motion_data.js', { map, doga: `${dir}doga_set.kfp` })); } catch (e) { console.warn('[fp] kayalar engelsiz', e); }
   },
 
   rockTop(x, z, pad) {

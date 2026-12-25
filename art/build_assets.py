@@ -1514,6 +1514,8 @@ def main():
         _flush()
     if 'continent' in TARGETS:
         render_continent(man)
+        # Saatler süren çizim sırasında başka bir üretici manifest'i değiştirmiş olabilir: taze hâli okunur, yalnız haritanın anahtarları yazılır
+        if os.path.exists(mpath): man = {**json.load(open(mpath, encoding='utf-8')), **{k: man[k] for k in ('ppu', 'continent3d', 'continentMaps') if k in man}}
     if 'torchkit' in TARGETS:
         render_profile('flames')
         render_torch_kit(man)

@@ -66,7 +66,6 @@ export class BlitzScene extends Phaser.Scene {
     this.waterFxGfx = null;
     this.atmoGfx = null;
     this.seabirds = [];
-    this.landmarkSprites = [];
     this._coastEdgePaths = [];
     this._lakeCenters = [];
 
@@ -170,10 +169,6 @@ export class BlitzScene extends Phaser.Scene {
     if (torch_held?.atlas && torch_held?.json) L.atlas('torch_held', torch_held.atlas, torch_held.json);
     if (knight_hand) L.json('knight_hand', knight_hand);
 
-    // 16 karelik dönen değirmen
-    const mill = M.props3d?.node_fertile_mill_anim;
-    if (mill?.file) L.spritesheet('anim_fertile_mill', mill.file, { frameWidth: mill.fw || 256, frameHeight: mill.fh || 256 });
-
     const wantSprites = [
       'tower_blue_1', 'tower_blue_2', 'tower_blue_3', 'tower_blue_4', 'tower_blue_5',
       'tower_red_1', 'tower_red_2', 'tower_red_3', 'tower_red_4', 'tower_red_5',
@@ -184,7 +179,7 @@ export class BlitzScene extends Phaser.Scene {
       'b_double_blue', 'b_double_red', 'b_catapult_blue', 'b_catapult_red', 'b_stone_ara', 'b_stone_burc',
       ...['tower_blue_1', 'tower_blue_2', 'tower_blue_3', 'tower_blue_4', 'tower_blue_5', 'b_archer_blue', 'b_fire_blue', 'b_double_blue', 'b_catapult_blue', 'kurt_in', 'kurt_in_yikik'].map((k) => k + '_yer'),
       'kurt_in', 'kurt_in_yikik', 'kurt_kapan', 'kurt_kapan_kapali',
-      'pine_grove_10', 'weapon_rack_7', 'crate_0', 'barrel_3',
+      'sus', 'pine_grove_10', 'weapon_rack_7', 'crate_0', 'barrel_3',
     ];
     for (const k of wantSprites) {
       if (this.hasTeamShader && /_red(_|$)/.test(k)) continue;
@@ -203,9 +198,6 @@ export class BlitzScene extends Phaser.Scene {
   async _sanatHazir() {
     const M = store.manifest;
     if (M.units) UnitArt.create(this);
-    if (this.textures.exists('anim_fertile_mill') && !this.anims.exists('spin_mill')) {
-      this.anims.create({ key: 'spin_mill', frames: this.anims.generateFrameNumbers('anim_fertile_mill', { start: 0, end: 15 }), frameRate: 10, repeat: -1 });
-    }
     await kare();
     // Mip zinciri yalnız kurulduğu anda var olan dokulara bakar (base.js): atlaslar sonradan geldiği için bir kez daha
     if (this.hasTeamShader) { queueSpriteMips(this.game); this.karOrtu ??= new KarOrtu(this); }

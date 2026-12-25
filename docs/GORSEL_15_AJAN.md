@@ -62,9 +62,13 @@ Cevap biçimi: `ONAY 3` · `DÜZELT 3: ağaç daha kuru olsun` · `ATLA 3`
 | Ajan | Aşama A (önizleme) | Aşama B (oyuna bağlama) |
 |---|---|---|
 | 1 · Işık ve malzeme | **ONAY**, 25 Aralık 2026 | malzemeler 3, 6 ve 7'nin parçalarında oyunda; oyunun genel ışığı değişmedi |
-| 3 · Savaş alanı | gösterildi, 25 Aralık 2026 | oyunda (`props.js`) |
+| 2 · Kale, kule ve sur | gösterildi, 25 Aralık 2026 | oyunda, iki bakışta aynı model (`kale.py`, `structures.js`, `scene/structures.js`) |
+| 3 · Savaş alanı | gösterildi, 25 Aralık 2026 | oyunda (`props.js`); eşyalar harita resminde de var, asılı adam ve ölüler kan ayarına uyar |
+| 4 · Arazi ve bitki | 26 Aralık 2026 | oyunda: dört harita, beş mevsim, gündüz ve gece yeniden çizildi (`doga.py`, `kayalar.js`) |
+| 5 · Hava | kodu yazıldı, ince ayarı kaldı | yağmur, kapalı gök, şimşek iki bakışta aynı saatten (`weather.js`) |
 | 6 · Asker gövdesi | **ONAY**, 25 Aralık 2026 | oyunda: kılıçlı, okçu, şövalye (`units.js`) |
 | 7 · Kafa kesme ve kan | **ONAY**, 25 Aralık 2026; en yüksek kan ayarı = bugünkü **Tam** dozu | oyunda (`gore.js`, `server/heroes/behead.js`) |
+| 12 · Kamplar | gösterildi, 25 Aralık 2026 | oyunda (`kamp.py`) |
 
 B aşaması kullanıcının 25 Aralık 2026 tarihli "hepsini koda ekle … her şeyi maine gönder" sözüyle yapıldı.
 

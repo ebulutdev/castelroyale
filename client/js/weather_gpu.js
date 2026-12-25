@@ -9,8 +9,8 @@ import { IS_MOBILE } from './store.js';
 
 const MAX_SNOW = IS_MOBILE ? 92 : 175;
 const MAX_WISP = IS_MOBILE ? 6 : 14;
-const MAX_RAIN = IS_MOBILE ? 76 : 150;
-const MAX_SPLASH = IS_MOBILE ? 18 : 34;
+const MAX_RAIN = IS_MOBILE ? 90 : 250;
+const MAX_SPLASH = IS_MOBILE ? 22 : 64;
 const MAX_LEAF = IS_MOBILE ? 26 : 64;
 const MAX_POLLEN = IS_MOBILE ? 18 : 34;
 
@@ -218,8 +218,8 @@ export class GpuWeatherLayer {
     this.rainAmt = cl.rain; this.snowAmt = cl.snow; this.blizAmt = cl.storm; this.leafAmt = cl.leaves; this.pollenAmt = cl.pollen;
   }
 
-  /** alpha: bütün katmanın görünürlüğü (uzak bakış, gece), qScale: kaliteye göre tane oranı */
-  update(timeMs, dt, alpha = 1, qScale = 1) {
+  /** alpha: bütün katmanın görünürlüğü (uzak bakış, gece), qScale: kaliteye göre tane oranı, cakma: şimşek ışığı (0..1) */
+  update(timeMs, dt, alpha = 1, qScale = 1, cakma = 0) {
     const k = Math.min(1, dt * 1.45), w = this.want;
     this.rainAmt += (w.rain - this.rainAmt) * k;
     this.snowAmt += (w.snow - this.snowAmt) * k;
@@ -279,6 +279,12 @@ export class GpuWeatherLayer {
     const W = this.w;
     const H = this.h;
     const t = timeMs * 0.001;
+    // Şimşek: soğuk ışık bütün görüşe eklenir (gölgeli gece karosu tek başına açılamaz)
+    if (cakma > 0.01 && !this.cakma) {
+      this.cakma = this.scene.add.image(0, 0, '__WHITE').setOrigin(0).setTint(0x9db9ff).setBlendMode(Phaser.BlendModes.ADD);
+      this.container.addAt(this.cakma, 0);
+    }
+    if (this.cakma) this.cakma.setVisible(cakma > 0.01).setPosition(-8, -8).setDisplaySize(W + 16, H + 16).setAlpha(0.20 * cakma);
     // Organik çift harmonikli rüzgâr hamlesi (gust)
     const gust = 1.0 + 0.26 * Math.sin(t * 0.62) + 0.12 * Math.sin(t * 1.67);
 
@@ -339,7 +345,7 @@ export class GpuWeatherLayer {
 
     // 3) YAĞMUR & FIRTINA + SU SIÇRAMA HALKALARI
     const rnActive = this.rainAmt > 0.015
-      ? Math.min(MAX_RAIN, Math.round(MAX_RAIN * this.rainAmt * qScale))
+      ? Math.min(MAX_RAIN, Math.round(MAX_RAIN * Math.sqrt(this.rainAmt) * qScale))
       : 0;
     const rWx = this.windX * 330;
     const rWy = 860;
@@ -356,7 +362,7 @@ export class GpuWeatherLayer {
       spr.x = x;
       spr.y = y;
       spr.rotation = rainRot;
-      spr.alpha = (0.22 + 0.24 * z) * this.rainAmt;
+      spr.alpha = (0.22 + 0.24 * z) * Math.sqrt(this.rainAmt);
     }
 
     const spActive = this.rainAmt > 0.015

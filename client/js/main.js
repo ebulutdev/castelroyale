@@ -12,6 +12,7 @@ import { setupHeroBar, updateHeroBar, pressAbility, cancelAim } from './heroBar.
 import { setupTreasury, refreshTreasury } from './treasury.js';
 import { renderEndSummary } from './endSummary.js';
 import { setupGuide, startGuide, updateGuide } from './guide.js';
+import { bitkiYukle } from './bitki.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -1362,6 +1363,7 @@ async function boot() {
   store.continent3d = yol === META_M8 ? meta : await json(yol);
   store.mapId = 'm8';
   if (store.continent3d) store.continent3dByMap.m8 = store.continent3d;
+  bitkiYukle('m8');
   buildPalette();
   buildWarbandRail();
   setupUiHandlers();
@@ -1547,12 +1549,13 @@ async function fetchMapMeta(mapId) {
 }
 
 function ensureContinentMap(mapId) {
+  if (mapId === store.mapId) return;      // aynı harita yeniden istendi: yoldaki yanıt geçerli kalır (sayı artarsa zemin hiç gelmez)
   const seq = ++mapLoadSeq;
-  if (mapId === store.mapId) return;
   // Eski haritanın görüntüsü yeni kıtanın altında bir an bile görünmesin: meta gelene kadar render'sız (okyanus + sınırlar)
   store.mapId = mapId;
   store.continent3d = null;
   store.scene?.switchContinentMap(mapId);
+  bitkiYukle(mapId);
   fetchMapMeta(mapId).then((meta) => {
     if (seq !== mapLoadSeq || store.mapId !== mapId) return;   // bu arada başka harita istendi
     store.continent3d = meta;

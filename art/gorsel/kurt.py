@@ -13,13 +13,13 @@ ss = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 
 
 
 # ---------------------------------------------------------------- malzemeler
-def _kayalik():
+def _kayalik(ad='KI_kayalik', esik=0.0, yk=.95, yr=((.050, .090, .016), (.150, .220, .050))):
     """İnin kayası: haritadaki dağların grisi, katman çizgisi, yağmur izi, üstünde yosun"""
-    b = M.Dugum('KI_kayalik'); on, iki, leke, z, yan, _ = _oz(b); r = (.40, .385, .36); c, yz = M._tas_yuzu(b, r, .5)
+    b = M.Dugum(ad); on, iki, leke, z, yan, _ = _oz(b); r = (.40, .385, .36); c, yz = M._tas_yuzu(b, r, .5)
     kat = b.gurultu(b.yer((1.1, 1.1, 9.0)), 1.0, 7, .62, .4); c = b.renk(b.carp(b.ara(kat, .52, .66), .55), c, (.215, .195, .165)); c = b.renk(b.carp(b.ara(kat, .30, .42, 1, 0), .35), c, (.56, .53, .47))
     ak = b.gurultu(b.yer((6, 6, .5)), 1.0, 6, .62); c = b.renk(b.carp(b.ara(ak, .50, .72), .50), c, (.110, .105, .095)); c = b.renk(b.carp(iki, .85), c, (.012, .011, .010)); dip = b.ara(b.topla(z, b.carp(b.cikar(b.gurultu(b.yer(), 1.6, 6, .65), .5), .7)), .02, .60, 1, 0); c = b.renk(b.carp(dip, .55), c, (.135, .110, .060))
     c = b.renk(b.carp(yan, b.ara(b.gurultu(b.yer(), 3.2, 6, .66), .20, .52), .97), c, (.011, .010, .009)); 
-    nz = b.xyz(b.n('ShaderNodeNewGeometry').outputs['Normal'])[2]; yo = b.carp(b.ara(b.topla(b.carp(b.ara(nz, .30, .92), .62), b.carp(b.cikar(b.gurultu(b.yer(), 1.5, 6, .60), .5), 1.1)), .44, .60), b.ara(b.gurultu(b.yer(), 30, 5, .7), .22, .46)); c = b.renk(b.carp(yo, .95), c, b.renk(b.gurultu(b.yer(), 60, 5, .7), (.050, .090, .016), (.150, .220, .050))); pr = b.sayi(yo, .85, .97)
+    nz = b.xyz(b.n('ShaderNodeNewGeometry').outputs['Normal'])[2]; yo = b.carp(b.ara(b.topla(b.carp(b.ara(nz, .30, .92), .62), b.carp(b.cikar(b.gurultu(b.yer(), 1.5, 6, .60), .5), 1.1)), .44 + esik, .60 + esik), b.ara(b.gurultu(b.yer(), 30, 5, .7), .22, .46)); c = b.renk(b.carp(yo, yk), c, b.renk(b.gurultu(b.yer(), 60, 5, .7), *yr)); pr = b.sayi(yo, .85, .97)
     M._bitir(b, c, 0.0, pr, b.kabart(b.topla(yz, b.carp(kat, .6)), .018, .95), {**M.VARSAYILAN, 'kir': .2, 'asinma': 0, 'islak': 0}, r, .95); return b.m
 
 

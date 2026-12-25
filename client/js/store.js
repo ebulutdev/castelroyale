@@ -61,6 +61,7 @@ export const store = {
   continent3d: null,            // etkin haritanın Blender karo meta'sı
   mapId: 'm8',                  // etkin harita (m2/m3/m6/m8) — doku anahtarlarının ön eki
   continent3dByMap: {},         // mapId -> meta (yüklenenler önbellekte)
+  bitki: null,                  // (gx, gy) → haritada ağaç ya da kaya var mı (bitki.js)
 
   // Aksiyonlar (main.js bağlar)
   claimSlot: () => {},

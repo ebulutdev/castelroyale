@@ -807,6 +807,18 @@ function addFx(kind, x, y, z, size, seed, c, strength) {
 
 const near = [0, 1, 2].map(() => ({ d: 0, x: 0, y: 0, z: 0, s: 0 }));   // oyuncuya en yakın ateşler
 
+/** Sönmeyen ateş: dil, gece halesi; en yakın üçü çevresini aydınlatır */
+function yanan(x, y, z, s, seed, night, px, pz) {
+  addFx(0, x, y, z, s, seed, 0, 1);
+  if (night > 0.05) addFx(2, x, y + s * 0.5, z, s * 3.0 + 0.4, seed, 0, 0.18 * night);
+  const q = (x - px) ** 2 + (z - pz) ** 2 - s * 6;
+  for (let k = 0; k < 3; k++) if (q < near[k].d) {
+    const o = near[2]; near[2] = k < 2 ? near[1] : o; if (k < 1) near[1] = near[0]; near[k] = o;      // sıraya sok (nesneler yer değiştirir)
+    o.d = q; o.x = x; o.y = y + 0.45; o.z = z; o.s = Math.min(1.6, 0.6 + s * 1.6);
+    break;
+  }
+}
+
 /** Alev ve duman konumları 100 ms'de bir yazılır; hareketleri gölgelendiricidedir */
 function buildFx(now) {
   const { x: px, z: pz } = fp.p, far = ctx.quality.tier === 'eco' ? 30 : 60, night = U.uNight.value;
@@ -823,17 +835,7 @@ function buildFx(now) {
     }
     if (d < far && !(r.neutral && r.code !== 17) && r.name !== 'den_ruined') {
       const F = m.fires;
-      if (F) for (let i = 0; i < F.length; i++) {
-        const f = F[i], x = r.x + f[0] * r.k, y = r.y + f[1] * r.k, z = r.z + f[2] * r.k, s = f[3] * r.k, seed = r.seed + i * 0.37;
-        addFx(0, x, y, z, s, seed, 0, 1);
-        if (night > 0.05) addFx(2, x, y + s * 0.5, z, s * 3.0 + 0.4, seed, 0, 0.18 * night);
-        const q = (x - px) ** 2 + (z - pz) ** 2 - s * 6;
-        for (let k = 0; k < 3; k++) if (q < near[k].d) {
-          const o = near[2]; near[2] = k < 2 ? near[1] : o; if (k < 1) near[1] = near[0]; near[k] = o;      // sıraya sok (nesneler yer değiştirir)
-          o.d = q; o.x = x; o.y = y + 0.45; o.z = z; o.s = Math.min(1.6, 0.6 + s * 1.6);
-          break;
-        }
-      }
+      if (F) for (let i = 0; i < F.length; i++) { const f = F[i]; yanan(r.x + f[0] * r.k, r.y + f[1] * r.k, r.z + f[2] * r.k, f[3] * r.k, r.seed + i * 0.37, night, px, pz); }
       const C = m.chimney;
       if (C) for (let i = 0; i < 6; i++) addFx(1, r.x + C[0] * r.k, r.y + C[1] * r.k, r.z + C[2] * r.k, 0.42, r.seed + i / 6, 1.9, 0.32);
     }
@@ -849,6 +851,7 @@ function buildFx(now) {
       }
     }
   }
+  for (const f of ctx.dogaAtes || []) if (!f[5].gizli && hypot(f[0] - px, f[2] - pz) < far) yanan(f[0], f[1], f[2], f[3], f[4], night, px, pz);      // çapulcu ocağı, köprü mangalları (kayalar.js)
   fx.g.instanceCount = fx.n;
   fx.a.needsUpdate = fx.b.needsUpdate = true;
 }

@@ -243,6 +243,10 @@ void ground() {
 
   float damp_ = max(wet, uRain * (0.55 + 0.45 * n3) * (1.0 - s.w));
   c *= mix(1.0, 0.50, damp_); ro = mix(ro, mix(0.30, 0.55, clamp(lum - 0.4, 0.0, 1.0)), damp_ * (1.0 - s.w * 0.7));
+  // Su birikintisi: düz yerin çukurunda, toprakta ve patikada daha çok; göğü yansıtır
+  float pud = uRain * (1.0 - smoothstep(0.05, 0.15, slope)) * smoothstep(0.05, 0.25, vW.y + 0.3) * (1.0 - s.w) * (1.0 - s.z)
+            * smoothstep(0.70, 0.76, (1.0 - n1) * 0.52 + (1.0 - n3) * 0.42 + (s.y + t.y) * 0.16 - lum * 0.06);
+  c *= 1.0 - 0.55 * pud; ro = mix(ro, 0.05, pud); n = mix(n, vec3(0.0), pud * 0.96); base = normalize(mix(base, vec3(0.0, 1.0, 0.0), pud * 0.9));
   gAo = geo.b * mix(1.0, clamp(0.52 + 0.48 * lum, 0.45, 1.1), 1.0 - smoothstep(12.0, 40.0, dist));
   gBase = base; gN = normalize(base + n - base * dot(n, base));
   gRough = ro;
@@ -685,6 +689,7 @@ export default {
     qVersion = -1;
     syncOwners(); ownerNow.set(ownerWant); moveOwners(1);
     ground.heightTex = G.heightTex;                     // flora.js de okur (R: metre, G: engel örtüsü)
+    { const w = (M.x1 - M.x0) * G.cols / (G.cols - 1), h = (M.z1 - M.z0) * G.rows / (G.rows - 1); ground.heightMap = new THREE.Vector4(M.x0 - w / G.cols / 2, M.z0 - h / G.rows / 2, 1 / w, 1 / h); ground.waterY = M.waterY; }   // dünya xz → heightTex
     ground.mapColor = U.uMapA;                          // water.js: suya yansıyan kıyının rengi (uniform nesnesi)
     ground.tracks = U.uTracks; ground.foot = U.uFoot;   // flora.js ezilme dokusunu ve penceresini buraya bağlar
     ctx.ground = ground;
@@ -707,7 +712,7 @@ export default {
     updateLod(ctx);
     moveOwners(fp.dt);
     U.uTime.value = fp.now / 1000; U.uWind.value = fp.env.wind;
-    U.uRain.value = damp(U.uRain.value, fp.env.rain, 0.4, fp.dt);
+    U.uRain.value = damp(U.uRain.value, fp.env.wet, 0.4, fp.dt);
     if (fading > 0) {
       fading += fp.dt / FADE_SEC;
       if (fading >= 1) endFade(); else U.uFade.value = fading * fading * (3 - 2 * fading);

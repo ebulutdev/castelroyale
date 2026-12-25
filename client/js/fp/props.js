@@ -160,7 +160,7 @@ const props = {
   update(ctx) {
     if (!batch) return;
     const e = fp.env, u = U.uEnvP.value, lv = level(), blood = lv !== 0;
-    u.set(e.night, e.snow, e.rain, 0);
+    u.set(e.night, e.snow, e.wet, 0);
     cull.test(ctx, seen, n, ctx.quality.drawDist);
     const near = ctx.quality.unitHiDist / 20, all = shown !== lv;
     shown = lv;

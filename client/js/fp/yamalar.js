@@ -91,7 +91,7 @@ export default {
   update(c) {
     if (!mesh) return;
     if (c.ground?.heightTex) U.uHeight.value = c.ground.heightTex;
-    U.uKar.value = Math.max(fp.env.snow * 0.85, fp.env.cover * 0.95) || 0; U.uYagmur.value = fp.env.rain || 0;
+    U.uKar.value = Math.max(fp.env.snow * 0.85, fp.env.cover * 0.95) || 0; U.uYagmur.value = fp.env.wet || 0;
   },
 
   dispose() {

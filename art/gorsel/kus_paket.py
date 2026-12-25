@@ -1,5 +1,6 @@
 """Kuşbakışı bina resimlerini oyuna yazar (Blender dışı, Pillow): kus.py çıktısı → client/assets/sprites/*.webp + manifest.json
     python art/gorsel/kus_paket.py <klasör> [oyun]     ('oyun' yoksa yalnız <klasör>/paket altına yazar)
+    Klasörde sus.json varsa (kus.py sus=…) bölge süsleri ve değirmen ayrı atlasa girer: sus.webp + sus_kar.webp, yerleri manifest.sus
 Kar katmanı: yatay yüzeye kar oturur; kenarı gürültüyle erir, yarı çözünürlüktedir ve istemci onu yalnız kışın indirir."""
 import json, os, sys
 import numpy as np
@@ -19,7 +20,7 @@ def kar(ad, yer, info):
     """→ (RGBA yarı boy): beyaz çizimin rengi × örtü"""
     a, n, b = r(ad + '.png'), r(ad + '_n.webp'), r(ad + '_beyaz.png'); h, w = a.shape[:2]; g = gurultu(h, w, 46, 7 + sum(map(ord, ad)))
     if yer:          # yerde: dışa doğru tam kar, kapı önü ve bina dibi çiğnenmiş
-        y, x = np.mgrid[:h, :w]; d = np.hypot((x - info['ax']) / 1.0, (y - info['ay']) / .707) / (info['k'] * 67.88); R = 1.36 if 'tower' in ad or 'kurt_in' in ad else .74 if 'kamp' in ad else .30 if 'kapan' in ad else .46 if ad[:2] != 'y_' else .16; ort = ss(.36, .60, g + .42 * (d - R * 1.32) / (R * .5 + .2)); m = n[..., 3] * ort * .96
+        y, x = np.mgrid[:h, :w]; d = np.hypot((x - info['ax']) / 1.0, (y - info['ay']) / .707) / (info['k'] * 67.88); R = (.55 if 'rune' in ad else 1.0 if 'goblin' in ad else .35) if ad[:4] == 'sus_' else 1.36 if 'tower' in ad or 'kurt_in' in ad else .74 if 'kamp' in ad else .30 if 'kapan' in ad else .46 if ad[:2] != 'y_' else .16; ort = ss(.36, .60, g + .42 * (d - R * 1.32) / (R * .5 + .2)); m = n[..., 3] * ort * .96
     else:
         nz = np.sqrt(np.clip(1 - (n[..., 0] * 2 - 1) ** 2 - (n[..., 1] * 2 - 1) ** 2, 0, 1)); m = n[..., 3] * ss(.10, .52, n[..., 2] * (.55 + .9 * g)) * ss(.30, .62, nz)
     yesil = ss(.02, .10, a[..., 1] - np.maximum(a[..., 0], a[..., 2])) * a[..., 3]; m = np.maximum(m, yesil * (.55 + .4 * g))          # ot kırağı tutar
@@ -44,7 +45,26 @@ def atlas(L, en):
     A = Image.new('RGBA', (en, boy)); [A.paste(im, tuple(F[ad][:2])) for ad, im, *_ in L]; return A, F
 
 
+def sus():
+    """Bölge süsleri: manifest.sus.f[ad] = [x, y, en, boy, dayanak x, dayanak y, derinlik (gx + gy; null: yere yatık), çizim ölçeği]"""
+    J = json.load(open(os.path.join(K, 'sus.json'), encoding='utf-8')); mp = os.path.join(KOK, 'client', 'assets', 'manifest.json'); L, KR = [], {}; KU = {}
+    for ad in J: y, x = np.where(np.asarray(Image.open(os.path.join(K, ad + '.png')).convert('RGBA'))[..., 3] > 3); KU[ad] = (x.min() // 2 * 2, y.min() // 2 * 2, x.max() + 1, y.max() + 1)
+    DG = [KU[a] for a in KU if a.startswith('degirmen')]          # değirmenin kareleri eş boyda: istemci yalnız kareyi değiştirir
+    if DG: q = (*np.min(DG, 0)[:2], *np.max(DG, 0)[2:]); KU.update({a: q for a in KU if a.startswith('degirmen')})
+    for ad, i in J.items():
+        im = Image.open(os.path.join(K, ad + '.png')).convert('RGBA'); q = kar(ad, i.get('d', 0) is None, i); x0, y0, x1, y1 = (int(v) for v in KU[ad])
+        # atlas 2048×2048'e sığsın diye küçültülür (haritanın kendisi 1 kattır); resmin boyu yuvarlandığı için ölçek de ondan bulunur
+        a = im.crop((x0, y0, x1, y1)); o = (1.3 if ad.startswith('degirmen') else 1.5) / i['k']; b = (max(2, round(a.width * o / 2) * 2), max(2, round(a.height * o / 2) * 2)); ox, oy = b[0] / a.width, b[1] / a.height; al = a.convert('RGBa').resize(b, Image.LANCZOS).convert('RGBA'); q = q.crop((x0 // 2, y0 // 2, (x1 + 1) // 2, (y1 + 1) // 2)).convert('RGBa').resize((b[0] // 2, b[1] // 2), Image.BOX).convert('RGBA')
+        L.append((ad.replace('sus_', ''), al, (i['ax'] - x0) * ox, (i['ay'] - y0) * oy)); KR[ad.replace('sus_', '')] = (q, i.get('d', 0.0), round(i['k'] * (ox + oy) / 2, 3))
+    A1, F = atlas(L, 2048); A2 = Image.new('RGBA', (A1.width // 2, A1.height // 2)); [A2.paste(q, (F[ad][0] // 2, F[ad][1] // 2)) for ad, (q, _, _) in KR.items()]; print('sus atlası', A1.size, len(L), 'parça')
+    A1.save(os.path.join(CIK, 'sus.webp'), quality=88, alpha_quality=92, method=6); A2.save(os.path.join(CIK, 'sus_kar.webp'), quality=82, alpha_quality=86, method=6)
+    if not OYUN: return
+    M = json.load(open(mp, encoding='utf-8')); M['sprites']['sus'] = {'w': A1.width, 'h': A1.height, 'ax': 0, 'ay': 0, 'k': 2, 'file': 'assets/sprites/sus.webp'}; M['sprites']['sus_kar'] = {'w': A2.width, 'h': A2.height, 'ax': 0, 'ay': 0, 'k': 1, 'file': 'assets/sprites/sus_kar.webp'}
+    M['sus'] = {'f': {ad: [round(float(v), 1) for v in F[ad]] + [KR[ad][1], KR[ad][2]] for ad in sorted(F)}}; json.dump(M, open(mp, 'w', encoding='utf-8', newline='\n'), indent=1)
+
+
 def main():
+    if os.path.exists(os.path.join(K, 'sus.json')): return sus()
     J = json.load(open(os.path.join(K, 'kus.json'), encoding='utf-8')); mp = os.path.join(KOK, 'client', 'assets', 'manifest.json'); M = json.load(open(mp, encoding='utf-8')); B = M.setdefault('bina', {}); top = 0; PA, PK = [], {}
     for ad, (i, nk) in J.items():
         yer = ad.endswith('#yer') or ad.startswith(('y_', 'kamp_yer')); dosya = i['ad']; im = Image.open(os.path.join(K, dosya + '.png')).convert('RGBA')

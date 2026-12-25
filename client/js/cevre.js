@@ -24,13 +24,32 @@ const KURT = [['k_les', 2.8, 4.2], ['k_kemik', 2.6, 4.0], ['k_kazik', 2.8, 4.6],
   ['k_agac', 4.5, 7.5], ['k_kemik', 4.6, 7.0], ['k_kaya', 5.0, 8.5], ['k_agac', 5.5, 9.0], ['k_les', 5.5, 8.0], ['k_kaya2', 5.0, 9.0], ['k_kemik', 6.0, 9.5], ['y_ot2', 3.0, 6.0]];
 const YOL_EN_UZUN = 11;      // hücre: bundan uzak iki yapı patikayla bağlanmaz
 
+// Bölgenin süsü: [ad, çeşit sayısı, bölge merkezinden kayma (gx, gy), yarıçap (m)]. Aynı sayılar art/world/continent.py'dedir (YER['ozel'])
+const SUS = { rune: [['rune', 2, 0, 0, 2.6]], goblin: [['goblin', 2, 0, 0, 2.6]], mine: [['damar', 3, 3.2, -3.2, 2.0]], fertile: [['kuyu', 1, 3.6, -2.4, 0.5], ['degirmen', 1, -0.08, -4.04, 1.0]] };
+
+/**
+ * Dikilitaş halkası, altın damarı, çapulcu ocağı, kuyu, yel değirmeni: haritaya çizili değildir, üstüne yapı kurulunca kalkar.
+ * @param zones kıtanın bölgeleri (sırası önemlidir: çeşit sırayla döner); hucre (bölge) → [gx, gy] merkezi
+ * @returns [{ ad: 'rune_0', gx, gy, r }]
+ */
+export function susler(zones, hucre) {
+  const say = {}, out = [];
+  for (const z of zones || []) for (const [ad, n, dx, dy, r] of SUS[z.biome] || []) {
+    if (ad === 'degirmen' && z.isSpawn) continue;
+    const i = say[ad] = (say[ad] ?? -1) + 1, [gx, gy] = hucre(z);
+    out.push({ ad: `${ad}_${i % n}`, gx: gx + dx, gy: gy + dy, r });
+  }
+  return out;
+}
+
 /**
  * @param structs [{ id, code, gx, gy, ownerId }]
  * @param engel (gx, gy) → dağ, su gibi yapı konamayan yer mi
  * @param inler [{ id, gx, gy, olu }] kurt inleri (ondalıklı hücre); bolge (gx, gy) → bölge no
- * @returns [{ ad, gx, gy, f, ownerId }]  ad: 'y_…' zemin yaması, 'p_…' eşya; f: aynalı
+ * @param sus susler() listesi; bitki (gx, gy) → haritada ağaç ya da kaya var mı (bitki.js)
+ * @returns [{ ad, gx, gy, f, ownerId, sus }]  ad: 'y_…' zemin yaması, 'p_…' eşya, sus: true ise bölge süsü; f: aynalı
  */
-export function yerlesim(structs, engel, inler = [], bolge = null) {
+export function yerlesim(structs, engel, inler = [], bolge = null, sus = [], bitki = null) {
   const dolu = new Set(), out = [], ak = (x, y) => `${x},${y}`;
   const orta = new Map();
   for (const s of structs) {
@@ -39,10 +58,14 @@ export function yerlesim(structs, engel, inler = [], bolge = null) {
     else dolu.add(ak(s.gx, s.gy));
     if (s.code > 2) { const L = orta.get(s.ownerId); const o = { x: s.gx + (kamp(s.code) ? 0.5 : 0), y: s.gy + (kamp(s.code) ? 0.5 : kale(s.code) ? 2 : 0), k: kale(s.code) }; if (L) L.push(o); else orta.set(s.ownerId, [o]); }
   }
+  const kare = [...dolu].map((k) => k.split(',').map(Number)), acik = sus.filter((u) => !kare.some(([x, y]) => Math.hypot(x - u.gx, y - u.gy) < u.r + 0.5));
+  for (const u of acik) out.push({ ad: u.ad, gx: u.gx, gy: u.gy, f: false, sus: true });
+  /** Eşya konmaz: süsün, haritadaki ağacın ya da kayanın üstü */
+  const kapali = (x, y) => (bitki?.(x, y) ?? false) || acik.some((u) => Math.hypot(x - u.gx, y - u.gy) < u.r + 0.3);
   const esya = new Set();
   const koy = (ad, x, y, t, ownerId) => {
     const k = ak(x, y);
-    if (dolu.has(k) || esya.has(k) || engel(x, y)) return false;
+    if (dolu.has(k) || esya.has(k) || engel(x, y) || kapali(x, y)) return false;
     esya.add(k);
     out.push({ ad, gx: x + (serp(x, y, t) - 0.5) * 0.24, gy: y + (serp(y, x, t + 1) - 0.5) * 0.24, f: false, ownerId });
     return true;
@@ -101,7 +124,7 @@ export function yerlesim(structs, engel, inler = [], bolge = null) {
     const dene = (ad, r0, r1, i) => {
       for (let k = 0; k < 6; k++) {
         const a = s(i * 13 + k * 5) * Math.PI * 2, r = r0 + (r1 - r0) * s(i * 7 + k * 3 + 100), x = n.gx + Math.cos(a) * r, y = n.gy + Math.sin(a) * r;
-        if (!uy(x, y) || yer.some((q) => Math.hypot(q[0] - x, q[1] - y) < 1.5)) continue;
+        if (!uy(x, y) || kapali(x, y) || yer.some((q) => Math.hypot(q[0] - x, q[1] - y) < 1.5)) continue;
         yer.push([x, y]); out.push({ ad, gx: x, gy: y, f: s(i + 200 + k) < 0.5 });
         return;
       }
