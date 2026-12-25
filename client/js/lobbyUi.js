@@ -4,7 +4,7 @@
 import { Router } from './ui/router.js';
 import { Intents, initIntents } from './ui/intents.js';
 import { initLayout } from './ui/layout.js';
-import { qualityPanel } from './ui/kalite.js';
+import { qualityPanel, bloodPanel } from './ui/kalite.js';
 
 const DURATIONS = [
   { key: 'short', label: '8 dk', title: 'Kısa maç · hızlı ekonomi' },
@@ -484,6 +484,7 @@ function toggleGameMenu() {
       h('h3', { text: 'SEFER MENÜSÜ' }),
       inkBtn('Devam Et', { cls: 'war wide', onclick: close }),
       qualityPanel(),
+      bloodPanel(),
       inLobby ? inkBtn('Seferden Ayrıl', { cls: 'danger wide', onclick: () => { close(); confirmLeave(); } }) : null));
   gameMenuEl.addEventListener('click', (e) => { if (e.target === gameMenuEl) close(); });
   document.body.append(gameMenuEl);

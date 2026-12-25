@@ -8,6 +8,9 @@
 //    ve piksel yetmeyince söner. Uzaktaki asker bu hesabı hiç yapmaz.
 //  * Örnek tohumu (isteğe bağlı) i2.w'dedir: değer ≤ 1.5 ise yalnız darbe parlaması; değilse 2 + tohum (0..250) + parlama × 0.99.
 //    Tohum yoksa herkes ölçüsünde ve kendi renginde çizilir.
+//  * Piyadenin yakın ağı (patch'e skin.maps verilir) dokuludur: köşe başına dört kemik (aBnd, aWgt), renk ve normal dokudan gelir.
+//  * i2.w'nin üst bitleri: +512 başı kopmuş gövde (baş boyna çöker, kesik kızıl), +1024 yalnız baş (i0 = başın yeri, i1 = dönüşü).
+//    Gölge ağında aynı bilgi eksiyle gelir: gölge payı − 2 ya da − 4.
 import { fp } from './state.js';
 
 // Bütün birlik malzemelerinin ortak ortamı: gece, kar, ıslaklık, çamur (0..1)
@@ -21,8 +24,12 @@ function readEnv() {
 export const VERT_PARS = /* glsl */`
 attribute vec4 aPos, aNrm, aCol, i0, i1, i2, i3;
 uniform sampler2D uBones; uniform float uExt;
-varying vec3 vUCol, vULoc, vULn; varying vec4 vUFx, vUMat;
-float uSeed, uTall; int uBone;
+uniform vec2 uHeadB; uniform vec3 uNeck, uHeadAt;          // baş kemikleri, boyun kesiği, kopan başın ortası (dinlenme uzayı)
+#ifdef UNIT_SKIN
+attribute vec4 aBnd, aWgt;
+#endif
+varying vec3 vUCol, vULoc, vULn; varying vec4 vUFx, vUMat; varying float vCut;
+float uSeed, uTall, uCast; int uBone;
 void boneRows(float fr, int b, out vec4 a, out vec4 c, out vec4 d) {
   ivec2 p = ivec2(b, int(fr));
   a = texelFetch(uBones, p, 0); c = texelFetch(uBones, p + ivec2(1, 0), 0); d = texelFetch(uBones, p + ivec2(2, 0), 0);
@@ -31,16 +38,54 @@ void pose(vec3 f, int b, out vec4 a, out vec4 c, out vec4 d) {
   boneRows(f.x, b, a, c, d);
   if (f.z > 0.0) { vec4 e, g, h; boneRows(f.y, b, e, g, h); a = mix(a, e, f.z); c = mix(c, g, f.z); d = mix(d, h, f.z); }
 }
-void unitSkin(out vec3 pos, out vec3 nrm) {
-  uBone = int(aPos.w * 32767.0 + 0.5);
-  int b = uBone * 3;
-  vec4 m0, m1, m2;
+void blend(int b, out vec4 m0, out vec4 m1, out vec4 m2) {
   pose(i1.xyz, b, m0, m1, m2);
   if (i1.w > 0.0) { vec4 n0, n1, n2; pose(i2.xyz, b, n0, n1, n2); m0 = mix(m0, n0, i1.w); m1 = mix(m1, n1, i1.w); m2 = mix(m2, n2, i1.w); }
-  vec4 p = vec4(aPos.xyz * uExt, 1.0);
-  vec3 q = vec3(dot(m0, p), dot(m1, p), dot(m2, p)), n = vec3(dot(m0.xyz, aNrm.xyz), dot(m1.xyz, aNrm.xyz), dot(m2.xyz, aNrm.xyz));
+}
+float headBone(float b) { return abs(b - uHeadB.x) < 0.5 || abs(b - uHeadB.y) < 0.5 ? 1.0 : 0.0; }
+void unitSkin(out vec3 pos, out vec3 nrm) {
+  // Durum: tohum, darbe parlaması, kopma (0 yok, 1 başsız gövde, 2 yalnız baş)
+  float code = i2.w, part = 0.0;
+  if (code > 511.0) { part = code > 1023.0 ? 2.0 : 1.0; code -= part * 512.0; }
+  else if (code < -0.5) { part = code < -2.5 ? 2.0 : 1.0; code += part * 2.0; }
+  uCast = code;
+  uSeed = code > 1.5 ? (floor(code) - 2.0) / 250.0 : -1.0;
+  vec4 p = vec4(aPos.xyz * uExt, 1.0), m0, m1, m2;
+  vec3 rest = p.xyz;
+  uBone = int(aPos.w * 32767.0 + 0.5);
+#ifdef UNIT_SKIN
+  float head = 0.0;
+  if (part > 0.0) head = smoothstep(0.30, 0.62, dot(aWgt, vec4(headBone(aBnd.x), headBone(aBnd.y), headBone(aBnd.z), headBone(aBnd.w))));
+#else
+  float head = part > 0.0 ? headBone(float(uBone)) : 0.0;
+#endif
+  vCut = 0.0;
+  if (part > 1.5) {                                        // kopan baş: gövdenin köşeleri kesiğe çöker
+    vCut = max(1.0 - head, 1.0 - smoothstep(0.0, 0.055, distance(rest, uNeck)));
+    vec3 v = mix(uNeck, p.xyz, head) - uHeadAt;
+    pos = v + 2.0 * cross(i1.xyz, cross(i1.xyz, v) + i1.w * v) + i0.xyz;
+    nrm = head < 0.5 ? normalize(uNeck - uHeadAt) : aNrm.xyz;
+    nrm += 2.0 * cross(i1.xyz, cross(i1.xyz, nrm) + i1.w * nrm);
+    uTall = 0.6;
+    return;
+  }
+#ifdef UNIT_SKIN
+  m0 = m1 = m2 = vec4(0.0);
+  for (int i = 0; i < 4; i++) {
+    if (aWgt[i] < 0.004) break;                            // ağırlıklar büyükten küçüğe
+    vec4 a, c, d; blend(int(aBnd[i] + 0.5) * 3, a, c, d); m0 += a * aWgt[i]; m1 += c * aWgt[i]; m2 += d * aWgt[i];
+  }
+#else
+  blend(uBone * 3, m0, m1, m2);
+#endif
+  vec3 nr = aNrm.xyz;
+  if (part > 0.5) {
+    p.xyz = mix(p.xyz, uNeck, head); nr = mix(nr, vec3(0.0, 1.0, 0.0), head);
+    float d = distance(rest, uNeck);
+    vCut = max(head, 0.80 * (1.0 - smoothstep(0.03, 0.17, d)));      // kesik ve omuza yayılan kan
+  }
+  vec3 q = vec3(dot(m0, p), dot(m1, p), dot(m2, p)), n = vec3(dot(m0.xyz, nr), dot(m1.xyz, nr), dot(m2.xyz, nr));
   uTall = q.y;
-  uSeed = i2.w > 1.5 ? (floor(i2.w) - 2.0) / 250.0 : -1.0;
   if (uSeed >= 0.0) q *= 1.0 + vec3(0.10, 0.085, 0.08) * fract(uSeed * vec3(3.77, 7.13, 5.31) + vec3(0.4, 0.1, 0.7));   // omuz, boy, gövde; hep ≥ 1: tohumsuz gölge ağı askerin dışına taşıp onu karartmasın
   float s = sin(i0.w), k = cos(i0.w);
   pos = vec3(k * q.x + s * q.z, q.y, k * q.z - s * q.x) + i0.xyz;
@@ -61,7 +106,7 @@ vec3 uc = mix(pow((aCol.rgb + 0.055) / 1.055, vec3(2.4)), aCol.rgb / 12.92, vec3
   float r = abs(aNrm.w), team = aNrm.w < 0.0 ? 1.0 : 0.0, l = dot(uc, vec3(0.2126, 0.7152, 0.0722));
   if (team > 0.5) { float k = l / 0.121; uc = i3.rgb * 1.4 * k / (1.0 + 0.4 * k); }      // açık boya (kalkan) fosforlu olmasın
   if (uSeed >= 0.0) {
-    vec3 h = fract(uSeed * vec3(11.3, 17.9, 29.7) + float(uBone) * vec3(0.377, 0.0, 0.0));     // x: parça parça (tüy, pelerin, kalkan ayrı ton)
+    vec3 h = fract(uSeed * vec3(11.3, 17.9, 29.7) + UNIT_PART * vec3(0.377, 0.0, 0.0));     // x: parça parça (tüy, pelerin, kalkan ayrı ton)
     if (UIS(r, 0.86)) {                                    // kumaş: güneşte solmuş ya da yeni boyanmış
       uc *= 0.80 + 0.36 * h.x;
       uc = mix(uc, vec3(dot(uc, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.08, 1.0, 0.9), 0.16 * h.y);
@@ -71,12 +116,12 @@ vec3 uc = mix(pow((aCol.rgb + 0.055) / 1.055, vec3(2.4)), aCol.rgb / 12.92, vec3
     else if (aCol.w > 0.5) uc *= 0.84 + 0.22 * h.y;
   }
   vUCol = uc; vUMat = vec4(r, aCol.w, team, max(uSeed, 0.0));
-  vUFx = vec4(i2.w > 1.5 ? fract(i2.w) / 0.99 : i2.w, i3.w, uTall, 0.0);
+  vUFx = vec4(uCast > 1.5 ? fract(uCast) / 0.99 : uCast, i3.w, uTall, 0.0);
   vULoc = aPos.xyz * uExt; vULn = aNrm.xyz;
 }`;
 
 const FRAG_PARS = /* glsl */`
-varying vec3 vUCol, vULoc, vULn; varying vec4 vUFx, vUMat;
+varying vec3 vUCol, vULoc, vULn; varying vec4 vUFx, vUMat; varying float vCut;
 uniform vec4 uEnvU;                                        // gece, kar, ıslaklık, çamur
 float uHash(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 float uNoise(vec3 p) {
@@ -135,6 +180,43 @@ float uDist = length(vViewPosition), uRgh = vUMat.x, uMet = vUMat.y, uH = 0.0;
   c = mix(c, vec3(0.085, 0.060, 0.038) * (0.7 + 0.6 * spot), mud); uMet *= 1.0 - 0.9 * mud; uRgh = mix(uRgh, 0.88 - 0.35 * wet, mud);
   float snow = uEnvU.y * who * max(smoothstep(0.62, 0.86, up + (spot - 0.5) * 0.5 + (n - 0.5) * 0.45), smoothstep(0.09, 0.0, vUFx.z + (spot - 0.5) * 0.08)) * 0.88;
   c = mix(c, vec3(0.74, 0.79, 0.86), snow); uMet *= 1.0 - snow; uRgh = mix(uRgh, 0.86, snow);
+  if (vCut > 0.01) {                                       // kesik yüzü ve çevresindeki kan
+    float g = smoothstep(0.42, 0.60, vCut + 0.34 * (uNoise(vULoc * 46.0) - 0.5));
+    c = mix(c, vec3(0.115, 0.0055, 0.0042) * (0.6 + 0.8 * uNoise(vULoc * 120.0)), g); uMet *= 1.0 - g; uRgh = mix(uRgh, 0.22, g);
+  }
+  diffuseColor.rgb = c;
+}`;
+
+// Dokulu piyade: renk, takım payı, pürüz ve metal dokudan; hava koşulları uzak ağla aynı
+const VERT_SKIN = /* glsl */`
+vec3 uPos, objectNormal; unitSkin(uPos, objectNormal);
+vUCol = i3.rgb; vUMat = vec4(0.0, 0.0, 0.0, max(uSeed, 0.0));
+vUFx = vec4(uCast > 1.5 ? fract(uCast) / 0.99 : uCast, i3.w, uTall, 0.0);
+vULoc = aPos.xyz * uExt; vULn = aNrm.xyz;`;
+const FRAG_SKIN = /* glsl */`
+vec3 uGn = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
+float uDist = length(vViewPosition), uTm = texture2D(uTeam, vMapUv).r;
+vec3 uOrm = texture2D(roughnessMap, vRoughnessMapUv).rgb;
+float uRgh = uOrm.g, uMet = uOrm.b;
+{
+  uTm *= uTm * 1.6;
+  vec3 h = fract(vUMat.w * vec3(11.3, 17.9, 29.7)), c = diffuseColor.rgb, at = vULoc + vUMat.w * 7.0;
+  c *= vUMat.w > 0.0 ? mix(mix(vec3(0.82, 0.79, 0.74), vec3(1.14, 1.08, 1.0), h.y), vec3(0.88 + 0.18 * h.y), uMet) : vec3(1.0);
+  c += vUCol * uTm * (0.82 + 0.30 * h.x);
+  c = min(c * (1.0 + 0.32 * uMet), vec3(0.96));
+  float spot = uNoise(at * 21.0), n = uDist < 12.0 ? uNoise(at * 95.0) : 0.5;
+  float wet = uEnvU.z, who = 0.55 + 0.45 * fract(vUMat.w * 23.7), up = dot(uGn, viewMatrix[1].xyz);
+  c *= 1.0 - 0.24 * wet * (1.0 - uMet);
+  uRgh = mix(uRgh, uRgh * 0.55, wet * (1.0 - uMet) * 0.8);
+  float mud = uEnvU.w * who * smoothstep(0.30, 0.0, vUFx.z + (spot - 0.5) * 0.30) * 0.85;
+  c = mix(c, vec3(0.085, 0.060, 0.038) * (0.7 + 0.6 * spot), mud); uMet *= 1.0 - 0.9 * mud; uRgh = mix(uRgh, 0.88 - 0.35 * wet, mud);
+  float snow = uEnvU.y * who * max(smoothstep(0.62, 0.86, up + (spot - 0.5) * 0.5 + (n - 0.5) * 0.45), smoothstep(0.09, 0.0, vUFx.z + (spot - 0.5) * 0.08)) * 0.88;
+  c = mix(c, vec3(0.74, 0.79, 0.86), snow); uMet *= 1.0 - snow; uRgh = mix(uRgh, 0.86, snow);
+  if (vCut > 0.01) {                                       // kesik yüzü ve çevresindeki kan
+    float g = smoothstep(0.42, 0.60, vCut + 0.34 * (uNoise(vULoc * 46.0) - 0.5));
+    c = mix(c, vec3(0.115, 0.0055, 0.0042) * (0.6 + 0.8 * uNoise(vULoc * 120.0)), g); uMet *= 1.0 - g; uRgh = mix(uRgh, 0.22, g);
+  }
+  uTm = min(1.0, uTm);
   diffuseColor.rgb = c;
 }`;
 
@@ -164,26 +246,36 @@ export const FRAG_RIM = /* glsl */`
   totalEmissiveRadiance += vec3(1.0, 0.8, 0.58) * vUFx.x * (0.16 + 0.6 * rim);
 }`;
 
-export function patch(mat, bones, ext, lit) {
+const RIM_SKIN = FRAG_RIM.replace('vUMat.z * (0.03', 'uTm * (0.03').replace('UIS(vUMat.x, 0.86)', 'uTm > 0.3');
+
+/** skin: dokulu piyade { head: [baş, miğfer kemiği], neck, headAt, maps (yalnız yakın ağda: { team }) } */
+export function patch(mat, bones, ext, lit, skin = null) {
+  const near = !!skin?.maps;
   mat.boneTex = bones;           // prewarm dokuyu buradan bulur
+  if (near) mat.teamTex = skin.maps.team;
   mat.onBeforeCompile = (s) => {
     s.uniforms.uBones = { value: bones };
     s.uniforms.uExt = { value: ext };
-    s.vertexShader = s.vertexShader.replace('#include <common>', VERT_PARS);
+    s.uniforms.uHeadB = { value: skin ? skin.head : [-9, -9] };
+    s.uniforms.uNeck = { value: skin ? skin.neck : [0, 0, 0] };
+    s.uniforms.uHeadAt = { value: skin ? skin.headAt : [0, 0, 0] };
+    s.vertexShader = (near ? '#define UNIT_SKIN\n' : '') + `#define UNIT_PART ${skin ? '0.0' : 'float(uBone)'}\n` + s.vertexShader.replace('#include <common>', VERT_PARS);
     if (lit) {
       s.uniforms.uEnvU = U_ENV;
-      s.vertexShader = '#undef FLAT_SHADED\n' + CLASS + s.vertexShader.replace('#include <beginnormal_vertex>', VERT_COLOR).replace('#include <begin_vertex>', 'vec3 transformed = uPos;');
+      if (near) s.uniforms.uTeam = { value: skin.maps.team };
+      s.vertexShader = '#undef FLAT_SHADED\n' + CLASS + s.vertexShader.replace('#include <beginnormal_vertex>', near ? VERT_SKIN : VERT_COLOR).replace('#include <begin_vertex>', 'vec3 transformed = uPos;');
       s.fragmentShader = '#undef FLAT_SHADED\n' + CLASS + s.fragmentShader
-        .replace('#include <common>', FRAG_PARS)
-        .replace('#include <color_fragment>', FRAG_COLOR)
+        .replace('#include <common>', (near ? 'uniform sampler2D uTeam;' : '') + FRAG_PARS)
+        .replace('#include <color_fragment>', near ? FRAG_SKIN : FRAG_COLOR)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(uRgh, 0.24, 1.0);')
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = uMet * 0.76;')     // yere bakan levha büsbütün kararmasın
-        .replace('#include <normal_fragment_maps>', FRAG_BUMP)
-        .replace('#include <emissivemap_fragment>', FRAG_RIM);
+        .replace('#include <normal_fragment_maps>', near ? '#include <normal_fragment_maps>' : FRAG_BUMP)
+        .replace('#include <emissivemap_fragment>', near ? RIM_SKIN : FRAG_RIM);
     } else s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed, uN; unitSkin(transformed, uN);');
   };
   if (lit) mat.onBeforeRender = readEnv;
-  mat.customProgramCacheKey = () => (lit ? 'fpUnit' : 'fpUnitDepth');
+  const key = `${lit ? 'fpUnit' : 'fpUnitDepth'}${near ? 'Skin' : skin ? 'Foot' : ''}`;
+  mat.customProgramCacheKey = () => key;
   return mat;
 }
 

@@ -25,6 +25,11 @@ Bağlantı önce three.js için hazırdır (eksen çevirme gerekmez).
   Diziler `<ad>.<hi|lo>.pos` (i2×3, değer/32767×ext), `.nrm` (i1×3/127), `.col` (u1×3 sRGB), `.ext` (u1×4: kemik no, metal, pürüz, takım maskesi), `.idx`;
   `<ad>.anim` = f4, `frames × kemik × 12` (satır düzeninde 3×4 matris). Klip karesi = `at + i` (i < n = 20). Model önü -Z.
   Komutan kemikleri: root, hbody, hneck, hhead, htail, h_fl/fr/bl/br, hk_*, r_spine, r_head, r_cape, r_shR, r_elR, r_wrR (mızrak), r_shL, r_elL (kalkan).
+- **Piyade** (soldier, archer, paladin; `meta.units[ad].skin = 1`) dokuludur ve yumuşak bağlanır. Yakın ağda (`hi`) `.col`/`.ext` yerine `.uv` (u2×2),
+  `.bnd` (u1×4 kemik), `.wgt` (u1×4, toplam 255); yanında `unit_<ad>_base|team|nrm|orm.webp` (`team`: takım payının karekökü × `team` çarpanı). Ek alanlar: `runFrom`,
+  `head` (baş kemikleri), `neck` ve `headAt` (kopma yeri, m), klip `death2` (yüzüstü). Kareler klip başına değişken sayıdadır. Üretim: `art/fp/export_infantry.py tur=<ad>`.
+- **Savaş alanı** `prop_set.kfp` + `prop_base|nrm|orm.webp` (35 parça, tek atlas; `meta.parts[ad] = { r, top, low, hi, lo }`) ve `set_<harita>.json` (`items: [ad, x, z, dönüş°, ölçek?, dy?]`, `trees`).
+  Üretim: `art/fp/export_props.py`, yerler `scripts/place_props.js`.
 - **Yapı** `struct_<ad>.kfp` + `.webp`: `pos` (i2×3/32767×`meta.ext`), `nrm`, `ext` (u1×4: metal, pürüz, takım maskesi, ışıma), `uv` (u2×2/65535, v yukarı), `idx`; `meta.top`, `meta.rad`.
   Parça bilgisi: `part` (u2, üçgen başına parça no), `prt` (u1×8, parça başına malzeme sınıfı, damar ekseni, kopma sırası…; `export_structs.py`'nin başında).
   Yakın ayrıntı katmanları `detail_struct.webp`. Üretim: `--only=ad` modeli yeniden pişirir, `--parca` yalnız parça bilgisini ekler, `--ayrinti` yalnız ayrıntı dokusunu çizer.
@@ -162,3 +167,11 @@ C ve 1–7: ordu emri (`fp.in.orderEdge`) · T: emri alacak sınıf · Tab: imle
 - Kare ve paket yolunda `Math.hypot` yerine `mathpool.js → hypot`; `Map`/`Set` üstünde `for…of` yerine düz liste (ikisi de her çağrıda bellek ayırır).
 - Kalabalık çizen modül neyin görüneceğini `cull.js`'e sorar: `cull.set(n)` init'te bir kez, `set.put(…)` yer değişince, `cull.test(ctx, set, n, uzak)` her kare, sonra `set.vis[i]` / `set.dist[i]`.
   Her kare değişen yeri `set.data`'ya doğrudan yaz (kesirli değiştirge bellek ayırır). Gölgesi kadraja düşebilen nesnede `{ frustum: false }`.
+
+## 13. Savaş alanı, kan ve kopan baş
+- `props.js`: bütün parçalar tek `BatchedMesh`'tir. Hiçbiri engel değildir (sunucu bilmez); tek istisna `ctx.propTrees = [[x, z, yarıçap]…]`, asılı adam ağacının gövdesi (`motion.js` okur, yalnız komutana katıdır).
+- `gore.js`: `ctx.gore.wound(x, y, z, yönX, yönZ, güç 0..1)` yara kanı, `ctx.gore.open(kayıt, yönX, yönZ)` boyun akışı. İki çizim çağrısı: damlalar ve yerdeki lekeler.
+- Kan düzeyi `gore_level.js → level()`: 0 kapalı, 1 az, 2 tam (kayıt `kule_kan`; ayar menüsünde değişir). 0'da kan, baş kopması ve yerdeki ölü eşyaları yoktur; 1'de baş kopmaz. En yüksek doz `Tam`'dır, artırılmaz.
+- Başın kopup kopmadığına sunucu karar verir: `server/heroes/behead.js → beheads(hedef, vuruş)`. `death` olayında `cut: 'head'`, vuruş yanıtının `hits[]` kaydında `cut`. Yalnız piyade; saplamada olmaz.
+- `units.js` ölen piyadeyi yerde bırakır (`LIE_MAX`, `LIE_SEC`; güç kademesine göre azalır). `ctx.units.neckAt(kayıt, çıktı6)` kopan boynun dünya yeri ve yönüdür.
+- Birlik örnek özniteliği `i2.w` bitleri: +512 başsız gövde, +1024 yalnız baş. Baş ayrı örnek olarak çizilir, gölgelendirici öteki kemikleri eler.

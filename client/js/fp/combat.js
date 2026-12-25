@@ -105,8 +105,8 @@ function hostile(o) {
 
 const groundY = (ctx, x, z) => (ctx.ground ? ctx.ground.height(x, z) : 0);
 
-function tellHit(ctx, s, kind, id, dmg, kill, x, z) {
-  hitEv.kind = kind; hitEv.id = id; hitEv.dmg = dmg; hitEv.kill = kill; hitEv.heavy = s.heavy;
+function tellHit(ctx, s, kind, id, dmg, kill, x, z, cut) {
+  hitEv.kind = kind; hitEv.id = id; hitEv.dmg = dmg; hitEv.kill = kill; hitEv.heavy = s.heavy; hitEv.cut = cut;
   hitEv.x = x; hitEv.z = z; hitEv.y = groundY(ctx, x, z) + (kind === 'u' ? 0.65 : 1);
   emit('hit', hitEv);
 }
@@ -144,7 +144,7 @@ function predict(ctx, K, s) {
   let dmg = (st?.dmg || 60) * (fp.p.maxHp / (st?.hp || fp.p.maxHp)) * A.dmg * (s.heavy && s.step !== 4 ? K.parry.riposte : 1);
   for (let i = 0; i < c; i++, dmg *= K.falloff) {
     s.pred[s.preds++] = candI[i];
-    tellHit(ctx, s, 'u', candI[i], Math.round(dmg), 0, candX[i], candZ[i]);
+    tellHit(ctx, s, 'u', candI[i], Math.round(dmg), 0, candX[i], candZ[i], '');
   }
 }
 
@@ -165,7 +165,7 @@ function finish(ctx, s) {
   const hits = r.hits;
   for (let i = 0; i < hits.length; i++) {
     const h = hits[i], u = h.k === 'u' ? ctx.units?.get(h.id) : null;      // efekt ekranda görünen yere düşsün
-    if (!wasPredicted(s, h.id)) tellHit(ctx, s, h.k, h.id, h.dmg, h.kill, u ? u.x : lx2x(h.x), u ? u.z : ly2z(h.y));
+    if (!wasPredicted(s, h.id)) tellHit(ctx, s, h.k, h.id, h.dmg, h.kill, u ? u.x : lx2x(h.x), u ? u.z : ly2z(h.y), h.cut || '');
     if (h.kill) tellKill(h.k, h.id);
   }
   if (!hits.length && !s.preds) emit('miss');

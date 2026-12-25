@@ -1,9 +1,10 @@
 // Görüntü kalitesi ayarı: Otomatik / Düşük / Orta / Yüksek ve 30 kare sınırı. Kural ve sayılar perf.js'te; burası yalnız arayüz.
 //   qualityPanel()       bir pencereye gömülecek öğe
 //   openQualityDialog()  tek başına pencere; kapatan işlevi döner
-import { store } from '../store.js';
+import { store, IS_MOBILE } from '../store.js';
 import { getChoice, saveChoice } from '../perf.js';
 import { Intents } from './intents.js';
+import { level, setLevel } from '../fp/gore_level.js';
 
 const CHOICES = [
   ['auto', 'Otomatik', 'bilgisayara göre'],
@@ -69,6 +70,38 @@ export function qualityPanel() {
   return box;
 }
 
+const BLOOD = [['Kapalı', 'kan ve ölü yok'], ['Az', 'baş kopmaz'], ['Tam', 'hepsi']];
+
+/** Komutan gözündeki kan düzeyi; hemen uygulanır ve bu cihazda saklanır */
+export function bloodPanel() {
+  if (IS_MOBILE) return '';          // göz modu telefonda yok
+  const box = el('div', 'set-row col quality-set'), title = el('span', 'set-lbl', 'Kan'), seg = el('div', 'seg');
+  box.style.textAlign = 'left';
+  title.id = 'bloodLbl';
+  seg.setAttribute('role', 'radiogroup');
+  seg.setAttribute('aria-labelledby', title.id);
+  const paint = () => { [...seg.children].forEach((b, i) => { const on = i === level(); b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; }); };
+  BLOOD.forEach(([label, hint], i) => {
+    const b = el('button', 'seg-b');
+    b.type = 'button';
+    b.setAttribute('role', 'radio');
+    b.append(el('b', '', label), el('small', '', hint));
+    b.addEventListener('click', () => { setLevel(i); paint(); });
+    seg.append(b);
+  });
+  seg.addEventListener('keydown', (e) => {
+    const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    if (!d) return;
+    e.preventDefault(); e.stopPropagation();
+    setLevel((level() + d + BLOOD.length) % BLOOD.length);
+    paint();
+    seg.querySelector('[aria-checked="true"]')?.focus();
+  });
+  box.append(title, seg);
+  paint();
+  return box;
+}
+
 let closeOpen = null;
 export function openQualityDialog() {
   if (closeOpen) return closeOpen;
@@ -82,7 +115,7 @@ export function openQualityDialog() {
   const close = () => { off?.(); wrap.remove(); closeOpen = null; };
   ok.addEventListener('click', close);
   wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
-  card.append(el('h3', '', 'GÖRÜNTÜ'), qualityPanel(), ok);
+  card.append(el('h3', '', 'GÖRÜNTÜ'), qualityPanel(), bloodPanel(), ok);
   wrap.append(card);
   document.body.append(wrap);
   ok.focus({ preventScroll: true });

@@ -80,6 +80,8 @@ function addWall(x, z, rx, rz, cx, cz) {
   walls[i] = x; walls[i + 1] = z; walls[i + 2] = rx; walls[i + 3] = rz;
 }
 
+let propTrees = () => null;
+
 /** Çevredeki yapı ve ağaçları ayıkla; 2 m'den az kıpırdayınca yeniden aranmaz */
 function gather(x, z) {
   const C = structures?.colliders;
@@ -87,6 +89,8 @@ function gather(x, z) {
   wallX = x; wallZ = z; wallVer = C ? C.version : -1; wallCount = 0;
   if (C) for (let i = 0, d = C.discs; i < C.count * 4; i += 4) addWall(d[i], d[i + 1], d[i + 2], d[i + 3], x, z);
   if (trees) for (let i = 0; i < trees.length; i++) { const t = trees[i], r = TRUNK * t[2] + TREE_BODY; addWall(t[0], t[1], r, r, x, z); }
+  const H = propTrees();                  // asılı adam ağaçları (props.js): yarıçap gövdenindir
+  if (H) for (let i = 0; i < H.length; i++) addWall(H[i][0], H[i][1], H[i][2] + 0.1, H[i][2] + 0.1, x, z);
   rockCount = 0;
   if (rocks) for (let i = 0; i < rocks.length && rockCount < nearRocks.length; i += 6) {
     const R = rocks[i + 2] + NEAR_M;
@@ -497,6 +501,7 @@ const motion = {
 
   async init(ctx) {
     ctx.collide = collide;
+    propTrees = () => ctx.propTrees;
     ctx.motion = motion;
     const dir = new URL('../../assets/fp/', import.meta.url).href, map = `${dir}map_${store.mapId}.kfp`, bridges = [];
     trees = (await loadPack(map)).meta.trees;

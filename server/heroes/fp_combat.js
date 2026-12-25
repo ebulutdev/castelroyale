@@ -59,7 +59,7 @@ function stun(c, u, o, A) {
 
 /**
  * continent:heroAttack. u.ctl vardır ve u canlıdır (blitz.js denetler). İstek darbe anında (gidiş süresi kadar önce) gelir.
- * payload: { n, step, heavy, x, y, fx, fy } -> { ok, step, hits: [{ k, id, dmg, kill, x, y }], cd, stamina } | { error }
+ * payload: { n, step, heavy, x, y, fx, fy } -> { ok, step, hits: [{ k, id, dmg, kill, x, y, cut? }], cd, stamina } | { error }
  */
 function attack(c, p, u, payload) {
   const k = u.ctl, F = fightState(c, u), heavy = !!payload.heavy, t = clock(c, F);
@@ -99,15 +99,16 @@ function attack(c, p, u, payload) {
   }
 
   let power = c.unitStats[u.kind].dmg * A.dmg * (tired ? CONFIG.tiredMult : 1);
-  if (F.riposteUntil > c.elapsed) { power *= CONFIG.parry.riposte; F.riposteUntil = 0; }
+  let blow = step === 3 ? 'strong' : step === 2 ? 'sweep' : '';      // baş koparabilen darbe; saplamalar koparamaz (behead.js)
+  if (F.riposteUntil > c.elapsed) { power *= CONFIG.parry.riposte; F.riposteUntil = 0; blow = 'strong'; }
   const hits = [];
 
   const cands = unitsInCone(c, u, A, ox, oy);
   for (let i = 0, m = power; i < cands.length && i < A.max; i++, m *= CONFIG.falloff) {
     const o = cands[i].o, x = r1(o.wx), y = r1(o.wy);
-    const dmg = c._applyUnitDamage(u, o, m);
+    const dmg = c._applyUnitDamage(u, o, m, false, 'arrow', { blow });
     if (o.hp > 0) stun(c, u, o, A);
-    hits.push({ k: 'u', id: o.id, dmg, kill: o.hp <= 0 ? 1 : 0, x, y });
+    hits.push({ k: 'u', id: o.id, dmg, kill: o.hp <= 0 ? 1 : 0, x, y, ...(o.beheaded ? { cut: 'head' } : null) });
   }
 
   const s = nearestStructure(c, u, A, ox, oy);

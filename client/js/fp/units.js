@@ -11,10 +11,11 @@
 import * as THREE from '../../vendor/three.module.js';
 import { fp, on } from './state.js';
 import { lx2x, ly2z, yawFromFacing, LX, LY } from './coords.js';
-import { loadPack } from './pack.js';
+import { loadPack, loadTexture } from './pack.js';
 import { turn } from './jobs.js';
 import { hypot, clamp, clamp01, damp, dampAngle, hash, smoothstep } from './mathpool.js';
 import cull, { STRIDE as BOX } from './cull.js';
+import { level } from './gore_level.js';
 import { patch, BLOB_VERT, BLOB_FRAG, PLATE_VERT, PLATE_FRAG } from './units_mat.js';
 
 const KINDS = ['soldier', 'archer', 'paladin', 'knight', 'commander', 'wolf', 'wolf_alpha'];
@@ -34,6 +35,9 @@ const SNAP_MS = 170;          // hazırlıkta silah kalkıp bekler, darbeden bu 
 const GUARD_D = 9;            // komutana bu kadar yakın düşman gardını alır (m)
 const LEAD_MS = 60;           // ileri kestirim bu kadar geriden gelir: duran birim az taşar
 const CORPSE_SEC = 4.2, SINK_SEC = 1.3;
+// Piyade ölüsü savaş alanında kalır: en çok bu kadar beden (yüksek, orta, düşük, çok düşük kademe), en çok LIE_SEC saniye
+const LIE_MAX = [40, 26, 12, 0], LIE_SEC = 60;
+const HEAD_R = 0.066, G = 9.81;      // kopan baş (miğferiyle) yarıçapı, m
 const ENEMY = 2;
 // Poz tazeleme aralığı (sn): 12 m'ye kadar her kare, sonra 30, 15 ve 8 Hz. Biriken süre pozla birlikte işlenir: yaklaşınca sıçramaz
 const RATE_D = [12, 35, 70], RATE_T = [0, 1 / 30, 1 / 15, 1 / 8];
@@ -48,7 +52,7 @@ let offs = [], hiScale = 1, packetNo = 0, lastElapsed = 0, lastPacketAt = 0;
 const seen = cull.set(CAP), head = new THREE.Vector3();
 const color = new THREE.Color();
 const screen = { x: 0, y: 0, visible: false, dist: 0 };
-let ctxRef = null;
+let ctxRef = null, lying = 0;      // lying: yerde kalan piyade ölüsü
 
 // Karenin değerleri modül düzeyinde: işlev değiştirgesi olan kesirli sayı (ve Math.hypot) her çağrıda bellek ayırır
 let now = 0, dt = 0, shadowEnd = 0, far = 0;
@@ -204,10 +208,11 @@ function unitGeometry(pack, pre, graft) {
  */
 function coarse(g, ext, cell, bones) {
   const P = g.attributes.aPos.array, N = g.attributes.aNrm.array, C = g.attributes.aCol.array, idx = g.index.array;
+  const thin = /((wr|esya|kalkan)[LR]|^ok|^kiris)$/;      // silah kemikleri
   const cells = new Map(), of = new Int32Array(P.length / 4).fill(-1), sum = [], I = [], seenTri = new Set();
   const clusterOf = (i) => {
     if (of[i] >= 0) return of[i];
-    const b = i * 4, name = bones[P[b + 3]] || '', q = ext / 32767 / (/wr[LR]$/.test(name) ? cell / 2 : cell);
+    const b = i * 4, name = bones[P[b + 3]] || '', q = ext / 32767 / (thin.test(name) ? cell / 2 : cell);
     const key = `${P[b + 3]}|${Math.floor(P[b] * q)}|${Math.floor(P[b + 1] * q)}|${Math.floor(P[b + 2] * q)}`;
     let c = cells.get(key);
     if (c === undefined) { cells.set(key, (c = sum.length)); sum.push(new Float64Array(12)); }
@@ -240,6 +245,27 @@ function coarse(g, ext, cell, bones) {
   return out;
 }
 
+/** Piyadenin yakın ağı: dört kemik ağırlığı ve doku koordinatı (export_infantry.py) */
+function skinGeometry(pack, pre) {
+  const g = new THREE.BufferGeometry(), pos = pack.get(`${pre}.pos`), nrm = pack.get(`${pre}.nrm`), n = pos.length / 3, P = new Int16Array(n * 4), N = new Int8Array(n * 4);
+  for (let i = 0; i < n; i++) for (let j = 0; j < 3; j++) { P[i * 4 + j] = pos[i * 3 + j]; N[i * 4 + j] = nrm[i * 3 + j]; }
+  g.setIndex(new THREE.BufferAttribute(pack.get(`${pre}.idx`), 1));
+  g.setAttribute('aPos', new THREE.BufferAttribute(P, 4, true));
+  g.setAttribute('aNrm', new THREE.BufferAttribute(N, 4, true));
+  g.setAttribute('uv', new THREE.BufferAttribute(pack.get(`${pre}.uv`), 2, true));
+  g.setAttribute('aBnd', new THREE.BufferAttribute(pack.get(`${pre}.bnd`), 4));
+  g.setAttribute('aWgt', new THREE.BufferAttribute(pack.get(`${pre}.wgt`), 4, true));
+  return g;
+}
+
+async function skinMaps(kind) {
+  const [base, team, nrm, orm] = await Promise.all(['base', 'team', 'nrm', 'orm'].map((k) => loadTexture(`assets/fp/unit_${kind}_${k}.webp`)));
+  base.colorSpace = THREE.SRGBColorSpace;
+  team.format = THREE.RedFormat;
+  for (const t of [base, team, nrm, orm]) t.anisotropy = 4;
+  return { base, team, nrm, orm };
+}
+
 function packVerts(pack, pre, scale) {
   const pos = pack.get(`${pre}.pos`), nrm = pack.get(`${pre}.nrm`), col = pack.get(`${pre}.col`), ext = pack.get(`${pre}.ext`);
   const n = pos.length / 3, P = new Int16Array(n * 4), N = new Int8Array(n * 4), C = new Uint8Array(n * 4);
@@ -269,7 +295,7 @@ async function loadKind(kind, root) {
       widenStride(anim, u.bones, clips[g], H[g].open);
       plant(anim, u.bones, clips[g], legs, H[g].len);
     }
-  } else grow = widenStride(anim, u.bones, u.clips.run, STRIDE);
+  } else if (!u.skin) grow = widenStride(anim, u.bones, u.clips.run, STRIDE);      // yeni piyadenin koşusu gerçek ölçülüdür
   const tex = new THREE.DataTexture(anim, B * 3, rows, THREE.RGBAFormat, THREE.FloatType);
   tex.needsUpdate = true;
   const def = (defs[kind] = {
@@ -278,13 +304,20 @@ async function loadKind(kind, root) {
     walkLen: u.speed.walk * u.clips.walk.dur, runLen: H ? H.run.len : u.speed.run * grow * u.clips.run.dur,    // bir çevrimde alınan yol, m
     trotLen: H ? H.trot.len : 0, trotFrom: H ? H.trotFrom : 0, runFrom: H ? H.runFrom : u.speed.walk * 1.25,
     guard: kind.startsWith('wolf') ? false : true,
+    skin: u.skin ? { head: u.head, neck: u.neck, headAt: u.headAt } : null, maps: null, anim, bones: u.bones.length, neckB: u.bones.indexOf('neck'),
   });
+  if (def.skin) def.maps = await skinMaps(kind);
+  if (u.runFrom) def.runFrom = u.runFrom;
   for (const lod of ['hi', 'lo']) {
     await turn();                              // ağ işleri ayrı karelere: hazırlık kuşbakışını takmasın
     // Komutanın uzak ağında mızrak sapı kaybolmuş: mızrak yakın ağdan gelir
     const graft = kind === 'commander' && lod === 'lo' ? { bone: u.bones.indexOf('r_wrR'), from: 'commander.hi', scale: u.lo.ext / u.hi.ext } : null;
     const ext = graft ? u.hi.ext : u[lod].ext;
-    const mat = patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), tex, ext, true), geo = unitGeometry(pack, `${kind}.${lod}`, graft);
+    const near = def.skin && lod === 'hi', M = def.maps;
+    const mat = near
+      ? patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, map: M.base, normalMap: M.nrm, roughnessMap: M.orm, metalnessMap: M.orm, aoMap: M.orm }), tex, ext, true, { ...def.skin, maps: M })
+      : patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), tex, ext, true, def.skin);
+    const geo = near ? skinGeometry(pack, `${kind}.hi`) : unitGeometry(pack, `${kind}.${lod}`, graft);
     const add = (id, g, cap) => {
       const m = (def[id] = instanced(g, mat, cap, F));
       m.mesh.name = `birlik ${kind} ${id}`;
@@ -300,20 +333,20 @@ async function loadKind(kind, root) {
     // Gölge: bütün ayrıntı kademeleri için tür başına tek, sade çizim. Ana geçişte örneği 0'dır, yalnız gölge geçişinde çizilir
     const sh = add('shade', coarse(geo, ext, 0.05 * def.h, u.bones), CAP_SHADOW);
     sh.mesh.castShadow = true; sh.mesh.receiveShadow = false;
-    sh.mesh.customDepthMaterial = shadeMaterial(tex, ext);
+    sh.mesh.customDepthMaterial = shadeMaterial(tex, ext, def.skin);
     sh.mesh.onBeforeShadow = () => { sh.mesh.geometry.instanceCount = sh.n || 1; };           // n = 0: ısıtma çizimi
     sh.mesh.onAfterShadow = () => { sh.mesh.geometry.instanceCount = 0; };
   }
 }
 
 /** Gölge ağı hafifçe içe çekilir (sade yüz, asıl yüzün önüne taşıp leke yapmasın); i2.w: uzakta gölge yere yatıp daireye karışır */
-function shadeMaterial(tex, ext) {
-  const m = patch(new THREE.MeshDepthMaterial({ side: THREE.DoubleSide }), tex, ext, false), base = m.onBeforeCompile;
+function shadeMaterial(tex, ext, skin) {
+  const m = patch(new THREE.MeshDepthMaterial({ side: THREE.DoubleSide }), tex, ext, false, skin), base = m.onBeforeCompile;
   m.onBeforeCompile = (s) => {
     base(s);
-    s.vertexShader = s.vertexShader.replace('unitSkin(transformed, uN);', 'unitSkin(transformed, uN); transformed -= uN * 0.018; transformed = mix(i0.xyz, transformed, i2.w);');
+    s.vertexShader = s.vertexShader.replace('unitSkin(transformed, uN);', 'unitSkin(transformed, uN); transformed -= uN * 0.018; transformed = mix(i0.xyz, transformed, uCast);');
   };
-  m.customProgramCacheKey = () => 'fpUnitShade';
+  m.customProgramCacheKey = () => (skin ? 'fpUnitShadeFoot' : 'fpUnitShade');
   return m;
 }
 
@@ -329,6 +362,8 @@ function makeRec() {
     acc: 0, step: 0, was: 0, snap: true, gx: 0, gz: 0, gy: 0, slope: 0,              // son pozdan beri geçen süre; hemen poz iste; zeminin son okunduğu yer
     wind: 0, target: 0, dir: 1, hitAt: -1e9, hurtAt: 0, stunAt: 0, cd: 900, striking: false, hurt: 0, skill: 0, flash: 0, hpGhost: 1, barT: 0,
     dead: false, deadAt: 0, kx: 0, kz: 0, lod: 1, dist: 0, show: false, cast: 0,          // lod: 2 yakın, 1 orta, 0 uzak; cast: gölge 0..1
+    goneAt: 0, lies: false, fall: 'death',          // bedenin gömülüp biteceği an; yerde kalanlardan mı; düşüş klibi
+    cut: false, rest: false, hd: new Float32Array(13),      // başı koptu mu; baş durdu mu; başın yeri, hızı, dönüşü (kuaterniyon), dönme hızı
   };
 }
 
@@ -345,6 +380,7 @@ function spawnRec(u) {
   r.wind = r.target = 0; r.dir = 1;
   r.clip = ''; r.w = 0; r.phase = r.rnd; r.hitAt = r.atkAt = -1e9; r.striking = r.dead = false; r.state = '';
   r.hurt = r.skill = r.flash = r.barT = 0; r.lod = 1; r.dist = 0; r.show = false;
+  r.cut = r.lies = false; r.fall = 'death';
   r.ac = r.bc = null; r.acc = r.rnd * RATE_T[3]; r.snap = true;                              // pozlar aynı kareye yığılmasın
   r.hpGhost = u.mhp > 0 ? u.hp / u.mhp : 1;
   r.y = r.gy = ground(r.x, r.z); r.gx = r.x; r.gz = r.z; r.slope = r.lift = 0;
@@ -353,15 +389,78 @@ function spawnRec(u) {
   return r;
 }
 
-/** Yerdeki (kx, kz) yönünde savrularak düşer; güç 0 ise olduğu yere yıkılır */
-function die(r, kx, kz, power) {
+/** Yerdeki (kx, kz) yönünde savrularak düşer; güç 0 ise olduğu yere yıkılır. cut: baş koptu (sunucu karar verir) */
+function die(r, kx, kz, power, cut) {
   if (r.dead) return;
-  const d = hypot(kx, kz);
+  const d = hypot(kx, kz), foot = r.def.skin !== null, C = r.def.clips;
   r.dead = r.snap = true; r.deadAt = fp.now;
+  r.cut = foot && !!cut && level() === 2;
+  if (r.cut) power *= 0.35;                             // başı kopan beden savrulmaz, olduğu yere çöker
   r.kx = d > 0.01 ? kx / d * power : 0; r.kz = d > 0.01 ? kz / d * power : 0;
   r.sx = r.x; r.sz = r.z; r.ex = r.ez = 0;
-  if (power > 0) r.sYaw = Math.atan2(r.kx, r.kz);     // darbenin geldiği yöne dönük savrulur
+  r.fall = C.death2 && (r.cut || power <= 0) ? 'death2' : 'death';
+  if (power > 0 && !r.cut) r.sYaw = Math.atan2(r.kx, r.kz);     // darbenin geldiği yöne dönük savrulur
   r.flash = Math.max(r.flash, power > 0 ? 0.8 : 0.3);
+  r.lies = foot && level() > 0 && lieMax() > 0;
+  r.goneAt = r.deadAt + (r.lies ? LIE_SEC : CORPSE_SEC) * 1000;
+  if (r.lies && ++lying > lieMax()) thin();
+  if (r.cut) behead(r, d > 0.01 ? kx / d : Math.sin(r.yaw), d > 0.01 ? kz / d : Math.cos(r.yaw));
+}
+
+const lieMax = () => { const q = ctxRef.quality; return LIE_MAX[q.min ? 3 : q.tier === 'eco' ? 2 : q.tier === 'balanced' ? 1 : 0]; };
+
+/** Yerdeki ölüler sınırı aştı: en eskisi toprağa karışır */
+function thin() {
+  let old = null;
+  for (let i = 0; i < list.length; i++) { const r = list[i]; if (r.dead && r.lies && r.goneAt - now > SINK_SEC * 1000 && (!old || r.deadAt < old.deadAt)) old = r; }
+  if (old) { old.lies = false; lying--; old.goneAt = Math.min(old.goneAt, Math.max(now, old.deadAt + 2500) + SINK_SEC * 1000); }
+}
+
+/** Boynun dünyadaki yeri ve ekseni: iskeletin o anki pozundan (gölgelendiriciyle aynı hesap). out: [x, y, z, yukarı x, y, z] */
+function neckAt(r, out) {
+  const D = r.def, a = D.anim, p = D.skin?.neck;
+  if (!p || !r.ac) return false;
+  const o = (Math.max(0, r.A0) * D.bones + D.neckB) * 12, q = (Math.max(0, r.A1) * D.bones + D.neckB) * 12, t = r.tA, s = Math.sin(r.yaw), k = Math.cos(r.yaw);
+  const e = (i) => a[o + i] * (1 - t) + a[q + i] * t;
+  const x = e(0) * p[0] + e(1) * p[1] + e(2) * p[2] + e(3), y = e(4) * p[0] + e(5) * p[1] + e(6) * p[2] + e(7), z = e(8) * p[0] + e(9) * p[1] + e(10) * p[2] + e(11);
+  out[0] = r.x + k * x + s * z; out[1] = r.y + y; out[2] = r.z + k * z - s * x;
+  out[3] = k * e(1) + s * e(9); out[4] = e(5); out[5] = k * e(9) - s * e(1);
+  return true;
+}
+
+/** Baş, darbenin gittiği yana döne döne uçar; boyundan kan fışkırır (gore.js) */
+const neck = new Float32Array(6);
+function behead(r, dx, dz) {
+  const h = r.hd, s = Math.sin(r.yaw / 2), a = r.rnd * 6.28, v = 0.8 + 0.7 * r.rnd;
+  if (!neckAt(r, neck)) { neck[0] = r.x; neck[1] = r.y + r.def.skin.neck[1]; neck[2] = r.z; }
+  h[0] = neck[0]; h[1] = neck[1] + 0.09; h[2] = neck[2];
+  h[3] = dx * v + Math.cos(a) * 0.3; h[4] = 1.5 + 0.8 * r.rnd; h[5] = dz * v + Math.sin(a) * 0.3;
+  h[6] = 0; h[7] = s; h[8] = 0; h[9] = Math.cos(r.yaw / 2);
+  h[10] = dz * 9 + Math.cos(a) * 3; h[11] = (r.rnd - 0.5) * 8; h[12] = -dx * 9 + Math.sin(a) * 3;
+  r.rest = false;
+  ctxRef.gore?.open(r, dx, dz);
+}
+
+/** Küre gibi seker, yuvarlanır, sürtünmeyle durur */
+function rollHead(r) {
+  const h = r.hd, n = Math.min(4, Math.ceil(dt / 0.008)), e = dt / n;
+  for (let i = 0; i < n; i++) {
+    h[4] -= G * e; h[0] += h[3] * e; h[1] += h[4] * e; h[2] += h[5] * e;
+    const w = hypot(h[10], h[11], h[12]), y = ground(h[0], h[2]) + HEAD_R;
+    if (w > 1e-4) {                                    // dönüşü ilerlet
+      const c = Math.cos(w * e / 2), s = Math.sin(w * e / 2) / w, ax = h[10] * s, ay = h[11] * s, az = h[12] * s, x = h[6], q = h[7], z = h[8], u = h[9];
+      h[6] = c * x + ax * u + ay * z - az * q; h[7] = c * q + ay * u + az * x - ax * z; h[8] = c * z + az * u + ax * q - ay * x; h[9] = c * u - ax * x - ay * q - az * z;
+    }
+    if (h[1] > y) continue;
+    h[1] = y;
+    if (h[4] < 0) h[4] = h[4] < -0.35 ? -0.34 * h[4] : 0;
+    const f = Math.min(1, 28 * e), k = Math.exp(-2.6 * e);
+    h[10] += (h[5] / HEAD_R - h[10]) * f; h[11] -= h[11] * f; h[12] += (-h[3] / HEAD_R - h[12]) * f;
+    h[3] *= k; h[5] *= k;
+    if (Math.abs(h[3]) + Math.abs(h[5]) < 0.06 && h[4] === 0) { h[3] = h[5] = 0; r.rest = true; break; }
+  }
+  const l = 1 / Math.sqrt(h[6] * h[6] + h[7] * h[7] + h[8] * h[8] + h[9] * h[9]);
+  h[6] *= l; h[7] *= l; h[8] *= l; h[9] *= l;
 }
 
 function owner(id) {
@@ -419,7 +518,8 @@ function onState(st, ctx) {
     r.seen = packetNo;
     if (r.dead) {                                     // öldü sandık ama sunucuda yaşıyor
       if (fp.now - r.deadAt < 700) continue;
-      r.dead = false; r.clip = '';
+      r.dead = r.cut = false; r.clip = '';
+      if (r.lies) { r.lies = false; lying--; }
     }
     const own = owner(u.o);
     r.owner = u.o; r.own = own; r.rel = own.rel;
@@ -489,7 +589,7 @@ function onEvent(ev) {
     case 'melee': r = byId.get(ev.a); if (r && r.kind === ev.kind) strike(r); break;
     case 'proj': if (ev.kind === 'arrow' && (r = byId.get(ev.a)) && r.kind === 'archer') strike(r); break;
     case 'death':
-      if ((r = fallen(ev.id))) die(r, (ev.kx || 0) / LX, (ev.ky || 0) / LY, ev.kx || ev.ky ? 1.5 : 0);
+      if ((r = fallen(ev.id))) die(r, (ev.kx || 0) / LX, (ev.ky || 0) / LY, ev.kx || ev.ky ? 1.5 : 0, ev.cut);
       break;
     case 'fpSwing': if ((r = byId.get(ev.unitId))) strike(r); break;
     case 'quake': if ((r = byId.get(ev.unitId))) strike(r); break;
@@ -507,7 +607,7 @@ function onHit(h) {
   const dx = r.x - fp.p.x, dz = r.z - fp.p.z, d = hypot(dx, dz) || 1;
   r.hp = Math.max(0, r.hp - (h.dmg || 0));
   r.barT = 4; r.flash = 1;
-  if (h.kill) { die(r, dx, dz, h.heavy ? 2.6 : 1.7); return; }
+  if (h.kill) { die(r, dx, dz, h.heavy ? 2.6 : 1.7, h.cut); return; }
   startHurt(r);
   const k = (h.heavy ? 0.5 : 0.28) / d;             // geri sendeler, sonra yerini alır
   r.ex += dx * k; r.ez += dz * k;
@@ -584,7 +684,7 @@ function animate(r) {
   const D = r.def, C = D.clips, step = r.acc;
   r.step = step; r.was = r.at01; r.acc = 0; r.snap = false;      // kayıtta: kesirli değiştirge her çağrıda bellek ayırır
   if (r.w > 0) fadeOld(r);
-  if (r.dead) { if (!setClip(r, 'death', 0.09, true)) { keepClip(r); return; } r.at01 = (now - r.deadAt) / 1000 / C.death.dur; setFrames(r, C.death); return; }
+  if (r.dead) { if (!setClip(r, r.fall, 0.09, true)) { keepClip(r); return; } r.at01 = (now - r.deadAt) / 1000 / C[r.fall].dur; setFrames(r, C[r.fall]); return; }
   if (r.hurt > 0) {
     r.hurt -= step;
     if (!setClip(r, 'hurt', 0.06, true)) { keepClip(r); return; }
@@ -649,9 +749,10 @@ function move(r) {
     const t = (now - r.deadAt) / 1000, e = 1 - Math.exp(-t * 5);
     r.x = r.sx + r.kx * e; r.z = r.sz + r.kz * e;
     const hop = Math.abs(r.kx) + Math.abs(r.kz) > 0 && t < 0.4 ? Math.sin(t / 0.4 * Math.PI) * 0.22 : 0;
-    r.lift = hop - Math.max(0, t - CORPSE_SEC + SINK_SEC) / SINK_SEC * 0.7;
+    r.lift = hop - Math.max(0, SINK_SEC - (r.goneAt - now) / 1000) / SINK_SEC * 0.7;
     r.yaw = dampAngle(r.yaw, r.sYaw, 14, dt);
     r.speed = 0;
+    if (r.cut && !r.rest) rollHead(r);
     return;
   }
   const t = Math.min(0.32, (now - r.at) / 1000 - LEAD_MS / 1000), ox = r.x, oz = r.z, e = hypot(r.ex, r.ez);
@@ -671,14 +772,25 @@ function write(r, set) {
   const o = set.n * F, a = set.data, c = r.own;
   a[o] = r.x; a[o + 1] = r.y; a[o + 2] = r.z; a[o + 3] = r.yaw;
   a[o + 4] = r.A0; a[o + 5] = r.A1; a[o + 6] = r.dist > 60 ? 0 : r.tA; a[o + 7] = r.w * r.w * (3 - 2 * r.w);
-  a[o + 8] = r.B0; a[o + 9] = r.B1; a[o + 10] = r.tB; a[o + 11] = set === r.def.shade ? r.cast : 2 + Math.floor(r.rnd * 250) + 0.99 * r.flash * r.flash;   // 2 + örnek tohumu (0..250) + darbe parlaması: units_mat.js ayırır
+  a[o + 8] = r.B0; a[o + 9] = r.B1; a[o + 10] = r.tB; a[o + 11] = set === r.def.shade ? r.cast - (r.cut ? 2 : 0) : (r.cut ? 514 : 2) + Math.floor(r.rnd * 250) + 0.99 * r.flash * r.flash;   // 2 + örnek tohumu (0..250) + darbe parlaması: units_mat.js ayırır
   a[o + 12] = c.r; a[o + 13] = c.g; a[o + 14] = c.b; a[o + 15] = r.dead ? 0 : r.rel === ENEMY ? r.def.rim : 0.55;
+  set.n++;
+}
+
+/** Kopan baş: aynı ağın yalnız baş köşeleri (units_mat.js), ayrı çizim çağrısı açmaz */
+function writeHead(r, set) {
+  if (set.n >= set.cap) return;
+  const o = set.n * F, a = set.data, h = r.hd, c = r.own;
+  a[o] = h[0]; a[o + 1] = h[1] + Math.min(0, r.lift); a[o + 2] = h[2]; a[o + 3] = 0;
+  a[o + 4] = h[6]; a[o + 5] = h[7]; a[o + 6] = h[8]; a[o + 7] = h[9];
+  a[o + 8] = a[o + 9] = a[o + 10] = 0; a[o + 11] = set === r.def.shade ? r.cast - 4 : 1026 + Math.floor(r.rnd * 250);
+  a[o + 12] = c.r; a[o + 13] = c.g; a[o + 14] = c.b; a[o + 15] = 0;
   set.n++;
 }
 
 function mark(r) {
   if (marks.n === marks.cap || !r.show) return;
-  const sink = r.dead ? clamp01((CORPSE_SEC - (now - r.deadAt) / 1000) / SINK_SEC) : 1;
+  const sink = r.dead ? clamp01((r.goneAt - now) / 1000 / SINK_SEC) * (r.lies ? 0.6 : 1) : 1;
   const o = marks.n++ * 8, a = marks.data;
   a[o] = r.x; a[o + 1] = r.y + 0.035 + r.dist * 0.0012; a[o + 2] = r.z; a[o + 3] = r.def.w * 1.35;
   a[o + 4] = 0.01; a[o + 5] = 0.012; a[o + 6] = 0.02;
@@ -741,8 +853,9 @@ function update(ctx) {
 
   for (let i = list.length - 1; i >= 0; i--) {
     const r = list[i];
-    if (r.seen < 0 && !r.dead) die(r, 0, 0, 0);         // ölüm olayı gelmedi (olay sınırı, elenme): sessizce düşer
-    if (r.dead && now - r.deadAt > CORPSE_SEC * 1000) {
+    if (r.seen < 0 && !r.dead) die(r, 0, 0, 0, false);         // ölüm olayı gelmedi (olay sınırı, elenme): sessizce düşer
+    if (r.dead && now > r.goneAt) {
+      if (r.lies) { r.lies = false; lying--; }
       if (byId.get(r.id) === r) byId.delete(r.id);
       list[i] = list[list.length - 1]; list.pop();
       free.push(r);
@@ -778,13 +891,14 @@ function update(ctx) {
     if (r.show && (r.snap || !was || r.acc >= RATE_T[d < RATE_D[0] ? 0 : d < RATE_D[1] ? 1 : d < RATE_D[2] ? 2 : 3] - 0.004) || r.acc > RATE_T[3]) animate(r);
     if (!r.show) continue;
     const D = r.def, hero = r.kind === 'commander';
-    r.lod = d < near * (r.lod === 2 ? 1.1 : 1) * (hero ? 0.6 : 1) && hi < CAP_HI ? 2 : d > Q.unitFarDist * (r.lod === 0 ? 0.92 : 1) * (hero ? 1.6 : 1) ? 0 : 1;
+    r.lod = d < near * (r.lod === 2 ? 1.1 : 1) * (hero || r.dead ? 0.6 : 1) && hi < CAP_HI ? 2 : d > Q.unitFarDist * (r.lod === 0 ? 0.92 : 1) * (hero ? 1.6 : 1) ? 0 : 1;
     if (r.lod === 2) hi++;
     const s = r.lod === 2 ? D.hi : r.lod === 1 ? D.lo : D.far;
     // Gerçek gölge sınıra yaklaşırken yere yatar, yer dairesi koyulaşır: kademe geçişi görünmez
     r.cast = d < shadowEnd ? 1 - smoothstep(shadowEnd * 0.72, shadowEnd, d) : 0;
     if (s.n < s.cap) write(r, s);
     if (r.cast > 0.02 && D.shade.n < CAP_SHADOW) write(r, D.shade);
+    if (r.cut) { writeHead(r, s); if (r.cast > 0.02) writeHead(r, D.shade); }
     mark(r);
     if (!r.dead) label(r);
   }
@@ -849,6 +963,7 @@ const units = {
     for (const k in defs) {
       const D = defs[k];
       D.tex.dispose();
+      for (const m in D.maps) D.maps[m].dispose();
       for (const s of [D.hi, D.lo, D.far, D.shade]) { s.mesh.geometry.dispose(); s.mesh.material.dispose(); s.mesh.customDepthMaterial?.dispose(); s.mesh.removeFromParent(); }
       delete defs[k];
     }
@@ -873,6 +988,7 @@ const units = {
   },
 
   get(id) { const r = byId.get(id); return r && !r.dead ? r : null; },
+  neckAt,
 
   screenHead(id) {
     const r = byId.get(id), cam = ctxRef.camera, el = ctxRef.canvas;
@@ -890,13 +1006,13 @@ const units = {
   stats() {
     let hi = 0, lo = 0, uzak = 0, golge = 0;
     for (const k in defs) { hi += defs[k].hi.n; lo += defs[k].lo.n; uzak += defs[k].far.n; golge += defs[k].shade.n; }
-    return { units: list.length, hi, lo, far: uzak, shade: golge, plates: plates.n, hiScale, hidden: seen.hidden };
+    return { units: list.length, hi, lo, far: uzak, shade: golge, lying, plates: plates.n, hiScale, hidden: seen.hidden };
   },
 };
 
 function clearUnits() {
   for (let i = 0; i < list.length; i++) free.push(list[i]);
-  list.length = 0;
+  list.length = lying = 0;
   byId.clear();
   lastElapsed = 0;
 }

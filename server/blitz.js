@@ -24,6 +24,7 @@ const {
   getStructureUpgradeSpec,
   UPKEEP_PER_UNIT,
 } = require('./economy_config');
+const { beheads } = require('./heroes/behead');
 const Heroes = require('./heroes');
 const FpCombat = require('./heroes/fp_combat');
 const FpCrowd = require('./heroes/fp_crowd');
@@ -4662,7 +4663,7 @@ class BlitzContinent {
     return dmg;
   }
 
-  _applyUnitDamage(attacker, target, rawDmg, isRanged = false, projKind = 'arrow', { charged = false, isCleave = false } = {}) {
+  _applyUnitDamage(attacker, target, rawDmg, isRanged = false, projKind = 'arrow', { charged = false, isCleave = false, blow = '' } = {}) {
     if (!target || target.hp <= 0) return 0;
     let dmg;
     if (isCleave) {
@@ -4732,6 +4733,9 @@ class BlitzContinent {
     if (target.hp <= 0) {
       const heavy = charged || !!attacker?.hero;
       const kd = heavy ? Math.hypot(target.wx - attacker.wx, target.wy - attacker.wy) || 1 : 1;
+      // Yönetilen komutanın darbesini fp_combat.js bildirir (blow); ötekilerde yalnız atlı hücumu ve kahraman savuruşu sayılır
+      const cut = !isRanged && beheads(target, blow || (attacker?.ctl ? '' : charged && attacker.kind === 'knight' ? 'strong' : attacker?.hero ? 'sweep' : ''));
+      if (cut) target.beheaded = true;
       this._pushEvent({
         type: 'death',
         id: target.id,
@@ -4741,6 +4745,7 @@ class BlitzContinent {
         y: Number(target.wy.toFixed(1)),
         // Ağır vuruşla ölen geriye savrulur (yön)
         ...(heavy ? { kx: Number(((target.wx - attacker.wx) / kd).toFixed(2)), ky: Number(((target.wy - attacker.wy) / kd).toFixed(2)) } : null),
+        ...(cut ? { cut: 'head' } : null),       // yalnız görüntü (heroes/behead.js)
       }, true);                                  // olay tavanına takılırsa asker düşmeden yok olur
       this.stats.onUnitDeath(this, attacker, target, { charged });
       if (target.ownerId === 'wild' && attacker && attacker.ownerId && attacker.ownerId !== 'wild') {
