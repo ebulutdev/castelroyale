@@ -4863,9 +4863,12 @@ class BlitzContinent {
       this._pushEvent({
         type: 'structDestroyed',
         code: st.code,
+        o: owner.id, by: attacker?.ownerId || null,
+        // Kale düşünce ittifak aynı tikte çözülür: istemci o anki müttefikleri buradan bilir
+        ...(st.code === 99 ? { allies: [...this.players.values()].filter((p) => p !== owner && p.teamId === owner.teamId).map((p) => p.id) } : null),
         x: Number(sp.lx.toFixed(1)),
         y: Number(sp.ly.toFixed(1)),
-      });
+      }, st.code === 99);
 
       const killer = attacker ? this.players.get(attacker.ownerId) : null;
       if (killer && !killer.eliminatedAt) {

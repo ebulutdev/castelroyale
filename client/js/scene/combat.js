@@ -314,7 +314,7 @@ export default {
       } else if (ev.type === 'heroSpawn' || ev.type === 'heroDown') {
         if (ev.ownerId === store.myPlayerId) {
           const name = UNIT_LABELS[ev.kind] || 'Kahraman';
-          if (ev.type === 'heroDown') store.onToast?.(`${name} düştü! ${ev.respawnIn || 0} sn sonra Ana Kalede yeniden doğacak`, { dur: 3600 });
+          if (ev.type === 'heroDown') store.onHeroDown?.(name, ev.respawnIn || 0);
           else {
             const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
             if (inView(wx, wy)) {
@@ -392,6 +392,7 @@ export default {
           this.cameras.main.shake(120, 0.0025);
           this._playSfxThrottled('crumble', 350);
         }
+        store.onStructFall?.(ev);
       } else if (ev.type === 'warcry') {
         const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
         if (inView(wx, wy)) {
@@ -422,10 +423,10 @@ export default {
         if (ev.ownerId === store.myPlayerId) {
           const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
           this.raidAlerts.push({ x: wx, y: wy, t: 0, dur: 4.5 });
-          // Oyuncu zaten oraya bakıyorsa yalnız haritadaki halka yeter
+          // Oyuncu zaten oraya bakıyorsa haber sessiz verilir
           const seen = cam.zoom >= 0.14 && wx > view.x && wx < view.right && wy > view.y && wy < view.bottom;
-          if (!seen) store.onUnderAttack?.(ev);
-        }
+          store.onUnderAttack?.(ev, !seen);
+        } else store.onUnderAttack?.(ev);
       } else if (ev.type === 'zoneChanged') {
         const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
         if (ev.ownerId === store.myPlayerId && inView(wx, wy)) {

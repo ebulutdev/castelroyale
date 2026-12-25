@@ -94,6 +94,8 @@ export const store = {
   onDemolishChanged: () => {},
   onWolfRaid: () => {},
   onUnderAttack: () => {},
+  onStructFall: () => {},
+  onHeroDown: () => {},
   onZoneChanged: () => {},
   onFinale: () => {},
   finale: false,

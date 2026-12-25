@@ -3108,3 +3108,30 @@ html[data-sade] #palette .cat.has::before, html[data-sade] #palette .cat.has .me
   font-variant-numeric: tabular-nums;
 }
 #sanatNotu b { color: var(--norse-brass-hi); }
+
+/* ============================================================================
+   OYUN HABERLERİ (#news, js/news.js): üst ortada küçük, tek satır, kısa süreli. İki bakışta da aynı
+   ============================================================================ */
+#news {
+  position: absolute; z-index: 49; left: 50%; top: calc(var(--st) + 52px); transform: translateX(-50%); pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: calc(100% - 24px);
+  font: 700 clamp(11.5px, calc(6px + .72vh), 16px)/1 var(--font-ui); transition: transform .18s ease;
+}
+#toast.on ~ #news { transform: translate(-50%, 44px); }
+#app:not(.mode-playing) #news { display: none; }
+#news div {
+  --c: #e6dcc3; display: none; align-items: center; gap: .5em; max-width: 100%; height: 2em; padding: 0 .8em 0 .6em; white-space: nowrap;
+  color: #f3ead2; background: rgba(14, 22, 31, .84); border-radius: .35em; box-shadow: inset 0 0 0 1px rgba(213, 174, 94, .38), inset .2em 0 0 var(--c), 0 2px 6px rgba(0, 0, 0, .35);
+}
+#news .on { display: flex; animation: newsIn .2s ease-out; }
+#news .danger { --c: #ff5b43; } #news .gain { --c: #ffd76a; } #news .ally { --c: #7fe08c; }
+#news svg { flex: none; width: 1.05em; height: 1.05em; fill: var(--c); }
+#news b { overflow: hidden; text-overflow: ellipsis; line-height: 1.4; font-weight: 800; color: var(--c); }
+#news .dost b { color: #7fe08c; }          /* ad müttefikin: saldıranla karışmasın */
+#news b:empty { display: none; }
+#app:not(.mode-fp) #news .git { pointer-events: auto; cursor: pointer; }
+#app:not(.mode-fp) #news .git:hover { background: #263747; }
+#app.mode-fp #news { top: calc(48px + 7.4vh); }
+@keyframes newsIn { from { opacity: 0; transform: translateY(-6px); } }
+@media (max-width: 780px) { #news { top: calc(var(--st) + 76px); } }
+@media (prefers-reduced-motion: reduce) { #news .on { animation: none; } }

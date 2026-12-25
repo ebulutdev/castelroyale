@@ -61,14 +61,15 @@ class MatchStats {
     if (!this.biggest || f.deaths > this.biggest.deaths) this.biggest = f;
   }
 
-  /** Oyuncunun toprağına başka bir krallık vurdu: bölge başına seyrek uyarı */
+  /** Bir krallığın toprağına başka bir krallık vurdu: bölge başına seyrek uyarı. Botunki yalnız insan müttefiki varsa yollanır */
   onHomeHit(c, attacker, ownerId, zoneId, x, y, isCastle = false) {
     if (!attacker?.ownerId || attacker.ownerId === 'wild' || attacker.ownerId === ownerId) return;
     const owner = c.players.get(ownerId);
-    if (!owner || owner.isBot || owner.eliminatedAt || c.zoneOwners[zoneId] !== ownerId) return;
+    if (!owner || owner.eliminatedAt || c.zoneOwners[zoneId] !== ownerId) return;
     const key = `${ownerId}:${isCastle ? 'castle' : zoneId}`;
     if ((this.alertAt.get(key) ?? -Infinity) > c.elapsed - ALERT_CD_SEC) return;
     this.alertAt.set(key, c.elapsed);
+    if (owner.isBot && ![...c.players.values()].some((p) => !p.isBot && !p.eliminatedAt && p.teamId === owner.teamId)) return;
     c._pushEvent({
       type: 'underAttack', ownerId, by: attacker.ownerId, zoneId, castle: isCastle ? 1 : 0,
       x: Number(x.toFixed(1)), y: Number(y.toFixed(1)),

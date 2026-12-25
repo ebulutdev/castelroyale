@@ -86,6 +86,29 @@ test('toprağına vurulan oyuncu seyrek aralıkla uyarılır', () => {
   w.done();
 });
 
+test('müttefik botun toprağına vurulunca insan oyuncuya haber gider, müttefiksiz botunki yollanmaz', () => {
+  const w = makeWorld(); const { c, A, B, hero } = w;
+  const hit = () => { c.stats.alertAt.clear(); c.pendingEvents.length = 0; c._applyUnitDamage(near(c, A, 'soldier', hero(B), 20, 0), near(c, B, 'soldier', hero(B), 10, 0), 5); return c.pendingEvents.filter((e) => e.type === 'underAttack').length; };
+  B.isBot = true;
+  assert.strictEqual(hit(), 0);
+  const C = c._createPlayerEntity({ id: 'pC', token: 'tok_pC', nickname: 'pC', color: '#00ff00', isBot: false, slotIndex: 2 });
+  C.teamId = B.teamId;
+  assert.strictEqual(hit(), 1);
+  w.done();
+});
+
+test('yıkılan kalenin olayı sahibini ve yıkanı taşır, olay kuyruğu doluyken de yollanır', () => {
+  const w = makeWorld(); const { c, A, B, hero } = w;
+  const fort = B.structures.find((s) => s.code === 99);
+  const C = c._createPlayerEntity({ id: 'pC', token: 'tok_pC', nickname: 'pC', color: '#00ff00', isBot: false, slotIndex: 2 });
+  C.teamId = B.teamId;
+  while (c.pendingEvents.length < 80) c.pendingEvents.push({ type: 'melee' });
+  c._applyStructureDamage(hero(A), B, fort, 1e6);
+  const ev = c.pendingEvents.filter((e) => e.type === 'structDestroyed');
+  assert.deepStrictEqual(ev.map((e) => [e.code, e.o, e.by, e.allies]), [[99, B.id, A.id, [C.id]]]);
+  w.done();
+});
+
 test('öldürme puanı kalıcıdır, finalde fethedilen bölge iki kat sayılır', () => {
   const w = makeWorld(); const { c, A, B, hero } = w;
   const v = near(c, B, 'soldier', hero(A), 10, 0), k = near(c, A, 'soldier', hero(A), 20, 0);
