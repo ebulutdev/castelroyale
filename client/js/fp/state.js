@@ -35,6 +35,7 @@ export const fp = {
     skill: '',          // bu karede basılan yetenek: 'warcry' | 'shieldwall' | 'quake' | 'rally' | 'breach' | ''
     orderEdge: '',      // bu karede basılan ordu emri: 'follow' | 'behind' | 'flank' | 'surround' | 'charge' | 'hold' | 'retreat' | 'reform' | ''
     filterCycleEdge: false,             // bu karede T'ye basıldı: emri alacak sınıf değişir
+    mapEdge: false,     // bu karede M'ye basıldı: bütün harita açılır / kapanır (hud.js)
     yawRate: 0, pitchRate: 0,           // rad/sn, silah salınımı için
   },
 

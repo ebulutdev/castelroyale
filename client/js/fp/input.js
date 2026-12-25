@@ -2,7 +2,8 @@
 // Olaylar yalnız biriktirir; hepsi karede bir kez update içinde uygulanır (attackEdge, blockEdge tam bir kare true kalır).
 // fp.in.skill: bu karede basılan yetenek ('warcry' | 'shieldwall' | 'quake' | 'rally' | 'breach'), yoksa ''.
 //   Okuyan skills.js.
-// fp.in.orderEdge: bu karede basılan ordu emri; fp.in.filterCycleEdge: emri alacak sınıf değişsin. İkisini de hud.js okur.
+// fp.in.orderEdge: bu karede basılan ordu emri; fp.in.filterCycleEdge: emri alacak sınıf değişsin;
+//   fp.in.mapEdge: M, bütün harita açılsın / kapansın. Üçünü de hud.js okur.
 // Tab (fp.in.tactical) fareyi serbest bırakır: arayüz düğmelerine tıklanır, bakış ve silah durur, yürüyüş ve tuşlar sürer.
 // Dinleyiciler enter'da eklenir, exit'te kalkar; çıkışta basılı kalanların artığını kuşbakışından önce afterKey/afterMouse yutar.
 import { fp, MODE } from './state.js';
@@ -35,7 +36,7 @@ let raw = true;                 // unadjustedMovement destekleniyor
 let rejects = 0, retry = 0, askedAt = 0, rejectAt = 0, openAt = 0;   // openAt: ESC'den sonra kilidin yeniden istenebileceği an
 let dx = 0, dy = 0, lastMove = 0, ignoreUntil = 0;
 let edgeA = false, edgeB = false, skill = '', skill2 = '';     // skill2: aynı karede basılan ikinci yetenek, sonraki kareye
-let order = '', nextKind = false;
+let order = '', nextKind = false, mapKey = false;
 let btn = 0, ctrl = false, wanted = false, calmUntil = 0;       // basılı fare düğmeleri; Ctrl basılı; çıkışı oyuncu istedi
 fp.in.skill = '';
 let sens = clamp(Number(read()) || 1, 0.2, 5);
@@ -54,10 +55,10 @@ function release() {
   dx = dy = 0;
   edgeA = edgeB = false;
   skill = skill2 = order = '';
-  nextKind = cursor = false;
+  nextKind = mapKey = cursor = false;
   const i = fp.in;
   i.skill = i.orderEdge = '';
-  i.tactical = i.filterCycleEdge = false;
+  i.tactical = i.filterCycleEdge = i.mapEdge = false;
   i.active = i.run = i.attack = i.attackEdge = i.block = i.blockEdge = false;
   i.fwd = i.right = i.yawRate = i.pitchRate = 0;
 }
@@ -208,6 +209,7 @@ function onKey(e) {
     if (o) order = o; else nextKind = true;
     return;
   }
+  if (e.code === 'KeyM') { eat(e); if (!e.repeat && !e.metaKey) mapKey = true; return; }
   if (e.code === 'Tab' && !ctrl && !e.altKey) { eat(e); if (!e.repeat) setCursor(!cursor); return; }
   if (MOVE.has(e.code)) { down.add(e.code); eat(e); return; }
   // [ ve ]: fiziksel yerinden (Türkçe düzende ğ ü) ya da yazdığı işaretten
@@ -278,7 +280,7 @@ export default {
       dx = dy = 0;
       edgeA = edgeB = false;
       skill = skill2 = order = i.skill = i.orderEdge = '';
-      nextKind = i.filterCycleEdge = false;
+      nextKind = mapKey = i.filterCycleEdge = i.mapEdge = false;
       i.fwd = i.right = i.yawRate = i.pitchRate = 0;
       i.run = i.attackEdge = i.blockEdge = false;
       return;
@@ -298,9 +300,9 @@ export default {
     i.run = held('ShiftLeft', 'ShiftRight') === 1;
     i.attackEdge = edgeA; i.blockEdge = edgeB;
     i.skill = skill; skill = skill2; skill2 = '';
-    i.orderEdge = order; i.filterCycleEdge = nextKind;
+    i.orderEdge = order; i.filterCycleEdge = nextKind; i.mapEdge = mapKey;
     order = '';
-    edgeA = edgeB = nextKind = false;
+    edgeA = edgeB = nextKind = mapKey = false;
   },
 
   exit() {
