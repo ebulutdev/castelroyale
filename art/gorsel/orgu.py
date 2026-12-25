@@ -113,12 +113,24 @@ def pencere_isigi(guc): mal('cam').node_tree.nodes['guc'].outputs[0].default_val
 
 
 # ================================================================ toplayıcı
+SADE = False          # fp_yapi.py açar
+
+
 class Yapi:
     def __init__(s, ad, tohum=1, takim=(.020, .055, .175)):
         s.ad, s.r, s.B, s.hasar, s.yanik, s.takim, s.isik, s.say = ad, np.random.default_rng(tohum), {}, [], [], np.array(takim), [], 0
         s.cati = 'kiremit'; s.kay = np.zeros(3); s.don = 0.0                     # yapının dünyadaki yeri ve dönüşü (derece)
+        s.D = [] if SADE else None                                                # komutan gözünün sade gövdesi: [(malzeme, V, F üçgen, tür)]
 
-    def ekle(s, mat, V, F, yer, on=.5, iki=.5, leke=0.0, uv=None, boya=None):
+    def dus(s, mat, V, F, tur='kutu'):
+        """Sade gövdeye üçgen ekler. tur: 'kutu' (her adacık bir parça), 'deri' (yüzey), sayı (o kadar üçgene sadeleşecek ham ağ)"""
+        F = np.asarray(F, np.int64)
+        if s.D is None or not len(F): return
+        if F.shape[1] == 4: F = np.concatenate([F[:, :3], F[:, [0, 2, 3]]]); F = F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 0] != F[:, 2])]
+        s.D.append((mat, np.array(V, np.float32), F, tur))
+
+    def ekle(s, mat, V, F, yer, on=.5, iki=.5, leke=0.0, uv=None, boya=None, dus=True):
+        if dus is not False and s.D is not None: q = np.asarray(V); s.dus(mat, q, F, 30 + int(900 * float(np.linalg.norm(np.ptp(q, 0))) ** 1.4) if dus is True else dus)
         n = len(V); b = s.B.setdefault(mat, dict(V=[], F=[], Y=[], A=[], U=[], C=[], n=0)); f = lambda x: np.broadcast_to(np.asarray(x, np.float32), (n,))
         b['V'].append(np.asarray(V, np.float32)); b['F'].append(np.asarray(F, np.int64) + b['n']); b['n'] += n; b['Y'].append(np.asarray(yer, np.float32) * O)
         b['A'].append(np.stack([f(on), f(iki), f(leke)], 1)); b['U'].append(np.asarray(uv if uv is not None else np.asarray(yer)[:, [0, 2]], np.float32) * O); b['C'].append(np.broadcast_to(np.asarray(boya if boya is not None else (.5, .5, .5), np.float32), (n, 3)))
@@ -143,6 +155,7 @@ class Yapi:
             if ad == 'bez': C = np.concatenate(b['C']); A.new('boya', 'FLOAT_COLOR', 'POINT').data.foreach_set('color', np.c_[C, np.ones(len(C))].astype(np.float32).ravel())
             U = np.concatenate(b['U']); me.uv_layers.new(name='metre').data.foreach_set('uv', U[F.ravel()].astype(np.float32).ravel()); me.materials.append(mal(ad))
             o = bpy.data.objects.new(f'{s.ad}_{ad}', me); kol.objects.link(o); o['iki_yuz'] = 1; L.append(o); s.say += m
+        if s.D is not None: s.D = [(q, V @ D.T + s.kay, F, t) for q, V, F, t in s.D]
         return L
 
 
@@ -197,7 +210,64 @@ def kalip(nu, nw, nv, arka):
     A = np.stack([E[i][0][G[:, i]] for i in range(3)], 1); B = np.stack([E[i][1][G[:, i]] for i in range(3)], 1); _kalip[k] = (A, B, np.concatenate(F)); return _kalip[k]
 
 
-def blok(Y, mat, c, h, f, r=.010, bol=(2, 1, 1), arka=False, puruz=.0045, frek=11.0, oyna=.6, egim=0.0, on=None, iki=None, leke=None, dik=False, bic=None):
+def _sade_kalip(n, arka, pah=False):
+    """Düz kutu yüzeyi: eksen başına n dilim; pah: kenarları kırık (kaya)"""
+    k = ('s', *n, arka, pah)
+    if k in _kalip: return _kalip[k]
+    E = [np.array([-1, -1, 1, 1.]) if pah else np.linspace(-1, 1, q + 1) for q in n]; B = [np.array([0, 1, -1, 0.]) if pah else 0 * e for e in E]; N = [len(e) for e in E]; no = -np.ones(N, int); G = np.stack(np.meshgrid(*[np.arange(q) for q in N], indexing='ij'), -1).reshape(-1, 3)
+    G = G[np.any((G == 0) | (G == np.array(N) - 1), 1)]; no[tuple(G.T)] = np.arange(len(G)); F = []
+    for e in range(3):
+        a, b = [(1, 2), (2, 0), (0, 1)][e]
+        for yon in (0, 1):
+            if e == 1 and yon == 0 and not arka: continue
+            I, J = np.meshgrid(np.arange(N[a] - 1), np.arange(N[b] - 1), indexing='ij'); I, J = I.ravel(), J.ravel(); q = []
+            for di, dj in ((0, 0), (1, 0), (1, 1), (0, 1)): p = np.zeros((len(I), 3), int); p[:, e] = yon * (N[e] - 1); p[:, a] = I + di; p[:, b] = J + dj; q.append(no[tuple(p.T)])
+            q = np.stack(q, 1); F.append(q if yon else q[:, ::-1])
+    _kalip[k] = tuple(np.stack([Q_[i][G[:, i]] for i in range(3)], 1) for Q_ in (E, B)) + (np.concatenate(F),); return _kalip[k]
+
+
+def dilim(g, a, b, tol=.0035, en=20):
+    """g(t) eğrisi (t: a..b, çok noktalı) kaç düz parçayla tol içinde kalır"""
+    for n in (1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 24, 28):
+        t = np.linspace(a, b, n + 1); m = (t[1:] + t[:-1]) / 2; P = g(t); hata = np.linalg.norm(g(m) - (P[..., 1:, :] + P[..., :-1, :]) / 2, axis=-1).max()
+        if hata < tol or n >= en: return n
+
+
+def deri(Y, f, u0, u1, v0, v1, w, delik=(), ust=None, mat='tas', yon=1, tol=.005, tur='deri'):
+    """Sade gövdenin yüzeyi: tek tek taş ya da kiremit yerine bütün duvar/çatı. Açıklıklar kesilir, eğri yüz gerektiği kadar bölünür"""
+    if Y.D is None: return
+    from mathutils import Vector
+    from mathutils.geometry import delaunay_2d_cdt
+    K = lambda u, v: f(np.asarray(u, float), 0 * np.asarray(u, float) + w, np.asarray(v, float)); S = np.linspace(0, 1, 5)
+    nu = dilim(lambda t: np.stack([K(t, 0 * t + v0 + (v1 - v0) * q) for q in (.02, .5, .98)]), u0, u1, tol); nv = dilim(lambda t: np.stack([K(0 * t + u0 + (u1 - u0) * q, t) for q in (0, .37, .75)]), v0, v1, tol)
+    sinir = (lambda v: ust(v)) if ust else (lambda v: (u0, u1)); P, E = [], []
+    def yol(L, kapali=False):
+        n = len(P); P.extend((float(np.clip(x, u0 - 9, u1 + 9)), float(np.clip(y, v0, v1))) for x, y in L); E.extend((n + i, n + i + 1) for i in range(len(L) - 1))
+        if kapali: E.append((n + len(L) - 1, n))
+    vs = np.linspace(v0, v1, 9 if ust else 2); ab = [sinir(v) for v in vs]; yol([(a, v) for (a, _), v in zip(ab, vs)] + [(b, v) for (_, b), v in zip(ab[::-1], vs[::-1])], True)
+    for u in np.linspace(u0, u1, nu + 1)[1:-1]: yol([(u, v0), (u, v1)])
+    for v in np.linspace(v0, v1, nv + 1)[1:-1]: a, b = sinir(v); yol([(a, v), (b, v)])
+    ek = .020
+    for d in delik:
+        if d.v1 + ek <= v0 or d.v0 - ek >= v1: continue
+        g = d.g + ek; t = d.v1 + ek - g if d.kemer else d.v1 + ek; yol([(d.u - g, d.v0 - ek), (d.u - g, t)] + ([(d.u - g * math.cos(a), t + g * math.sin(a)) for a in np.linspace(0, math.pi, 7)[1:-1]] if d.kemer else []) + [(d.u + g, t), (d.u + g, d.v0 - ek)], True)
+    V, _, F, *_ = delaunay_2d_cdt([Vector(p) for p in P], E, [], 0, 1e-5); V = np.array([v[:] for v in V]); F = np.array([q for q in F if len(q) == 3], int)
+    if not len(F): return
+    m = V[F].mean(1); a, b = np.array([sinir(v) for v in m[:, 1]], float).T; kal = (m[:, 0] > a) & (m[:, 0] < b)
+    for d in delik: kal &= ~(np.abs(m[:, 0] - d.u) < d.yari(m[:, 1], ek))
+    F = F[kal]; W = f(V[:, 0], 0 * V[:, 0] + w, V[:, 1]); e = 1e-3; c = V[F].mean(1); d = f(c[:, 0], 0 * c[:, 0] + w + e * yon, c[:, 1]) - f(c[:, 0], 0 * c[:, 0] + w, c[:, 1]); n = np.cross(W[F[:, 1]] - W[F[:, 0]], W[F[:, 2]] - W[F[:, 0]]); t = (n * d).sum(1) < 0; F[t] = F[t][:, ::-1]
+    Y.dus(mat, W, F[np.linalg.norm(n, axis=1) > 1e-9], tur)
+
+
+def dudak(Y, f, u0, u1, v, w0, w1, mat, tol=.005):
+    """Çatı örtüsünün saçaktaki kalınlığı"""
+    if Y.D is None: return
+    n = dilim(lambda t: f(t, 0 * t + w0, 0 * t + v)[None], u0, u1, tol); u = np.linspace(u0, u1, n + 1); V = np.vstack([f(u, 0 * u + w0, 0 * u + v), f(u, 0 * u + w1, 0 * u + v)]); i = np.arange(n); F = np.stack([i, i + 1, i + n + 2, i + n + 1], 1); d = f(u[:1], 0 * u[:1] + w0, 0 * u[:1] + v - .001) - V[:1]
+    if (np.cross(V[1] - V[0], V[n + 1] - V[0]) * d[0]).sum() < 0: F = F[:, ::-1]
+    Y.dus(mat, V, F, 'deri')
+
+
+def blok(Y, mat, c, h, f, r=.010, bol=(2, 1, 1), arka=False, puruz=.0045, frek=11.0, oyna=.6, egim=0.0, on=None, iki=None, leke=None, dik=False, bic=None, dus=True):
     """c, h (n×3): merkez ve yarı boy (u, w, v). oyna: küçük rasgele dönme (derece). leke(u, v): yağmur izi. dik: damar u yönünde. bic(P, c, h) → P: biçim bozma"""
     c, h = np.atleast_2d(np.asarray(c, float)), np.atleast_2d(np.asarray(h, float)); n = len(c)
     if not n: return
@@ -208,15 +278,47 @@ def blok(Y, mat, c, h, f, r=.010, bol=(2, 1, 1), arka=False, puruz=.0045, frek=1
     P = A[None] * H + B[None] * rr; C = np.clip(P, -(H - rr), H - rr); d = P - C; l = np.linalg.norm(d, axis=2, keepdims=True) + 1e-9; N = d / l; P = C + N * rr
     if egim: P[..., 1] -= egim * P[..., 2] / H[..., 2]
     if bic: P = bic(P, c[:, None, :], H)
+    t = np.radians(g.normal(0, oyna, (n, 3)))[:, None] if oyna else None
+    if Y.D is not None and dus: _sade_kutu(Y, mat, c, h, f, rr, arka, egim, bic, t)
     if oyna:
-        t = np.radians(g.normal(0, oyna, (n, 3)))[:, None]; P = P + np.stack([-t[..., 2] * P[..., 2] + t[..., 1] * P[..., 1], -t[..., 0] * P[..., 2] - t[..., 1] * P[..., 0], t[..., 2] * P[..., 0] + t[..., 0] * P[..., 1]], -1)
+        P = P + np.stack([-t[..., 2] * P[..., 2] + t[..., 1] * P[..., 1], -t[..., 0] * P[..., 2] - t[..., 1] * P[..., 0], t[..., 2] * P[..., 0] + t[..., 0] * P[..., 1]], -1)
     q = (P + c[:, None]).reshape(-1, 3); k = np.repeat(g.random((n, 3)) * 40, K, 0)
     if puruz:
         s = q + k; kose = 1 + .9 * (np.abs(d) > rr * .3).sum(2).reshape(-1, 1).clip(1, 3) - .9; e = gurultu(s[:, 0], s[:, 1], s[:, 2], frek, 3, 3) + .45 * gurultu(s[:, 0], s[:, 1], s[:, 2], frek * 3.7, 5, 2); q = q + N.reshape(-1, 3) * (e[:, None] * puruz * kose)
     e = 1e-3; p0 = np.array([[c[0][0], c[0][1], c[0][2]]] * 4) + np.array([[0, 0, 0], [e, 0, 0], [0, e, 0], [0, 0, e]]); J = f(p0[:, 0], p0[:, 1], p0[:, 2]); ters = np.linalg.det(J[1:] - J[0]) < 0
     W = f(q[:, 0], q[:, 1], q[:, 2]); F = (F[:, ::-1] if ters else F)[None] + (np.arange(n) * K)[:, None, None]; yer = q + k * np.array([1, 1, 0 if leke is not None else 1]) * (.0 if leke is not None else 1)
     if dik: yer = yer[:, [1, 2, 0]]
-    Y.ekle(mat, W, F.reshape(-1, 4), yer, np.repeat(on, K), np.repeat(iki, K), leke(q[:, 0], q[:, 2]) if leke is not None else 0.0, uv=q[:, [0, 2]])
+    Y.ekle(mat, W, F.reshape(-1, 4), yer, np.repeat(on, K), np.repeat(iki, K), leke(q[:, 0], q[:, 2]) if leke is not None else 0.0, uv=q[:, [0, 2]], dus=False)
+
+
+def sade(Y, mat, c, h, f, bic=None, en=12, tol=.0045):
+    """Yalnız sade gövdeye düz kutu: tek tek taşların yerine bütün kuşak, diş, kemer"""
+    if Y.D is not None and not Y.hasar: c, h = (np.atleast_2d(np.asarray(q, float)) for q in (c, h)); _sade_kutu(Y, mat, c, h, f, np.zeros((len(c), 1, 1)), True, 0.0, bic, None, en, tol)
+
+
+def _sade_kutu(Y, mat, c, h, f, rr, arka, egim, bic, t, en=12, tol=.0045):
+    """Blokların sade gövdesi: eğri yüzde bölünmüş düz kutu; perçin gibi ufaklar yalnız dokuya pişer"""
+    m = (h.max(1) > .013) & (np.sort(h, 1)[:, 1] > .0032)
+    if not m.any(): return
+    c, h, rr = c[m], h[m], rr[m]; t = t[m] if t is not None else None; n = len(c); pah = arka and mat == 'moloz' and float((rr[:, 0, 0] / h.min(1)).min()) > .24 and float(h.max()) > .045 and float((h.min(1) / h.max(1)).max()) > .42        # yalnız küpe yakın taş
+    def uret(A, B, c, h, rr, t):
+        H = h[:, None, :]; P = np.broadcast_to(A[None] * H, (len(c), len(A), 3)).copy()
+        if pah: P = P + B[None] * rr; C = np.clip(P, -(H - rr), H - rr); d = P - C; P = C + d / (np.linalg.norm(d, axis=2, keepdims=True) + 1e-9) * rr
+        if egim: P[..., 1] -= egim * P[..., 2] / H[..., 2]
+        if bic: P = bic(P, c[:, None, :], H)
+        if t is not None: P = P + np.stack([-t[..., 2] * P[..., 2] + t[..., 1] * P[..., 1], -t[..., 0] * P[..., 2] - t[..., 1] * P[..., 0], t[..., 2] * P[..., 0] + t[..., 0] * P[..., 1]], -1)
+        q = (P + c[:, None]).reshape(-1, 3); return f(q[:, 0], q[:, 1], q[:, 2]).reshape(len(c), len(A), 3)
+    i = int(h.max(1).argmax()); N = [1, 1, 1]
+    if not pah:
+        for e in range(3):
+            def g(x):
+                L = []
+                for a in (-1, 1):
+                    for b in (-1, 1): A = np.empty((len(x), 3)); A[:, e] = x; A[:, (e + 1) % 3] = a; A[:, (e + 2) % 3] = b; L.append(uret(A, 0 * A, c[i:i + 1], h[i:i + 1], rr[i:i + 1], None)[0])
+                return np.stack(L)
+            N[e] = dilim(g, -1, 1, tol, en)
+    A, B, F = _sade_kalip(N, arka, pah); W = uret(A, B, c, h, rr, t); K = len(A); p = W[i][F]; n_ = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]); ters = float((n_ * (p.mean(1) - W[i].mean(0))).sum()) < 0
+    Y.dus(mat, W.reshape(-1, 3), ((F[:, ::-1] if ters else F)[None] + (np.arange(n) * K)[:, None, None]).reshape(-1, 4), 'kutu')
 
 
 # ================================================================ duvar
@@ -250,18 +352,19 @@ def or_(Y, f, L, v0, v1, mat='tas', sira=(.070, .118), en=(.090, .245), derz=.00
         v += h
     if C:
         C, H = np.array(C), np.array(H); H[:, 0] = np.maximum(H[:, 0], .006); C[:, 1] = -derin / 2 + cik * (g.random(len(C)) - .35) * 1.6; lek = (lambda u, z: np.clip(sum((q * np.clip(1 - (t - z) / b, 0, 1) * (z < t + .02) for t, b, q in akis), 0 * z), 0, 1)) if akis else (lambda u, z: 0 * z)
-        blok(Y, mat, C, H, f, r, (2, 1, 1), puruz=puruz, leke=lek, oyna=oyna)
-    if zemin: sirt(Y, f, 0, L, v0, v1, -derz * 1.35 - .004, delik, mat=zemin, ust=ust)
+        blok(Y, mat, C, H, f, r, (2, 1, 1), puruz=puruz, leke=lek, oyna=oyna, dus=False); deri(Y, f, 0, L, v0, v1, .002, delik, ust, mat)
+    if zemin: sirt(Y, f, 0, L, v0, v1, -derz * 1.35 - .004, delik, mat=zemin, ust=ust, dus=False)
 
 
-def sirt(Y, f, u0, u1, v0, v1, w, delik=(), adim=.045, mat='harc', ust=None):
+def sirt(Y, f, u0, u1, v0, v1, w, delik=(), adim=.045, mat='harc', ust=None, dus=True):
     """Taşların arkasındaki harç yüzeyi: deliklerde ve hasarda açık"""
     n, m = max(2, int((u1 - u0) / adim)), max(2, int((v1 - v0) / adim)); u, v = np.linspace(u0, u1, n + 1), np.linspace(v0, v1, m + 1); U, V = np.meshgrid(u, v); U, V = U.ravel(), V.ravel()
     q = w + .0035 * gurultu(U, V, U * 0, 13, 4, 3); P = f(U, q, V); i = np.arange((n + 1) * m).reshape(m, n + 1)[:, :-1].ravel(); F = np.stack([i, i + 1, i + n + 2, i + n + 1], 1); cu, cv = U[F].mean(1), V[F].mean(1); kal = np.ones(len(F), bool)
     for d in delik: kal &= ~(np.abs(cu - d.u) < d.yari(cv, d.c * .45))
     if ust: a, b = np.array([ust(z) for z in cv]).T; kal &= (cu > a) & (cu < b)
     if Y.hasar: kal &= ~Y.dusen(P[F].mean(1))
-    Y.ekle(mat, P, F[kal], np.stack([U, q, V], 1), .5, .5)
+    Y.ekle(mat, P, F[kal], np.stack([U, q, V], 1), .5, .5, dus=False)
+    if dus: deri(Y, f, u0, u1, v0, v1, w, delik, ust, mat)
 
 
 def sira_blok(Y, f, L, v, h, dis, derin, mat='tas2', en=(.20, .34), r=.012, akis=None, puruz=.004, u0=0.0, bic=None):
@@ -269,7 +372,7 @@ def sira_blok(Y, f, L, v, h, dis, derin, mat='tas2', en=(.20, .34), r=.012, akis
     g = Y.r; C, H = [], []; x = u0
     while x < u0 + L - 1e-4:
         e = en[0] + (en[1] - en[0]) * g.random(); e = u0 + L - x if u0 + L - x - e < en[0] * .7 else e; C.append((x + e / 2, dis - derin / 2, v + h / 2)); H.append((e / 2 - .0025, derin / 2, h / 2)); x += e
-    blok(Y, mat, C, H, f, r, (2, 1, 1), arka=True, puruz=puruz, leke=(lambda u, z: 0 * u + (akis or 0)), oyna=.35, bic=bic)
+    blok(Y, mat, C, H, f, r, (2, 1, 1), arka=True, puruz=puruz, leke=(lambda u, z: 0 * u + (akis or 0)), oyna=.35, bic=bic, dus=False); sade(Y, mat, (u0 + L / 2, dis - derin / 2, v + h / 2), (L / 2 - .0025, derin / 2, h / 2), f, bic, 28, .006)
 
 
 def kose(Y, x, y, sx, sy, v0, v1, sev=None, boy=(.20, .115), h=(.095, .135), mat='tas2', dis=.0055):
@@ -287,10 +390,10 @@ def kemer(Y, f, d, kal=.070, derin=.10, dis=.010, n=None, mat='tas2', r=.008):
         v, i = d.v0, 0
         while v < vs - 1e-4:
             h = min(.075 + .035 * r_.random(), vs - v); h = vs - v if vs - v - h < .04 else h; e = kal * (1.25 if i % 2 else .85); C.append((d.u + s * (g + e / 2), dis - derin / 2, v + h / 2)); H.append((e / 2, derin / 2, h / 2 - .0022)); v += h; i += 1
-    blok(Y, mat, C, H, f, r, (1, 1, 1), arka=True, puruz=.0035, oyna=.25)
+    blok(Y, mat, C, H, f, r, (1, 1, 1), arka=True, puruz=.0035, oyna=.25, dus=False); sade(Y, mat, [(d.u + s * (g + kal * .525), dis - derin / 2, (d.v0 + vs) / 2) for s in (-1, 1)], np.tile([kal * .525, derin / 2, (vs - d.v0) / 2], (2, 1)), f)
     if d.kemer:
         n = n or max(5, int(math.pi * g / .055) | 1); a = (np.arange(n) + .5) / n * math.pi; gm = g + kal / 2; kemer_f = lambda u, w, v: f(d.u + (gm + v) * np.cos(u / gm), w, vs + (gm + v) * np.sin(u / gm)); kk = kal * np.where(np.arange(n) == n // 2, 1.28, 1.0)
-        blok(Y, mat, np.stack([a * gm, 0 * a + dis - derin / 2 + (.006 * (np.arange(n) == n // 2)), (kk - kal) / 2], 1), np.stack([0 * a + math.pi * gm / n / 2 - .0022, 0 * a + derin / 2, kk / 2], 1), kemer_f, r, (1, 1, 1), arka=True, puruz=.0032, oyna=.2)
+        blok(Y, mat, np.stack([a * gm, 0 * a + dis - derin / 2 + (.006 * (np.arange(n) == n // 2)), (kk - kal) / 2], 1), np.stack([0 * a + math.pi * gm / n / 2 - .0022, 0 * a + derin / 2, kk / 2], 1), kemer_f, r, (1, 1, 1), arka=True, puruz=.0032, oyna=.2, dus=False); sade(Y, mat, (math.pi * gm / 2, dis - derin / 2, 0), (math.pi * gm / 2, derin / 2, kal / 2), kemer_f, en=8, tol=.004)
     else: blok(Y, mat, [(d.u, dis - derin / 2, d.v1 + kal * .55)], [(g + kal * 1.15, derin / 2, kal * .55)], f, r, (3, 1, 1), arka=True, puruz=.004, oyna=.2)
     blok(Y, mat, [(d.u, dis + .012 - derin / 2, d.v0 - .020)], [(g + kal * .95, derin / 2 + .012, .020)], f, r, (3, 1, 1), arka=True, puruz=.003, oyna=.2)
 
@@ -304,8 +407,9 @@ def pencere(Y, f, d, derin=.13, parmak=True, dolu='cam', **k):
     """Çerçeve, derin yan yüzler, ışıklı cam ve demir parmaklık"""
     if Y.hasar and Y.dusen(f(np.array([d.u]), np.array([0.]), np.array([(d.v0 + d.v1) / 2])))[0]: return
     kemer(Y, f, d, **k); P = _yol(d); P = np.vstack([P, P[:1]]); m = len(P); W = np.linspace(.0, -derin, 5); U = np.tile(P[:, 0], 5); V = np.tile(P[:, 1], 5); w = np.repeat(W, m); i = np.arange(m * 4).reshape(4, m)[:, :-1].ravel()
-    Y.ekle('harc', f(U, w, V), np.stack([i, i + 1, i + m + 1, i + m], 1), np.stack([U, w, V], 1))
-    q = np.vstack([P[:-1], [[d.u, (d.v0 + d.v1) / 2]]]); n = len(q); j = np.arange(n - 1); w = np.full(n, -derin + .002); Y.ekle(dolu, f(q[:, 0], w, q[:, 1]), np.stack([j, (j + 1) % (n - 1), np.full(n - 1, n - 1), np.full(n - 1, n - 1)], 1), np.stack([q[:, 0], w, q[:, 1]], 1), Y.r.random(), .5)
+    Y.ekle('harc', f(U, w, V), np.stack([i, i + 1, i + m + 1, i + m], 1), np.stack([U, w, V], 1), dus=False)
+    if Y.D is not None: p = _yol(d, 8); p = np.vstack([p, p[:1]]); n = len(p); j = np.arange(n - 1); Y.dus('harc', np.vstack([f(p[:, 0], 0 * p[:, 0], p[:, 1]), f(p[:, 0], 0 * p[:, 0] - derin, p[:, 1])]), np.stack([j, j + 1, j + n + 1, j + n], 1), 'deri')
+    q = np.vstack([P[:-1], [[d.u, (d.v0 + d.v1) / 2]]]); n = len(q); j = np.arange(n - 1); w = np.full(n, -derin + .002); Y.ekle(dolu, f(q[:, 0], w, q[:, 1]), np.stack([j, (j + 1) % (n - 1), np.full(n - 1, n - 1), np.full(n - 1, n - 1)], 1), np.stack([q[:, 0], w, q[:, 1]], 1), Y.r.random(), .5, dus='deri')
     if d.isik: Y.isik.append((f(np.array([d.u]), np.array([.05]), np.array([(d.v0 + d.v1) / 2]))[0], d.g))
     if parmak:
         h = d.v1 - d.v0; C = [(d.u, -derin * .55, (d.v0 + d.v1) / 2)]; H = [(.0042, .0042, h / 2)]
@@ -324,7 +428,7 @@ def mazgal(Y, f, L, v, h=.215, en=.175, bosluk=.115, dis=0.0, derin=.115, alt=.1
             for a, b in ([(0, kes), (kes, 1)] if kes else [(0, 1)]): C.append((u - e / 2 + (a + b) / 2 * e, dis - derin / 2, z + hh / 2)); H.append(((b - a) * e / 2 - .002, derin / 2, hh / 2 - .002))
             z += hh
         S.append((u, dis - derin / 2, z + .018)); T.append((e / 2 + .010, derin / 2 + .013, .019))
-    blok(Y, mat, C, H, f, .010, (2, 1, 1), arka=True, puruz=.0046, oyna=.6, leke=lambda u, z: 0 * u + .35)
+    blok(Y, mat, C, H, f, .010, (2, 1, 1), arka=True, puruz=.0046, oyna=.6, leke=lambda u, z: 0 * u + .35, dus=False); k = np.array(S); k[:, 2] = v + h / 2; sade(Y, mat, k, np.tile([e / 2 - .002, derin / 2, h / 2 - .001], (n, 1)), f, tol=.006)
     if sapka: blok(Y, 'tas2', S, T, f, .010, (2, 2, 1), arka=True, puruz=.0038, oyna=.7, leke=lambda u, z: 0 * u + .15, bic=lambda P, c, H: P + np.stack([0 * P[..., 0], 0 * P[..., 0], np.where(P[..., 2] > 0, .022 * (1 - np.abs(P[..., 1] / H[..., 1]) ** 1.5), 0)], -1))
     return v + h + .04
 
@@ -345,7 +449,8 @@ def kiremit(Y, f, S, genis, adim=.062, en=.070, mat=None, kal=.0060, seyrek=.012
         if L < .012: continue
         m = max(1, int(round(L / en))); e = L / m; k = np.arange(-1 if i % 2 else 0, m) + (.5 if i % 2 else 0); u0, u1 = np.maximum(a + k * e, a), np.minimum(a + (k + 1) * e, b); t = u1 - u0 > e * .12; u0, u1 = u0[t], u1[t]; q = len(u0); ek = g.normal(0, .0042, q)
         C.append(np.stack([(u0 + u1) / 2 + g.normal(0, .0012, q), kal * 1.9 + g.random(q) * .0035, np.full(q, v) - adim * .28 + ek], 1)); H.append(np.stack([(u1 - u0) / 2 - .0016, np.full(q, kal * .5) * (.8 + .5 * g.random(q)), np.full(q, adim * .86) + ek * .5], 1))
-    C, H = np.vstack(C), np.vstack(H); t = g.random(len(C)) > seyrek; blok(Y, mat, C[t], H[t], f, .0024, (2, 1, 2), arka=True, puruz=.0021, frek=26, oyna=.9, egim=kal * 1.25)
+    C, H = np.vstack(C), np.vstack(H); t = g.random(len(C)) > seyrek; blok(Y, mat, C[t], H[t], f, .0024, (2, 1, 2), arka=True, puruz=.0021, frek=26, oyna=.9, egim=kal * 1.25, dus=False)
+    if Y.D is not None: a, b = genis(-adim * .55); deri(Y, f, min(a, genis(S)[0]), max(b, genis(S)[1]), -adim * .55, S, kal * 1.9 + .0045, (), genis, mat); dudak(Y, f, a, b, -adim * .55, kal * 1.9 + .0045, -.003, mat)
 
 
 def kulah(Y, c, z, R, H, sacak=.10, kat=None, adim=.062, uc=True, bayrak=None):
@@ -359,8 +464,9 @@ def kulah(Y, c, z, R, H, sacak=.10, kat=None, adim=.062, uc=True, bayrak=None):
         v = (i + .5) * S / n; q = float(rn(v)); m = max(7, int(round(2 * math.pi * q / .068)))
         if q < .018: continue
         L = 2 * math.pi * q; e = L / m; u = (np.arange(m) + .5 * (i % 2) + g.random() * .2) * e; ek = g.normal(0, .0042, m); k = g.random(m) > .010
-        blok(Y, Y.cati, np.stack([u + g.normal(0, .001, m), .0112 + g.random(m) * .0035, v - adim * .28 + ek], 1)[k], np.stack([np.full(m, e / 2 - .0014), .0030 * (.8 + .5 * g.random(m)), np.full(m, adim * .86)], 1)[k], yuz(q), .0024, (2, 1, 2), arka=True, puruz=.0021, frek=26, oyna=.7, egim=.0075)
-    dis_, F = _donel(np.r_[r - .004], zt - .004, 48, c); Y.ekle('ahsap1', dis_, F, dis_); ic, F = _donel(np.array([.02, R * (1 + sacak) - .012]), np.array([z + .03, z - .30 * sacak * R - .012]), 48, c); Y.ekle('ahsap1', ic, F, ic)
+        blok(Y, Y.cati, np.stack([u + g.normal(0, .001, m), .0112 + g.random(m) * .0035, v - adim * .28 + ek], 1)[k], np.stack([np.full(m, e / 2 - .0014), .0030 * (.8 + .5 * g.random(m)), np.full(m, adim * .86)], 1)[k], yuz(q), .0024, (2, 1, 2), arka=True, puruz=.0021, frek=26, oyna=.7, egim=.0075, dus=False)
+    if Y.D is not None: fk = yuz(1.0); deri(Y, fk, 0, 2 * math.pi, -.034, S * .97, .0155, mat=Y.cati, tol=.009); dudak(Y, fk, 0, 2 * math.pi, -.034, .0155, -.003, Y.cati, .009)
+    dis_, F = _donel(np.r_[r - .004], zt - .004, 48, c); Y.ekle('ahsap1', dis_, F, dis_, dus=False); ic, F = _donel(np.array([.02, R * (1 + sacak) - .012]), np.array([z + .03, z - .30 * sacak * R - .012]), 48, c); Y.ekle('ahsap1', ic, F, ic, dus=36)
     m = 20; a = np.arange(m) / m * 2 * math.pi
     for q in a: d = np.array([math.cos(q), math.sin(q), 0]); kiris(Y, np.array([*c, z - .035]) + d * (R * .72), np.array([*c, z - .30 * sacak * R - .022]) + d * (R * (1 + sacak) - .012), .017, .022, tur=1)
     tepe = z + H; P = np.array([(.030, -.075), (.024, -.030), (.012, .010), (.020, .028), (.012, .046), (.0055, .055), (.0045, .19), (.0008, .235)]); V, F = _donel(P[:, 0], P[:, 1] + tepe, 14, c); Y.ekle('kursun', V, F, V)
@@ -396,7 +502,7 @@ def kirma(Y, cx, cy, hx, hy, z, H, sacak=.09, mat=None, adim=.062):
     mat = mat or Y.cati
     for (x, y), ex, g, h in (((cx - hx, cy - hy), (1, 0), hy, hx), ((cx + hx, cy - hy), (0, 1), hx, hy), ((cx + hx, cy + hy), (-1, 0), hy, hx), ((cx - hx, cy + hy), (0, -1), hx, hy)):
         k = H / g; n = np.array([ex[1], -ex[0]]); e = np.array(ex); L = 2 * h + 2 * sacak * h / g; o = np.array([x, y]) + n * sacak - e * sacak * h / g; f = egik((*o, z - k * sacak), ex, H + k * sacak, g + sacak, L); S = f.S; gen = lambda v, L=L, S=S: (L / 2 * v / S, L - L / 2 * v / S); kiremit(Y, f, S, gen, adim, mat=mat)
-        u = np.array([0, L, L / 2, L / 2]); v = np.array([0, 0, S, S]); w = np.full(4, -.004); P = f(u, w, v); Y.ekle('ahsap1', P, [[0, 1, 2, 3]], np.stack([u, w, v], 1)); w = w - .018; P = f(u, w, v); Y.ekle('ahsap1', P, [[0, 1, 2, 3]], np.stack([u, w, v], 1))
+        u = np.array([0, L, L / 2, L / 2]); v = np.array([0, 0, S, S]); w = np.full(4, -.004); P = f(u, w, v); Y.ekle('ahsap1', P, [[0, 1, 2, 3]], np.stack([u, w, v], 1), dus=False); w = w - .018; P = f(u, w, v); Y.ekle('ahsap1', P, [[0, 1, 2, 3]], np.stack([u, w, v], 1), dus='deri')
         m = int(S / .075); t = (np.arange(m) + .5) / m; a, b = f(np.zeros(1), np.zeros(1), np.zeros(1))[0], f(np.array([L / 2]), np.zeros(1), np.array([S]))[0]; d = (b - a) / np.linalg.norm(b - a); q = np.cross(d, [0, 0, 1]); q /= np.linalg.norm(q); up = np.cross(q, d); fk = eksen(a, q, up, d); SS = np.linalg.norm(b - a)
         blok(Y, mat, np.stack([0 * t, 0 * t + .026, t * SS], 1), np.tile([.034, .0065, SS / m * .62], (m, 1)), fk, .004, (3, 1, 1), arka=True, puruz=.002, oyna=1.0, egim=.004, bic=lambda P, c, H: P - np.stack([0 * P[..., 0], np.abs(P[..., 0]) * .75, 0 * P[..., 0]], -1))
 
@@ -404,7 +510,8 @@ def kirma(Y, cx, cy, hx, hy, z, H, sacak=.09, mat=None, adim=.062):
 def _levha(Y, f, u0, u1, v0, v1, w, mat, n=6):
     U, V = np.meshgrid(np.linspace(u0, u1, n + 1), np.linspace(v0, v1, n + 1)); U, V = U.ravel(), V.ravel(); q = np.full(len(U), w); P = f(U, q, V); i = np.arange((n + 1) * n).reshape(n, n + 1)[:, :-1].ravel(); F = np.stack([i, i + 1, i + n + 2, i + n + 1], 1)
     if Y.hasar: F = F[~Y.dusen(P[F].mean(1))]
-    Y.ekle(mat, P, F, np.stack([U, q, V], 1)[:, [0, 1, 2]])
+    Y.ekle(mat, P, F, np.stack([U, q, V], 1)[:, [0, 1, 2]], dus=False)
+    if w < -.01: deri(Y, f, u0, u1, v0, v1, w, mat=mat, yon=-1)
 
 
 # ================================================================ ahşap, demir, bez
@@ -450,10 +557,31 @@ def kapi(Y, f, d, w=-.075, kanat=2):
 
 
 def boru(Y, mat, P, r, n=8, renk=None):
-    P = np.asarray(P, float); m = len(P); r = np.broadcast_to(np.asarray(r, float), (m,)); t = np.gradient(P, axis=0); t /= np.linalg.norm(t, axis=1)[:, None] + 1e-12; a = np.empty((m, 3)); u = np.cross(t[0], [0, 0, 1] if abs(t[0][2]) < .9 else [1, 0, 0]); a[0] = u / np.linalg.norm(u)
+    P = np.asarray(P, float); m = len(P); r = np.broadcast_to(np.asarray(r, float), (m,)); _sade_boru(Y, mat, P, r, n); t = np.gradient(P, axis=0); t /= np.linalg.norm(t, axis=1)[:, None] + 1e-12; a = np.empty((m, 3)); u = np.cross(t[0], [0, 0, 1] if abs(t[0][2]) < .9 else [1, 0, 0]); a[0] = u / np.linalg.norm(u)
     for i in range(1, m): u = a[i - 1] - t[i] * (a[i - 1] @ t[i]); a[i] = u / (np.linalg.norm(u) + 1e-12)
     b = np.cross(t, a); w = np.arange(n) / n * 2 * math.pi; V = (P[:, None] + (a[:, None] * np.cos(w)[None, :, None] + b[:, None] * np.sin(w)[None, :, None]) * r[:, None, None]).reshape(-1, 3); i, j = np.meshgrid(np.arange(m - 1), np.arange(n), indexing='ij'); k = (j + 1) % n; yol = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
-    Y.ekle(mat, V, np.stack([i * n + j, i * n + k, (i + 1) * n + k, (i + 1) * n + j], -1).reshape(-1, 4), np.stack([np.tile(np.cos(w), m) * np.repeat(r, n) + P[0, 0], np.tile(np.sin(w), m) * np.repeat(r, n) + P[0, 1], np.repeat(yol, n)], 1), Y.r.random(), Y.r.random())
+    Y.ekle(mat, V, np.stack([i * n + j, i * n + k, (i + 1) * n + k, (i + 1) * n + j], -1).reshape(-1, 4), np.stack([np.tile(np.cos(w), m) * np.repeat(r, n) + P[0, 0], np.tile(np.sin(w), m) * np.repeat(r, n) + P[0, 1], np.repeat(yol, n)], 1), Y.r.random(), Y.r.random(), dus=False)
+
+
+def _sade_boru(Y, mat, P, r, n):
+    """Borunun sade gövdesi: düz giden halkalar atılır, 3-7 kenar. İnce ve sık sarılan ip yalnız dokuya pişer"""
+    m = len(P); R = float(r.max())
+    if Y.D is None or R < .0028 or (mat == 'halat' and m > 10): return
+    tol = max(.0035, R * .22); Q_ = np.c_[P, r]; kal = {0, m - 1}; yig = [(0, m - 1)]
+    while yig:
+        i, j = yig.pop()
+        if j - i < 2: continue
+        t = np.linalg.norm(P[i + 1:j] - P[i], axis=1); L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P[i:j + 1], axis=0), axis=1))]; k = (L[1:-1] / max(L[-1], 1e-9))[:, None]; d = np.linalg.norm(Q_[i + 1:j] - (Q_[i] * (1 - k) + Q_[j] * k), axis=1); q = int(d.argmax())
+        if d[q] > tol: q += i + 1; kal.add(q); yig += [(i, q), (q, j)]
+    i = sorted(kal); P, r = P[i], r[i]; m = len(P); n = min(n, 7 if R > .045 else 6 if R > .02 else 4 if R > .008 else 3)
+    t = np.gradient(P, axis=0); t /= np.linalg.norm(t, axis=1)[:, None] + 1e-12; a = np.empty((m, 3)); u = np.cross(t[0], [0, 0, 1] if abs(t[0][2]) < .9 else [1, 0, 0]); a[0] = u / (np.linalg.norm(u) + 1e-12)
+    for q in range(1, m): u = a[q - 1] - t[q] * (a[q - 1] @ t[q]); a[q] = u / (np.linalg.norm(u) + 1e-12)
+    b = np.cross(t, a); w = np.arange(n) / n * 2 * math.pi; r = r / math.cos(math.pi / n) ** .5; V = (P[:, None] + (a[:, None] * np.cos(w)[None, :, None] + b[:, None] * np.sin(w)[None, :, None]) * r[:, None, None]).reshape(-1, 3); I, J = np.meshgrid(np.arange(m - 1), np.arange(n), indexing='ij'); k = (J + 1) % n
+    F = [np.stack([I * n + J, I * n + k, (I + 1) * n + k, (I + 1) * n + J], -1).reshape(-1, 4)]
+    if R > .008:
+        for q, s_ in ((0, -1), (m - 1, 1)):
+            if r[q] > .003: h = q * n + np.arange(n)[::s_]; F.append(np.stack([np.full(n - 2, h[0]), h[1:-1], h[2:], h[2:]], 1))
+    Y.dus(mat, V, np.concatenate(F), 'kutu')
 
 
 def direk(Y, a, b, r0, r1, tur=1, n=12, sivri=0.0, egri=.004):
@@ -474,8 +602,11 @@ def _arma(x, z, s):
 ALTIN = np.array([.50, .32, .085])
 
 
-def _bez(Y, P, uv, renk, F):
-    Y.ekle('bez', P, F, np.stack([uv[:, 0], uv[:, 0] * 0, uv[:, 1]], 1), .5, .5, uv=uv, boya=renk)
+def _bez(Y, P, uv, renk, F, izgara=None):
+    """izgara: (sütun, satır, sade sütun, sade satır): komutan gözünün seyrek kumaşı aynı köşelerden seçilir"""
+    Y.ekle('bez', P, F, np.stack([uv[:, 0], uv[:, 0] * 0, uv[:, 1]], 1), .5, .5, uv=uv, boya=renk, dus=True if izgara is None else False)
+    if izgara and Y.D is not None:
+        n, m, a, b = izgara; I = np.round(np.linspace(0, n, a + 1)).astype(int); J = np.round(np.linspace(0, m, b + 1)).astype(int); no = (J[:, None] * (n + 1) + I[None]).ravel(); i = np.arange((a + 1) * b).reshape(b, a + 1)[:, :-1].ravel(); Y.dus('bez', np.asarray(P)[no], np.stack([i, i + 1, i + a + 2, i + a + 1], 1), 'bez')
 
 
 def flama(Y, o, boy=.42, en=.17, yon=(1, 0), direk_boy=.40, faz=0.0, catal=.36, arma=False):
@@ -486,13 +617,13 @@ def flama(Y, o, boy=.42, en=.17, yon=(1, 0), direk_boy=.40, faz=0.0, catal=.36, 
     dal = .16 * boy * uu ** .8 * np.sin(uu * 8.2 + W * .5 + faz) + .05 * boy * uu * np.sin(uu * 19 + faz * 2 - W * 1.4); dus = -.20 * boy * uu ** 1.6 - .03 * boy * np.sin(uu * 7 + faz); h = en / 2 * (1 - .42 * uu); P = o + d * (uu * boy * .95)[:, None] + y * dal[:, None] + np.array([0, 0, 1.]) * (direk_boy - en / 2 - .012 + W * h + dus)[:, None]
     i = np.arange((n + 1) * m).reshape(m, n + 1)[:, :-1].ravel(); uv = np.stack([uu * boy, W * h], 1); C = np.tile(Y.takim, (len(P), 1)); C[(np.abs(W) > .84)] = ALTIN; C[np.abs(W) < .13] = (.42, .40, .35)
     if arma: a, k_ = _arma(uv[:, 0] - boy * .22, uv[:, 1], en / .30); C[a] = ALTIN; C[k_] = Y.takim * .3
-    _bez(Y, P, uv, C, np.stack([i, i + 1, i + n + 2, i + n + 1], 1))
+    _bez(Y, P, uv, C, np.stack([i, i + 1, i + n + 2, i + n + 1], 1), (n, m, 11, 4))
 
 
 def sancak(Y, f, u, v, en=.24, boy=.52, w=.035, tohum=0):
     """Duvara asılı arma bezi: çubuk, püsküllü alt kenar, hafif dalga"""
     n, m = 60, 110; U, V = np.meshgrid(np.linspace(-1, 1, n + 1), np.linspace(0, 1, m + 1)); U, V = U.ravel(), V.ravel(); alt = 1 - .13 * np.abs(U); q = w + .010 * np.sin(U * 5 + tohum + V * 1.5) * V + .006 * np.sin(U * 11 + V * 4 + tohum); P = f(u + U * en / 2 * (1 - .02 * V), q, v - V * boy * alt)
-    i = np.arange((n + 1) * m).reshape(m, n + 1)[:, :-1].ravel(); x, z = U * en / 2, -V * boy * alt; C = np.tile(Y.takim, (len(P), 1)); C[(np.abs(U) > .86) | (V > .955)] = ALTIN; a, k = _arma(x, z + boy * .43, en / .155); C[a] = ALTIN; C[k] = Y.takim * .3; _bez(Y, P, np.stack([x, z], 1), C, np.stack([i, i + 1, i + n + 2, i + n + 1], 1))
+    i = np.arange((n + 1) * m).reshape(m, n + 1)[:, :-1].ravel(); x, z = U * en / 2, -V * boy * alt; C = np.tile(Y.takim, (len(P), 1)); C[(np.abs(U) > .86) | (V > .955)] = ALTIN; a, k = _arma(x, z + boy * .43, en / .155); C[a] = ALTIN; C[k] = Y.takim * .3; _bez(Y, P, np.stack([x, z], 1), C, np.stack([i, i + 1, i + n + 2, i + n + 1], 1), (n, m, 6, 8))
     a, b = (f(np.array(u + s * (en / 2 + .025)), np.array(w), np.array(v + .004)) for s in (-1, 1)); boru(Y, 'ahsap1', [a, (a + b) / 2, b], .009, 8)
     for s in (-.7, .7): p, q = (f(np.array(u + s * en / 2), np.array(x), np.array(v + .006)) for x in (0.0, w + .012)); boru(Y, 'demir', [p, (p + q) / 2, q], .0045, 6)
 
@@ -538,7 +669,7 @@ def fici(Y, x, y, r=.095, h=.25, z=0.0, yatik=None):
         a = math.radians(yatik); f0 = (lambda u, w, v: np.stack([x + (v - h / 2) * math.cos(a) - (r * (1 - .22 * (2 * v / h - 1) ** 2) + w) * np.cos(u) * math.sin(a), y + (v - h / 2) * math.sin(a) + (r * (1 - .22 * (2 * v / h - 1) ** 2) + w) * np.cos(u) * math.cos(a), z + r + (r * (1 - .22 * (2 * v / h - 1) ** 2) + w) * np.sin(u)], -1))
     u = (np.arange(n) + .5) / n * 2 * math.pi; ot = Y.r.integers(3); blok(Y, f'ahsap{ot}', np.stack([u, 0 * u - .005, 0 * u + h / 2], 1), np.tile([math.pi / n - .010, .007, h / 2], (n, 1)), f0, .002, (1, 1, 7), arka=True, puruz=.0010, frek=20, oyna=0)
     for v in (.10, .30, .70, .90): blok(Y, 'demir', [(0, .0045, h * v)], [(math.pi, .0022, .009)], f0, .0015, (26, 1, 1), arka=True, puruz=0, oyna=0)
-    for v in (.02, .98): t = np.linspace(0, 2 * math.pi, 25)[:-1]; P = np.vstack([f0(t, 0 * t - .012, 0 * t + h * v), f0(np.zeros(1), np.full(1, -r * .78), np.full(1, h * v))]); i = np.arange(24); Y.ekle('ahsap1', P, np.stack([i, (i + 1) % 24, np.full(24, 24), np.full(24, 24)], 1), P)
+    for v in (.02, .98): t = np.linspace(0, 2 * math.pi, 25)[:-1]; P = np.vstack([f0(t, 0 * t - .012, 0 * t + h * v), f0(np.zeros(1), np.full(1, -r * .78), np.full(1, h * v))]); i = np.arange(24); Y.ekle('ahsap1', P, np.stack([i, (i + 1) % 24, np.full(24, 24), np.full(24, 24)], 1), P, dus=False); Y.dus('ahsap1', P[[*range(0, 24, 3), 24]], np.stack([np.arange(8), (np.arange(8) + 1) % 8, np.full(8, 8)], 1), 'deri')
 
 
 def sandik(Y, x, y, a=.20, b=.15, h=.14, don=0.0, z=0.0):
@@ -563,7 +694,7 @@ def ot(Y, x, y, n=26, boy=.10, yay=.05, z=0.0):
     """Ot öbeği: üç basamaklı yapraklar"""
     g = Y.r; a = g.random(n) * 6.283; q = np.abs(g.normal(size=n)) * yay; p = np.stack([x + np.cos(a) * q, y + np.sin(a) * q, np.full(n, z - .004)], 1); L = boy * (.45 + .8 * g.random(n)); b = a + g.normal(size=n) * .9; d = np.stack([np.cos(b), np.sin(b), 0 * b], 1); e = np.stack([-d[:, 1], d[:, 0], 0 * b], 1); y_ = .25 + .6 * g.random(n); V, S = [], []
     for t in (0, .4, .75, 1): w = .0042 * (1 - t * .9) * (.7 + .6 * L / boy); c = p + d * (L * y_ * t * t)[:, None] + np.array([0, 0, 1.]) * (L * (t - y_ * .32 * t ** 3))[:, None]; V += [c - e * w[:, None], c + e * w[:, None]]; S += [np.full(n, t)] * 2
-    V = np.stack(V, 1); K = 8; F = np.array([[0, 1, 3, 2], [2, 3, 5, 4], [4, 5, 7, 6]]); Y.ekle('ot', V.reshape(-1, 3), (F[None] + (np.arange(n) * K)[:, None, None]).reshape(-1, 4), V.reshape(-1, 3), np.repeat(g.random(n), K), np.repeat(g.random(n), K), np.stack(S, 1).ravel())
+    V = np.stack(V, 1); K = 8; F = np.array([[0, 1, 3, 2], [2, 3, 5, 4], [4, 5, 7, 6]]); Y.ekle('ot', V.reshape(-1, 3), (F[None] + (np.arange(n) * K)[:, None, None]).reshape(-1, 4), V.reshape(-1, 3), np.repeat(g.random(n), K), np.repeat(g.random(n), K), np.stack(S, 1).ravel(), dus=False); Y.dus('ot', V[:, [0, 1, 6]].reshape(-1, 3), np.arange(n * 3).reshape(-1, 3), 'yaprak')
 
 
 def ot_ser(Y, sec, n, R, boy=(.06, .13)):

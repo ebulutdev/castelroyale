@@ -32,7 +32,7 @@ const BIAS = 0.3;                         // arazi bu kadar alçak sayılır (m)
 const REACH = 190;                        // ışının boyu, m
 const TAU = Math.PI * 2;
 // Kalenin her yandan bakışta tamamen dolu görünen gövdesi: yarı en, yükseklik (m; ağlardan ölçüldü), kademe 1..5
-const CORE = [[0.85, 2.8], [0.9, 2.8], [0.9, 3.2], [1.05, 3.6], [1.3, 3.6]];
+const CORE = [[0.6, 2.6], [0.7, 3.0], [0.6, 3.2], [0.8, 3.4], [0.86, 3.4]];
 const MAX_CORES = 16;
 
 const ringD = new Float32Array(RINGS);

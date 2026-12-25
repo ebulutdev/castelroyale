@@ -21,15 +21,10 @@ const ATTIC = {
 /** Eksik direkler (ızgara eksenlerinde): [x, y, alt, üst, yarı kalınlık]. scout_1'in çatısı havada duruyordu */
 const POSTS = {
   scout_1: [[-0.42, -0.42, 1.34, 1.87, 0.045], [0.42, -0.42, 1.34, 1.87, 0.045], [-0.42, 0.42, 1.34, 1.87, 0.045], [0.42, 0.42, 1.34, 1.87, 0.045]],
-  // Korkuluk meşalelerinin sapları (alevler aşağıda, FIRES)
-  def_archer: [[-0.417, 0.417, 1.6, 1.93, 0.02], [0.424, -0.424, 1.6, 1.93, 0.02]], def_double: [[-0.438, 0.438, 2.25, 2.63, 0.02], [0.424, -0.424, 2.25, 2.63, 0.02]],
-  def_catapult: [[-0.467, 0.467, 1.6, 1.91, 0.02], [0.453, -0.453, 1.6, 1.91, 0.02]],
 };
 
 /** Ateşler (model metresi): [x, y, z, alev boyu, modelden çıkarılacak meşale küresinin yarıçapı] */
-export const FIRES = {
-  tower_1: [[-1.3, 0.33, 0.33, 0.3, 0]], tower_2: [[-1.3, 0.33, 0.33, 0.3, 0]], tower_3: [[-1.3, 0.33, 0.33, 0.3, 0]],
-  tower_4: [[-1.3, 0.33, 0.33, 0.3, 0], [-0.33, 0.33, 1.3, 0.3, 0]], tower_5: [[-1.3, 0.33, 0.33, 0.3, 0], [-0.33, 0.33, 1.3, 0.3, 0]],
+const FIRES = {
   camp_knight_5: [[-0.93, 0.28, 0.01, 0.28, 0], [-0.01, 0.28, 0.93, 0.28, 0]],
   camp_cook_1: [[-0.46, 0.1, 0.6, 0.24, 0]], camp_cook_2: [[0.05, 0.08, 0.53, 0.24, 0]], camp_cook_3: [[0.05, 0.08, 0.53, 0.24, 0]],
   camp_cook_4: [[0.05, 0.08, 0.54, 0.24, 0]], camp_cook_5: [[0.02, 0.08, 0.53, 0.24, 0], [0.11, 0.27, 0.86, 0.26, 0]],
@@ -39,16 +34,12 @@ export const FIRES = {
   outpost_1: [[0, 0.5, 0.75, 0.3, 0.15]], outpost_2: [[-0.21, 0.68, 0.48, 0.3, 0.15], [0.21, 0.68, 0.48, 0.3, 0.15]],
   outpost_3: [[-0.1, 0.96, 0.69, 0.26, 0.12], [0.1, 0.96, 0.69, 0.26, 0.12]], outpost_4: [[-0.1, 1.06, 0.74, 0.26, 0.12], [0.1, 1.06, 0.74, 0.26, 0.12]],
   outpost_5: [[-0.19, 1.16, 0.78, 0.28, 0.14], [0.19, 1.16, 0.78, 0.28, 0.14], [0.43, 0.7, 0.9, 0.26, 0.13], [0.9, 0.7, 0.44, 0.26, 0.13]],
-  // Savunma kuleleri: 2B'deki korkuluk meşaleleri (scene.js TOWER_TORCH_MOUNTS) + def_fire'ın mangalı
-  def_archer: [[-0.59, 1.92, 0, 0.24, 0], [0.6, 1.92, 0, 0.24, 0]], def_double: [[-0.62, 2.62, 0, 0.24, 0], [0.6, 2.62, 0, 0.24, 0]],
-  def_catapult: [[-0.66, 1.9, 0, 0.24, 0], [0.64, 1.9, 0, 0.24, 0]], def_fire: [[0, 1.6, -0.31, 0.42, 0], [0.12, 1.7, 0.58, 0.16, 0.14]],
 };
 
 /** Tüten bacaların ağzı (model metresi) */
-export const CHIMNEYS = {
+const CHIMNEYS = {
   camp_cook_1: [-0.12, 1.48, -0.83], camp_cook_2: [0.02, 1.63, -0.97], camp_cook_3: [0, 1.87, -0.97], camp_cook_4: [0, 2.11, -0.97], camp_cook_5: [0, 2.35, -0.99],
   camp_mine_5: [0.71, 2.32, -0.11], lumber_5: [0.283, 2.28, -0.354],
-  tower_1: [0.69, 4.23, 0.06], tower_2: [0.69, 4.47, 0.06], tower_3: [0.69, 4.71, 0.06], tower_4: [0.69, 6.03, 0.06], tower_5: [0.69, 6.27, 0.06],
 };
 
 // ---------------------------------------------------------------- hazırlık
@@ -58,14 +49,14 @@ const codeOf = (T, k) => T[k * 8] * 8 + Math.min(T[k * 8 + 1], 2) * 2 + (T[k * 8
 
 /** Ham paket → köşe listesi; kaynakta kameradan görünmediği için boş kalan yerler tamamlanır */
 function readArrays(pack, name) {
-  const { ext, top } = pack.meta, part = pack.get('part') || new Uint16Array(1e5), T = pack.get('prt') || new Uint8Array(8), pos = pack.get('pos'), nrm = pack.get('nrm'), ex = pack.get('ext'), uv = pack.get('uv'), src = pack.get('idx');
+  const { ext, top, kabartma } = pack.meta, part = pack.get('part') || new Uint16Array(1e5), T = pack.get('prt') || new Uint8Array(8), pos = pack.get('pos'), nrm = pack.get('nrm'), ex = pack.get('ext'), uv = pack.get('uv'), src = pack.get('idx');
   const V = { p: [], n: [], e: [], u: [], k: [] };          // k: köşenin parçası
   const n = pos.length / 3;
   const fires = FIRES[name] || [];
   const P = new Float32Array(pos.length);
   for (let i = 0; i < pos.length; i++) P[i] = pos[i] / 32767 * ext;
   // İnin düz çamur tabanı zeminin altına iner: kenarını eriten saydamlık dışa aktarımda yok, keskin koyu bir daire kalıyordu
-  if (name.startsWith('den')) for (let i = 1; i < P.length; i += 3) if (Math.abs(P[i] - 0.005) < 0.0025) P[i] = -0.4;
+  if (!kabartma && name.startsWith('den')) for (let i = 1; i < P.length; i += 3) if (Math.abs(P[i] - 0.005) < 0.0025) P[i] = -0.4;
   const idx = [], owner = new Int32Array(n).fill(-1), twins = new Map();
   /** İki parçanın paylaştığı köşe ikilenir: malzeme ve kopma bilgisi üçgen boyunca tek olmalı */
   const own = (v, k) => {
@@ -92,7 +83,7 @@ function readArrays(pack, name) {
   };
   for (let t = 0; t < src.length; t += 3) {
     const a = src[t] * 3, b = src[t + 1] * 3, c = src[t + 2] * 3;
-    if (name.startsWith('trap')) {                       // toprak pedi: 3B'de arazi zaten var
+    if (!kabartma && name.startsWith('trap')) {                       // toprak pedi: 3B'de arazi zaten var
       if (Math.max(P[a + 1], P[b + 1], P[c + 1]) < 0.028) continue;
     }
     if (ex[src[t] * 4] < 77) {                           // meşale küresi yerine canlı alev çizilir
@@ -103,7 +94,7 @@ function readArrays(pack, name) {
     }
     const k = part[t / 3], A = own(src[t], k), B = own(src[t + 1], k), C = own(src[t + 2], k);
     idx.push(A, B, C);
-    if (T[k * 8] === 5) idx.push(back(src[t], k), back(src[t + 2], k), back(src[t + 1], k));      // tek yüzlü sancak arkadan da görünsün
+    if (kabartma ? T[k * 8 + 7] : T[k * 8] === 5) idx.push(back(src[t], k), back(src[t + 2], k), back(src[t + 1], k));      // tek yüzlü sancak arkadan da görünsün
   }
   const quad = (pts, normal, uvs, code) => {
     const o = n + V.p.length / 3;
@@ -260,8 +251,8 @@ function burnSpots(A, top) {
 }
 
 /** Uzak kademe: köşeler ızgarada birleştirilir, renk dokudan köşeye pişirilir (~%10 üçgen, dokusuz tek malzeme) */
-function decimate(A, size, texels, tw) {
-  const cell = Math.min(size / 24, 0.115), posOf = new Map(), vertOf = new Map(), remap = new Int32Array(A.n);
+function decimate(A, size, texels, tw, cell = Math.min(size / 24, 0.115)) {
+  const posOf = new Map(), vertOf = new Map(), remap = new Int32Array(A.n);
   const P = [], N = [], C = [], E = [], W = [], count = [], pc = [], px = [], idx = [];
   for (let i = 0; i < A.n; i++) {
     const x = A.pos[i * 3], y = A.pos[i * 3 + 1], z = A.pos[i * 3 + 2];
@@ -350,18 +341,26 @@ async function detail(url) {
   return { data, size: S, layers };
 }
 
-async function prepare(dir, name) {
-  const [pack, bmp] = await Promise.all([loadPack(`${dir}${name}.kfp`), loadBitmap(`${dir}${name}.webp`, { imageOrientation: 'flipY', ...(name.startsWith('wall') ? {} : { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'medium' }) })]);
-  const { top, rad } = pack.meta, A = readArrays(pack, name), tw = bmp.width, g = new OffscreenCanvas(tw, tw).getContext('2d', { willReadFrequently: true });
+/** Dokunun küçük kopyası (uzak kademenin rengi). Aynı dokuyu paylaşan eşyalar bir kez çözer */
+async function smallTexels(url, kept) {
+  const bmp = await loadBitmap(url, { imageOrientation: 'flipY', ...(kept ? {} : { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'medium' }) }), tw = bmp.width, g = new OffscreenCanvas(tw, tw).getContext('2d', { willReadFrequently: true });
   g.drawImage(bmp, 0, 0); bmp.close();
-  return { hi: A, lo: decimate(A, Math.max(top, rad * 2), g.getImageData(0, 0, tw, tw).data, tw), burn: burnSpots(A, top), foot: footprint(A, rad + 0.5), top, rad };
+  return { tw, data: g.getImageData(0, 0, tw, tw).data };
 }
 
-/** { dir, names } → { ad: { hi, lo, burn, foot, top, rad } ya da { fail } } · { detail: adres } → { data, size, layers } */
+const THIN = /^([pky]_|totem|trap|wall_wood)/;       // ince parçalı eşya: kaba ızgarada dallar ve kazıklar parçalanır
+async function prepare(dir, name, sheets) {
+  const pack = await loadPack(`${dir}${name}.kfp`), { top, rad, doku, kabartma, ates, baca } = pack.meta, sheet = doku || name;
+  if (!sheets.has(sheet)) sheets.set(sheet, smallTexels(`${dir}${sheet}.webp`, !kabartma && name.startsWith('wall')));
+  const { tw, data } = await sheets.get(sheet), A = readArrays(pack, name);
+  return { hi: A, lo: decimate(A, Math.max(top, rad * 2), data, tw, THIN.test(name) ? Math.max(0.022, Math.max(top, rad) / 60) : undefined), burn: burnSpots(A, top), foot: footprint(A, rad + 0.5), top, rad, sheet, relief: !!kabartma, fires: kabartma ? ates : FIRES[name] || null, chimney: kabartma ? baca : CHIMNEYS[name] || null };
+}
+
+/** { dir, names } → { ad: { hi, lo, burn, foot, top, rad, sheet, relief, fires, chimney } ya da { fail } } · { detail: adres } → { data, size, layers } */
 export async function build({ dir, names, detail: sheet }) {
   if (sheet) return detail(sheet);
-  const out = {};
-  for (const n of names) out[n] = await prepare(dir, n).catch((e) => ({ fail: String(e?.stack || e) }));
+  const out = {}, sheets = new Map();
+  for (const n of names) out[n] = await prepare(dir, n, sheets).catch((e) => ({ fail: String(e?.stack || e) }));
   return out;
 }
 serve(build);

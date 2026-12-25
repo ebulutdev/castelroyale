@@ -36,6 +36,10 @@ Bağlantı önce three.js için hazırdır (eksen çevirme gerekmez).
   Merkez = hücre merkezi (2×2 kamplarda gx+0.5, gy+0.5). Adlar: `tower_1..5` (kale, kod 99), `camp_{knight,archer,mine,cook}_{1..5}` (11–14), `scout_1..5` (15), `lumber_1..5` (16),
   `outpost_1..5` (17), `wall_{wood,stone}_{post,px,nx,py,ny}` (kod 1, 2), `def_{archer,fire,double,catapult}` (kod 3–6), `den`, `den_ruined`, `totem`, `trap`, `trap_sprung`.
   Kale, kamp, duvar, savunma kulesi ölçek 1; diğerleri 2B oyundaki ölçek × `manifest.blitz_structures[ad].k`.
+  Yeni modeller (`meta.kabartma`): `art/gorsel/fp_yapi.py` ile kuşbakışındaki modelin kendisinden pişer. Nesne uzayı normali `<doku>_n.webp`'dedir;
+  meşale ve baca yerleri `meta.ates`, `meta.baca`; `meta.doku` varsa doku paylaşılır (`esya`, `sur`). Kaleler, savunma kuleleri, surlar, in, totem, kapan ve eşya böyledir.
+- Yapı çevresi (fıçı, araba, patika…): liste kuşbakışıyla ortaktır (`../cevre.js`), `yerlesim.js` → `cevre(ctx, st)`. Eşyayı `structures.js` çizer (kod 0, çarpışmasız),
+  toprak ve taş döşemeyi `yamalar.js` (tek çizim çağrısı; `yama.webp`, `art/gorsel/fp_yama.py`).
   Takım rengi: maske > 0 VE doku maviyse `lum(doku)/lum(ref) × sahip rengi` (doğrusal ref: kumaş .035,.11,.48 · çatı .075,.14,.36 · boya .05,.13,.40).
 - **Harita** `map_<m2|m3|m6|m8>.kfp`: `meta {waterY,hScale=4000,cols,rows,x0,x1,z0,z1,trees:[[x,z,ölçek]]}`, `height` (i2, satır = Z, sütun = X, m = değer/4000).
   `map_<id>_<spring|summer|autumn|frost|winter>.webp` = tepeden zemin rengi (x0..x1 × z0..z1). Aynı adlı `.kfp` = ağaç/kaya/köprü ağı (`pos` f4×3 dünya, `nrm`, `col` sRGB, `idx` u4).
@@ -73,7 +77,7 @@ Her modül `export default` ile şu nesneyi verir (kullanmadığı işlevi yazma
   `quality.tier` üç değerlidir ('high' | 'balanced' | 'eco'); en alt kademede 'eco' kalır ve `quality.min = true` olur. Kademeyle `#define`'ı değişen
   malzeme bunu bildirir: `material.userData.tierDefines = (tier) => ({ ADIM: 4 })`; renderer.js yeni çeşidi geçişten önce arka planda derler.
 
-Kare sırası: input → motion → combat → skills → net → ground → sky → flora → structures → units → viewmodel → juice → dive/camera → render → hud → audio.
+Kare sırası: input → motion → combat → skills → net → ground → sky → flora → yamalar → structures → units → viewmodel → juice → dive/camera → render → hud → audio.
 Bir modül yoksa ya da hata verirse index.js onu atlar ve konsola bir kez yazar; diğerleri çalışmayı sürdürür.
 
 ## 6. Olaylar (`emit/on`)

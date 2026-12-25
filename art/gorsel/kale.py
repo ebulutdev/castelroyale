@@ -333,7 +333,7 @@ def wall_stone_arm(Y, yon='px', L=.5):
             x, b = 0.0, L + son * (1 if i % 2 else -1)
             while x < b - 1e-4: e = .11 + .13 * g.random(); e = b - x if b - x - e < .08 else e; C.append((x + e / 2, -.022 + .006 * (g.random() - .35), v + h / 2)); H.append((e / 2 - .0028, .022, h / 2 - .0028)); x += e
             v += h
-        blok(Y, 'tas', C, H, h_, .0095, (2, 1, 1), puruz=.0044, leke=lambda u, z: np.clip(1 - (.78 - z) / .6, 0, 1) * .7, oyna=.5); sirt(Y, h_, 0, L, -.10, v, -.011)
+        blok(Y, 'tas', C, H, h_, .0095, (2, 1, 1), puruz=.0044, leke=lambda u, z: np.clip(1 - (.78 - z) / .6, 0, 1) * .7, oyna=.5, dus=False); sirt(Y, h_, 0, L, -.10, v, -.011, dus=False); Q.deri(Y, h_, 0, L, -.10, v, .002)
     f = _don2(eksen((0, 0, 0), (1, 0, 0), (0, -1, 0), (0, 0, 1)), der); sira_blok(Y, f, L, .775, .042, kal + .022, 2 * kal + .044, 'tas2', (.15, .22)); C, H = [], []
     for u in (.25, .44): blok(Y, 'tas', [(u, w, z) for w, z in ((.095, .865), (.095, .955))], [(.056 * (.96 + .08 * g.random()), .055, .044)] * 2, f, .010, (2, 1, 1), arka=True, puruz=.0046, oyna=.8, leke=lambda u, z: 0 * u + .3); blok(Y, 'tas2', [(u, .095, 1.012)], [(.066, .068, .016)], f, .008, (2, 2, 1), arka=True, puruz=.003, oyna=.8)
     blok(Y, 'tas', [(u, .095, .835) for u in (.125, .375)], [(.122, .052, .024)] * 2, f, .008, (2, 1, 1), arka=True, puruz=.004, oyna=.3)

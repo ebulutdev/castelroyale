@@ -14,6 +14,7 @@ import { hypot, clamp, damp, lerp } from './mathpool.js';
 import { compute, turn, nextFrame } from './jobs.js';
 import { WIND_X, WIND_Z } from '../weather.js';
 import { RINGS, heightAt, stampMask } from './flora_data.js';
+import { cevre } from './yerlesim.js';
 
 const DIR = new URL('../../assets/fp/', import.meta.url).href;
 const TRAMPLE = 128, TRAMPLE_M = 48, TEXEL = TRAMPLE_M / TRAMPLE;
@@ -35,7 +36,7 @@ const MAX_CELLS = 192;
 const clearRadius = (code) => (code === 99 ? 2.1 : code < 3 ? 0.55 : code < 11 ? 0.75 : code < 15 ? 1.6 : code === 16 ? 2 : code === 17 ? 1.7 : 1.3);
 
 let THREE = null;
-let group = null, map = null;   // map: { meta, H }
+let ctxRef = null, group = null, map = null;   // map: { meta, H }
 let look = null, prev = null;   // bu mevsimin ve kaybolmakta olan mevsimin GPU nesneleri: { season, trees, tint, mask, ... }
 let fade = 1;                   // prev -> look
 let building = 0;               // mevsim kurulumu sırası (yarım kalan kendini bırakır)
@@ -341,6 +342,7 @@ function stampStructures(L, st) {
     stampMask(M, d, mw, mh, grid2x(s.gx + o, s.gy + o), grid2z(s.gx + o, s.gy + o), clearRadius(c), c === 99 ? 1.4 : 0.6, 0, -1);
   }
   for (const w of st.wolfDens || []) stampMask(M, d, mw, mh, lx2x(w.wx), ly2z(w.wy), 2, 1.5, 0, -1);
+  for (const e of cevre(ctxRef, st).liste) if (e.ad[0] === 'y' && e.ad !== 'y_iz' && !e.ad.startsWith('y_ot')) stampMask(M, d, mw, mh, e.x, e.z, 0.42, 0.55, 0, -1);      // patika ve döşeme
   mask.needsUpdate = true;
 }
 
@@ -613,6 +615,7 @@ export default {
   name: 'flora',
 
   async init(ctx) {
+    ctxRef = ctx;
     THREE = ctx.THREE;
     group = new THREE.Group();
     group.name = 'fpFlora';
