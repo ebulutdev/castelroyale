@@ -69,6 +69,7 @@ Cevap biçimi: `ONAY 3` · `DÜZELT 3: ağaç daha kuru olsun` · `ATLA 3`
 | 6 · Asker gövdesi | **ONAY**, 25 Aralık 2026 | oyunda: kılıçlı, okçu, şövalye (`units.js`) |
 | 7 · Kafa kesme ve kan | **ONAY**, 25 Aralık 2026; en yüksek kan ayarı = bugünkü **Tam** dozu | oyunda (`gore.js`, `server/heroes/behead.js`) |
 | 12 · Kamplar | gösterildi, 25 Aralık 2026 | oyunda (`kamp.py`) |
+| 14 · Kuşbakışı görünüm | bölge sınırları: 26 Aralık 2026 | sınırlar oyunda; asker ve işçi atlasları bekliyor |
 
 B aşaması kullanıcının 25 Aralık 2026 tarihli "hepsini koda ekle … her şeyi maine gönder" sözüyle yapıldı.
 
@@ -492,6 +493,14 @@ AŞAMA B
 - Uzun işler run_army_structures_ultra.ps1 düzeniyle, kaldığı yerden sürebilecek biçimde. Her toplu çizimden sonra check_renders.py.
 - manifest alanları, çapa noktaları, meşale ve el konumları yeni karelerden yeniden ölçülür. gpu.js'in shader metin kuralı (sözleşme §7) korunur.
 - Kıta karoları bugün yaklaşık 980 MB. Hepsi değişirse git deposu o kadar büyür: push'tan önce kullanıcıya boyutu söyle ve sor. Diskte 40 GB'den az boş yer varsa toplu çizime başlama, bildir.
+
+BÖLGE SINIRLARI (kullanıcı isteği, 26 Aralık 2026; yapıldı: client/js/scene/sinir.js + borders.js + gpu.js CizgiAgi)
+- Yumuşak kontur: keskin köşe yok; kıyıda, kayada ve köprüde kırık düz çizgi görünmez (süzgeç + Chaikin köşe kesme).
+- Tok çizgi: dışta yarı saydam koyu gölge, ortada oyuncu renginde kalın ana çizgi, içe doğru sönen hafif renk ışıması.
+- Komşu sınırı: her krallığın çizgisi kendi toprağına çekilir, arada koyu oluk kalır; müttefik arası kesikli dostluk hattı.
+- Doku: düz vektör değil, elle çekilmiş gibi oynayan kalınlık; sahipsiz bölge arası parşömen renginde kesik çizgi.
+- Gece, gündüz ve her mevsimde gözü yormaz. Yalnız istemci çizimi değişir: bölge mantığı, koordinat ve seçim aynı kalır.
+- Yeni renk, sprite ya da karo çizilince bu sınırlar yeniden denenir (yakın, orta, uzak; kar; ittifak).
 
 ÖLÇÜT: sınıf ve takım 1 saniyede seçilir (küçültülmüş ekran görüntüsünde göster); toplam sprite boyutu bugünkünü %10'dan fazla aşmaz; çizim çağrısı artmaz; göz moduna geçişte renk ve ışık sıçramaz.
 ```
