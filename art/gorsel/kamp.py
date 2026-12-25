@@ -378,7 +378,31 @@ def archer(Y, s):
         F = sundurma(Y, -.06, .48, .80, .36, 1.12, .54, 'x', 3); masa(Y, -.42, .46, 0, .50, .22, .34, False); [direk(Y, (-.60 + .10 * i, .46, .36), (-.52 + .10 * i, .40, .36), .004, .004, 2, 5) for i in range(5)]; _okluk(Y, .22, .52, 0, 12); _okluk(Y, .38, .44, 0, 12); siper(Y, -.52, -.02, 4); siper(Y, .10, -.02, -4); hedef(-.76, -.70, -10, 1.15); hedef(.02, -.78, 6, 1.1); hedef(.76, -.44, 44, 1.15); flama(Y, (.72, .48, 1.66), boy=.44, en=.18, direk_boy=.46, yon=(1, -.25)); yerlestir(Y, CV.p_sandik, .84, .10, 40, .6); Y.tepe, Y.govde = 2.3, 1.2; return
     cx, cy, hx, hy = -.24, .40, .60, .44; z1 = 1.10; d = KP(.86, .92, .17)
     if s == 3: temel(Y, cx, cy, hx, hy, .30, ((d,), (), (), ())); F = ev(Y, cx, cy, hx, hy, .30, z1, .62, 'x', 'tahta', (W_(.32, v=.52), (), (), ()), ((d,), (), (), ()))
-    elif s == 4: F = None; maden_kaya(Y, 0); x0, yk = -.11, -.20
+    elif s == 4: F = ev(Y, cx, cy, hx, hy, -.10, z1, .64, 'x', 'tas', ([Delik(.32, .50, .76, .055, cerceve=.045)], (), (), ()), ((d,), (), (), ()), alin='himis')
+    else: F = kare(Y, cx, cy, hx, hy, -.10, z1, ([d, Delik(.32, .50, .76, .055, cerceve=.045)], (), (), ()), talus(.035, .3), akis=[(z1, .5, .6)]); kemer(Y, F[0], d, kal=.058, derin=.11, dis=.014); [kiris(Y, (cx - hx + (i + .5) * 2 * hx / 7, cy - hy + .1, z1 - .025), (cx - hx + (i + .5) * 2 * hx / 7, cy - hy - .10, z1 - .025), .042, .048, tur=1) for i in range(7)]; ev(Y, cx, cy, hx + .07, hy + .07, z1, z1 + .58, .66, 'x', 'himis', (W_(.30, 1.02, v=z1 + .17, h=.26), W_(hy + .07, v=z1 + .17, h=.26), (), ()))
+    kapi(Y, F[0], d, w=-.05 if s > 3 else -.03, kanat=1); tx, ty, h = .62, .56, .27 if s < 5 else .29; zt = (1.42, 1.80, 2.16)[s - 3]
+    kare(Y, tx, ty, h, h, -.10, zt, ([Delik(h, .62, .86, .026, cerceve=.04)] + ([Delik(h, 1.30, 1.54, .026, cerceve=.04)] if s > 3 else []), [Delik(h, .80, 1.04, .026, cerceve=.04)] + ([Delik(h, 1.50, 1.74, .026, cerceve=.04)] if s > 4 else []), (), ()), talus(.05, .34), akis=[(zt, .7, .7)], mat='moloz' if s == 3 else 'tas'); K._payanda(Y, tx, ty, h, h + .09, zt + .01); galeri(Y, tx, ty, h + .09, zt + .02, .60 if s < 5 else .92, 'kirma' if s < 5 else 'kulah'); _okluk(Y, tx + .14, ty + .12, zt + .06, 9)
+    if s >= 4: sancak(Y, yuzler(tx, ty, h, h)[1], h, zt - .10, .22, .50, .05, 1); mesale(Y, F[0], .60, .72)
+    if s == 5: sancak(Y, F[0], .60, 1.0, .18, .42, .04, 2)
+    hedef(-.76, -.58, -12, 1.15); hedef(.80, -.36, 46, 1.15); siper(Y, -.16, -.62, 6); _okluk(Y, .30, -.30, 0, 12)
+    if s >= 4: siper(Y, .40, -.78, -14); _okluk(Y, -.46, -.36, 0, 12)
+    if s == 5: hedef(-.02, -.92, 4, 1.0); _ayakli_mesale(Y, -.88, -.18)
+    Y.tepe, Y.govde = zt + 1.9, zt * .8
+
+
+# ================================================================ Maden: kaya ağzı, ray, vinç, izabe ocağı
+_kaya_ag = {}
+
+
+def maden_kaya(Y, s):
+    if s not in _kaya_ag:
+        r, a, b, c = KU._rz, KU._ry, KU._rx, 1.0; L = [((-.12, .46, .46), (.62, .42, .54), r(6) @ b(-6)), ((-.70, .34, .26), (.26, .46, .36), r(20) @ a(10)), ((.46, .40, .32), (.32, .42, .42), r(-14) @ a(-9)), ((-.30, .52, .92), (.36, .30, .30), r(-14) @ a(12)), ((.16, .58, .98), (.32, .28, .34), r(22) @ a(-10)), ((-.12, .10, .80), (.52, .20, .17), b(8)), ((-.52, .02, .36), (.16, .18, .42), r(10)), ((.30, .02, .36), (.17, .18, .42), r(-10)), ((-.04, .62, 1.22), (.20, .18, .16), r(30) @ a(14))]
+        oy = lambda P: np.maximum(np.maximum(np.abs(P[..., 0] + .11) - .24, P[..., 2] - .74), P[..., 1] - .42); V, F = KU.yuzey(KU.kayalar(L, .04, 11, .032, .036, oyuk=oy), (-1.12, -.32, -.10), (.98, 1.08, 1.52), .0150); _kaya_ag[s] = (V, F)
+    V, F = _kaya_ag[s]; KU._ata(Y, V, F, ic=lambda V: KU.ss(.0, .34, V[:, 1]) * KU.ss(.28, .20, np.abs(V[:, 0] + .11)) * KU.ss(.78, .70, V[:, 2]))
+
+
+def mine(Y, s):
+    maden_kaya(Y, 0); x0, yk = -.11, -.20
     [ot(Y, x, y, 20, .11, .045, z) for x, y, z in ((-.40, .50, 1.20), (.20, .62, 1.30), (-.66, .30, .60), (.46, .36, .72))]; CV.yaprakli(Y, -.72, .52, .13, .13, 320, z=.56); KU.taslar(Y, [(-.92, -.10, .11), (.60, -.02, .10), (-.80, -.32, .07)], 7)
     # ağız
     if s <= 2:
@@ -413,7 +437,7 @@ def cook(Y, s):
     else:
         d = KP(1.24, .94, .17); sv = Delik(.52, .40, .84, .26, kemer=False, isik=None)
         if s == 3: temel(Y, cx, cy, hx, hy, .32, ((d,), (), (), ())); F = ev(Y, cx, cy, hx, hy, .32, z1, .62, 'x', 'himis', ((), W_(hy, v=.50), (), ()), ((d, sv), (), (), ()))
-        elif s == 4: F = ev(Y, cx, cy, hx, hy, -.10, z1, .64, 'x', 'tas', ((), [Delik(hy, .50, .76, .055, cerceve=.045)], (), ()), ((), (), (), ()), alin='himis') if False else kare(Y, cx, cy, hx, hy, -.10, z1, ([d, sv], [Delik(hy, .50, .76, .055, cerceve=.045)], (), ()), talus(.035, .3), akis=[(z1, .5, .6)])
+        elif s == 4: F = kare(Y, cx, cy, hx, hy, -.10, z1, ([d, sv], [Delik(hy, .50, .76, .055, cerceve=.045)], (), ()), talus(.035, .3), akis=[(z1, .5, .6)])
         else: F = kare(Y, cx, cy, hx, hy, -.10, z1, ([d, sv], [Delik(hy, .50, .76, .055, cerceve=.045)], (), ()), talus(.035, .3), akis=[(z1, .5, .6)])
         if s >= 4: kemer(Y, F[0], d, kal=.058, derin=.11, dis=.014)
         if s == 4: besik(Y, cx, cy, hx + .07, hy, z1 - .02, .64, 'x', .10); [alinlik(Y, F[i], F[i].L, z1 - .02, .64, 'himis') for i in (1, 3)]
