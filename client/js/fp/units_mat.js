@@ -11,6 +11,7 @@
 //  * Piyadenin yakın ağı (patch'e skin.maps verilir) dokuludur: köşe başına dört kemik (aBnd, aWgt), renk ve normal dokudan gelir.
 //  * i2.w'nin üst bitleri: +512 başı kopmuş gövde (baş boyna çöker, kesik kızıl), +1024 yalnız baş (i0 = başın yeri, i1 = dönüşü).
 //    Gölge ağında aynı bilgi eksiyle gelir: gölge payı − 2 ya da − 4.
+import { Vector4 } from '../../vendor/three.module.js';
 import { fp } from './state.js';
 
 // Bütün birlik malzemelerinin ortak ortamı: gece, kar, ıslaklık, çamur (0..1)
@@ -23,6 +24,7 @@ function readEnv() {
 
 export const VERT_PARS = /* glsl */`
 attribute vec4 aPos, aNrm, aCol, i0, i1, i2, i3;
+uniform float uArmB; uniform float uDon;                                        // atın donu; eksi: birimin tohumundan
 uniform sampler2D uBones; uniform float uExt;
 uniform vec2 uHeadB; uniform vec3 uNeck, uHeadAt;          // baş kemikleri, boyun kesiği, kopan başın ortası (dinlenme uzayı)
 #ifdef UNIT_SKIN
@@ -53,6 +55,12 @@ void unitSkin(out vec3 pos, out vec3 nrm) {
   vec4 p = vec4(aPos.xyz * uExt, 1.0), m0, m1, m2;
   vec3 rest = p.xyz;
   uBone = int(aPos.w * 32767.0 + 0.5);
+  int kod = uBone >> 8; uBone &= 255;                      // üst bitler: zırh çeşidi (art/gorsel/piyade.py CESIT); birimin giymediği parça çizilmez
+  if (kod > 0) {
+    float t = max(uSeed, 0.0);
+    int g = kod >> 3, sec = g == 0 ? int(fract(t * 23.3 + 0.17) * 2.999) : g == 1 ? int(fract(t * 61.7 + 0.31) * 2.0) : g == 2 ? int(fract(t * 97.1 + 0.53) * 2.999) : int(fract(t * 43.9 + 0.71) * 2.999);      // başlık · gövde · silah · kalkan
+    if ((((kod & 7) >> sec) & 1) == 0) { pos = i0.xyz; nrm = vec3(0.0, 1.0, 0.0); uTall = vCut = 0.0; return; }
+  }
 #ifdef UNIT_SKIN
   float head = 0.0;
   if (part > 0.0) head = smoothstep(0.30, 0.62, dot(aWgt, vec4(headBone(aBnd.x), headBone(aBnd.y), headBone(aBnd.z), headBone(aBnd.w))));
@@ -96,10 +104,48 @@ void unitSkin(out vec3 pos, out vec3 nrm) {
 // Pürüz kodu → sınıf (export_units.py SINIF): zincir .50 (metal) · at tüyü .55 · deri .62 · kıl .70 · ahşap .74 · kurt kürkü .80 · kumaş .86
 const CLASS = /* glsl */`
 #define UIS(r, v) (abs((r) - (v)) < 0.012)
+// Atın donu: modelin rengi dorudur; z'ye göre doru, al, yağız ya da kır. m: köşenin renk alma payı (akıtma, seki, koyu uçlar almaz)
+vec3 uCoat(vec3 c, float z, float m) {
+  vec3 k = z < 0.34 ? vec3(1.0) : z < 0.56 ? vec3(1.75, 1.55, 1.35) : z < 0.78 ? vec3(0.15, 0.28, 0.55) : vec3(2.5, 5.7, 12.4);
+  return c * mix(vec3(1.0), k, m);
+}
+`;
+
+/** Oyuncu rengi → boyanmış yün: doğrusal renk kısılır, biraz solar (saf ekran rengi kumaşta fosforlu görünür) */
+export function clothTone(c, out = c) {
+  const l = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b, k = Math.min(1, 0.36 / Math.max(c.r, c.g, c.b, 0.001));
+  const r = (c.r * 0.88 + l * 0.12) * k, g = (c.g * 0.88 + l * 0.12) * k, b = (c.b * 0.88 + l * 0.12) * k;
+  out.r = r; out.g = g; out.b = b;
+  return out;
+}
+
+// Arma bölünmesi: takım kumaşında oyuncu sırasına göre desen; renkleri ayıramayan oyuncu desenden tanır.
+// 0 düz · 1 dörtlü · 2 dikey ikili · 3 çapraz · 4 dikey şerit · 5 yatay şerit · 6 çatı · 7 dama.  uArms: [göğüs yüksekliği, şerit sıklığı, at örtüsünün orta yüksekliği, ilk at kemiği] [kalkanın ortası, yarıçapı]
+export const ARMS = /* glsl */`
+uniform vec4 uArms[2];
+float uSide(float v) { float w = max(fwidth(v), 1e-5); return clamp(v / w + 0.5, 0.0, 1.0); }
+float uBand(float v) { float f = abs(fract(v) - 0.5) - 0.25, w = max(fwidth(v), 1e-5); return mix(clamp(f / w + 0.5, 0.0, 1.0), 0.5, smoothstep(0.35, 0.8, w)); }
+float uArm(vec3 p, vec3 n, float id, bool at) {
+  if (id < 0.5) return 0.0;
+  bool sh = !at && distance(p, uArms[1].xyz) < uArms[1].w;
+  vec3 e = p - (sh ? uArms[1].xyz : vec3(0.0, at ? uArms[0].z : uArms[0].x, 0.0));
+  vec2 q = abs(n.x) > abs(n.z) ? e.zy : e.xy;
+  float s = sh ? 9.0 : at ? uArms[0].y * 0.62 : uArms[0].y;                         // şerit sıklığı: 1/m
+  if (id < 1.5) return abs(uSide(q.x) - uSide(q.y));
+  if (id < 2.5) return uSide(q.x);
+  if (id < 3.5) return uSide(q.x + q.y);
+  if (id < 4.5) return uBand(q.x * s);
+  if (id < 5.5) return uBand(q.y * s);
+  if (id < 6.5) return uBand((q.y + abs(q.x)) * s);
+  return abs(uBand(q.x * s) - uBand(q.y * s));
+}`;
+const ARMS_VERT = /* glsl */`
+float uPid = floor((i3.w + 2.0) * 0.25), uRimV = i3.w - uPid * 4.0;      // i3.w: kenar ışığı + 4 × desen
+float uPk = dot(i3.rgb, vec3(0.2126, 0.7152, 0.0722)) > 0.045 ? 0.36 : 2.6;      // ikinci ton: açık renkte koyusu, koyu renkte açığı
 `;
 
 // Takım kumaşı (maske = aNrm.w'nin eksi işareti): dokunun açıklığı × sahip rengi
-export const VERT_COLOR = /* glsl */`
+export const VERT_COLOR = ARMS_VERT + /* glsl */`
 vec3 uPos, objectNormal; unitSkin(uPos, objectNormal);
 vec3 uc = mix(pow((aCol.rgb + 0.055) / 1.055, vec3(2.4)), aCol.rgb / 12.92, vec3(lessThan(aCol.rgb, vec3(0.04045))));
 {
@@ -112,17 +158,19 @@ vec3 uc = mix(pow((aCol.rgb + 0.055) / 1.055, vec3(2.4)), aCol.rgb / 12.92, vec3
       uc = mix(uc, vec3(dot(uc, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.08, 1.0, 0.9), 0.16 * h.y);
     } else if (UIS(r, 0.62) || UIS(r, 0.74)) uc *= mix(vec3(0.72, 0.68, 0.62), vec3(1.22, 1.12, 1.0), h.y);
     else if (UIS(r, 0.70)) uc *= h.y < 0.4 ? vec3(0.75) : h.y < 0.65 ? vec3(1.7, 1.25, 0.9) : h.y < 0.88 ? vec3(2.6, 2.3, 1.9) : vec3(3.6, 4.6, 6.6);   // sakal: koyu, kızıl, kumral, kır
-    else if (UIS(r, 0.55) && l > 0.24) uc *= h.z < 0.34 ? vec3(1.0) : h.z < 0.56 ? vec3(0.70, 0.60, 0.50) : h.z < 0.8 ? vec3(0.42, 0.24, 0.13) : vec3(0.17, 0.12, 0.09);   // at donu
+    else if (UIS(r, 0.55)) uc = uCoat(uc, uDon < 0.0 ? h.z : uDon, 1.0);
     else if (aCol.w > 0.5) uc *= 0.84 + 0.22 * h.y;
   }
   vUCol = uc; vUMat = vec4(r, aCol.w, team, max(uSeed, 0.0));
-  vUFx = vec4(uCast > 1.5 ? fract(uCast) / 0.99 : uCast, i3.w, uTall, 0.0);
+  vUFx = vec4(uCast > 1.5 ? fract(uCast) / 0.99 : uCast, uRimV, uTall, team > 0.5 ? (uPid + 0.1 * uPk) * (float(uBone) < uArmB ? 1.0 : -1.0) : 0.0);
   vULoc = aPos.xyz * uExt; vULn = aNrm.xyz;
 }`;
 
 const FRAG_PARS = /* glsl */`
 varying vec3 vUCol, vULoc, vULn; varying vec4 vUFx, vUMat; varying float vCut;
 uniform vec4 uEnvU;                                        // gece, kar, ıslaklık, çamur
+${ARMS}
+float uTone(vec3 p, vec3 n, float w) { bool at = w < 0.0; w = abs(w); return w < 0.99 ? 1.0 : mix(1.0, fract(w) * 10.0, uArm(p, n, floor(w), at)); }      // w: desen + 0.1 × ikinci ton; eksi: at örtüsü
 float uHash(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 float uNoise(vec3 p) {
   vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -136,7 +184,7 @@ const FRAG_COLOR = /* glsl */`
 vec3 uGn = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
 float uDist = length(vViewPosition), uRgh = vUMat.x, uMet = vUMat.y, uH = 0.0;
 {
-  vec3 c = min(vUCol * (1.0 + 0.32 * uMet), vec3(0.96)), w3 = fwidth(vULoc), at = vULoc + vUMat.w * 7.0;
+  vec3 c = min(vUCol * uTone(vULoc, vULn, vUFx.w) * (1.0 + 0.32 * uMet), vec3(0.96)), w3 = fwidth(vULoc), at = vULoc + vUMat.w * 7.0;
   float px = max(w3.x, max(w3.y, w3.z)), near = 1.0 - smoothstep(6.0, 12.0, uDist), spot = 0.5, n = 0.5;
   if (uDist < 30.0) spot = uNoise(at * 21.0);
   if (near > 0.0) {
@@ -169,7 +217,7 @@ float uDist = length(vViewPosition), uRgh = vUMat.x, uMet = vUMat.y, uH = 0.0;
       float h = uNoise(vec3(at.x * 210.0, at.y * 34.0, at.z * 210.0));
       c *= 1.0 + 0.34 * (h - 0.5) * fine;
       uH = h * 0.0006 * fine;
-    } else if (UIS(uRgh, 0.80)) c *= 1.0 + 0.5 * (uNoise(at * vec3(190.0, 190.0, 38.0)) - 0.5) * fine;      // kurt kürkü
+    } else if (UIS(uRgh, 0.80)) c *= (1.0 + 0.5 * (uNoise(at * vec3(190.0, 190.0, 38.0)) - 0.5) * fine);      // kurt kürkü
     else c *= 1.0 + 0.08 * (n - 0.5) * fine;
   }
   // Yağmur koyulaştırır ve parlatır; çamur ayaktan yukarı tırmanır; kar yukarı bakan yüzeyde birikir
@@ -188,21 +236,25 @@ float uDist = length(vViewPosition), uRgh = vUMat.x, uMet = vUMat.y, uH = 0.0;
 }`;
 
 // Dokulu piyade: renk, takım payı, pürüz ve metal dokudan; hava koşulları uzak ağla aynı
-const VERT_SKIN = /* glsl */`
+const VERT_SKIN = ARMS_VERT + /* glsl */`
 vec3 uPos, objectNormal; unitSkin(uPos, objectNormal);
-vUCol = i3.rgb; vUMat = vec4(0.0, 0.0, 0.0, max(uSeed, 0.0));
-vUFx = vec4(uCast > 1.5 ? fract(uCast) / 0.99 : uCast, i3.w, uTall, 0.0);
+vUCol = i3.rgb; vUMat = vec4(0.0, aNrm.w, uDon < 0.0 ? fract(max(uSeed, 0.0) * 29.7) : uDon, max(uSeed, 0.0));
+vUFx = vec4(uCast > 1.5 ? fract(uCast) / 0.99 : uCast, uRimV, uTall, (uPid + 0.1 * uPk) * (aBnd.x < uArmB ? 1.0 : -1.0));
 vULoc = aPos.xyz * uExt; vULn = aNrm.xyz;`;
 const FRAG_SKIN = /* glsl */`
 vec3 uGn = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
 float uDist = length(vViewPosition), uTm = texture2D(uTeam, vMapUv).r;
+#ifdef UNIT_FUR
+if (uTm < 0.42) discard;                                   // kürk kartı: teller arası boş
+uTm = 0.0;
+#endif
 vec3 uOrm = texture2D(roughnessMap, vRoughnessMapUv).rgb;
 float uRgh = uOrm.g, uMet = uOrm.b;
 {
   uTm *= uTm * 1.6;
-  vec3 h = fract(vUMat.w * vec3(11.3, 17.9, 29.7)), c = diffuseColor.rgb, at = vULoc + vUMat.w * 7.0;
+  vec3 h = fract(vUMat.w * vec3(11.3, 17.9, 29.7)), c = uCoat(diffuseColor.rgb, vUMat.z, vUMat.y), at = vULoc + vUMat.w * 7.0;
   c *= vUMat.w > 0.0 ? mix(mix(vec3(0.82, 0.79, 0.74), vec3(1.14, 1.08, 1.0), h.y), vec3(0.88 + 0.18 * h.y), uMet) : vec3(1.0);
-  c += vUCol * uTm * (0.82 + 0.30 * h.x);
+  if (uTm > 0.004) c += vUCol * uTm * uTone(vULoc, vULn, vUFx.w) * (0.82 + 0.30 * h.x);
   c = min(c * (1.0 + 0.32 * uMet), vec3(0.96));
   float spot = uNoise(at * 21.0), n = uDist < 12.0 ? uNoise(at * 95.0) : 0.5;
   float wet = uEnvU.z, who = 0.55 + 0.45 * fract(vUMat.w * 23.7), up = dot(uGn, viewMatrix[1].xyz);
@@ -239,6 +291,7 @@ export const FRAG_RIM = /* glsl */`
   vec3 rc = wild ? vec3(0.42, 0.40, 0.42) : vUFx.y < 0.0 ? vec3(1.0, 0.07, 0.03) : vec3(0.1, 0.5, 1.0);
   // Dost/düşman kenarı: yakında silah ve zırh okunsun diye ince, uzakta ve gece belirgin
   float k = mix(mix(0.05, 0.20, night) * (1.0 - 0.45 * uMet), 0.95, smoothstep(6.0, 40.0, uDist));
+  k *= mix(0.25 + 0.75 * smoothstep(0.0, 0.10, dot(diffuseColor.rgb, vec3(0.33))), 1.0, smoothstep(8.0, 25.0, uDist));      // yakında kara yele ve kürk kızarmasın
   totalEmissiveRadiance += rc * abs(vUFx.y) * rim * rim * rim * k;
   totalEmissiveRadiance += diffuseColor.rgb * uMet * vec3(0.016, 0.021, 0.030) * night;     // ay ışığının zırhtaki dolgusu: gövde kapkara kalmaz
   totalEmissiveRadiance += diffuseColor.rgb * vUMat.z * (0.03 + 0.12 * night);        // sahip rengi gölgede ve gece de seçilir
@@ -259,12 +312,16 @@ export function patch(mat, bones, ext, lit, skin = null) {
     s.uniforms.uHeadB = { value: skin ? skin.head : [-9, -9] };
     s.uniforms.uNeck = { value: skin ? skin.neck : [0, 0, 0] };
     s.uniforms.uHeadAt = { value: skin ? skin.headAt : [0, 0, 0] };
+    s.uniforms.uDon = { value: skin?.don ?? -1 };
+    s.uniforms.uArmB = { value: skin?.arms ? skin.arms[0].w : 999 };
+    const fur = near && skin.fur ? '#define UNIT_FUR\n' : '';
     s.vertexShader = (near ? '#define UNIT_SKIN\n' : '') + `#define UNIT_PART ${skin ? '0.0' : 'float(uBone)'}\n` + s.vertexShader.replace('#include <common>', VERT_PARS);
     if (lit) {
       s.uniforms.uEnvU = U_ENV;
+      s.uniforms.uArms = { value: skin?.arms || [new Vector4(0.7, 6, 0, 0), new Vector4(0, 0, 0, 0)] };
       if (near) s.uniforms.uTeam = { value: skin.maps.team };
       s.vertexShader = '#undef FLAT_SHADED\n' + CLASS + s.vertexShader.replace('#include <beginnormal_vertex>', near ? VERT_SKIN : VERT_COLOR).replace('#include <begin_vertex>', 'vec3 transformed = uPos;');
-      s.fragmentShader = '#undef FLAT_SHADED\n' + CLASS + s.fragmentShader
+      s.fragmentShader = fur + '#undef FLAT_SHADED\n' + CLASS + s.fragmentShader
         .replace('#include <common>', (near ? 'uniform sampler2D uTeam;' : '') + FRAG_PARS)
         .replace('#include <color_fragment>', near ? FRAG_SKIN : FRAG_COLOR)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(uRgh, 0.24, 1.0);')
@@ -274,7 +331,7 @@ export function patch(mat, bones, ext, lit, skin = null) {
     } else s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed, uN; unitSkin(transformed, uN);');
   };
   if (lit) mat.onBeforeRender = readEnv;
-  const key = `${lit ? 'fpUnit' : 'fpUnitDepth'}${near ? 'Skin' : skin ? 'Foot' : ''}`;
+  const key = `${lit ? 'fpUnit' : 'fpUnitDepth'}${near ? (skin.fur ? 'Fur' : 'Skin') : skin ? 'Foot' : ''}`;
   mat.customProgramCacheKey = () => key;
   return mat;
 }

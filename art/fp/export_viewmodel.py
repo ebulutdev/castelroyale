@@ -2,7 +2,7 @@
 #   blender -b -P art/fp/export_viewmodel.py                  hepsi (~1 dk)
 #   blender -b -P art/fp/export_viewmodel.py -- --anim        yalnız klipler (ağ ve dokular kalır, ~3 sn)
 #   blender -b -P art/fp/export_viewmodel.py -- --mesh        ağ + klipler (dokular kalır)
-#   ek: --size=1024 (taslak doku)
+#   ek: --size=1024 (taslak doku) · --out=<klasör>
 #
 # Baş Komutan'ın (art/commander/commander_model.py) malzemeleri ve ölçüleriyle, yakından bakmaya dayanıklı ayrı bir model:
 # at boynu (yele, kulak, dizgin, kaparison, boyun zırhı), zırhlı kollar, mızrak, kalkan, eyer ve bacaklar.
@@ -18,8 +18,8 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
-OUT = os.path.join(ROOT, 'client', 'assets', 'fp')
 ARGS = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+OUT = next((a.split('=')[1] for a in ARGS if a.startswith('--out=')), os.path.join(ROOT, 'client', 'assets', 'fp'))
 SIZE = int(next((a.split('=')[1] for a in ARGS if a.startswith('--size=')), 2048))
 SCALE = 0.72                      # komutanın oyundaki kök ölçeği (art/units/heroes.py)
 NAME = 'fp_rider'
@@ -250,6 +250,53 @@ def chain(ctrl, rads, t, ang, s=1.0, e=2.0):
     return c + B * rx * s * spow(math.cos(a), 2 / e) + N * ry * s * spow(math.sin(a), 2 / e)
 
 
+_EL = {}
+
+
+def yontu_el():
+    """Kapalı eldiven: askerlerin eliyle aynı alan (art/gorsel/asker.py el_alani), kabza kola dik. → {ayrıntı: (köşe, üçgen, uv, ölçü)}"""
+    if _EL: return _EL
+    import bpy
+    sys.path.insert(0, os.path.join(ROOT, 'art', 'gorsel'))
+    import asker as K
+    egik, K.EGIK = K.EGIK, 0.0
+    al = K.el_alani(True, 0.0017, 0.0013)
+    for y_ in (.0205, 0, -.0205): al.cikar(K.kapsul((-.0202, y_, .020), (-.0192, y_, .080), .0009), .0016)      # el sırtı dikişleri
+    al.kabart(lambda x, y, z: .0011 * (1 - 2 * np.abs(K.gurultu(x * 26, y * 26, z * 70, 1, 77, 2))) * (.35 + 1.1 * np.exp(-((z - .004) / .016) ** 2)))
+    al.kes(K.yarim((0, 0, 0.001), (0, 0, 1)))        # bilek zincirin içinde biter
+    V, F = al.ag(1); K.EGIK = egik
+    me = bpy.data.meshes.new('el'); me.from_pydata(np.asarray(V).tolist(), [], np.asarray(F).tolist()); me.update()
+    o = bpy.data.objects.new('el', me); bpy.context.scene.collection.objects.link(o)
+    bpy.ops.object.select_all(action='DESELECT'); bpy.context.view_layer.objects.active = o; o.select_set(True)
+    for k, hedef in (('hi', 7600), ('lo', 1500)):
+        m = o.modifiers.new('d', 'DECIMATE'); m.ratio = min(1, hedef / len(o.data.loop_triangles or o.data.polygons)); m.use_collapse_triangulate = True
+        bpy.ops.object.modifier_apply(modifier='d')
+        if k == 'hi':
+            bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')
+            bpy.ops.uv.smart_project(angle_limit=math.radians(72), island_margin=0.006); bpy.ops.object.mode_set(mode='OBJECT')
+        me = o.data; n = len(me.loops)
+        vi, uv, co = np.empty(n, np.int32), np.empty(n * 2, np.float32), np.empty(len(me.vertices) * 3, np.float32)
+        me.loops.foreach_get('vertex_index', vi); me.uv_layers[0].data.foreach_get('uv', uv); me.vertices.foreach_get('co', co)
+        uv, co = uv.reshape(-1, 2), co.reshape(-1, 3).astype(float)
+        key = np.c_[vi, np.round(uv * 1e5).astype(np.int64)]
+        _, ilk, ters = np.unique(key, axis=0, return_index=True, return_inverse=True)
+        T = ters.ravel().reshape(-1, 3); P, U = co[vi[ilk]], np.clip(uv[ilk], 0, 1)
+        a, b, c = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]; ua, ub, uc = U[T[:, 0]], U[T[:, 1]], U[T[:, 2]]
+        alan = np.linalg.norm(np.cross(b - a, c - a), axis=1).sum(); uvalan = np.abs(np.cross(ub - ua, uc - ua)).sum()
+        _EL[k] = (P, T, U, float(math.sqrt(alan / max(uvalan, 1e-9))))
+    bpy.data.objects.remove(o, do_unlink=True)
+    return _EL
+
+
+def kati(name, P, T, uv, size, mat, den=1.0):
+    """Izgara olmayan ağ: üçgen, dördüncü köşesi üçüncüsüyle aynı dörtgen olarak tutulur"""
+    p = Part()
+    p.name, p.mat, p.bone, p.solid, p.den, p.skin, p.flat, p.nu, p.nv, p.cu, p.cv, p.sheen, p.share = name, mat, BONE, 0, den, None, False, 0, 0, False, False, 0, name
+    p.P, p.uv, p.F, p.size, p.oco = P, uv, T[:, [0, 1, 2, 2]], (size, size), P
+    PARTS.append(p)
+    return p
+
+
 # ---- yumuşak kemik ağırlıkları
 def ss(a, b, x):
     x = min(1, max(0, (x - a) / (b - a)))
@@ -302,7 +349,7 @@ def build_horse():
         s = 1.16 - 0.012 * k
         f = lambda u, v, t0=t0, t1=t1, s=s: chain(NECK, NECK_R, t0 + (t1 - t0) * v, 8 + 164 * u, s * (1 + 0.035 * math.sin(PI * v) + 0.03 * v) + 0.02 * abs(math.sin(PI * u * 1)) , e=2.15)
         grid(f'crin{k}', f, 26, 5, 'steel', solid=0.005, skin=neck_skin, den=1.5, out=(0, -0.4, 1), minu=12, minv=2)
-        tube(f'crinT{k}', [f(u, 0.0) for u in np.linspace(0, 1, 15)], 0.0052, 'trim', 6, 26, skin=neck_skin, den=1.4, minv=12)
+        tube(f'crinT{k}', [f(u, 0.0) for u in np.linspace(0, 1, 15)], 0.0052, 'steel2', 6, 26, skin=neck_skin, den=1.4, minv=12)
         for a in (0.10, 0.30, 0.70, 0.90):
             p = f(a, 0.25)
             dome(f'crinR{k}{a}', p, nrm(p - tab(NECK, (t0 + t1) / 2)), 0.0075, 0.005, skin=neck_skin)
@@ -317,23 +364,23 @@ def build_horse():
         ridge = 0.012 * math.sin(v * 97 + u * 3) * u
         return chain(NECK, NECK_R, t, a, 1.05 + 0.10 * math.sin(PI * min(1, u * 1.15)) + ridge) - A(0, 0.035 * u * u, 0.02 * u * u)
     grid('manebase', mass, 14, 90, 'manebase', skin=neck_skin, den=1.6, out=(0.5, -0.2, 1), minu=6, minv=34)
-    n = 380 if Q == 1 else 110
+    n = 430 if Q == 1 else 120
     for i in range(n):
         t = 0.02 + 0.775 * ((i + rng.random()) / n) ** 1.3
-        side = 1 if rng.random() < 0.86 else -1
-        L = rng.uniform(0.20, 0.36) * (1.12 - 0.42 * t) * (1 if side > 0 else 0.42)
-        w = rng.uniform(0.0055, 0.0115) * (1 if Q == 1 else 1.7)
-        a0 = PI / 2 + side * math.radians(rng.uniform(-14, 26))      # kök: tepenin öte yanından başlayıp üstünden aşar
-        layer = rng.uniform(0.0, 0.075)
+        side = 1 if rng.random() < 0.94 else -1
+        L = rng.uniform(0.33, 0.43) * (1.12 - 0.42 * t) * (1 if side > 0 else 0.42)
+        w = rng.uniform(0.018, 0.028) * (1 if Q == 1 else 1.7)
+        a0 = PI / 2 + side * math.radians(rng.uniform(12, 30))      # kök: tepenin öte yanından başlayıp üstünden aşar
+        layer = rng.uniform(0.0, 0.018)
         c, B, N = frames(NECK, (0, 0, 1))(t)
         T = np.cross(N, B)
         rx, ry = tab(NECK_R, t)
-        fall, curl, ph = rng.uniform(0.03, 0.11), rng.uniform(-0.012, 0.012), rng.uniform(0, 6)
+        fall, curl, ph = rng.uniform(0.125, 0.155), rng.uniform(-0.007, 0.007), rng.uniform(0, 6)
         pts = []
         for k in range(8):
             f = k / 7
             ang = a0 - side * L * f / (0.5 * (rx + ry))
-            rr = 1.065 + layer + 0.055 * math.sin(PI * min(1, f * 1.4)) + 0.02 * f
+            rr = 1.060 + layer + 0.050 * math.sin(PI * min(1, f * 1.4)) + 0.075 * f        # ucu, arkadakinin dibini örter
             pts.append(c + B * rx * rr * math.cos(ang) + N * ry * rr * math.sin(ang) - T * (fall * f * f + curl * math.sin(f * 4 + ph)))
 
         def fn(u, v, pts=pts, w=w, c=c):
@@ -342,8 +389,8 @@ def build_horse():
             o = nrm(p - c)
             sd = nrm(np.cross(T_, o))
             s = 2 * u - 1
-            ww = w * (0.45 + 0.65 * math.sin(PI * min(1, v * 0.75 + 0.15))) * (1 - v ** 1.7) + 0.0004
-            return p + sd * ww * s + o * 0.30 * ww * (1 - s * s)
+            ww = w * (0.72 + 0.28 * math.sin(PI * min(1, v * 0.9 + 0.1))) * (1 - 0.35 * v * v)
+            return p + sd * ww * s + o * 0.16 * ww * (1 - s * s)
         b0, b1, wt = neck_w(t)
         grid(f'mane{i}', fn, 3, 8, 'mane', skin=lambda p, b0=b0, b1=b1, wt=wt, pts=pts, L=L: (b0, b1, wt, min(1, np.linalg.norm(p - pts[0]) / L) ** 1.5 * 0.8),
              den=4.5, share=f'mane{i % MANES}', out=nrm(pts[3] - c), minu=2, minv=5)
@@ -353,7 +400,7 @@ def build_horse():
     grid('head', lambda u, v: chain(HEAD, HEAD_R, v, 360 * u), 24, 16, 'coat', cu=True, den=0.6, caps=True, minu=12, minv=8)
     grid('chanfron', lambda u, v: chain(HEAD, HEAD_R, 0.055 + 0.80 * v, 32 + 116 * u, 1.09 + 0.02 * math.sin(PI * u), e=2.2), 20, 18, 'steel', solid=0.005, den=0.9, out=(0, 0.5, 1), minu=10, minv=8)
     grid('chanfT', lambda u, v: chain(HEAD, HEAD_R, 0.055 + 0.80 * v, 84 + 12 * u, 1.135, e=2.2), 3, 18, 'trim', solid=0.004, den=1.0, out=(0, 0.5, 1), minv=8)
-    tube('chanfE', [chain(HEAD, HEAD_R, 0.055, a, 1.10, e=2.2) for a in np.linspace(32, 148, 12)], 0.006, 'trim', 6, 22, den=1.3, minv=10)
+    tube('chanfE', [chain(HEAD, HEAD_R, 0.055, a, 1.10, e=2.2) for a in np.linspace(32, 148, 12)], 0.006, 'steel2', 6, 22, den=1.3, minv=10)
     c = chain(HEAD, HEAD_R, 0.20, 90, 1.13)
     lathe('rondel', [(0.052, 0.0), (0.048, 0.010), (0.022, 0.016), (0.0, 0.018)], frame(c, (0, 0.45, 0.9)), 'trim', 20, den=1.2)
     dome('rondelG', c + A(0, 0.006, 0.014), (0, 0.45, 0.9), 0.016, 0.012, 'gem', 10, 4)
@@ -424,7 +471,7 @@ def build_seat():
     def pommel(u, v):
         x = (u * 2 - 1) * 0.17
         return A(x, 0.18 - 0.10 * (x / 0.17) ** 2 + 0.07 * v, -0.84 + 0.23 * v - 0.075 * (x / 0.17) ** 2 * v)
-    grid('pommel', pommel, 18, 8, 'steel', solid=0.012, out=(0, -1, 0.2), minu=9, minv=4)
+    grid('pommel', pommel, 18, 8, 'leather2', solid=0.016, out=(0, -1, 0.2), minu=9, minv=4)
     tube('pommelT', [pommel(u, 1.0) for u in np.linspace(0, 1, 13)], 0.010, 'trim', 8, 24, den=1.2, minv=12)
     dome('pommelB', pommel(0.5, 0.55) + A(0, -0.010, 0), (0, -1, 0.3), 0.034, 0.018, 'trim', 18, 5, den=1.2)
     dome('pommelG', pommel(0.5, 0.55) + A(0, -0.026, 0.004), (0, -1, 0.3), 0.014, 0.010, 'gem', 10, 4)
@@ -476,7 +523,7 @@ def build_arm(s):
             r = 0.066 + 0.0035 * (k % 2) + 0.003 * math.sin(PI * v)
             return E + A(-sx * 0.004 + sx * r * math.cos(th) * 0.98, r * 1.04 * math.sin(ph), r * math.sin(th) * math.cos(ph)) + A(sx * r * math.cos(th) * (math.cos(ph) - 1), 0, 0)
         grid(f'cout{s}{k}', lame, 26, 5, 'steel', solid=0.0035, out=(sx, 0, 0), den=1.1, minu=13, minv=3)
-        tube(f'coutT{s}{k}', [lame(u, 1.0) for u in np.linspace(0, 1, 13)], 0.0030, 'trim', 5, 22, den=1.0, minv=10)
+        tube(f'coutT{s}{k}', [lame(u, 1.0) for u in np.linspace(0, 1, 13)], 0.0030, 'steel2', 5, 22, den=1.0, minv=10)
     Mf = frame(E + A(sx * 0.064, 0.004, 0), (sx, -0.15, 0.1), (0, 0, 1))
     grid('fan' + s, lambda u, v: ap(Mf, ((0.022 + 0.048 * v) * (1 + 0.05 * math.cos(6 * PI * 2 * u) * v) * math.cos(2 * PI * u), (0.022 + 0.040 * v) * (1 + 0.05 * math.cos(6 * PI * 2 * u) * v) * math.sin(2 * PI * u), 0.012 - 0.014 * v * v)),
          36, 5, 'steel2', cu=True, solid=0.003, out=(sx, 0, 0), den=1.3, minu=18, minv=3)
@@ -491,7 +538,7 @@ def build_arm(s):
         return E + A(sx * (rx + ridge + off) * math.cos(a), y, (rz + off) * math.sin(a))
     grid('vamb' + s, vamb, 40, 14, 'steel', cu=True, den=1.6, minu=18, minv=7)
     for k, (v0, v1) in enumerate(((0.0, 0.085), (0.90, 1.0))):
-        grid(f'vband{s}{k}', lambda u, v, v0=v0, v1=v1: vamb(u, v0 + (v1 - v0) * v, 0.0030), 40, 2, 'trim', cu=True, solid=0.003, out=None, den=1.8, minu=18)
+        grid(f'vband{s}{k}', lambda u, v, v0=v0, v1=v1: vamb(u, v0 + (v1 - v0) * v, 0.0030), 40, 2, 'trim' if k else 'steel2', cu=True, solid=0.003, out=None, den=1.8, minu=18)
     for a in (0.25, 0.75):
         grid(f'vseam{s}{a}', lambda u, v, a=a: vamb(a + (u - 0.5) * 0.045, 0.085 + 0.82 * v, 0.0022), 2, 14, 'steel2', solid=0.0022, out=(0, 0, 1 if a < 0.5 else -1), den=1.3, minv=7)
         for k in range(4):
@@ -509,7 +556,7 @@ def build_arm(s):
     def h(x, y, z):                                   # sağ el uzayı (tutuş merkezi 0; sap ekseni z) → model
         return G + A(sx * x, y, z)
     # Bilekte zincir örgü mafsal; dar manşet ön kola bağlıdır (el bükülünce boru gibi havada kalmaz)
-    ball('wrist' + s, W + A(0, 0.004, 0), (0.0335, 0.040, 0.0345), 'mail', 16, 8, den=1.4)
+    ball('wrist' + s, W + A(0, 0.004, 0), (0.0375, 0.043, 0.0385), 'mail', 16, 8, den=1.4)
     BONE = 'fa' + s
     cuff = [(0.0405, 0.004), (0.0415, -0.012), (0.0455, -0.036), (0.0515, -0.064), (0.0540, -0.074)]
     lathe('cuff' + s, cuff, ax(W, 0), 'steel', 34, 12, sq=(1, 0.94), solid=0.0028, den=1.8, minu=16)
@@ -519,57 +566,45 @@ def build_arm(s):
         a = 2 * PI * (k + 0.5) / 8
         dome(f'cuffR{s}{k}', W + A(sx * 0.0508 * math.cos(a), -0.057, 0.0478 * math.sin(a)), (sx * math.cos(a), -0.25, math.sin(a)), 0.0042, 0.0032)
     BONE = 'ha' + s
-    # Deri el gövdesi
-    tube('palm' + s, [h(0.034, -0.088, 0), h(0.037, -0.045, 0), h(0.040, 0.002, 0), h(0.034, 0.026, 0)], [(0.029, 0.031), (0.023, 0.041), (0.020, 0.043), (0.012, 0.038)], 'glove', 18, 10, e=2.6, den=1.4, minu=10)
-    # El sırtı: üç lam, ortada sivri omurga
-    def back(u, v, off=0.0):
-        z = (u * 2 - 1)
-        y = -0.066 + 0.088 * v
-        w = 0.0445 + 0.004 * v
-        bx = 0.0605 + 0.004 * math.sin(PI * v) + 0.0035 * (1 - abs(z)) ** 1.5 - 0.030 * abs(z) ** 3.2
-        return h(bx + off, y, w * z)
-    for k in range(3):
-        v0, v1 = (0.0, 0.40, 0.72)[k], (0.46, 0.78, 1.0)[k]
-        o0, o1 = (0.0022 * (2 - k), 0.0022 * (2 - k) + 0.0012)
-        f = lambda u, v, v0=v0, v1=v1, o0=o0, o1=o1: back(u, v0 + (v1 - v0) * v, o0 + (o1 - o0) * v)
-        grid(f'back{s}{k}', f, 18, 5, 'steel', solid=0.0022, out=(sx, 0, 0), den=2.2, minu=10, minv=2)
-        tube(f'backT{s}{k}', [f(u, 1.0) for u in np.linspace(0.02, 0.98, 11)], 0.0017, 'trim', 5, 16, den=1.6, minv=8)
-    ZF = (0.0315, 0.0105, -0.0105, -0.0315)
-    LF = (1.0, 1.06, 1.0, 0.88)
-    for i in range(4):
-        z, l = ZF[i], LF[i]
-        J = [(0.0465, 0.014), (0.017, 0.0365 * l), (-0.0205, 0.0255 * l), (-0.0330, -0.004), (-0.0215, -0.0245)]
-        J = [h(x, y, z - 0.0015 * k * (i - 1.5) * 0.4) for k, (x, y) in enumerate(J)]
-        r = 0.0105 if i < 3 else 0.0096
-        for k in range(4):
-            a, b = J[k], J[k + 1]
-            d = nrm(b - a)
-            tube(f'fing{s}{i}{k}', [a - d * 0.002, (a + b) / 2, b + d * 0.002], [r * 0.93, r, r * 0.92], 'glove', 10, 4, den=1.2, minu=6)
-            if k == 3:
-                ball(f'ftip{s}{i}', b, r * 0.95, 'glove', 9, 5, den=1.0)
-                continue
-            # parmak lamı: dış yarıyı saran, uca doğru açılan kısa kabuk
-            o = nrm((a + b) / 2 - (G + A(0, 0, z)))
-            o = nrm(o - d * o.dot(d))
-            sd = np.cross(d, o)
-            def pl(u, v, a=a, b=b, d=d, o=o, sd=sd, r=r):
-                t = math.radians(-104 + 208 * u)
-                rr = r * (1.13 + 0.16 * v ** 2) + 0.0014 * max(0, math.cos(t)) ** 6
-                return a + (b - a) * (-0.04 + 1.10 * v) + (o * math.cos(t) + sd * math.sin(t)) * rr
-            grid(f'fpl{s}{i}{k}', pl, 12, 4, 'steel' if k != 1 else 'steel2', solid=0.0013, out=o, den=2.0, minu=6, minv=2)
-        dome(f'knk{s}{i}', J[0] + A(sx * 0.0085, 0.0045, 0), nrm(A(sx, 0.55, 0)), 0.0105, 0.0085, 'trim', 12, 5, den=1.8)
-    T = [h(0.018, -0.058, 0.032), h(-0.012, -0.046, 0.045), h(-0.034, -0.014, 0.050), h(-0.026, 0.018, 0.052)]
-    for k in range(3):
-        a, b = T[k], T[k + 1]
-        d = nrm(b - a)
-        r = (0.0150, 0.0128, 0.0116)[k]
-        tube(f'th{s}{k}', [a - d * 0.003, (a + b) / 2, b + d * 0.002], [r * 0.95, r, r * 0.90], 'glove', 11, 4, den=1.2, minu=7)
-        o = nrm(A(-sx * 0.6, 0.1, 0.9))
-        o = nrm(o - d * o.dot(d))
-        sd = np.cross(d, o)
-        grid(f'thp{s}{k}', lambda u, v, a=a, b=b, o=o, sd=sd, r=r: a + (b - a) * (-0.05 + 1.12 * v) + (o * math.cos(math.radians(-98 + 196 * u)) + sd * math.sin(math.radians(-98 + 196 * u))) * r * (1.12 + 0.14 * v * v),
-             12, 4, 'steel', solid=0.0013, out=o, den=2.0, minu=6, minv=2)
-    ball(f'thtip{s}', T[3], 0.0108, 'glove', 10, 6)
+    # Deri eldiven (yontu) ve üstünde plaka: el çerçevesi x avuç içi, y başparmak, z kol boyunca → tutuş merkezi 0
+    KE, GE = 1.12, A(0.030, 0, 0.100)
+
+    def el(x, y, z):
+        return h(-(x - GE[0]) * KE, (z - GE[2]) * KE + 0.006, y * KE)
+    V, T, U_, boy = yontu_el()['hi' if Q == 1 else 'lo']
+    kati('el' + s, np.array([el(*v) for v in V]), T if sx < 0 else T[:, ::-1], U_, boy * KE, 'glove', den=1.15)
+    a_, b_, c_ = (PARTS[-1].P[PARTS[-1].F[:, k]] for k in range(3))
+    if (np.cross(b_ - a_, c_ - a_) * ((a_ + b_ + c_) / 3)).sum() < 0: PARTS[-1].F = PARTS[-1].F[:, [2, 1, 0, 0]]
+
+    def sirt(u, v, off=0.0):                          # el sırtı: üç yivli tek levha
+        return el(-0.0195 - 0.0050 * math.cos((u - .5) * PI) - 0.0045 * math.sin(v * PI) - 0.0030 * abs(math.sin(v * 3 * PI)) ** 6 + 0.013 * abs(2 * u - 1) ** 3 - off, (-0.0425 + 0.085 * u) * (1 - .06 * v), 0.004 + 0.080 * v)
+    grid('back' + s, sirt, 22, 18, 'steel', solid=0.0018, out=(sx, 0, 0), den=2.2, minu=10, minv=6)
+    tube('backT' + s, [sirt(u, 1.0, 0.0004) for u in np.linspace(0.02, 0.98, 13)], 0.0019, 'steel2', 5, 18, den=1.6, minv=8)
+    tube('backB' + s, [sirt(u, 0.0, 0.0004) for u in np.linspace(0.02, 0.98, 13)], 0.0019, 'steel2', 5, 18, den=1.6, minv=8)
+    for u in (0.16, 0.5, 0.84):
+        dome(f'backR{s}{u}', sirt(u, 0.14, 0.0004), (sx, 0, 0), 0.0032, 0.0022, 'trim', 9, 3)
+    G0 = A(0.027, 0, 0.100)
+    for i, (f_, b_) in enumerate(((.0315, .97), (.0105, 1.03), (-.0105, .99), (-.0310, .87))):
+        rr = (.0101, .0104, .0100, .0088)[i] + .0034
+        Y_ = [np.array(p) + G0 + A(0, f_, 0) for p in ((-.0275, 0, -.0060), (-.0180, 0, .0215 * b_), (.0065, 0, .0285 * b_), (.0250, 0, .0085))]
+        for j in range(3):
+            a, c = Y_[j], Y_[j + 1]
+            d = nrm(c - a); dis = nrm((a + c) / 2 - G0 - A(0, f_, 0)); dis = nrm(dis - d * dis.dot(d)); yan = np.cross(d, dis); a, c = a - d * .0020, c + d * .0040
+
+            def pf(u, v, a=a, c=c, dis=dis, yan=yan, rr=rr, j=j):
+                w = math.radians(-92 + 184 * u)
+                return el(*(a + (c - a) * v + (dis * math.cos(w) * (1 + .05 * math.cos(w) ** 8) + yan * math.sin(w)) * (rr + .0018 * v * v + .0010 * (j == 0))))
+            o_ = el(*((a + c) / 2 + dis * .02)) - el(*((a + c) / 2))
+            grid(f'fpl{s}{i}{j}', pf, 14, 5, 'steel' if j != 1 else 'steel2', solid=0.0013, out=o_, den=2.0, minu=6, minv=2)
+        k_ = Y_[0] + nrm(Y_[0] - G0 - A(0, f_, 0)) * (rr + .001)      # boğum
+        dome(f'knk{s}{i}', el(*k_), el(*(k_ + A(-.01, 0, .004))) - el(*k_), 0.0080, 0.0050, 'steel2', 12, 5, den=1.8)
+    bp = [np.array(p) for p in ((.012, .033, .026), (.030, .046, .058), (.049, .041, .090), (.055, .018, .108))]
+    for j in range(3):
+        a, c = bp[j], bp[j + 1]
+        d = nrm(c - a); o0 = A(.55, .85, -.1); dis = nrm(o0 - d * o0.dot(d)); yan = np.cross(d, dis); r0 = (.0176, .0162, .0148)[j]
+        o_ = el(*(a + dis * .02)) - el(*a)
+        grid(f'thp{s}{j}', lambda u, v, a=a, c=c, dis=dis, yan=yan, r0=r0: el(*(a + (c - a) * (v * 1.12 - .05) + (dis * math.cos(math.radians(-88 + 176 * u)) + yan * math.sin(math.radians(-88 + 176 * u))) * (r0 + .0014 * v * v))),
+             14, 5, 'steel' if j != 1 else 'steel2', solid=0.0013, out=o_, den=2.0, minu=6, minv=2)
 
 
 # ================================================================ mızrak
@@ -579,7 +614,7 @@ def build_lance():
     O = PIVOT['lance']
     M = np.eye(4); M[:3, 3] = O
     inv = np.linalg.inv(M)
-    prof = [(0.0200, -0.60), (0.0235, -0.42), (0.0215, -0.20), (0.0185, -0.06), (0.0185, 0.08), (0.0235, 0.22), (0.0275, 0.40), (0.0250, 0.95), (0.0205, 1.55), (0.0172, 2.04)]
+    prof = [(0.0200, -0.60), (0.0235, -0.42), (0.0215, -0.20), (0.0166, -0.08), (0.0166, 0.09), (0.0225, 0.22), (0.0275, 0.40), (0.0250, 0.95), (0.0205, 1.55), (0.0172, 2.04)]
     zs = np.linspace(-0.60, 2.04, 34)
     px, py = [p[1] for p in prof], [p[0] for p in prof]
     rad = lambda z: float(np.interp(z, px, py))
@@ -587,21 +622,21 @@ def build_lance():
     # Deri sargı (tutuş) ve arka denge topuzu
     def wrap(u, v):
         z = -0.115 + 0.215 * v
-        r = rad(z) + 0.0026 + 0.0013 * math.sin(2 * PI * (v * 15 - u))
+        r = rad(z) + 0.0020 + 0.0009 * math.sin(2 * PI * (v * 15 - u))
         return ap(M, (r * math.cos(2 * PI * u), r * math.sin(2 * PI * u), z))
     grid('wrap', wrap, 16, 60, 'leather', cu=True, den=1.5, minu=8, minv=24)
     lathe('butt', [(0.0205, -0.575), (0.0265, -0.585), (0.030, -0.612), (0.026, -0.645), (0.012, -0.672), (0.0, -0.676)], M, 'steel', 18, 12, den=0.7)
-    for z in (-0.560, -0.122, 0.106, 0.70, 1.30, 1.985):
+    for z in (-0.560, -0.122, 0.106, 1.985):
         r = rad(z)
         lathe(f'lring{z}', [(r - 0.001, z - 0.0105), (r + 0.0050, z - 0.0085), (r + 0.0062, z), (r + 0.0050, z + 0.0085), (r - 0.001, z + 0.0105)], M, 'trim', 18, 6, den=1.5, minu=9)
     # El siperi (vamplate): arkaya açık çan, içi görünür
-    vp = [(0.0260, 0.245), (0.0320, 0.225), (0.0500, 0.178), (0.0730, 0.130), (0.0810, 0.120)]
+    vp = [(0.0250, 0.182), (0.0290, 0.172), (0.0360, 0.152), (0.0440, 0.134), (0.0465, 0.128)]
     lathe('vamp', vp, M, 'steel', 40, 14, solid=0.0030, den=1.3, minu=18, minv=6)
-    lathe('vampT', [(0.0785, 0.1255), (0.0838, 0.1212), (0.0833, 0.1142), (0.0788, 0.1175)], M, 'trim', 40, 6, den=1.4, minu=18)
-    lathe('vampB', [(0.0525, 0.1745), (0.0555, 0.1690), (0.0605, 0.1580), (0.0610, 0.1550)], M, 'trim', 40, 3, out=None, den=1.3, minu=18)
-    for k in range(10):
-        a = 2 * PI * k / 10
-        dome(f'vampR{k}', ap(M, (0.0705 * math.cos(a), 0.0705 * math.sin(a), 0.1365)), (math.cos(a), math.sin(a), 0.6), 0.0052, 0.004)
+    lathe('vampT', [(0.0450, 0.1310), (0.0485, 0.1285), (0.0482, 0.1235), (0.0452, 0.1258)], M, 'steel2', 40, 6, den=1.4, minu=18)
+    lathe('vampB', [(0.0318, 0.1650), (0.0338, 0.1630), (0.0372, 0.1535), (0.0376, 0.1515)], M, 'trim', 40, 3, out=None, den=1.3, minu=18)
+    for k in range(6):
+        a = 2 * PI * k / 6
+        dome(f'vampR{k}', ap(M, (0.0415 * math.cos(a), 0.0415 * math.sin(a), 0.1405)), (math.cos(a), math.sin(a), 0.6), 0.0036, 0.0028)
     # Temren: yiv kovanı, yan demirleri, keskin elmas kesitli yaprak ağız
     lathe('socket', [(0.0185, 1.985), (0.0200, 2.000), (0.0165, 2.080), (0.0135, 2.125), (0.0170, 2.140), (0.0130, 2.155)], M, 'steel', 18, 14, den=1.5, minu=9)
     for sx in (-1, 1):
@@ -643,7 +678,7 @@ def build_lance():
 
 
 # ================================================================ kalkan
-SH_W, SH_H = 0.46, 0.60
+SH_W, SH_H = 0.43, 0.56
 
 
 def build_shield():
@@ -672,7 +707,7 @@ def build_shield():
     grid('shback', lambda u, v: ap(M, face(u, v, -0.014)), 26, 30, 'shback', obj=inv, out=-n, den=1.55, minu=12, minv=14)
     outline = [face(i / 14, 0) for i in range(15)] + [face(1, j / 18) for j in range(1, 19)] + [face(0, 1 - j / 18) for j in range(1, 18)]
     outline = [ap(M, p + A(0, 0, -0.006)) for p in outline]
-    ring('shrim', outline, (0.0105, 0.0150), 'trim', 8, up=n, nv=96, den=1.5, minu=5)
+    ring('shrim', outline, (0.0105, 0.0150), 'steel2', 8, up=n, nv=96, den=1.5, minu=5)
     # Ön: sekiz kollu güneş kabartması, göbek, taş, perçinler
     c = face(0.5, 0.40)
     def star(u, v):
@@ -711,7 +746,7 @@ def build_shield():
             return ap(M, (x, y + (v - 0.5) * 0.026, zf - 0.0030))
         grid(f'shbar{y}', bar, 24, 2, 'steel2', solid=0.003, out=-n, den=1.4, minu=10)
         for u in (0.05, 0.27, 0.5, 0.73, 0.95):
-            dome(f'shbr{y}{u}', bar(u, 0.5) - n * 0.0005, -n, 0.0062, 0.0040, 'trim', 8, 3)
+            dome(f'shbr{y}{u}', bar(u, 0.5) - n * 0.0005, -n, 0.0062, 0.0040, 'steel2', 8, 3)
     # Kol kayışı: ön kolu sarar
     aL = ap(inv, E + A(0, 0.115, 0))
     def strap(u, v):
@@ -730,7 +765,10 @@ def build_shield():
     g = ap(inv, W + G_OFF['L'])
     zf = lambda X: 0.045 * (1 - (X / (SH_W / 2)) ** 2) - 0.0150
     tube('shgrip', [ap(M, p) for p in ((g[0], g[1] + 0.105, zf(g[0])), (g[0], g[1] + 0.082, g[2] + 0.030), (g[0], g[1] + 0.045, g[2] + 0.002), (g[0], g[1] - 0.045, g[2] + 0.002), (g[0], g[1] - 0.082, g[2] + 0.030), (g[0], g[1] - 0.105, zf(g[0])))],
-         [(0.0125, 0.0045), (0.013, 0.006), (0.0135, 0.0115), (0.0135, 0.0115), (0.013, 0.006), (0.0125, 0.0045)], 'leather', 10, 26, up=tuple(n), e=3, den=1.6, minu=6, minv=12)
+         [(0.0190, 0.0036), (0.0185, 0.0046), (0.0140, 0.0110), (0.0140, 0.0110), (0.0185, 0.0046), (0.0190, 0.0036)], 'leather', 10, 26, up=tuple(n), e=3, den=1.6, minu=6, minv=12)
+
+    for y_ in (0.100, -0.100):
+        dome(f'shgr{y_}', ap(M, (g[0], g[1] + y_, zf(g[0]) - 0.005)), -n, 0.0085, 0.0045, 'steel2', 10, 3)
 
 
 def build_parts(q):
@@ -868,7 +906,7 @@ def geometry(pk, level, q, rects, base_img):
             w = np.array([c[2] for c in cache])[src]
             fl = np.array([c[3] for c in cache])[src]
         m, rgh = MR.get(p.mat, (0, 0.8))
-        team = 255 if p.mat in TEAM_MATS else 0
+        team = 255 if p.mat in TEAM_MATS else 128 if p.mat == 'mane' and p.name.startswith('mane') else 0      # 128: tel tel kesilen yele
         cols['P'].append(P); cols['N'].append(N); cols['UV'].append(uv)
         cols['EXT'].append(np.stack([b0, np.full(n, m * 255), np.where(rim, 255, rgh * 254), np.full(n, team)], 1))
         cols['SK'].append(np.stack([b1, np.round(w * 255), np.round(np.clip(fl, 0, 1) * 255), np.full(n, p.sheen)], 1))
@@ -979,14 +1017,17 @@ def bake(parts, rects):
         s1 = b.voronoi(b.noise(v, 14, 2, 0.5, out='Color'), 11, 'DISTANCE_TO_EDGE', 'Distance')
         s2 = b.voronoi(b.noise(b.vec((1, 1, 1), loc=(3.1, 1.7, 0.4)), 22, 2, 0.5, out='Color'), 9, 'DISTANCE_TO_EDGE', 'Distance')
         scr = b.math('MAXIMUM', b.mr(s1, 0.0, 0.010, 1.0, 0.0), b.mr(s2, 0.0, 0.007, 0.8, 0.0))
-        scr = b.math('MULTIPLY', scr, b.mr(b.noise(v, 17, 3, 0.6), 0.45, 0.62))
+        scr = b.math('MULTIPLY', scr, b.mr(b.noise(v, 17, 3, 0.6), 0.40, 0.55))
+        splash = b.math('MULTIPLY', b.mr(b.noise(b.vec((1, 1, 1), loc=(5.3, 0.2, 1.9)), 38, 6, 0.72), 0.50, 0.60), b.mr(b.noise(v, 9, 3, 0.6), 0.38, 0.56))      # kurumuş çamur ve pas
         geo = b.n('ShaderNodeNewGeometry')
         edge = b.mr(geo.outputs['Pointiness'], 0.52, 0.60)
         dirt = b.math('MULTIPLY', b.mr(b.ao((1, 1, 1), 0.022), 0.25, 0.95, 1.0, 0.0), b.mr(grime, 0.25, 0.65, 0.35, 1.0))
         col = b.mix(b.mr(blot, 0.3, 0.7), tuple(x * 0.80 for x in base), tuple(min(1, x * 1.04) for x in base))
-        col = b.mix(b.math('MULTIPLY', scr, 0.35), col, (0.95, 0.95, 0.96))
-        col = b.mix(b.math('MULTIPLY', edge, 0.6), col, (0.95, 0.95, 0.95))
-        col = b.mix(b.math('MULTIPLY', dirt, 0.55), col, (0.075, 0.062, 0.050))
+        col = b.mix(b.math('MULTIPLY', scr, 0.55), col, (0.86, 0.86, 0.87))
+        col = b.mix(b.math('MULTIPLY', edge, 0.5), col, (0.86, 0.86, 0.86))
+        col = b.mix(b.math('MULTIPLY', dirt, 0.75), col, (0.058, 0.045, 0.034))
+        col = b.mix(b.math('MULTIPLY', splash, 0.62), col, (0.085, 0.052, 0.030))
+        dirt = b.math('MAXIMUM', dirt, b.math('MULTIPLY', splash, 0.8))
         b.set('Base Color', col)
         b.set('Metallic', b.mr(dirt, 0.2, 1.0, 1.0, 0.55))
         r = b.math('ADD', b.mr(blot, 0.3, 0.75, rough - 0.05, rough + 0.12), b.math('MULTIPLY', dirt, 0.35))
@@ -994,32 +1035,31 @@ def bake(parts, rects):
         h = b.math('SUBTRACT', b.math('MULTIPLY', ham, 1.0 - polish), b.math('MULTIPLY', scr, 0.35))
         b.set('Normal', b.bump(h, 0.22, 0.0035, b.bevel(0.0016)))
         return b.done(key)
-    plate('steel', (0.70, 0.695, 0.69), 0.27)
-    plate('steel2', (0.52, 0.52, 0.53), 0.33)
+    plate('steel', (0.385, 0.38, 0.375), 0.38)
+    plate('steel2', (0.30, 0.295, 0.29), 0.42)
     plate('blade', (0.80, 0.80, 0.81), 0.19, 0.7)
-    cm.m_etched('trim', (0.93, 0.62, 0.23), P['trim_dark'])
+    cm.m_etched('trim', (0.52, 0.335, 0.140), P['trim_dark'])
 
     def cloth():
-        """Takım renkli kadife: kapitone baklava, kesişimlerde altın işleme (desen metre ölçüsünde, bütün parçalarda aynı boy)"""
-        b = NB('cloth'); m = sep(b, attr(b, 'muv')); K = 1 / 0.058
-        p, q = b.math('MULTIPLY', b.math('ADD', m['X'], m['Y']), K * 0.7071), b.math('MULTIPLY', b.math('SUBTRACT', m['X'], m['Y']), K * 0.7071)
-        dp, dq = (b.math('ABSOLUTE', b.math('SUBTRACT', b.math('FRACT', x), 0.5)) for x in (p, q))     # 0.5 = dikiş çizgisi
-        seam = b.math('MAXIMUM', b.mr(dp, 0.455, 0.49), b.mr(dq, 0.455, 0.49))
-        star = b.mr(b.math('ADD', b.math('POWER', b.math('SUBTRACT', 0.5, dp), 0.6), b.math('POWER', b.math('SUBTRACT', 0.5, dq), 0.6)), 0.34, 0.40, 1.0, 0.0)
-        fold, nap = b.noise(b.vec(), 9, 4, 0.6), b.noise(b.vec(), 240, 3, 0.6)
+        """Takım renkli yün: dokuma, uzun dikiş sıraları, toz ve etekte çamur (desen metre ölçüsünde, bütün parçalarda aynı boy)"""
+        b = NB('cloth'); m = sep(b, attr(b, 'muv')); K = 1 / 0.062
+        dx = b.math('ABSOLUTE', b.math('SUBTRACT', b.math('FRACT', b.math('MULTIPLY', m['X'], K)), 0.5))              # 0.5 = dikiş çizgisi
+        seam = b.math('MULTIPLY', b.mr(dx, 0.462, 0.488), b.mr(b.math('SINE', b.math('MULTIPLY', m['Y'], 900)), -0.2, 0.3))
+        weave = b.math('MULTIPLY', b.math('SINE', b.math('MULTIPLY', m['X'], 2600)), b.math('SINE', b.math('MULTIPLY', m['Y'], 2600)))
+        fold, nap, toz = b.noise(b.vec(), 9, 4, 0.6), b.noise(b.vec(), 240, 3, 0.6), b.mr(b.noise(b.vec(), 16, 6, 0.72), 0.48, 0.70)
         base = P['cloth']
-        col = b.mix(b.mr(fold, 0.3, 0.7), tuple(x * 0.72 for x in base), tuple(min(1, x * 1.12) for x in base))
-        col = b.mix(b.math('MULTIPLY', b.mr(nap, 0.35, 0.7), 0.25), col, tuple(min(1, x * 1.6) for x in base))
-        col = b.mix(b.math('MULTIPLY', seam, 0.55), col, tuple(x * 0.35 for x in base))
-        col = b.mix(star, col, (0.80, 0.53, 0.19))
-        b.set('Base Color', b.mix(b.mr(b.ao((1, 1, 1), 0.04), 0.15, 1.0, 0.55, 0.0), col, tuple(x * 0.12 for x in base)))
-        b.set('Metallic', b.math('MULTIPLY', star, 0.6))
-        b.set('Roughness', b.mr(star, 0, 1, 0.88, 0.42))
-        puff = b.math('MULTIPLY', b.math('SUBTRACT', 0.5, dp), b.math('SUBTRACT', 0.5, dq))
-        b.set('Normal', b.bump(b.math('ADD', b.math('MULTIPLY', b.math('SQRT', puff), 2.0), b.math('ADD', b.math('MULTIPLY', nap, 0.12), b.math('MULTIPLY', star, 0.5))), 0.5, 0.0035))
+        col = b.mix(b.mr(fold, 0.3, 0.7), tuple(x * 0.62 for x in base), tuple(min(1, x * 1.05) for x in base))
+        col = b.mix(b.math('MULTIPLY', b.mr(nap, 0.35, 0.7), 0.30), col, tuple(min(1, x * 1.45) for x in base))
+        col = b.mix(b.math('MULTIPLY', seam, 0.60), col, tuple(x * 0.30 for x in base))
+        col = b.mix(b.math('MULTIPLY', toz, 0.42), col, (0.105, 0.080, 0.056))
+        b.set('Base Color', b.mix(b.mr(b.ao((1, 1, 1), 0.04), 0.15, 1.0, 0.6, 0.0), col, tuple(x * 0.12 for x in base)))
+        b.set('Metallic', 0.0)
+        b.set('Roughness', b.mr(nap, 0.3, 0.7, 0.96, 0.86))
+        puff = b.math('SQRT', b.math('SUBTRACT', 0.5, dx))
+        b.set('Normal', b.bump(b.math('ADD', b.math('MULTIPLY', puff, 1.5), b.math('ADD', b.math('MULTIPLY', nap, 0.20), b.math('MULTIPLY', weave, 0.10))), 0.5, 0.0035))
         return b.done('cloth')
     cloth()
-    cm.m_embroid('border', P['thread'], tuple(x * 0.6 for x in P['cloth']))
+    cm.m_embroid('border', tuple(x * 0.62 for x in P['thread']), tuple(x * 0.5 for x in P['cloth']))
 
     def leather(key, base, seam=False):
         b = NB(key); v = b.vec()
@@ -1037,9 +1077,9 @@ def bake(parts, rects):
         h = b.math('SUBTRACT', b.math('MULTIPLY', pore, 0.5), b.math('MULTIPLY', cr, 0.5))
         b.set('Normal', b.bump(h, 0.35, 0.0022))
         return b.done(key)
-    leather('leather', (0.115, 0.048, 0.020))
-    leather('leather2', (0.150, 0.060, 0.026))
-    leather('glove', (0.092, 0.050, 0.029))
+    leather('leather', (0.086, 0.040, 0.019))
+    leather('leather2', (0.098, 0.046, 0.023))
+    leather('glove', (0.052, 0.031, 0.020))
 
     # At kılı ve yele: teller yüzey boyunca (uv) akar
     def hair(key, base, tip, across, rough, tone=7, swap=False, root=1.0):
@@ -1054,15 +1094,20 @@ def bake(parts, rects):
         col = b.mix(b.math('MULTIPLY', b.mr(big, 0.35, 0.7), 0.55), col, tip)
         if root < 1:                                  # tutamın dibi, üstündekilerin gölgesinde
             col = b.mix(b.mr(sep(b, uv)['Y'], 0.0, 0.45, 1 - root, 0.0), col, (0.004, 0.0025, 0.002))
-        b.set('Base Color', b.mix(b.mr(b.ao((1, 1, 1), 0.035), 0.1, 1.0, 0.85, 0.0), col, (0.003, 0.002, 0.002)))
+        b.set('Base Color', b.mix(b.mr(b.ao((1, 1, 1), 0.035), 0.1, 1.0, 0.45 if key == 'mane' else 0.85, 0.0), col, (0.003, 0.002, 0.002)))
         b.set('Metallic', 0.0)
+        if key == 'mane':                             # 1: tel var · 0: boşluk (gölgelendirici keser)
+            U2 = sep(b, uv); kenar = b.math('ABSOLUTE', b.math('SUBTRACT', b.math('MULTIPLY', U2['X'], 2.0), 1.0))
+            esik = b.math('MAXIMUM', b.mr(kenar, 0.35, 1.0, 0.0, 0.78), b.mr(U2['Y'], 0.45, 1.0, 0.0, 0.80))
+            tel = b.noise(scaled(b, uv, (34, 1.1, 1)), 1.0, 2, 0.4)
+            b.set('Metallic', b.mr(b.math('SUBTRACT', b.mr(tel, 0.25, 0.75), esik), -0.02, 0.05))
         b.set('Roughness', b.mr(f, 0.3, 0.7, rough + 0.14, rough))
         b.set('Normal', b.bump(f, 0.75, 0.004))
         return b.done(key)
-    hair('mane', (0.085, 0.049, 0.030), (0.185, 0.108, 0.060), 11, 0.52, 34, root=0.65)
-    hair('manebase', (0.036, 0.021, 0.013), (0.075, 0.043, 0.026), 4, 0.70, 14, True)
-    hair('coat', (0.165, 0.075, 0.033), (0.235, 0.115, 0.055), 150, 0.55)
-    hair('earin', (0.190, 0.105, 0.070), (0.090, 0.045, 0.028), 40, 0.75)
+    hair('mane', (0.036, 0.036, 0.037), (0.092, 0.092, 0.094), 30, 0.50, 9, root=0.45)
+    hair('manebase', (0.022, 0.020, 0.019), (0.046, 0.043, 0.040), 6, 0.70, 14, True)
+    hair('coat', (0.200, 0.194, 0.187), (0.400, 0.388, 0.372), 150, 0.55, 11)
+    hair('earin', (0.165, 0.128, 0.112), (0.070, 0.058, 0.052), 40, 0.75)
 
     def shaft():
         """Dişbudak sap: damar + halka, takım renkli boya sarmalı (aşınmış) ve ince altın çizgi"""
@@ -1070,18 +1115,19 @@ def bake(parts, rects):
         g = b.noise(b.vec((420, 420, 7.0)), 1.0, 6, 0.65, 0.4)
         ringn = b.noise(b.vec((90, 90, 2.2)), 1.0, 4, 0.55, 0.8)
         f = b.math('ADD', b.math('MULTIPLY', g, 0.65), b.math('MULTIPLY', ringn, 0.35))
-        wood = b.mix(b.mr(f, 0.25, 0.75), (0.105, 0.046, 0.018), (0.44, 0.25, 0.115))
+        wood = b.mix(b.mr(f, 0.25, 0.75), (0.080, 0.042, 0.020), (0.30, 0.185, 0.095))
         ang = b.math('DIVIDE', b.math('ARCTAN2', o['Y'], o['X']), 2 * PI)
         fr = b.math('FRACT', b.math('ADD', b.math('MULTIPLY', o['Z'], 3.4), ang))
         worn = b.math('MULTIPLY', b.noise(b.vec((60, 60, 7)), 1.0, 5, 0.7), 1.0)
         inz = b.math('MULTIPLY', b.math('GREATER_THAN', o['Z'], 0.27), b.math('LESS_THAN', o['Z'], 1.99))
         band = b.math('MULTIPLY', b.math('LESS_THAN', fr, 0.42), inz)
-        paint = b.math('MULTIPLY', band, b.mr(worn, 0.60, 0.68, 1.0, 0.0))
+        paint = b.math('MULTIPLY', band, b.mr(worn, 0.56, 0.58, 1.0, 0.0))
         gold = b.math('MULTIPLY', inz, b.math('MAXIMUM', b.mr(b.math('ABSOLUTE', b.math('SUBTRACT', fr, 0.42)), 0.012, 0.020, 1.0, 0.0), b.mr(b.math('ABSOLUTE', b.math('SUBTRACT', fr, 0.99)), 0.004, 0.012, 1.0, 0.0)))
         col = b.mix(paint, wood, (0.022, 0.066, 0.36))
-        col = b.mix(gold, col, (0.93, 0.62, 0.23))
+        gold = b.math('MULTIPLY', gold, b.mr(worn, 0.56, 0.64, 1.0, 0.0))
+        col = b.mix(gold, col, (0.40, 0.35, 0.27))
         b.set('Base Color', b.mix(b.mr(b.ao((1, 1, 1), 0.02), 0.2, 1.0, 0.6, 0.0), col, (0.01, 0.006, 0.003)))
-        b.set('Metallic', gold)
+        b.set('Metallic', 0.0)
         b.set('Roughness', b.math('ADD', b.mr(f, 0.3, 0.7, 0.62, 0.46), b.math('MULTIPLY', paint, -0.08)))
         b.set('Normal', b.bump(b.math('ADD', b.math('MULTIPLY', f, 0.35), b.math('MULTIPLY', paint, 0.5)), 0.35, 0.0010))
         return b.done('shaft')
@@ -1115,18 +1161,18 @@ def bake(parts, rects):
         g = b.noise(off.outputs[0], 1.0, 6, 0.62, 0.8)
         knot = b.noise(scaled(b, off.outputs[0], (0.16, 0.35, 1)), 1.0, 4, 0.55, 1.5)
         f = b.math('ADD', b.math('MULTIPLY', g, 0.6), b.math('MULTIPLY', knot, 0.4))
-        wood = b.mix(b.mr(f, 0.30, 0.70), (0.120, 0.060, 0.028), (0.36, 0.205, 0.100))
+        wood = b.mix(b.mr(f, 0.30, 0.70), (0.085, 0.048, 0.025), (0.265, 0.165, 0.088))
         tone = b.math('FRACT', b.math('MULTIPLY', idx, 0.37))
         wood = b.mix(b.math('MULTIPLY', tone, 0.35), wood, (0.09, 0.045, 0.022))
         gap = b.mr(b.math('ABSOLUTE', b.math('SUBTRACT', fr, 0.5)), 0.478, 0.492)
         eu = b.math('ABSOLUTE', b.math('SUBTRACT', b.math('MULTIPLY', uv['X'], 2.0), 1.0))
         ed = b.math('MAXIMUM', eu, b.math('MAXIMUM', b.mr(uv['Y'], 0.16, 0.0), b.mr(uv['Y'], 0.72, 1.0)))
         worn = b.noise(v, 34, 6, 0.75)
-        paint = b.math('MULTIPLY', b.mr(ed, 0.655, 0.665), b.mr(worn, 0.60, 0.68, 1.0, 0.0))
-        gold = b.mr(b.math('ABSOLUTE', b.math('SUBTRACT', ed, 0.640)), 0.010, 0.018, 1.0, 0.0)
+        paint = b.math('MULTIPLY', b.mr(ed, 0.800, 0.812), b.mr(worn, 0.55, 0.565, 1.0, 0.0))
+        gold = b.mr(b.math('ABSOLUTE', b.math('SUBTRACT', ed, 0.792)), 0.004, 0.010, 1.0, 0.0)
         gold = b.math('MULTIPLY', gold, b.mr(worn, 0.62, 0.70, 1.0, 0.0))
         col = b.mix(paint, wood, (0.024, 0.068, 0.37))
-        col = b.mix(gold, col, (0.80, 0.53, 0.19))
+        col = b.mix(gold, col, (0.46, 0.30, 0.125))
         col = b.mix(gap, col, (0.008, 0.005, 0.003))
         b.set('Base Color', b.mix(b.mr(b.ao((1, 1, 1), 0.05), 0.15, 1.0, 0.8, 0.0), col, (0.008, 0.005, 0.003)))
         b.set('Metallic', b.math('MULTIPLY', gold, 0.8))
@@ -1147,7 +1193,7 @@ def bake(parts, rects):
         fold = b.noise(b.vec(), 14, 4, 0.6)
         col = b.mix(b.mr(fold, 0.3, 0.7), (0.018, 0.055, 0.29), (0.028, 0.080, 0.42))
         pat = b.math('MAXIMUM', b.math('MAXIMUM', gold, star), hoist)
-        col = b.mix(pat, col, (0.80, 0.53, 0.19))
+        col = b.mix(pat, col, (0.46, 0.30, 0.125))
         weave = b.wave(scaled(b, attr(b, 'puv'), (260, 260, 1)), 1.0, 'BANDS', 0, 0, 'X')
         b.set('Base Color', col); b.set('Metallic', b.math('MULTIPLY', pat, 0.35))
         b.set('Roughness', b.mr(pat, 0, 1, 0.80, 0.48))
@@ -1261,8 +1307,8 @@ def bake(parts, rects):
 # Bir poz = isimli değerler (metre, derece). Kollar uçtan yazılır: sağda tutuş noktası G + mızrak yönü (az sağa +, el yukarı +),
 # solda bilek W + ön kol yönü + kalkan yatıklığı; omuz-dirsek ters kinematikle çözülür.
 IDLE = dict(
-    gx=0.335, gy=0.52, gz=-0.235, az=9, el=34, sl=0,                # sağ
-    wx=-0.165, wy=0.50, wz=-0.315, faz=30, fel=4, fro=-24,          # sol
+    gx=0.350, gy=0.53, gz=-0.262, az=4, el=44, sl=0,                # sağ
+    wx=-0.215, wy=0.51, wz=-0.365, faz=28, fel=3, fro=-26,          # sol
     bx=0, by=0, bz=0, bp=0, byaw=0, br=0,                           # iki kol birlikte (göz çevresinde): konum, yunuslama, sapma, yalpa
     nk=0, nkz=0, nr=0, hd=0, hdz=0, eL=0, eR=0, rz=0, rp=0, rr=0)   # at: boyun kaldır/dön/yatır, baş, kulaklar, gövde yükselme/yunuslama/yalpa
 COUCH = dict(gx=0.275, gy=0.43, gz=-0.215, az=-0.5, el=3.0)

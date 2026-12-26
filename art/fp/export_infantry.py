@@ -1,6 +1,7 @@
 # Piyade (kılıçlı, okçu, paladin) → client/assets/fp/unit_<ad>.kfp + unit_<ad>_base|nrm|orm.webp
+# Atlı ve Baş Komutan da buradan çıkar (tur=knight | commander; modeller art/gorsel/binek.py, klipler klip_at.py): binici ile at aynı ağda, tek iskelettedir.
 #   blender -b --factory-startup -P art/fp/export_infantry.py -- tur=soldier [boy=1536] [cikti=klasör] [adim=klip|uzak]   (klip: yalnız animasyonu, uzak: yalnız orta ağı yeniler)
-# export_units.py'nin yerini bu üç birlikte alır; atlı, komutan ve kurtlar eskisi gibi oradan çıkar.
+# export_units.py'nin yerini bu beş birlikte alır.
 #
 # Yakın ağ: UV + pişmiş doku, köşe başına dört kemik (bnd = kemikler, wgt = ağırlıklar). Orta ve uzak ağ eski düzende: köşe rengi, tek kemik.
 # Doku: base = takım dışı renk · team = takım kumaşının payı p (son renk = base + p²·1.6·sahip rengi) · nrm = normal · orm = AO, pürüz, metal
@@ -11,10 +12,11 @@ import bpy, bmesh
 import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
-import pisir as PS, onizle as O, asker as K, birlik as BL, klipler as KL
+import pisir as PS, onizle as O, asker as K, piyade as PY, klipler as KL, binek as BNK, klip_at as KA, at as AT, kurt as KU
 from asker import AD, NO, EK
-A = dict(x.split('=', 1) for x in sys.argv[sys.argv.index('--') + 1:]); TUR = A['tur']; BOY = int(A.get('boy', 1536)); CIK = A.get('cikti') or os.path.join(os.path.dirname(os.path.dirname(BURA)), 'client', 'assets', 'fp')
-KEMIK = AD + ['kiris', 'ok']; NK = {k: i for i, k in enumerate(KEMIK)}; HI, LO = int(A.get('hi', 12500)), int(A.get('lo', 1250)); OLCEK = 1 / 1.75 * (1.06 if TUR == 'paladin' else 1); TAKIM_K = 1.6
+A = dict(x.split('=', 1) for x in sys.argv[sys.argv.index('--') + 1:]); TUR = A['tur']; BOY = int(A.get('boy', 2048 if A['tur'] in ('knight', 'commander') else 1536)); CIK = A.get('cikti') or os.path.join(os.path.dirname(os.path.dirname(BURA)), 'client', 'assets', 'fp')
+KURT = TUR.startswith('wolf'); BIN = TUR in ('knight', 'commander'); KOM = TUR == 'commander'; YAN = 3.0          # YAN: binici pişerken atın üstünden bu kadar yana alınır
+KEMIK = KU.KEMIK if KURT else BNK.KEMIK if BIN else AD + ['kiris', 'ok']; NK = {k: i for i, k in enumerate(KEMIK)}; HI, LO = int(A.get('hi', 42000 if KOM else 14500 if KURT else 16500)), int(A.get('lo', 5200 if KOM else 1900 if BIN else 1500 if KURT else 1700)); OLCEK = {'wolf': .72, 'wolf_alpha': .93}[TUR] if KURT else 1 / 1.75 * (1.06 if TUR == 'paladin' else 1.14 if TUR == 'commander' else 1); TAKIM_K = 1.6
 t0 = time.time(); sn = lambda: f'{time.time() - t0:.0f} sn'; adyol = lambda s: os.path.join(CIK, f'unit_{TUR}{s}')
 
 # hücre: (üçgen payı, doku payı, sınıf [metal, pürüz kodu], düşük modeli veren parçalar, yalnız dokuya işleyen parçalar). Adlar önekle eşlenir.
@@ -22,7 +24,7 @@ HUCRE = {
     'bas': (1.7, 1.9, (0, .52), ('ten', 'goz'), ('kirpik', 'kas', 'sakal', 'sac', 'cene_kayis')),
     'migfer': (1.5, 1.6, (.94, .30), ('kubbe', 'burunluk', 'alinlik'), ('kusak', 'per', 'astar')), 'enselik': (1.0, 1.3, (.80, .50), ('enselik',), ()),
     'ustluk': (1.25, 1.25, (0, .86), ('ustluk',), ()), 'zincir': (.9, 1.1, (.80, .50), ('zincir',), ()), 'kapitone': (.9, 1.0, (0, .86), ('kapitone',), ()), 'pantolon': (.7, .8, (0, .86), ('pantolon',), ()),
-    'kemer': (.7, 1.1, (0, .62), ('kemer',), ('toka', 'dil')), 'kese': (.7, 1.0, (0, .62), ('kese',), ()), 'kin': (.7, 1.0, (0, .62), ('kin',), ('kb',)),
+    'kemer': (.7, 1.1, (0, .62), ('kemer',), ('toka', 'dil', 'kemer_uc')), 'kese': (.7, 1.0, (0, .62), ('kese',), ('kese_kapak', 'kese_dugme')), 'kin': (.7, 1.0, (0, .62), ('kin',), ('kb',)),
     'cizmeR': (.9, 1.0, (0, .62), ('cizmeR', 'tabanR'), ('kayis0R', 'kayis1R', 'ktoka0R', 'ktoka1R')), 'cizmeL': (.9, 1.0, (0, .62), ('cizmeL', 'tabanL'), ('kayis0L', 'kayis1L', 'ktoka0L', 'ktoka1L')),
     'kollukR': (1.0, 1.4, (0, .62), ('kollukR',), ('cubukR', 'cpR', 'kolkayisR', 'ktkR')), 'kollukL': (.9, 1.2, (0, .62), ('kollukL',), ('cubukL', 'cpL', 'kolkayisL', 'ktkL')),
     'elR': (1.5, 1.5, (0, .62), ('elR',), ()), 'elL': (1.3, 1.3, (0, .62), ('elL',), ()),
@@ -31,10 +33,33 @@ HUCRE = {
     'yay': (1.1, 1.4, (0, .74), ('yay', 'yay_sap', 'yay_uc'), ()), 'kiris': (.35, .5, (0, .86), ('kiris',), ()), 'okluk': (.8, 1.0, (0, .62), ('okluk',), ('ok_kusak',)), 'dok': (.55, .8, (0, .74), ('dok', 'dtuy'), ()), 'ok': (.6, .8, (0, .74), ('ok', 'ok_uc', 'ok_tuy'), ()),
 }
 
+CELIK, YUN, DERI = (.94, .30), (0, .86), (0, .62)
+if BIN:
+    yan = lambda *a: {t: tuple(x + t for x in a) for t in 'RL'}
+    KOLD, KOLK = yan('pazu', 'dirseklik', 'kanat', 'onkol', 'huni'), yan('kpazu', 'kdirseklik', 'kkanat', 'konkol', 'khuni', 'kanatper', 'onkolper'); BACD, BACK = yan('baldir', 'demirayak', 'butluk', 'dizcanak', 'dizek', 'dizkanat', 'mahmuz'), yan('kbaldir', 'kbutluk', 'kdizcanak', 'kdizek', 'kdizkanat', 'mentese', 'dizper'); ELD = yan('el', 'elsirt', 'parmak', 'basparmak')
+    HUCRE = {'at': (2.4, 1.15, (0, .55), ('at', 'goz'), ()), 'kil': (1.0, .95, (0, .70), ('yele', 'kuyruk'), ()), 'ortu': (1.5, 1.15, YUN, ('ortu',), ()), 'eyer': (.8, .8, DERI, ('eyer', 'uzkayis'), ('eyerkas',)), 'uzengi': (.5, .7, (.95, .36), ('uzengi',), ()),
+        'kosum': (.5, 1.0, DERI, ('burunluk', 'alinkayis', 'yanak', 'dizgin', 'gem'), ()), 'alinz': (1.1, 1.3, CELIK, ('alinzirhi', 'cicek'), ()), 'attug': (.5, .7, YUN, ('attug',), ()),
+        'migfer': (1.6, 1.8, CELIK, ('kubbe', 'siper', 'tac'), ('altkusak', 'mil', 'tugyuva', 'astar')), 'ic': (.3, .3, YUN, ('boyunic',), ()), 'tug': (.6, .8, YUN, ('tug',), ()), 'gogus': (1.3, 1.45, CELIK, ('gogus', 'boyunluk', 'etekplaka'), ('kboyunluk', 'ketekplaka')), 'omuzluk': (1.0, 1.2, CELIK, ('omuzluk',), ('komuzluk', 'ompercin')),
+        'zincir': (.8, 1.0, (.80, .50), ('zincir', 'kolici'), ()), 'pantolon': (.5, .6, YUN, ('pantolon',), ()), 'ustluk': (1.2, 1.2, YUN, ('ustluk',), ()), 'kemer': (.6, 1.0, DERI, ('kemer',), ('toka', 'dil', 'kemer_uc')), 'kese': (.5, .8, DERI, ('kese',), ('kese_kapak', 'kese_dugme')), 'kusak': (.8, .9, YUN, ('kusak',), ()), 'pelerin': (1.0, .85, YUN, ('pelerin',), ()),
+        **{'kol' + t: (1.0, 1.25, CELIK, KOLD[t], KOLK[t]) for t in 'RL'}, **{'el' + t: (1.1, 1.2, CELIK, ELD[t], ('kelsirt' + t,)) for t in 'RL'}, **{'bacak' + t: (1.0, 1.15, CELIK, BACD[t], BACK[t]) for t in 'RL'},
+        'mizrak': (.7, .9, (0, .74), ('mizrak',), ()), 'mizrakuc': (.9, 1.2, CELIK, ('mizrakuc', 'bilezik'), ()), 'flama': (.8, 1.0, YUN, ('flama',), ()), 'namlu': (.8, 1.2, CELIK, ('namlu',), ()), 'balcak': (1.0, 1.3, (.95, .36), ('balcak', 'kabza', 'topuz'), ()), 'kalkan': (1.0, 1.15, (0, .74), ('kalkan', 'cember'), ('kp',)), 'kulp': (.5, .8, DERI, ('kulp',), ())}
+else:
+    yan = lambda *a: {t: tuple(x + t for x in a) for t in 'RL'}
+    HUCRE.update({'migB': (1.0, 1.2, CELIK, ('mb_kubbe', 'mb_alinlik'), ('mb_kusak', 'mb_per', 'mb_astar', 'mb_hac')), 'migC': (1.0, 1.2, CELIK, ('mc_kubbe', 'mc_alinlik'), ('mc_kusak', 'mc_per')), 'baslik': (1.0, 1.1, YUN if TUR == 'archer' else (.80, .50), ('baslik',), ()), 'brig': (1.2, 1.2, YUN, ('by_brig',), ('by_brigper',)), 'bicak': (.5, .8, DERI, ('bkin', 'bsap'), ('bbalcak',)),
+        'balta': (.8, 1.2, CELIK, ('balta_agiz', 'balta_sap'), ()), 'gurz': (.8, 1.1, CELIK, ('gurz_bas', 'gurz_sap', 'gurz_yaprak'), ()), 'kalkanY': (.8, 1.0, (0, .74), ('ky_tahta', 'ky_cember', 'ky_gobek'), ()), 'kalkanD': (.8, 1.0, (0, .74), ('kd_tahta', 'kd_cember'), ())})
+    if TUR == 'paladin':
+        [HUCRE.pop(k) for k in ('kollukR', 'kollukL', 'dizlikR', 'dizlikL', 'cizmeR', 'cizmeL', 'elR', 'elL')]; a_, b_, c_, d_ = yan('pazu', 'dirseklik', 'kanat', 'onkol', 'huni'), yan('kpazu', 'kdirseklik', 'kkanat', 'konkol', 'khuni', 'kanatper', 'onkolper'), yan('baldir', 'demirayak', 'butluk', 'dizcanak', 'dizek', 'dizkanat', 'mahmuz'), yan('kbaldir', 'kbutluk', 'kdizcanak', 'kdizek', 'kdizkanat', 'mentese', 'dizper'); e_ = yan('el', 'elsirt', 'parmak', 'basparmak')
+        HUCRE.update({'migfer': (1.2, 1.4, CELIK, ('kubbe',), ('altkusak', 'tugyuva', 'astar')), 'siper': (1.2, 1.5, CELIK, ('siper',), ('mil',)), 'tug': (.5, .7, YUN, ('tug',), ()), 'gogus': (1.1, 1.3, CELIK, ('gogus', 'etekplaka'), ('ketekplaka',)), 'boyunluk': (.8, 1.0, CELIK, ('boyunluk',), ('kboyunluk',)), 'omuzluk': (1.0, 1.2, CELIK, ('omuzluk',), ('komuzluk', 'ompercin')),
+            **{'kol' + t: (1.0, 1.2, CELIK, a_[t], b_[t]) for t in 'RL'}, **{'el' + t: (1.1, 1.2, CELIK, e_[t], ('kelsirt' + t,)) for t in 'RL'}, **{'bacak' + t: (1.0, 1.1, CELIK, c_[t], d_[t]) for t in 'RL'}})
+if KURT:          # kürk kartları (kart) 6 üçgenlik şerittir; telleri (kurk) dokuya, boşluğu team dokusuna maske olarak pişer
+    HUCRE = {'govde': (2.4, 1.7, (0, .80), ('govde',), ()), 'goz': (.5, .8, (0, .25), ('goz',), ()), 'cene': (.8, 1.4, (0, .70), ('cene', 'dil'), ()), 'dis': (.6, .7, (0, .40), ('disbas', 'discene'), ()), 'tirnak': (.3, .5, (0, .50), ('tirnakff', 'tirnakhf'), ()), 'kurk': (0, 1.0, (0, .80), ('kart',), ('kurk',))}
+KOD = {} if BIN or KURT else PY.CESIT[TUR]          # hücre → görünürlük kodu (piyade.py)
+ATIN = ('at', 'kil', 'ortu', 'eyer', 'uzengi', 'kosum', 'alinz', 'attug'); KUMAS = ('ustluk', 'pelerin', 'kalkan', 'ortu', 'tug', 'attug', 'kusak', 'flama', 'mizrak', 'brig', 'kalkanY', 'kalkanD')
+
 
 def hucre(ad):
     """Nesne adı → (hücre, düşük modele girer mi)"""
-    q = ad.split('_', 1)[1] if ad.startswith(('kirmizi_', TUR + '_')) else ad; q = q.split('.0')[0] if q.count('.0') and not q.startswith('cp') else q; y = q[-1] if q[-1] in 'RL' else ''; g = q[:-1] if y else q; g0 = g.rstrip('0123456789.-')
+    q = ad[len(TUR) + 1:] if ad.startswith(TUR + '_') else ad.split('_', 1)[1] if ad.startswith('kirmizi_') else ad; q = q.split('.0')[0] if q.count('.0') and not q.startswith('cp') else q; y = q[-1] if q[-1] in 'RL' else ''; g = q[:-1] if y else q; g0 = g.rstrip('0123456789.-')
     for tam in (q, g0 + y, g0):
         for h, (_, _, _, dus, doku) in HUCRE.items():
             if tam in dus: return h, True
@@ -84,6 +109,24 @@ def klipler():
     if TUR == 'archer':
         m, f = K.EL_M * [-1, 1, 1], K.EL_G * [-1, 1, 1]; a = K.birim(K.EL_A * [-1, 1, 1] - f * (K.EL_G @ K.EL_A)); KR, YON = gL - a * .165, a
     V, B, W = YER
+    if KURT:
+        for ad, c in KU.KLIP.items():
+            for x in np.arange(c['n']) / (c['n'] if c['loop'] else c['n'] - 1):
+                S_ = KU.matrisler(c['f'](float(x))); S = np.stack([S_[k] for k in KEMIK])
+                if ad == 'death': S[:, 2, 3] -= float(np.percentile(np.einsum('vk,vkj,vj->v', W, S[B][:, :, 2, :], np.c_[V, np.ones(len(V))]), .4)) * K.ss(.10, .30, x)
+                q = F @ S @ Fi; q[:, :3, 3] *= OLCEK; satir.append(q[:, :3, :])
+            bilgi[ad] = dict(at=at, n=c['n'], loop=bool(c['loop']), dur=c['dur'], hit=c.get('hit')); at += c['n']
+        return np.array(satir, np.float32), bilgi
+    if BIN:
+        binici = B[:, 0] < NK['pel2'] + 1
+        for ad, c in KA.KLIP[TUR].items():
+            for x in np.arange(c['n']) / (c['n'] if c['loop'] else c['n'] - 1):
+                a_, b_, kok = c['f'](float(x)); S_ = BNK.matrisler(a_, b_, kok); S = np.stack([S_[k] for k in KEMIK])
+                if ad == 'death':          # at hep yere oturur; binici yalnız toprağa girerse kaldırılır, sonunda o da oturur
+                    Z = np.einsum('vk,vkj,vj->v', W, S[B][:, :, 2, :], np.c_[V, np.ones(len(V))]); ai, bi = (float(np.percentile(Z[m], .3)) for m in (~binici, binici)); son = K.ss(.72, .82, x); S[NK['at']:, 2, 3] -= ai; S[:NK['pel2'] + 1, 2, 3] += max(0, -bi) if bi < 0 else -bi * son
+                q = F @ S @ Fi; q[:, :3, 3] *= OLCEK; satir.append(q[:, :3, :])
+            bilgi[ad] = dict(at=at, n=c['n'], loop=bool(c['loop']), dur=c['dur'], hit=c.get('hit')); at += c['n']
+        return np.array(satir, np.float32), bilgi
     for ad, c in KL.KLIP[TUR].items():
         u = np.arange(c['n']) / (c['n'] if c['loop'] else c['n'] - 1); once = None
         for x in u:
@@ -106,19 +149,21 @@ def klipler():
 def paket_yaz(hi, lo, diz, clips, kare):
     pk = PS.Paket()
     for k, a in diz.items(): pk.koy(k, a)
-    an, bilgi = clips; pk.koy(f'{TUR}.anim', an); w = {k: KL.BOY[k] * OLCEK / bilgi[k]['dur'] for k in ('walk', 'run')}
-    pk.meta['units'] = {TUR: dict(hi=hi, lo=lo, bones=KEMIK, frames=len(an), clips=bilgi, speed={k: round(v, 3) for k, v in w.items()}, skin=1, runFrom=1.7, team=TAKIM_K, head=[NK['head'], NK['migfer']], neck=[float(v) for v in PS.three((EK['neck'][1] + np.array([0, .004, .030]))[None] * OLCEK)[0]], headAt=[float(v) for v in PS.three((K.v3(0, .005, 1.640))[None] * OLCEK)[0]])}
+    an, bilgi = clips; pk.koy(f'{TUR}.anim', an); w = {k: (KU if KURT else KA if BIN else KL).BOY[k] * OLCEK / bilgi[k]['dur'] for k in (('walk', 'trot', 'run') if BIN or KURT else ('walk', 'run'))}; bs, by, bm_ = (('bas', 'cene'), KU.EKLEM['n2'][1], KU.EKLEM['bas'][1]) if KURT else (('head', 'migfer'), EK['neck'][1] + np.array([0, .004, .030]), K.v3(0, .005, 1.640))
+    pk.meta['units'] = {TUR: dict(hi=hi, lo=lo, bones=KEMIK, frames=len(an), clips=bilgi, speed={k: round(v, 3) for k, v in w.items()}, skin=1, **(dict(at=1, runFrom=4.2, trotFrom=1.4) if BIN else dict(at=1, fur=1, runFrom=round(w['trot'] * 1.45, 3), trotFrom=round(w['walk'] * 1.35, 3)) if KURT else dict(runFrom=1.7)), team=TAKIM_K, head=[NK[k] for k in bs], neck=[float(v) for v in PS.three(by[None] * OLCEK)[0]], headAt=[float(v) for v in PS.three(bm_[None] * OLCEK)[0]])}
     os.makedirs(CIK, exist_ok=True); pk.yaz(adyol('.kfp')); print('PAKET', TUR, hi, lo, 'kare', len(an), f'{os.path.getsize(adyol(".kfp")) / 1e6:.2f} MB', sn(), flush=True)
 
 
 def uzak():
     """Paketteki orta ağı bütçesine (LO) indirir: kırıntılar atılır, katmanlar kaynar; renk, malzeme ve kemik en yakın eski yüzden alınır. Silah ve kalkan ayrı sadeleşir."""
-    m, al = PS.Paket.oku(adyol('.kfp')); u = m['units'][TUR]; on = f'{TUR}.lo.'; P = al(on + 'pos').reshape(-1, 3).astype(np.float32) / 32767 * u['lo']['ext']; I = al(on + 'idx').reshape(-1, 3).astype(int); C, X = al(on + 'col').reshape(-1, 3), al(on + 'ext').reshape(-1, 4); n0 = len(I)
-    esya = np.isin(X[:, 0], [NK[k] for k in ('esyaR', 'esyaL', 'kalkanL', 'kalkanR', 'kiris', 'ok') if k in NK]); eski = BVHTree.FromPolygons([Vector(map(float, v)) for v in P], I.tolist()); KP, KI = [], []; Pn, Nn, Cn, Xn = [], [], [], []
-    for par in (0, 1):
-        F = I[esya[I[:, 0]] == bool(par)]
+    m, al = PS.Paket.oku(adyol('.kfp')); u = m['units'][TUR]; on = f'{TUR}.lo.'; P = al(on + 'pos').reshape(-1, 3).astype(np.float32) / 32767 * u['lo']['ext']; I = al(on + 'idx').reshape(-1, 3).astype(int); C, X = al(on + 'col').reshape(-1, 3), al(on + 'ext').reshape(-1, 4); X = np.c_[X, al(on + 'kod') if on + 'kod' in m['arrays'] else np.zeros(len(X), np.uint8)]; n0 = len(I)
+    esya = np.isin(X[:, 0], [NK[k] for k in ('esyaR', 'esyaL', 'kalkanL', 'kalkanR', 'kiris', 'ok', 'dizgin') if k in NK]); Pn, Nn, Cn, Xn = [], [], [], []
+    grup_ = [(int(e), int(kd)) for e in (0, 1) for kd in np.unique(X[:, 4])]
+    for par, kd in grup_:
+        F = I[(esya[I[:, 0]] == bool(par)) & (X[I[:, 0], 4] == kd)]
         if not len(F): continue
-        hedef = int(LO * (.20 if par else .80)); km, kc = np.unique(np.round(P[F.ravel()], 5), axis=0, return_inverse=True); kc = kc.ravel().reshape(-1, 3); me = bpy.data.meshes.new('u'); me.from_pydata(km.tolist(), [], [t for t in kc.tolist() if len(set(t)) == 3]); o = bpy.data.objects.new('u', me); bpy.context.scene.collection.objects.link(o); bpy.context.view_layer.objects.active = o
+        TUM = I; I = F; eski = BVHTree.FromPolygons([Vector(map(float, v)) for v in P], I.tolist())
+        hedef = int(LO * .20) if par else int(LO * .80 * len(F) / max(1, (~esya[TUM[:, 0]]).sum())); km, kc = np.unique(np.round(P[F.ravel()], 5), axis=0, return_inverse=True); kc = kc.ravel().reshape(-1, 3); me = bpy.data.meshes.new('u'); me.from_pydata(km.tolist(), [], [t for t in kc.tolist() if len(set(t)) == 3]); o = bpy.data.objects.new('u', me); bpy.context.scene.collection.objects.link(o); bpy.context.view_layer.objects.active = o
         if not par:
             bm = bmesh.new(); bm.from_mesh(me); gor, kir = set(), []
             for v in bm.verts:
@@ -133,7 +178,7 @@ def uzak():
         for i in range(7):
             k = len(o.data.polygons)
             if k <= hedef * 1.06: break
-            if i and not par: q = o.modifiers.new('w', 'WELD'); q.merge_threshold = .0035 * 1.35 ** i; bpy.ops.object.modifier_apply(modifier='w'); k = len(o.data.polygons)
+            if i and not par and len(F) > 90: q = o.modifiers.new('w', 'WELD'); q.merge_threshold = .0035 * 1.35 ** i; bpy.ops.object.modifier_apply(modifier='w'); k = len(o.data.polygons)
             q = o.modifiers.new('d', 'DECIMATE'); q.ratio = min(1, hedef / k); q.use_collapse_triangulate = True; bpy.ops.object.modifier_apply(modifier='d')
         me = o.data; me.polygons.foreach_set('use_smooth', np.ones(len(me.polygons), bool)); me.set_sharp_from_angle(angle=math.radians(74)); me.calc_loop_triangles(); kemik = []
         for v in me.vertices:          # kemik köşe başına tek: yoksa ortak köşede yırtılır
@@ -144,9 +189,9 @@ def uzak():
             for l, vi in zip(t.loops, t.vertices):
                 c = me.vertices[vi].co; h = c.lerp(M_, .22); a_ = eski.find_nearest_range(h, .02); a_ = [x for x in a_ if x[1].dot(g) > .3] or [eski.find_nearest(h)]; a_.sort(key=lambda x: x[3]); e = I[a_[0][2]]; j = e[np.argmin(np.linalg.norm(P[e] - np.array(h), axis=1))]
                 yk = [I[x[2]][0] for x in a_[:9] if X[I[x[2]][0], 3] == X[j, 3] and abs(int(X[I[x[2]][0], 1]) - int(X[j, 1])) < 40] or [j]; Pn.append(tuple(c)); Nn.append(nn[l]); Cn.append(np.mean([C[y] for y in yk], 0) if len(yk) > 2 else C[j]); Xn.append((kemik[vi], *X[j, 1:]))
-        bpy.data.objects.remove(o)
+        bpy.data.objects.remove(o); I = TUM
     Pn = np.array(Pn, np.float32); ext = float(np.abs(Pn).max()); q = np.concatenate([np.round(Pn / ext * 32767), np.clip(np.round(np.array(Nn) * 127), -127, 127), np.round(np.array(Cn)), np.array(Xn)], 1).astype(np.int32); _, ilk, ters = np.unique(q, axis=0, return_index=True, return_inverse=True); t_ = ters.ravel().reshape(-1, 3); t_ = t_[(t_[:, 0] != t_[:, 1]) & (t_[:, 1] != t_[:, 2]) & (t_[:, 0] != t_[:, 2])]; q = q[ilk]
-    diz = {k: al(k) for k in m['arrays'] if not k.startswith(on) and not k.endswith('.anim')}; diz[on + 'pos'] = q[:, :3].astype(np.int16); diz[on + 'nrm'] = q[:, 3:6].astype(np.int8); diz[on + 'idx'] = t_.ravel().astype(np.uint16); diz[on + 'col'] = q[:, 6:9].astype(np.uint8); diz[on + 'ext'] = q[:, 9:13].astype(np.uint8)
+    diz = {k: al(k) for k in m['arrays'] if not k.startswith(on) and not k.endswith('.anim')}; diz[on + 'pos'] = q[:, :3].astype(np.int16); diz[on + 'nrm'] = q[:, 3:6].astype(np.int8); diz[on + 'idx'] = t_.ravel().astype(np.uint16); diz[on + 'col'] = q[:, 6:9].astype(np.uint8); diz[on + 'ext'] = q[:, 9:13].astype(np.uint8); diz[on + 'kod'] = q[:, 13].astype(np.uint8)
     u['lo'] = dict(ext=ext, verts=len(ilk), tris=len(t_)); pk = PS.Paket()
     for k, a in diz.items(): pk.koy(k, a)
     pk.koy(f'{TUR}.anim', al(f'{TUR}.anim')); m.pop('arrays'); pk.meta.update(m); pk.yaz(adyol('.kfp')); print('UZAK', TUR, n0, '→', len(t_), 'üçgen', sn(), flush=True)
@@ -158,7 +203,10 @@ if A.get('adim') == 'klip':
     m, al = PS.Paket.oku(adyol('.kfp')); u = m['units'][TUR]; on = f'{TUR}.hi.'; YER = (PS.blend(al(on + 'pos').reshape(-1, 3).astype(np.float32) / 32767 * u['hi']['ext']) / OLCEK, al(on + 'bnd').reshape(-1, 4).astype(int), al(on + 'wgt').reshape(-1, 4) / 255.0)
     paket_yaz(u['hi'], u['lo'], {k: al(k) for k in m['arrays'] if not k.endswith('.anim')}, klipler(), 0); sys.exit()
 
-KOL = bpy.data.collections.new('br'); bpy.context.scene.collection.children.link(KOL); O.motor(64, 64, 16); a = BL.kur(TUR, KOL); bpy.context.view_layer.update(); print('KURULDU', TUR, sn(), flush=True)
+KOL = bpy.data.collections.new('br'); bpy.context.scene.collection.children.link(KOL); O.motor(64, 64, 16); T_ = BNK.kur(TUR, KOL, vox=float(A.get('vox', .0032))) if BIN else None; a = T_.b if BIN else KU.kur(TUR, KOL, vox=float(A.get('vox', .0028)), pis=True) if KURT else PY.kur(TUR, KOL, vox=float(A.get('vox', .0028))); bpy.context.view_layer.update()
+if BIN:
+    for o in a.N.values(): o.matrix_world = Matrix.Translation((YAN, 0, 0)) @ o.matrix_world
+bpy.context.view_layer.update(); print('KURULDU', TUR, sn(), flush=True)
 grup = {h: ([], []) for h in HUCRE}
 for o in list(KOL.objects):
     if o.type not in ('MESH', 'CURVES'): continue
@@ -168,7 +216,10 @@ for o in list(KOL.objects):
     for m in o.modifiers:
         if m.type in ('ARMATURE', 'CORRECTIVE_SMOOTH'): m.show_viewport = m.show_render = False
     grup[h][0 if d else 1].append(o)
-grup = {h: g for h, g in grup.items() if g[0]}; HAD = list(grup); print('HÜCRE', {h: (len(g[0]), len(g[1])) for h, g in grup.items()}, flush=True); bpy.context.view_layer.update(); dg = bpy.context.evaluated_depsgraph_get()
+grup = {h: g for h, g in grup.items() if g[0]}; HAD = list(grup); print('HÜCRE', {h: (len(g[0]), len(g[1])) for h, g in grup.items()}, flush=True); bpy.context.view_layer.update(); 
+KAL = [m for g in grup.values() for l in g for o in l for m in o.modifiers if m.type == 'SOLIDIFY']          # sac ve kumaş tek katlıdır: kalınlığı yalnız pişen modelde
+for m in KAL: m.show_viewport = False
+bpy.context.view_layer.update(); dg = bpy.context.evaluated_depsgraph_get()
 
 # --- düşük model: parça parça ara çözünürlük → görünmeyen yüz atılır → son bütçe
 ara = []
@@ -176,32 +227,43 @@ for h in HAD:
     for o in grup[h][0]:
         me = bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg); me.transform(o.matrix_world); temiz(me); d = bpy.data.objects.new('d_' + o.name, me); KOL.objects.link(d)
         for g in o.vertex_groups: d.vertex_groups.new(name=g.name)
-        w = d.modifiers.new('w', 'WELD'); w.merge_threshold = 1.5e-4; n = len(me.polygons); hd = 6000
+        n = len(me.polygons); hd = {'at': 30000, 'ortu': 16000, 'pelerin': 9000}.get(h, 6000) if BIN else {'govde': 40000, 'kurk': 1e9}.get(h, 6000) if KURT else 6000; w = d.modifiers.new('w', 'WELD') if h != 'kurk' else None
+        if w: w.merge_threshold = 1.5e-4
         if n > hd: q = d.modifiers.new('d', 'DECIMATE'); q.ratio = hd / n; q.use_collapse_triangulate = True
         bpy.context.view_layer.objects.active = d
         for m in list(d.modifiers): bpy.ops.object.modifier_apply(modifier=m.name)
+        if h == 'siper' or BIN and h == 'migfer' or TUR == 'paladin' and h == 'migB':          # göz yarığı ve nefes delikleri dokudadır: sac kapalı kalır
+            bm = bmesh.new(); bm.from_mesh(d.data); bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if e.is_boundary], sides=170); bmesh.ops.triangulate(bm, faces=bm.faces[:]); bm.to_mesh(d.data); bm.free()
         ara.append((h, d, [g.name for g in d.vertex_groups])); print('ARA', o.name, n, '→', len(d.data.polygons), sn(), flush=True)
-V, F = [], []
-for _, d, _ in ara: k = len(V); V += [v.co[:] for v in d.data.vertices]; F += [[k + i for i in p.vertices] for p in d.data.polygons]
-agac = BVHTree.FromPolygons(V, F); r = np.random.default_rng(2); YONLER = r.normal(size=(26, 3)); YONLER /= np.linalg.norm(YONLER, axis=1)[:, None]; top_ = at = 0
+def agac_kur(L):
+    V, F = [], []
+    for d in L: k = len(V); V += [v.co[:] for v in d.data.vertices]; F += [[k + i for i in p.vertices] for p in d.data.polygons]
+    return BVHTree.FromPolygons(V, F) if F else None
+AGAC = {kd: agac_kur([d for h, d, _ in ara if KOD.get(h, 0) == kd]) for kd in {KOD.get(h, 0) for h, _, _ in ara}}; acik = lambda kd, b, g: not kd or bool(kd & 7 & (g if 7 < kd < 16 else b)); BIRLESIM = [(b, g) for b in (1, 2, 4) for g in (1, 2)] if KOD else [(1, 1)]
+r = np.random.default_rng(2); YONLER = r.normal(size=(26, 3)); YONLER /= np.linalg.norm(YONLER, axis=1)[:, None]; top_ = at = 0
 for h, d, _ in ara:
-    if h in ('namlu', 'balcak', 'kalkan', 'yay', 'kiris', 'ok', 'pelerin', 'dok'): continue
-    bm = bmesh.new(); bm.from_mesh(d.data); sil = []; kis = .11 if h in ('pantolon', 'kapitone', 'zincir') else .05          # etek altı bacak hareketinde görünür: orada yalnız yapışık örtü sayılır
+    if KURT or h in ('namlu', 'balcak', 'balta', 'gurz', 'kalkan', 'kalkanY', 'kalkanD', 'yay', 'kiris', 'ok', 'pelerin', 'dok', 'ortu', 'kil', 'kosum', 'attug', 'tug', 'kusak', 'flama', 'mizrak', 'mizrakuc', 'uzengi'): continue
+    bm = bmesh.new(); bm.from_mesh(d.data); sil = []; kis = (.12 if h in ('at', 'eyer') else .20) if BIN else .11 if h in ('pantolon', 'kapitone', 'zincir') else .05          # etek altı bacak hareketinde görünür: orada yalnız yapışık örtü sayılır
     for f in bm.faces:
         c, n = f.calc_center_median(), f.normal; ac = 0
-        if h == 'pantolon' and c.z < .72 or h == 'kapitone' and c.z < .66: continue
+        if BIN and h == 'at' and (c.z < .98 or c.y > .55): continue
+        if not BIN and h == 'pantolon' and c.z < .72 or h == 'kapitone' and c.z < .66: continue
+        say = {k: 0 for k in BIRLESIM if acik(KOD.get(h, 0), *k)}          # görünen her başlık-gövde birleşimi ayrı sayılır: birinde görünen yüz kalır
         for y in YONLER:
             y = Vector(y) if n.dot(Vector(y)) > 0 else -Vector(y)
             if n.dot(y) < .12: continue
-            if agac.ray_cast(c + n * .0009, y, kis)[0] is None: ac += 1
+            if AGAC[0].ray_cast(c + n * .0009, y, kis)[0] is not None: continue
+            dol = {kd: t.ray_cast(c + n * .0009, y, kis)[0] is not None for kd, t in AGAC.items() if kd}
+            for k in say: say[k] += not any(v and acik(kd, *k) for kd, v in dol.items())
+            ac = max(say.values())
             if ac >= 2: break
         if ac < 2: sil.append(f)
     top_ += len(bm.faces); at += len(sil); bmesh.ops.delete(bm, geom=sil, context='FACES'); bm.to_mesh(d.data); bm.free()
 print('GÖRÜNMEYEN', at, '/', top_, sn(), flush=True); ara = [x for x in ara if len(x[1].data.polygons)]
 alan = np.array([sum(p.area for p in d.data.polygons) for _, d, _ in ara]); pay = np.array([HUCRE[h][0] for h, _, _ in ara]) * np.maximum(alan, 2e-4) ** .56; n = np.array([len(d.data.polygons) for _, d, _ in ara]); lo_, hi_ = 0, 1e7
-for _ in range(60): c = (lo_ + hi_) / 2; lo_, hi_ = (c, hi_) if np.minimum(n, np.maximum(24, c * pay)).sum() < HI else (lo_, c)
+for _ in range(60): c = (lo_ + hi_) / 2; lo_, hi_ = (c, hi_) if np.minimum(n, np.maximum(24, c * pay)).sum() < HI - (n[pay == 0].sum() if KURT else 0) else (lo_, c)
 for (h, d, _), hd in zip(ara, np.maximum(24, lo_ * pay)):
-    for _ in range(3):
+    for _ in range(3 * (h != 'kurk')):
         k = len(d.data.polygons)
         if k <= hd * 1.04: break
         q = d.modifiers.new('d', 'DECIMATE'); q.ratio = hd / k; q.use_collapse_triangulate = True; q.use_symmetry = False; bpy.context.view_layer.objects.active = d; bpy.ops.object.modifier_apply(modifier='d')
@@ -220,17 +282,19 @@ L = [d for _, d, _ in ara]; PS._sec(L, L[0]); bpy.ops.object.mode_set(mode='EDIT
 with bpy.context.temp_override(active_object=L[0], object=L[0], selected_objects=L, selected_editable_objects=L): bpy.ops.object.join()
 tek = L[0]; tek.vertex_groups.clear(); print('DÜŞÜK', len(tek.data.polygons), 'üçgen', sn(), flush=True)
 
+for m in KAL: m.show_viewport = True
+bpy.context.view_layer.update(); dg = bpy.context.evaluated_depsgraph_get()
 # --- pişirme: hücreler birbirinden uzaklaştırılır (PS._pisir parça listesi hücre başına tek nesne ister → kaynaklar hücre başına birleşir)
 kaynak = []
 for h in HAD:
     Q = []
-    for o in grup[h][0] + grup[h][1]:
+    for o in grup[h][0] * (h != 'kurk') + grup[h][1]:
         me = bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg); me.transform(o.matrix_world); q = bpy.data.objects.new('k_' + o.name, me); KOL.objects.link(q); Q.append(q)
     if len(Q) > 1:
         with bpy.context.temp_override(active_object=Q[0], object=Q[0], selected_objects=Q, selected_editable_objects=Q): bpy.ops.object.join()
     kaynak.append(Q[0]); Q[0].vertex_groups.clear()
 for o in [o for g in grup.values() for l in g for o in l]: bpy.data.objects.remove(o)
-P0 = np.array([v.co[:] for v in tek.data.vertices], np.float32); bpy.context.view_layer.update(); MES = float(A.get('mesafe', .016)); K1 = PS._pisir(kaynak, tek, HU, BOY, MES)
+P0 = np.array([v.co[:] for v in tek.data.vertices], np.float32); bpy.context.view_layer.update(); MES = float(A.get('mesafe', .016)); K1 = PS._pisir(kaynak, tek, HU, BOY, MES, gecis=[[acik(KOD.get(h, 0), *k) for h in HAD] for k in ((1, 1), (2, 2), (4, 1))] if KOD else None, maske=KURT)
 # takım payı: 'boya' özniteliğinde takım renginin bulunduğu yerler karartılıp yeniden pişer, fark = takımın katkısı
 rk = np.array(a.renk, float); deg = 0
 for o in kaynak:
@@ -239,34 +303,40 @@ for o in kaynak:
     C = np.empty(len(z.data) * 4, np.float32); z.data.foreach_get('color', C); C = C.reshape(-1, 4); b_ = np.linalg.norm(C[:, :3], axis=1); m = (C[:, :3] @ rk / np.linalg.norm(rk) > b_ * .9985) & (b_ > 1e-4); C[m, :3] = 0; z.data.foreach_set('color', C.ravel()); o.data.update(); deg += int(m.sum())
 B2 = PS._pisir(kaynak, tek, HU, BOY, MES, yalniz_renk=True)['base']; D_ = np.maximum(K1['base'] - B2, 0); s = (D_ @ rk) / float(rk @ rk); s[s < .02] = 0; print('TAKIM', deg, 'köşe · en çok pay %.2f' % s.max(), 'kapsam %.3f' % (s > .1).mean(), sn(), flush=True)
 alfa = np.clip(s / TAKIM_K, 0, 1); srgb = lambda b: np.where(b <= .0031308, b * 12.92, 1.055 * np.power(np.maximum(b, 1e-6), 1 / 2.4) - .055); renk = srgb(np.maximum(B2, 0))
+if KURT:          # kart boşluğu saydamdır; kenar pikseli tel rengini taşır (siyah saçak olmasın)
+    et_ = PS._etiket(tek.data, HU, BOY, 0); alfa = np.where(et_ == HAD.index('kurk'), np.clip(K1['maske'][..., 0] / .5, 0, 1), 1).astype(np.float32)
 
 # --- yakın ağ
 me = tek.data; me.calc_loop_triangles(); T = len(me.loop_triangles); L = np.empty(T * 3, np.int32); me.loop_triangles.foreach_get('loops', L); v = np.empty(len(me.loops), np.int32); me.loops.foreach_get('vertex_index', v); N = np.empty(len(me.loops) * 3, np.float32); me.corner_normals.foreach_get('vector', N); N = N.reshape(-1, 3); U = np.empty(len(me.loops) * 2, np.float32); me.uv_layers[0].data.foreach_get('uv', U); U = U.reshape(-1, 2)
-sinif = np.array([HUCRE[h][2] for h in HAD]); kumas = np.array([h in ('ustluk', 'pelerin', 'kalkan') for h in HAD]); diz = {}
+sinif = np.array([HUCRE[h][2] for h in HAD]); kumas = np.array([h in KUMAS for h in HAD]); diz = {}
+P1 = P0.copy(); binici_ = np.array([BIN and h not in ATIN for h in HAD]); P1[binici_[HU], 0] -= YAN; kurk_ = np.array([h == 'kurk' for h in HAD])[HU]; P1[kurk_] = KU.topla(P1[kurk_]); bas_ = np.array([h == 'bas' for h in HAD]); kodh = np.array([KOD.get(h, 0) for h in HAD])
+def kodla(P, hu):          # üçgen başına görünürlük kodu; kapalı miğferde yüz çizilmez, boyun kalır
+    k = kodh[hu]; m = P.reshape(-1, 3, 3).mean(1); y = np.repeat((m[:, 2] > 1.50) | (m[:, 1] > .05) & (m[:, 2] > 1.44), 3) & bas_[hu] & (TUR == 'paladin'); return np.where(y, 4, k).astype(np.int32)
+donpay = lambda P, hu: np.where(np.array([h == 'at' for h in HAD])[hu], np.round(AT.don_payi(P) * 127), 0).astype(np.int32) if BIN else np.zeros(len(P), np.int32)
 def yaz(sev, P, N_, U_, B, W, hu, tek_k):
-    p, nn = PS.three(P * OLCEK), PS.three(N_); ext = float(np.abs(p).max()); q = np.concatenate([np.round(p / ext * 32767), np.clip(np.round(nn * 127), -127, 127), np.clip(np.round(U_ * 65535), 0, 65535), B, W, hu[:, None]], 1).astype(np.int32)
+    p, nn = PS.three(P * OLCEK), PS.three(N_); ext = float(np.abs(p).max()); q = np.concatenate([np.round(p / ext * 32767), np.clip(np.round(nn * 127), -127, 127), np.clip(np.round(U_ * 65535), 0, 65535), B, W, hu[:, None], donpay(P, hu)[:, None], kodla(P, hu)[:, None]], 1).astype(np.int32)
     if tek_k:          # renk köşeden: çevresinin ortalaması (tek teksel gürültülüdür), iç yüzey boş kalmasın
-        x, y = (np.clip((U_[:, i] * KUC.shape[1]).astype(int), 0, KUC.shape[1] - 1) for i in (0, 1)); c = KUC[y, x]; tk = (c[:, 3] > .16) & kumas[hu]; k_ = c[:, 3] * TAKIM_K; k_ = k_ / np.maximum(1.4 - .4 * k_, .4); rgb = np.where(tk[:, None], np.repeat(.121 * k_[:, None], 3, 1), c[:, :3] * (.55 + .45 * c[:, 4:5])); ek = np.concatenate([np.round(np.clip(srgb(rgb), 0, 1) * 255), tk[:, None] * 255], 1).astype(np.int32); q = np.concatenate([q[:, :6], B[:, :1], hu[:, None], ek], 1).astype(np.int32)
+        x, y = (np.clip((U_[:, i] * KUC.shape[1]).astype(int), 0, KUC.shape[1] - 1) for i in (0, 1)); c = KUC[y, x]; tk = (c[:, 3] > .16) & kumas[hu]; k_ = c[:, 3] * TAKIM_K; k_ = k_ / np.maximum(1.4 - .4 * k_, .4); rgb = np.where(tk[:, None], np.repeat(.121 * k_[:, None], 3, 1), c[:, :3] * (.55 + .45 * c[:, 4:5])); ek = np.concatenate([np.round(np.clip(srgb(rgb), 0, 1) * 255), tk[:, None] * 255], 1).astype(np.int32); q = np.concatenate([q[:, :6], B[:, :1], hu[:, None], ek, donpay(P, hu)[:, None] > 63, kodla(P, hu)[:, None]], 1).astype(np.int32)
     _, ilk, ters = np.unique(q, axis=0, return_index=True, return_inverse=True); on = f'{TUR}.{sev}.'; I = ters.ravel(); t_ = I.reshape(-1, 3); t_ = t_[(t_[:, 0] != t_[:, 1]) & (t_[:, 1] != t_[:, 2]) & (t_[:, 0] != t_[:, 2])]; q = q[ilk]; diz[on + 'pos'] = q[:, :3].astype(np.int16); diz[on + 'nrm'] = q[:, 3:6].astype(np.int8); diz[on + 'idx'] = t_.ravel().astype(np.uint16)
-    if tek_k: diz[on + 'col'] = q[:, 8:11].astype(np.uint8); sn_ = sinif[q[:, 7]]; diz[on + 'ext'] = np.stack([q[:, 6], np.round(sn_[:, 0] * 255), np.round(sn_[:, 1] * 255), q[:, 11]], 1).astype(np.uint8)
-    else: diz[on + 'uv'] = q[:, 6:8].astype(np.uint16); diz[on + 'bnd'] = q[:, 8:12].astype(np.uint8); diz[on + 'wgt'] = q[:, 12:16].astype(np.uint8)
+    if tek_k: diz[on + 'col'] = q[:, 8:11].astype(np.uint8); sn_ = sinif[q[:, 7]]; diz[on + 'ext'] = np.stack([q[:, 6], np.round(sn_[:, 0] * 255), np.round(np.where(BIN & (sn_[:, 1] == .55) & (q[:, 12] == 0), .58, sn_[:, 1]) * 255), q[:, 11]], 1).astype(np.uint8); diz[on + 'kod'] = q[:, 13].astype(np.uint8)
+    else: diz[on + 'uv'] = q[:, 6:8].astype(np.uint16); diz[on + 'bnd'] = q[:, 8:12].astype(np.uint8); diz[on + 'wgt'] = q[:, 12:16].astype(np.uint8); BIN and diz.__setitem__(on + 'don', q[:, 17].astype(np.uint8)); KOD and diz.__setitem__(on + 'kod', q[:, 18].astype(np.uint8))
     return dict(ext=ext, verts=len(ilk), tris=len(t_))
-hi = yaz('hi', P0[v[L]], N[L], U[L], BN[v[L]], WG[v[L]], HU[v[L]], False); YER = (P0, BN.astype(int), WG / 255.0)
+hi = yaz('hi', P1[v[L]], N[L], U[L], BN[v[L]], WG[v[L]], HU[v[L]], False); YER = (P1, BN.astype(int), WG / 255.0)
 # --- orta ağ: yakın ağdan sadeleşir; rengini dokunun küçültülmüş hâlinden alır
 g = max(1, BOY // 256); dolu = (K1['puruz'][..., 0] > 0).astype(np.float32); kt = np.concatenate([B2, alfa[..., None], K1['ao'][..., :1]], -1) * dolu[..., None]; h_ = BOY // g; blok = lambda x: x[:h_ * g, :h_ * g].reshape(h_, g, h_, g, -1).sum((1, 3)); KUC = blok(kt) / np.maximum(blok(dolu[..., None]), 1e-3)
-km, kc = np.unique(np.round(P0[v[L]], 5), axis=0, return_inverse=True); kc = kc.ravel(); lm = bpy.data.meshes.new('lo'); lm.from_pydata(km.tolist(), [], [tuple(x) for x in kc.reshape(-1, 3).tolist() if len(set(x)) == 3])
-gec = [i for i, x in enumerate(kc.reshape(-1, 3).tolist()) if len(set(x)) == 3]; lm.uv_layers.new(name='UVMap').data.foreach_set('uv', U[L].reshape(-1, 3, 2)[gec].astype(np.float32).ravel()); ilkv = np.zeros(len(km), int); ilkv[kc] = v[L]; lo_o = bpy.data.objects.new('lo', lm); KOL.objects.link(lo_o)
+km, kc = np.unique(np.round(P0[v[L]], 5), axis=0, return_inverse=True); kc = kc.ravel(); lm = bpy.data.meshes.new('lo'); kart_ = kurk_[v[L]].reshape(-1, 3)[:, 0]; lm.from_pydata(km.tolist(), [], [tuple(x) for x, y in zip(kc.reshape(-1, 3).tolist(), kart_) if len(set(x)) == 3 and not y])
+gec = [i for i, (x, y) in enumerate(zip(kc.reshape(-1, 3).tolist(), kart_)) if len(set(x)) == 3 and not y]; lm.uv_layers.new(name='UVMap').data.foreach_set('uv', U[L].reshape(-1, 3, 2)[gec].astype(np.float32).ravel()); ilkv = np.zeros(len(km), int); ilkv[kc] = v[L]; lo_o = bpy.data.objects.new('lo', lm); KOL.objects.link(lo_o)
 for i, k in enumerate(KEMIK): lo_o.vertex_groups.new(name=k)
 for i, x in enumerate(ilkv):
     for b_, w_ in zip(BN[x], WG[x]):
         if w_: lo_o.vertex_groups[int(b_)].add([i], float(w_) / 255, 'REPLACE')
-hc = lm.attributes.new('hucre', 'INT', 'FACE'); hc.data.foreach_set('value', HU[v[L]].reshape(-1, 3)[gec][:, 0].astype(np.int32)); oncelik = lo_o.vertex_groups.new(name='onem'); m = np.isin(HU[ilkv], [HAD.index(h) for h in ('bas', 'migfer', 'namlu', 'kalkan', 'yay', 'balcak') if h in HAD]); oncelik.add(np.nonzero(m)[0].tolist(), 1.0, 'REPLACE')
+hc = lm.attributes.new('hucre', 'INT', 'FACE'); hc.data.foreach_set('value', HU[v[L]].reshape(-1, 3)[gec][:, 0].astype(np.int32)); oncelik = lo_o.vertex_groups.new(name='onem'); m = np.isin(HU[ilkv], [HAD.index(h) for h in ('bas', 'migfer', 'namlu', 'kalkan', 'yay', 'balcak', 'mizrak', 'mizrakuc', 'tug', 'kosum') if h in HAD]); oncelik.add(np.nonzero(m)[0].tolist(), 1.0, 'REPLACE')
 for hd in (LO * 1.6, LO):
     q = lo_o.modifiers.new('d', 'DECIMATE'); q.ratio = hd / max(1, len(lm.polygons)); q.use_collapse_triangulate = True; q.vertex_group = 'onem'; q.invert_vertex_group = True; q.vertex_group_factor = .6; bpy.context.view_layer.objects.active = lo_o; bpy.ops.object.modifier_apply(modifier='d')
 lm = lo_o.data; lo_o.vertex_groups.remove(lo_o.vertex_groups['onem']); lm.polygons.foreach_set('use_smooth', np.ones(len(lm.polygons), bool)); lm.set_sharp_from_angle(angle=math.radians(72)); lm.calc_loop_triangles(); l = np.array([t.loops for t in lm.loop_triangles]).ravel(); fi = np.array([t.polygon_index for t in lm.loop_triangles]); vv = np.array([x.vertex_index for x in lm.loops]); pp = np.array([x.co[:] for x in lm.vertices], np.float32); nn = np.array([x.vector[:] for x in lm.corner_normals], np.float32); uu = np.array([x.uv[:] for x in lm.uv_layers[0].data], np.float32); hf = np.array([x.value for x in lm.attributes['hucre'].data]); b2, w2 = agirliklar(lm, KEMIK)
-lo = yaz('lo', pp[vv[l]], nn[l], uu[l], b2[vv[l]], w2[vv[l]], np.repeat(hf[fi], 3), True)
+pp = pp[vv[l]]; pp[binici_[np.repeat(hf[fi], 3)], 0] -= YAN; lo = yaz('lo', pp, nn[l], uu[l], b2[vv[l]], w2[vv[l]], np.repeat(hf[fi], 3), True)
 paket_yaz(hi, lo, diz, klipler(), 0); uzak()
 # --- dokular
-PS._webp(renk, adyol('_base.webp'), 88); PS._webp(np.repeat(np.sqrt(alfa)[..., None], 3, -1), adyol('_team.webp'), 88); PS._webp(K1['nrm'], adyol('_nrm.webp'), 90); h2 = BOY // 2; orm = np.stack([K1['ao'][..., 0], K1['puruz'][..., 0], K1['metal'][..., 0]], -1); orm = orm.reshape(h2, 2, h2, 2, 3).mean((1, 3)); PS._webp(orm, adyol('_orm.webp'), 86)
+PS._webp(renk, adyol('_base.webp'), 88); al_ = (alfa if KURT else np.sqrt(alfa))[..., None]; al_ = al_.reshape(BOY // 2, 2, BOY // 2, 2, 1).mean((1, 3)) if BIN else al_; PS._webp(np.repeat(al_, 3, -1), adyol('_team.webp'), 88); PS._webp(K1['nrm'], adyol('_nrm.webp'), 90); h2 = BOY // 2; orm = np.stack([K1['ao'][..., 0], K1['puruz'][..., 0], K1['metal'][..., 0]], -1); orm = orm.reshape(h2, 2, h2, 2, 3).mean((1, 3)); PS._webp(orm, adyol('_orm.webp'), 86)
 x = (U[L].reshape(-1, 3, 2).mean(1) * BOY).astype(int).clip(0, BOY - 1); bos = K1['puruz'][x[:, 1], x[:, 0], 0] == 0; hh = HU[v[L]].reshape(-1, 3)[:, 0]
 print('BOŞ', {HAD[i]: round(float(bos[hh == i].mean()), 3) for i in range(len(HAD)) if (hh == i).any() and bos[hh == i].mean() > .01}); print('BITTI', TUR, {s: round(os.path.getsize(adyol(s)) / 1e6, 2) for s in ('.kfp', '_base.webp', '_team.webp', '_nrm.webp', '_orm.webp')}, sn())

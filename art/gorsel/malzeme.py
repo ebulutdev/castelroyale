@@ -237,6 +237,8 @@ def _celik(b, r, o):
     c = b.renk(b.carp(leke, .55), r, tuple(x * .62 for x in r))
     c = b.renk(pas, c, (.17, .075, .030))
     nr = b.kabart(b.topla(b.carp(dalga, 1.0), b.carp(ciz, -.05)), .0045, .55)
+    if o.get('altin_ozn'):                                                                   # kakma altın: köşe payı (0..1), hafif kabarık
+        al = b.n('ShaderNodeAttribute', attribute_name=o['altin_ozn']).outputs['Fac']; am = b.ara(al, .40, .60); c = b.renk(am, c, b.renk(leke, (.66, .43, .14), (.40, .24, .070))); nr = b.kabart(am, .0012, .9, nr)
     b.bsdf('Anisotropic', .25)
     _bitir(b, c, b.sayi(pas, 1.0, .25), b.sayi(pas, pr, .75), nr, o, (.78, .78, .79), 0, .003, .16, 1.0)
 
@@ -341,7 +343,11 @@ def _yun(b, r, o):
         oz = b.n('ShaderNodeAttribute', attribute_name=o['renk_ozn']).outputs['Color']; c = b.renk(sol, b.acik(oz, .55), b.acik(oz, 1.45)); c = b.renk(b.carp(b.ters(dok), .50), c, b.acik(oz, .28)); c = b.renk(b.carp(b.ara(topak, .52, .75), .38), c, b.acik(oz, 1.8))
     else:
         c = b.renk(sol, tuple(x * .55 for x in r), tuple(min(1, x * 1.45 + .008) for x in r)); c = b.renk(b.carp(b.ters(dok), .50), c, tuple(x * .28 for x in r)); c = b.renk(b.carp(b.ara(topak, .52, .75), .38), c, tuple(min(1, x * 1.7 + .025) for x in r))
+    al = None
+    if o.get('altin_ozn'):                                                                   # sırma işleme: payı köşeden, kenarı burada keskinleşir
+        al = b.ara(b.n('ShaderNodeAttribute', attribute_name=o['altin_ozn']).outputs['Fac'], .42, .58); at = b.renk(sol, (.36, .22, .055), (.60, .40, .12)); at = b.renk(b.carp(b.ters(dok), .45), at, (.16, .085, .020)); c = b.renk(al, c, at)
     nr = b.kabart(b.topla(b.topla(dok, b.carp(tuy, .45)), b.carp(topak, .7)), .0014, .9)
+    if al is not None: nr = b.kabart(al, .0014, .8, nr)
     b.bsdf('Sheen Weight', .20); b.bsdf('Sheen Roughness', .42); b.bsdf('Sheen Tint', tuple(min(1, x * 2.5 + .10) for x in r)); b.bsdf('Specular IOR Level', .15)
     _bitir(b, c, 0.0, .96, nr, o, tuple(min(1, x * 1.8 + .035) for x in r), 1.0, .008, film=.08)
 

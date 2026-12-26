@@ -212,6 +212,12 @@ def kule(x, z, s=1.0):
     k = (x < .015) & (z > -.100) & (z < -.055) | (np.hypot(x, z + .055) < .015); o = (x < .0055) & (z > -.005) & (z < .030); return (g | m | d) & ~(k | o), k | o
 
 
+
+def ornekle(f, *C, e=.0012):
+    """Keskin maskeyi (0/1 dönen f) köşe çevresinde dokuz noktada sınar → düzgün kenarlı pay. İlk iki koordinat gezilir."""
+    a, b = C[:2]; return np.mean([np.asarray(f(a + i * e, b + j * e, *C[2:]), float) for i in (-1, 0, 1) for j in (-1, 0, 1)], 0)
+
+
 TAKIM = {'kirmizi': (.235, .018, .014), 'mavi': (.020, .055, .175), 'yesil': (.030, .095, .035), 'sari': (.36, .21, .030)}; ALTIN = v3(.50, .32, .085)
 
 

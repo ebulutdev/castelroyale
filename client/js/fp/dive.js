@@ -20,6 +20,7 @@ import { lx2x, ly2z, angDiff } from './coords.js';
 import { eyePose, writePose, NEAR, FAR } from './camera.js';
 import { clamp, clamp01, lerp, smoothstep } from './mathpool.js';
 import { loadPack } from './pack.js';
+import { clothTone } from './units_mat.js';
 import structures from './structures.js';
 import motion from './motion.js';
 
@@ -131,12 +132,13 @@ function liftOff(y, ground) {
  * Komutanın dışarıdan görünen gövdesi: yalnız dalış sırasında, durağan duruşta tek düz ağ (units.js kendi komutanımızı
  * çizmez, viewmodel.js göz hizasını çizer). İskelet pozu bir kez işlemcide uygulanır.
  */
+const GREY = [2.5, 5.7, 12.4];      // komutanın atı kır dondur (units_mat.js uCoat); 140: at derisinin malzeme kodu
 function buildBody(pack, color) {
   const n = pack.meta.units.commander, get = (k) => pack.get(`commander.lo.${k}`);
   const src = get('pos'), nrm = get('nrm'), col = get('col'), ext = get('ext'), bones = pack.get('commander.anim');
   const N = src.length / 3, P = new Float32Array(N * 3), Q = new Float32Array(N * 3), C = new Float32Array(N * 3);
   const k = n.lo.ext / 32767, lin = (v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-  const base = n.clips.idle.at * n.bones.length * 12, team = new THREE.Color(color), rgb = [team.r, team.g, team.b];
+  const base = n.clips.idle.at * n.bones.length * 12, team = clothTone(new THREE.Color(color)), rgb = [team.r, team.g, team.b];
   for (let i = 0; i < N; i++) {
     const m = base + ext[i * 4] * 12, a = i * 3;
     const lum = ext[i * 4 + 3] ? Math.min(1.7, (0.2126 * lin(col[a]) + 0.7152 * lin(col[a + 1]) + 0.0722 * lin(col[a + 2])) / 0.121) : -1;
@@ -144,7 +146,7 @@ function buildBody(pack, color) {
       const o = m + r * 4;
       P[a + r] = (bones[o] * src[a] + bones[o + 1] * src[a + 1] + bones[o + 2] * src[a + 2]) * k + bones[o + 3];
       Q[a + r] = bones[o] * nrm[a] + bones[o + 1] * nrm[a + 1] + bones[o + 2] * nrm[a + 2];
-      C[a + r] = lum < 0 ? lin(col[a + r]) : rgb[r] * lum;
+      C[a + r] = lum < 0 ? lin(col[a + r]) * (ext[i * 4 + 2] === 140 ? GREY[r] : 1) : rgb[r] * lum;
     }
     if (!nrm[a] && !nrm[a + 1] && !nrm[a + 2]) Q[a + 1] = 1;     // sıfır normal = NaN renk (bloom'da kara leke)
   }

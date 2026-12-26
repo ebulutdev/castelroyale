@@ -96,7 +96,19 @@ def _yay(mats, giris):
     return al
 
 
-def _pisir(kaynak, dusuk, no, boy, mesafe, yalniz_renk=False, kenar=6, ayri=False):
+def _etiket(me, no, boy, pay=8):
+    """Dokunun her pikseli hangi parçanın? (UV üçgenleri taranır, kenarlar pay kadar taşar) → boy×boy, boş = -1"""
+    me.calc_loop_triangles(); U = np.empty(len(me.loops) * 2, np.float32); me.uv_layers[0].data.foreach_get('uv', U); U = U.reshape(-1, 2) * boy - .5; E = np.full((boy, boy), -1, np.int16)
+    for t in me.loop_triangles:
+        a, b, c = U[list(t.loops)]; x0, y0 = np.maximum(np.floor(np.minimum(np.minimum(a, b), c)).astype(int), 0); x1, y1 = np.minimum(np.ceil(np.maximum(np.maximum(a, b), c)).astype(int) + 1, boy); d = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        if abs(d) < 1e-9 or x1 <= x0 or y1 <= y0: continue
+        X, Y = np.meshgrid(np.arange(x0, x1), np.arange(y0, y1)); u = ((X - a[0]) * (c[1] - a[1]) - (Y - a[1]) * (c[0] - a[0])) / d; v = ((b[0] - a[0]) * (Y - a[1]) - (b[1] - a[1]) * (X - a[0])) / d; E[y0:y1, x0:x1][(u > -.02) & (v > -.02) & (u + v < 1.02)] = no[t.vertices[0]]
+    for _ in range(pay):
+        for ek, k in ((0, 1), (0, -1), (1, 1), (1, -1)): Q = np.roll(E, k, ek); m = (E < 0) & (Q >= 0); E[m] = Q[m]
+    return E
+
+
+def _pisir(kaynak, dusuk, no, boy, mesafe, yalniz_renk=False, kenar=6, ayri=False, gecis=None, maske=False):          # gecis: birlikte görünen parça kümeleri [bool dizi]; gölge her küme için ayrı pişer
     sc = bpy.context.scene; mats = list({s.material for o in kaynak for s in o.material_slots if s.material})
     if len(mats) and any(not o.material_slots or not o.material_slots[0].material for o in kaynak): raise ValueError('malzemesiz kaynak nesne var')
     img = bpy.data.images.new('_pis', boy, boy, float_buffer=True); img.colorspace_settings.name = 'Non-Color'
@@ -127,10 +139,17 @@ def _pisir(kaynak, dusuk, no, boy, mesafe, yalniz_renk=False, kenar=6, ayri=Fals
     try:
         ayir(True)
         if yalniz_renk: return dict(base=cek('EMIT', 24, 'Base Color'))
-        mr = cek('EMIT', 12, 'Metallic'); K = dict(base=cek('EMIT', 24, 'Base Color'), metal=mr[..., :1], puruz=mr[..., 1:2], nrm=cek('NORMAL', 12)); ayir(ayri)          # ayri: parçalar tek bir şeyin üyesi değil (eşya takımı) → birbirini gölgelemesin
+        mr = cek('EMIT', 12, 'Metallic'); K = dict(base=cek('EMIT', 24, 'Base Color'), metal=mr[..., :1], puruz=mr[..., 1:2], nrm=cek('NORMAL', 12))
+        if maske: b.margin = 0; K['maske'] = cek('EMIT', 12, 'Metallic')[..., 1:2]; b.margin = kenar          # kenar taşırılmadan: ışının modele değdiği pikseller
+        ayir(ayri)          # ayri: parçalar tek bir şeyin üyesi değil (eşya takımı) → birbirini gölgelemesin
         b.use_selected_to_active = False
         for o in kaynak: o.hide_render = True                   # yoksa aynı yerdeki kaynak model her yeri gölgeler
-        K['ao'] = cek('AO', 96, yalniz=True)
+        if gecis is None or len(gecis) < 2: K['ao'] = cek('AO', 96, yalniz=True)
+        else:
+            E = _etiket(me, no, boy); top, say = np.zeros((boy, boy, 3), np.float32), np.zeros((boy, boy, 1), np.float32)
+            for g in gecis:
+                g = np.asarray(g, bool); P = P0.copy(); P[~g[no], 2] -= 60; me.vertices.foreach_set('co', P.ravel()); me.update(); bpy.context.view_layer.update(); gor = (E < 0) | g[np.maximum(E, 0)]; a = cek('AO', 64, yalniz=True); top += a * gor[..., None]; say += gor[..., None]
+            K['ao'] = top / np.maximum(say, 1)
     finally:
         ayir(False); b.use_selected_to_active = False
         for o in (*sakli, *kaynak): o.hide_render = False

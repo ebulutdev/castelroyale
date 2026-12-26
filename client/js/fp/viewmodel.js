@@ -15,6 +15,8 @@
 import * as THREE from '../../vendor/three.module.js';
 import { fp, MODE, on } from './state.js';
 import { loadPack, loadTexture } from './pack.js';
+import { clothTone } from './units_mat.js';
+import { level } from './gore_level.js';
 import { eyePose, FOV } from './camera.js';
 import { hypot, scratch, clamp, clamp01, damp, dampAngle, lerp, smoothstep, spring, noise1 } from './mathpool.js';
 
@@ -60,7 +62,7 @@ gl_Position.xy *= uZoom;                      // koşuda açılan görüş açı
 }`;
 
 const FRAG_PARS = /* glsl */`
-uniform vec3 uTeam; uniform float uWet; uniform vec4 uWear;             // uWear: kar, çamur, darbe izi, gece (0..1)
+uniform vec3 uTeam; uniform float uWet, uTime; uniform vec4 uWear; uniform vec2 uBlood;      // uWear: kar, çamur, darbe izi, gece · uBlood: temrende, eldiven ve kalkanda (0..1)
 varying vec3 vCloth, vVmP;                                              // takım maskesi, kumaş parıltısı, plaka kenarı · dinlenme konumu
 float vmHash(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 float vmNoise(vec3 p) {
@@ -72,16 +74,19 @@ float vmNoise(vec3 p) {
 
 const FRAG_COLOR = /* glsl */`
 #include <map_fragment>
+bool vmHair = abs(vCloth.x - 0.5) < 0.1;                               // yele: ORM'nin metal kanalı tel maskesidir
+if (vmHair && texture2D(metalnessMap, vMetalnessMapUv).b < 0.42) discard;
+float vmTeam = vmHair ? 0.0 : vCloth.x;
 {
   // Takım kumaşı ve boyası: dokunun mavisi × açıklığı → sahip rengi (altın işleme, tahta ve aşınma kendi renginde kalır)
-  float hi = max(diffuseColor.r, diffuseColor.g), blue = smoothstep(0.25, 0.5, (diffuseColor.b - hi) / max(diffuseColor.b, 0.004));
+  float hi = max(diffuseColor.r, diffuseColor.g), blue = smoothstep(0.04, 0.32, (diffuseColor.b - hi) / max(diffuseColor.b, 0.004));
   float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-  diffuseColor.rgb = mix(diffuseColor.rgb, mix(uTeam, vec3(dot(uTeam, vec3(0.2126, 0.7152, 0.0722))), 0.1) * min(lum / 0.115, 1.7), vCloth.x * blue) * (1.0 - 0.3 * uWet) * (1.0 - 0.82 * vCloth.z);
+  diffuseColor.rgb = mix(diffuseColor.rgb, mix(uTeam, vec3(dot(uTeam, vec3(0.2126, 0.7152, 0.0722))), 0.1) * min(lum / 0.115, 1.7), vmTeam * blue) * (1.0 - 0.3 * uWet) * (1.0 - 0.82 * vCloth.z);
 }
-float vmScar = 0.0, vmCover = 0.0;                                      // çizik · çamur ya da kar örtüsü
+float vmScar = 0.0, vmCover = 0.0, vmBlood = 0.0, vmDrop = 0.0;         // çizik · çamur ya da kar örtüsü · kan · yağmur damlası
 {
   vec3 q = vVmP;
-  float a = vmNoise(q * 24.0), b = vmNoise(q * 115.0), up = dot(normalize(vNormal), viewMatrix[1].xyz), mtl = texture2D(metalnessMap, vMetalnessMapUv).b;
+  float a = vmNoise(q * 24.0), b = vmNoise(q * 115.0), up = dot(normalize(vNormal), viewMatrix[1].xyz), mtl = vmHair ? 0.0 : texture2D(metalnessMap, vMetalnessMapUv).b;
   if (uWear.z > 0.01) {                                                 // aldığı darbeyle artan çizik ve ezik
     float zone = smoothstep(0.86 - 0.52 * uWear.z, 0.98 - 0.52 * uWear.z, a);
     vmScar = zone * smoothstep(0.76, 0.86, vmNoise(vec3(q.x * 34.0 + q.z * 22.0, (q.y - q.x * 0.55 + q.z * 0.35) * 430.0, 7.0)));
@@ -92,7 +97,19 @@ float vmScar = 0.0, vmCover = 0.0;                                      // çizi
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.085, 0.060, 0.038) * (0.7 + 0.6 * b), mud);
   float snow = uWear.x * smoothstep(0.76, 1.0, up + (a - 0.5) * 0.55 + (b - 0.5) * 0.55) * 0.80;
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.74, 0.79, 0.86), snow);
-  vmCover = max(mud, snow);
+  if (uBlood.x + uBlood.y > 0.01) {                                     // kan: temrenden sapa süzülür, eldivene ve kalkana sıçrar
+    float tipK = smoothstep(1.02, 1.42, q.y), run = vmNoise(vec3(q.x * 150.0, q.y * 9.0, q.z * 150.0));
+    float blade = tipK * smoothstep(1.02 - uBlood.x, 1.22 - uBlood.x, run * 0.5 + a * 0.2 + b * 0.3 + 0.35 * tipK);
+    float dots = vmNoise(vec3(q.x * 170.0, q.y * 120.0, q.z * 95.0) + 9.0), spat = (1.0 - smoothstep(0.2, 0.5, q.y)) * smoothstep(0.90 - 0.24 * uBlood.y, 0.93 - 0.24 * uBlood.y, dots * 0.52 + vmNoise(q * 44.0 + 3.0) * 0.36 + a * 0.12);
+    vmBlood = clamp(max(blade, spat) * (1.0 - snow), 0.0, 1.0);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.105, 0.0050, 0.0036) * (0.55 + 0.75 * b), vmBlood * 0.93);
+  }
+  if (uWet > 0.05) {                                                    // yağmur: zırhın üstünde duran ve süzülen damla
+    float bead = vmNoise(vec3(q.x * 260.0, q.y * 210.0, q.z * 260.0)), slide = vmNoise(vec3(q.x * 190.0, q.y * 190.0, q.z * 26.0 + uTime * 2.2));
+    vmDrop = uWet * max(smoothstep(0.74, 0.82, bead), smoothstep(0.80, 0.86, slide));
+    diffuseColor.rgb *= 1.0 - 0.25 * vmDrop;
+  }
+  vmCover = max(max(mud, snow), vmBlood);
 }`;
 
 const FRAG_SHEEN = /* glsl */`
@@ -104,7 +121,7 @@ const FRAG_SHEEN = /* glsl */`
 
 const U = {
   uBones: { value: null }, uExt: { value: 1 }, uTime: { value: 0 }, uSkip: { value: 0 }, uZoom: { value: 1 },
-  uWave: { value: new THREE.Vector2() }, uTeam: { value: new THREE.Color() }, uWet: { value: 0 }, uWear: { value: new THREE.Vector4() },
+  uWave: { value: new THREE.Vector2() }, uTeam: { value: new THREE.Color() }, uWet: { value: 0 }, uWear: { value: new THREE.Vector4() }, uBlood: { value: new THREE.Vector2() },
 };
 
 function buildMaterial(base, nrm, orm) {
@@ -120,10 +137,10 @@ function buildMaterial(base, nrm, orm) {
       .replace('#include <shadowmap_vertex>', '#include <shadowmap_vertex>\n#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0\n\tvDirectionalShadowCoord[0].z -= uSkip;\n#endif');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', FRAG_PARS)
       .replace('#include <map_fragment>', FRAG_COLOR)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = max(0.23 + 0.35 * vCloth.z, roughnessFactor * (1.0 - 0.45 * uWet));\nroughnessFactor = mix(roughnessFactor + 0.12 * vmScar, 0.86 - 0.3 * uWet, vmCover);')
-      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - vmCover;')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = max(0.23 + 0.35 * vCloth.z, roughnessFactor * (1.0 - 0.45 * uWet));\nroughnessFactor = mix(roughnessFactor + 0.12 * vmScar, 0.86 - 0.3 * uWet, vmCover);\nroughnessFactor = mix(mix(roughnessFactor, 0.30, vmBlood), 0.07, vmDrop);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= vmHair ? 0.0 : 1.0 - vmCover;')
       // Ay ışığının dolgusu: mızrak sapı ve sahip rengi gece de seçilir
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * uWear.w * (0.022 + 0.07 * vCloth.x);')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * uWear.w * (0.022 + 0.07 * vmTeam);')
       // İnce plaka kenarında doku yönü tanımsızdır: kabartma uygulanırsa beyaz çizgi olarak parlar
       .replace('#include <normal_fragment_maps>', 'vec3 flatN = normal;\n#include <normal_fragment_maps>\nnormal = normalize(mix(normal, flatN, vCloth.z));')
       .replace('#include <opaque_fragment>', FRAG_SHEEN);
@@ -218,7 +235,7 @@ function addDelta(out, d, k, from, to) {
 const M = {
   act: '', kind: '', t: 0, t0: 0, th: 0, t1: 0,     // çalan klip; kind: swing | guard | free
   u: 0, hold: 0, hurtT: 9, hurtK: 1, blend: 0, fresh: true, w: 14,
-  scar: 0, mud: 0, snow: 0, hero: 0,                // gövdedeki iz: aldığı darbe, sıçrayan çamur, tutunan kar
+  scar: 0, mud: 0, snow: 0, hero: 0, blade: 0, spat: 0,      // gövdedeki iz: aldığı darbe, sıçrayan çamur, tutunan kar, temrendeki ve eldivendeki kan
   idle: 0, phase: 0, follow: 0, raise: 0, yaw: 0, droop: 0, tired: 0, slope: 0, lean: 0, back: 0, bobK: 1, duck: 0,
 };
 const sYaw = { x: 0, v: 0 }, sPitch = { x: 0, v: 0 }, sRoll = { x: 0, v: 0 }, sDrop = { x: 0, v: 0 }, sSlack = { x: 0, v: 0 };
@@ -234,6 +251,14 @@ function wear(gait, dt) {
   M.mud = damp(M.mud, Math.max(MUD[e.season] ?? 0.5, e.rain) * (gait > 0.2 ? 1 : 0.45), gait > 0.2 ? 0.02 + 0.03 * gait : 0.01, dt);
   M.snow = damp(M.snow, e.snow * (1 - 0.3 * Math.min(2, gait)), 0.18, dt);
   U.uWear.value.set(M.snow, M.mud, M.scar, e.night);
+  const wash = 0.006 + 0.09 * e.rain;                 // kan kendiliğinden yavaş, yağmurda çabuk akar
+  M.blade = Math.max(0, M.blade - wash * dt); M.spat = Math.max(0, M.spat - wash * 0.7 * dt);
+  U.uBlood.value.set(M.blade, M.spat).multiplyScalar(level() / 2);
+}
+/** Vuruş ete girdi: temren kanlanır, yakın vuruşta eldivene de sıçrar */
+function bloody(h) {
+  if (h.kind !== 'u') return;
+  M.blade = Math.min(1, M.blade + (h.kill ? 0.45 : h.heavy ? 0.30 : 0.16)); M.spat = Math.min(1, M.spat + (h.kill ? 0.20 : 0.06));
 }
 const scar = (k) => { M.scar = Math.min(1, M.scar + k); };
 
@@ -355,7 +380,7 @@ function reins() {
     const ax = a.x, ay = a.y, az = a.z, dx = O.x + side * 0.006, dy = O.y, dz = O.z;
     X.set(1, 0, 0).applyQuaternion(HQ); Y.set(0, 1, 0).applyQuaternion(HQ);
     // Boynun yanından dolaşır; sağdaki eli bulmadan önce yelenin üstünden geçer. Yalpada gevşeyip sallanır.
-    const slack = sSlack.x * 0.02, w1 = side * (s ? 0.13 : 0.085), u1 = (s ? 0.05 + M.duck * 0.45 : -0.035) - slack, w2 = s ? 0.1 : -0.075, u2 = (s ? 0.25 : 0.02) - slack;
+    const slack = sSlack.x * 0.02, w1 = side * (s ? 0.13 : 0.085), u1 = (s ? 0.145 + M.duck * 0.45 : -0.035) - slack, w2 = s ? 0.1 : -0.075, u2 = (s ? 0.28 : 0.02) - slack;
     const bx = lerp(ax, dx, 0.3) + X.x * w1 + Y.x * u1, by = lerp(ay, dy, 0.3) + X.y * w1 + Y.y * u1, bz = lerp(az, dz, 0.3) + X.z * w1 + Y.z * u1;
     const cx = lerp(ax, dx, 0.72) + X.x * w2 + Y.x * u2, cy = lerp(ay, dy, 0.72) + X.y * w2 + Y.y * u2, cz = lerp(az, dz, 0.72) + X.z * w2 + Y.z * u2;
     for (let i = 0; i < REIN; i++) {
@@ -520,10 +545,11 @@ const viewmodel = {
     for (const s of [sYaw, sPitch, sRoll, sDrop, sSlack]) s.x = s.v = 0;
     penLive = false;
     PU.uF.value.w = 0;
-    if (M.hero !== fp.heroId) { M.hero = fp.heroId; M.scar = 0.08; M.mud = 0.3 * (MUD[fp.env.season] ?? 0.5); }      // yeni doğan komutanın zırhı temizdir
+    if (M.hero !== fp.heroId) { M.hero = fp.heroId; M.scar = 0.08; M.mud = 0.3 * (MUD[fp.env.season] ?? 0.5); M.blade = M.spat = 0; }      // yeni doğan komutanın zırhı temizdir
     M.snow = fp.env.snow * 0.7;
     offs.push(
       on('swing', onSwing),
+      on('hit', bloody),
       on('block', () => { play('blockHit', 'guard', 60); sDrop.v -= 0.5; scar(0.05); }),
       on('parry', () => { play('parry', 'guard', 55); scar(0.02); }),
       on('ability', (e) => { if (e.id === 'warcry' || e.id === 'rally' || e.id === 'shieldwall') play('cry', 'free', 16); else if (e.id === 'quake') { play(SWINGS[4], 'free', 30); M.t = clips.heavy.dur * clips.heavy.hit - QUAKE_LEAD; } }),
@@ -540,7 +566,7 @@ const viewmodel = {
 
   onState(_, ctx) {
     const c = ctx.store.players?.[ctx.store.myPlayerId]?.color || '#2e86de';
-    if (c !== css) { css = c; U.uTeam.value.set(c); }
+    if (c !== css) { css = c; clothTone(U.uTeam.value.set(c)); }
   },
 
   update(ctx) {
