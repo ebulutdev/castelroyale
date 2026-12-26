@@ -127,7 +127,20 @@ def _scale_rgba(arr, nw, nh, premul=True, unsharp=False):
     return np.clip(out, 0.0, 1.0)
 
 
-def load_trim(p, scale=1.0, thr=0.03):
+def on_canvas(a, tuval):
+    """Kareyi (alttan üste satırlar) yeni tuvale ayak noktasını kaydırmadan yerleştirir: tuval = (src, {'enxboy': [ax, ay]})"""
+    src, ayak = tuval
+    h, w = a.shape[:2]
+    fw, fh = src['fw'], src['fh']
+    if (w, h) == (fw, fh):
+        return a
+    ax, ay = ayak[f'{w}x{h}']
+    dx, dy = round(src['ax'] - ax), round(src['ay'] - ay)
+    out = np.zeros((fh, fw, a.shape[2]), a.dtype)
+    out[fh - dy - h:fh - dy, dx:dx + w] = a
+    return out
+
+def load_trim(p, scale=1.0, thr=0.03, tuval=None):
     """PNG + Shadow Catcher EXR + Normal EXR yükler; gölgeyi yumuşatır, saf nesne normalini (gölge hariç!) kodlar,
     ikisinden ortak kırpma dikdörtgeniyle (diffuse_crop, normal_crop, x0, y0, w, h) döndürür."""
     a, w, h = read_px(p)
@@ -138,6 +151,8 @@ def load_trim(p, scale=1.0, thr=0.03):
     if os.path.exists(sp):
         s_px, sw, shh = read_px(sp)
         if (sw, shh) == (w, h):
+            for kenar in (s_px[:3], s_px[-3:], s_px[:, :3], s_px[:, -3:]):   # gürültü temizleyicinin kenar çizgisi kırpmayı bütün tuvale açmasın (tuvalin 6 px payı boş)
+                kenar[...] = 1.0
             a = shadow_fix(*shadow_from_catcher(a, s_px))
     elif os.path.exists(mp):
         m, mw, mh = read_px(mp)
@@ -149,6 +164,10 @@ def load_trim(p, scale=1.0, thr=0.03):
         n_px, nw0, nh0 = read_px(np_p)
         if (nw0, nh0) == (w, h):
             n_enc = encode_world_normal(n_px, obj_alpha)
+    if tuval is not None:                          # önceki çizimden kalan kare: tuval büyüdüyse çevresi boşlukla dolar
+        a = on_canvas(a, tuval)
+        n_enc = on_canvas(n_enc, tuval) if n_enc is not None else None
+        h, w = a.shape[:2]
     if abs(scale - 1.0) > 1e-3:
         nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
         a = _scale_rgba(a, nw, nh, premul=True, unsharp=(QUALITY == 'ultra'))
@@ -223,6 +242,8 @@ def pack_atlas(items, out_png, out_json, fw, fh, out_normal_webp=None):
         H = (y + rowh + PAD + 3) // 4 * 4
         if H <= 4096 and (best is None or W * H < best[0] * best[1]):
             best = (W, H, place)
+    if best is None:
+        raise RuntimeError(f"atlas 4096'ya sığmıyor: {len(items)} kare, net {sum(it[1].shape[0] * it[1].shape[1] for it in items) / 1e6:.1f} Mpx")
     W, H, place = best
     sheet = np.zeros((H, W, 4), np.float32)
     has_norm = out_normal_webp is not None and any(it[2] is not None for it in items)
@@ -261,15 +282,16 @@ EXTRA_FACING_ANIMS = ('idle', 'walk', 'run', 'attack')
 def unit_seq(anims):
     return [(anim, f) for anim, (fn, n, loop, fps, hit) in anims.items() for f in range(n)]
 
-def pack_unit(man, name, anims, src, ko):
-    """_tmp'deki kareleri k_out ölçeğine indirip diffuse + eşleşen Normal atlaslarına paketler, manifesti yazar."""
+def pack_unit(man, name, anims, src, ko, tuval=None):
+    """_tmp'deki kareleri k_out ölçeğine indirip diffuse + eşleşen Normal atlaslarına paketler, manifesti yazar.
+    tuval: on_canvas'ınki; bazı klipler önceki, daha küçük tuvalde çizilmiş olabilir (paket.py → --klip)"""
     s = ko / src['k']
     items = []
     fw = fh = None
     plan = unit_plan(name, anims)
     for facing, _, frames in plan:
         for anim, f, i in frames:
-            a, na, x0, y0, fw, fh = load_trim(os.path.join(TMP, f'u2_{name}_{facing}_{anim}_{f}.png'), s)
+            a, na, x0, y0, fw, fh = load_trim(os.path.join(TMP, f'u2_{name}_{facing}_{anim}_{f}.png'), s, tuval=tuval)
             items.append((facing[0] + '_' + str(i), a, na, x0, y0))
     png = os.path.join(OUT, 'sprites', f'unit_{name}.png')
     nwebp = os.path.join(OUT, 'sprites', f'unit_{name}_n.webp')
@@ -281,6 +303,8 @@ def pack_unit(man, name, anims, src, ko):
         meta[anim] = {'start': i, 'n': n, 'loop': loop, 'fps': fps}
         if hit is not None:
             meta[anim]['hit'] = hit
+        if anim in KOM_KLIP:
+            meta[anim].update(kom_sure(anim))
         i += n
     entry = {
         'atlas': rel(png[:-4] + '.webp'), 'json': rel(js), 'fw': fw, 'fh': fh,
@@ -288,6 +312,8 @@ def pack_unit(man, name, anims, src, ko):
         'anims': meta, 'speed': anim_speeds(name), 'v': 3, 'src': src,
         'facings': {fc: sorted({a for a, _, _ in frames}) for fc, _, frames in plan},
     }
+    if name.startswith('commander'):              # boy (px): can çubuğunun yeri; şaha kalkan at tuvali büyütür, komutanın boyunu değil
+        entry['boy'] = 221
     if saved_n:
         entry['normal'] = rel(saved_n)
     man.setdefault('units', {})[name] = entry
@@ -302,7 +328,8 @@ def repack_units(man):
         if not m or m.get('v') != 3 or (pick and not any(name.startswith(p) for p in pick)):
             continue
         src = m.get('src') or {'fw': m['fw'], 'fh': m['fh'], 'ax': m['ax'], 'ay': m['ay'], 'k': m['k']}
-        pack_unit(man, name, anims, src, ko)
+        tuval = tuval_son(name) if paket_mi(name) else None
+        pack_unit(man, name, anims, {**src, **tuval[0]} if tuval else src, ko, tuval)
 
 def unit_facings(name):
     """İşçiler 2 yön, savaşçılar 5 yön (yansıtmayla 8)."""
@@ -313,7 +340,7 @@ def unit_plan(name, anims):
     seq = unit_seq(anims)
     plan = []
     for facing, rz in unit_facings(name):
-        keep = None if facing in ('front', 'back') else EXTRA_FACING_ANIMS
+        keep = None if facing in ('front', 'back') else EXTRA_FACING_ANIMS + (tuple(KOM_KLIP) if facing == 'side' else ())
         plan.append((facing, rz, [(a, f, i) for i, (a, f) in enumerate(seq) if keep is None or a in keep]))
     return plan
 

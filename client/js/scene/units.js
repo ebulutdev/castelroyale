@@ -2,7 +2,7 @@
 import { store, TUVAL } from '../store.js';
 import { UnitArt } from '../unitfx.js';
 import { TH2 } from '../iso.js';
-import { WORLD_SCALE, ISO_ELLIPSE, HERO_KINDS, isHeroKind, hexToInt, FX_UNIT, FX_HEAVY, FX_WILD, KIND_SCALE } from './base.js';
+import { WORLD_SCALE, ISO_ELLIPSE, HERO_KINDS, isHeroKind, hexToInt, dirToFace, FX_UNIT, FX_HEAVY, FX_WILD, KIND_SCALE } from './base.js';
 
 // Temas gölgesi dokusu: ayağın altında koyu çekirdek + pişmiş yapı gölgeleriyle aynı yöne (sağa, hafif yukarı) uzanan yumuşak iz
 const SH_W = 176, SH_H = 88, SH_X = 58, SH_Y = 52;
@@ -18,14 +18,108 @@ function altDone(anim) { const u = this._rec; if (u && anim.key === u.altKey) u.
  */
 let farN = 1;
 function animStep(time, delta) {
-  if (!this.visible) return;
+  if (!this.visible || this._rec?.cast) return;       // yetenek klibi: kareyi heroClips yazar
   const t = this._animT + delta;
   if (farN > 1 && this._rec && (this.scene.game.loop.frame + this._rec.id) % farN) { this._animT = t; return; }
   this._animT = 0;
   this.anims.update(time, t);
 }
 
+// ---------------------------------------------------------------- komutanın yetenek klipleri
+// Klip kendi zamanıyla değil sunucunun vuruş anıyla oynar: hazırlık vuruşa kadar uzar ya da kısalır (UnitArt.clip → prep, drop),
+// at tepede bekler, vuruş karesi 'cast.ms' dolunca gelir. Yürüyüş ve duruş altta sürer; klip bitince kaldığı yerden görünür.
+const CAST_CLIP = { quake: 'slam', doom: 'slam', spear: 'throw', warcry: 'raise', shieldwall: 'raise', rally: 'raise', banner: 'raise' };
+const EARLY_MS = 60;            // vuruş olayı tik ve paket yuvarlamasıyla 'cast.ms'den 50-100 ms önce gelir: mızrak ona yetişsin
+const HOLD_MS = 130;            // tepede bekleyen at ön ayaklarını bu aralıkla savurur
+const WALK_MS = 1.4;            // m/sn: altı, askerlerin duran komutanı itelemesidir; klip bozulmaz
+const casting = [];             // klibi oynayan komutanlar (birim kayıtları)
+
+/** Hazırlıkta geçen e ms, vuruşa kalan r ms → sıradaki yer */
+function windPos(c, k, e, r) {
+  if (r <= k.drop) {
+    let i = k.hit;
+    for (let left = r; left > 0 && i > k.h1 + 1; ) left -= k.ms[--i];
+    return i;
+  }
+  let t = e / c.pace;
+  for (let i = 0; i < k.h0; i++) if ((t -= k.ms[i]) < 0) return i;
+  return k.h1 > k.h0 ? k.h0 + (Math.floor(t * c.pace / HOLD_MS) % (k.h1 - k.h0 + 1)) : k.h0;
+}
+
+/** Mızrak nişanda: son hazırlık karesinde imlece dönük bekler. Vazgeçilirse ya da komutan yürürse biter (-1); atışta sunucunun olayını kısa süre bekler */
+function aimPos(scene, u, c, k, time) {
+  if (store.abilityAim === c.ab) c.out = 0; else if (!c.out) c.out = time;
+  if (u.vMs > WALK_MS || u.state !== 'idle' || c.out && time - c.out > 350) return -1;
+  const p = scene.input.activePointer;
+  if (!c.out && !p.wasTouch) turnClip(c, p.worldX - u.curX, p.worldY - u.curY);
+  return windPos(c, k, time - c.t0, Infinity);
+}
+
+function turnClip(c, dx, dy) {
+  const f = dirToFace(dx, dy), v = f.face === 'up' || f.face === 'down';     // kliplerin düz ön ve arka yönü yok: çapraza döner
+  c.face = f.face === 'up' ? 'back' : f.face === 'down' ? 'front' : f.face;
+  c.flip = v ? dx >= 0 : f.flip;
+}
+
+/** Karenin sonunda: scene.js birimin olağan karesini seçtikten sonra komutanınki klipten yazılır */
+function heroClips(time, delta) {
+  for (let n = casting.length - 1; n >= 0; n--) {
+    const u = casting[n], c = u.cast, k = c?.clip;
+    let i = -1;
+    if (k && this.unitSprites.get(u.id) === u && (c.aim || time - c.t0 < 9000)) {
+      if (c.aim) i = aimPos(this, u, c, k, time);
+      else if (time < c.hitAt) i = windPos(c, k, time - c.t0, c.hitAt - time);
+      else {
+        // Vuruştan sonra yürüyen ya da dövüşen komutan çabuk toparlanır: ayak yerde kaymasın
+        c.post += (c.post ? delta : Math.min(delta, time - c.hitAt)) * (c.post > k.ms[k.hit] && (u.vMs > WALK_MS || u.state === 'attack' || u.state === 'hurt') ? 2.2 : 1);
+        for (let t = c.post, j = k.hit; j < k.ms.length; j++) if ((t -= k.ms[j]) < 0) { i = j; break; }
+      }
+    }
+    if (i < 0) {                                      // bitti ya da komutan düştü
+      if (c && u.spr._rec === u) u.animKey = '';      // olağan klip gelecek karede, evresi korunarak görünür
+      u.cast = null;
+      casting[n] = casting[casting.length - 1]; casting.length--;
+      continue;
+    }
+    if (!u.spr.visible) continue;
+    const name = k.names[c.face][i];
+    if (u.spr.frame.name !== name) u.spr.setFrame(name, false, false);
+    UnitArt.flip(u.spr, c.flip);
+  }
+}
+
 export default {
+  /** Yetenek olayı (combat.js her olayı verir): hazırlıkta ve vuruşta komutanın klibini sürer */
+  _heroCast(ev) {
+    const type = ev.type, ab = type === 'cast' || type === 'castEnd' ? ev.ab : type, name = CAST_CLIP[ab];
+    if (!name) return;
+    const u = this.unitSprites.get(ev.unitId), now = this.time.now, c = u?.cast;
+    if (!u || !u.heroic) return;
+    if (type === 'castEnd') { if (c && !c.aim && c.ab === ab && now < c.hitAt) c.clip = null; return; }
+    if (type !== 'cast' && c && !c.aim && c.ab === ab && !c.struck) { c.struck = true; if (now < c.hitAt) c.hitAt = now; return; }
+    const cfg = store.config?.heroAbilities?.[u.kind]?.[ab];
+    // Anında işleyen yetenekte hazırlık yalnız görüntüdür: olayla başlar
+    const ms = type === 'cast' ? Math.max(0, (ev.ms || 0) - EARLY_MS) : cfg?.instant ? (cfg.wind || 0) * 1000 / (store.timeScale || 1) : 0;
+    const to = ab === 'spear' && Number.isFinite(ev.fx);
+    this._playClip(u, ab, ms, to ? ev.fx : u.fx, to ? ev.fy : u.fy, type !== 'cast');
+  },
+
+  /** ms: vuruşa kalan süre; Infinity: nişanda bekler (aimPos) */
+  _playClip(u, ab, ms, dx, dy, struck) {
+    const clip = UnitArt.clip(u.uKey, CAST_CLIP[ab]), now = this.time.now;
+    if (!clip) return;
+    const aim = ms === Infinity, pace = aim ? 1 : Phaser.Math.Clamp((ms - clip.drop) / (clip.prep + 60), 0.1, 1.7);
+    const t0 = u.cast?.aim && u.cast.ab === ab ? now - clip.prep * pace - 1 : now;      // nişandan çıkan mızrak zaten gerili
+    u.cast = { ab, clip, face: 'front', flip: false, t0, hitAt: now + ms, post: 0, struck, pace, aim, out: 0 };
+    turnClip(u.cast, dx, dy);
+    if (!casting.includes(u)) casting.push(u);
+    if (!this._clipOn) {
+      this._clipOn = true;
+      this.events.on('postupdate', heroClips, this);
+      this.events.once('shutdown', () => { this._clipOn = false; casting.length = 0; this.events.off('postupdate', heroClips, this); });
+    }
+  },
+
   _shadowTexture(ring = null) {
     const key = ring ? `unit_shadow_${ring}` : 'unit_shadow';
     if (this.textures.exists(key)) return key;
@@ -185,7 +279,8 @@ export default {
           spr, shadow, selRing, prevRing,
           animKey: idleKey || '', face: 'front', flip: false,
           idleAltT: 2.5 + Math.random() * 5.5,
-          h: 0, baseH: um.fh * 0.56 * baseSc,
+          h: 0, baseH: (um.boy || um.fh * 0.56) * baseSc,
+          cast: null,                                   // komutanın yetenek klibi (_heroCast)
           baseSc, shSc: shadowW / 80, fxCode,
         };
         spr._rec = rec;
@@ -214,6 +309,7 @@ export default {
         if (rec.fpHold) this._fpKeepHold(rec);
         rec.hp = u.hp; rec.mhp = u.mhp;
         rec.state = u.s || 'idle';
+        if (rec.heroic && !rec.cast && store.abilityAim === 'spear' && rec.ownerId === store.myPlayerId && rec.state === 'idle' && rec.vMs < WALK_MS) this._playClip(rec, 'spear', Infinity, rec.fx, rec.fy, false);
         rec.squad = u.sq || 0;
         rec.stance = u.st || 'a';
         rec.winterSick = !!u.wk;

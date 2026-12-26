@@ -1138,18 +1138,18 @@
   "unit_commander_blue": {
    "sig": "unit_v4:final:2.00:1.30",
    "look": "g2",
-   "w": 543,
-   "h": 395,
+   "w": 686,
+   "h": 434,
    "samples": 288,
-   "elapsed_s": 610.49,
+   "elapsed_s": 391.84,
    "file": "assets/sprites/unit_commander_blue.webp",
-   "ts": 1798253859
+   "ts": 1798260879
   },
   "unit_commander_red": {
    "sig": "unit_v4:final:2.00:1.30",
    "look": "g2",
-   "w": 543,
-   "h": 395,
+   "w": 686,
+   "h": 434,
    "samples": 288,
    "elapsed_s": 611.17,
    "file": "assets/sprites/unit_commander_red.webp",

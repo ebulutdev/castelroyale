@@ -1454,10 +1454,10 @@
   "commander_blue": {
    "atlas": "assets/sprites/unit_commander_blue.webp",
    "json": "assets/sprites/unit_commander_blue.json",
-   "fw": 543,
-   "fh": 395,
-   "ax": 194.93,
-   "ay": 280.39,
+   "fw": 686,
+   "fh": 434,
+   "ax": 298.9,
+   "ay": 306.39,
    "k": 1.3,
    "anims": {
     "idle": {
@@ -1503,6 +1503,105 @@
      "loop": false,
      "fps": 12,
      "hit": 6
+    },
+    "slam": {
+     "start": 74,
+     "n": 11,
+     "loop": false,
+     "fps": 9,
+     "hit": 6,
+     "seq": [
+      0,
+      120,
+      1,
+      90,
+      2,
+      100,
+      3,
+      60,
+      4,
+      35,
+      5,
+      35,
+      6,
+      70,
+      7,
+      130,
+      8,
+      160,
+      9,
+      160,
+      10,
+      90
+     ],
+     "hold": [
+      2,
+      3
+     ]
+    },
+    "throw": {
+     "start": 85,
+     "n": 9,
+     "loop": false,
+     "fps": 9,
+     "hit": 4,
+     "seq": [
+      0,
+      80,
+      1,
+      90,
+      2,
+      42,
+      3,
+      38,
+      4,
+      70,
+      5,
+      110,
+      6,
+      210,
+      7,
+      140,
+      8,
+      130
+     ],
+     "hold": [
+      2,
+      2
+     ]
+    },
+    "raise": {
+     "start": 94,
+     "n": 8,
+     "loop": false,
+     "fps": 7,
+     "hit": 2,
+     "seq": [
+      0,
+      70,
+      1,
+      60,
+      2,
+      90,
+      3,
+      130,
+      4,
+      110,
+      5,
+      120,
+      4,
+      110,
+      3,
+      170,
+      6,
+      130,
+      7,
+      110
+     ],
+     "hold": [
+      1,
+      1
+     ]
     }
    },
    "speed": {
@@ -1511,10 +1610,10 @@
    },
    "v": 3,
    "src": {
-    "fw": 836,
-    "fh": 608,
-    "ax": 300.11,
-    "ay": 431.59,
+    "fw": 1056,
+    "fh": 668,
+    "ax": 460.11,
+    "ay": 471.59,
     "k": 2.0
    },
    "facings": {
@@ -1523,8 +1622,11 @@
      "death",
      "hurt",
      "idle",
+     "raise",
      "run",
      "skill",
+     "slam",
+     "throw",
      "walk"
     ],
     "back": [
@@ -1532,14 +1634,20 @@
      "death",
      "hurt",
      "idle",
+     "raise",
      "run",
      "skill",
+     "slam",
+     "throw",
      "walk"
     ],
     "side": [
      "attack",
      "idle",
+     "raise",
      "run",
+     "slam",
+     "throw",
      "walk"
     ],
     "down": [
@@ -1555,15 +1663,16 @@
      "walk"
     ]
    },
+   "boy": 221,
    "normal": "assets/sprites/unit_commander_blue_n.webp"
   },
   "commander_red": {
    "atlas": "assets/sprites/unit_commander_red.webp",
    "json": "assets/sprites/unit_commander_red.json",
-   "fw": 543,
-   "fh": 395,
-   "ax": 194.93,
-   "ay": 280.39,
+   "fw": 686,
+   "fh": 434,
+   "ax": 298.9,
+   "ay": 306.39,
    "k": 1.3,
    "anims": {
     "idle": {
@@ -1609,6 +1718,105 @@
      "loop": false,
      "fps": 12,
      "hit": 6
+    },
+    "slam": {
+     "start": 74,
+     "n": 11,
+     "loop": false,
+     "fps": 9,
+     "hit": 6,
+     "seq": [
+      0,
+      120,
+      1,
+      90,
+      2,
+      100,
+      3,
+      60,
+      4,
+      35,
+      5,
+      35,
+      6,
+      70,
+      7,
+      130,
+      8,
+      160,
+      9,
+      160,
+      10,
+      90
+     ],
+     "hold": [
+      2,
+      3
+     ]
+    },
+    "throw": {
+     "start": 85,
+     "n": 9,
+     "loop": false,
+     "fps": 9,
+     "hit": 4,
+     "seq": [
+      0,
+      80,
+      1,
+      90,
+      2,
+      42,
+      3,
+      38,
+      4,
+      70,
+      5,
+      110,
+      6,
+      210,
+      7,
+      140,
+      8,
+      130
+     ],
+     "hold": [
+      2,
+      2
+     ]
+    },
+    "raise": {
+     "start": 94,
+     "n": 8,
+     "loop": false,
+     "fps": 7,
+     "hit": 2,
+     "seq": [
+      0,
+      70,
+      1,
+      60,
+      2,
+      90,
+      3,
+      130,
+      4,
+      110,
+      5,
+      120,
+      4,
+      110,
+      3,
+      170,
+      6,
+      130,
+      7,
+      110
+     ],
+     "hold": [
+      1,
+      1
+     ]
     }
    },
    "speed": {
@@ -1617,10 +1825,10 @@
    },
    "v": 3,
    "src": {
-    "fw": 836,
-    "fh": 608,
-    "ax": 300.11,
-    "ay": 431.59,
+    "fw": 1056,
+    "fh": 668,
+    "ax": 460.11,
+    "ay": 471.59,
     "k": 2.0
    },
    "facings": {
@@ -1629,8 +1837,11 @@
      "death",
      "hurt",
      "idle",
+     "raise",
      "run",
      "skill",
+     "slam",
+     "throw",
      "walk"
     ],
     "back": [
@@ -1638,14 +1849,20 @@
      "death",
      "hurt",
      "idle",
+     "raise",
      "run",
      "skill",
+     "slam",
+     "throw",
      "walk"
     ],
     "side": [
      "attack",
      "idle",
+     "raise",
      "run",
+     "slam",
+     "throw",
      "walk"
     ],
     "down": [
@@ -1661,6 +1878,7 @@
      "walk"
     ]
    },
+   "boy": 221,
    "normal": "assets/sprites/unit_commander_red_n.webp"
   }
  },
