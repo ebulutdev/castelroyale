@@ -9,10 +9,11 @@ import { LobbyUi } from './lobbyUi.js';
 import { openQualityDialog } from './ui/kalite.js';
 import { zoneTypeLimit, zoneLimitMessage } from './buildLimits.js';
 import { setupHeroBar, updateHeroBar, pressAbility, cancelAim } from './heroBar.js';
+import { RTS_KEYS as ABILITY_KEYS } from './fp/ability_contract.js';   // kuşbakışı; göz modunun tuşları fp/input.js
 import { setupTreasury, refreshTreasury } from './treasury.js';
 import { renderEndSummary } from './endSummary.js';
 import { setupGuide, startGuide, updateGuide } from './guide.js';
-import { newsAttack, newsFall, newsZone, newsWolves, newsHeroDown, newsFpOnly, newsState, clearNews } from './news.js';
+import { newsAttack, newsFall, newsZone, newsWolves, newsHeroDown, newsDoom, newsFpOnly, newsState, clearNews } from './news.js';
 import { bitkiYukle } from './bitki.js';
 
 const $ = (id) => document.getElementById(id);
@@ -39,7 +40,6 @@ const SEASON_SVGS = {
   winter: '<svg viewBox="0 0 20 20" fill="none"><path d="M10 2.5v15M3.5 6.25l13 7.5M16.5 6.25l-13 7.5M8 4l2 2 2-2M8 16l2-2 2 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 let _lastSeasonSvg = '';
-const ABILITY_KEYS = { f: 'warcry', h: 'shieldwall', t: 'quake', y: 'rally', g: 'breach' };   // kuşbakışı; göz modunun tuşları fp/input.js
 const KINDS = ['wood', 'stone', 'archer', 'fire', 'double', 'catapult'];
 const CAMP_KIND_MAP = { 11: 'knight', 12: 'archer', 13: 'mine', 14: 'cook', 15: 'scout', 16: 'lumber', 17: 'outpost' };
 const CARD_META = {
@@ -162,6 +162,7 @@ store.onUnderAttack = newsAttack;
 store.onStructFall = newsFall;
 store.onZoneChanged = newsZone;
 store.onHeroDown = newsHeroDown;
+store.onFoeUlt = newsDoom;
 let finaleTimer = null;
 store.onFinale = (ev) => {
   const el = $('finaleBanner');

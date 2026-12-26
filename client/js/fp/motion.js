@@ -40,7 +40,9 @@ const SIDLE = 2.8, SIDLE_ACC = 45;           // ağaca ya da atlıya dümdüz ge
 const SQUEEZE = 0.5;                // iki ağaç arasına sıkışınca ağaç payı bu orana iner: dallar yol verir, at çakılı kalmaz
 const CADENCE = 1.0, CADENCE_V = 0.108;      // adım çevrimi/sn = CADENCE + hız × CADENCE_V
 const OUT_V = 5;                    // m/sn: engelin içinde kalan komutan (üstüne dikilen yapı, eriyen buz) dışarı bu hızla süzülür, ışınlanmaz
-const DASH_EASE = 3.2;              // m: yarma menzilin son bölümünde yavaşlar, fazladan kaymaz
+const DASH_EASE = 2, DASH_END = 4;  // m: yarma menzilin son bölümünde yavaşlar; m/sn: tuş basılı değilse son hızı, menzil bitince durur
+const TREE_DODGE = 0.14;            // m/adım: yarmada ağaca dümdüz gelen atın yana kaçışı
+const PLANT_SEC = 0.15;             // sn: yerinde hazırlanan yetenekte at bu sürede durur (en çok 1 m); sunucu da aynı payı verir
 // Kurtarma: tuş basılıyken ilerleyemeyen komutana yakın çevrede yol aranır (GRID² hücre), at o yoldan yumuşakça dolanır
 const GRID = 41, CELL = 0.2, FINE = 0.1, MID = GRID >> 1, WAY = 200, CRUMBS = 24;      // FINE: geniş ızgaranın kaçırdığı dar yarık için
 const HELP_AFTER = 0.18, HELP_SIDE = 0.26;    // sn: engelin arkasına yol varsa / yalnız yana gidilebiliyorsa bu kadar beklenir
@@ -70,6 +72,8 @@ const way = new Float32Array(2 * WAY), crumbs = new Float32Array(2 * CRUMBS), ri
 let wayN = 0, wayI = 0, crumbN = 0, riderN = 0, hand = 0, sideways = false, tight = true;   // hand: dolanılan yan (±1); sideways: engelin arkasına yol yok; tight: dar yarıktan da geç
 let helping = false, helpX = 0, helpZ = 0, hitX = 0, hitZ = 0, blocked = 0, goX = 0, goZ = 0, seenX = 0, seenZ = 0, calmAt = 0, askAt = 0;
 let pushX = 0, pushZ = 0, drag = 0, yaw0 = 0, foot = 0, stagger = false, buried = false, offs = [], ground = null;
+let stoodUntil = 0;                 // dalışı istemcinin engeli (kaya) kesti: o ana dek sunucunun dalış yönündeki düzeltmesi uygulanmaz
+let dashOn = false, plant = 0, still = false, aimSpeed = 1;     // dashOn: dalış adımı atıldı, bitişi işlenecek; plant: hazırlık freninin ivmesi (m/sn²); still: yerinde hazırlık sürüyor; aimSpeed: mızrak omuzdayken yürüyüş çarpanı
 let leaveX = NaN, leaveZ = NaN, inX = 0, inZ = 0;        // engelin içinden çıkılan yer; içeride kalınan yer
 let srvX = 0, srvZ = 0, buriedAt = 0;   // sunucunun son bildirdiği yer (m); engelin içinde kalınan an
 
@@ -335,7 +339,7 @@ function help(ctx, dt, C, ts) {
   goX += ((cur.x - seenX) / dt - goX) * k; goZ += ((cur.z - seenZ) / dt - goZ) * k;      // yönlü ortalama: yerinde titremek ilerlemek değildir
   seenX = cur.x; seenZ = cur.z;
   if (fp.c.swing || I.attack || fp.c.block) calmAt = fp.now + 900;      // savaşırken at yerini korur
-  if (l < 0.05 || dashM > 0 || fp.now < calmAt) { helping = false; blocked = shove = 0; return; }
+  if (l < 0.05 || dashM > 0 || still || fp.now < calmAt) { helping = false; blocked = shove = 0; return; }
   const sin = Math.sin(p.yaw), cos = Math.cos(p.yaw), wx = (-sin * I.fwd + cos * I.right) / l, wz = (-cos * I.fwd - sin * I.right) / l;
   if (wx * helpX + wz * helpZ < 0.8) { helping = false; blocked = Math.min(blocked, HELP_AFTER * 0.5); hand = crumbN = 0; tight = true; helpX = wx; helpZ = wz; }      // oyuncu başka yöne döndü
   blocked = hypot(goX, goZ) < Math.min(HELP_STUCK, C.speed * ts * 0.3) ? blocked + dt : Math.max(0, blocked - dt * 2);
@@ -378,15 +382,27 @@ function advance(C, ts) {
   const speed = hypot(vx, vz);
   const dashing = dashM > 0;
   let f = 0, r = 0;
-  if (fp.mode === MODE.FPS && I.active && !stagger && !p.dead) { f = I.fwd; r = I.right; }
+  const aiming = fp.c.cast.aiming;
+  if (fp.mode === MODE.FPS && I.active && !stagger && !p.dead && !still) { f = I.fwd; r = I.right; }
   const len = Math.min(1, hypot(f, r));
+  const after = len > 0.05 ? C.speed * ts * (fp.c.block ? C.blockMult : I.run && !tired ? C.runMult : 1) : 0;      // dalıştan sonraki hız
+  if (dashOn && !dashing) {                       // dalış bitti (menzil, engel, düzeltme ya da ret): hızı koşuya taşınmaz, tuş yoksa olduğu yerde durur
+    dashOn = false;
+    const k = Math.min(1, after / (speed || 1));
+    vx *= k; vz *= k;
+  }
   const push = helping ? 0.35 : 1;                // dolanırken kalabalık atı yoldan savurmaz
   let px = pushX * push, pz = pushZ * push;
+  if (dashing || still) px = pz = 0;              // sunucu dalışta ve hazırlıkta itmez: iki yan aynı yerde kalsın
 
   if (dashing) {
-    const end = C.speed * ts * (len > 0.05 && !fp.c.block ? C.runMult : 0.35), v = end + (dashV - end) * Math.min(1, dashM / DASH_EASE);      // tuş basılıysa dörtnala bağlanır
+    dashOn = true;
+    // Tuş basılıysa sonunda dörtnala bağlanır, değilse tam menzilde durur; son adım menzili aşmaz
+    const end = Math.max(DASH_END * ts, after);
+    const v = Math.min(end + Math.max(0, dashV - end) * Math.min(1, dashM / DASH_EASE), dashM / H);
     vx = dashX * v; vz = dashZ * v; run = false;
     dashM -= v * H;
+    if (dashM < 1e-6) dashM = 0;
   } else if (len > 0.05) {
     const l = hypot(f, r);
     let dx = (-sin * f + cos * r) / l, dz = (-cos * f - sin * r) / l, ahead = f / l, most = 1e9;
@@ -394,10 +410,10 @@ function advance(C, ts) {
       const i = Math.min(wayI + (blocked > 0.1 ? 0 : 1), wayN - 1) * 2, gx = way[i] - cur.x, gz = way[i + 1] - cur.z, gl = hypot(gx, gz) || 1;
       dx = gx / gl; dz = gz / gl; ahead = -sin * dx - cos * dz; most = sideways ? HELP_SIDE_V * ts : C.speed * ts * 0.8;
     }
-    run = I.run && !tired && !fp.c.block && ahead > C.dirCos && !helping;
+    run = I.run && !tired && !fp.c.block && !aiming && ahead > C.dirCos && !helping;
     const climb = clamp((ground ? ground.height(cur.x + dx * 0.7, cur.z + dz * 0.7) - ground.height(cur.x, cur.z) : 0) / 0.7 * HILL, 0, HILL_MAX);
     const want = Math.min(most, C.speed * ts * len * (ahead > C.dirCos ? 1 : ahead < -C.dirCos ? C.backMult : C.sideMult)
-      * (run ? C.runMult : 1) * (fp.c.block ? C.blockMult : 1) * (1 - climb) * drag);
+      * (run ? C.runMult : 1) * (fp.c.block ? C.blockMult : 1) * (aiming ? aimSpeed : 1) * (1 - climb) * drag);
     // İstenen yöndeki hız ivmeyle artar; yana kalan hız atın tutunması kadar sürer
     let along = vx * dx + vz * dz;
     const grip = Math.exp(-lerp(GRIP_SLOW, GRIP_FAST, clamp01(speed / 12)) * H), sx = (vx - dx * along) * grip, sz = (vz - dz * along) * grip;
@@ -411,7 +427,7 @@ function advance(C, ts) {
     if (v > cap && v > 0) { vx *= cap / v; vz *= cap / v; }
   } else {
     run = false;
-    const k = Math.max(0, speed - (COAST + speed * (stagger ? 6 : 2.6)) * H) / (speed || 1);
+    const k = Math.max(0, speed - (still ? plant : COAST + speed * (stagger ? 6 : 2.6)) * H) / (speed || 1);
     vx *= k; vz *= k;
   }
 
@@ -440,7 +456,11 @@ function advance(C, ts) {
           if (helping) { /* yön zaten yolun */ } else if (treesOnly && len > 0) {
             if (Math.abs(side) < SIDLE) { const s = (side < 0 ? -SIDLE_ACC : SIDLE_ACC) * H / l; vx += -nz * s; vz += nx * s; }
           } else if (Math.abs(side) < -vn * 0.3 && len > 0) { const s = (side < 0 ? -1 : 1) * -vn * 0.3 / l; vx += -nz * s; vz += nx * s; }
-          if (dashing && -vn > 0.9 * hypot(vx + (nx / l) * vn, vz + (nz / l) * vn)) dashM = 0;   // sunucu gibi: sıyırıyorsa kayarak sürer
+          if (dashing && treesOnly) {             // sunucuda ağaç yok, dalış orada sürer: at gövdenin yanından dolanır, yitirdiği yol menzilden düşülmez
+            const s = side < 0 ? -TREE_DODGE : TREE_DODGE;
+            out.x += (-nz / l) * s; out.z += (nx / l) * s;
+            dashM += Math.max(0, dashV * H - ((out.x - cur.x) * dashX + (out.z - cur.z) * dashZ)) * 0.9;
+          } else if (dashing && -vn > 0.9 * hypot(vx + (nx / l) * vn, vz + (nz / l) * vn)) { dashM = 0; stoodUntil = fp.now + 1200; }   // sunucu gibi: sıyırıyorsa kayarak sürer
         }
       }
     }
@@ -483,15 +503,26 @@ function gaitStep(dt, ts) {
   motion.stride = next >= 1 ? next - 1 : next;
 }
 
+const PLANTED = { quake: 'wind', banner: 'wind', doom: 'lock' };       // yerinde hazırlanan yetenek → süresini veren alan (fp.c.cast)
+
 function onAbility(e) {
-  if (e.id !== 'breach') return;
-  const ab = store.config?.heroAbilities?.commander?.breach;
+  const ab = store.config?.heroAbilities?.commander?.[e.id];
   if (!ab) return;
-  // Sunucudaki dalışın aynısı: mantıksal birimde sabit hız, bakış yönünde
-  const ts = store.timeScale || 1, fx = -Math.sin(fp.p.yaw) * LX, fy = -Math.cos(fp.p.yaw) * LY, k = ab.range / hypot(fx, fy), x = (fx * k) / LX, z = (fy * k) / LY;
-  dashM = hypot(x, z); dashX = x / dashM; dashZ = z / dashM;
-  dashV = dashM * ab.speed * ts / ab.range;
-  dashUntil = fp.now + (ab.range / ab.speed / ts) * 1700;
+  if (PLANTED[e.id]) plant = fp.p.speed / (ab.brake || PLANT_SEC) * (store.timeScale || 1);
+  else if (e.id === 'spear') aimSpeed = ab.aimSpeed || 1;
+  else if (e.id === 'breach') {
+    // Sunucudaki dalışın aynısı: yerde her yönde aynı menzil ve hız
+    const ts = store.timeScale || 1;
+    dashX = -Math.sin(fp.p.yaw); dashZ = -Math.cos(fp.p.yaw);
+    dashM = ab.rangeM; dashV = ab.speedM * ts;
+    dashUntil = fp.now + (ab.rangeM / ab.speedM / ts) * 2000;
+  }
+}
+
+/** Yerinde hazırlık sürüyor mu? Sunucunun kuralıyla aynı: quake ve banner vuruşa, doom kilidin sonuna kadar */
+function planted() {
+  const K = fp.c.cast, f = PLANTED[K.id];
+  return !!f && fp.now < K.at + K[f] * 1000;
 }
 
 // ---------------------------------------------------------------- modül
@@ -519,7 +550,7 @@ const motion = {
     ground = ctx.ground;
     acc = 0; wroteX = wroteZ = lastY = NaN;
     fix.x = fix.z = 0;
-    dashM = restAt = squeeze = shove = blocked = calmAt = askAt = goX = goZ = hand = crumbN = 0; run = stagger = buried = helping = false;
+    dashM = plant = stoodUntil = restAt = squeeze = shove = blocked = calmAt = askAt = goX = goZ = hand = crumbN = 0; run = stagger = buried = helping = still = dashOn = false;
     tired = fp.p.stamina < (fp.cfg?.stamina.recover ?? 22) && fp.p.stamina <= 0;
     lastStamina = fp.p.stamina;
     yaw0 = fp.p.yaw;
@@ -535,6 +566,13 @@ const motion = {
   },
 
   reconcile(dx, dz, snap) {
+    // Yarma sürerken sunucu daha önde: aradaki yol zaten dalışın yoluydu, kalandan düşülür. Düşülmeyince iki kez gidiliyordu
+    // (15,6 m'lik dalış 21,5 m sürüyordu). Belirgin gerideyse dalışı bir engel kesmiştir, burada da biter.
+    const along = dx * dashX + dz * dashZ;
+    if (!snap && along > 0 && fp.now < stoodUntil) { dx -= along * dashX; dz -= along * dashZ; }     // kaya sunucuda yok: komutan orada bize geri yürür
+    if (dashM > 0) {
+      if (along < -1) dashM = 0; else dashM = Math.max(0, dashM - Math.max(0, along));
+    }
     if (snap || dx * dx + dz * dz > 64) {
       cur.x += dx; cur.z += dz; prev.x += dx; prev.z += dz;
       fp.p.x = wroteX = wroteX + dx; fp.p.z = wroteZ = wroteZ + dz;
@@ -551,6 +589,7 @@ const motion = {
     if (p.stamina <= 0) tired = true;
 
     if (fp.now > dashUntil) dashM = 0;
+    still = planted();
     if (fix.x || fix.z) {
       const d = hypot(fix.x, fix.z), k = d < 0.004 ? 1 : 1 - Math.exp(-(d > 1.2 ? 16 : 10) * dt), ax = fix.x * k, az = fix.z * k;
       cur.x += ax; cur.z += az; prev.x += ax; prev.z += az;

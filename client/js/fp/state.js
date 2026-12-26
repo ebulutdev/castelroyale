@@ -32,7 +32,8 @@ export const fp = {
     run: false,
     attack: false, attackEdge: false,   // sol tık basılı / bu karede basıldı
     block: false, blockEdge: false,     // sağ tık
-    skill: '',          // bu karede basılan yetenek: 'warcry' | 'shieldwall' | 'quake' | 'rally' | 'breach' | ''
+    skill: '',          // bu karede basılan yetenek: ability_contract.js → IDS'ten biri ya da ''
+    aimHeld: false,     // Gök Mızrağı'nın tuşu (V ya da birinci yan fare tuşu) basılı: mızrak omuzda bekler
     orderEdge: '',      // bu karede basılan ordu emri: 'follow' | 'behind' | 'flank' | 'surround' | 'charge' | 'hold' | 'retreat' | 'reform' | ''
     filterCycleEdge: false,             // bu karede T'ye basıldı: emri alacak sınıf değişir
     mapEdge: false,     // bu karede M'ye basıldı: bütün harita açılır / kapanır (hud.js)
@@ -47,6 +48,10 @@ export const fp = {
     staggerUntil: 0,
     readyAt: 0,         // sonraki saldırı en erken (ms)
     // Yeteneklerin kalan beklemesi (sn): cd[kimlik]; skills.js yüklenince kurar
+    // Süren hazırlık. Yazan: skills.js. id '' = yok. at: basış (fp.now, ms); wind / lock: sn; aiming: mızrak omuzda bekliyor;
+    // struck: vuruş oynadı (yazan: vfx.js)
+    cast: { id: '', at: 0, wind: 0, lock: 0, aiming: false, struck: false },
+    ult: 0,             // ulti göstergesi 0..100. Yazan: skills.js (kaynak: players[ben].heroes.commander.ult)
   },
 
   // Kamera katkıları. Yazan: juice.js (viewmodel yalnız bobX/bobY/bobRoll). Okuyan: camera.js

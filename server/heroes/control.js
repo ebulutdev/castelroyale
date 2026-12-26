@@ -11,6 +11,7 @@
 //             side,             engelde son kayılan yan (±1)
 //             swingUntil,       saldırı sürerken birimin 'attack' görünmesi (yazan: fp_combat.js)
 //             lag }             oyuncunun gördüğü dünya kaç ms eski (seenAt)
+// Yetenek hazırlığı (u.cast, abilities.js): still iken yalnız room kadar yol kalır, mızrak nişanında aimSpeed ile yürünür.
 // Süreler oyun saatiyledir (c.elapsed, timeScale'li); yalnız stopSec/dropSec gerçek saniyedir.
 
 const { maxRewindMs } = require('../net_config');
@@ -37,6 +38,7 @@ const STALL_SEC = 0.8;      // hat takılınca pay takılan süre kadar büyür 
 const PATH_MAX = 24;        // izlenen en çok nokta (20 Hz'de 1,2 sn)
 const TURN = [0.4, 0.85, 1.3];   // rad: önü kapalıyken denenen sapmalar (istemcinin engel boyunca kaymasının karşılığı)
 const STEP = 6;             // ince adım (mantıksal): duvar atlanmasın
+const HERO_STAGGER_GAP = 2, HERO_STAGGER_MAX = 0.8;   // sn: rakip komutan en çok bu kadar sersemler, arka arkaya sersemletilemez (fpStunAt)
 
 /** Yerdeki temel hız (m/sn): RTS hızı mantıksal birimdedir ve ekranda yönden bağımsızdır; ortalaması alınır */
 const baseSpeed = (st) => st.speed / Math.sqrt(LX * LY);
@@ -67,6 +69,31 @@ const spendStamina = (c, ctl, amount) => {
   ctl.restAt = c.elapsed + CONTROL.stamina.regenDelay;
   if (ctl.stamina <= 0) ctl.tired = true;
 };
+
+/** Sersemlet (sn; recover: sonrasında silahını kaldırma süresi). Komutan yarı süre sersemler; quake ve doom hazırlığında hiç. false = işlemedi */
+function stagger(c, o, sec, recover = 0) {
+  if (!(sec > 0) || o.cast?.firm || o.firmUntil > c.elapsed) return false;
+  if (o.hero) {
+    if (c.elapsed < (o.fpStunAt ?? -9) + HERO_STAGGER_GAP) return false;
+    o.fpStunAt = c.elapsed;
+    sec = Math.min(HERO_STAGGER_MAX, sec * 0.5);
+  }
+  o.staggerUntil = Math.max(o.staggerUntil || 0, c.elapsed + sec);
+  o.atkTimer = Math.max(o.atkTimer || 0, sec + recover);
+  return true;
+}
+
+const heroRec = (c, u) => c.players.get(u.ownerId)?.heroes?.[u.kind];
+/** Komutanın ulti göstergesine puan ekle (0..100) */
+function gainUlt(c, u, n) {
+  const rec = heroRec(c, u);
+  if (rec) rec.ult = Math.min(100, (rec.ult || 0) + n);
+}
+/** Komutan bir düşmana vurdu: savaşta sayılır (abilities.js → tickSkills) */
+function fought(c, u) {
+  const rec = heroRec(c, u);
+  if (rec) rec.fightAt = c.elapsed;
+}
 
 /** Birimi durduğu yere sabitle: eski emirler, yuva ve rota silinir */
 function settle(c, u) {
@@ -246,9 +273,10 @@ function tickControl(c, u, st, dt) {
   // Bakışa göre yön: ileri / yan / geri
   const fl = ground(k.fx, k.fy) || 1;
   const cos = left > 0.02 ? (dx * k.fx / (LX * LX) + dy * k.fy / (LY * LY)) / (left * fl) : 1;
-  const running = k.run && !k.tired && !k.block && cos > CONTROL.dirCos;
+  const J = u.cast, still = !!J && J.still, aiming = !!J && J.aiming;
+  const running = k.run && !k.tired && !k.block && !aiming && cos > CONTROL.dirCos;
   const mult = (cos > CONTROL.dirCos ? 1 : cos < -CONTROL.dirCos ? CONTROL.backMult : CONTROL.sideMult)
-    * (running ? CONTROL.runMult : 1) * (k.block ? CONTROL.blockMult : 1);
+    * (running ? CONTROL.runMult : 1) * (k.block ? CONTROL.blockMult : 1) * (aiming ? J.ab.aimSpeed || 1 : 1);
   const speed = baseSpeed(st) * mult * SPEED_SLACK;
 
   k.credit = Math.min(k.cap * c.timeScale, k.credit + dt);
@@ -256,6 +284,7 @@ function tickControl(c, u, st, dt) {
   const x0 = u.wx, y0 = u.wy, P = k.path;
   if (!staggered && !escape(c, u, speed, dt)) {
     let budget = speed * k.credit, fails = 0;
+    if (still) budget = Math.min(budget, J.room);
     // Görünen en son noktaya doğrudan: bayat noktaların peşinden gidilmez (düzeltilen istemci geri dönerken sunucu ilerlerdi)
     for (let i = P.length - 2; i > k.at; i -= 2) if (sees(c, u, P[i], P[i + 1])) { k.at = i; break; }
     while (budget > 0.01 && k.at < P.length) {
@@ -271,6 +300,7 @@ function tickControl(c, u, st, dt) {
       k.at += 2;
     }
   }
+  if (still) J.room = Math.max(0, J.room - ground(u.wx - x0, u.wy - y0));
   if (k.at >= P.length) clearPath(k);
   const z = c._zoneAt(u.wx, u.wy, u.zoneId);
   if (z >= 0) { u.zoneId = z; u.assignedZoneId = z; }
@@ -296,4 +326,4 @@ const FIELDS = [
 ];
 const controlFields = (c, u) => Object.fromEntries(FIELDS.map(([k, f]) => [k, f(u, c)]).filter((x) => x[1] !== undefined));
 
-module.exports = { num, CONTROL, LX, LY, ground, controlConfig, controlled, spendStamina, possess, release, heroInput, tickControl, FIELDS, controlFields, recordPositions, posAt, seenAt };
+module.exports = { num, CONTROL, LX, LY, ground, controlConfig, controlled, spendStamina, stagger, gainUlt, fought, possess, release, heroInput, tickControl, FIELDS, controlFields, recordPositions, posAt, seenAt };

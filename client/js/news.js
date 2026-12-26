@@ -103,6 +103,8 @@ export function newsZone(ev) {
 
 export const newsWolves = (ev) => news(ev.hasAlpha ? 'Alfa kurt sürüsü geliyor' : 'Kurt sürüsü geliyor', { who: ev.packSize ? `${ev.packSize} kurt` : '', tone: 'danger', icon: 'den', key: 'kurt', ev, dur: 4000 });
 export const newsHeroDown = (name, sec) => news(`${name} düştü`, { who: sec ? `${sec} sn sonra kalende` : '', tone: 'danger', icon: 'swords', key: 'komutan', dur: 4000 });
+/** Düşman komutanı ultisine hazırlanıyor (dostunki haber olmaz) */
+export const newsDoom = (ev) => { if (!allied(ev.ownerId)) news('Kıyamet Darbesi geliyor!', { who: nick(ev.ownerId), tone: 'danger', icon: 'swords', key: 'doom' + ev.ownerId, gap: 8000, ev }); };
 
 /** Kuşbakışındaki sağ kutular ve final şeridi gözdeyken görünmez: orada aynı haber buradan verilir */
 export function newsFpOnly(ev) {

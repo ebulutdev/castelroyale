@@ -1,12 +1,14 @@
 // Komutan gözü girdisi: fare kilidi, bakış, tuşlar ve düğmeler. Yazdığı alanlar: fp.in.* ve fp.p.yaw / fp.p.pitch.
 // Olaylar yalnız biriktirir; hepsi karede bir kez update içinde uygulanır (attackEdge, blockEdge tam bir kare true kalır).
-// fp.in.skill: bu karede basılan yetenek ('warcry' | 'shieldwall' | 'quake' | 'rally' | 'breach'), yoksa ''.
-//   Okuyan skills.js.
+// fp.in.skill: bu karede basılan yetenek (ability_contract.js → IDS), yoksa ''. Okuyan skills.js.
+//   Tuşlar FP_KEYS'ten, yan fare düğmeleri FP_MOUSE'tan. fp.in.aimHeld: mızrağın tuşu ya da düğmesi basılı.
+//   aimLost: basılı mızrak bırakılmadı, elden alındı (odak, kilit, Tab): bir kare true, skills.js atmaz, vazgeçer.
 // fp.in.orderEdge: bu karede basılan ordu emri; fp.in.filterCycleEdge: emri alacak sınıf değişsin;
 //   fp.in.mapEdge: M, bütün harita açılsın / kapansın. Üçünü de hud.js okur.
 // Tab (fp.in.tactical) fareyi serbest bırakır: arayüz düğmelerine tıklanır, bakış ve silah durur, yürüyüş ve tuşlar sürer.
 // Dinleyiciler enter'da eklenir, exit'te kalkar; çıkışta basılı kalanların artığını kuşbakışından önce afterKey/afterMouse yutar.
 import { fp, MODE } from './state.js';
+import { FP_KEYS, FP_MOUSE } from './ability_contract.js';
 import { clamp } from './mathpool.js';
 
 const DEG = Math.PI / 180;
@@ -19,7 +21,7 @@ const CALM_MS = 350;            // oyuncunun istemediği çıkıştan (ölüm…
 
 // Fiziksel tuş -> eylem (klavye düzeninden bağımsız)
 const MOVE = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight']);
-const SKILL = { KeyQ: 'warcry', KeyE: 'shieldwall', KeyR: 'quake', KeyF: 'rally', KeyG: 'breach' };
+const AIMED = 'spear';          // basılı tutularak nişan alınan tek yetenek
 // Ordu emirleri yeteneklerin boş bıraktığı tuşlarda: C ve 1–7 (sayı takımı da olur). T: emri alacak sınıf
 const ORDER = {
   KeyC: 'follow', Digit1: 'behind', Digit2: 'flank', Digit3: 'surround', Digit4: 'charge', Digit5: 'hold', Digit6: 'retreat', Digit7: 'reform',
@@ -36,9 +38,11 @@ let raw = true;                 // unadjustedMovement destekleniyor
 let rejects = 0, retry = 0, askedAt = 0, rejectAt = 0, openAt = 0;   // openAt: ESC'den sonra kilidin yeniden istenebileceği an
 let dx = 0, dy = 0, lastMove = 0, ignoreUntil = 0;
 let edgeA = false, edgeB = false, skill = '', skill2 = '';     // skill2: aynı karede basılan ikinci yetenek, sonraki kareye
+let aimKey = '', aimBtn = 0, lost = false;                      // mızrağı omuzda tutan tuş (e.code) ve düğme (e.buttons biti)
 let order = '', nextKind = false, mapKey = false;
 let btn = 0, ctrl = false, wanted = false, calmUntil = 0;       // basılı fare düğmeleri; Ctrl basılı; çıkışı oyuncu istedi
 fp.in.skill = '';
+export let aimLost = false;
 let sens = clamp(Number(read()) || 1, 0.2, 5);
 
 function read() { try { return localStorage.getItem(SENS_KEY); } catch { return null; } }
@@ -49,9 +53,17 @@ function setSens(v) {
   ctx.toast(`Fare hassasiyeti: ${sens.toFixed(2).replace('.', ',')}`, { dur: 900 });
 }
 
+/** Omuzdaki mızrak elden alındı: tuşun bırakılması atış sayılmasın */
+function dropAim() {
+  if (aimKey || aimBtn || fp.in.aimHeld) lost = true;
+  aimKey = ''; aimBtn = 0;
+  fp.in.aimHeld = false;
+}
+
 /** Basılı kalan her şeyi bırak (odak kaybı, kilit kaybı, giriş ve çıkış) */
 function release() {
   down.clear();
+  dropAim();
   dx = dy = 0;
   edgeA = edgeB = false;
   skill = skill2 = order = '';
@@ -73,6 +85,7 @@ function setCursor(want) {
   cursor = fp.in.tactical = want;
   dx = dy = 0;
   edgeA = edgeB = fp.in.attack = fp.in.block = false;
+  dropAim();
   clearTimeout(retry);
   ctx.canvas.style.cursor = !want && free ? 'none' : '';
   if (want) { if (locked) unlock(); }
@@ -160,6 +173,7 @@ function onMove(e) {
   // Pencere dışında bırakılan düğmenin mouseup'ı gelmez
   if (!(e.buttons & 1)) fp.in.attack = false;
   if (!(e.buttons & 2)) fp.in.block = false;
+  if (!(e.buttons & aimBtn)) aimBtn = 0;
   const t = e.timeStamp, limit = JUMP * clamp((t - lastMove) / 16, 1, 5);
   lastMove = t;
   if (t < ignoreUntil || Math.abs(e.movementX) > limit || Math.abs(e.movementY) > limit) return;
@@ -179,12 +193,17 @@ function onDown(e) {
   if (free && performance.now() - askedAt > RELOCK_MS) lock();
   if (e.button === 0) fp.in.attack = edgeA = true;
   else if (e.button === 2) fp.in.block = edgeB = true;
+  else if (FP_MOUSE[e.button]) {
+    pressSkill(FP_MOUSE[e.button]);
+    if (FP_MOUSE[e.button] === AIMED) aimBtn = 1 << e.button;          // e.buttons: 3. düğme 8, 4. düğme 16
+  }
 }
 
 function onUp(e) {
   btn = e.buttons;
   if (e.button === 0) fp.in.attack = false;
   else if (e.button === 2) fp.in.block = false;
+  else if (1 << e.button === aimBtn) aimBtn = 0;
   if (live() || e.button) eat(e);                           // farenin geri/ileri düğmesi sayfadan çıkarmasın
 }
 
@@ -196,10 +215,10 @@ function onKey(e) {
   if (e.code === 'Escape') { eat(e); leave(); return; }
   shiftSeen(e);
   // Ctrl, Alt ve Shift eylemi değiştirmez: parmağı Ctrl'e değen oyuncu durmaz, Ctrl+D yer imi açmaz (Ctrl+W/T/N engellenemez)
-  const s = SKILL[e.code];
+  const s = FP_KEYS[e.code];
   if (s) {
     eat(e);
-    if (!e.repeat && !e.metaKey) pressSkill(s);
+    if (!e.repeat && !e.metaKey) { pressSkill(s); if (s === AIMED) aimKey = e.code; }
     return;
   }
   const o = ORDER[e.code];
@@ -223,8 +242,9 @@ function onKey(e) {
 function onKeyUp(e) {
   ctrl = e.ctrlKey || e.metaKey;
   down.delete(e.code);
+  if (e.code === aimKey) aimKey = '';
   shiftSeen(e);
-  if (e.key === 'Meta') down.clear();                       // macOS, Cmd basılıyken bırakılan tuşları bildirmez
+  if (e.key === 'Meta') { down.clear(); aimKey = ''; }                       // macOS, Cmd basılıyken bırakılan tuşları bildirmez
 }
 
 /** Ctrl basılıyken W'ye basıldı: tarayıcı sekmeyi kapatmadan önce sorsun. F5 ve olağan kapatma sorulmaz. */
@@ -276,13 +296,15 @@ export default {
   update() {
     const i = fp.in, p = fp.p, playing = fp.mode === MODE.FPS && (cursor || live());
     i.active = playing;
+    aimLost = lost; lost = false;
     if (!playing) {                                         // dalışta biriken bakış ve tıklama atılır, basılı tuşlar korunur
       dx = dy = 0;
       edgeA = edgeB = false;
       skill = skill2 = order = i.skill = i.orderEdge = '';
       nextKind = mapKey = i.filterCycleEdge = i.mapEdge = false;
       i.fwd = i.right = i.yawRate = i.pitchRate = 0;
-      i.run = i.attackEdge = i.blockEdge = false;
+      i.run = i.attackEdge = i.blockEdge = i.aimHeld = false;
+      aimKey = ''; aimBtn = 0;
       return;
     }
     const k = BASE * sens, yaw = -dx * k;
@@ -300,6 +322,7 @@ export default {
     i.run = held('ShiftLeft', 'ShiftRight') === 1;
     i.attackEdge = edgeA; i.blockEdge = edgeB;
     i.skill = skill; skill = skill2; skill2 = '';
+    i.aimHeld = !!aimKey || aimBtn > 0;
     i.orderEdge = order; i.filterCycleEdge = nextKind; i.mapEdge = mapKey;
     order = '';
     edgeA = edgeB = nextKind = mapKey = false;

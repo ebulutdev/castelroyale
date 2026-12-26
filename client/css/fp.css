@@ -49,6 +49,7 @@
   position: absolute; inset: 0; opacity: 0; pointer-events: none; overflow: hidden;
   font-size: clamp(8px, min(calc(5px + .7vh), .8vw), 24px);        /* 1em: 720p'de 10 px, 1080p'de 12,6 px; hud.js → measure aynı hesabı yapar */
   font-family: var(--font-ui); color: var(--norse-ivory); font-variant-numeric: tabular-nums;
+  --lw: min(25em, calc(50vw - 42.6em));        /* can çubuğu yetenek çubuğuna (sekiz yuva) değmesin */
 }
 .fh.on { opacity: 1; transition: opacity .25s ease; }
 .fh b, .fh span, .fh i, .fh em { font-style: normal; }
@@ -146,7 +147,7 @@
 .fh-life { position: absolute; left: 1.6em; bottom: 1.6em; display: flex; align-items: center; gap: .8em; }
 .fh-face { position: relative; width: 6.6em; height: 6.6em; background: url('../assets/ui/frame_medal.webp') center / contain no-repeat; }
 .fh-face img { position: absolute; left: 1.3em; top: 1.1em; width: 4em; height: 4.2em; object-fit: contain; }
-.fh-bars { width: 25em; }
+.fh-bars { width: var(--lw); }
 .fh-bar { position: relative; overflow: hidden; border-radius: .25em; background: #0d151e; box-shadow: 0 0 0 .12em #0a1119, 0 0 0 .26em #a8803d, 0 0 0 .38em #0a1119; }
 .fh-bar i { position: absolute; inset: 0; transform-origin: 0 50%; will-change: transform; }
 .fh-hp { height: 2em; }
@@ -163,12 +164,13 @@
 .fh-face::after { content: ''; position: absolute; inset: .25em; border-radius: 1.4em; border: .3em solid #ff5b43; opacity: 0; }
 .fh-life.low .fh-face::after { animation: fhLow 1.1s ease-in-out infinite; }
 @keyframes fhLow { 0%, 100% { opacity: .15; } 45% { opacity: 1; } }
-.fh-loss { position: absolute; left: 30em; bottom: 6.6em; }
+.fh-loss { position: absolute; left: calc(var(--lw) + 5em); bottom: 6.6em; }
 .fh-loss b { position: absolute; right: 0; bottom: 0; font: 800 1.9em/1 var(--font-ui); color: #ff8a72; text-shadow: 0 1px 2px #000, 0 0 3px #000; opacity: 0; will-change: transform, opacity; }
 .fh-loss b:nth-child(2) { right: 4.2em; } .fh-loss b:nth-child(3) { right: 8.4em; }
 
 /* Alt orta: yetenekler. Bekleme koyu dilimle kapanır, hazır olunca halka bir kez parlar, basılamıyorsa yuva titrer ve nedeni üstünde yazar */
-.fh-abs { position: absolute; left: 50%; bottom: 1.4em; display: flex; gap: 1.4em; transform: translateX(-50%); }
+.fh-abs { position: absolute; left: 50%; bottom: 1.4em; display: flex; align-items: flex-end; gap: 1em; transform: translateX(-50%); }
+.fh-abs .ara { width: 0; margin: 0 .3em; }
 .fh-ab { position: relative; width: 6.6em; padding-bottom: 2.3em; text-align: center; }
 .fh-ab.off { display: none; }
 .fh-ab .m { position: relative; height: 6.6em; background: url('../assets/ui/frame_medal.webp') center / contain no-repeat; }
@@ -186,8 +188,35 @@
 .fh-ab p { position: absolute; left: -1em; right: -1em; bottom: 0; display: flex; align-items: center; justify-content: center; gap: .5em; white-space: nowrap; }
 .fh-ab p span { font: 800 1.25em/1 var(--font-display); letter-spacing: .03em; color: #fbeed0; text-shadow: 0 1px 2px #000, 0 0 3px #000; }
 .fh-ab kbd { font-size: 1.05em; }
+.fh-ab .yedek { position: absolute; left: 1.5em; top: 1.5em; width: 3.6em; height: 3.6em; color: #ead7ad; }
+.fh-ab.cool .yedek { opacity: .4; }
+.fh-ab.elde .m { background-image: url('../assets/ui/frame_medal_active.webp'); }
+/* Yan fare tuşu ipucu */
+.fh-ab .yan { position: absolute; right: -.35em; top: -.55em; display: flex; align-items: center; gap: .2em; height: 1.9em; padding: 0 .4em 0 .3em; border-radius: .35em; font: 800 1em/1 var(--font-ui); color: #fbeed0; background: #16212d; box-shadow: 0 0 0 1px rgba(213, 174, 94, .8); }
+.fh-ab .yan svg { width: 1.2em; height: 1.5em; fill: none; stroke: #cfc3a4; stroke-width: 1.8; }
+.fh-ab .yan path { stroke: #7f7a6c; stroke-width: 2.6; }
+.fh-ab .yan .v { stroke: #ffd76a; stroke-width: 4.4; }
+/* Ulti mührü: dolana kadar sönük; dolunca bir kez tutuşur, sonra sakin kalır */
+.fh-ab.ulti { width: 8.8em; }
+.fh-ab.ulti .m { height: 8.8em; background: none; }
+.fh-ab.ulti svg:not(.yedek) { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; }
+.fh-ab.ulti .taban { fill: #131d28; stroke: #0a1119; stroke-width: 3; }
+.fh-ab.ulti .yol { stroke: #2b3947; stroke-width: 6; }
+.fh-ab.ulti .dol { stroke: #c98a3a; stroke-width: 6; }
+.fh-ab.ulti .cizgi { stroke: #a8803d; stroke-width: 1.4; }
+.fh-ab.ulti img { left: 1.7em; top: 1.7em; width: 5.4em; height: 5.4em; opacity: .38; filter: grayscale(.7); }
+.fh-ab.ulti .yedek { left: 2.2em; top: 2.2em; width: 4.4em; height: 4.4em; opacity: .4; }
+.fh-ab.ulti .kor { position: absolute; inset: -1.1em; border-radius: 50%; background: radial-gradient(circle, rgba(255, 150, 50, .85) 52%, rgba(255, 106, 30, .35) 62%, transparent 71%); opacity: 0; }
+.fh-ab.ulti .rdy, .fh-ab.ulti .nope { inset: 0; border-radius: 50%; }
+.fh-ab.ulti b { font-size: 2.1em; }
+.fh-ab.ulti.dolu .kor { opacity: .75; }
+.fh-ab.ulti.dolu .taban { fill: #3a1a10; }
+.fh-ab.ulti.dolu .dol { stroke: #ffc65a; }
+.fh-ab.ulti.dolu .cizgi { stroke: #ffe39a; }
+.fh-ab.ulti.dolu img { opacity: 1; filter: none; }
+.fh-ab.ulti.dolu .yedek { opacity: 1; color: #ffd76a; }
 .fh.stun .fh-abs, .fh.stun .fh-ret { opacity: .45; }
-.fh-why { position: absolute; left: 0; right: 0; bottom: 11.4em; text-align: center; opacity: 0; will-change: opacity; }
+.fh-why { position: absolute; left: 0; right: 0; bottom: 13.6em; text-align: center; opacity: 0; will-change: opacity; }
 .fh-why span { display: inline-block; padding: .3em .9em .35em; border-radius: .3em; font: 700 1.35em/1.2 var(--font-ui); color: #ffd9cd; background: rgba(40, 13, 9, .88); box-shadow: inset 0 0 0 1px rgba(255, 122, 92, .55); }
 
 /* Sağ alt: ordu emirleri. Savaşırken yalnız tuşları gösterir; Tab imleci (.tactical) açıkken emir, sınıf ve yetenek düğmeleri tıklanır */
@@ -235,6 +264,14 @@
 .fh-ret.guard .sh { opacity: 1; transform: none; }
 .fh-ret.guard .t { opacity: 0; }
 .fh-ret.guard.foe .sh .l { stroke: #ffd9cd; }
+/* Mızrak omuzda: önde uzanan hat; hatta düşman varsa kızarır */
+.fh-ret .hat { opacity: 0; }
+.fh-ret.mizrak .hat { opacity: 1; }
+.fh-ret.mizrak .t, .fh-ret.mizrak .far { opacity: 0; }
+.fh-ret.mizrak .l { stroke: #ffe39a; } .fh-ret.mizrak.foe .l { stroke: #ff6a4d; }
+.fh-vaz { position: absolute; left: -8em; top: 5.4em; width: 16em; display: flex; justify-content: center; align-items: center; gap: .5em; opacity: 0; transition: opacity .12s linear; }
+.fh-vaz.on { opacity: 1; }
+.fh-vaz span { font: 700 1.2em/1 var(--font-ui); color: #fff3cf; text-shadow: 0 1px 2px #000, 0 0 3px #000; }
 .fh-x, .fh-par { opacity: 0; will-change: transform, opacity; }
 .fh-x .o { stroke: rgba(8, 13, 19, .7); stroke-width: 5.4; } .fh-x .l { stroke: #fff; stroke-width: 2.8; }
 .fh-x.kill .l { stroke: #ff5a3c; stroke-width: 3.4; }
@@ -247,6 +284,10 @@
 .fh-word { position: absolute; left: -10em; top: 6em; width: 20em; text-align: center; font: 800 1.5em/1 var(--font-display); letter-spacing: .03em; color: #ffe9ad; text-shadow: 0 1px 2px #000, 0 0 4px #000; opacity: 0; will-change: transform, opacity; }
 .fh-mid > .fh-arc { position: absolute; left: -17em; top: -17em; width: 34em; height: 34em; opacity: 0; will-change: transform, opacity; }
 
+.fh-mid > .fh-tehlike { left: -26.5em; top: -26.5em; width: 53em; height: 53em; opacity: 0; fill: #ff3d28; stroke: #2a0906; stroke-width: 1; stroke-linejoin: round; will-change: transform, opacity; transition: opacity .1s linear; }
+.fh-mid > .fh-tehlike.on { opacity: 1; }
+.fh-teh { z-index: 1; }         /* açılış ipuçlarının üstünde: uyarı örtülmesin */
+
 /* Görüş dışındaki yakın düşmanların yönü: tek resim, bütün halka birlikte döner */
 .fh-mid > .fh-threat { left: -15em; top: -15em; width: 30em; height: 30em; will-change: transform; }
 .fh-threat path { fill: #ff5b43; stroke: #22090a; stroke-width: 2; stroke-linejoin: round; }
@@ -254,7 +295,7 @@
 
 /* Kontrol ipuçları ve kilit uyarısı */
 .fh-tips.kisa .u { display: none; }
-.fh-tips { position: absolute; left: 50%; bottom: 14.4em; width: max-content; max-width: min(56em, calc(100% - 3em)); translate: -50% 0; display: flex; flex-wrap: wrap; justify-content: center; gap: .9em 1.8em; padding: 1.1em 1em; background: rgba(14, 22, 31, .84); box-shadow: inset 0 0 0 1px rgba(213, 174, 94, .55); border-radius: .5em; opacity: 0; transform: translateY(1em); transition: opacity .35s ease, transform .35s ease; }
+.fh-tips { position: absolute; left: 50%; bottom: 16.6em; width: max-content; max-width: min(56em, calc(100% - 3em)); translate: -50% 0; display: flex; flex-wrap: wrap; justify-content: center; gap: .9em 1.8em; padding: 1.1em 1em; background: rgba(14, 22, 31, .84); box-shadow: inset 0 0 0 1px rgba(213, 174, 94, .55); border-radius: .5em; opacity: 0; transform: translateY(1em); transition: opacity .35s ease, transform .35s ease; }
 .fh-tips.on { opacity: 1; transform: none; }
 .fh-tips span { display: inline-flex; align-items: center; gap: .55em; font-size: 1em; white-space: nowrap; }
 .fh-tips em { font: 700 1.25em/1 var(--font-ui); }
@@ -271,13 +312,14 @@
 .fh.dar .fh-big { top: 24em; }
 .fh.dar .fh-loc em { display: none; }
 .fh.dar .fh-big footer { flex-wrap: wrap; gap: .3em 1.2em; height: auto; padding: .8em 0; }
-.fh.dar .fh-life { bottom: 12em; }
-.fh.dar .fh-loss { bottom: 17em; }
-.fh.dar .fh-abs { gap: .9em; }
-.fh.dar .fh-tips { bottom: 20.5em; max-width: calc(100% - 18em); }
-.fh.dar .fh-why { bottom: 20em; }
+.fh.dar { --lw: 25em; }
+.fh.dar .fh-life { bottom: 14em; }
+.fh.dar .fh-loss { bottom: 19em; }
+.fh.dar .fh-abs { gap: .6em; }
+.fh.dar .fh-tips { bottom: 22.5em; max-width: calc(100% - 18em); }
+.fh.dar .fh-why { bottom: 22em; }
 .fh.dar .fh-lock div { min-width: 0; margin: 0 1.5em; }
-.fh.dar .fh-army { bottom: 20em; width: 6.4em; }
+.fh.dar .fh-army { bottom: 22em; width: 6.4em; }
 .fh.dar .fh-army p, .fh.dar .fh-ord span, .fh.dar .fh-kind:not(.on) { display: none; }
 .fh.dar .fh-kinds { grid-template-columns: 1fr; }
 .fh.dar .fh-kind { flex-direction: column; justify-content: center; gap: .15em; height: 3em; }

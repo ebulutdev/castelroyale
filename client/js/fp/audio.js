@@ -1,21 +1,24 @@
 // Komutan gözü: konumsal ses. Dinleyici = kamera.
 //
-//   tek seferlik ses ─ ses düzeyi ─ mesafe süzgeci ─ PannerNode ──┬─ dünya ─ dünya süzgeci ─┐
-//   kendi sesin ────── ses düzeyi ─ sağ/sol ──────────────────────┼──────────────────────────┼─ sıkıştırıcı ─ tavan ─ sfx.js ana çıkışı
-//   ortam döngüleri ── ses düzeyi ─ (su ve savaş: süzgeç + PannerNode) ┘   açık alan yankısı ─────┘
+//   tek seferlik ses ─ ses düzeyi ─ mesafe süzgeci ─ PannerNode ──┬─ dünya ─ ulti kısması ─ dünya süzgeci ─┐
+//   kendi sesin ────── ses düzeyi ─ sağ/sol ──────────────────────┼───────────────────────────────────────┼─ sıkıştırıcı ─ tavan ─ sfx.js ana çıkışı
+//   ortam döngüleri ── ses düzeyi ─ (su ve savaş: süzgeç + PannerNode) ┘      açık alan yankısı ───────────┘
 //
-//  * Ses düğümleri bir kez kurulur (12 konumsal + 6 kendi + 6 döngü = en çok 24 eşzamanlı ses). Çalan her ses yalnız bir
+//  * Ses düğümleri bir kez kurulur (12 konumsal + 6 kendi + 7 döngü = en çok 25 eşzamanlı ses). Çalan her ses yalnız bir
 //    AudioBufferSourceNode üretir, o da bitince bağlantısını bırakır.
 //  * Yuva kalmayınca önemi × duyulurluğu en düşük ses kesilir (6 ms sönerek, çıtlamadan). Bir sesin kopya sınırı dolunca en
 //    eskisi 60 ms'de söner.
 //  * Aynı adın 60 ms içindeki tekrarı yeni ses açmaz: çalanı biraz yükseltir, daha yakınsa oraya taşır.
 //  * Nal, mızrak, isabet, zırh, nefes gibi sesler ilk yüklemede iş parçacığında sentezlenir (audio_synth.js); ok, kılıç, nida,
 //    kurt ve ortam kayıtları oyunun kendi dosyalarıdır (sfx.js üzerinden, aynı bellek).
+//  * Yeteneklerin üç perdesi: hazırlık 'ability' anında, vuruş (kuyruğuyla) 'strike' anında, süren iz (kumaş, dağılan duvar) saatle.
+//    Her yetenek sesi etiketlidir (kimlik + komutan): ret ve kesilme yalnız onun seslerini söndürür. Başkasınınki ham 'event'ten, konumsal.
 import { fp, MODE, on } from './state.js';
 import { lx2x, ly2z, LX, LY } from './coords.js';
 import { loadPack } from './pack.js';
 import { hypot, clamp, clamp01, lerp, noise2 } from './mathpool.js';
 import { store } from '../store.js';
+import { ULT_MAX } from './ability_contract.js';
 import { fpCore, fpSamples, fpAmbient, setFpAudio, setSoundscape, isMuted } from '../sfx.js';
 
 const SR = 44100;
@@ -52,6 +55,11 @@ const MIX = {
   whiz: [0.6, 2, 0.85], arrowHit: [0.5, 2, 0.5], feet: [0.24, 2, 0.15, 0.7], snap: [0.75, 1, 0.8], bird: [0.16, 2, 0.1, 2], cricket: [0.1, 2, 0.05, 2], owl: [0.3, 1, 0.1, 3],
   // oyunun kendi kayıtları (tepeleri ~0,3: düzeyler buna göre)
   bow: [1.1, 2, 0.45], clash: [1.5, 3, 0.55], shield: [1.6, 2, 0.5], grunt: [1.3, 2, 0.45], death: [1.7, 2, 0.6], warcry: [2.2, 2, 0.95, 2.5], horn: [0.5, 1, 0.9, 4],
+  // yetenekler (hornCall: boru kaydı, iki notası üst üste binebilsin diye ayrı ad)
+  gasp: [0.5, 1, 0.8], roarWave: [0.95, 2, 1, 4], scrape: [0.55, 1, 0.8], wallClose: [0.95, 2, 1, 2.5], wallOpen: [0.5, 1, 0.6, 1.5], ping: [0.3, 2, 0.4],
+  hornCall: [0.85, 2, 1, 4], gallop: [0.75, 2, 0.95, 1.5], coneWind: [0.85, 2, 1, 2], quakeWind: [0.65, 2, 0.95, 2], quakeHit: [1.15, 2, 1, 4],
+  spearCharge: [0.5, 2, 0.9, 2], spearThrow: [0.8, 2, 1, 2], spearHit: [1.1, 2, 1, 4], cloth: [0.55, 2, 0.8, 1.5], bannerPlant: [0.95, 2, 1, 2.5], flap: [0.32, 2, 0.25, 1.2],
+  ultReady: [0.75, 1, 1], doomStorm: [0.95, 2, 1, 8], doomHit: [1.5, 2, 1, 8],
   crumble: [1.8, 2, 0.75, 2.5], wolfBite: [1.5, 2, 0.7], wolfHowl: [1.3, 1, 0.7, 5], wolfPackHowl: [1.4, 1, 0.75, 5], denCollapse: [1.6, 1, 0.8, 3], deny: [0.7, 1, 0.6],
 };
 for (const [k, v] of [['grass', 0.5], ['dirt', 0.5], ['wood', 0.5], ['stone', 0.62], ['ice', 0.58], ['snow', 0.42], ['wet', 0.44]]) MIX['hoof_' + k] = [v, 3, 0.55];
@@ -85,16 +93,18 @@ export function createDesk(ac, out, bank) {
   const hush = ac.createBiquadFilter();            // darbe alınca / canı azalınca dünya boğuklaşır
   hush.type = 'lowpass'; hush.frequency.value = 20000; hush.Q.value = 0.3;
   hush.connect(pre);
-  const world = gain(1, hush), self = gain(1, pre);
+  const duck = gain(1, hush);                      // ulti vuruşundan önceki sessizlik; dip()'ten ayrı düğüm: savuşturma onu bozamaz
+  const world = gain(1, duck), self = gain(1, pre);
+  bank.hornCall = bank.horn;
   const echo = ac.createConvolver();
   // Yankı düğümü bağlamın hızını şart koşar: aynı örnekler o hızla etiketlenir (48 kHz'te ~%8 kısa, duyulmaz)
   const ir = new AudioBuffer({ length: bank.echo[0].length, sampleRate: ac.sampleRate, numberOfChannels: 2 });
   bank.echo.forEach((x, c) => ir.copyToChannel(x, c));
   echo.buffer = ir;
-  echo.connect(gain(0.5, hush));
+  echo.connect(gain(0.5, duck));
   const wet = gain(1, echo);
 
-  const desk = { ac, live: 0, played: 0, merged: 0, stolen: 0, culled: 0, peakLive: 0, lx: 0, ly: 0, lz: 0, loops: new Map() };
+  const desk = { ac, live: 0, played: 0, merged: 0, stolen: 0, culled: 0, peakLive: 0, lx: 0, ly: 0, lz: 0, loops: new Map(), tag: '', who: null };   // tag, who: şimdi başlayan sesin sahibi (cut)
   const voices = [];
   const panner = () => {
     const p = ac.createPanner();
@@ -102,7 +112,7 @@ export function createDesk(ac, out, bank) {
     return p;
   };
   for (let i = 0; i < N_WORLD + N_SELF; i++) {
-    const v = { desk, world: i < N_WORLD, src: null, name: '', at: -1, end: 0, score: 0, level: 0, bumps: 0, d: 0, gain: gain(0), lp: null, pan: null, send: null };
+    const v = { desk, world: i < N_WORLD, src: null, name: '', tag: '', who: null, at: -1, end: 0, score: 0, level: 0, bumps: 0, d: 0, gain: gain(0), lp: null, pan: null, send: null };
     if (v.world) {
       v.lp = ac.createBiquadFilter(); v.lp.type = 'lowpass'; v.lp.Q.value = 0.4;
       v.pan = panner();
@@ -125,7 +135,7 @@ export function createDesk(ac, out, bank) {
   function fade(v, sec) {
     const g = v.gain.gain, t = ac.currentTime;
     g.cancelScheduledValues(t);
-    g.setValueAtTime(g.value, t);
+    g.setValueAtTime(v.at > t ? 0 : g.value, t);   // henüz başlamamış ses hiç duyulmaz
     g.linearRampToValueAtTime(0, t + sec);
     v.src.stop(t + sec);
     v.end = t + sec;
@@ -151,7 +161,7 @@ export function createDesk(ac, out, bank) {
     src.voice = v;
     src.onended = ended;
     src.start(t);
-    v.src = src; v.name = name; v.at = t; v.end = t + list[k].duration / src.playbackRate.value;
+    v.src = src; v.name = name; v.tag = desk.tag; v.who = desk.who; v.at = t; v.end = t + list[k].duration / src.playbackRate.value;
     v.score = score; v.level = level; v.bumps = 0;
     desk.played++;
     if (++desk.live > desk.peakLive) desk.peakLive = desk.live;
@@ -227,6 +237,15 @@ export function createDesk(ac, out, bank) {
     return start(v, name, level, score, rate, delay);
   };
 
+  /** Bir yeteneğin süren ve bekleyen bütün seslerini söndür (ret, kesilme, vuruşta hazırlığın bitmesi) */
+  desk.cut = (tag, who, sec = 0.09) => {
+    const now = ac.currentTime;
+    for (let i = 0; i < voices.length; i++) {
+      const v = voices[i];
+      if (v.src && v.tag === tag && v.who === who && v.end > now + sec) { fade(v, sec); v.tag = ''; }
+    }
+  };
+
   const L = ac.listener;
   desk.listen = (x, y, z, fx, fy, fz, ux, uy, uz) => {
     desk.lx = x; desk.ly = y; desk.lz = z;
@@ -238,16 +257,17 @@ export function createDesk(ac, out, bank) {
   };
 
   /** Ortam döngüsü. positional ise desk.moveLoop ile taşınır. Hedef 0 iken kaynak yoktur, düğümler durur. */
-  desk.addLoop = (name, positional = false) => {
+  desk.addLoop = (name, positional = false, to = world) => {
     const l = { desk, buffer: null, src: null, gain: gain(0), lp: null, pan: null, quiet: 0 };
     if (positional) {
       l.lp = ac.createBiquadFilter(); l.lp.type = 'lowpass'; l.lp.frequency.value = 16000; l.lp.Q.value = 0.4;
       l.pan = panner(); l.pan.rolloffFactor = 0;
       l.gain.connect(l.lp).connect(l.pan).connect(world);
-    } else l.gain.connect(world);
+    } else l.gain.connect(to);
     desk.loops.set(name, l);
     return l;
   };
+  desk.self = self;
   desk.moveLoop = (l, x, y, z) => place(l.pan, x, y, z);
   desk.setLoop = (l, target, sec = 0.6, rate = 1) => {
     const now = ac.currentTime;
@@ -280,6 +300,25 @@ export function createDesk(ac, out, bank) {
     g.setTargetAtTime(to, t, 0.01);
     g.setTargetAtTime(1, t + 0.08, sec / 3);
   };
+  /** Ulti vuruşundan 0,2 sn önce savaş susar. Bütün eğri baştan yazılır: vuruş hiç gelmese de kısmadan 0,4 sn sonra ses tamdır.
+   *  wait: vuruşa kalan sn */
+  desk.duck = (wait) => {
+    const g = duck.gain, t = ac.currentTime, a = t + Math.max(0, wait - 0.2);
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(g.value, t);
+    g.linearRampToValueAtTime(1, Math.max(t + 0.001, a));
+    g.linearRampToValueAtTime(0.12, a + 0.1);
+    g.setValueAtTime(0.12, a + 0.3);
+    g.linearRampToValueAtTime(1, a + 0.4);
+  };
+  /** Kısmayı hemen bitir: vuruşta 12 ms, iptalde daha yumuşak */
+  desk.unduck = (sec) => {
+    const g = duck.gain, t = ac.currentTime;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(g.value, t);
+    g.linearRampToValueAtTime(1, t + sec);
+  };
+  desk.duckGain = duck.gain;                       // ölçüm için
   /** Kulak tıkanması: hz'e inip sec içinde floor'a döner */
   desk.muffle = (hz, sec, floor) => {
     const f = hush.frequency, t = ac.currentTime;
@@ -293,6 +332,7 @@ export function createDesk(ac, out, bank) {
     main.gain.setValueAtTime(0, t);
     main.gain.linearRampToValueAtTime(1, t + sec);
     world.gain.cancelScheduledValues(0); world.gain.value = 1;
+    duck.gain.cancelScheduledValues(0); duck.gain.value = 1;
     hush.frequency.cancelScheduledValues(0); hush.frequency.value = 20000;
   };
   /** Bir karede sus: 6 ms'de söner, bütün kaynaklar durur */
@@ -329,12 +369,12 @@ let building = null;
 let map = null, raw = null;        // yükseklik haritası (su nerede?)
 let live = false;                  // birinci şahıstayız ve ses açık
 const offs = [];
-const L = {};                      // döngüler: windA, windB, rain, sea, battle, speed
+const L = {};                      // döngüler: windA, windB, rain, sea, battle, speed, hum (omuzdaki mızrak)
 let windName = '', windFlip = false;
 
 // zamanlayıcılar (fp.now, ms)
 let tickAt = 0, waterAt = 0, breathAt = 0, heartAt = 0, armorAt = 0, snortAt = 0, natureAt = 0, crowdAt = 0;
-let inhale = false, pantUntil = 0, lowHp = false, lastWarcry = 0;
+let inhale = false, pantUntil = 0, lowHp = false;
 // Ondalıklı değerler tek nesnenin alanlarında: modül değişkeni olsalar her yazış bellek ayırırdı (savaşta saniyede ~200 olay)
 const A = {
   heat: 0.1, hx: 0.1, hz: 0.1,     // savaş yoğunluğu ve ağırlık merkezi
@@ -354,6 +394,8 @@ async function build() {
   for (const n of ['windA', 'windB', 'rain', 'speed']) L[n] = desk.addLoop(n);
   for (const n of ['sea', 'battle']) L[n] = desk.addLoop(n, true);
   L.speed.buffer = bank.speedWind[0];
+  L.hum = desk.addLoop('hum', false, desk.self);
+  L.hum.buffer = bank.spearHum[0];
 }
 
 /** Kayıt gerektiğinde bir kez yüklenir (48 sn'lik döngüler çözülünce büyüktür) */
@@ -412,6 +454,98 @@ function findWater() {
 
 let C = null;                      // ctx (olay dinleyicileri için)
 
+// ---- yetenekler
+const WIND_SEC = { quake: 0.35, spear: 0.3, banner: 0.3, doom: 1.1 };      // hazırlık kayıtlarının tepe anı
+let humAt = 0;                     // mızrak omuza alındı (fp.now); 0: uğultu yok
+let ultWas = -1;                   // göstergenin son hâli; -1: girişten sonra ilk okuma ses çıkarmaz
+let pingAt = 0;
+const flags = [], walls = [];      // dikili sancaklar ve bitecek duvarlar: sabit yuvalar
+for (let i = 0; i < 8; i++) { flags.push({ until: 0, next: 0, x: 0, y: 0, z: 0 }); walls.push({ at: 0, own: false, x: 0, y: 0, z: 0 }); }
+
+/** Hazırlık kaydı, vuruşa kalan süreye (sn) oturtulur */
+const fit = (id, left) => (left > 0 ? clamp(WIND_SEC[id] / left, 0.7, 1.6) : 1);
+const claim = (id, who) => { desk.tag = id; desk.who = who; };
+const release = () => { desk.tag = ''; desk.who = null; };
+
+function humOff() {
+  if (!humAt) return;
+  humAt = 0;
+  desk.setLoop(L.hum, 0, 0.04);
+}
+
+/** Kendi hazırlığımız bitti: ret, vazgeçme ya da kesilme */
+function dropCast(id) {
+  desk.cut(id, fp.heroId, 0.09);
+  if (id === 'spear') humOff();
+  if (id === 'doom') desk.unduck(0.12);
+}
+
+const OWN_START = {
+  warcry() { desk.own('gasp', 1); desk.own('armor', 0.8, 0.1); },
+  shieldwall() { desk.own('scrape', 1, -0.15); desk.own('armor', 0.9, -0.1, 0.9); },
+  quake(left) { desk.own('quakeWind', 1, 0, fit('quake', left)); desk.own('gasp', 0.7, 0, 0.85); },
+  rally() { desk.own('gasp', 0.9, 0, 1.1); desk.own('hornCall', 0.9, 0, 0.9, 0.1); },
+  breach() { desk.own('gallop', 1); desk.own('snort', 1, 0, 1.25); },
+  spear(left) { desk.own('spearCharge', 1, 0.15, fit('spear', left)); desk.own('armor', 0.7, 0.2); humAt = fp.now; },
+  banner(left) { desk.own('cloth', 1, 0.1, fit('banner', left)); desk.own('armor', 0.6, 0.1, 0.9); },
+  doom(left) { desk.own('doomStorm', 1, 0, fit('doom', left)); desk.own('snort', 1, 0, 0.8); desk.own('gasp', 0.8, 0, 0.7, left * 0.5); desk.duck(left); },
+};
+const OWN_HIT = {
+  warcry() { desk.own('warcry', 1, 0, 0.92); desk.own('roarWave', 1); },
+  shieldwall() { desk.own('wallClose', 1); desk.own('grunt', 0.7, 0, 0.85, 0.05); },
+  quake() { desk.own('quakeHit', 1); desk.own('grunt', 0.9, 0, 0.8); },
+  rally() { desk.own('hornCall', 1, 0, 1.2, 0.12); desk.own('roarWave', 0.45, 0, 0.85); },
+  breach() { desk.own('coneWind', 1); desk.own('grunt', 0.8, 0, 0.9, 0.06); },
+  spear(s) { desk.play('spearHit', s.x, groundY(C, s.x, s.z) + 0.5, s.z); },
+  banner() { desk.own('bannerPlant', 1, 0.1); },
+  doom() { desk.unduck(0.012); desk.own('doomHit', 1); desk.own('grunt', 0.9, 0, 0.72); },
+};
+
+/** Süren izler: sancağın seyrek şaklaması, süresi dolan duvarın dağılması; gösterge ve uğultunun bekçiliği */
+function trails() {
+  const now = fp.now, c = fp.c;
+  if (ultWas >= 0 && ultWas < ULT_MAX && c.ult >= ULT_MAX) desk.own('ultReady', 1);
+  ultWas = c.ult;
+  // Bırakma olayı kaçsa bile uğultu asılı kalmaz: nişan bittiyse susar
+  if (humAt && now - humAt > 150) {
+    if (c.cast.id === 'spear' && c.cast.aiming) desk.setLoop(L.hum, 0.3, 0.12);
+    else humOff();
+  }
+  for (let i = 0; i < flags.length; i++) {
+    const f = flags[i], w = walls[i];
+    if (f.until && now >= f.next) {
+      if (now >= f.until) f.until = 0;
+      else { f.next = now + 700 + Math.random() * 1300; desk.play('flap', f.x, f.y, f.z, 0.6 + Math.random() * 0.4, 0.9 + Math.random() * 0.2); }
+    }
+    if (w.at && now >= w.at) { w.at = 0; if (w.own) desk.own('wallOpen', 1); else desk.play('wallOpen', w.x, w.y, w.z); }
+  }
+}
+
+/** Boş (yoksa bitişi en yakın) yuva */
+function slot(list, key) {
+  let s = list[0];
+  for (let i = 1; i < list.length; i++) if (list[i][key] < s[key]) s = list[i];
+  return s;
+}
+/** Aynı yerdeki dikili sancağın yuvası; yoksa null */
+function flagAt(x, z) {
+  for (let i = 0; i < flags.length; i++) if (flags[i].until && hypot(flags[i].x - x, flags[i].z - z) < 0.5) return flags[i];
+  return null;
+}
+function raiseFlag(wx, wy, ms) {
+  const x = lx2x(wx), z = ly2z(wy), f = flagAt(x, z) || slot(flags, 'until');
+  f.until = fp.now + ms; f.next = fp.now + 1400;
+  f.x = x; f.z = z; f.y = groundY(C, x, z) + 2.4;
+}
+/** Dikilişini görmediğimiz sancak (göze sonradan girildi) da şaklar */
+function syncFlags(st) {
+  for (const pid in st.players) {
+    const s = st.players[pid].heroes?.commander?.std;
+    if (s && s.until - st.elapsed > 1.5 && !flagAt(lx2x(s.x), ly2z(s.y))) raiseFlag(s.x, s.y, realMs(s.until - st.elapsed));
+  }
+}
+const realMs = (sec) => sec * 1000 / (store.timeScale || 1);
+
 const HANDLERS = {
   mode(m) {
     if (m === MODE.ENTERING) desk.own('dive', 0.9);
@@ -455,13 +589,28 @@ const HANDLERS = {
     desk.dip(0.4, 0.7);
   },
   exhausted() { pantUntil = fp.now + 4500; breathAt = 0; inhale = false; },
+  // Kendi yeteneğimiz: hazırlık basıldığı karede, vuruş 'strike' anında (vfx.js)
   ability(a) {
-    if (a.id === 'warcry') { lastWarcry = fp.now; desk.own('warcry', 1, 0, 0.92); desk.own('horn', 0.9, 0, 1, 0.12); }
-    else if (a.id === 'rally') { desk.own('horn', 1, 0, 1.1); desk.own('horn', 0.8, 0, 1.32, 0.38); }
-    else if (a.id === 'shieldwall') { desk.own('block', 1, 0, 0.82); desk.own('hitMetal', 0.6, 0, 0.7, 0.07); desk.own('grunt', 0.8, 0, 0.85, 0.05); }
-    else if (a.id === 'quake') { desk.own('boom', 1, 0, 1.15); desk.own('whooshHeavy', 0.8, 0, 0.8); desk.own('grunt', 0.9, 0, 0.8); }
-    else if (a.id === 'breach') { desk.own('dive', 0.9, 0, 1.5); desk.own('snort', 1, 0, 1.25); desk.own('grunt', 0.9, 0, 0.9, 0.1); }
+    claim(a.id, fp.heroId);
+    OWN_START[a.id]?.(fp.c.cast.id === a.id ? Math.max(0, fp.c.cast.wind - (fp.now - fp.c.cast.at) / 1000) : WIND_SEC[a.id] || 0);
+    release();
   },
+  abilityThrow() {
+    const c = fp.c.cast, wait = c.id === 'spear' ? clamp(c.wind - (fp.now - c.at) / 1000, 0, 0.5) : 0;      // erken bırakıldıysa kaldırış bitsin
+    humOff();
+    claim('spear', fp.heroId);
+    desk.own('spearThrow', 1, 0.1, 1, wait); desk.own('grunt', 0.7, 0, 1, wait);
+    release();
+  },
+  strike(s) {
+    if (s.id !== 'breach' && s.id !== 'spear' && s.id !== 'rally') desk.cut(s.id, fp.heroId, 0.05);       // hazırlık vuruşun altında söner
+    if (s.id === 'spear') humOff();
+    claim(s.id, fp.heroId);
+    OWN_HIT[s.id]?.(s);
+    release();
+    stir(fp.p.x, fp.p.z, 1);
+  },
+  castCancel(a) { dropCast(a.id); },
   armyOrder(o) {
     if (o.order === 'charge') { desk.own('horn', 0.95, 0, 1.12); desk.own('warcry', 0.72, 0, 1.04, 0.08); }
     else if (o.order === 'retreat') { desk.own('horn', 0.85, 0, 0.82); }
@@ -469,7 +618,10 @@ const HANDLERS = {
     else if (o.order === 'follow') { desk.own('horn', 0.9, 0, 1.06); desk.own('snort', 0.75, 0.1, 1.08, 0.08); }
     else { desk.own('horn', 0.82, 0, 1.02); desk.own('armor', 0.55, 0.1, 1, 0.08); }
   },
-  denied() { desk.own('deny', 0.7); },
+  denied(why, id) {
+    if (id) dropCast(id);
+    if (why || !id) desk.own('deny', 0.7);                                 // mızraktan vazgeçmek (neden boş) hata değildir
+  },
   event(ev) {
     if (core.ac.state !== 'running') return;                              // sekme gizliyken birikip dönüşte patlamasın
     // Haritanın öbür ucundaki oklar ve kılıçlar duyulmaz: ondalıklı hesaba girmeden elenir (8'li maçta olayların çoğu). Kaya uzaktan da duyulur.
@@ -533,16 +685,36 @@ const WORLD = {
   fpSwing(e) { if (!mineIs(e.unitId)) at(e.heavy ? 'whooshHeavy' : 'whoosh', e.x, e.y, 1.2, 0.9, 1); },
   block(e) { if (!mineIs(e.unitId)) at('block', e.x, e.y, 0.9, 0.9, 1); },
   parry(e) { if (!mineIs(e.unitId)) at('parry', e.x, e.y, 1, 0.9, 1); },
-  warcry(e) {
-    if (e.ownerId === store.myPlayerId && fp.now - lastWarcry < 1500) return;
-    at('warcry', e.x, e.y, 1.4, 1, 1); at('horn', e.x, e.y, 1.4, 0.8, 1, 0.1); stir(lx2x(e.x), ly2z(e.y), 1.5);
+  // Yetenekler. Kendi komutanımızınki basışta ve 'strike'ta çalındı; burası ötekiler içindir (iz sesleri herkes için)
+  cast(e) {
+    if (mineIs(e.unitId)) return;
+    const left = (e.ms || 0) / 1000;
+    claim(e.ab, e.unitId);
+    if (e.ab === 'doom') { at('doomStorm', e.x, e.y, 2, 1, fit('doom', left)); at('snort', e.x, e.y, 1.2, 1, 0.8); }
+    else if (e.ab === 'quake') at('quakeWind', e.x, e.y, 1.4, 1, fit('quake', left));
+    else if (e.ab === 'spear') { at('spearCharge', e.x, e.y, 1.8, 1, fit('spear', left)); at('spearThrow', e.x, e.y, 1.8, 1, 1, left); }
+    else if (e.ab === 'banner') at('cloth', e.x, e.y, 1.6, 1, fit('banner', left));
+    release();
   },
-  // Kendi yeteneğimizin sesi basıldığı karede çalar (ability); burası öteki komutanlar içindir
-  rally(e) { if (!mineIs(e.unitId)) { at('horn', e.x, e.y, 1.4, 0.9, 1.1); stir(lx2x(e.x), ly2z(e.y), 1.5); } },
-  shieldwall(e) { if (!mineIs(e.unitId)) { at('block', e.x, e.y, 1.2, 1, 0.82); at('hitMetal', e.x, e.y, 1, 0.6, 0.7, 0.07); } },
-  quake(e) { if (!mineIs(e.unitId)) { at('boom', e.x, e.y, 0.3, 0.9, 1.15); stir(lx2x(e.x), ly2z(e.y), 1.5); } },
-  arrowBlock(e) { at('shield', e.x, e.y, 0.9, 0.5, 1.15); },
-  breach(e) { if (!mineIs(e.unitId)) { at('whooshHeavy', e.x, e.y, 1, 1, 0.9); at('snort', e.x, e.y, 1.2, 1, 1.2); } },
+  castEnd(e) { if (!mineIs(e.unitId)) desk.cut(e.ab, e.unitId, 0.09); },
+  warcry(e) { if (!mineIs(e.unitId)) { at('warcry', e.x, e.y, 1.4, 1, 1); at('roarWave', e.x, e.y, 1.2, 1, 1); stir(lx2x(e.x), ly2z(e.y), 1.5); } },
+  rally(e) { if (!mineIs(e.unitId)) { at('hornCall', e.x, e.y, 1.4, 0.9, 0.9); at('hornCall', e.x, e.y, 1.4, 1, 1.2, 0.38); stir(lx2x(e.x), ly2z(e.y), 1.5); } },
+  shieldwall(e) {
+    const own = mineIs(e.unitId), w = slot(walls, 'at');
+    if (!own) at('wallClose', e.x, e.y, 1.1, 1, 1);
+    if (!(e.dur > 0)) return;
+    w.at = fp.now + realMs(e.dur); w.own = own;
+    w.x = lx2x(e.x); w.z = ly2z(e.y); w.y = groundY(C, w.x, w.z) + 1;
+  },
+  quake(e) { if (!mineIs(e.unitId)) { desk.cut('quake', e.unitId, 0.05); at('quakeHit', e.x, e.y, 0.3, 1, 1); stir(lx2x(e.x), ly2z(e.y), 1.5); } },
+  breach(e) { if (!mineIs(e.unitId)) { at('gallop', e.x, e.y, 0.2, 1, 1); at('coneWind', e.x, e.y, 1, 1, 1); at('snort', e.x, e.y, 1.2, 1, 1.2); } },
+  spear(e) { if (!mineIs(e.unitId)) { at('spearHit', e.tx, e.ty, 0.5, 1, 1); stir(lx2x(e.tx), ly2z(e.ty), 1.5); } },
+  banner(e) {
+    if (!mineIs(e.unitId)) { desk.cut('banner', e.unitId, 0.05); at('bannerPlant', e.x, e.y, 0.6, 1, 1); }
+    raiseFlag(e.x, e.y, realMs(e.dur || 10));
+  },
+  doom(e) { if (!mineIs(e.unitId)) { desk.cut('doom', e.unitId, 0.05); at('doomHit', e.x, e.y, 0.4, 1, 1); stir(lx2x(e.x), ly2z(e.y), 3); } },
+  arrowBlock(e) { if (fp.now >= pingAt) { pingAt = fp.now + 110; at('ping', e.x, e.y, 0.9, 0.8, 1); } },      // yaylımda seyreltilir
   structDestroyed(e) { at('boom', e.x, e.y, 0.6, 1, e.code === 99 ? 0.75 : 1); at('crumble', e.x, e.y, 0.6, 1, e.code === 99 ? 0.8 : 1, 0.05); stir(lx2x(e.x), ly2z(e.y), 2); },
   denDestroyed(e) { at('denCollapse', e.x, e.y, 0.6, 1, 1); },
   trapSnap(e) { at('snap', e.x, e.y, 0.1, 1, 1); at('wolfBite', e.x, e.y, 0.4, 1, 1.1, 0.06); },
@@ -568,6 +740,8 @@ function ambience(ctx, dt) {
 
   const sp = clamp01(p.speed / 12);
   desk.setLoop(L.speed, 0.5 * sp * sp, 0.18, 0.8 + 0.5 * sp);
+
+  if (!humAt) desk.setLoop(L.hum, 0, 0.04);      // sönünce kaynağı da dursun
 
   if (env.rain > 0.03) need(L.rain, 'rain');
   desk.setLoop(L.rain, 0.55 * clamp01(env.rain), 0.8);
@@ -665,7 +839,9 @@ export default {
     setFpAudio(true);
     desk.setQuality(ctx.quality.tier !== 'eco');
     desk.open(0.25);
-    tickAt = waterAt = breathAt = heartAt = armorAt = snortAt = crowdAt = pantUntil = 0;
+    tickAt = waterAt = breathAt = heartAt = armorAt = snortAt = crowdAt = pantUntil = humAt = pingAt = 0;
+    ultWas = -1;
+    for (let i = 0; i < flags.length; i++) flags[i].until = walls[i].at = 0;
     natureAt = performance.now() + 2500;
     A.heat = A.din = 0; A.hx = A.sx = A.wx = fp.p.x; A.hz = A.sz = A.wz = fp.p.z; lowHp = false; inhale = false; A.water = 0;
     for (const k in HANDLERS) offs.push(on(k, HANDLERS[k]));
@@ -673,6 +849,7 @@ export default {
 
   onState(st) {
     if (!live) return;
+    syncFlags(st);
     nCastles = 0;
     const ss = st.structures || [];
     for (let i = 0; i < ss.length && nCastles < 16; i++) {
@@ -689,6 +866,7 @@ export default {
     const e = ctx.camera.matrixWorld.elements;
     desk.listen(e[12], e[13], e[14], -e[8], -e[9], -e[10], e[4], e[5], e[6]);
     if (fp.now >= tickAt) { ambience(ctx, tickAt ? 0.14 + (fp.now - tickAt) / 1000 : 0); tickAt = fp.now + 140; }
+    trails();
     if (fp.mode !== MODE.FPS) return;
     body();
     if (fp.now >= natureAt) nature(ctx);

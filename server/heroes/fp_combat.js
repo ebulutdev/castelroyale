@@ -29,7 +29,8 @@ const CONFIG = {
 const SLACK = 0.18;       // ağ titremesi payı; bir vuruş erken gelse de ortalama hız artmaz (readyAt birikir)
 const BREATH_SLACK = 3;   // istemcinin öngördüğü nefes en çok bu kadar sapar (net.js STM_DEAD)
 const AIM_LEAD = 1.2;     // istemcinin bildirdiği konum sunucununkinden en çok bu kadar (m) sayılır
-const HERO_STAGGER_GAP = 2;   // rakip komutan arka arkaya sersemletilemez
+const FAR_BLOW = 6;       // m: bundan uzaktan gelen darbe (Gök Mızrağı, ultinin dış halkası) savuşturulamaz, kalkanda kalır
+const ULT = { block: 0.5, parry: 2 };        // ulti puanı
 const RAD = Math.PI / 180;
 
 const r1 = (v) => Number(v.toFixed(1));
@@ -43,15 +44,7 @@ const clock = (c, F) => Math.max((performance.now() - F.wall0) / 1000 * c.timeSc
 
 /** Vurulan birimi sersemlet ve geriye it (araziye, duvara ya da komşu bölgeye itmez) */
 function stun(c, u, o, A) {
-  if (!A.stagger) return;
-  let sec = A.stagger;
-  if (o.hero) {
-    if (c.elapsed < (o.fpStunAt ?? -9) + HERO_STAGGER_GAP) return;
-    o.fpStunAt = c.elapsed;
-    sec *= 0.5;
-  }
-  o.staggerUntil = Math.max(o.staggerUntil || 0, c.elapsed + sec);
-  o.atkTimer = Math.max(o.atkTimer || 0, sec + (A.recover || 0));
+  if (!Control.stagger(c, o, A.stagger, A.recover)) return;
   const g = Control.ground(u.fx, u.fy), nx = o.wx + u.fx / g * A.shove, ny = o.wy + u.fy / g * A.shove;
   if (c._zoneAt(nx, ny, o.zoneId) !== o.zoneId || c.nav.isTerrainBlocked(nx, ny, c.lakesFrozen) || c._findBlockingWall(o, nx, ny)) return;
   o.wx = nx; o.wy = ny;
@@ -64,6 +57,7 @@ function stun(c, u, o, A) {
 function attack(c, p, u, payload) {
   const k = u.ctl, F = fightState(c, u), heavy = !!payload.heavy, t = clock(c, F);
   if (u.dash) return { error: 'Yarma hücumu sürüyor.' };
+  if (u.cast || p.heroes?.[u.kind]?.next) return { error: 'Yetenek hazırlanıyor.' };
   if ((u.staggerUntil || 0) > c.elapsed) return { error: 'Sersemledin.' };
 
   // Kombo sırasını sunucu tutar: atlanan ya da geciken adım baştan başlar
@@ -107,6 +101,7 @@ function attack(c, p, u, payload) {
   for (let i = 0, m = power; i < cands.length && i < A.max; i++, m *= CONFIG.falloff) {
     const o = cands[i].o, x = r1(o.wx), y = r1(o.wy);
     const dmg = c._applyUnitDamage(u, o, m, false, 'arrow', { blow });
+    if (o.ownerId !== 'wild') Control.fought(c, u);
     if (o.hp > 0) stun(c, u, o, A);
     hits.push({ k: 'u', id: o.id, dmg, kill: o.hp <= 0 ? 1 : 0, x, y, ...(o.beheaded ? { cut: 'head' } : null) });
   }
@@ -121,7 +116,7 @@ function attack(c, p, u, payload) {
 function hitStructure(c, u, { owner, st, den, x, y, radius }, power, ox, oy) {
   const T = den || st, hp = T.hp;
   if (den) c._applyDenDamage(u, den, power * CONFIG.struct);
-  else c._applyStructureDamage(u, owner, st, power * (st.code === 99 ? CONFIG.castle : CONFIG.struct));
+  else { Control.fought(c, u); c._applyStructureDamage(u, owner, st, power * (st.code === 99 ? CONFIG.castle : CONFIG.struct)); }
   const f = Math.max(0, 1 - radius / (Math.hypot(x - ox, y - oy) || 1));      // darbe yeri: gövdenin bize bakan yüzü
   return { k: den ? 'd' : 's', id: den ? den.zoneId : st.id, dmg: Math.round(hp - Math.max(0, T.hp)), kill: T.hp <= 0 ? 1 : 0, x: r1(ox + (x - ox) * f), y: r1(oy + (y - oy) * f) };
 }
@@ -136,19 +131,20 @@ function modifyIncoming(c, attacker, u, dmg, isRanged) {
 
   // Savuşturma: kalkan yakın darbeden hemen önce kalktı (ok yalnız kalkanda kalır, yoksa kale oklarına karşı ölümsüz olunurdu).
   // rearm, tuşu titreterek sürekli savuşturmayı önler.
-  if (!isRanged && el - k.blockAt <= P.window + 1e-6 && (F.parryBlock === k.blockAt || el - F.parryAt >= P.rearm)) {
+  const foe = attacker.ownerId !== 'wild';                 // kurtlar ulti puanı vermez
+  if (!isRanged && d <= FAR_BLOW && el - k.blockAt <= P.window + 1e-6 && (F.parryBlock === k.blockAt || el - F.parryAt >= P.rearm)) {
     F.parryBlock = k.blockAt; F.parryAt = el;
     if (c.units.has(attacker.id)) {
       F.riposteUntil = el + P.riposteSec;
-      const sec = attacker.hero ? P.stagger * 0.5 : P.stagger;
-      attacker.staggerUntil = Math.max(attacker.staggerUntil || 0, el + sec);
-      attacker.atkTimer = Math.max(attacker.atkTimer || 0, sec + P.recover);
+      Control.stagger(c, attacker, P.stagger, P.recover);
     }
+    if (foe) Control.gainUlt(c, u, ULT.parry);
     c._pushEvent({ type: 'parry', unitId: u.id, attackerId: attacker.id ?? null, x: r1(u.wx), y: r1(u.wy) }, true);
     return 0;
   }
   const cost = B.stamina + dmg * B.perDmg, tired = k.stamina < cost;
   Control.spendStamina(c, k, cost);
+  if (foe) Control.gainUlt(c, u, ULT.block);
   c._pushEvent({ type: 'block', unitId: u.id, x: r1(u.wx), y: r1(u.wy) }, true);
   return Math.max(1, Math.round(dmg * (1 - (tired ? B.tiredReduce : isRanged ? B.reduceRanged : B.reduce))));
 }

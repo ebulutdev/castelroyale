@@ -20,20 +20,22 @@ const MIN_GAP_MS = {           // aynı efektin iki çalınışı arasındaki en
   click: 45, select: 60, deny: 220, coin: 900, bow: 120, sword: 110, wolfBite: 160,
   spawn: 350, death: 160, crumble: 300, order: 90, build: 150, upgrade: 200,
   clash: 150, shield: 170, grunt: 650, volley: 900, warcry: 2500,
+  spear: 250, banner: 400, doom: 500, doomCharge: 700,
 };
-const MAX_PER = { bow: 2, volley: 1, clash: 2, shield: 2, grunt: 1, warcry: 1 };
+const MAX_PER = { bow: 2, volley: 1, clash: 2, shield: 2, grunt: 1, warcry: 1, spear: 2, banner: 1, doom: 2, doomCharge: 2 };
 const GAIN = {                 // efekt başına ince ayar (genel denge)
   click: 0.75, cardOpen: 0.8, select: 0.7, order: 0.8, build: 0.95, upgrade: 0.95, towerTap: 0.75,
   deny: 0.7, attack: 0.9, reveal: 0.85, coin: 0.5, bow: 0.55, sword: 0.5, wolfBite: 0.55,
   wolfHowl: 0.7, wolfPackHowl: 0.75, denCollapse: 0.85, spawn: 0.6, death: 0.5, crumble: 0.7,
   victory: 1.0, defeat: 1.0, season: 0.85,
   clash: 0.55, shield: 0.6, grunt: 0.45, volley: 0.7, warcry: 0.55,
+  spear: 0.5, banner: 0.55, doom: 0.75, doomCharge: 0.42,
 };
 // Komutan gözündeyken (fp/audio.js) savaş sesleri üç boyutlu çalınır: 2B karşılıkları susar
 const FP_OWNS = new Set(['attack', 'bow', 'sword', 'clash', 'shield', 'grunt', 'volley', 'death', 'warcry', 'horn', 'crumble', 'spawn',
-  'wolfBite', 'wolfHowl', 'wolfPackHowl', 'denCollapse']);
+  'wolfBite', 'wolfHowl', 'wolfPackHowl', 'denCollapse', 'spear', 'banner', 'doom', 'doomCharge']);
 const FP_MUSIC = 0.65;         // birinci şahısta müzik geri çekilir
-const DUCK = { attack: 0.55, victory: 0.35, defeat: 0.35, denCollapse: 0.7, wolfPackHowl: 0.7 };
+const DUCK = { attack: 0.55, victory: 0.35, defeat: 0.35, denCollapse: 0.7, wolfPackHowl: 0.7, doom: 0.45 };
 
 let ctx = null;
 let master = null, sfxBus = null, musicBus = null;
@@ -134,6 +136,25 @@ function preloadAll() {
     for (const [name, n] of Object.entries(ix.sfx || {})) {
       for (let v = 0; v < n; v++) loadBuffer(`${name}_${v}`, `${BASE}sfx/${name}_${v}.mp3`);
     }
+  });
+}
+
+/** Yeni yeteneklerin kuşbakışı sesleri: kayıt yok, komutan gözünün üreticisi iş parçacığında bir kez yazar */
+function synthAbilities() {
+  if (buffers.has('doom_0') || typeof Worker === 'undefined') return;
+  loadIndex().then((ix) => {
+    const w = new Worker(new URL('./fp/audio_synth.js', import.meta.url), { type: 'module', name: 'rts' });
+    w.onerror = () => w.terminate();                 // üretilemezse bu dört ses çıkmaz, oyun sürer
+    w.onmessage = ({ data }) => {
+      w.terminate();
+      ix.sfx ||= {};
+      for (const [name, from] of [['spear', 'spearHit'], ['banner', 'bannerPlant'], ['doom', 'doomHit'], ['doomCharge', 'doomStorm']]) {
+        const x = data[from][0], b = ctx.createBuffer(1, x.length, 44100);
+        b.copyToChannel(x, 0);
+        buffers.set(name + '_0', b);
+        ix.sfx[name] = 1;
+      }
+    };
   });
 }
 
@@ -484,6 +505,7 @@ export function unlockAudio() {
   if (!unlocked) {
     unlocked = true;
     setTimeout(preloadAll, 0);      // ilk tıklamanın karesi beklemesin
+    setTimeout(synthAbilities, 2500);
   }
   startMusic();
 }
@@ -536,6 +558,10 @@ export const sfx = {
   volley: () => play('volley'),
   warcry: () => play('warcry'),
   horn: () => play('horn'),
+  spear: () => play('spear'),             // mızrak saplandı ve patladı
+  banner: () => play('banner'),           // sancak dikildi
+  doom: () => play('doom'),               // Kıyamet Darbesi: üç dalga tek kayıtta
+  doomCharge: () => play('doomCharge'),   // ultinin 1,1 sn'lik hazırlığı
 };
 
 // Tarayıcılar sesi ancak bir kullanıcı hareketinden sonra açar. Yalnız belirli düğmelere bağlı kalmasın:

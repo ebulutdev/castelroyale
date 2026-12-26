@@ -107,3 +107,76 @@ test('500 rastgele tik: açılan durum = tam durum (derin eşitlik); geç katıl
     assert.ok(bytes / deltas < whole * 0.2, `fark ${(bytes / deltas / 1024).toFixed(1)} KB, tam ${(whole / 1024).toFixed(1)} KB`);
   } finally { w.done(); }
 });
+
+test('yetenek: hazırlık ve vuruş olayı sakin yayında da kendi tikinde gider; dikili sancağı geç bağlanan görür; ulti ve sancak boşuna yollanmaz', async () => {
+  const w = makeWorld(2), { c } = w;
+  try {
+    const A = w.player('pA', 0); w.player('pB', 1);
+    c.status = 'running';
+    c.wolfDens.length = 0;
+    const a = await client(c), late = await client(c);
+    w.join(a);
+    for (let i = 0; i < 40; i++) c._tick();
+    const rec = A.heroes.commander, seen = (k) => k.st.players.pA.heroes.commander;
+    /** Olay hangi tikte oluştu ve o tikin paketinde mi? */
+    const run = (type, ticks) => {
+      for (let i = 0; i < ticks; i++) {
+        const n = a.got.length;
+        c._tick();
+        const ev = a.got.slice(n).flatMap((g) => g.events || []).find((e) => e.type === type);
+        assert.strictEqual(c.pendingEvents.some((e) => e.type === type), false, `${type} bekletilmedi`);
+        if (ev) return ev;
+      }
+      return assert.fail(`${type} gelmedi`);
+    };
+
+    // Sakin yayın (3 tikte bir) sıradayken basılır
+    while (c.tickCount % NET.calmBroadcastTicks !== 0) c._tick();
+    // Olay tavanı doluyken de önemli olay geçer
+    for (let i = 0; i < 100; i++) c._pushEvent({ type: 'melee' });
+    const r = c.handleHeroAbility('pA', { ability: 'banner' });
+    assert.ok(r.ok, r.error);
+    assert.strictEqual(run('cast', 1).ab, 'banner');
+    const ev = run('banner', 5), std = seen(a).std;
+    assert.ok(std && std.x === ev.x && std.y === ev.y && std.r === ev.rm);
+    assert.ok(Math.abs(std.until - (c.elapsed + ev.dur)) < 0.2, 'until oyun saatidir');
+
+    w.join(late);
+    c._tick(); c.hasBurst = true; c._tick();
+    assert.deepStrictEqual(seen(late).std, std, 'geç bağlanan sancağı görür');
+    assert.deepStrictEqual(c.getInitPayload('pB').players.pA.heroes.commander.std, std, 'ilk yükte de vardır');
+
+    // Bütün beklemeler boşken: sancak dikili ve ulti kesirli artarken oyuncu özeti yollanmaz
+    for (const id in rec.abilityAt) rec.abilityAt[id] = 0;
+    c._broadcastState(100);
+    let sent = 0;
+    for (let i = 0; i < 9; i++) {
+      rec.ult = 10 + i * 0.1;
+      const n = a.got.length;
+      c._broadcastState(100);
+      if (i) sent += a.got.slice(n).filter((g) => g.p?.pA?.heroes).length;
+    }
+    assert.strictEqual(sent, 0, 'kesirli puan ve dikili sancak fark üretmez');
+    rec.ult = 11.2; c._broadcastState(100);
+    assert.strictEqual(seen(a).ult, 11);
+
+    // Ulti: hazırlık ve ilk dalga; puan vuruşta sıfırlanır
+    rec.ult = 100;
+    while (c.tickCount % NET.calmBroadcastTicks !== 0) c._tick();
+    assert.ok(c.handleHeroAbility('pA', { ability: 'doom' }).ok);
+    assert.strictEqual(run('cast', 1).rm, 10);
+    assert.strictEqual(seen(a).ult, 100);
+    assert.deepStrictEqual(run('doom', 14).rm, [3.5, 7, 10]);
+    assert.strictEqual(seen(a).ult, 0);
+    while (c.elapsed < std.until + 0.3) c._tick();
+    assert.strictEqual(seen(a).std, null, 'süresi dolan sancak kalkar');
+    equal(a, c, 'sonda');
+
+    // Hazırlıkta ölen komutan: castEnd de gider
+    rec.ult = 100;
+    assert.ok(c.handleHeroAbility('pA', { ability: 'doom' }).ok);
+    c._tick();
+    c._applyUnitDamage(null, c.units.get(rec.unitId), 1e6);
+    assert.deepStrictEqual((({ ab, why }) => ({ ab, why }))(run('castEnd', 2)), { ab: 'doom', why: 'dead' });
+  } finally { w.done(); }
+});

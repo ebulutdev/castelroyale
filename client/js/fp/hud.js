@@ -6,12 +6,13 @@
 // Renk dili üçünde de aynı: altın benim, yeşil müttefik, kırmızı düşman, mor kurt ini.
 // Vurulan yerin üstündeki hasar sayıları sahnenin içindedir (juice.js).
 import { fp, MODE, on, emit } from './state.js';
-import { lx2x, ly2z, x2lx, z2ly, grid2x, grid2z, facingFromYaw, LX } from './coords.js';
+import { lx2x, ly2z, x2lx, z2ly, grid2x, grid2z, facingFromYaw, LX, LY } from './coords.js';
 import { hypot } from './mathpool.js';
 import { loadPack } from './pack.js';
 import { store } from '../store.js';
 import { compute, nextFrame } from './jobs.js';
 import { pressSkill } from './input.js';
+import { HERO, BASIC, TACTIC, ULT, ULT_MAX, FP_CAPS, FP_MOUSE } from './ability_contract.js';
 
 const DIR = new URL('../../assets/fp/', import.meta.url).href;
 const DEG = 180 / Math.PI, RAD = Math.PI / 180;
@@ -26,11 +27,13 @@ const SEASON_PATHS = {
 };
 const STRUCTS = { 1: 'Ahşap duvar', 2: 'Taş duvar', 3: 'Okçu kulesi', 4: 'Ateş kulesi', 5: 'Çift kule', 6: 'Mancınık', 11: 'Atlı kampı', 12: 'Okçu kampı', 13: 'Maden', 14: 'Aşevi', 15: 'Gözcü kulesi', 16: 'Oduncu', 17: 'Karakol', 99: 'Kale' };
 // Üçüncü alan 1: kısa listede de görünür. Yeteneklerin ve ordu emirlerinin tuşu kendi düğmesinde yazar
-const TIPS = [['WASD', 'Yürü'], ['Shift', 'Koş'], ['Sol tık', 'Saldır'], ['Sağ tık', 'Kalkan', 1], ['Sağ + Sol', 'Ağır vuruş', 1], ['M', 'Harita', 1], ['[ ]', 'Fare hızı'], ['ESC', 'Kuşbakışı', 1]];
+const TIPS = [['WASD', 'Yürü'], ['Shift', 'Koş'], ['Sol tık', 'Saldır'], ['Sağ tık', 'Kalkan', 1], ['Sağ + Sol', 'Ağır vuruş', 1], ['V basılı', 'Mızrak nişanı', 1], ['M', 'Harita', 1], ['[ ]', 'Fare hızı'], ['ESC', 'Kuşbakışı', 1]];
 const TIPS_KEY = 'kule_fp_tips';      // kaç kez girildi: ilkinde tam liste, sonra kısası
-// Yetenek çubuğu: tuş sırası klavyedeki gibi. Sunucunun tanımadığı yeteneğin yuvası gizlidir
-const HERO = 'commander';
-const SKILLS = [['warcry', 'Q', 'Nara'], ['shieldwall', 'E', 'Duvar'], ['quake', 'R', 'Darbe'], ['rally', 'F', 'Boru'], ['breach', 'G', 'Yarma']];
+// Yetenek çubuğu: 5 temel · 2 taktik · ulti mührü (ability_contract.js). Sunucunun tanımadığı yeteneğin yuvası gizlidir
+const NAMES = { warcry: 'Nara', shieldwall: 'Duvar', quake: 'Darbe', rally: 'Boru', breach: 'Yarma', spear: 'Mızrak', banner: 'Sancak', doom: 'Kıyamet' };
+// Simge dosyası yoksa yerine çizilen (20'lik kutu)
+const GLYPHS = { spear: 'M4 16L13.5 6.5M16.5 3.5L15.4 8.6L11.4 4.6Z', banner: 'M6 17.5V3M6 3.8H15.5L13 7.2L15.5 10.6H6', doom: 'M10 2.5V9M7 6.2L10 9.2L13 6.2M3 12.5L7 13.6L8.6 17M17 12.5L13 13.6L11.4 17M10 12V15' };
+const RING = 2 * Math.PI * 43;        // mührün dolum halkası (100'lük kutu)
 // Ordu emirleri (server/heroes/fp_orders.js) ve emri alacak sınıf. Tuşları input.js okur: C, 1–7, T; Tab imleçle tıklatır
 const ORDERS = [
   ['follow', 'C', 'Beni Takip Et', 'Ordu sen nereye gidersen arkandan gelir; yeniden basınca bırakır',
@@ -56,6 +59,7 @@ const ORDER_GAP = 135;                // ms: sunucu saniyede en çok 8 emir alı
 const COMP_DEG = 150;                 // yön çubuğunun gösterdiği açı
 const SEAM = 20;                      // şeritte 0° bu kadar içeridedir: KUZEY yazısı dikiş yerinde kesilmesin
 const MAP_R = 45;                     // küçük haritanın yarıçapı (m)
+const DANGERS = 2;                    // aynı anda gösterilen, görüş dışındaki hazırlık
 const MAX_FOE = 160, MAX_MARK = 48, ARCS = 4, ROWS = 6, ROW_MS = 5200;
 const AIM_R = 22;                     // m: nişanın ucundaki düşman bu uzaklığa kadar "menzil dışı" diye gösterilir
 const WEDGES = 12, NEAR_FOE = 13;     // çevredeki tehdit: 30°'lik dilimler, bu uzaklıktan (m) yakındaki düşmanlar
@@ -84,6 +88,7 @@ const forts = [], around = [], crowd = [];
 let structs = null, aroundAt = 0;
 // Olay havuzları
 const arcs = Array.from({ length: ARCS }, () => ({ el: null, at: -1, a: 0, k: 1, op: 0, rot: -1 }));
+const dangers = Array.from({ length: DANGERS }, () => ({ el: null, until: -1, unit: null, x: 0, z: 0, on: false, rot: -1 }));
 const rows = Array.from({ length: ROWS }, () => ({ el: null, sw: null, txt: null, at: -1, slot: -1 }));
 // Son paketlerin birim ve yapı listeleri: devrilenin adı, paketten düşmüş olsa da bulunur
 const PAST = 5, past = new Array(PAST).fill(null), pastS = new Array(PAST).fill(null);
@@ -97,7 +102,7 @@ let skillCfg = null, pressId = '', pressAt = -1e9, answered = -1;     // son bas
 const armyN = new Int32Array(4), trailN = new Int32Array(4);
 let kindI = 0, orderAt = 0;
 const orderEv = { order: '', filter: 'all', count: 0, following: true, x: 0, y: 0 };
-let lastYaw = NaN, marksDirty = true, mapAt = 0, mapX = 0, mapZ = 0, lastMx = NaN, lastMz = NaN, tipsUntil = 0, unlockedAt = 0;
+let lastYaw = NaN, marksDirty = true, mapAt = 0, mapX = 0, mapZ = 0, lastMx = NaN, lastMz = NaN, tipsUntil = 0, tipsAt = 0, unlockedAt = 0;
 
 const CASTLE = 'M-8 8V-7H-4.5V-4H-1.8V-7H1.8V-4H4.5V-7H8V8H2.5V3A2.5 2.5 0 0 0 -2.5 3V8Z', DEN = 'M-8 7C-8 -1 -5 -7 0 -7C5 -7 8 -1 8 7H5L3 1L1 7H-1L-3 1L-5 7Z';
 const shapeSvg = (d) => `<svg viewBox="-10 -10 20 20"><path d="${d}"/></svg>`;
@@ -107,16 +112,26 @@ const LEGEND = [['me', ARROW.replace('stroke-width="3"', 'stroke-width="4"'), 'S
 const legend = ([id, d, name, box]) => `<span class="${id}">${box ? `<svg viewBox="${box}">${d}</svg>` : shapeSvg(d)}${name}</span>`;
 const svgIcon = (d) => `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 const two = (d) => `<path class="o" d="${d}"/><path class="l" d="${d}"/>`;
-const skill = ([id, key, name]) => `<div class="fh-ab off" data-id="${id}"><div class="m"><img src="assets/ui/ab_${id}.webp" alt=""><i class="cd"></i><b></b><i class="act"></i><i class="rdy"></i><i class="nope"></i></div><p><kbd>${key}</kbd><span>${name}</span></p></div>`;
+const label = (id) => `<p><kbd>${FP_CAPS[id]}</kbd><span>${NAMES[id]}</span></p>`;
+/** Yan fare tuşu ipucu: farenin sol yanındaki iki düğmeden hangisi (1 arkadaki, 2 öndeki) */
+const sideKey = (id) => {
+  const n = Object.keys(FP_MOUSE).findIndex((k) => FP_MOUSE[k] === id);
+  return n < 0 ? '' : `<em class="yan" title="${n + 1}. yan fare tuşu"><svg viewBox="0 0 16 20"><rect x="3" y="1" width="12" height="18" rx="6"/><path d="M9 1V7"/><path class="${n ? '' : 'v'}" d="M3 10.6V14"/><path class="${n ? 'v' : ''}" d="M3 5.4V8.8"/></svg>${n + 1}</em>`;
+};
+const skill = (id) => `<div class="fh-ab off" data-id="${id}"><div class="m"><img src="assets/ui/ab_${id}.webp" alt=""><i class="cd"></i><b></b><i class="act"></i><i class="rdy"></i><i class="nope"></i>${sideKey(id)}</div>${label(id)}</div>`;
+/** Ulti mührü: halka savaştıkça dolar (stroke-dashoffset; saydam öğede konik degrade ekran kartını tutuyordu) */
+const seal = (id) => `<div class="fh-ab ulti off" data-id="${id}"><div class="m"><i class="kor"></i><svg viewBox="0 0 100 100"><circle class="taban" cx="50" cy="50" r="47"/><circle class="yol" cx="50" cy="50" r="43"/><circle class="dol" cx="50" cy="50" r="43" stroke-dasharray="${RING.toFixed(2)}" stroke-dashoffset="${RING.toFixed(2)}" transform="rotate(-90 50 50)"/><circle class="cizgi" cx="50" cy="50" r="38"/></svg><img src="assets/ui/ab_${id}.webp" alt=""><b></b><i class="rdy"></i><i class="nope"></i></div>${label(id)}</div>`;
 const orderBtn = ([id, key, name, tip, d]) => `<button type="button" class="fh-ord ${id}" data-ord="${id}" title="${tip} [${key}]"><kbd>${key}</kbd>${id === 'surround' ? svgIcon(d) : `<svg viewBox="0 0 20 20" fill="currentColor"><path d="${d}"/></svg>`}<span>${name}</span><b></b></button>`;
 const kindBtn = ([, name], i) => `<button type="button" class="fh-kind" data-kind="${i}" title="Emri alacak sınıf: ${name} [T]"><span>${name}</span><b>0</b></button>`;
 const HTML = `
 <div class="fh-mid"><svg class="fh-threat" viewBox="-150 -150 300 300">${'<path d="M-10 -119L0 -133L10 -119L0 -124Z" opacity="0"/>'.repeat(WEDGES)}</svg></div>
+<div class="fh-teh fh-arcs fh-mid">${'<svg class="fh-tehlike" viewBox="-100 -100 200 200"><path d="M-46 -84.9A96.6 96.6 0 0 1 46 -84.9L42.5 -78.6A89.4 89.4 0 0 0 -42.5 -78.6Z"/><path d="M-24 -84.6L-19 -76L-13 -86.6M-6 -87.6L0 -78L6 -87.6M13 -86.6L19 -76L24 -84.6"/></svg>'.repeat(DANGERS)}</div>
 <div class="fh-arcs fh-mid">${'<svg class="fh-arc" viewBox="-100 -100 200 200"><path d="M-40 -80.6A90 90 0 0 1 40 -80.6A300 300 0 0 0 -40 -80.6Z" fill="#f0432b" stroke="#2a0906" stroke-width="1" stroke-linejoin="round"/></svg>'.repeat(ARCS)}</div>
 <div class="fh-mid">
   <svg class="fh-ret" viewBox="-40 -40 80 80">
     <g class="t">${two('M0 -20V-11M0 20V11M-20 0H-11M20 0H11')}</g>
     <g class="sh">${two('M-19 -15C-12 -15 -5 -17 0 -21C5 -17 12 -15 19 -15C19 4 12 15 0 22C-12 15 -19 4 -19 -15Z')}</g>
+    <g class="hat">${two('M-17 33L-4 8M17 33L4 8M-6 -9L0 -15L6 -9')}</g>
     <circle class="dot" r="2.2"/>
     <path class="far" d="M-9 -4V-9H-4M9 -4V-9H4M-9 4V9H-4M9 4V9H4"/>
   </svg>
@@ -124,6 +139,7 @@ const HTML = `
   <svg class="fh-x" viewBox="-40 -40 80 80">${two('M-19 -19L-9 -9M19 -19L9 -9M-19 19L-9 9M19 19L9 9')}</svg>
   <svg class="fh-par" viewBox="-40 -40 80 80"><circle r="26"/><path d="M0 -38V-31M0 38V31M-38 0H-31M38 0H31M-27 -27L-22 -22M27 -27L22 -22M-27 27L-22 22M27 27L22 22"/></svg>
   <div class="fh-pips"><i></i><i></i><i></i></div>
+  <div class="fh-vaz"><kbd>Sağ tık</kbd><span>vazgeç</span></div>
   <div class="fh-word"></div>
 </div>
 <div class="fh-comp">${GOALS.map(goal).join('')}</div>
@@ -149,7 +165,7 @@ const HTML = `
 </div>
 <div class="fh-loss"><b></b><b></b><b></b></div>
 <div class="fh-why"><span></span></div>
-<div class="fh-abs">${SKILLS.map(skill).join('')}</div>
+<div class="fh-abs">${BASIC.map(skill).join('')}<i class="ara"></i>${TACTIC.map(skill).join('')}<i class="ara"></i>${seal(ULT)}</div>
 <div class="fh-army">
   <div class="fh-kinds">${KINDS.map(kindBtn).join('')}</div>
   <div class="fh-ords">${ORDERS.map(orderBtn).join('')}</div>
@@ -538,6 +554,41 @@ function onHit(h) {
   E.xAnim.play();
 }
 
+/** Rakip ulti, darbe ya da mızrak hazırlıyor ve biz alanındayız: kaynağı görüş dışındaysa kenardaki yay yönünü gösterir */
+function onEvent(e) {
+  if (e.type === 'castEnd') {
+    for (let i = 0; i < DANGERS; i++) if (dangers[i].unit === e.unitId) dangers[i].until = -1;
+    return;
+  }
+  if (e.type !== 'cast' || (e.ab !== 'doom' && e.ab !== 'quake' && e.ab !== 'spear') || side(e.ownerId) !== 0) return;
+  const x = lx2x(e.x), z = ly2z(e.y), dx = fp.p.x - x, dz = fp.p.z - z, d = hypot(dx, dz);
+  if (e.ab === 'spear') {
+    const fx = e.fx / LX, fz = e.fy / LY, l = hypot(fx, fz) || 1, along = (dx * fx + dz * fz) / l;      // yön mantıksaldan metreye
+    if (along < -1 || along > (e.lm || 20) + 3 || Math.abs(dx * fz - dz * fx) / l > 3) return;          // hat yanımızdan geçmiyor
+  } else if (d > (e.rm || 5) + 3) return;
+  let q = dangers[0];
+  for (let i = 1; i < DANGERS; i++) if (q.unit !== e.unitId && (dangers[i].unit === e.unitId || dangers[i].until < q.until)) q = dangers[i];
+  q.unit = e.unitId; q.x = x; q.z = z;
+  q.until = fp.now + (e.ms || 400) + 250;
+}
+
+function drawDangers(now) {
+  for (let i = 0; i < DANGERS; i++) {
+    const q = dangers[i];
+    let on = now < q.until, k = 0;
+    if (on) {
+      let a = Math.atan2(q.x - fp.p.x, fp.p.z - q.z) + fp.p.yaw;          // bakışa göre: 0 ön
+      a -= Math.round(a / (2 * Math.PI)) * 2 * Math.PI;
+      on = Math.abs(a) > 0.7;                                             // 40° içi zaten ekranda
+      k = Math.round(a * DEG * 2);
+      if (k < 0) k += 720;
+      if (k > 719) k = 0;
+    }
+    if (q.on !== on) { q.on = on; q.el.classList.toggle('on', on); }
+    if (on && q.rot !== k) { q.rot = k; q.el.style.transform = ROT[k]; }
+  }
+}
+
 function onHurt(h) {
   const a = arcs[arcI];
   arcI = (arcI + 1) % ARCS;
@@ -555,20 +606,28 @@ function word(msg) {
   E.wordAnim.play();
 }
 
+/** İlk yetenekte ya da ilk saldırıda ipuçları kapanır; 3 sn'den az göründüyse görülmüş sayılmaz */
+function closeTips() {
+  const now = performance.now();
+  if (now >= tipsUntil) return;
+  if (now < tipsAt + 3000) tipsCounted = true;
+  tipsUntil = 0;
+}
+
 function onMode(m) {
   root.classList.toggle('on', m === MODE.FPS);
-  if (m === MODE.FPS) tipsUntil = performance.now() + (seen ? 3800 : 10000);
+  if (m === MODE.FPS) { tipsAt = performance.now(); tipsUntil = tipsAt + (seen ? 3800 : 10000); }
 }
 
 // ---------------------------------------------------------------- yetenekler
 // Beklemeyi skills.js yürütür (fp.c.cd). O modül yüklü değilse burada izlenir: 'ability' olayı başlatır, paketteki tam saniye düzeltir.
 
-const slotOf = (id) => { for (let i = 0; i < E.abs.length; i++) if (E.abs[i].id === id) return E.abs[i]; return null; };
+const slotOf = (id) => { if (id === ULT) return E.ult; for (let i = 0; i < E.abs.length; i++) if (E.abs[i].id === id) return E.abs[i]; return null; };
 
 /** Sunucunun yetenek ayarı: tanımadığı yeteneğin yuvası gizli kalır. skills.js yoksa yalnız combat.js'in yürüttüğü ikisi görünür */
 function readSkills() {
   skillCfg = store.config;
-  for (const a of E.abs) {
+  for (const a of [...E.abs, E.ult]) {
     const ab = skillCfg?.heroAbilities?.[HERO]?.[a.id];
     a.on = !!ab && (!!fp.c.cd || a.id === 'warcry' || a.id === 'breach'); a.max = ab?.cd || 30; a.dur = ab?.dur || 0; a.label = ab?.label || '';
     a.el.classList.toggle('off', !a.on);
@@ -593,14 +652,15 @@ function onAbility(e) {
   const a = slotOf(e.id);
   answered = fp.frame;
   if (!a?.on) return;
-  a.left = a.max; a.hold = fp.now + 800;
+  if (e.id !== ULT) { a.left = a.max; a.hold = fp.now + 800; }
   a.press.play();
   if (e.id === 'rally') markOrder('');      // boru yeni bir emirdir
 }
 
 function onDenied(msg, what) {
   if (what === 'order') return word(msg);
-  const id = fp.in.skill || (fp.now - pressAt < 1500 ? pressId : ''), a = id ? slotOf(id) : null;
+  if (msg === '') { answered = fp.frame; return; }            // mızraktan vazgeçildi: ret değil
+  const id = what || fp.in.skill || (fp.now - pressAt < 1500 ? pressId : ''), a = id ? slotOf(id) : null;
   if (!a?.on || typeof msg !== 'string') return word(msg);
   answered = fp.frame;
   if (a.hold) syncSkill(a, true);           // sunucu geri çevirdi: başlatılan bekleme geri alınır
@@ -715,6 +775,18 @@ function onResize() {
 
 // ---------------------------------------------------------------- kare
 
+/** Mızrak omuzdayken: 2 = hatta düşman var */
+function laneState() {
+  const ab = store.config?.heroAbilities?.[HERO]?.spear;
+  if (!ab) return 0;
+  const fx = -Math.sin(fp.p.yaw), fz = -Math.cos(fp.p.yaw), w = ab.widthM || 0.9;
+  for (let i = 0; i < foeN; i++) {
+    const dx = foeX[i] - fp.p.x, dz = foeZ[i] - fp.p.z, along = dx * fx + dz * fz;
+    if (along > 0 && along - foeR[i] < ab.rangeM && Math.abs(dx * fz - dz * fx) < w + foeR[i]) return 2;
+  }
+  return 0;
+}
+
 /** Nişan durumu. 2: vuruş uzağında düşman var (sunucunun koni kuralıyla aynı: gövde payı açıya da eklenir) ·
  *  1: nişanın ucunda ama menzil dışında (uzaklığı aimD) · 0: boş */
 function aimState() {
@@ -733,8 +805,23 @@ function aimState() {
   return 1;
 }
 
+/** Ulti mührü: halka ve sayı değişince yazılır; dolduğu an bir kez tutuşur, sonra sakin yanar */
+function updateUlt(a) {
+  if (!a.on) return;
+  const u = Math.floor(Math.max(0, Math.min(1, fp.c.ult / ULT_MAX)) * 100);
+  if (a.u === u) return;
+  const was = a.u;
+  a.u = u;
+  a.ring.style.strokeDashoffset = RING * (1 - u / 100);
+  a.num.textContent = u > 0 && u < 100 ? u : '';
+  if ((was >= 100) !== (u >= 100)) a.el.classList.toggle('dolu', u >= 100);
+  if (u >= 100 && was >= 0) { a.ready.play(); a.ignite.play(); }
+}
+
 function updateSkill(a, dt) {
   if (!a.on) return;
+  const busy = fp.c.cast.aiming && a.id === fp.c.cast.id;
+  if (a.busy !== busy) { a.busy = busy; a.el.classList.toggle('elde', busy); }
   if (fp.c.cd) a.left = fp.c.cd[a.id] || 0;
   else if (a.left > 0) a.left = Math.max(0, a.left - dt);
   const left = a.left, q = left > 0 ? Math.ceil(left / a.max * 120) : 0;
@@ -792,7 +879,7 @@ export default {
       bigCv: $('.fh-all canvas'), all: $('.fh-all'), me: $('.fh-me'), meArrow: $('.fh-me svg'), bigLoc: $('.fh-big header span'),
       hp: $('.fh-hp'), hpFill: $('.fh-hp .fill'), hpGhost: $('.fh-hp .ghost'), hpText: $('.fh-hp span'),
       stm: $('.fh-stm'), stmFill: $('.fh-stm .fill'), tips: $('.fh-tips'), lock: $('.fh-lock'), life: $('.fh-life'),
-      range: $('.fh-range'), threat: $('.fh-threat'), wedge: all('.fh-threat path'), bar: $('.fh-abs'), why: $('.fh-why span'), army: $('.fh-army'),
+      range: $('.fh-range'), vaz: $('.fh-vaz'), threat: $('.fh-threat'), wedge: all('.fh-threat path'), bar: $('.fh-abs'), why: $('.fh-why span'), army: $('.fh-army'),
     };
     comp.cv = document.createElement('canvas');
     comp.g = comp.cv.getContext('2d');
@@ -818,7 +905,17 @@ export default {
       nope: anim(el.querySelector('.nope'), [{ opacity: 1 }, { opacity: 1, offset: 0.4 }, { opacity: 0 }], 520),
       shake: anim(el.querySelector('.m'), [{ transform: 'translateX(-.4em)' }, { transform: 'translateX(.35em)' }, { transform: 'translateX(-.2em)' }, { transform: 'none' }], 240, 'linear'),
       press: anim(el.querySelector('.m'), [{ transform: 'scale(.88)' }, { transform: 'none' }], 180),
+      busy: false, ring: null, ignite: null, u: -1,
     }));
+    E.ult = E.abs.pop();                    // mühür beklemeyle değil göstergeyle dolar
+    E.ult.ring = E.ult.el.querySelector('.dol');
+    E.ult.ignite = anim(E.ult.el.querySelector('.kor'), [{ opacity: 0, transform: 'scale(.7)' }, { opacity: 1, transform: 'scale(1.55)', offset: 0.3 }, { opacity: 1, transform: 'none' }], 900);
+    for (const img of root.querySelectorAll('.fh-ab img')) img.addEventListener('error', () => {
+      const d = GLYPHS[img.closest('.fh-ab').dataset.id];
+      if (d) img.insertAdjacentHTML('afterend', svgIcon(d).replace('<svg', '<svg class="yedek"'));
+      img.remove();
+    }, { once: true });
+    all('.fh-tehlike').forEach((el, i) => Object.assign(dangers[i], { el, until: -1, unit: null, on: false, rot: -1 }));
     E.kinds = all('.fh-kind').map((el) => ({ el, num: el.querySelector('b'), n: -1 }));
     E.ords = all('.fh-ord').map((el) => ({
       el, id: el.dataset.ord,
@@ -882,6 +979,8 @@ export default {
     orderAt = 0;
     setKind(0); markOrder('');
     wD.fill(1e9); drawThreat();
+    for (const q of dangers) { q.until = -1; q.unit = null; if (q.on) { q.on = false; q.el.classList.remove('on'); } }
+    E.ult.u = -1; E.ult.el.classList.remove('dolu');
     cls('kisa', E.tips, 'kisa', seen > 0);
     for (const r of rows) { r.at = r.slot = -1; r.el.style.opacity = '0'; }
     cls('tips', E.tips, 'on', false);
@@ -891,7 +990,7 @@ export default {
       on('block', () => E.shAnim.play()),
       on('parry', () => { E.parAnim.play(); word('Savuşturma!'); }),
       on('exhausted', () => { E.nopeAnim.play(); word('Nefesin tükendi'); }),
-      on('denied', onDenied),
+      on('denied', onDenied), on('event', onEvent), on('ability', closeTips), on('swing', closeTips),
     ];
   },
 
@@ -982,7 +1081,9 @@ export default {
     if (wedges) turn('threat', E.threat, p.yaw);
 
     // Nişan: hedef var, menzil dışı, kalkan açık, sersem
-    const aim = aimState();
+    const spear = c.cast.aiming, aim = spear ? laneState() : aimState();
+    cls('mizrak', E.ret, 'mizrak', spear);
+    cls('vaz', E.vaz, 'on', spear);
     cls('guard', E.ret, 'guard', c.block);
     cls('foe', E.ret, 'foe', aim === 2);
     cls('far', E.ret, 'far', aim === 1);
@@ -1004,6 +1105,8 @@ export default {
     if (fp.in.orderEdge) sendOrder(ctx, fp.in.orderEdge);
     const dt = fp.dt * (store.timeScale || 1);
     for (let i = 0; i < E.abs.length; i++) updateSkill(E.abs[i], dt);
+    updateUlt(E.ult);
+    drawDangers(now);
 
     // Hasar yönü yayları: dünyadaki yöne bağlı kalır, oyuncu dönünce kayar
     for (let i = 0; i < ARCS; i++) {

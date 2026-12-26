@@ -7,10 +7,14 @@
 //  * Güneş: stage.sun (tek gölge veren ışık). sky.js yalnız stage.sunDir (güneşe doğru birim yön), sun.color, sun.intensity yazar.
 //  * Kalite: stage.quality hep aynı nesnedir; değişince quality.version artar. İki eksen vardır (perf.js): g ekran kartı, c işlemci.
 //    quality.tier üç değerlidir ('high' | 'balanced' | 'eco'); en alt kademede 'eco' kalır ve quality.min = true olur.
-//  * Son işlem ayarı: stage.post = { vignette, saturation, bloom, blur (0..1 hız bulanıklığı), hurt (0..1 kızıl kenar) }.
+//  * Son işlem ayarı: stage.post = { vignette, saturation, bloom, blur (0..1 hız bulanıklığı), hurt (0..1 kızıl kenar),
+//    flash (0..1 darbe parlaması), fade (0..1 renk solması ve kararma), shock (0..1 hava bükülmesinin gücü, 0 = kapalı),
+//    shockR (halkanın yarıçapı, ekran BOYUNUN oranı: ortadan köşeye ~1), shockX, shockY (merkez, 0..1; sol alt köşe 0,0: ndc * 0.5 + 0.5) }.
+//    shock yalnız 'high' ve 'balanced'da çizilir ve ekran kartı bütçeyi aşınca kendiliğinden kapanır (stage.shockOn).
 import * as THREE from '../../vendor/three.module.js';
 import { store } from '../store.js';
 import { TIERS, getSavedProfile } from '../perf.js';
+import { fp } from './state.js';
 import { hypot, clamp } from './mathpool.js';
 import { nextFrame, slicer } from './jobs.js';
 
@@ -64,10 +68,18 @@ void main() {
 }`;
 const FINAL = /* glsl */`
 uniform sampler2D tex, bloomTex; uniform vec2 px, uvMax; varying vec2 vUv;
-uniform float vignette, saturation, bloom, blur, hurt, sharpen, aspect, seed;
+uniform float vignette, saturation, bloom, blur, hurt, sharpen, aspect, seed, dim; uniform vec2 flash;   // flash: güç, gece payı
+uniform vec4 shock;                         // güç, yarıçap (ekran boyu), merkez
 vec3 s(vec2 uv) { return texture2D(tex, clamp(uv, px * 0.5, uvMax - px * 0.5)).rgb; }
 void main() {
   vec2 uv = vUv * uvMax;
+  #ifndef LITE
+  if (shock.x > 0.0) {                      // hava bükülmesi: örnekleme yeri halka boyunca içe-dışa kayar, ek okuma yok
+    vec2 o = (vUv - shock.zw) * vec2(aspect, 1.0);
+    float r0 = length(o), b = (r0 - shock.y) / (0.045 + 0.09 * shock.y);
+    uv -= o / max(r0, 1e-3) * vec2(1.0 / aspect, 1.0) * uvMax * (0.042 * shock.x * smoothstep(0.0, 0.25, shock.y) * (1.0 - 1.2 * b) * exp(-b * b));
+  }
+  #endif
   vec3 c = s(uv);
   #ifndef LITE
   // Kenar keskinliği; sonuç komşuların aralığını aşmaz (hale oluşmaz)
@@ -83,6 +95,7 @@ void main() {
   #ifndef LITE
     c += texture2D(bloomTex, vUv).rgb * bloom;
   #endif
+  if (flash.x > 0.0) c = c * (1.0 + 1.5 * flash.x) + vec3(1.0, 0.9, 0.74) * (0.6 * flash.x * flash.x * (1.0 - 0.65 * flash.y) * mix(1.0, smoothstep(0.0, 0.7, dot(c, vec3(0.2126, 0.7152, 0.0722))), 0.55 + 0.45 * flash.y));   // pozlama sıçraması: ton eşlemeden önce, ılık; gece karanlık yer karanlık kalır
   gl_FragColor = vec4(c, 1.0);
   #include <tonemapping_fragment>
   c = gl_FragColor.rgb;
@@ -91,7 +104,7 @@ void main() {
   c *= mix(vec3(0.965, 0.99, 1.05), vec3(1.025, 1.0, 0.965), smoothstep(0.0, 0.55, l));   // gölge serin, ışık ılık
   vec2 q = (vUv - 0.5) * vec2(mix(1.0, aspect, 0.35), 1.0);
   float r = dot(q, q);
-  c *= 1.0 - vignette * smoothstep(0.12, 0.62, r);
+  c *= (1.0 - vignette * smoothstep(0.12, 0.62, r)) * dim;
   c = mix(c, vec3(0.17, 0.006, 0.004), hurt * smoothstep(0.08, 0.5, r) * 0.8);
   gl_FragColor = vec4(c, 1.0);
   #include <colorspace_fragment>
@@ -138,7 +151,7 @@ export function createStage({ hudParent }) {
   const sunDir = new THREE.Vector3(-0.45, 0.72, 0.52).normalize();
 
   const quality = { tier: '', min: false, pixelRatio: 1, shadows: true, shadowSize: 0, grass: 1, drawDist: 0, unitHiDist: 0, unitFarDist: 0, shadowDist: 0, version: 0 };
-  const post = { vignette: 0.34, saturation: 1.08, bloom: 0.55, blur: 0, hurt: 0 };
+  const post = { vignette: 0.34, saturation: 1.08, bloom: 0.55, blur: 0, hurt: 0, flash: 0, fade: 0, shock: 0, shockR: 0, shockX: 0.5, shockY: 0.5 };
   const uRes = { value: new THREE.Vector2(1, 1) };
   const stats = createStats(hudParent, renderer);
 
@@ -154,6 +167,7 @@ export function createStage({ hudParent }) {
   const final = pass(FINAL, {
     tex: { value: hdr.texture }, bloomTex: { value: bloomRt[0].texture }, px: { value: new THREE.Vector2() }, uvMax: { value: new THREE.Vector2() },
     vignette: { value: 0 }, saturation: { value: 1 }, bloom: { value: 0 }, blur: { value: 0 }, hurt: { value: 0 }, sharpen: { value: 0 }, aspect: { value: 1 }, seed: { value: 0 },
+    flash: { value: new THREE.Vector2() }, dim: { value: 1 }, shock: { value: new THREE.Vector4(0, 0, 0.5, 0.5) },
   });
   const black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
   black.needsUpdate = true;
@@ -358,6 +372,8 @@ export function createStage({ hudParent }) {
   });
   const gpu = createGpuTimer(gl);
 
+  const shockOn = () => quality.tier !== 'eco' && !tuner.tight;
+
   function draw() {
     if (sizeDirty) resize();
     renderer.info.reset();
@@ -378,8 +394,10 @@ export function createStage({ hudParent }) {
       renderer.autoClear = true;
     }
     const f = final.uniforms;
-    f.vignette.value = post.vignette; f.saturation.value = post.saturation; f.bloom.value = post.bloom / 3; f.blur.value = post.blur; f.hurt.value = post.hurt;
+    f.vignette.value = post.vignette; f.saturation.value = post.saturation * (1 - 0.8 * post.fade); f.bloom.value = post.bloom / 3; f.blur.value = post.blur; f.hurt.value = post.hurt;
     f.seed.value = frame % 61;
+    f.flash.value.x = post.flash; f.flash.value.y = fp.env.night; f.dim.value = 1 - 0.3 * post.fade;
+    f.shock.value.set(shockOn() ? post.shock : 0, post.shockR, post.shockX, post.shockY);
     blit(gLevel > 2 ? lite : final, null);
   }
 
@@ -552,6 +570,7 @@ export function createStage({ hudParent }) {
     onContextLost: null,
     get visible() { return visible; },
     get lost() { return lost; },
+    get shockOn() { return shockOn(); },
     prewarm, compiled, readyToDraw, resize,
 
     begin() { cpu0 = performance.now(); },
@@ -588,7 +607,8 @@ export function createStage({ hudParent }) {
       visible = false; queue = null;
       canvas.style.visibility = hudRoot.style.visibility = 'hidden';
       canvas.style.opacity = '';
-      post.blur = post.hurt = 0;
+      post.blur = post.hurt = post.flash = post.fade = post.shock = post.shockR = 0;
+      post.shockX = post.shockY = 0.5;
     },
 
     dispose() {
@@ -641,14 +661,16 @@ function createTuner(o) {
   let from = 0, fromCost = 0, steps = 0, grew = false;  // süren küçültme denemesi
   let fill = true;                                     // çözünürlük işe yarıyor mu
   let calm = 0, rough = 0;                             // girişten beri rahat ve zor geçen süre
+  let tight = false;                                   // ekran kartı bütçeyi aşıyor: hava bükülmesi çizilmez
   const change = (s) => { over = under = 0; o.setScale(s); };
   const clear = () => { n = sum = miss = cpuSum = 0; };
   return {
     /** Giriş boyunca en üst çözünürlükte, hafifletmeden ve bol payla oynandı mı */
     get roomy() { return calm > 25000 && rough === 0 && o.scale > 0.99 && o.relief === 0; },
+    get tight() { return tight; },
     /** Kademe değişti: süren hesabı bırak */
     settle() { clear(); long = over = under = floor = busy = from = 0; grew = false; fill = true; rough++; },
-    reset() { this.settle(); calm = rough = 0; },
+    reset() { this.settle(); calm = rough = 0; tight = false; },
     sample(dt, cpu, gpu) {
       if (dt > 250) { if (++long < 2) return; } else long = 0;
       // En alt kademede hedef 30 kare: 60 için görüntüyü daha da ezmek oyunu okunmaz yapar
@@ -663,6 +685,7 @@ function createTuner(o) {
       const known = ms > 0, load = ms / budget, heavy = ms / base;
       const cpuBound = missed > 0.3 && cpuAvg > avg * 0.45 && (!known || cpuAvg > ms);
       const slow = known ? load > 0.9 : missed > 0.25 && !cpuBound;
+      tight = slow || (tight && (known ? load > 0.75 : missed > 0.1));   // sınırda açılıp kapanmasın
       const next = (s + STEP) / s;
       const idle = !cpuBound && (known ? load * next * next < 0.62 : missed < 0.04);
       over = !slow ? 0 : over + (load > 1.3 || avg > budget * 1.6 ? 2 : 1);   // ağır yükte beklemeden iner

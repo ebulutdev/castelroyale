@@ -862,6 +862,7 @@ class BlitzContinent {
       hero: undefined, homeCampId: undefined, regenState: undefined, iceTime: undefined,
       cmdSeq: undefined, cmdMixed: undefined, pace: undefined, followHero: undefined,
       staggerUntil: undefined, wallUntil: undefined, cryUntil: undefined, ralUntil: undefined, ralSeq: undefined, trappedUntil: undefined,
+      cast: undefined, ralHit: undefined, wallBy: undefined, stdBy: undefined, stdHealAt: undefined, firmUntil: undefined,       // heroes/abilities.js: hazırlık, borunun ilk vuruşu, duvarı ve sancağı veren
       dash: undefined, ctl: undefined, fpAtk: undefined, fpStunAt: undefined, fpRest: undefined, fpCrowd: undefined, _followState: undefined,
       posX: undefined, posY: undefined, posAt: undefined, posFrom: undefined,
       _hitZone: undefined, _tgtId: undefined, _narrow: undefined, _softUntil: undefined, _pushTick: undefined, _pushBy: undefined,
@@ -4268,6 +4269,9 @@ class BlitzContinent {
       this._tickWolfDens(dt);
       this._tickTraps();
 
+      // 2.5) Yetenek kuyruğu: hazırlığı dolan vuruşlar, ulti dalgaları, sancak şifası, saklı istek
+      Heroes.tickSkills(this, dt);
+
       // 3) Tüm bireysel birliklerin hareketi, sürü ayrışması ve gerçek zamanlı savaş
       FpOrders.tickFollow(this);
       this._tickUnits(dt);
@@ -4580,6 +4584,7 @@ class BlitzContinent {
   /** Oyuncu askerlerinin aktif Kurt İnine (450 HP) kuşatma hasarı vermesi & in yıkım ödülü (+55A, +40Y, +60 Skor) */
   _applyDenDamage(attacker, den, rawDmg, isRanged = false) {
     if (!den || den.destroyed || den.hp <= 0) return;
+    if (attacker && attacker.ralHit) rawDmg *= Heroes.strikeMult(this, attacker);
     const dmg = CombatMath.computeDenDamage(attacker, rawDmg);
     den.hp = Math.max(0, den.hp - dmg);
     this.hasBurst = true;
@@ -4665,6 +4670,7 @@ class BlitzContinent {
 
   _applyUnitDamage(attacker, target, rawDmg, isRanged = false, projKind = 'arrow', { charged = false, isCleave = false, blow = '' } = {}) {
     if (!target || target.hp <= 0) return 0;
+    if (attacker && attacker.ralHit && !isCleave) rawDmg *= Heroes.strikeMult(this, attacker);    // Hücum Borusu'nun ilk vuruşu
     let dmg;
     if (isCleave) {
       // Mancınık sıçraması da kıdemli (kamp seviyesi yükselmiş) birimlere karşı dengelenir
@@ -4674,7 +4680,7 @@ class BlitzContinent {
     } else {
       dmg = this._computeCombatDamage(attacker, target, rawDmg, isRanged, charged);
     }
-    if (target.wallUntil > this.elapsed) dmg = Heroes.wallDamage(this, target, dmg, isRanged); // Kalkan Duvarı yeteneği
+    if (target.wallUntil > this.elapsed || (target.stdBy && target.stdBy.until > this.elapsed)) dmg = Heroes.guardDamage(this, target, dmg, isRanged, attacker); // Kalkan Duvarı, Sancak
     if (target.ctl) dmg = FpCombat.modifyIncoming(this, attacker, target, dmg, isRanged); // kalkan / savuşturma
     target.hp -= dmg;
     if (dmg > 0) {
@@ -4748,6 +4754,7 @@ class BlitzContinent {
         ...(cut ? { cut: 'head' } : null),       // yalnız görüntü (heroes/behead.js)
       }, true);                                  // olay tavanına takılırsa asker düşmeden yok olur
       this.stats.onUnitDeath(this, attacker, target, { charged });
+      Heroes.onKill(this, attacker, target);
       if (target.ownerId === 'wild' && attacker && attacker.ownerId && attacker.ownerId !== 'wild') {
         const isAlpha = target.kind === 'wolf_alpha';
         const bGold = isAlpha ? 32 : 14;
@@ -4829,6 +4836,7 @@ class BlitzContinent {
 
   _applyStructureDamage(attacker, owner, st, rawDmg, isRanged = false, projKind = 'arrow') {
     if (!st || st.hp <= 0) return;
+    if (attacker && attacker.ralHit) rawDmg *= Heroes.strikeMult(this, attacker);
     const atkOwner = attacker?.ownerId ? this.players.get(attacker.ownerId) : null;
     const modifiers = atkOwner?.cardModifiers?.[attacker?.kind] || null;
     const dmg = CombatMath.computeStructDamage(attacker, st, rawDmg, { modifiers });
@@ -5230,6 +5238,8 @@ class BlitzContinent {
       if (u.dash && Heroes.tickHeroDash(this, u, st, dt)) continue;
       // Komutan gözü: birimi oyuncu sürüyor, yapay zekâ ve emirler atlanır
       if (u.ctl && Heroes.tickControl(this, u, st, dt)) continue;
+      // Yetenek hazırlığı (kuşbakışı ve bot): komutan yerinde durur
+      if (u.cast && Heroes.tickCast(this, u, st, dt)) continue;
       // Savrulan asker kısa süre sersemler
       if ((u.staggerUntil || 0) > this.elapsed) { u.state = 'hurt'; continue; }
 
@@ -5866,7 +5876,8 @@ class BlitzContinent {
               else if (bAnchored && !aAnchored) { wA = 0.85; wB = 0.15; }
             }
             // Oyuncunun sürdüğü komutan itilmez (görüşü titremesin): kalabalık atın önünden açılır
-            if (a.ctl) { wA = 0; wB = 1; } else if (b.ctl) { wA = 1; wB = 0; }
+            // Yetenek hazırlığındaki komutan da yerinden oynamaz (kuşbakışında da)
+            if (a.ctl || a.cast) { wA = 0; wB = b.cast || (b.ctl && !a.ctl) ? 0 : 1; } else if (b.ctl || b.cast) { wA = 1; wB = 0; }
             const totalPush = (minSep - d) * 0.84;
             if (totalPush > 0.01) {
               let nxA = ux * totalPush * wA, nyA = uy * totalPush * wA * FORM_ISO_Y;
@@ -6821,6 +6832,7 @@ class BlitzContinent {
       if (!p.eliminatedAt) this._recalcPlayerStats(p);
     }
     this.status = 'ended';
+    Heroes.clearSkills(this);                 // yarıda kalan hazırlık ve sancak
     clearTimeout(this._timer);
     const standings = [...this.players.values()].map((p) => ({
       id: p.id, token: p.token, nickname: p.nickname, color: p.color, isBot: p.isBot,
