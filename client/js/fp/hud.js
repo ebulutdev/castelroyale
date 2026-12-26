@@ -504,13 +504,17 @@ function drawBig(units) {
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.font = `800 ${1.25 * em * dpr}px ${getComputedStyle(root).fontFamily}`;
   g.textAlign = 'center'; g.textBaseline = 'top'; g.lineWidth = 3.5 * dpr;
+  let alt = false;                                  // kale hemen yukarıda: "Buradasın" okun altına iner, iki yazı üst üste binmez
   for (let i = 0; i < forts.length; i++) {
     const s = forts[i], w = side(s.ownerId), name = w === 2 ? 'Kalen' : store.players[s.ownerId]?.nickname || 'Kale';
     const x = grid2x(s.gx, s.gy) * k + ox, z = grid2z(s.gx, s.gy) * k + oz + 9.5 * ik;
+    const mx = fp.p.x * k + ox - x, mz = fp.p.z * k + oz - z;
+    if (Math.abs(mx) < 7 * em * dpr && mz > -1.5 * em * dpr && mz < 5.5 * em * dpr) alt = true;
     g.strokeText(name, x, z);
     g.fillStyle = ['#ffc4b8', '#c9f7ce', '#ffe9ad'][w];
     g.fillText(name, x, z);
   }
+  cls('meAlt', E.me, 'alt', alt);
 }
 
 // ---------------------------------------------------------------- olaylar

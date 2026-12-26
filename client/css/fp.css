@@ -130,6 +130,7 @@
 .fh.harita .fh-me i { animation: fhMe 1.6s ease-out infinite; }
 @keyframes fhMe { 0% { opacity: 1; transform: scale(.7); } 80%, 100% { opacity: 0; transform: scale(1.7); } }
 .fh-me b { position: absolute; left: -6em; bottom: 1.9em; width: 12em; text-align: center; font: 800 1.35em/1 var(--font-ui); color: #fff; text-shadow: 0 0 3px #000, 0 1px 2px #000, 0 0 5px #000; }
+.fh-me.alt b { bottom: auto; top: 1.9em; }
 .fh-big footer { justify-content: center; gap: 1.8em; }
 .fh-big footer span { display: inline-flex; align-items: center; gap: .4em; white-space: nowrap; font: 700 1.15em/1 var(--font-ui); color: #e6dcc3; }
 .fh-big footer svg { width: 1.4em; height: 1.4em; }

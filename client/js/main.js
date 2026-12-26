@@ -1359,6 +1359,8 @@ async function boot() {
     ilerle('betik', 1);
     const [{ BlitzScene }, gpu, zemin] = await Promise.all([import('./scene.js'), import('./scene/gpu.js'), import('./zemin.js')]);
     await kare();
+    // Boyutu 0 olan sayfada (gizli çerçeve, küçültülmüş pencere) çizim yüzeyi kurulamaz, harita açılmadan kalır: görünene dek bekle
+    while (!app.clientWidth || !app.clientHeight) await new Promise((ok) => setTimeout(ok, 150));
     await new Promise((ok) => {
       window.game = new Phaser.Game({
         type: Phaser.AUTO,
