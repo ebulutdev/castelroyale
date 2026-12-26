@@ -249,6 +249,7 @@ async function loadKind(kind, root) {
     // Gölge: bütün ayrıntı kademeleri için tür başına tek, sade çizim. Ana geçişte örneği 0'dır, yalnız gölge geçişinde çizilir
     const sh = add('shade', coarse(geo, ext, 0.05 * def.h, u.bones), CAP_SHADOW);
     sh.mesh.castShadow = true; sh.mesh.receiveShadow = false;
+    ctxRef.son?.gezen.push(sh.mesh);
     sh.mesh.customDepthMaterial = shadeMaterial(tex, ext, def.skin);
     sh.mesh.onBeforeShadow = () => { sh.mesh.geometry.instanceCount = sh.n || 1; };           // n = 0: ısıtma çizimi
     sh.mesh.onAfterShadow = () => { sh.mesh.geometry.instanceCount = 0; };
@@ -704,7 +705,10 @@ function animate(r) {
     }
     if (now > r.altAt) { if (r.altAt) r.alt = C.idle2.dur; r.altAt = now + 5000 + ((r.rnd * 7919 + r.turn * 0.618) % 1) * 14000; r.turn++; }
   }
-  const idle = r.state === 'idle2' && C.idle2?.loop ? 'idle2' : r.state === 'trapped' ? 'hurt' : 'idle';
+  // Kurt ulur, yeri koklar; bekleyen at arada başını indirip otlar. Dilimler birimden birime kayık: yan yana duranlar aynı anda oynamaz
+  const slot = Math.floor(now / 7000 + r.rnd * 11), pick = (r.rnd * 911 + slot * 0.618) % 1;
+  const idle = r.state === 'trapped' ? (C.trapped ? 'trapped' : 'hurt') : r.state === 'idle2' && C.howl ? 'howl'
+    : C.sniff && pick < 0.45 ? 'sniff' : C.idle2?.loop && !C.howl && pick < 0.4 ? 'idle2' : 'idle';
   if (!setClip(r, idle, 0.22)) { keepClip(r); return; }
   r.phase += step / C[idle].dur * (0.9 + 0.2 * r.rnd);
   r.at01 = idle === 'hurt' ? 0.5 + 0.5 * Math.sin(now * 0.012 + r.rnd * 6) : r.phase;

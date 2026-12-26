@@ -533,7 +533,7 @@ const viewmodel = {
     mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.visible = false;
     applyQuality(ctx);
     ctx.camera.add(mesh);
-    ctx.root.add(buildProxy(unit));
+    ctx.root.add(buildProxy(unit)); ctx.son?.gezen.push(proxy);
     proxy.visible = false;
     calm = window.matchMedia('(prefers-reduced-motion: reduce)');
     this.onState(null, ctx);

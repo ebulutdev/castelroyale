@@ -64,7 +64,7 @@ function stop(ctx) {
   active = false;
   ctx.canvas.style.opacity = '';
   body.visible = false;
-  ctx.post.blur = 0;
+  ctx.post.blur = ctx.post.alan = 0;
 }
 
 /** Yolun k (0..1) anındaki pozu; eye ve from'dan hesaplar. Odağa uzaklığı (m) döner */
@@ -234,6 +234,7 @@ export default {
     body.position.set(p.x, p.y, p.z);
     body.rotation.y = p.yaw;
     ctx.post.blur = 0.55 * smoothstep(0.2, 0.5, k) * (1 - smoothstep(0.62, 0.95, k));
+    ctx.post.alan = 0.8 * smoothstep(0.55, 0.78, k) * (1 - smoothstep(0.86, 1, k)); ctx.post.odak = Math.max(d, 1.2);      // yere inerken komutan net, çevre yumuşak
   },
 
   exit: stop,

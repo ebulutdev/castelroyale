@@ -16,12 +16,12 @@ import { WIND_X, WIND_Z, SHADE_N, SHADE_M, cloudField, cloudOffset, seasonMix, r
 import { store } from '../store.js';
 import { loadPack } from './pack.js';
 import { turn, nextFrame } from './jobs.js';
+import { sis as fogData } from './son.js';
 
 // ---------------------------------------------------------------- ortak sis (malzemeler derlenmeden önce)
 
 // [0] ışık yönü, w: ışığa doğru parlama · [1] parlama rengi, w: yükseklik sönümü · [2] x: zemin sisi yoğunluğu, y: taban yüksekliği
-// [3] bulut gölgesi: kayma x, z (m), eşik, koyuluk
-const fogData = new Float32Array(16);
+// z: uzak gölgenin gücü (son.js yazar) · [3] bulut gölgesi: kayma x, z (m), eşik, koyuluk
 const HAZE = /* glsl */`
 uniform vec3 fogColor; uniform float fogDensity;
 uniform vec4 fpFog[4];
@@ -338,6 +338,10 @@ let envStep = -1, qualityVersion = -1, tierFog = FULL_FOG;
 let night = 0, rain = 0, storm = 0, cover = 0, overcast = 0;
 const envKey = new Float32Array(8), envNow = new Float32Array(8);
 
+/** Ateş ışığının gücü (0..1): gece tam, kapalı ve fırtınalı günde yarıya yakın */
+export const fpKaranlik = () => Math.max(smoothstep(0.30, 0.85, night), 0.5 * clamp01(overcast * 0.6 + rain * 0.6));
+const tmpV = new THREE.Vector3();
+
 /** Bütün ışık ve gök renklerini anlık duruma göre yazar. Bellek ayırmaz. */
 function paint(ctx) {
   const env = fp.env, U = atmo;
@@ -403,7 +407,16 @@ function paint(ctx) {
   hemi.intensity = amb;
   U.uAmbient.value.copy(hemi.color).multiplyScalar(amb * 0.75);
   ctx.scene.environmentIntensity = lerp(0.60, 1.2, wNight);
-  ctx.post.saturation = lerp(1.08, 0.74, wNight) - 0.16 * rain * wDusk;                  // göz ay ışığında rengi az seçer
+  // Son görüntünün renk eğrisi: açık gün, akşam, ay ve yağmur ayrı ayarlanır
+  const P = ctx.post, yag = Math.max(rain, storm * 0.6);
+  P.saturation = lerp(lerp(1.02, 0.98, wDusk), 0.72, wNight) - (0.16 * wDusk + 0.10 * wDay) * yag;      // göz ay ışığında rengi az seçer
+  P.golge.set(0.95 - 0.02 * wDusk - 0.05 * wNight, 0.985 - 0.01 * wDusk, 1.05 + 0.04 * wDusk + 0.06 * wNight).lerp(tmpV.set(0.94, 1.0, 1.05), yag * 0.7);
+  P.isik.set(1.03 + 0.03 * wDusk, 1.0, 0.955 - 0.04 * wDusk + 0.01 * wNight).lerp(tmpV.set(0.995, 1.0, 0.995), yag * 0.7);
+  P.kont = 0.16 * wDay + 0.12 * wDusk + 0.04 * wNight + 0.06 * yag * (1 - wNight);
+  P.siyah = 0.004 + 0.007 * wNight + 0.004 * yag;
+  // Hava ışığı: güneşin yolu açıkken huzme; ateşin pusu karanlıkta ve yağmurda belirir
+  P.huzme = (moon ? 0.0008 * wNight : lerp(0.0010, 0.0022, wDusk)) * clear * clear * high;
+  P.alev = fpKaranlik() * (0.0120 + 0.0030 * rain) * high;
 
   U.uCloudLit.value.copy(ctx.sun.color).multiplyScalar(moon ? 0.16 * wNight : lerp(1.05, 1.15, wDusk) * (1 - smoothstep(0.34, 0.5, n)) * (1 - over * 0.74));
   // Yağmur bulutu ağır ve koyudur; karnı ufkun ışığını alır

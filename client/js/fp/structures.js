@@ -24,6 +24,7 @@ import { compute, slicer, nextFrame } from './jobs.js';
 import { hypot, clamp, clamp01, smoothstep, noise1, hash, scratch } from './mathpool.js';
 import { cevre } from './yerlesim.js';
 import cull from './cull.js';
+import { fpKaranlik } from './sky.js';
 
 const DIR = new URL('../../assets/fp/struct_', import.meta.url).href;
 const KIND = { 11: 'camp_knight', 12: 'camp_archer', 13: 'camp_mine', 14: 'camp_cook', 15: 'scout', 16: 'lumber', 17: 'outpost' };
@@ -805,25 +806,31 @@ function addFx(kind, x, y, z, size, seed, c, strength) {
   b[i] = kind; b[i + 1] = seed; b[i + 2] = c; b[i + 3] = strength;
 }
 
-const near = [0, 1, 2].map(() => ({ d: 0, x: 0, y: 0, z: 0, s: 0 }));   // oyuncuya en yakın ateşler
+const near = Array.from({ length: 8 }, () => ({ d: 0, x: 0, y: 0, z: 0, s: 0 }));   // oyuncuya en yakın ateşler (balanced: ilk üçü)
 
-/** Sönmeyen ateş: dil, gece halesi; en yakın üçü çevresini aydınlatır */
+/** Sönmeyen ateş: dil, gece halesi; en yakınları çevresini aydınlatır */
 function yanan(x, y, z, s, seed, night, px, pz) {
   addFx(0, x, y, z, s, seed, 0, 1);
   if (night > 0.05) addFx(2, x, y + s * 0.5, z, s * 3.0 + 0.4, seed, 0, 0.18 * night);
-  const q = (x - px) ** 2 + (z - pz) ** 2 - s * 6;
-  for (let k = 0; k < 3; k++) if (q < near[k].d) {
-    const o = near[2]; near[2] = k < 2 ? near[1] : o; if (k < 1) near[1] = near[0]; near[k] = o;      // sıraya sok (nesneler yer değiştirir)
-    o.d = q; o.x = x; o.y = y + 0.45; o.z = z; o.s = Math.min(1.6, 0.6 + s * 1.6);
+  aydinlat(x, y + 0.45, z, Math.min(1.6, 0.6 + s * 1.6), px, pz);
+}
+
+/** Ateşi en yakınlar sırasına sok (nesneler yer değiştirir, bellek ayrılmaz) */
+function aydinlat(x, y, z, s, px, pz) {
+  const q = (x - px) ** 2 + (z - pz) ** 2 - s * 4, L = near.length - 1;
+  for (let k = 0; k <= L; k++) if (q < near[k].d) {
+    const o = near[L];
+    for (let j = L; j > k; j--) near[j] = near[j - 1];
+    near[k] = o; o.d = q; o.x = x; o.y = y; o.z = z; o.s = s;
     break;
   }
 }
 
 /** Alev ve duman konumları 100 ms'de bir yazılır; hareketleri gölgelendiricidedir */
 function buildFx(now) {
-  const { x: px, z: pz } = fp.p, far = ctx.quality.tier === 'eco' ? 30 : 60, night = U.uNight.value;
+  const { x: px, z: pz } = fp.p, far = ctx.quality.tier === 'eco' ? 30 : 60, night = fpKaranlik();
   fx.n = 0;
-  for (const n of near) { n.d = 16 * 16; n.s = 0; }
+  for (const n of near) { n.d = lights.length > 3 ? 34 * 34 : 16 * 16; n.s = 0; }
   for (let k = 0; k < all.length; k++) {
     const r = all[k];
     const m = r.parts[0], d = hypot(r.x - px, r.z - pz);
@@ -848,6 +855,7 @@ function buildFx(now) {
         const x = r.x + (B[i][0] + (hash(i * 7 + j) - 0.5) * 0.22) * r.k, y = r.y + (B[i][1] + 0.05 * j) * r.k, z = r.z + (B[i][2] + (hash(i * 5 + j + 40) - 0.5) * 0.22) * r.k, s = (0.13 + 0.03 * r.top) * (1 - 0.22 * j);
         addFx(0, x, y, z, s, r.seed + i * 0.31 + j * 0.17, 1, 0.9);
         if (!j && night > 0.05) addFx(2, x, y + s * 0.5, z, s * 5, r.seed + i, 0, 0.22 * night);
+        if (!i && !j) aydinlat(x, y + 0.3, z, 1.5, px, pz);          // yanan yapı da çevresini aydınlatır
       }
     }
   }
@@ -856,18 +864,20 @@ function buildFx(now) {
   fx.a.needsUpdate = fx.b.needsUpdate = true;
 }
 
-/** Gece en yakın üç ateş çevresini aydınlatır; kaynak değişince ışık sönüp yeni yerinde yanar */
+/** Karanlıkta en yakın ateşler çevresini aydınlatır; kaynak değişince ışık sönüp yeni yerinde yanar */
 function updateLights(dt) {
+  const guc = fpKaranlik(), A = ctx.post.ates;
   for (let i = 0; i < lights.length; i++) {
     const L = lights[i], n = near[i], u = L.userData;
     const same = n.s > 0 && Math.abs(L.position.x - n.x) + Math.abs(L.position.z - n.z) < 0.05;
     // Yan yana ateşler birbirine eklenip yüzeyi beyazlatmasın
     let crowd = 1;
     for (let k = 0; k < lights.length; k++) { const q = near[k]; if (k !== i && q.s > 0 && Math.abs(q.x - n.x) + Math.abs(q.z - n.z) < 3) crowd += 0.7; }
-    const goal = same ? n.s * U.uNight.value / crowd : 0;
+    const goal = same ? n.s * guc / crowd : 0;
     u.v += clamp(goal - u.v, -dt * 5, dt * 3);
     if (!same && u.v < 0.02 && n.s > 0) L.position.set(n.x, n.y, n.z);
     L.intensity = u.v * 3.0 * (1 + 0.16 * noise1(fp.now * 0.011, i + 1));
+    if (i < 8) { const o = i * 4; A[o] = L.position.x; A[o + 1] = L.position.y; A[o + 2] = L.position.z; A[o + 3] = L.intensity; }       // hava ışığı (son.js)
   }
 }
 
@@ -1107,7 +1117,7 @@ export default {
     fx.mesh.renderOrder = 6;
     bars = quadBatch(BAR_CAP, ['iPos', 'iDat'], BAR_VERT, BAR_FRAG, { fog: false });
     bars.mesh.renderOrder = 9;
-    lights = ctx.quality.tier === 'eco' ? [] : near.map(() => { const L = new THREE.PointLight(0xffae6a, 0, 8, 1.8); L.userData.v = 0; group.add(L); return L; });
+    lights = ctx.quality.tier === 'eco' ? [] : near.slice(0, ctx.quality.tier === 'high' ? 8 : 3).map(() => { const L = new THREE.PointLight(0xffa45c, 0, ctx.quality.tier === 'high' ? 11 : 8, 1.8); L.userData.v = 0; group.add(L); return L; });
     ctx.root.add(group);
     // Şu an sahadaki modeller beklenir; sonraki kademeler (busy inince) oyun sürerken sıradan gelir
     if (ctx.state) onState(ctx.state);

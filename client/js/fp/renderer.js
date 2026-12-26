@@ -7,16 +7,19 @@
 //  * Güneş: stage.sun (tek gölge veren ışık). sky.js yalnız stage.sunDir (güneşe doğru birim yön), sun.color, sun.intensity yazar.
 //  * Kalite: stage.quality hep aynı nesnedir; değişince quality.version artar. İki eksen vardır (perf.js): g ekran kartı, c işlemci.
 //    quality.tier üç değerlidir ('high' | 'balanced' | 'eco'); en alt kademede 'eco' kalır ve quality.min = true olur.
+//  * En yüksek kademede (GPU[0].son) son.js'in katmanları eklenir: temas gölgesi, 60 m'ye uzak gölge, hava ışığı. stage.son.ayar ile kapatılabilir.
+//    stage.post'taki ao, huzme, alev (ateş pusu), ates (8 × x y z güç), alan ve odak (dalışta alan derinliği) ile golge, isik, kont, siyah (renk eğrisi) onlarındır.
 //  * Son işlem ayarı: stage.post = { vignette, saturation, bloom, blur (0..1 hız bulanıklığı), hurt (0..1 kızıl kenar) }.
 import * as THREE from '../../vendor/three.module.js';
 import { store } from '../store.js';
 import { TIERS, getSavedProfile } from '../perf.js';
 import { hypot, clamp } from './mathpool.js';
 import { nextFrame, slicer } from './jobs.js';
+import { createSon, SON, sis as fpSis } from './son.js';
 
 // Ekran kartı ekseni. px: çizilecek en çok piksel; out: tuvalin en çok pikseli (altında son geçiş de sade); radius: gölge kutusunun yarı eni (m)
 const GPU = [
-  { px: 3.7e6,  out: 1e9,   samples: 4, bloom: true,  shadowSize: 2048, radius: 30, minScale: 0.6 },
+  { px: 3.7e6,  out: 1e9,   samples: 4, bloom: true,  shadowSize: 2048, radius: 30, minScale: 0.6, son: true },
   { px: 2.1e6,  out: 1e9,   samples: 2, bloom: false, shadowSize: 1024, radius: 22, minScale: 0.6 },
   { px: 1.0e6,  out: 2.1e6, samples: 0, bloom: false, shadowSize: 0,    radius: 0,  minScale: 0.65 },
   { px: 0.42e6, out: 0.42e6, samples: 0, bloom: false, shadowSize: 0,   radius: 0,  minScale: 0.6 },
@@ -63,6 +66,10 @@ void main() {
   gl_FragColor = vec4(c / 16.0, 1.0);
 }`;
 const FINAL = /* glsl */`
+#ifdef SON
+${SON}
+#endif
+uniform vec3 golgeRenk, isikRenk; uniform vec2 egri;            // renk eğrisi: gölge ve ışık tonu, kontrast, en koyu ton
 uniform sampler2D tex, bloomTex; uniform vec2 px, uvMax; varying vec2 vUv;
 uniform float vignette, saturation, bloom, blur, hurt, sharpen, aspect, seed;
 vec3 s(vec2 uv) { return texture2D(tex, clamp(uv, px * 0.5, uvMax - px * 0.5)).rgb; }
@@ -73,13 +80,28 @@ void main() {
   // Kenar keskinliği; sonuç komşuların aralığını aşmaz (hale oluşmaz)
   vec3 n = s(uv + vec2(0.0, px.y)), e = s(uv + vec2(px.x, 0.0)), w = s(uv - vec2(px.x, 0.0)), d = s(uv - vec2(0.0, px.y));
   vec3 lo = min(c, min(min(n, d), min(e, w))), hi = max(c, max(max(n, d), max(e, w)));
+  #ifdef SON
+    float z = derin(texelFetch(dep, ivec2(min(uv * vec2(textureSize(dep, 0)), boy - 1.0)), 0).r), uzak = smoothstep(30.0, 110.0, z);
+    c = mix(c, clamp(c, min(min(n, d), min(e, w)), max(max(n, d), max(e, w))), uzak);      // uzakta tek piksellik kıpırtı söner
+    c = clamp(c + (c - (n + e + w + d) * 0.25) * sharpen * (1.0 - 0.75 * uzak), lo, hi);
+    if (alan.x > 0.001) {                   // dalışta alan derinliği: odağın önü ve arkası yumuşar
+      float r = alan.x * 0.011 * smoothstep(0.12, 0.9, abs(z - alan.y) / max(min(z, alan.y), 0.5));
+      for (int i = 1; i < 11; i++) { float a = float(i) * 2.39996, q = r * sqrt(float(i) * 0.1); c += s(uv + vec2(cos(a), sin(a) * aspect) * q * uvMax); }
+      c /= 11.0;
+    }
+  #else
   c = clamp(c + (c - (n + e + w + d) * 0.25) * sharpen, lo, hi);
+  #endif
   #endif
   if (blur > 0.001) {                       // dalışta merkezden dışa hız bulanıklığı
     vec2 dir = (vec2(0.5) - vUv) * uvMax * blur * 0.16;
     for (int i = 1; i < 9; i++) c += s(uv + dir * (float(i) - 0.5 * fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.00584))))) / 8.0);
     c /= 9.0;
   }
+  #ifdef SON
+    if (aoGuc > 0.0) c *= mix(1.0, golge(uv, z), aoGuc * (1.0 - 0.45 * smoothstep(0.18, 0.9, dot(c, vec3(0.2126, 0.7152, 0.0722)))));     // doğrudan ışık alan yer daha az kararır
+    c += texture2D(havaTex, vUv * havaUst).rgb;
+  #endif
   #ifndef LITE
     c += texture2D(bloomTex, vUv).rgb * bloom;
   #endif
@@ -88,7 +110,8 @@ void main() {
   c = gl_FragColor.rgb;
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = max(vec3(0.0), mix(vec3(l), c, saturation));
-  c *= mix(vec3(0.965, 0.99, 1.05), vec3(1.025, 1.0, 0.965), smoothstep(0.0, 0.55, l));   // gölge serin, ışık ılık
+  c = clamp(c, 0.0, 1.0); c = mix(c, c * c * (3.0 - 2.0 * c), egri.x);
+  c = egri.y + c * mix(golgeRenk, isikRenk, smoothstep(0.0, 0.55, l)) * (1.0 - egri.y);       // siyah ezilmez; tonlar havaya göre (sky.js)
   vec2 q = (vUv - 0.5) * vec2(mix(1.0, aspect, 0.35), 1.0);
   float r = dot(q, q);
   c *= 1.0 - vignette * smoothstep(0.12, 0.62, r);
@@ -139,6 +162,8 @@ export function createStage({ hudParent }) {
 
   const quality = { tier: '', min: false, pixelRatio: 1, shadows: true, shadowSize: 0, grass: 1, drawDist: 0, unitHiDist: 0, unitFarDist: 0, shadowDist: 0, version: 0 };
   const post = { vignette: 0.34, saturation: 1.08, bloom: 0.55, blur: 0, hurt: 0 };
+  Object.assign(post, { ao: 0.9, huzme: 0, alev: 0, ates: new Float32Array(32), alan: 0, odak: 10,
+    golge: new THREE.Vector3(0.965, 0.99, 1.05), isik: new THREE.Vector3(1.025, 1, 0.965), kont: 0, siyah: 0 });
   const uRes = { value: new THREE.Vector2(1, 1) };
   const stats = createStats(hudParent, renderer);
 
@@ -155,6 +180,7 @@ export function createStage({ hudParent }) {
     tex: { value: hdr.texture }, bloomTex: { value: bloomRt[0].texture }, px: { value: new THREE.Vector2() }, uvMax: { value: new THREE.Vector2() },
     vignette: { value: 0 }, saturation: { value: 1 }, bloom: { value: 0 }, blur: { value: 0 }, hurt: { value: 0 }, sharpen: { value: 0 }, aspect: { value: 1 }, seed: { value: 0 },
   });
+  Object.assign(final.uniforms, { golgeRenk: { value: post.golge }, isikRenk: { value: post.isik }, egri: { value: new THREE.Vector2() } });
   const black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
   black.needsUpdate = true;
   const lite = pass(FINAL, final.uniforms, { defines: { LITE: 1 } });   // en alt kademe: keskinleştirme ve parlama okuması yok
@@ -165,6 +191,9 @@ export function createStage({ hudParent }) {
   const quadCam = new THREE.Camera();
   const depthMat = new THREE.MeshDepthMaterial();
   const blit = (material, rt) => { quad.material = material; renderer.setRenderTarget(rt); renderer.render(quad, quadCam); };
+  const son = createSon({ renderer, camera, sun, sunDir, post, blit });
+  const finalSon = pass(FINAL, Object.assign({}, final.uniforms, son.u), { defines: { SON: 1 } });
+  const derinlik = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType);
 
   let prof = GPU[0], world = WORLD[0], gLevel = 0, cLevel = 0;
   let visible = false, firstFrame = false, lost = false, sizeDirty = true, warming = false, prewarmed = false;
@@ -179,6 +208,7 @@ export function createStage({ hudParent }) {
     hdr.viewport.set(0, 0, w, h);
     hdr.scissor.set(0, 0, w, h);
     uRes.value.set(w, h);
+    son.alan(w, h);
     final.uniforms.px.value.set(1 / hdr.width, 1 / hdr.height);
     final.uniforms.uvMax.value.set(w / hdr.width, h / hdr.height);
     final.uniforms.sharpen.value = 0.35 + (1 - w / renderer.domElement.width) * 0.9;   // küçük çizilen kare biraz daha keskinleştirilir
@@ -195,8 +225,12 @@ export function createStage({ hudParent }) {
     if (canvas.width !== W || canvas.height !== H) renderer.setSize(W, H, false);
     const k = Math.min(1, Math.sqrt(prof.px / (W * H)));
     const rw = Math.max(4, Math.round(W * k)), rh = Math.max(4, Math.round(H * k));
-    if (hdr.samples !== prof.samples) { hdr.dispose(); hdr.samples = prof.samples; }
+    if (hdr.samples !== prof.samples || !!hdr.depthTexture !== !!prof.son) {
+      hdr.dispose(); hdr.samples = prof.samples;
+      hdr.depthTexture = prof.son ? derinlik : null; hdr.resolveDepthBuffer = !!prof.son;       // derinlik yalnız son.js okuyacaksa çözülür
+    }
     hdr.setSize(rw, rh);
+    son.boyut(rw, rh);
     if (keepPx) { scale = clamp(Math.sqrt(keepPx / (rw * rh)), prof.minScale, 1); keepPx = 0; }
     bloomRt.forEach((rt, i) => rt.setSize(prof.bloom ? Math.max(1, rw >> (i + 2)) : 1, prof.bloom ? Math.max(1, rh >> (i + 2)) : 1));
     final.uniforms.bloomTex.value = prof.bloom ? bloomRt[0].texture : black;
@@ -232,6 +266,7 @@ export function createStage({ hudParent }) {
       sun.shadow.map?.dispose(); sun.shadow.map = null;              // three boyu yalnız harita yokken okur
       shadowR = 0;
     }
+    if (!lost) son.kur(!!prof.son);
     scale = 1;
     tuner.settle(); gpu.drop();
     sizeDirty = true;
@@ -364,8 +399,10 @@ export function createStage({ hudParent }) {
     camera.updateMatrixWorld();
     if (quality.shadows && shadowDue()) { placeSun(); renderer.shadowMap.needsUpdate = true; }
     frame++;
+    son.once(fpSis);
     renderer.setRenderTarget(hdr);
     renderer.render(scene, camera);
+    if (son.acik) { renderer.autoClear = false; son.sonra(derinlik); renderer.autoClear = true; }
 
     if (prof.bloom) {
       const d = down.uniforms, u = up.uniforms;
@@ -380,7 +417,8 @@ export function createStage({ hudParent }) {
     const f = final.uniforms;
     f.vignette.value = post.vignette; f.saturation.value = post.saturation; f.bloom.value = post.bloom / 3; f.blur.value = post.blur; f.hurt.value = post.hurt;
     f.seed.value = frame % 61;
-    blit(gLevel > 2 ? lite : final, null);
+    f.egri.value.set(post.kont, post.siyah);
+    blit(son.acik ? finalSon : gLevel > 2 ? lite : final, null);
   }
 
   // ---- Isıtma: ilk girişte takılma olmasın ----
@@ -392,7 +430,7 @@ export function createStage({ hudParent }) {
   /** Örnekli / iskeletli ağ aynı malzemenin ayrı bir gölgelendirici çeşididir */
   const matKey = (o) => `${[].concat(o.material).map((m) => m.uuid)}|${!!o.isInstancedMesh}|${!!o.instanceColor}|${!!o.isSkinnedMesh}|${o.receiveShadow}`;
   function compileQuads() {
-    for (const [m, rt] of [[final, null], [lite, null], [down, bloomRt[0]], [up, bloomRt[0]]]) {
+    for (const [m, rt] of [[final, null], [lite, null], [down, bloomRt[0]], [up, bloomRt[0]], ...son.gecisler(), ...(son.acik ? [[finalSon, null]] : [])]) {
       if (lost || (rt && !prof.bloom)) continue;
       quad.material = m;
       renderer.setRenderTarget(rt);
@@ -542,13 +580,13 @@ export function createStage({ hudParent }) {
   window.addEventListener('resize', markSize);        // tarayıcı yakınlaştırması dpr'yi değiştirir
 
   const onLost = () => { lost = true; gpu.reset(); stage.onContextLost?.(); };   // preventDefault'u three çağırır
-  const onRestored = () => { lost = false; shadowR = 0; warmed = new WeakSet(); sizeDirty = true; gpu.reset(); };
+  const onRestored = () => { lost = false; shadowR = 0; warmed = new WeakSet(); sizeDirty = true; gpu.reset(); son.kur(!!prof.son); };
   canvas.addEventListener('webglcontextlost', onLost);
   canvas.addEventListener('webglcontextrestored', onRestored);
 
   let cpu0 = 0;
   const stage = {
-    THREE, renderer, scene, root, camera, canvas, hudRoot, quality, sun, sunDir, post, uRes, stats,
+    THREE, renderer, scene, root, camera, canvas, hudRoot, quality, sun, sunDir, post, uRes, stats, son,
     onContextLost: null,
     get visible() { return visible; },
     get lost() { return lost; },
@@ -601,6 +639,7 @@ export function createStage({ hudParent }) {
       canvas.removeEventListener('webglcontextlost', onLost);
       canvas.removeEventListener('webglcontextrestored', onRestored);
       hdr.dispose(); bloomRt.forEach((rt) => rt.dispose());
+      son.dispose(); derinlik.dispose(); finalSon.dispose();
       sun.dispose(); tri.dispose(); down.dispose(); up.dispose(); final.dispose(); lite.dispose(); black.dispose(); depthMat.dispose(); depthMats.forEach((m) => m.dispose());
       renderer.dispose();
       if (!gl.isContextLost()) renderer.forceContextLoss();   // tarayıcının bağlam sınırına takılmayalım
