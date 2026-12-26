@@ -437,13 +437,14 @@ export class QuadGfx extends Base {
 // ---------------------------------------------------------------- dokulu efekt katmanı
 
 /** Dörtgenin boyanma biçimi (gölgelendiricideki dal) */
-export const FX = Object.freeze({ ESYA: 0, TOZ: 1, ISIK: 2, CATLAK: 3, KOR: 4, LEKE: 5, ALAN: 6, SINIR: 7, HAT: 8, DUZ: 9 });
+export const FX = Object.freeze({ ESYA: 0, TOZ: 1, ISIK: 2, CATLAK: 3, KOR: 4, LEKE: 5, ALAN: 6, SINIR: 7, HAT: 8, DUZ: 9, ATES: 10 });
 
 const FX_STEP = 8;                            // köşe: x, y · u, v · u2, v2 · ayar (4 bayt) · renk (4 bayt)
 const FX_VS = `
 #define SHADER_NAME EFEKT_VS
 precision highp float;
 uniform mat4 uProjectionMatrix;
+uniform vec3 uKam;                   // ekran → dünya: kayma, 1/yakınlık
 attribute vec2 inPosition;
 attribute vec4 inUv;
 attribute vec4 inAyar;
@@ -451,8 +452,10 @@ attribute vec4 inTint;
 varying vec4 vUv;
 varying vec4 vAyar;
 varying vec4 vRenk;
+varying vec3 vYer;
 void main() {
   gl_Position = uProjectionMatrix * vec4(inPosition, 1.0, 1.0);
+  vYer = vec3((inPosition - uKam.xy) * uKam.z, uKam.z);
   vUv = inUv; vAyar = inAyar; vRenk = inTint.bgra;
 }`;
 const FX_FS = `
@@ -468,13 +471,20 @@ uniform vec2 uIsik;                  // ışığın örtücülüğü (açık zem
 varying vec4 vUv;                    // iki karenin yeri (LEKE, ALAN: −1..1)
 varying vec4 vAyar;                  // kareler arası geçiş, ısı (0..2), aşınma, biçim
 varying vec4 vRenk;
+varying vec3 vYer;                   // dünyadaki yeri; z: 1/yakınlık
+uniform vec4 uKah0, uKah1, uKah2, uKah3;      // yetenek kullanan komutanların gövdesi: merkez, 1/yarı en, açıklık. Işık ve toz orada incelir, silueti okunur
+float ac(vec4 k) { return 1.0 - k.w * (1.0 - smoothstep(0.55, 1.15, length((vYer.xy - k.xy) * k.z * vec2(1.0, 0.8)))); }
+float hs(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float gurultu(vec2 p) { vec2 i = floor(p), f = p - i; f *= f * (3.0 - 2.0 * f); return mix(mix(hs(i), hs(i + vec2(1.0, 0.0)), f.x), mix(hs(i + vec2(0.0, 1.0)), hs(i + 1.0), f.x), f.y); }
 vec3 kizil(float h) { return mix(mix(vec3(0.42, 0.045, 0.0), vec3(1.0, 0.34, 0.06), smoothstep(0.05, 0.55, h)), vec3(1.0, 0.82, 0.5), smoothstep(0.6, 1.0, h)); }
 void main() {
   float bicim = floor(vAyar.w * 255.0 + 0.5), isi = vAyar.y * 2.0, a = vRenk.a;
   vec4 c = vec4(0.0);
+  if (bicim > 0.5 || vAyar.z > 0.99) a *= ac(uKah0) * ac(uKah1) * ac(uKah2) * ac(uKah3);      // eşya (kalkan, sancak) incelmez, savrulan taş incelir (aşınma 1)
   if (bicim < 1.5) {                 // madde: eşya ya da toz
     c = mix(texture2D(uMainSampler[0], vUv.xy), texture2D(uMainSampler[0], vUv.zw), vAyar.x);
-    c *= smoothstep(vAyar.z * 0.9 - 0.04, vAyar.z * 0.9 + 0.26, c.a + 0.0001);
+    float asin0 = bicim < 0.5 ? 0.0 : vAyar.z * 0.9;                // eşya aşınmaz
+    c *= smoothstep(asin0 - 0.04, asin0 + 0.26, c.a + 0.0001);
     float l = dot(c.rgb, vec3(0.3, 0.5, 0.2));
     vec3 r = c.rgb * vRenk.rgb;
     if (bicim < 0.5) r *= 1.18;
@@ -522,7 +532,17 @@ void main() {
     float y = vUv.y * vUv.y, n = sin(vUv.x * 31.0 + 2.0 * sin(vUv.y * 4.0)) * sin(vUv.x * 53.0 + vUv.y * 5.0), dolu = smoothstep(vAyar.x + 0.04, vAyar.x - 0.16, vUv.x + 0.02 * n);
     float f = (0.10 + 0.34 * y + dolu * 0.34) * (0.85 + 0.25 * n) * (1.0 - smoothstep(0.88, 1.0, y)) * smoothstep(0.0, 0.06, vUv.x) * a;
     c = vec4(vRenk.rgb * f, f * 0.94);
-  } else c = vec4(vRenk.rgb, 1.0) * a;
+  } else if (bicim < 9.5) c = vec4(vRenk.rgb, 1.0) * a;
+  else {                             // ateş: sıcak çekirdek → turuncu → koyu kırmızı → is. isi: sıcaklık çarpanı (yaşlanan dil soğur)
+    vec3 t = mix(texture2D(uMainSampler[1], vUv.xy).rgb, texture2D(uMainSampler[1], vUv.zw).rgb, vAyar.x);
+    // Yükselen ince gürültü: büyütülen karede de alev küçük dillere bölünür, aralarından is görünür
+    vec2 p = vec2(vYer.x, vYer.y + uIsik.y * 80.0) / max(1.0, 0.42 * vYer.z);
+    float q = dot(t, vec3(0.42, 0.48, 0.10)), g = gurultu(p / vec2(17.0, 21.0)), n = g * 0.6 + gurultu(p / vec2(6.4, 8.0) + vec2(3.0 * g, 9.0)) * 0.4;
+    float h = clamp(q * isi * (0.45 + 1.1 * n) - 0.16 * (1.0 - n) * (1.0 - q), 0.0, 1.1), ort = 1.0 - exp(-4.2 * max(0.0, q * (0.45 + 0.9 * n) - 0.02));
+    ort *= mix(0.5, 1.0, smoothstep(0.0, 0.28, h));          // soğuyan kenar kontur çizmez, dağılır
+    vec3 r = min(vec3(1.0), vec3(1.55, 0.92, 0.55) * vec3(pow(h, 0.85), pow(h, 1.75), pow(h, 4.2))) * (1.0 - exp(-7.0 * h)) + vec3(0.05, 0.03, 0.025) * uOrtam.rgb * (1.0 - smoothstep(0.0, 0.3, h));
+    c = vec4(r * ort, ort) * a;
+  }
   if (c.a + c.r + c.g + c.b < 0.004) discard;
   gl_FragColor = c;
 }`;
@@ -631,6 +651,7 @@ export class FxGfx extends Base {
     super(scene);
     this.doku = doku; this.n = 0; this.V = null;
     this.ortam = new Float32Array([1, 1, 1, 0]); this.isik = new Float32Array([0.3, 0]);
+    this.kah = new Float32Array(16); this.kahSil();
     this.C = new Uint32Array(3);              // renk, ikinci uç rengi, ayar
     if (scene.renderer.gl) { this.hat = efektHatti(scene); this.alloc(1536); }
     this.setDepth(depth);
@@ -644,6 +665,11 @@ export class FxGfx extends Base {
   }
 
   clear() { if (!this.V) return super.clear(); this.n = 0; return this; }
+
+  kahSil() { const K = this.kah; for (let i = 0; i < 16; i += 4) { K[i] = K[i + 1] = -1e6; K[i + 2] = 1; K[i + 3] = 0; } }
+
+  /** i. açıklık (0..3): merkezi (x, y), yarı eni rx piksel (boyu 1,25 katı) elipste eşya dışındaki her şey guc (0..1) kadar incelir */
+  kahAc(i, x, y, rx, guc) { const K = this.kah; i *= 4; K[i] = x; K[i + 1] = y; K[i + 2] = 1 / rx; K[i + 3] = guc; }
 
   /** Renk ve saydamlık; a1 verilirse dörtgenin ikinci ucu (serit) farklı saydamlıktadır */
   renk(rgb, a, a1 = a) { this.C[0] = tint(rgb, a); this.C[1] = tint(rgb, a1); return this; }
@@ -715,7 +741,9 @@ export class FxGfx extends Base {
     const o = src.ortam;
     pipe.set4f('uOrtam', o[0], o[1], o[2], o[3]); pipe.set2f('uIsik', src.isik[0], src.isik[1]);
     const m = Phaser.GameObjects.GetCalcMatrix(src, camera, parentMatrix).calc.matrix;
-    const a = m[0], b = m[1], c = m[2], d = m[3], e = m[4], f = m[5], V = src.V, T = src.T, end = src.n * FX_STEP;
+    const a = m[0], b = m[1], c = m[2], d = m[3], e = m[4], f = m[5], V = src.V, T = src.T, end = src.n * FX_STEP, H = src.kah;
+    pipe.set3f('uKam', e, f, 1 / a);
+    pipe.set4f('uKah0', H[0], H[1], H[2], H[3]); pipe.set4f('uKah1', H[4], H[5], H[6], H[7]); pipe.set4f('uKah2', H[8], H[9], H[10], H[11]); pipe.set4f('uKah3', H[12], H[13], H[14], H[15]);
     for (let i = 0; i < end;) {
       if (pipe.vertexCapacity - pipe.vertexCount < 6) pipe.flush();
       // Doku birimleri gölgelendiricide sabittir: her pakette aynı sırayla bağlanır

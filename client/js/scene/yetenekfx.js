@@ -1,17 +1,19 @@
 // Komutan yeteneklerinin kuşbakışı görüntüsü (docs/KUSBAKISI_EFEKT.md §4): toz, alev, şimşek, yarık, kazınmış sınır.
 // Işık darbeden doğar; büyü çemberi, düz renk elips yok. Alanlar sunucunun vurduğu alandır ve her yakınlıkta, gece ve karda okunur.
-//   • İki katman, katman başına bir çizim çağrısı (worldfx.js → FxGfx): alt = yer izleri (birimlerin altında), üst = alev, toz, taş (üstünde).
+//   • Üç katman, katman başına bir çizim çağrısı (worldfx.js → FxGfx): alt = yer izleri (birimlerin altında), orta = komutanın hemen arkası (alev sütunu,
+//     merkez parlaması, duman), üst = önden geçen alev, toz, taş. Yetenek kullanan komutanın gövdesinde üst katman incelir: hareketi hep okunur.
 //   • Sahneler zamanın işlevidir: her karede kliplerden yeniden kurulur, parçacık listesi yoktur. Olaylar sabit havuzda durur, karede nesne üretilmez.
 // Çağıran: scene/combat.js (kit). Dokular maç başladıktan sonra arka planda iner; gelene kadar yalnız tehlike sınırı düz çizgiyle görünür.
 import { store, IS_MOBILE } from '../store.js';
 import { SlotPool, FxGfx, FxDoku, FX } from '../worldfx.js';
+import { TH2 } from '../iso.js';
 import { LX, LY } from '../fp/coords.js';
 import { COLORS, DOOM_STEP } from '../fp/ability_contract.js';
 import { WORLD_SCALE } from './base.js';
 
 const MX = LX * WORLD_SCALE, MY = LY * WORLD_SCALE;      // yerde 1 m = MX yatay, MY dikey piksel; havada 1 m yukarı = MY
 const TAU = Math.PI * 2;
-const BEYAZ = 0xffffff, SICAK = 0xffa04c, SIMSEK = 0xa9ccff, ALEV = 0xffe0bc, KIZIL = 0xe0200c, KIZGIN = 0xff3a1c;       // KIZIL: tehlike alanı, KIZGIN: tehlike sınırı
+const BEYAZ = 0xffffff, SICAK = 0xffa04c, SIMSEK = 0xa9ccff, KURUM = 0x9c8a7a, KIZIL = 0xe0200c, KIZGIN = 0xff3a1c;       // KIZIL: tehlike alanı, KIZGIN: tehlike sınırı
 const calm = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
 const SHOUT = { warcry: 'Aslan Narası!', shieldwall: 'Kalkan Duvarı!', quake: 'Yer Sarsan Darbe!', rally: 'Hücum!', breach: 'Yarma!', spear: 'Gök Mızrağı!', banner: 'Sancak Dikildi!', doom: 'Kıyamet Darbesi!' };
 const KALKAN_EN = 0.62;                                   // yan yana duran kalkanların arası (m)
@@ -54,6 +56,8 @@ export class YetenekFx {
     this.doku = new FxDoku(scene, MX, IS_MOBILE);
     this.alt = new FxGfx(scene, 80.5, this.doku);         // birim gölgesinin (82) ve yapıların altında
     this.ust = new FxGfx(scene, 4890, this.doku);         // birimlerin ve gece perdesinin (4882) üstünde, oyun içi arayüzün (4990) altında
+    this.orta = new FxGfx(scene, 1000, this.doku);        // derinliği her karede komutanın hemen altına iner (_komutanlar)
+    this.kahramanlar = new SlotPool(4, () => ({ id: 0, x: 0, y: 0, t: 0, dur: 0 }));      // yetenek kullanan komutanlar
     this.casts = new SlotPool(12, () => ({ unitId: 0, ab: '', foe: false, x: 0, y: 0, mx: 0, my: 0, r: 0, l: 0, w: 0, seed: 0, t: 0, dur: 0, out: 0 }));   // hazırlık; out > 0: sönüyor
     this.darbeler = new SlotPool(8, () => ({ x: 0, y: 0, r0: 0, r1: 0, r2: 0, n: 0, wave: 0, seed: 0, t: 0, dur: 0, k: 1 }));    // yer darbesi: n dalga; k: üstüne yenisi binen iz soluklaşır
     this.hatlar = new SlotPool(8, () => ({ spear: false, x: 0, y: 0, tx: 0, ty: 0, r: 0, w: 0, seed: 0, t: 0, dur: 0 }));        // mızrak ya da yarma
@@ -67,10 +71,10 @@ export class YetenekFx {
 
   birak() { this.doku.birak(); }                          // katmanları sahne kendisi yok eder
 
-  silKare() { this.alt.clear(); this.ust.clear(); }
+  silKare() { this.alt.clear(); this.orta.clear(); this.ust.clear(); }
 
   temizle() {
-    for (const p of [this.casts, this.darbeler, this.hatlar, this.nefesler, this.takimlar, this.isaretler]) p.clear();
+    for (const p of [this.casts, this.darbeler, this.hatlar, this.nefesler, this.takimlar, this.isaretler, this.kahramanlar]) p.clear();
     this.sancak.t = 9;
     this.silKare();
   }
@@ -88,7 +92,7 @@ export class YetenekFx {
     if (ab === 'castEnd') {
       this._castBitir(ev.unitId, ev.ab);
       const u = scene.unitSprites.get(ev.unitId);
-      if (u && ev.why === 'stun' && this._gorunur(u.curX, u.curY)) scene._spawnFloatText(u.curX, u.curY - 84, 'Kesildi!', '#cbd5e1');
+      if (u && ev.why === 'stun' && this._gorunur(u.curX, u.curY)) this._bagir(ev.unitId, u.curX, u.curY, 'Kesildi!', '#cbd5e1');
       return true;
     }
     if (ab !== 'cast' && !SHOUT[ab]) return false;
@@ -96,11 +100,12 @@ export class YetenekFx {
     if (ab === 'cast') { this._castBasla(ev, x, y, foe); return true; }
     this._castBitir(ev.unitId, ab);
     if (!this._gorunur(x, y) && !(ab === 'spear' && this._gorunur(ev.tx * WORLD_SCALE, ev.ty * WORLD_SCALE))) return true;
-    if (ab !== 'doom') scene._spawnFloatText(x, y - 84, SHOUT[ab], foe ? '#ffb4a2' : '#fde68a');      // ultinin adı hazırlıkta çıktı
+    this._komutan(ev.unitId, x, y, ab === 'doom' ? 3.2 : 2.2);
+    if (ab !== 'doom') this._bagir(ev.unitId, x, y, SHOUT[ab], foe ? '#ffb4a2' : '#fde68a');      // ultinin adı hazırlıkta çıktı
     const seed = this._tohum(ev.unitId);
     switch (ab) {
       case 'warcry':
-        this._nefes(0, x, y, ev.r * WORLD_SCALE / MX, 1.7);
+        this._nefes(0, x, y, ev.r * WORLD_SCALE / MX, 2.6);
         this._takim(false, ev.ownerId, x, y, ev.r * WORLD_SCALE, 1.1);
         scene._playSfxThrottled('warcry', 600);
         break;
@@ -114,7 +119,7 @@ export class YetenekFx {
         scene._playSfxThrottled('crumble', 400);
         break;
       case 'rally':
-        this._nefes(1, x, y, ev.r * WORLD_SCALE / MX, 1.3);
+        this._nefes(1, x, y, ev.r * WORLD_SCALE / MX, 2);
         this._takim(false, ev.ownerId, x, y, ev.r * WORLD_SCALE, 1);
         if (Number.isFinite(ev.tx)) {
           const s = this.isaretler.take();
@@ -156,12 +161,44 @@ export class YetenekFx {
     s.live = true;
     s.unitId = ev.unitId; s.ab = ev.ab; s.foe = foe; s.x = x; s.y = y; s.mx = d.x; s.my = d.y; s.seed = this._tohum(ev.unitId);
     s.r = ev.rm || 0; s.l = ev.lm || 0; s.w = c?.widthM || 0.9; s.t = 0; s.dur = Math.max(0.05, (ev.ms || 0) / 1000); s.out = 0;
+    this._komutan(ev.unitId, x, y, s.dur + 0.5);
     if (ev.ab !== 'doom') return;
     if (foe) store.onFoeUlt?.(ev);
     if (this._gorunur(x, y)) {
-      scene._spawnFloatText(x, y - 96, SHOUT.doom, foe ? '#ff8a72' : '#fde68a');
+      this._bagir(ev.unitId, x, y, SHOUT.doom, foe ? '#ff8a72' : '#fde68a');
       scene._playSfxThrottled('doomCharge', 900);
     }
+  }
+
+  /** Bağırış can çubuğunun üstünde durur, yüzü kapatmaz */
+  _bagir(unitId, x, y, yazi, renk) { this.scene._spawnFloatText(x, y - (this.scene.unitSprites.get(unitId)?.h || 100) - 42, yazi, renk); }
+
+  /** Yetenek kullanan komutan: dur saniye boyunca efektin önünde okunur */
+  _komutan(unitId, x, y, dur) {
+    const p = this.kahramanlar;
+    let s = null;
+    for (let i = 0; i < p.cap; i++) if (p.items[i].live && p.items[i].id === unitId) s = p.items[i];
+    s = s || p.take();
+    s.id = unitId; s.x = x; s.y = y; s.t = 0; s.dur = dur;
+  }
+
+  _komutanlar(dt) {
+    const p = this.kahramanlar, D = this.darbeler;
+    let y = Infinity;
+    this.ust.kahSil(); this.alt.kahSil();
+    if (p.count) for (let i = 0; i < p.cap; i++) {
+      const s = p.items[i];
+      if (!s.live) continue;
+      s.t += dt;
+      if (s.t >= s.dur) { p.drop(s); continue; }
+      const u = this.scene.unitSprites.get(s.id), h = u?.h || 100;
+      if (u) { s.x = u.curX; s.y = u.curY; }
+      this.ust.kahAc(i, s.x, s.y - h * 0.46, h * 0.56, 0.9 * clamp01((s.dur - s.t) / 0.5));
+      if (s.y < y) y = s.y;
+    }
+    if (D.count) for (let i = 0; i < D.cap; i++) if (D.items[i].live && D.items[i].y < y) y = D.items[i].y;
+    const d = 1000 + (y - 3) / TH2 * 10 + 3;               // birimlerin derinlik ölçüsü (scene.js), üç piksel arkada
+    if (y < Infinity && Math.abs(d - this.orta.depth) > 0.01) this.orta.setDepth(d);
   }
 
   /** Vuruş geldi ya da kesildi: birimin sınırı söner */
@@ -210,6 +247,7 @@ export class YetenekFx {
     this.cizgi = Math.max(1, 0.5 / cam.zoom);                                                                                // sınır şeridinin kalınlık çarpanı
     this._isikAl(cam);
     this._yogunluk();
+    this._komutanlar(dt);
     const x0 = v.x - 90, x1 = v.right + 90, y0 = v.y - 90, y1 = v.bottom + 90, tum = D.hazir;
     const disi = (s, r) => s.x + r * MX < x0 || s.x - r * MX > x1 || s.y + r * MY < y0 || s.y - (r + 4) * MY > y1;
 
@@ -267,12 +305,13 @@ export class YetenekFx {
     const dn = this.scene.dayNight, m = dn?.spriteMul, A = this.alt.ortam, U = this.ust.ortam, kar = clamp01(this.scene._winterFactorVisual || 0);
     const n = this.gece = dn?.night || 0, c = dn?.lm?.visible ? dn._overlayColor(dn.nightTileW ?? 1) : BEYAZ, k = 1 + 0.22 * n;               // kalkan toz ay ışığını alır
     A[0] = m ? m[0] : 1; A[1] = m ? m[1] : 1; A[2] = m ? m[2] : 1;
+    const O = this.orta.ortam; O[0] = A[0]; O[1] = A[1]; O[2] = A[2]; O[3] = kar;
     U[0] = A[0] * (c >> 16 & 255) / 255 * k; U[1] = A[1] * (c >> 8 & 255) / 255 * k; U[2] = A[2] * (c & 255) / 255 * k;
     this.kar = A[3] = U[3] = kar;
     this.ot = store.season === 'summer' ? 0xfff0b4 : store.season === 'autumn' || store.season === 'fall' ? 0xffdc9c : BEYAZ;      // ezik otun tonu zemininkine uyar
     // Işık koyu zeminde toplanır, açık zeminde (kar, yaz otu) kendi rengiyle örter
-    this.alt.isik[0] = this.ust.isik[0] = 0.6 + 0.32 * kar * (1 - 0.6 * n) - 0.22 * n * (1 - kar);
-    this.alt.isik[1] = this.ust.isik[1] = this.now % 1000;
+    this.alt.isik[0] = this.orta.isik[0] = this.ust.isik[0] = 0.6 + 0.32 * kar * (1 - 0.6 * n) - 0.22 * n * (1 - kar);
+    this.alt.isik[1] = this.orta.isik[1] = this.ust.isik[1] = this.now % 1000;
   }
 
   /** Parça sayısı: güç kademesi ve aynı anda süren darbe sayısı azaltır */
@@ -291,7 +330,7 @@ export class YetenekFx {
   _kl(g, c, t, dur, x, y, s, a, bicim = FX.TOZ, isi = 0, renk = BEYAZ, ayna = false, sy = 1, asinma = 0) {
     if (t < 0 || t >= dur || a <= 0.004) return;
     const p = t / dur;
-    if (bicim === FX.TOZ) asinma += 0.05 + 0.26 * p * p;       // toz dağılırken yer yer yırtılır
+    if (c === this.doku.klip.tas) asinma = 1; else if (bicim === FX.TOZ) asinma += 0.05 + 0.26 * p * p;       // toz dağılırken yer yer yırtılır
     g.renk(renk, a).ayar(bicim, isi, asinma).klip(c, p * (c.n - 1), x, y, s, sy, ayna);
   }
 
@@ -299,8 +338,8 @@ export class YetenekFx {
   _ara(g, c, t, dur, f0, f1, x, y, s, a, bicim, isi, ayna, sy, don) {
     if (t < 0 || t >= dur) return;
     const p = t / dur;
-    a *= Math.min(1, p * 9) * Math.min(1, (1 - p) * 3.4);
-    if (a > 0.004) g.renk(c === this.doku.klip.alev ? ALEV : BEYAZ, a).ayar(bicim, isi, bicim === FX.TOZ ? 0.05 + 0.22 * p * p : 0).klip(c, f0 + (f1 - f0) * p, x, y, s, sy, ayna, don);
+    a *= Math.min(1, p * 9) * Math.min(1, (1 - p) * (bicim === FX.ATES ? 2.1 : 3.4));
+    if (a > 0.004) g.renk(BEYAZ, a).ayar(bicim, bicim === FX.ATES ? isi * (1.16 - 0.68 * p) : isi, bicim === FX.TOZ ? 0.05 + 0.22 * p * p : 0).klip(c, f0 + (f1 - f0) * p, x, y, s, sy, ayna, don);
   }
 
   /** Yere düşen yumuşak ışık (r metre) */
@@ -373,7 +412,7 @@ export class YetenekFx {
   // ================================================================ hazırlık
 
   _castCiz(s) {
-    const { alt, ust } = this, K = this.doku.klip, foe = s.foe, p = clamp01(s.t / s.dur), sol = s.out ? 1 - s.out / 0.16 : 1;
+    const { alt, orta, ust } = this, K = this.doku.klip, foe = s.foe, p = clamp01(s.t / s.dur), sol = s.out ? 1 - s.out / 0.16 : 1;
     const renk = foe ? KIZGIN : SICAK, w = (foe ? 1.3 : 1.1) * this.cizgi, a = sol * (foe ? Math.min(1, 0.5 + s.t / 0.1) : Math.min(1, s.t / 0.12));
     const nabiz = 0.85 + 0.15 * Math.sin(this.now * 14), isi = foe ? 1.5 * nabiz : 0.75 + 0.5 * p;
     if (s.l) { this._castHat(s, p, a, w, renk, isi); return; }
@@ -393,16 +432,18 @@ export class YetenekFx {
       if (R && this.kucuk) for (let i = 0; i < R.length - 1; i++) this._halka(alt, s.x, s.y, R[i] * MX, R[i] * MY, w * 0.6, renk, a * 0.6, 0.9, isi * 0.45, s.seed + i + 1, foe ? 1 : p * 2);
       // Yer ortadan ısınır ve çatlamaya başlar, taşlar titrer, çevreden toz emilir
       const h = p * p;
-      alt.renk(BEYAZ, a * Math.min(1, p * 2.4)).ayar(FX.CATLAK, 0.25 + 1.1 * h, 0, 0.10 + (foe ? 0.92 : 0.38) * p).yarik(s.x, s.y, rx, ry, s.seed % 2 < 1 ? 1 : -1, s.seed % 4 < 2 ? 1 : -1);
-      this._leke(ust, s.x, s.y, 2 + 5 * p, SICAK, a * (0.10 + 0.34 * h) * nabiz);
+      alt.kahAc(this.casts.items.indexOf(s) & 3, s.x, s.y + 4, 74, 0.92 * sol);         // yarık atın ayağının dibinde parlamaz, kolları dışarıda açılır
+      alt.renk(BEYAZ, a * Math.min(1, p * 2.4)).ayar(FX.CATLAK, 0.25 + 1.05 * h, 0, 0.10 + (foe ? 0.92 : 0.38) * p).yarik(s.x, s.y, rx, ry, s.seed % 2 < 1 ? 1 : -1, s.seed % 4 < 2 ? 1 : -1);
+      this._leke(orta, s.x, s.y, 2 + 5 * p, SICAK, a * (0.10 + 0.34 * h) * nabiz);
+      this._leke(ust, s.x, s.y, 2 + 5 * p, SICAK, a * 0.12 * h * nabiz);
       const n = this._adet(10);
       for (let i = 0; i < n; i++) {
         const q = (s.t * 1.5 + rnd(s.seed, i)) % 1, b = sirali(i, n) + rnd(s.seed, i + 9) * 0.5, m = s.r * (0.25 + 0.7 * (1 - q)) * (0.6 + 0.4 * rnd(s.seed, i + 30));
         ust.renk(BEYAZ, a * 0.42 * p * Math.sin(q * Math.PI)).ayar(FX.TOZ, h * 0.5 * (1 - m / s.r)).klip(K.toz_puf, q * 6, s.x + Math.cos(b) * m * MX, s.y + Math.sin(b) * m * MY, 0.8 + 0.6 * q);
       }
       for (let i = 0; i < 4; i++) {
-        const q = (s.t * 1.15 + i * 0.27) % 1, b = rnd(s.seed, i + Math.floor(s.t * 1.15 + i * 0.27) * 7) * TAU, m = 2.6 * rnd(s.seed, i + 3);
-        this._kl(ust, K.kor, q, 1, s.x + Math.cos(b) * m * MX, s.y + Math.sin(b) * m * MY, (0.7 + 0.7 * p) * this.yakin, a * p, FX.ISIK);
+        const q = (s.t * 1.15 + i * 0.27) % 1, b = -Math.PI / 2 + (rnd(s.seed, i + Math.floor(s.t * 1.15 + i * 0.27) * 7) - 0.5) * 3.8, m = 1.7 + 2.2 * rnd(s.seed, i + 3);      // kor yanlardan ve arkadan yükselir
+        this._kl(orta, K.kor, q, 1, s.x + Math.cos(b) * m * MX, s.y + Math.sin(b) * m * MY, (0.7 + 0.7 * p) * this.yakin, a * p, FX.ISIK);
       }
       return;
     }
@@ -412,7 +453,7 @@ export class YetenekFx {
       const b = sirali(i, n) + rnd(s.seed, i) * 0.6, m = s.r * (0.75 - 0.5 * p) * (0.7 + 0.5 * rnd(s.seed, i + 8));
       ust.renk(BEYAZ, a * 0.4 * Math.sin(p * Math.PI)).ayar(FX.TOZ).klip(K.toz_puf, p * 6, s.x + Math.cos(b) * m * MX, s.y + Math.sin(b) * m * MY, 0.8 + 0.3 * p);
     }
-    if (s.ab === 'quake') this._leke(ust, s.x, s.y, 1.6 + p, SICAK, a * 0.24 * p);
+    if (s.ab === 'quake') this._leke(orta, s.x, s.y, 1.6 + p, SICAK, a * 0.3 * p);
   }
 
   /** Mızrağın hattı: her yana w metre, ucunda patlama alanı */
@@ -453,7 +494,7 @@ export class YetenekFx {
   }
 
   _darbeCiz(s) {
-    const { alt, ust } = this, K = this.doku.klip, son = this._yari(s, s.n - 1), ulti = s.n > 1, X = s.x, Y = s.y, k = s.k, seed = s.seed;
+    const { alt, orta, ust } = this, K = this.doku.klip, son = this._yari(s, s.n - 1), ulti = s.n > 1, X = s.x, Y = s.y, k = s.k, seed = s.seed;
     const ax = seed % 2 < 1 ? 1 : -1, ay = seed % 4 < 2 ? 1 : -1, bitis = 1 - clamp01((s.t - s.dur + 1.6) / 1.6), sogu = ulti ? 6.2 : 2.6;
     // Açılan yarık: her dalga bir öncekinin ucundan sürer
     let ac = 0;
@@ -479,68 +520,82 @@ export class YetenekFx {
     // Işık yere ve birliklere düşer
     const az = calm?.matches ? 0.45 : 1, titre = 0.9 + 0.1 * Math.sin(this.now * 31 + seed);
     if (sic > 0) this._leke(ust, X, Y, son * (ulti ? 1.15 : 1.35), COLORS.ember, (0.10 + 0.34 * Math.exp(-s.t * 2.2)) * sic * titre * k * az);
-    if (s.t < 0.26) this._leke(ust, X, Y - 0.3 * MY, s.r0 * (ulti ? 1.5 : 1.1), 0xffd9a0, 0.7 * (1 - s.t / 0.26) * az);
+    if (s.t < 0.26) this._leke(orta, X, Y - 0.3 * MY, s.r0 * (ulti ? 1.5 : 1.1), 0xffd9a0, 0.75 * (1 - s.t / 0.26) * az);      // parlama komutanın arkasında: silueti önünde kalır
 
     const y = this.yakin, bol = this.bol;
     for (let i = 0; i < s.n; i++) {
       const t = s.t - i * DOOM_STEP, r = this._yari(s, i), sd = seed + i * 17;
       if (t < 0) break;
-      const kk = 0.35 + 0.65 * k, tozD = 1.35 + i * 0.45, alevD = 0.62 + i * 0.12;
+      const kk = 0.35 + 0.65 * k, tozD = 1.35 + i * 0.45, alevD = ulti ? 0.4 + i * 0.12 : 0.5;
       this._kl(ust, K.sok, t, 0.34 + i * 0.05, X, Y, r * 1.12 / K.sok.r, 0.62 * kk * az, FX.ISIK, 0, 0xfff0d8, i & 1);
-      this._kl(ust, K.toz_halka, t - 0.05, tozD, X, Y, r * 1.02 / K.toz_halka.r, (0.85 - i * 0.1) * kk, FX.TOZ, 1.5 * Math.exp(-t * 4.5), BEYAZ, (i & 1) > 0, ulti ? 1.12 : 1);
-      this._kl(ust, K.toz_halka, t - 0.12, tozD, X, Y, r * 0.88 / K.toz_halka.r, 0.32 * kk, FX.TOZ, 1.2 * Math.exp(-t * 4.5), BEYAZ, !(i & 1), 1.06);
+      this._kl(ust, K.toz_halka, t - 0.05, tozD, X, Y, r * 1.02 / K.toz_halka.r, (0.85 - i * 0.1) * kk, FX.TOZ, 0.5 * Math.exp(-t * 4.5), KURUM, (i & 1) > 0, ulti ? 1.12 : 1);
+      this._kl(ust, K.toz_halka, t - 0.12, tozD, X, Y, r * 0.88 / K.toz_halka.r, 0.32 * kk, FX.TOZ, 0.4 * Math.exp(-t * 4.5), KURUM, !(i & 1), 1.06);
       if (this.kucuk) {
         const q = Math.max(1, Math.round((ulti ? 3 + i : 3) * bol));
         for (let j = 0; j < q; j++) {
-          const b = sirali(j, q) + rnd(sd, j + 7) * 1.4, m = r * 0.5 * (0.4 + rnd(sd, j + 77));
+          const b = sirali(j, q) + rnd(sd, j + 7) * 1.4, m = Math.max(1.5, r * 0.5 * (0.4 + rnd(sd, j + 77)));
           this._kl(ust, K.tas, t - 0.02 * j, 0.95 + i * 0.1, X + Math.cos(b) * m * MX, Y + Math.sin(b) * m * MY, (ulti ? 1.35 + 0.25 * i : 1.05) * (0.8 + 0.5 * rnd(sd, j + 17)) * Math.min(1.4, y), 1, FX.ESYA, 0.7 * Math.exp(-t * 5), BEYAZ, (j & 1) > 0);
         }
       }
-      this._kl(ust, K.alev_halka, t, alevD, X, Y, r / K.alev_halka.r, kk * (ulti ? 1 : 0.85), FX.ISIK, ulti ? 1.4 : 0.9, ALEV, (i & 1) > 0, ulti ? 1.08 : 1);
-      // Cephe boyunca alev dilleri: dıştaki halkada daha çok ve daha yüksek
-      const n = Math.max(3, Math.round((ulti ? 7 + i * 4 : 6) * bol)), boy = (ulti ? 1.15 + i * 0.4 : 0.95) * Math.min(1.7, y);
+      this._kl(ust, K.alev_halka, t, alevD, X, Y, r * 0.98 / K.alev_halka.r, 0.95 * kk, FX.ATES, 1.2 - 0.75 * clamp01(t / alevD), BEYAZ, (i & 1) > 0, ulti ? 1.08 : 1);
+      this._kl(ust, K.alev_halka, t - 0.06, alevD * 0.9, X, Y, r * 0.84 / K.alev_halka.r, (ulti ? 0.55 : 0.75) * kk, FX.ATES, 0.95 - 0.7 * clamp01(t / alevD), BEYAZ, !(i & 1), ulti ? 1.12 : 1.05);
+      // Cephenin ardında kalan is: iki halkanın arası kararır, sıradaki halka onun önünde parlar
+      const ds = Math.max(3, Math.round((ulti ? 5 + i * 2 : 4) * bol)), by = Math.min(1.7, y);
+      for (let j = 0; j < ds; j++) {
+        const b = sirali(j, ds) + (rnd(sd, j + 201) - 0.5) * 0.8, m = r * (0.42 + 0.3 * rnd(sd, j + 211));
+        this._ara(ust, K.duman, t - 0.1 - 0.12 * rnd(sd, j + 221), 0.9 + 0.5 * rnd(sd, j + 231), 2.5, 13, X + Math.cos(b) * m * MX, Y + Math.sin(b) * m * MY, (ulti ? 0.85 + 0.2 * i : 0.6) * (0.75 + 0.5 * rnd(sd, j + 241)) * by, 0.7 * kk, FX.TOZ, 0.25 * Math.exp(-t * 4), (j & 1) > 0, 1, (rnd(sd, j + 251) - 0.5) * 0.8);
+      }
+      // Cephe: halkanın üstünde yalayan çok sayıda küçük dil. Boyları karışıktır, dışa yatar, çabuk soğuyup ise karışır
+      const n = Math.max(8, Math.round((ulti ? 11 + i * 8 : 13) * bol)), boy = (ulti ? 0.8 + i * 0.16 : 0.66) * by;
       for (let j = 0; j < n; j++) {
-        const b = sirali(j, n) + (rnd(sd, j) - 0.5) * 0.6, m = r * (0.42 + 0.5 * rnd(sd, j + 30)), g0 = 0.02 + 0.22 * (m / r) * (m / r) + 0.07 * rnd(sd, j + 60), al = 0.5 + 0.4 * rnd(sd, j + 90) + i * 0.1, C = Math.cos(b);
-        this._ara(ust, K.alev, t - g0, al, 2.5 + 2 * rnd(sd, j + 41), 11, X + C * m * MX, Y + Math.sin(b) * m * MY, boy * (0.45 + 0.85 * rnd(sd, j + 120)), kk, FX.ISIK, 1.3, (j & 2) > 0, 1 + 0.35 * rnd(sd, j + 52), C * 0.42 + (rnd(sd, j + 63) - 0.5) * 0.3);
+        const b = sirali(j, n) + (rnd(sd, j) - 0.5) * 9 / n, ic = j % 4 === 3, m = r * (ic ? 0.5 + 0.2 * rnd(sd, j + 30) : 0.76 + 0.17 * rnd(sd, j + 30)), g0 = 0.05 * (m / r) + 0.08 * rnd(sd, j + 60), al = 0.4 + 0.32 * rnd(sd, j + 90) + i * 0.05, q = t - g0;
+        if (q < 0 || q >= al) continue;
+        const kb = rnd(sd, j + 120), mm = m * (0.74 + 0.26 * ease(clamp01(q / 0.16))), C = Math.cos(b);
+        this._ara(ust, K.alev, q, al, 4.5 + 3 * rnd(sd, j + 41), 13.5, X + C * mm * MX, Y + Math.sin(b) * mm * MY, boy * (0.45 + 0.95 * kb * kb), kk, FX.ATES, 1.06, (j & 2) > 0, 1, C * 0.5 + (rnd(sd, j + 63) - 0.5) * 0.7);
       }
       if (this.kucuk) {
-        this._tozlar(ust, X, Y, r * (0.86 + 0.1 * ease(clamp01(t / 0.4))), Math.round((ulti ? 7 + i * 3 : 7) * bol), t - 0.08, 1.5 + i * 0.3, (ulti ? 1.5 + i * 0.3 : 1.2), (ulti ? 0.45 : 0.55) * kk, sd, 1.1 * Math.exp(-t * 4));
+        this._tozlar(ust, X, Y, r * (0.86 + 0.1 * ease(clamp01(t / 0.4))), Math.round((ulti ? 7 + i * 3 : 7) * bol), t - 0.08, 1.5 + i * 0.3, (ulti ? 1.5 + i * 0.3 : 1.2), (ulti ? 0.45 : 0.55) * kk, sd, 0.5 * Math.exp(-t * 4));
       }
     }
 
     if (ulti) this._ultiSonrasi(s, X, Y, son, k, bitis, sic);
     else {
-      for (let j = 0; j < 3; j++) this._ara(ust, K.duman, s.t - 0.18 - j * 0.22, 2.3, 2.5, 14, X + (rnd(seed, j) - 0.5) * 1.6 * MX, Y - 4 + (j - 1) * 0.3 * MY, (0.95 + 0.35 * rnd(seed, j + 4)) * Math.min(1.4, y), 0.75 * k, FX.TOZ, 0.6 * Math.exp(-s.t * 2.4), (j & 1) > 0, 1.1, (rnd(seed, j + 9) - 0.5) * 0.5);
-      this._kl(ust, K.kor, s.t - 0.06, 1.25, X, Y, 1.9 * Math.min(1.5, y), 0.95 * k, FX.ISIK);
-      this._kl(ust, K.kor, s.t - 0.5, 1.4, X + 0.8 * MX, Y + 0.4 * MY, 1.3 * Math.min(1.5, y), 0.7 * k, FX.ISIK, 0, BEYAZ, true);
+      for (let j = 0; j < 3; j++) this._ara(orta, K.duman, s.t - 0.18 - j * 0.22, 2.3, 2.5, 14, X + (rnd(seed, j) - 0.5) * 2 * MX, Y - 0.7 * MY + (j - 1) * 0.3 * MY, (0.95 + 0.35 * rnd(seed, j + 4)) * Math.min(1.4, y), 0.75 * k, FX.TOZ, 0.6 * Math.exp(-s.t * 2.4), (j & 1) > 0, 1.1, (rnd(seed, j + 9) - 0.5) * 0.5);
+      this._ara(orta, K.kor, s.t - 0.04, 1.2, 1.5, 11.5, X, Y - 0.4 * MY, 1.9 * Math.min(1.5, y), 0.9 * k, FX.ISIK, 0, false, 1, 0);
+      this._kl(ust, K.kor, s.t - 0.5, 1.4, X + 1.9 * MX * ax, Y + 0.4 * MY, 1.3 * Math.min(1.5, y), 0.7 * k, FX.ISIK, 0, BEYAZ, true);
     }
   }
 
   /** Kıyamet: ortada ateş sütunu, ardından üst üste yükselen duman, yarık boyunca kısa alevler ve kor */
   _ultiSonrasi(s, X, Y, son, k, bitis, sic) {
-    const { ust } = this, K = this.doku.klip, y = Math.min(1.7, this.yakin), seed = s.seed, t = s.t;
+    const { orta, ust } = this, K = this.doku.klip, y = Math.min(1.7, this.yakin), seed = s.seed, t = s.t;
     // Yarıkta kalan ateşler: sönene dek yer yer tutuşur
     const n = Math.max(3, Math.round(9 * this.bol));
     if (t > 0.5 && sic > 0.12) for (let j = 0; j < n; j++) {
       const d = 0.9 + 0.5 * rnd(seed, j), f = t * 0.9 + rnd(seed, j + 5) * d, tur = Math.floor(f / d), q = f - tur * d;
       const b = sirali(j, n) + rnd(seed, j + tur * 13) * 0.7, m = son * (0.16 + 0.62 * rnd(seed, j * 3 + tur * 7));
-      this._ara(ust, K.alev, q, d, 3.5, 11, X + Math.cos(b) * m * MX, Y + Math.sin(b) * m * MY, (0.4 + 0.45 * rnd(seed, j + tur)) * y, k * Math.min(1, sic * 1.8), FX.ISIK, 1.2, (j & 1) > 0, 1.2, (rnd(seed, j + tur * 3) - 0.5) * 0.5);
+      this._ara(ust, K.alev, q, d, 8, 14.5, X + Math.cos(b) * m * MX, Y + Math.sin(b) * m * MY, (0.4 + 0.45 * rnd(seed, j + tur)) * y, k * Math.min(1, sic * 1.8), FX.ATES, 1.25, (j & 1) > 0, 1.2, (rnd(seed, j + tur * 3) - 0.5) * 0.5);
     }
     // Duman sütunu: üst üste binen kümeler yükselir, altı ateşle aydınlanır
     const dn = Math.max(5, Math.round(9 * this.bol));
     for (let j = 0; j < dn; j++) {
       const g0 = 0.1 + j * 0.2, q = t - g0, d = 2.6 + 0.9 * rnd(seed, j + 31), yay = 1.5 * (1 - 0.5 * j / dn), b = rnd(seed, j) * TAU, yuk = j / dn * 0.7 * MY * y;
-      this._ara(ust, K.duman, q, d, 2 + 2 * rnd(seed, j + 8), 14, X + Math.cos(b) * yay * MX, Y + Math.sin(b) * yay * 0.6 * MY - yuk, (1.45 + 0.9 * rnd(seed, j + 14)) * Math.min(1.35, y), 0.95 * k, FX.TOZ, 0.75 * Math.exp(-q * 2.4) * (1 - j / dn), (j & 1) > 0, 1.1, (rnd(seed, j + 22) - 0.5) * 0.5);
+      this._ara(orta, K.duman, q, d, 2 + 2 * rnd(seed, j + 8), 14, X + Math.cos(b) * yay * MX, Y - 0.6 * MY + Math.sin(b) * yay * 0.6 * MY - yuk, (1.45 + 0.9 * rnd(seed, j + 14)) * Math.min(1.35, y), 0.95 * k, FX.TOZ, 0.75 * Math.exp(-q * 2.4) * (1 - j / dn), (j & 1) > 0, 1.1, (rnd(seed, j + 22) - 0.5) * 0.5);
     }
-    // Ateş sütunu: dipten yukarı sıralanan, birbirine karışan alevler
-    if (t < 1.25) for (let j = 0; j < 6; j++) {
-      const h = j / 5, yan = (rnd(seed, j + 44) - 0.5) * 2.4 * (1 - 0.65 * h);
-      this._ara(ust, K.alev, t - 0.03 - h * 0.2, 0.62 + 0.3 * rnd(seed, j + 47), 2 + 2 * rnd(seed, j + 48), 10.5, X + yan * MX, Y + 10 - h * 2.6 * MY * y, (2.1 - 0.8 * h + 0.5 * rnd(seed, j + 49)) * y, 0.95, FX.ISIK, 1.5, (j & 1) > 0, 1.2, -yan * 0.16 + (rnd(seed, j + 50) - 0.5) * 0.35);
+    // Ateş sütunu: komutanın arkasında, iki yanından taşarak yükselir
+    if (t < 1.15) {
+      for (let j = 0; j < 14; j++) {
+        const h = j / 13, q = t - 0.01 - h * 0.2, d = 0.55 + 0.35 * rnd(seed, j + 47), yan = (rnd(seed, j + 44) - 0.5) * 3.8 * (1 - 0.6 * h);
+        if (q < 0 || q >= d) continue;
+        this._ara(orta, K.alev, q, d, 3 + 2 * rnd(seed, j + 48), 12.5, X + yan * MX, Y - (0.45 + h * 2.3 + 0.8 * ease(q / d)) * MY * y, (1.85 - 0.6 * h + 0.6 * rnd(seed, j + 49)) * y, 1, FX.ATES, 1.04, (j & 1) > 0, 1.1, yan * 0.14 + (rnd(seed, j + 50) - 0.5) * 0.4);
+      }
+      if (this.gece > 0.05) this._leke(ust, X, Y - 2 * MY * y, 2.8 * y, SICAK, 0.5 * this.gece * (1 - t / 1.15));        // orta katmanı gece perdesi karartır
     }
     const m = Math.max(3, Math.round(12 * this.bol));
     if (sic > 0.1) for (let j = 0; j < m; j++) {
       const d = 1.1 + 0.6 * rnd(seed, j + 21), f = t + rnd(seed, j + 25) * d * 0.4, tur = Math.floor(f / d), b = rnd(seed, j + tur * 5) * TAU, r = son * 0.85 * Math.sqrt(rnd(seed, j * 2 + tur * 11));
-      this._ara(ust, K.kor, f - tur * d, d, 2, 11, X + Math.cos(b) * r * MX, Y + Math.sin(b) * r * MY, (0.6 + 0.8 * rnd(seed, j + tur + 60)) * y, k * Math.min(1, sic * 1.6), FX.ISIK, 0, (j & 1) > 0, 1.15, 0);
+      if (t < 0.5 * r / son + 0.05) continue;                // dalga oraya varınca saçılır
+      this._ara(ust, K.kor, f - tur * d, d, 2.5, 11.5, X + Math.cos(b) * r * MX, Y + Math.sin(b) * r * MY, (0.6 + 0.8 * rnd(seed, j + tur + 60)) * y, k * Math.min(1, sic * 1.6), FX.ISIK, 0, (j & 1) > 0, 1.15, 0);
     }
     if (bitis < 1) return;
     // Alanın üstünde alçak, dağınık is
@@ -620,21 +675,25 @@ export class YetenekFx {
   // ================================================================ Nara, Boru, Sancak, fetih: yerde koşan hava
 
   _nefesCiz(s) {
-    const { alt, ust } = this, K = this.doku.klip, t = s.t, X = s.x, Y = s.y, r = s.r, seed = s.seed, tur = s.tur, cephe = ease(clamp01(t / (tur === 2 ? 0.35 : 0.6)));
-    const ot = tur === 0 ? 0.6 : tur === 3 ? 0.55 : 0.36, son = clamp01((s.dur - t) / 0.7), az = calm?.matches ? 0.5 : 1;
+    const { alt, ust } = this, K = this.doku.klip, t = s.t, X = s.x, Y = s.y, r = s.r, seed = s.seed, tur = s.tur, cephe = ease(clamp01(t / (tur === 2 ? 0.32 : 0.42))), sol = 1 - yumusak(0.18, tur === 3 ? 1.5 : 1.02, t);      // sol: dalga geçince toz çabuk açılır
+    const ot = tur === 0 ? 0.6 : tur === 3 ? 0.55 : 0.36, son = clamp01((s.dur - t) / 0.9), az = calm?.matches ? 0.5 : 1;
     // Ot dışa yatar: iz cepheyle büyür. Karda ot yok, savrulan kar vardır
     if (this.kar < 0.6) for (let i = 0; i < 2; i++) {
       const p = clamp01(cephe * 1.15 - i * 0.3), e = r * (0.5 + 0.5 * i) * (0.4 + 0.6 * p);
       if (p > 0) alt.renk(this.ot, ot * p * son * (1 - this.kar)).ayar(FX.ESYA).klip(K.ezik, (i + (seed % 2 < 1 ? 1 : 0)) % 2, X, Y, e / K.ezik.r, 1, i > 0);
     }
-    const guc = tur === 0 ? 1 : tur === 2 ? 0.95 : 0.72;
+    const guc = tur === 0 ? 1 : tur === 2 ? 0.95 : 0.85, hd = tur === 2 ? 0.95 : tur === 3 ? 1.4 : 0.95;
     const vurus = tur === 0 ? 3 : tur === 1 ? 2 : 1;            // ses art arda çarpar
-    for (let i = 0; i < vurus; i++) this._kl(ust, K.sok, t - i * 0.13, 0.62, X, Y, r * (1 - i * 0.14) / K.sok.r, (0.8 - i * 0.16) * (0.4 + 0.6 * guc) * (1 - 0.5 * this.gece) * az, FX.ISIK, 0, 0xf2e6cc, (i & 1) > 0);
-    this._kl(ust, K.toz_halka, t, tur === 2 ? 1.05 : 1.45, X, Y, r / K.toz_halka.r, 0.5 * guc, FX.TOZ, 0, BEYAZ, seed % 2 < 1);
-    this._kl(ust, K.toz_halka, t - 0.07, tur === 2 ? 1 : 1.4, X, Y, r * 0.9 / K.toz_halka.r, 0.26 * guc, FX.TOZ, 0, BEYAZ, seed % 2 >= 1, 1.06);
-    if (tur === 0) this._kl(ust, K.toz_halka, t - 0.2, 1.2, X, Y, r * 0.62 / K.toz_halka.r, 0.32, FX.TOZ, 0, BEYAZ, seed % 2 < 1);
-    this._tozlar(ust, X, Y, r * cephe, this._adet(tur === 2 ? 8 : 18), t - 0.02, s.dur - 0.25, tur === 2 ? 1.1 : 1.5, 0.45 * guc, seed);
-    if (tur < 2) this._tozlar(ust, X, Y, 1.1 + 1.6 * cephe, this._adet(7), t, 0.9, 1.5, 0.7 * guc, seed + 5);            // atın ayağı dibinden kalkan toz
+    if (sol > 0) {
+      this._kl(ust, K.toz_halka, t, hd, X, Y, r / K.toz_halka.r, 0.95 * guc * sol, FX.TOZ, 0, BEYAZ, seed % 2 < 1);
+      this._kl(ust, K.toz_halka, t - 0.05, hd, X, Y, r * 0.93 / K.toz_halka.r, 0.45 * guc * sol, FX.TOZ, 0, BEYAZ, seed % 2 >= 1, 1.05);
+      if (tur === 0) this._kl(ust, K.toz_halka, t - 0.16, 0.85, X, Y, r * 0.66 / K.toz_halka.r, 0.4 * sol, FX.TOZ, 0, BEYAZ, seed % 2 < 1);
+      // Cepheyle koşan küçük bulutlar: yalnız ön kenarda, içerisi açık kalır
+      this._tozlar(ust, X, Y, r * (0.12 + 0.88 * cephe), this._adet(tur === 2 ? 9 : 20), t, 0.9, tur === 2 ? 0.9 : 1.05, 0.6 * guc * sol, seed);
+      if (tur < 2) this._tozlar(ust, X, Y, 1 + 0.8 * cephe, this._adet(5), t, 0.55, 1.1, 0.5 * guc * sol, seed + 5);      // atın ayağı dibinden kalkan toz
+    }
+    // Basınç cephesi: tozun önünde koşan parlak kenar, ilk anda en güçlü
+    for (let i = 0; i < vurus; i++) this._kl(ust, K.sok, t - i * 0.12, 0.5, X, Y, r * (1.02 - i * 0.13) / K.sok.r, (1 - i * 0.2) * guc * (1 - 0.45 * this.gece) * az, FX.ISIK, 0.5, 0xfff3da, (i & 1) > 0);
     if (this.kucuk) {                                         // cepheyle savrulan toprak ve ot
       const n = this._adet(tur === 0 ? 7 : 4);
       for (let i = 0; i < n; i++) {
@@ -675,9 +734,9 @@ export class YetenekFx {
       if (!u || !u.spr.visible) continue;
       const dx = u.curX - s.x, dy = u.curY - s.y, d = Math.sqrt(dx * dx + dy * dy), t = s.t - d / s.r * 0.22, buyuk = u.heroic ? 1.3 : 1, sag = d > 4 ? dx / d : 0;
       if (t < 0) continue;
-      const cik = clamp01((s.dur - 0.3 - s.t) / 0.28), f = Math.min(son, t / 0.24 * son), a = Math.min(1, t / 0.06) * cik, n = u.heroic ? 7 : 1, y = Math.min(1.6, this.yakin) * (u.heroic ? 0.92 : 0.7);
+      const cik = clamp01((s.dur - 0.3 - s.t) / 0.28), f = Math.min(son, t / 0.24 * son), a = Math.min(1, t / 0.06) * cik, n = u.heroic ? 7 : 1, y = Math.min(1.6, this.yakin) * (u.heroic ? 0.8 : 0.42);
       for (let j = 0; j < n; j++) {
-        const o = j - (n - 1) / 2, x = u.curX + sag * 10 + o * KALKAN_EN * MX * y, z = u.curY + 13 * buyuk + (u.heroic ? 26 - o * o * 4.5 : 0) + (1 - cik) * 16, g = Math.max(0, f - Math.abs(o) * 0.7);
+        const o = j - (n - 1) / 2, x = u.curX + (u.heroic ? 0 : sag * 8) + o * KALKAN_EN * MX * y, z = u.curY + (u.heroic ? 55 - o * o * 4.5 : 17) + (1 - cik) * 16, g = Math.max(0, f - Math.abs(o) * 0.7);
         if (cik > 0) ust.renk(BEYAZ, a).ayar(FX.ESYA).klip(c, g, x, z, y);
         if (t < 0.34 && t > 0.1) this._leke(ust, x + (t - 0.22) * 120 * y, z - 40 * y, 0.26 * y, 0xe8f2ff, 0.42 * Math.sin((t - 0.1) / 0.24 * Math.PI));     // çelikte kayan kısa parıltı
       }
@@ -685,7 +744,7 @@ export class YetenekFx {
     }
     // Kalkanlar yere birlikte vurur: tok bir çelik ışığı ve alçak toz
     const az = calm?.matches ? 0.5 : 1;
-    this._kl(ust, K.toz_halka, s.t - 0.1, 1.1, s.x, s.y, s.r / MX * 0.5 / K.toz_halka.r, 0.75);
+    this._kl(ust, K.toz_halka, s.t - 0.1, 1.1, s.x, s.y, s.r / MX * 0.5 / K.toz_halka.r, 0.55 * (1 - yumusak(0.35, 1.1, s.t)));
     this._kl(ust, K.sok, s.t - 0.1, 0.45, s.x, s.y, s.r / MX * 0.62 / K.sok.r, 0.4 * az, FX.ISIK, 0, 0xdde8f4);
     if (s.t < 0.42) this._leke(ust, s.x, s.y + 10, 3, 0xd6e4f2, 0.14 * Math.sin(s.t / 0.42 * Math.PI) * az);
   }
@@ -731,8 +790,9 @@ export class YetenekFx {
         this._kl(ust, this.doku.klip.kor, f - tur, 1, x + Math.cos(b) * m * MX, y + Math.sin(b) * m * MY, 0.75, 0.5 * a * ac, FX.ISIK, 0, 0xffe0a0, (i & 1) > 0);
       }
       const s = 1.12 * Math.min(2.2, this.yakin);
-      this._bayrak(x, y, s, renk, a, (x * 0.01) % 7, ini);
-      if (yeni) { this._kl(ust, this.doku.klip.tas, A.t - 0.12, 0.8, x, y, 0.95, 1, FX.ESYA); this._kl(ust, this.doku.klip.toz_puf, A.t - 0.12, 1, x, y, 1.7, 0.85); }
+      const px = x + 1.05 * s * MX, py = y - 0.15 * MY;         // alanın merkezi komutanın durduğu yerdir: direk gövdesinden geçmesin diye yanına çizilir
+      this._bayrak(px, py, s, renk, a, (x * 0.01) % 7, ini);
+      if (yeni) { this._kl(ust, this.doku.klip.tas, A.t - 0.12, 0.8, px, py, 0.95, 1, FX.ESYA); this._kl(ust, this.doku.klip.toz_puf, A.t - 0.12, 0.8, px, py, 1.3, 0.8); }
     }
   }
 
