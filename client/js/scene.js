@@ -13,13 +13,12 @@ import { setSoundscape } from './sfx.js';
 import { ContinentTileStreamer } from './mapTiles.js';
 import { DayNight } from './daynight.js';
 import { Deniz } from './deniz.js';
-import { computeTacticalSlots } from './tactics.js';
 import { tickUnitFeel } from './battlefeel.js';
 import { QuadGfx } from './worldfx.js';
 import { hizlandir, pisir } from './scene/gpu.js';
 import { hizliGoruntu, dokulariGeriYukle, portreler, kare, ilerle } from './acilis.js';
 import {
-  WORLD_SCALE, ISO_ELLIPSE, UNIT_PPU, FORM_ISO_Y, createTeamColorPipeline, queueSpriteMips, HERO_KINDS, dirToFace, isCamp, CAMP_KIND,
+  WORLD_SCALE, ISO_ELLIPSE, UNIT_PPU, createTeamColorPipeline, queueSpriteMips, HERO_KINDS, dirToFace, isCamp, CAMP_KIND,
 } from './scene/base.js';
 import world from './scene/world.js';
 import borders from './scene/borders.js';
@@ -27,6 +26,7 @@ import structures from './scene/structures.js';
 import build from './scene/build.js';
 import units from './scene/units.js';
 import combat from './scene/combat.js';
+import { emirMixin } from './scene/emir.js';
 import fpbridge from './scene/fpbridge.js';
 import camera from './scene/camera.js';
 import select from './scene/select.js';
@@ -73,7 +73,6 @@ export class BlitzScene extends Phaser.Scene {
     this.overlayGfx = null;
     this.pulseGfx = null;
     this.gridGfx = null;
-    this.fxGfx = null;
     this.tetherG = null;
     this.holdRing = null;
 
@@ -266,7 +265,6 @@ export class BlitzScene extends Phaser.Scene {
     this._initLivingAtmosphere();
 
     // Her karede yeniden çizilen katmanlar QuadGfx'tir: üçgenler hazır diziye yazılır, bellek ayrılmaz (worldfx.js)
-    this.fxGfx = new QuadGfx(this, 8500);
     this.unitUiGfx = new QuadGfx(this, 8550);
     this.demolishGfx = this.add.graphics().setDepth(4995);
     this.tetherG = this.add.graphics().setDepth(8600).setVisible(false);
@@ -562,9 +560,6 @@ export class BlitzScene extends Phaser.Scene {
       }
       if (frozen) u.spr.anims.timeScale = 0.02;
       if (time < (u.dustUntil || 0) && Math.random() < 0.5) this.spawnBurst(u.curX, u.curY, 0xcdb98f, 2);
-      if (u.cry && uig && camZoom >= 0.16) {
-        uig.lineStyle(2, 0xfbbf24, 0.4 + 0.3 * Math.sin(time * 0.012 + u.id)).strokeEllipse(u.curX, u.curY + 2, 36, 36 * ISO_ELLIPSE);
-      }
 
       // Sıfır gürültülü 24×3.5 px mikro can çubuğu:
       // - Sancak şifası / can yükselirken YEŞİL (animasyonlu artış)
@@ -648,9 +643,6 @@ export class BlitzScene extends Phaser.Scene {
 
     this._updateStrategicArmyMarkers(camZoom, time);
     this._updateUpgradeBadges(camZoom, time);
-    if (uig && store.mode === 'playing' && camZoom >= 0.16) {
-      this._drawRallyPennant(uig, time, camZoom);
-    }
 
     // Hasarlı yapı & Kurt İni can çubukları
     if (uig && camZoom >= 0.22) {
@@ -678,80 +670,7 @@ export class BlitzScene extends Phaser.Scene {
       }
     }
 
-    // ---- Emir nişanları: odak hedefi, yetenek alanı, mevzi okları (ok, iz, kıvılcım, ceset: scene/combat.js havuzu) ----
-    this.fxGfx.clear();
-    if (this.focusTargetFx) {
-      const f = this.focusTargetFx;
-      f.t += dtSec;
-      if (f.t >= f.dur) {
-        this.focusTargetFx = null;
-      } else {
-        if (f.kind === 'unit') {
-          const liveU = this.unitSprites.get(f.id);
-          if (liveU && liveU.spr.visible) { f.wx = liveU.curX; f.wy = liveU.curY; }
-        }
-        const fade = Math.min(1, (1 - f.t / f.dur) * 1.6);
-        const pulse = 0.5 + 0.5 * Math.sin(f.t * 14);
-        const invZ = Phaser.Math.Clamp(1 / camZoom, 0.9, 2.3);
-        const rw = (f.r + pulse * 6) * 2;
-        const rh = rw * ISO_ELLIPSE;
-        this.fxGfx.fillStyle(0xff4d42, 0.10 * fade).fillEllipse(f.wx, f.wy + 2, rw, rh);
-        this.fxGfx.lineStyle(2.4 * invZ, 0xff4d42, 0.92 * fade).strokeEllipse(f.wx, f.wy + 2, rw, rh);
-        this.fxGfx.lineStyle(1.5 * invZ, 0xfcd34d, 0.85 * fade).strokeEllipse(f.wx, f.wy + 2, rw * 0.64, rh * 0.64);
-        // Tepeden inen keskin odak V-oku (sıfır ◆ elmas, sıfır emoji!)
-        const bob = Math.sin(f.t * 12) * 5;
-        const tipY = f.wy - f.topOff + bob;
-        const aw = 9 * invZ, ah = 10 * invZ;
-        this.fxGfx.lineStyle(3.2 * invZ, 0x070d14, 0.65 * fade);
-        this.fxGfx.beginPath();
-        this.fxGfx.moveTo(f.wx - aw, tipY - ah);
-        this.fxGfx.lineTo(f.wx, tipY);
-        this.fxGfx.lineTo(f.wx + aw, tipY - ah);
-        this.fxGfx.strokePath();
-        this.fxGfx.lineStyle(2.2 * invZ, 0xff6b58, 0.96 * fade);
-        this.fxGfx.beginPath();
-        this.fxGfx.moveTo(f.wx - aw, tipY - ah);
-        this.fxGfx.lineTo(f.wx, tipY);
-        this.fxGfx.lineTo(f.wx + aw, tipY - ah);
-        this.fxGfx.strokePath();
-      }
-    }
-
-    if (store.abilityAim) this._drawAbilityAim();
-
-    // 0 ms anlık yönlü izometrik V-okları (chevrons) ve ön cephe yayı (900 ms yumuşak sönümlü)
-    for (let i = this.ghostArcs.length - 1; i >= 0; i--) {
-      const ga = this.ghostArcs[i];
-      ga.t += dtSec;
-      if (ga.t >= ga.dur) { this.ghostArcs.splice(i, 1); continue; }
-      const p = ga.t / ga.dur;
-      const a = (1 - p) * (1 - p * 0.35);
-      this._drawFrontArc(this.fxGfx, ga, a);
-    }
-    for (let i = this.ghostSlots.length - 1; i >= 0; i--) {
-      const gs = this.ghostSlots[i];
-      gs.t += dtSec;
-      if (gs.t >= gs.dur) { this.ghostSlots.splice(i, 1); continue; }
-      const p = gs.t / gs.dur;
-      const a = (1 - p) * (1 - p * 0.38);
-      const sc = 0.88 + Math.sin(Math.min(1, p * 4.2) * Math.PI * 0.5) * 0.12;
-      this._drawDirectionalSlot(this.fxGfx, gs, a, sc);
-    }
-
-    // Canlı Cephe Açısı Döndürme (>185 ms basılı tut + sürükle veya sağ tık + sürükle)
-    if (this.formAim && store.selectedUnitIds.size > 0) {
-      const selList = this._getSelectedUnitSprites();
-      if (selList.length > 0) {
-        const liveSlots = computeTacticalSlots(selList, this.formAim.wx, this.formAim.wy, this.formAim.fx, this.formAim.fy, { scale: WORLD_SCALE });
-        if (liveSlots.arcInfo) this._drawFrontArc(this.fxGfx, liveSlots.arcInfo, 0.96);
-        for (const ls of liveSlots) this._drawDirectionalSlot(this.fxGfx, ls, 0.95, 1.0);
-        if (this.formAim.aimed) {
-          const ax1 = this.formAim.wx + this.formAim.fx * 95;
-          const ay1 = this.formAim.wy + this.formAim.fy * 95 * FORM_ISO_Y;
-          this.fxGfx.lineStyle(2.2, 0xe5c168, 0.65).lineBetween(this.formAim.wx, this.formAim.wy, ax1, ay1);
-        }
-      }
-    }
+    // Emir ve hamle gösterimi: scene/emir.js · yetenek nişanı: scene/nisan.js · yetenek etkisindeki askerler: scene/koruma.js (kare sonunda, combat.js → kit)
 
     this.pulsePhase += dtSec * 2.4;
     this.pulseGfx.clear();
@@ -897,6 +816,6 @@ export class BlitzScene extends Phaser.Scene {
 }
 
 // Sahnenin konu dosyaları: yöntemler sınıfın kendi yöntemi gibi davranır
-for (const part of [world, borders, structures, build, units, combat, fpbridge, camera, select, cevre]) {
+for (const part of [world, borders, structures, build, units, combat, emirMixin, fpbridge, camera, select, cevre]) {
   for (const k of Object.keys(part)) Object.defineProperty(BlitzScene.prototype, k, { value: part[k], writable: true, configurable: true });
 }

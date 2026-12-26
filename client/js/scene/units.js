@@ -267,7 +267,7 @@ export default {
           hp: u.hp, mhp: u.mhp, state: u.s || 'idle', squad: u.sq || 0,
           stance: u.st || 'a',
           winterSick: !!u.wk,
-          heroic: isHeroKind(u.t), cry: !!u.cr,
+          heroic: isHeroKind(u.t), cry: !!u.cr, wall: !!u.sw, ral: !!u.ral,
           vetLvl: u.vl || 1,
           hs: u.hs || 0,
           hpShown: u.hp,
@@ -313,7 +313,7 @@ export default {
         rec.squad = u.sq || 0;
         rec.stance = u.st || 'a';
         rec.winterSick = !!u.wk;
-        rec.cry = !!u.cr;
+        rec.cry = !!u.cr; rec.wall = !!u.sw; rec.ral = !!u.ral;
         rec.vetLvl = u.vl || 1;
         rec.hs = u.hs || 0;
         const fx = u.fx || 0, fy = u.fy || 0;

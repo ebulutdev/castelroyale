@@ -3,16 +3,18 @@ import { store, IS_MOBILE } from '../store.js';
 import { UnitArt } from '../unitfx.js';
 import { TH2 } from '../iso.js';
 import { sfx, battleSound } from '../sfx.js';
-import { computeTacticalSlots } from '../tactics.js';
 import { heavyHit, knockCorpse, tickCorpse } from '../battlefeel.js';
 import { QuadGfx, SlotPool } from '../worldfx.js';
 import { YetenekFx } from './yetenekfx.js';
-import { WORLD_SCALE, ISO_ELLIPSE, FORM_ISO_Y, UNIT_LABELS, HERO_KINDS, KIND_SCALE, FX_UNIT, FX_HEAVY, FX_WILD } from './base.js';
+import { Nisan } from './nisan.js';
+import { Emir } from './emir.js';
+import { Koruma } from './koruma.js';
+import { WORLD_SCALE, UNIT_LABELS, KIND_SCALE, FX_UNIT, FX_HEAVY, FX_WILD } from './base.js';
 
 // ---------------------------------------------------------------- geçici efektler
 // Hepsi sabit boyutlu havuzdan (worldfx.js → SlotPool), hepsi tek QuadGfx katmanında: olay ve kare başına nesne üretilmez.
 // Havuz doluysa en eskisi geri kullanılır. Ceset, Phaser sprite'ıdır: yok edilmez, gizlenir.
-const CAP = IS_MOBILE ? { arrow: 90, slash: 40, spark: 120, ring: 20, text: 16, corpse: 28 } : { arrow: 220, slash: 110, spark: 340, ring: 40, text: 32, corpse: 72 };
+const CAP = IS_MOBILE ? { arrow: 90, slash: 40, spark: 120, text: 16, corpse: 28 } : { arrow: 220, slash: 110, spark: 340, text: 32, corpse: 72 };
 const FALL = 240;               // kıvılcımın düşüş ivmesi (px/sn²)
 const CORPSE_SEC = 4, CORPSE_FADE = 1.2;
 const PAD = 240;                // görüş payı: olayın işlenmesi için
@@ -31,28 +33,30 @@ function near(wx, wy) {
 function kit(scene) {
   if (scene._fxKit) return scene._fxKit;
   const k = scene._fxKit = {
-    g: new QuadGfx(scene, 8501),                 // ok, iz, kıvılcım, halka, nişan
+    g: new QuadGfx(scene, 8501),                 // ok, iz, kıvılcım
     words: new QuadGfx(scene, 8950),             // yüzen yazı: her şeyin üstünde
     arrows: new SlotPool(CAP.arrow, () => ({ kind: 0, x0: 0, y0: 0, x1: 0, y1: 0, arc: 0, t: 0, dur: 0 })),        // kind 0 ok, 1 ateşli ok, 2 kaya
     slashes: new SlotPool(CAP.slash, () => ({ x: 0, y: 0, ang: 0, wolf: false, t: 0 })),
     sparks: new SlotPool(CAP.spark, () => ({ x: 0, y: 0, vx: 0, vy: 0, col: 0, r: 0, t: 0, dur: 0 })),
-    rings: new SlotPool(CAP.ring, () => ({ x: 0, y: 0, r: 0, col: 0, t: 0, dur: 0 })),                            // emir ve olay nişanı (spawnRipple)
     texts: new SlotPool(CAP.text, () => ({ x: 0, y: 0, str: '', col: 0, t: 0 })),
     corpses: new SlotPool(CAP.corpse, () => ({ spr: null, t: 0, kx: 0, ky: 0, x0: 0, y0: 0 })),
     yetenek: new YetenekFx(scene),               // komutan yetenekleri: kendi iki katmanı ve dokuları (yetenekfx.js)
+    koruma: new Koruma(scene),                   // etki altındaki askerler: kalkan, nara, boru, şifa
+    emir: new Emir(scene),                       // emir ve hamle gösterimi, toplanma sancağı
+    nisan: new Nisan(scene),                     // yetenek nişanı
     strikers: [],                                                                                                  // vuruş klibi darbeye kilitli birimler
   };
-  const ev = scene.events, clear = () => { k.g.clear(); k.yetenek.silKare(); }, tick = (_, delta) => { paceStrikes(k, scene.time.now); dropUnnamed(scene); drawFx(scene, k, Math.min(0.05, delta / 1000)); };
+  const ev = scene.events, clear = () => { k.g.clear(); k.yetenek.silKare(); k.koruma.sil(); k.emir.sil(); k.nisan.sil(); }, tick = (_, delta) => { paceStrikes(k, scene.time.now); dropUnnamed(scene); drawFx(scene, k, Math.min(0.05, delta / 1000)); };
   // Çizim karenin sonunda: birimlerin yeni yeri belli olduktan sonra. Kare içinde nişan çizenler (sancak, mevzi) aynı katmana yazar
   ev.on('preupdate', clear); ev.on('postupdate', tick);
-  ev.once('shutdown', () => { ev.off('preupdate', clear); ev.off('postupdate', tick); k.yetenek.birak(); scene._fxKit = null; });
+  ev.once('shutdown', () => { ev.off('preupdate', clear); ev.off('postupdate', tick); k.yetenek.birak(); k.koruma.birak(); k.emir.birak(); k.nisan.birak(); scene._fxKit = null; });
   return k;
 }
 
 function clearFx(k) {
-  for (const p of [k.arrows, k.slashes, k.sparks, k.rings, k.texts]) p.clear();
+  for (const p of [k.arrows, k.slashes, k.sparks, k.texts]) p.clear();
   for (const c of k.corpses.items) if (c.live) hideCorpse(k, c);
-  k.yetenek.temizle();
+  k.yetenek.temizle(); k.koruma.temizle(); k.emir.temizle(); k.nisan.temizle();
   k.g.clear(); k.words.clear();
   k.strikers.length = 0;
 }
@@ -107,17 +111,7 @@ function drawFx(scene, k, dt) {
   const cam = scene.cameras.main, v = cam.worldView, g = k.g, x0 = v.x - 160, x1 = v.right + 160, y0 = v.y - 160, y1 = v.bottom + 160;
   const small = cam.zoom >= (IS_MOBILE ? 0.24 : 0.18);      // çok uzakta piksel altı kalan küçük efektler çizilmez
 
-  k.yetenek.ciz(dt);
-
-  if (k.rings.count) for (let i = 0; i < CAP.ring; i++) {
-    const s = k.rings.items[i];
-    if (!s.live) continue;
-    s.t += dt;
-    if (s.t >= s.dur) { k.rings.drop(s); continue; }
-    if (s.x + s.r < x0 || s.x - s.r > x1 || s.y + s.r < y0 || s.y - s.r > y1) continue;
-    const p = s.t / s.dur, w = 28 + p * 96;
-    g.lineStyle(3.6 * (1 - p), s.col, (1 - p) * 0.88).strokeEllipse(s.x, s.y, w, w * ISO_ELLIPSE);
-  }
+  k.yetenek.ciz(dt); k.koruma.ciz(dt); k.emir.ciz(dt); k.nisan.ciz(dt);
 
   if (k.arrows.count) for (let i = 0; i < CAP.arrow; i++) {
     const s = k.arrows.items[i];
@@ -200,21 +194,6 @@ function drawFx(scene, k, dt) {
   }
 }
 
-/** Kırlangıç kuyruklu flama: gölge, kumaş, kenar. (x, y) direğe bağlı üst köşe */
-function flag(g, x, y, w, h, wave, color, line, edge) {
-  const ax = x + w, ay = y + h * 0.226 + wave * 0.7, bx = x + w * 0.75, by = y + h * 0.548 + wave * 0.5, cy = y + h * 0.87 + wave;
-  for (let pass = 0; pass < 2; pass++) {
-    const o = pass ? 0 : 1.5, u = pass ? 0 : 1.7;
-    if (pass) g.fillStyle(color, 0.94); else g.fillStyle(0x070d14, 0.45);
-    g.fillTriangle(x + o, y + u, ax + o, ay + u, bx + o, by + u);
-    g.fillTriangle(x + o, y + u, bx + o, by + u, ax + o, cy + u);
-    g.fillTriangle(x + o, y + u, ax + o, cy + u, x + o, y + h + u);
-  }
-  g.lineStyle(line, edge, 0.93).beginPath();
-  g.moveTo(x, y); g.lineTo(ax, ay); g.lineTo(bx, by); g.lineTo(ax, cy); g.lineTo(x, y + h);
-  g.closePath(); g.strokePath();
-}
-
 /** Ölen birimin yerine düşen beden */
 /** Bu pakette silinen birimin son hâli (units.js → _gone); listeden çıkar */
 function lastPose(scene, id) {
@@ -267,6 +246,9 @@ export default {
   /** Efekt takımı ve yetenek dokuları ilk yetenekte değil maça girerken kurulur (heroBar.js) */
   _warmAbilityFx() { kit(this); },
 
+  /** Efekt takımı (emir.js, nisan.js, koruma.js dışarıdan buradan ulaşır) */
+  _fxTakim() { return kit(this); },
+
   handleCombatEvents(events) {
     if (this._fpAsleep) { this._fpNotify(events); return; }
     const cam = this.cameras.main, k = kit(this);
@@ -275,6 +257,7 @@ export default {
     for (let i = 0; i < events.length; i++) {
       const ev = events[i];
       this._heroCast?.(ev);                                   // komutanın yetenek klibi (units.js)
+      if (k.koruma.olay(ev)) continue;
       if (ev.type === 'proj') {
         const x0 = ev.x0 * WORLD_SCALE, y0 = ev.y0 * WORLD_SCALE - 34;
         const x1 = ev.x1 * WORLD_SCALE, y1 = ev.y1 * WORLD_SCALE - 22;
@@ -402,8 +385,6 @@ export default {
           this._playSfxThrottled('crumble', 350);
         }
         store.onStructFall?.(ev);
-      } else if (ev.type === 'arrowBlock') {
-        this.spawnBurst(ev.x * WORLD_SCALE, ev.y * WORLD_SCALE - 24, 0xffe4a0, 3);
       } else if (k.yetenek.olay(ev)) {
         continue;
       } else if (ev.type === 'underAttack') {
@@ -500,11 +481,6 @@ export default {
     this._cancelSelBox();
   },
 
-  spawnRipple(wx, wy, color = 0xf0c563) {
-    const s = kit(this).rings.take();
-    s.x = wx; s.y = wy; s.r = 62; s.col = color; s.t = 0; s.dur = 0.48;
-  },
-
   spawnBurst(wx, wy, color = 0xd8b47c, count = 8) {
     // Ekran dışındaki kıvılcımlar hiç üretilmez; mobilde ve kalabalık savaşta parçacık sayısı sınırlı
     const v = this.cameras.main.worldView;
@@ -516,167 +492,6 @@ export default {
       const sp = 35 + Math.random() * 85;
       const s = pool.take();
       s.x = wx; s.y = wy; s.vx = Math.cos(a) * sp; s.vy = Math.sin(a) * sp - 40; s.col = color; s.t = 0; s.dur = 0.35 + Math.random() * 0.2; s.r = 3 + Math.random() * 3;
-    }
-  },
-
-  spawnFormationPreview(wx, wy, fx, fy, { tight = false, dur = 0.90 } = {}) {
-    const selList = this._getSelectedUnitSprites();
-    if (!selList.length) return;
-    const slots = computeTacticalSlots(selList, wx, wy, fx, fy, { tight, scale: WORLD_SCALE });
-    this.ghostSlots = slots.map((s) => ({
-      wx: s.wx, wy: s.wy, kind: s.kind, role: s.role, fx: s.fx, fy: s.fy, t: 0, dur,
-    }));
-    if (slots.arcInfo) {
-      this.ghostArcs.push({ ...slots.arcInfo, t: 0, dur });
-    }
-  },
-
-  /** Nişan alınan komutan yeteneğinin önizlemesi (heroBar.js → drawAim): dokular geldiyse kazınmış iz, yoksa düz çizgi */
-  _drawAbilityAim() { const k = kit(this); store.drawAbilityAim?.(this, k.yetenek.nisan() || k.g); },
-
-  /** Yönlü izometrik mevzi elipsi + bakış açısını gösteren V-oku (chevron) */
-  _drawDirectionalSlot(g, gs, a, sc = 1.0) {
-    g = kit(this).g;
-    const roleCol = gs.role === 'command' ? 0xfff0b0 : gs.role === 'back' ? 0x9ec5e8 : gs.role === 'flank' ? 0xe89b48 : 0xe5c168;
-    const isBig = gs.kind === 'knight' || gs.kind === 'paladin' || HERO_KINDS.has(gs.kind);
-    const rw = (HERO_KINDS.has(gs.kind) ? 46 : isBig ? 36 : 28) * sc;
-    const rh = rw * ISO_ELLIPSE;
-    g.fillStyle(roleCol, a * 0.13).fillEllipse(gs.wx, gs.wy, rw, rh);
-    g.lineStyle(2.4, 0x070d14, a * 0.45).strokeEllipse(gs.wx, gs.wy + 1, rw + 1, rh + 1);
-    g.lineStyle(1.6, roleCol, a * 0.78).strokeEllipse(gs.wx, gs.wy, rw, rh);
-
-    const fx = gs.fx || 0, fy = gs.fy || 1;
-    const rx = -fy, ry = fx;
-    const chL = (isBig ? 10.5 : 8.6) * sc;
-    const chW = (isBig ? 9.0 : 7.4) * sc;
-    const tipX = gs.wx + fx * chL;
-    const tipY = gs.wy + fy * chL * ISO_ELLIPSE;
-    const lX = gs.wx + (-fx * chL * 0.46 - rx * chW);
-    const lY = gs.wy + (-fy * chL * 0.46 - ry * chW) * ISO_ELLIPSE;
-    const rX = gs.wx + (-fx * chL * 0.46 + rx * chW);
-    const rY = gs.wy + (-fy * chL * 0.46 + ry * chW) * ISO_ELLIPSE;
-
-    g.lineStyle(3.2, 0x070d14, a * 0.56);
-    g.beginPath(); g.moveTo(lX, lY + 1); g.lineTo(tipX, tipY + 1); g.lineTo(rX, rY + 1); g.strokePath();
-    g.lineStyle(2.0, roleCol, a * 0.96);
-    g.beginPath(); g.moveTo(lX, lY); g.lineTo(tipX, tipY); g.lineTo(rX, rY); g.strokePath();
-  },
-
-  /** Ön hattın önünde fırçalanmış altın cephe yayı ve merkez hücum oku */
-  _drawFrontArc(g, arc, a) {
-    const { cx, cy, fx, fy, frontDep, halfW } = arc, rightX = -fy, rightY = fx;
-    g = kit(this).g;
-    for (let pass = 0; pass < 2; pass++) {              // koyu gölge, sonra altın çizgi
-      if (pass) g.lineStyle(2.1, 0xe5c168, a * 0.92); else g.lineStyle(3.8, 0x070d14, a * 0.48);
-      g.beginPath();
-      for (let s = 0; s <= 12; s++) {
-        const t = -1 + s / 6, lat = t * halfW, dep = frontDep + (1 - t * t) * 18;
-        const x = cx + rightX * lat + fx * dep, y = cy + (rightY * lat + fy * dep) * FORM_ISO_Y + (pass ? 0 : 1.5);
-        if (s) g.lineTo(x, y); else g.moveTo(x, y);
-      }
-      g.strokePath();
-    }
-    const mx = cx + fx * (frontDep + 18), my = cy + fy * (frontDep + 18) * FORM_ISO_Y;
-    const tipX = mx + fx * 12, tipY = my + fy * 12 * ISO_ELLIPSE;
-    const w1X = mx + (-fx * 4 - rightX * 8.5), w1Y = my + (-fy * 4 - rightY * 8.5) * ISO_ELLIPSE;
-    const w2X = mx + (-fx * 4 + rightX * 8.5), w2Y = my + (-fy * 4 + rightY * 8.5) * ISO_ELLIPSE;
-    g.lineStyle(2.2, 0xfff0c2, a * 0.96);
-    g.beginPath(); g.moveTo(w1X, w1Y); g.lineTo(tipX, tipY); g.lineTo(w2X, w2Y); g.strokePath();
-  },
-
-  /** Kraliyet Toplanma Meydanı Sancağı (Rally Pennant) — izometrik taban + dalgalanan hanedan flaması */
-  _drawRallyPennant(g, time, camZoom) {
-    const me = store.players?.[store.myPlayerId];
-    if (!me || !Number.isFinite(me.rallyWx) || !Number.isFinite(me.rallyWy) || (me.rallyWx === 0 && me.rallyWy === 0)) return;
-    const rx = me.rallyWx * WORLD_SCALE;
-    const ry = me.rallyWy * WORLD_SCALE;
-    const fx = Number.isFinite(me.rallyFx) ? me.rallyFx : 0;
-    const fy = Number.isFinite(me.rallyFy) ? me.rallyFy : 1;
-    const kCol = colorInt(me.color || '#3b82f6');
-    g = kit(this).g;
-
-    let castleSelected = false;
-    if (store.selectedStructIds.size === 1) for (const s of store.structures) if (s.code === 99 && s.ownerId === store.myPlayerId && store.selectedStructIds.has(s.id)) castleSelected = true;
-    const activePulse = store.rallyPlacementMode || castleSelected;
-    const pulse = 0.5 + 0.5 * Math.sin(time * 0.005);
-
-    // Şifa artık halka ile değil, sancağın bölgesinin tamamında geçerli ve sancak/karakolun sıcak ışığıyla hissettirilir.
-    // Yalnız buz üstünde kırmızı soğuk uyarısı kalır (tehlike bilgisi).
-    const healRadWorld = (store.config?.mechanics?.RALLY_HEAL_RADIUS || 85) * WORLD_SCALE;
-    const isIce = me.rallyTerrain === 'ice';
-    if (isIce) {
-      const auraAlpha = activePulse ? (0.09 + pulse * 0.05) : (0.045 + pulse * 0.025);
-      const strokeAlpha = activePulse ? (0.48 + pulse * 0.22) : (0.24 + pulse * 0.12);
-      g.fillStyle(0xef4444, auraAlpha).fillEllipse(rx, ry, healRadWorld * 2, healRadWorld * 2 * ISO_ELLIPSE);
-      g.lineStyle(1.8, 0xef4444, strokeAlpha).strokeEllipse(rx, ry, healRadWorld * 2, healRadWorld * 2 * ISO_ELLIPSE);
-    } else {
-      // Sıcak altın ışık havuzu (katmanlı, kenarsız; halka çizgisi yok)
-      for (let li = 0; li < 3; li++) {
-        const rr = (30 + li * 14) * (1 + 0.05 * pulse);
-        g.fillStyle(0xffc46b, (0.07 - li * 0.02) * (0.8 + 0.4 * pulse)).fillEllipse(rx, ry, rr * 2, rr * 2 * ISO_ELLIPSE);
-      }
-    }
-
-    if (activePulse) {
-      const aw = 68 + pulse * 14;
-      g.fillStyle(0xe5c168, 0.10 + pulse * 0.08).fillEllipse(rx, ry, aw, aw * ISO_ELLIPSE);
-      g.lineStyle(2.0, 0xf5d482, 0.55 + pulse * 0.35).strokeEllipse(rx, ry, aw, aw * ISO_ELLIPSE);
-    }
-
-    // İzometrik bronz/altın zemin kaidesi + cephe V-oku
-    const bw = 34, bh = bw * ISO_ELLIPSE;
-    g.fillStyle(0x09111a, 0.46).fillEllipse(rx, ry + 1.5, bw + 4, bh + 3);
-    g.fillStyle(0xe5c168, 0.18).fillEllipse(rx, ry, bw, bh);
-    g.lineStyle(2.0, 0xe5c168, 0.88).strokeEllipse(rx, ry, bw, bh);
-    const rgtX = -fy, rgtY = fx;
-    const tipX = rx + fx * 15, tipY = ry + fy * 15 * ISO_ELLIPSE;
-    const lX = rx + fx * 6 - rgtX * 8, lY = ry + (fy * 6 - rgtY * 8) * ISO_ELLIPSE;
-    const rX = rx + fx * 6 + rgtX * 8, rY = ry + (fy * 6 + rgtY * 8) * ISO_ELLIPSE;
-    g.lineStyle(1.9, 0xfff0c2, 0.90);
-    g.beginPath(); g.moveTo(lX, lY); g.lineTo(tipX, tipY); g.lineTo(rX, rY); g.strokePath();
-
-    // Sancak direği + altın mızrak tepesi + dalgalanan krallık kırlangıç flaması
-    const poleH = 44;
-    const wave = Math.sin(time * 0.0048) * 3.2;
-    g.lineStyle(4.0, 0x070d14, 0.65).lineBetween(rx + 1, ry + 1, rx + 1, ry - poleH + 1);
-    g.lineStyle(2.4, 0xd8b46c, 0.96).lineBetween(rx, ry, rx, ry - poleH);
-
-    const fyTop = ry - poleH + 2;
-    flag(g, rx + 1, fyTop, 24, 15.5, wave, kCol, 1.3, 0xf2d68a);
-
-    // Altın mızrak başlığı
-    g.fillStyle(0xfff0be, 0.98);
-    g.fillTriangle(rx, ry - poleH - 7, rx - 3.4, ry - poleH + 1, rx + 3.4, ry - poleH + 1);
-
-    // Satın alınmış ek Şifa Sancakları (birden fazla bölgede şifa alanı!)
-    const banners = Array.isArray(me.banners) ? me.banners : [];
-    for (let i = 0; i < banners.length; i++) {
-      const b = banners[i];
-      if (!Number.isFinite(b.wx) || !Number.isFinite(b.wy)) continue;
-      const bx = b.wx * WORLD_SCALE;
-      const by = b.wy * WORLD_SCALE;
-      const bIce = b.terrain === 'ice';
-      if (bIce) {
-        g.fillStyle(0xef4444, 0.045 + pulse * 0.025).fillEllipse(bx, by, healRadWorld * 2, healRadWorld * 2 * ISO_ELLIPSE);
-        g.lineStyle(1.7, 0xef4444, 0.26 + pulse * 0.14).strokeEllipse(bx, by, healRadWorld * 2, healRadWorld * 2 * ISO_ELLIPSE);
-      } else {
-        const bp = 0.5 + 0.5 * Math.sin(time * 0.0018 + i * 1.3);
-        for (let li = 0; li < 3; li++) {
-          const rr = (24 + li * 12) * (1 + 0.05 * bp);
-          g.fillStyle(0xffc46b, (0.07 - li * 0.02) * (0.8 + 0.4 * bp)).fillEllipse(bx, by, rr * 2, rr * 2 * ISO_ELLIPSE);
-        }
-      }
-      const bbw = 26, bbh = bbw * ISO_ELLIPSE;
-      g.fillStyle(0x09111a, 0.44).fillEllipse(bx, by + 1.5, bbw + 3, bbh + 2);
-      g.fillStyle(0xe5c168, 0.20).fillEllipse(bx, by, bbw, bbh);
-      g.lineStyle(1.8, 0xe5c168, 0.90).strokeEllipse(bx, by, bbw, bbh);
-      const bPole = 38;
-      const bWave = Math.sin(time * 0.005 + i * 1.7) * 2.8;
-      g.lineStyle(3.4, 0x070d14, 0.65).lineBetween(bx + 1, by + 1, bx + 1, by - bPole + 1);
-      g.lineStyle(2.1, 0xd8b46c, 0.96).lineBetween(bx, by, bx, by - bPole);
-      const bTop = by - bPole + 2;
-      flag(g, bx + 1, bTop, 21, 13.5, bWave, kCol, 1.2, 0xf2d68a);
-      g.fillStyle(0xfff0be, 0.98).fillTriangle(bx, by - bPole - 6, bx - 3, by - bPole + 1, bx + 3, by - bPole + 1);
     }
   },
 };

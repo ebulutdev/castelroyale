@@ -110,7 +110,7 @@ export class YetenekFx {
         scene._playSfxThrottled('warcry', 600);
         break;
       case 'shieldwall':
-        this._takim(true, ev.ownerId, x, y, ev.r * WORLD_SCALE, 2.3);
+        if (!scene._fxKit.koruma.duvar) this._takim(true, ev.ownerId, x, y, ev.r * WORLD_SCALE, 2.3);
         scene._playSfxThrottled('shield', 400);
         break;
       case 'quake':
