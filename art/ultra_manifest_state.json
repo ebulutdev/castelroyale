@@ -425,30 +425,33 @@
   },
   "unit_soldier_red": {
    "sig": "unit_v4:final:2.20:1.80",
-   "w": 315,
-   "h": 224,
+   "look": "g2",
+   "w": 370,
+   "h": 270,
    "samples": 288,
-   "elapsed_s": 220.03,
+   "elapsed_s": 242.2,
    "file": "assets/sprites/unit_soldier_red.webp",
-   "ts": 1797790740
+   "ts": 1798251029
   },
   "unit_archer_red": {
    "sig": "unit_v4:final:2.20:1.80",
-   "w": 250,
-   "h": 208,
+   "look": "g2",
+   "w": 259,
+   "h": 263,
    "samples": 288,
-   "elapsed_s": 174.49,
+   "elapsed_s": 168.73,
    "file": "assets/sprites/unit_archer_red.webp",
-   "ts": 1797790915
+   "ts": 1798251198
   },
   "unit_knight_red": {
    "sig": "unit_v4:final:2.00:1.60",
-   "w": 305,
-   "h": 246,
+   "look": "g2",
+   "w": 431,
+   "h": 307,
    "samples": 288,
-   "elapsed_s": 211.5,
+   "elapsed_s": 315.82,
    "file": "assets/sprites/unit_knight_red.webp",
-   "ts": 1797791126
+   "ts": 1798251513
   },
   "unit_miner_red": {
    "sig": "unit_v4:ultra:3.30:1.65",
@@ -470,30 +473,33 @@
   },
   "unit_soldier_blue": {
    "sig": "unit_v4:final:2.20:1.80",
-   "w": 315,
-   "h": 224,
+   "look": "g2",
+   "w": 370,
+   "h": 270,
    "samples": 288,
-   "elapsed_s": 210.53,
+   "elapsed_s": 241.21,
    "file": "assets/sprites/unit_soldier_blue.webp",
-   "ts": 1797791545
+   "ts": 1798251986
   },
   "unit_archer_blue": {
    "sig": "unit_v4:final:2.20:1.80",
-   "w": 250,
-   "h": 208,
+   "look": "g2",
+   "w": 259,
+   "h": 263,
    "samples": 288,
-   "elapsed_s": 169.78,
+   "elapsed_s": 186.05,
    "file": "assets/sprites/unit_archer_blue.webp",
-   "ts": 1797791715
+   "ts": 1798252172
   },
   "unit_knight_blue": {
    "sig": "unit_v4:final:2.00:1.60",
-   "w": 305,
-   "h": 246,
+   "look": "g2",
+   "w": 431,
+   "h": 307,
    "samples": 288,
-   "elapsed_s": 212.8,
+   "elapsed_s": 354.0,
    "file": "assets/sprites/unit_knight_blue.webp",
-   "ts": 1797791928
+   "ts": 1798252526
   },
   "unit_miner_blue": {
    "sig": "unit_v4:ultra:3.30:1.65",
@@ -830,30 +836,33 @@
   },
   "unit_paladin_red": {
    "sig": "unit_v4:final:2.10:1.72",
-   "w": 320,
-   "h": 231,
+   "look": "g2",
+   "w": 347,
+   "h": 261,
    "samples": 288,
-   "elapsed_s": 208.25,
+   "elapsed_s": 231.52,
    "file": "assets/sprites/unit_paladin_red.webp",
-   "ts": 1797791335
+   "ts": 1798251745
   },
   "unit_paladin_blue": {
    "sig": "unit_v4:final:2.10:1.72",
-   "w": 320,
-   "h": 231,
+   "look": "g2",
+   "w": 347,
+   "h": 261,
    "samples": 288,
-   "elapsed_s": 207.99,
+   "elapsed_s": 250.68,
    "file": "assets/sprites/unit_paladin_blue.webp",
-   "ts": 1797792136
+   "ts": 1798252777
   },
   "unit_wolf": {
    "sig": "unit_v4:final:2.20:1.80",
-   "w": 254,
-   "h": 241,
+   "look": "g2",
+   "w": 296,
+   "h": 222,
    "samples": 288,
-   "elapsed_s": 159.39,
+   "elapsed_s": 197.63,
    "file": "assets/sprites/unit_wolf.webp",
-   "ts": 1797792295
+   "ts": 1798252974
   },
   "wolf_den": {
    "sig": "ultra:640:2048:False:False",
@@ -875,12 +884,13 @@
   },
   "unit_wolf_alpha": {
    "sig": "unit_v4:final:2.10:1.72",
-   "w": 301,
-   "h": 285,
+   "look": "g2",
+   "w": 355,
+   "h": 265,
    "samples": 288,
-   "elapsed_s": 232.31,
+   "elapsed_s": 274.46,
    "file": "assets/sprites/unit_wolf_alpha.webp",
-   "ts": 1797792527
+   "ts": 1798253249
   },
   "outpost_frontier_lv3": {
    "sig": "final:704:2048:False:False",
@@ -1127,21 +1137,23 @@
   },
   "unit_commander_blue": {
    "sig": "unit_v4:final:2.00:1.30",
-   "w": 514,
-   "h": 445,
+   "look": "g2",
+   "w": 543,
+   "h": 395,
    "samples": 288,
-   "elapsed_s": 795.73,
+   "elapsed_s": 610.49,
    "file": "assets/sprites/unit_commander_blue.webp",
-   "ts": 1797807405
+   "ts": 1798253859
   },
   "unit_commander_red": {
    "sig": "unit_v4:final:2.00:1.30",
-   "w": 514,
-   "h": 445,
+   "look": "g2",
+   "w": 543,
+   "h": 395,
    "samples": 288,
-   "elapsed_s": 774.78,
+   "elapsed_s": 611.17,
    "file": "assets/sprites/unit_commander_red.webp",
-   "ts": 1797808180
+   "ts": 1798254471
   },
   "continent_m2_spring": {
    "sig": "kita:final:7680x4956:48:41f941aa3f",

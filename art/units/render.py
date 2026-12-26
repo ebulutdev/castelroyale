@@ -438,6 +438,8 @@ def render_unit_frames(name, n, sig):
 def render_unit2(man, name, builder, anims, k, ko, facings=None):
     """Birliğin tüm yön ve animasyon karelerini tek Cycles oturumunda render eder (persistent data: sahne GPU'da kalır),
     gölge yakalayıcı geçişi aynı geçişte EXR'a yazılır; ardından kareler eski adlarına taşınıp paketlenir."""
+    if paket_mi(name):
+        return render_paket(man, name, k, ko)
     plan = unit_plan(name, anims)
     coll = new_coll('u2_' + name)
     root, J = builder(coll)
@@ -627,18 +629,26 @@ def render_trial(man):
     for name in [n for n in pick if n in U]:
         builder, anims, k, ko = U[name]
         coll = new_coll('tr_' + name)
-        root, J = builder(coll)
-        P = Pose(J)
+        pk = paket_mi(name)
+        if pk:
+            birlik = paket_kur(*pk, coll)
+        else:
+            root, J = builder(coll)
+            P = Pose(J)
         objs = list(coll.all_objects)
         for spec in poses.split(','):
             anim, fc, f = spec.split(':')
             if anim not in anims:
                 continue
-            P.reset()
-            root.rotation_euler.z = rz[fc]
-            anims[anim][0](P, int(f), anims[anim][1])
-            bpy.context.view_layer.update()
-            P.finish()
+            if pk:
+                birlik.o.data.vertices.foreach_set('co', paket_kare(birlik, pk[0], anim, int(f), rz[fc]).astype(np.float32).ravel())
+                birlik.o.data.update()
+            else:
+                P.reset()
+                root.rotation_euler.z = rz[fc]
+                anims[anim][0](P, int(f), anims[anim][1])
+                bpy.context.view_layer.update()
+                P.finish()
             render_profile('units')
             prefix = os.path.join(TMP, f'tr_{name}_')
             render_view(prefix, [coll], (0, 0, 0), k=k, bbox=proj_bbox(objs, (0, 0, 0), True), pad=10, render=False)
