@@ -9,6 +9,8 @@
 //  * Yetenek klibi (kind 'cast') fp.c.cast'ın saatiyle yürür: hazırlık vuruş anına oturur, onay gecikirse el gerilmenin tepesinde
 //    en çok APEX_HOLD bekler, sonra yavaşça iner; 'strike' geldiği karede darbe pozuna geçer. Boru, sancak ve atılan mızrak
 //    klibin başlığındaki horn / sancak / nolance aralığında görünür ya da kaybolur (ayrı kemikler, ölçekle).
+//  * Ağırlık: vuruş karesinde klip STOP kadar takılı kalır (kalan süre sonra kapanır, denetim aynı anda döner), kollar kısa ve sert
+//    titrer; mızrağın sapı ve atın yelesi ucun / başın ivmesiyle esner. At şaha kalkınca binicisiyle birlikte yükselir, dizgin gerilir.
 //  * Derinlik: yakın parçalar kendi yakın düzlemiyle hep önde çizilir; mızrak 0,8 m'den ötede gerçek derinliğe geçer ki
 //    ucu düşmana ve duvara gerçekten girsin.
 //  * Aşınma: darbe çiziği, çamur ve kar dokuya değil gölgelendiricideki uWear'a yazılır (wear); modele yapışık durur.
@@ -31,7 +33,10 @@ const REIN = 7, REIN_STEP = 0.15 * S;
 const LATE_MS = 220;                          // onaysız kalan el bu sürede iner
 const AIMED = { [CLIPS.spear]: 1, [CLIPS.spearHold]: 1, [CLIPS.spearThrow]: 1, [CLIPS.breach]: 1 };       // kollar bakışı tam izler: uç nişanda
 const THUD = { quake: 0.9, banner: 0.55, doom: 1.7, shieldwall: 0.35 };    // vuruşta kolların çöküşü
-const REAR_RISE = 0.34;                       // m/rad: at şaha kalkınca göz yükselir (nişan açısı değişmez)
+const STOP = { shieldwall: 45, quake: 45, banner: 40, doom: 80 }, STOP_CATCH = 110;                      // ms: darbe pozunda takılma ve bu gecikmenin kapanma süresi
+const JOLT = { warcry: 0.5, shieldwall: 1.5, quake: 1.9, breach: 0.7, spear: 0.6, banner: 1.4, doom: 2.8 };        // rad/sn: vuruşta kolların titremesi
+const REAR_RISE = 0.42;                       // m/rad: at şaha kalkınca göz ve at birlikte yükselir (nişan açısı değişmez)
+const FLEX_MAX = 0.085, MANE_MAX = 0.085;     // m: sap ucunun ve yele ucunun en çok esnemesi
 const SHADOW_SKIP = 2.2;                      // m: komutanın kendi gölge gövdesi görünüm modelini karartmasın
 const TAU = Math.PI * 2;
 
@@ -42,7 +47,7 @@ euler.order = 'YXZ';
 
 const VERT_PARS = /* glsl */`
 attribute vec4 ext, skin;                     // ext: kemik, metal, pürüz (255 = plaka kenarı), takım · skin: ikinci kemik, ağırlığı, dalgalanma, kumaş parıltısı
-uniform vec4 uBones[BONES * 3]; uniform float uExt, uTime, uSkip, uZoom; uniform vec2 uWave;
+uniform vec4 uBones[BONES * 3]; uniform float uExt, uTime, uSkip, uZoom; uniform vec2 uWave, uFlex; uniform vec3 uMane;
 varying vec3 vCloth, vVmP; varying float vPart;         // vPart: + temrende dipten uca, - boynuzda ağızlıktan ağza
 void vmSkin(out vec3 p, out vec3 n) {
   int a = int(ext.x) * 3, b = int(skin.x) * 3;
@@ -52,7 +57,9 @@ void vmSkin(out vec3 p, out vec3 n) {
   if (skin.z > 0.0) {                         // yele ve kumaş ucu: rüzgâr dalgası + adımda savrulma
     float f = skin.z / 255.0, k = q.z * 17.0 + q.y * 9.0 + q.x * 23.0;
     q.xyz += f * vec3(sin(uTime * 7.0 + k) * uWave.x, uWave.y + sin(uTime * 9.0 + k * 1.7) * uWave.x * 0.5, cos(uTime * 5.0 + k) * uWave.x * 0.4);
+    if (ext.x < 6.5) q.xyz += f * uMane;      // atın yelesi: başın ivmesine geriden uyar
   }
+  if (abs(ext.x - LANCE) < 0.5) { float d = (q.y - LANCE_Y) / LANCE_L; q.xz += uFlex * d * d; }       // sap tutuştan uca doğru esner
   vVmP = position * uExt;                     // iz ve leke modele yapışık durur
   vPart = abs(ext.x - LANCE) < 0.5 ? max(0.0, (vVmP.y - BLADE0) / BLADE_H) : abs(ext.x - HORN) < 0.5 && ext.y < 1.0 && ext.z < 150.0 ? min(-0.001, (vVmP.y - HORN0) / HORN_H) : 0.0;
   p = vec3(dot(r0, q), dot(r1, q), dot(r2, q));
@@ -145,7 +152,7 @@ const FRAG_SHEEN = /* glsl */`
 const U = {
   uBones: { value: null }, uExt: { value: 1 }, uTime: { value: 0 }, uSkip: { value: 0 }, uZoom: { value: 1 },
   uTip: { value: new THREE.Vector2() }, uTipC: { value: new THREE.Color() },
-  uWave: { value: new THREE.Vector2() }, uTeam: { value: new THREE.Color() }, uWet: { value: 0 }, uWear: { value: new THREE.Vector4() }, uBlood: { value: new THREE.Vector2() },
+  uWave: { value: new THREE.Vector2() }, uFlex: { value: new THREE.Vector2() }, uMane: { value: new THREE.Vector3() }, uTeam: { value: new THREE.Color() }, uWet: { value: 0 }, uWear: { value: new THREE.Vector4() }, uBlood: { value: new THREE.Vector2() },
 };
 
 function buildMaterial(base, nrm, orm) {
@@ -153,7 +160,7 @@ function buildMaterial(base, nrm, orm) {
   m.defines = { ...m.defines, BONES: N, LANCE: `${B.lance}.0`, PEN0: `${B.pen0}.0`, HORN: `${B.horn}.0` };
   // Temrenin ve boynuzun dinlenme pozundaki boyu (sahne ölçeğinde)
   const y = (b) => piv[b * 3 + 1], f = (x) => x.toFixed(4);
-  Object.assign(m.defines, { BLADE0: f(y(B.lance) + tipLocal.y - 0.55 * S), BLADE_H: f(0.55 * S), HORN0: f(y(B.horn) + 0.215 * S), HORN_H: f(0.49 * S) });
+  Object.assign(m.defines, { BLADE0: f(y(B.lance) + tipLocal.y - 0.55 * S), BLADE_H: f(0.55 * S), HORN0: f(y(B.horn) + 0.215 * S), HORN_H: f(0.49 * S), LANCE_Y: f(y(B.lance)), LANCE_L: f(tipLocal.y) });
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, U);
     s.vertexShader = s.vertexShader.replace('#include <common>', VERT_PARS)
@@ -263,11 +270,15 @@ const M = {
   act: '', kind: '', t: 0, t0: 0, th: 0, t1: 0,     // çalan klip; kind: swing | guard | free | cast (yetenek)
   cast: '', conf: false, struck: false, held: false, rate: 1, throwAt: 0,       // yetenek: kimliği, sunucu onayı, vuruş oynadı, tepede bekliyor, oyun hızı, sıradaki atış
   rear: 0, horn: 0, cloth: 0, lance: 1, tip: 0, spark: 0,                       // şaha kalkış (rad); boru, açılan sancak, eldeki mızrak (0..1); uç parıltısı
-  u: 0, hold: 0, hurtT: 9, hurtK: 1, blend: 0, fresh: true, w: 14,
+  u: 0, hold: 0, stop: 0, taut: 0, hurtT: 9, hurtK: 1, blend: 0, fresh: true, w: 14,
   scar: 0, mud: 0, snow: 0, hero: 0, blade: 0, spat: 0,      // gövdedeki iz: aldığı darbe, sıçrayan çamur, tutunan kar, temrendeki ve eldivendeki kan
   idle: 0, phase: 0, follow: 0, raise: 0, yaw: 0, droop: 0, tired: 0, slope: 0, lean: 0, back: 0, bobK: 1, duck: 0,
 };
 const sYaw = { x: 0, v: 0 }, sPitch = { x: 0, v: 0 }, sRoll = { x: 0, v: 0 }, sDrop = { x: 0, v: 0 }, sSlack = { x: 0, v: 0 };
+const sJolt = { x: 0, v: 0 }, sTwist = { x: 0, v: 0 }, sFlexX = { x: 0, v: 0 }, sFlexZ = { x: 0, v: 0 }, sManeX = { x: 0, v: 0 }, sManeY = { x: 0, v: 0 }, sManeZ = { x: 0, v: 0 };
+const SPRINGS = [sYaw, sPitch, sRoll, sDrop, sSlack, sJolt, sTwist, sFlexX, sFlexZ, sManeX, sManeY, sManeZ];
+const tipWas = new Float64Array(6), headWas = new Float64Array(6);      // önceki karede kamera uzayında konum + hız
+let whipLive = false;
 const eye = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: FOV };
 const pen = new Float64Array((PEN + 1) * 6);        // flama düğümleri (dünya): konum + hız
 let penLive = false;
@@ -312,7 +323,7 @@ function onAbility(e) {
   if (!c) return;
   const clipWind = c.hit * c.dur, mine = K.id === e.id && K.wind > 0, wind = mine ? K.wind : clipWind;
   play(name, 'cast', 30);
-  M.cast = e.id; M.conf = M.struck = M.held = false; M.throwAt = 0; M.hold = 0;
+  M.cast = e.id; M.conf = M.struck = M.held = false; M.throwAt = 0; M.hold = M.stop = 0;
   M.t0 = mine ? K.at : fp.now; M.th = M.t0 + wind * 1000;
   M.rate = clamp(clipWind / wind, 0.5, 4);          // hızlandırılmış maçta toparlanma da hızlanır
 }
@@ -335,10 +346,13 @@ function onStrike(e) {
   if (e.id !== M.cast || M.struck) return;
   if (e.id === 'spear' && M.act !== CLIPS.spearThrow) startThrow();
   const h = clips[M.act].hit;
+  M.stop = M.u <= h + 1e-4 ? (STOP[e.id] || 0) / M.rate : 0;
   if (M.u < h - 1e-4) { M.blend = 1; M.w = 75; M.u = h; M.th = fp.now; }
   else M.th = fp.now - (M.u - h) * clips[M.act].dur * 1000 / M.rate;            // onaysız inmişti: kaldığı yerden toparlanır
   M.struck = true; M.held = false;
   sDrop.v -= THUD[e.id] || 0;
+  const j = (JOLT[e.id] || 0) * M.bobK;
+  sJolt.v -= j; sTwist.v += j * 0.8;
 }
 
 /** Ret, vazgeçme ya da kesilme: el bulunduğu pozdan durağan hâline döner */
@@ -354,14 +368,17 @@ function advanceCast(c, dt) {
   const now = fp.now;
   if (M.throwAt && now >= M.throwAt) { startThrow(); c = clips[M.act]; }
   if (M.act === CLIPS.spearHold) { M.t += dt; M.u = M.t / c.dur; return; }
-  if (fp.hitStop > 0 && M.struck) M.hold += dt * 1000;
+  if (fp.hitStop > 0 && M.struck && now - M.th > M.stop) M.hold += dt * 1000;
   const h = c.hit, a = c.apex, x = (now - M.t0) / (M.th - M.t0), late = (now - M.th) - APEX_HOLD * 1000 + (h - a) / h * (M.th - M.t0);
   if (M.act === CLIPS.spear) {                                               // kaldırış: onay beklemez, omuzda bekleyişe bağlanır
     M.u = clamp01(x);
     if (x >= 1) { M.act = CLIPS.spearHold; M.t = 0; M.u = 0; M.blend = 1; M.w = 16; }
     return;
   }
-  if (M.struck) M.u = Math.max(M.u, h + Math.max(0, now - M.th - M.hold) * M.rate / (c.dur * 1000));
+  if (M.struck) {                                                            // darbede takılır, gecikme STOP_CATCH ile kapanır: klibin sonu kaymaz
+    const el = now - M.th - M.hold, go = el < M.stop ? 0 : el - M.stop * Math.exp((M.stop - el) / STOP_CATCH);
+    M.u = Math.max(M.u, h + Math.max(0, go) * M.rate / (c.dur * 1000));
+  }
   else if (M.conf && M.u <= h) {
     if (M.held) { M.held = false; M.blend = 1; M.w = 70; }
     M.u = h * clamp01(x);
@@ -494,13 +511,58 @@ function compose() {
 function writeItem(b, r, k, kz, sway, far) {
   const o = b * 12, px = piv[b * 3], py = piv[b * 3 + 1], pz = piv[b * 3 + 2];
   boneQ(r, q1); boneP(r, P);
-  if (b !== r) P.add(v1.set(px - piv[r * 3], py - piv[r * 3 + 1], pz - piv[r * 3 + 2]).multiplyScalar(far).applyQuaternion(q1));
+  if (b !== r) {
+    v1.set(px - piv[r * 3], py - piv[r * 3 + 1], pz - piv[r * 3 + 2]).multiplyScalar(far);
+    if (r === B.lance) bend(v1);
+    P.add(v1.applyQuaternion(q1));
+  }
   X.set(1, 0, 0).applyQuaternion(q1); Y.set(0, 1, 0).applyQuaternion(q1); Z.set(0, 0, 1).applyQuaternion(q1);
   if (sway) Y.addScaledVector(X, sway).addScaledVector(Z, sway * 0.6);
   for (let c = 0; c < 3; c++) {
     const i = o + c * 4, a = X.getComponent(c) * k, d = Y.getComponent(c) * kz, e = Z.getComponent(c) * k;
     UB[i] = a; UB[i + 1] = d; UB[i + 2] = e; UB[i + 3] = P.getComponent(c) - (a * px + d * py + e * pz);
   }
+}
+
+/** Mızrağın kendi uzayındaki nokta (tutuştan), sapın esnemesiyle kayar: gölgelendiricideki uFlex ile aynı eğri */
+function bend(v) {
+  const d = v.y / tipLocal.y, k = d * d;
+  v.x += U.uFlex.value.x * k; v.z += U.uFlex.value.y * k;
+  return v;
+}
+
+/** b'nin üstündeki noktanın (v1, kamera uzayı) bu karedeki hız değişimi → v2; ilk karede sıfır */
+function jerk(was, dt) {
+  v2.set((v1.x - was[0]) / dt, (v1.y - was[1]) / dt, (v1.z - was[2]) / dt);
+  const vx = v2.x, vy = v2.y, vz = v2.z;
+  v2.x -= was[3]; v2.y -= was[4]; v2.z -= was[5];
+  was[0] = v1.x; was[1] = v1.y; was[2] = v1.z; was[3] = vx; was[4] = vy; was[5] = vz;
+}
+const soft = (x, m) => m * Math.tanh(x / m);
+
+/** Sönen titreşimin kesin çözümü: mathpool.spring büyük adımda yüksek frekansı boğar, burada her kare hızında aynı titrer */
+function ringOut(s, freq, damping, dt) {
+  const w = freq * TAU, k = damping * w, wd = w * Math.sqrt(1 - damping * damping), e = Math.exp(-k * dt), c = Math.cos(wd * dt), n = Math.sin(wd * dt) / wd, x = s.x, v = s.v;
+  s.x = e * (x * c + (v + k * x) * n);
+  s.v = e * (v * c - (w * w * x + k * v) * n);
+}
+
+/** Sapın ve yelenin esnemesi: ucun / başın hızı değişince geride kalır, sonra kendi salınımıyla söner */
+function whip(dt) {
+  if (!(dt > 0)) return;
+  const live = whipLive && dt < 0.1, g = (M.kind === 'cast' ? 0.24 : 0.07) * M.bobK;
+  whipLive = true;
+  boneP(B.lance, v1); boneQ(B.lance, q1);
+  v1.add(v3.copy(tipLocal).applyQuaternion(q1));
+  jerk(tipWas, dt);
+  if (live && M.lance >= 1) { v2.applyQuaternion(q1.invert()); sFlexX.v -= v2.x * g; sFlexZ.v -= v2.z * g; }
+  boneP(B.head, v1);
+  jerk(headWas, dt);
+  if (live) { v2.applyQuaternion(q1.copy(HQ).invert()); sManeX.v -= v2.x * 0.5; sManeY.v -= v2.y * 0.5; sManeZ.v -= v2.z * 0.5; }
+  ringOut(sFlexX, 7.5, 0.13, dt); ringOut(sFlexZ, 8.5, 0.13, dt);
+  ringOut(sManeX, 2.3, 0.3, dt); ringOut(sManeY, 2.6, 0.32, dt); ringOut(sManeZ, 2.0, 0.3, dt);
+  U.uFlex.value.set(soft(sFlexX.x, FLEX_MAX), soft(sFlexZ.x, FLEX_MAX));
+  U.uMane.value.set(soft(sManeX.x, MANE_MAX), Math.max(-0.03, soft(sManeY.x, MANE_MAX)), soft(sManeZ.x, MANE_MAX));
 }
 
 /** Yetenek eşyası ve elden çıkan mızrak (flamadan sonra) */
@@ -526,9 +588,9 @@ function reins() {
     // Boynun yanından dolaşır; sağdaki eli bulmadan önce yelenin üstünden geçer. Yalpada gevşeyip sallanır.
     // El hangi yandaysa öteki dizgin yelenin üstünden aşar (k); el yükseldikçe ilmek küçülür (kalkan vuruşunda havada kıvrılmasın).
     const ex = dx - v3.x, ey = dy - v3.y, ez = dz - v3.z, k = smoothstep(0.02, -0.08, side * (ex * X.x + ey * X.y + ez * X.z)), up = 1 - 0.75 * smoothstep(0.18, 0.3, ex * Y.x + ey * Y.y + ez * Y.z);
-    const slack = sSlack.x * 0.02, w1 = side * lerp(0.085, 0.13, k), u1 = lerp(-0.035, (0.145 + M.duck * 0.45) * up, k) - slack, w2 = side * lerp(0.075, 0.1, k), u2 = lerp(0.02, 0.28 * up, k) - slack;
-    const bx = lerp(ax, dx, 0.3) + X.x * w1 + Y.x * u1, by = lerp(ay, dy, 0.3) + X.y * w1 + Y.y * u1, bz = lerp(az, dz, 0.3) + X.z * w1 + Y.z * u1;
-    const cx = lerp(ax, dx, 0.72) + X.x * w2 + Y.x * u2, cy = lerp(ay, dy, 0.72) + X.y * w2 + Y.y * u2, cz = lerp(az, dz, 0.72) + X.z * w2 + Y.z * u2;
+    const slack = sSlack.x * 0.02, w1 = side * lerp(0.085, 0.13, k), u1 = lerp(-0.035, (0.145 + M.duck * 0.45) * up, k) - slack, w2 = side * lerp(0.075, 0.1, k), u2 = lerp(0.02, 0.28 * up, k) - slack, tight = 1 - 0.6 * M.taut;
+    const bx = lerp(ax, dx, 0.3) + (X.x * w1 + Y.x * u1) * tight, by = lerp(ay, dy, 0.3) + (X.y * w1 + Y.y * u1) * tight, bz = lerp(az, dz, 0.3) + (X.z * w1 + Y.z * u1) * tight;
+    const cx = lerp(ax, dx, 0.72) + (X.x * w2 + Y.x * u2) * tight, cy = lerp(ay, dy, 0.72) + (X.y * w2 + Y.y * u2) * tight, cz = lerp(az, dz, 0.72) + (X.z * w2 + Y.z * u2) * tight;
     for (let i = 0; i < REIN; i++) {
       const t = i / (REIN - 1), u = 1 - t, k0 = u * u * u, k1 = 3 * u * u * t, k2 = 3 * u * t * t, k3 = t * t * t;
       P.set(ax * k0 + bx * k1 + cx * k2 + dx * k3, ay * k0 + by * k1 + cy * k2 + dy * k3, az * k0 + bz * k1 + cz * k2 + dz * k3);
@@ -548,7 +610,7 @@ function reins() {
 /** Flama: mızrağa bağlı küçük kumaş zinciri; yer çekimi, rüzgâr ve atın hızıyla savrulur (dünya uzayı, sabit adım) */
 function pennon(dt) {
   boneQ(B.lance, q1); boneP(B.lance, v1);
-  v2.set(0, piv[B.pen0 * 3 + 1] - piv[B.lance * 3 + 1], piv[B.pen0 * 3 + 2] - piv[B.lance * 3 + 2]).applyQuaternion(q1).add(v1);
+  bend(v2.set(0, piv[B.pen0 * 3 + 1] - piv[B.lance * 3 + 1], piv[B.pen0 * 3 + 2] - piv[B.lance * 3 + 2])).applyQuaternion(q1).add(v1);
   v2.applyQuaternion(camQ).add(O.set(eye.x, eye.y, eye.z));        // bağlantı noktası, dünyada
   if (!penLive || Math.abs(pen[0] - v2.x) + Math.abs(pen[2] - v2.z) > 3) {
     penLive = true;
@@ -661,9 +723,10 @@ function bob(motion, dt) {
   C.bobX = k * (trot * 0.007 * Math.sin(a) + run * 0.005 * Math.sin(a + 1));
   M.lean = damp(M.lean, clamp((motion?.lean ?? 0) * 0.016, -0.045, 0.045), 5, dt);
   // Şaha kalkış: göz atla birlikte yükselir ve hafifçe yana yatar; bakış açısına dokunulmaz
-  M.rear = damp(M.rear, M.kind === 'cast' ? 2 * Math.asin(clamp(shown[0], -0.5, 0.5)) : 0, M.kind === 'cast' ? 26 : 9, dt);
+  M.rear = damp(M.rear, M.kind === 'cast' ? 2 * Math.asin(clamp(shown[0], -0.5, 0.5)) : 0, M.kind === 'cast' ? 32 : 9, dt);
+  M.taut = damp(M.taut, smoothstep(0.05, 0.2, M.rear), 14, dt);
   C.bobY += k * REAR_RISE * M.rear;
-  C.bobRoll = M.rear * k * -0.035 + M.lean * k + k * (trot * 0.0035 * Math.sin(a) + run * 0.004 * Math.sin(a + 0.6));
+  C.bobRoll = M.rear * k * -0.05 + M.lean * k + k * (trot * 0.0035 * Math.sin(a) + run * 0.004 * Math.sin(a + 0.6));
 }
 
 const viewmodel = {
@@ -691,9 +754,10 @@ const viewmodel = {
 
   enter() {
     play('', '', 14);
-    Object.assign(M, { hold: 0, hurtT: 9, fresh: true, phase: 0, follow: 0, raise: 0, yaw: fp.p.yaw, droop: 0, slope: 0, lean: 0, back: 0, tired: 0, duck: 0, bobK: calm.matches ? 0.3 : 1, cast: '', throwAt: 0, rear: 0, horn: 0, cloth: 0, lance: 1, tip: 0, spark: 0 });
-    for (const s of [sYaw, sPitch, sRoll, sDrop, sSlack]) s.x = s.v = 0;
-    penLive = false;
+    Object.assign(M, { hold: 0, stop: 0, taut: 0, hurtT: 9, fresh: true, phase: 0, follow: 0, raise: 0, yaw: fp.p.yaw, droop: 0, slope: 0, lean: 0, back: 0, tired: 0, duck: 0, bobK: calm.matches ? 0.3 : 1, cast: '', throwAt: 0, rear: 0, horn: 0, cloth: 0, lance: 1, tip: 0, spark: 0 });
+    for (const s of SPRINGS) s.x = s.v = 0;
+    penLive = whipLive = false;
+    U.uFlex.value.set(0, 0); U.uMane.value.set(0, 0, 0);
     PU.uF.value.w = 0;
     if (M.hero !== fp.heroId) { M.hero = fp.heroId; M.scar = 0.08; M.mud = 0.3 * (MUD[fp.env.season] ?? 0.5); M.blade = M.spat = 0; }      // yeni doğan komutanın zırhı temizdir
     M.snow = fp.env.snow * 0.7;
@@ -750,7 +814,7 @@ const viewmodel = {
     HQ.setFromEuler(euler.set(M.slope, M.yaw, M.lean * 1.6));
     v1.fromArray(piv, B.root * 3);                                    // dönüş merkezi eyer
     HP.copy(v1).applyQuaternion(HQ).negate().add(v1.applyQuaternion(q1.setFromEuler(euler.set(0, M.yaw, 0))));
-    HP.x += p.x - eye.x; HP.y += p.y + p.eye - eye.y; HP.z += p.z - eye.z;
+    HP.x += p.x - eye.x; HP.y += p.y + p.eye - eye.y + M.bobK * REAR_RISE * M.rear; HP.z += p.z - eye.z;       // şaha kalkarken at binicisiyle yükselir
     HP.applyQuaternion(camQi); HQ.premultiply(camQi);
 
     const casting = M.kind === 'cast', aimed = M.act && M.kind !== 'free' && (!casting || AIMED[M.act]) ? 1 : 0;
@@ -769,18 +833,20 @@ const viewmodel = {
     spring(sRoll, clamp(fp.in.yawRate * 0.012, -0.07, 0.07) * loose, 2.2, 0.6, dt);
     spring(sDrop, 0, 3.4, 0.42, dt);
     spring(sSlack, 0, 2.6, 0.18, dt);
+    ringOut(sJolt, 12, 0.15, dt); ringOut(sTwist, 9, 0.16, dt);
     const world = clamp(p.pitch * lerp(0.74, 1, M.follow), -1.0, 1.0);
-    AQ.setFromEuler(euler.set(world - p.pitch + sPitch.x - low * 0.5 - M.droop * 0.2, sYaw.x, sRoll.x + M.lean * 0.8 + M.droop * 0.12));
-    AP.set(-sYaw.x * 0.10, sDrop.x * 0.045 - low * 0.34 - M.droop * 0.05 + M.tired * 0.004 * Math.sin(M.idle * TAU * 2), M.back + low * 0.08);
+    AQ.setFromEuler(euler.set(world - p.pitch + sPitch.x + sJolt.x - low * 0.5 - M.droop * 0.2, sYaw.x, sRoll.x + sTwist.x + M.lean * 0.8 + M.droop * 0.12));
+    AP.set(-sYaw.x * 0.10, sDrop.x * 0.045 + sJolt.x * 0.22 - low * 0.34 - M.droop * 0.05 + M.tired * 0.004 * Math.sin(M.idle * TAU * 2), M.back + low * 0.08);
 
     compose();
+    whip(dt);
     reins();
     pennon(dt);
     writeItems();
 
     const zoom = U.uZoom.value = fps ? Math.tan(eye.fov * Math.PI / 360) / Math.tan(FOV * Math.PI / 360) : 1;
     boneP(B.lance, v1); boneQ(B.lance, q1);
-    v1.add(v2.copy(tipLocal).applyQuaternion(q1));
+    v1.add(bend(v2.copy(tipLocal)).applyQuaternion(q1));
     v1.x *= zoom; v1.y *= zoom;
     this.tip.copy(v1).applyQuaternion(camQ);
     this.tip.x += eye.x; this.tip.y += eye.y; this.tip.z += eye.z;
