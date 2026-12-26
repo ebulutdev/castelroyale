@@ -92,8 +92,6 @@ export function perdeHata(yazi) {
 // <img> dokuya geçerken ana iş parçacığında çözülüyordu: atlas başına 40-150 ms. Artık işçi çözer, burada kare başına
 // bütçe kadar şerit yazılır.
 const PARCA = 1 << 20;            // şerit: en çok bu kadar piksel (4 MB)
-// TileSprite kaynağını tuvale çizer: bunların görüntüsü elde kalmalı
-const BUTUN = new Set(['ocean_deep', 'ocean_caustics']);
 const kuyruk = [];                // sırayla koşan işler: bitince true döner
 const adresler = new Map();       // doku → adres: ekran kartı bağlantısı yenilenince yeniden indirilir
 let calisiyor = false;
@@ -147,9 +145,8 @@ export function hizliGoruntu(P) {
     const R = this.loader.systems.renderer, blob = this.xhrLoader?.response;
     if (!R?.gl || !(blob instanceof Blob)) { asil.call(this); return; }
     this.state = P.Loader.FILE_PROCESSING;
-    const butun = BUTUN.has(this.key), adres = this.src;
-    sor('coz', { blob, butun, parca: PARCA }).then((g) => {
-      if (butun) { sirala(() => { this.data = g.serit[0]; this.onProcessComplete(); return true; }); return; }
+    const adres = this.src;
+    sor('coz', { blob, parca: PARCA }).then((g) => {
       sirala(() => {
         const doku = R.createTextureFromSource(null, g.w, g.h, P.ScaleModes.LINEAR);
         adresler.set(doku, adres);

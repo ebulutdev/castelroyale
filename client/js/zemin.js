@@ -2,8 +2,10 @@
 //   • Her piksel bir kez boyanır: karolar üst üste binmez, yarı saydam katmanda dikiş çizgisi ("katlanmış kağıt") çıkmaz.
 //   • Keskin karosu gelmemiş katman kendi genel bakışından okunur: karışım oranı her karede doğrudur, mevsim gidip gelmez.
 //   • Mevsim zemini bütün haritada birlikte döner; yalnız yeri değişen ağaç ve kaya sırayla, tek hamlede yer değiştirir.
+//   • Karoya pişmiş durgun su, canlı yüzeyle (su.js) değişir: kaya, köpük ve kıyı gölgesi karodan kalır.
 //   • Eskiden aynı ekran beş kez boyanıyordu (genel bakış, karo, geçiş, gece genel bakışı, gece karosu).
 import { WORLD_SCALE } from './scene/base.js';
+import { SU, KARO_SU, suKaynak, suAl, M_X, M_Y } from './su.js';
 
 const BENEK_EN = 1000 * WORLD_SCALE;      // benek deseninin dünyadaki eni
 const FARK_GOZ = 240;                     // iki mevsimin renk farkı bu irilikteki gözlerde ortalanır (ağaçtan iri, bölgeden ufak)
@@ -24,12 +26,13 @@ void main() {
 
 const oku = (k, i, f) => (f ? `mix(texture2D(t${k}a, v${k}a), texture2D(t${k}u, v${k}u), uF.${'xyz'[i]})` : `texture2D(t${k}u, v${k}u)`);
 
-const FS = (g, x, n, f) => `
+const FS = (g, x, n, f, su = true) => `
 precision highp float;
 varying vec4 vB;
 uniform sampler2D tBenek, tFark;
 uniform vec3 uF;
 uniform float uW, uTers, uGece;
+${su ? `uniform vec2 uSuDunya;${SU}` : ''}
 ${[['G', g], ['X', x], ['N', n]].map(([k, v]) => (v ? `uniform sampler2D t${k}u; varying vec2 v${k}u;${f ? ` uniform sampler2D t${k}a; varying vec2 v${k}a;` : ''}` : '')).join('\n')}
 void main() {
   ${g ? `vec4 c = ${oku('G', 0, f)};` : ''}
@@ -44,6 +47,7 @@ void main() {
   float a = mix(c.a, y.a, w);
   c = vec4(clamp(c.rgb + w * fark + mix(w, abs(uTers - smoothstep(e - 0.05, e + 0.05, uW)), nesne) * ayri, 0.0, a), a);` : ''}
   ${n ? (g ? `c = mix(c, ${oku('N', 2, f)}, uGece);` : `vec4 c = ${oku('N', 2, f)};`) : ''}
+  ${su ? KARO_SU : ''}
   gl_FragColor = c;
 }`;
 
@@ -71,13 +75,14 @@ void main() {
 
 /** Kurulan biçimler: [katman bitleri, ara doku]. Açılışta işçi aynı kaynakları önden derler (js/acilis.js → isit), burada sürücü önbelleğinden gelir */
 const BICIMLER = [1, 3, 5, 7, 4].flatMap((k) => [[k, 0], [k, 8]]);
-export const agirKaynaklar = () => BICIMLER.map(([k, f]) => [VS(k & 1, k & 2, k & 4, f), FS(k & 1, k & 2, k & 4, f), ['aM']]).concat([[FARK_VS, FARK_FS, ['aM']]]);
+export const agirKaynaklar = () => BICIMLER.map(([k, f]) => [VS(k & 1, k & 2, k & 4, f), FS(k & 1, k & 2, k & 4, f), ['aM']]).concat([[FARK_VS, FARK_FS, ['aM']], suKaynak()]);
 
 const ADLAR = ['Gu', 'Ga', 'Xu', 'Xa', 'Nu', 'Na'];      // doku birimi = sıra; benek = 6, renk farkı = 7
 
 export class Zemin {
   constructor(renderer) {
     this.R = renderer;
+    this.su = suAl(renderer);
     this.izgara = null;
     this.vbo = null;
     this.benek = null;
@@ -107,7 +112,7 @@ export class Zemin {
       gl.linkProgram(p);
       return p;
     };
-    for (const [k, f] of BICIMLER) this.prog[k + f] = { p: kur(VS(k & 1, k & 2, k & 4, f), FS(k & 1, k & 2, k & 4, f)), u: null };
+    for (const [k, f] of BICIMLER) this.prog[k + f] = { p: kur(VS(k & 1, k & 2, k & 4, f), FS(k & 1, k & 2, k & 4, f, !!this.su)), u: null };
     this.farkProg = kur(FARK_VS, FARK_FS);
   }
 
@@ -122,6 +127,7 @@ export class Zemin {
       ADLAR.forEach((ad, i) => gl.uniform1i(gl.getUniformLocation(g.p, `t${ad}`), i));
       gl.uniform1i(gl.getUniformLocation(g.p, 'tBenek'), 6);
       gl.uniform1i(gl.getUniformLocation(g.p, 'tFark'), 7);
+      if (this.su) { g.u.su = this.su.yerler(g.p); g.u.uSuDunya = gl.getUniformLocation(g.p, 'uSuDunya'); }
     }
     return g.u;
   }
@@ -202,6 +208,7 @@ export class Zemin {
       this._farkKur(K[0].tab.K[0][0].tex, K[1].tab.K[0][0].tex, iz.n, W, H);
       gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.benek.webGLTexture);
     }
+    this.su?.dokuBagla();
     let son = -1, u = null;
     for (let i = A.tekParca ? iz.n : 0; i <= iz.n; i++) {
       if (i === iz.n ? !A.tekParca : !A.gorunur(i)) continue;
@@ -217,6 +224,7 @@ export class Zemin {
           gl.uniform1f(u.uTers, A.ters ? 1 : 0);
         }
         if (K[2].tab) gl.uniform1f(u.uGece, K[2].a);
+        if (u.su) { this.su.yaz(u.su, this.su.hazir); gl.uniform2f(u.uSuDunya, W / M_X, H / M_Y); }
       }
       if (f) gl.uniform3fv(u.uF, this.F);
       for (let j = 0; j < 3; j++) {

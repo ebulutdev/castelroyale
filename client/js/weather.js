@@ -9,6 +9,16 @@ const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 const bump = (p, a, b, k) => smooth(a, a + k, p) * (1 - smooth(b - k, b, p));
 
+const S5 = ['spring', 'summer', 'autumn', 'frost', 'winter'];
+/** Mevsimlerin payı (out[5]: ilkbahar, yaz, sonbahar, kırağı, kış). scene.js _computeSoftSeasonState ile aynı geçiş eğrileri */
+export function seasonMix(season, p, out) {
+  out.fill(0);
+  p = clamp01(p);
+  const kis = season === 'winter', a = kis ? 3 : Math.max(0, S5.indexOf(season)), b = kis ? smooth(0, 0.65, p) : smooth(season === 'autumn' ? 0.42 : 0.45, 1, p);
+  out[a] = 1 - b;
+  if (a < 4) out[a + 1] = b;
+}
+
 // Maçın havası: ilkbahar açık → yağmurlu alacakaranlık · yaz ay gecesi → açık · sonbahar fırtınalı gece → kapalı gün, çisenti · kış tipi, açık gece
 
 /** Yağmur (0..1) */

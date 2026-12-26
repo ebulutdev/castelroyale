@@ -9,8 +9,8 @@ import { IS_MOBILE } from './store.js';
 
 const MAX_SNOW = IS_MOBILE ? 92 : 175;
 const MAX_WISP = IS_MOBILE ? 6 : 14;
-const MAX_RAIN = IS_MOBILE ? 90 : 250;
-const MAX_SPLASH = IS_MOBILE ? 22 : 64;
+const MAX_RAIN = IS_MOBILE ? 130 : 380;
+const MAX_SPLASH = IS_MOBILE ? 30 : 96;
 const MAX_LEAF = IS_MOBILE ? 26 : 64;
 const MAX_POLLEN = IS_MOBILE ? 18 : 34;
 
@@ -164,7 +164,7 @@ export class GpuWeatherLayer {
     for (let i = 0; i < MAX_RAIN; i++) {
       const z = 0.38 + Math.random() * 0.62;
       this.rnZ[i] = z;
-      this.rnLen[i] = 0.26 + z * 0.28;
+      this.rnLen[i] = 0.34 + z * z * 0.52;                    // yakın damla uzun, uzaktaki kısa: derinlik
       const spr = add('rain_0');
       spr.setScale(0.11 + z * 0.08, this.rnLen[i]);
       this.rainSprites.push(spr);
@@ -324,8 +324,9 @@ export class GpuWeatherLayer {
       spr.alpha = this.snBaseAlpha[i] * this.snowAmt;
     }
 
-    // 2) HACİMSEL TİPİ SİS ŞERİTLERİ (dikey bantlara dağıtılmış, sıkı overdraw sınırlı!)
-    const wsActive = (qScale > 0.5 && this.blizAmt > 0.02)
+    // 2) HACİMSEL SİS ŞERİTLERİ: tipide kar dumanı, sağanakta savrulan ince yağmur perdesi (dikey bantlara dağıtılmış)
+    const perde = Math.max(this.blizAmt, 0.42 * this.rainAmt);
+    const wsActive = (qScale > 0.5 && perde > 0.02)
       ? Math.min(MAX_WISP, Math.max(2, Math.round(MAX_WISP * qScale)))
       : 0;
     const wsBaseSpd = (210 + 145 * Math.abs(this.windX)) * gust;
@@ -340,7 +341,7 @@ export class GpuWeatherLayer {
       else if (x > W + 220) x = -200;
       spr.x = x;
       spr.y = bandY;
-      spr.alpha = (IS_MOBILE ? 0.13 : 0.24) * this.blizAmt;
+      spr.alpha = (IS_MOBILE ? 0.13 : 0.24) * perde;
     }
 
     // 3) YAĞMUR & FIRTINA + SU SIÇRAMA HALKALARI
@@ -362,7 +363,7 @@ export class GpuWeatherLayer {
       spr.x = x;
       spr.y = y;
       spr.rotation = rainRot;
-      spr.alpha = (0.22 + 0.24 * z) * Math.sqrt(this.rainAmt);
+      spr.alpha = (0.20 + 0.42 * z) * Math.sqrt(this.rainAmt);
     }
 
     const spActive = this.rainAmt > 0.015
@@ -380,7 +381,7 @@ export class GpuWeatherLayer {
       const p = this.spT[i];
       const sc = this.spS[i] * (0.35 + p * 1.15);
       spr.setScale(sc, sc);
-      spr.alpha = (1 - p) * 0.34 * this.rainAmt;
+      spr.alpha = (1 - p) * 0.46 * this.rainAmt;
     }
 
     // 4) 3B SONBAHAR YAPRAKLARI

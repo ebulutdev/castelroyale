@@ -27,7 +27,7 @@ onmessage = async ({ data: d }) => {
       return;
     }
     const tam = await createImageBitmap(d.blob, { premultiplyAlpha: 'premultiply' });
-    const W = tam.width, H = tam.height, boy = d.butun ? H : Math.max(64, Math.floor(d.parca / W)), serit = [];
+    const W = tam.width, H = tam.height, boy = Math.max(64, Math.floor(d.parca / W)), serit = [];
     if (boy >= H) serit.push(tam);
     else {
       for (let y = 0; y < H; y += boy) serit.push(await createImageBitmap(tam, 0, y, W, Math.min(boy, H - y)));

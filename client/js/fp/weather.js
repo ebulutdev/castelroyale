@@ -34,10 +34,11 @@ void main() {
   bool low = k == 2.0 && fract(id * 3.7) < 0.62;
   if (low) { float up = rel.y / box.y + 0.5; rel.y = uGround + 0.06 + up * up * 1.7 - c.y; }
   vec3 w = c + rel;
-  if (ring) { float h = texture2D(uHeight, (w.xz - uHMap.xy) * uHMap.zw).r; w.y = max(h, uWaterY) + 0.014; }
+  float suda = 0.0;                               // damla suda halka açar, toprakta küçük bir taç sıçratır
+  if (ring) { float h = texture2D(uHeight, (w.xz - uHMap.xy) * uHMap.zw).r; suda = step(h, uWaterY); w.y = max(h, uWaterY) + 0.014; }
   vec3 ray = w - cameraPosition; float dist = length(ray);
   float size = k == 0.0 ? (0.014 + 0.024 * id * id) * (1.0 + 0.35 * uStorm) : k == 1.0 ? 0.0036 : k == 2.0 ? 0.050 + 0.045 * id * id : k == 3.0 ? 0.011 + 0.008 * id : k == 5.0 ? 0.32 + 0.40 * id : ring ? 0.012 + (0.026 + 0.034 * id) * sqrt(yas) : 0.05;
-  size = max(size, dist * uRes4.x * (k == 1.0 ? 0.65 : 1.1));   // bir pikselden ince olursa titrer
+  size = max(size, dist * uRes4.x * (k == 1.0 ? 0.95 : 1.1));   // bir pikselden ince olursa titrer
   float thin = clamp((k == 1.0 ? 0.0036 : 0.02) / size, 0.25, 1.0);
   vec3 vis = 1.0 - smoothstep(box * 0.38, box * 0.5, abs(rel));
   float a = vis.x * vis.y * vis.z * smoothstep(k == 1.0 ? 0.7 : 0.25, k == 1.0 ? 2.6 : 0.9, dist) * step(fract(id * 31.7), amount) * mix(1.0, thin, 0.8);
@@ -47,7 +48,8 @@ void main() {
   if (k == 5.0) a = vis.x * vis.z * smoothstep(1.2, 5.0, dist) * step(fract(id * 31.7), amount) * smoothstep(0.30, 0.62, gust) * amount;
   if (ring) a = vis.x * vis.z * smoothstep(0.5, 1.4, dist) * step(fract(id * 31.7), amount) * (1.0 - yas) * (1.0 - yas);
   vec3 view = ray / max(dist, 0.001), X, Y;
-  if (ring) { X = vec3(size, 0.0, 0.0); Y = vec3(0.0, 0.0, size); }
+  if (ring && suda < 0.5) { size = 0.016 + 0.030 * sqrt(yas) * (0.6 + 0.8 * id); X = uRight * size * 1.3; Y = vec3(0.0, size, 0.0); ray.y += size; }
+  else if (ring) { X = vec3(size, 0.0, 0.0); Y = vec3(0.0, 0.0, size); }
   else if (k == 1.0) { Y = normalize(uVel); X = normalize(cross(view, Y)); X *= size; Y *= 0.20 + 0.16 * id; }   // hız boyunca çizgi
   else if (k == 0.0 && uStorm > 0.01) {           // tipide tane rüzgâr boyunca uzar; yakındaki daha çok
     Y = normalize(uVel); X = normalize(cross(view, Y)) * size; Y *= size * (1.0 + uStorm * (2.0 + 5.0 * id) * smoothstep(14.0, 2.0, dist));
@@ -57,7 +59,7 @@ void main() {
     float s1 = t * (1.4 + id * 2.0) + id * 60.0, s2 = t * (0.9 + id) + id * 30.0;
     X = vec3(cos(s1), sin(s1) * sin(s2), sin(s1) * cos(s2)) * size; Y = vec3(0.0, cos(s2), -sin(s2)) * size * 0.62;
   } else { X = uRight * size; Y = normalize(cross(uRight, view)) * size; }
-  vUv = position.xy; vInfo = vec4(k, id, a, ring ? yas : dist); vRay = ray + X * position.x + Y * position.y;
+  vUv = position.xy; vInfo = vec4(k, ring && suda < 0.5 ? id - 1.0 : id, a, ring ? yas : dist); vRay = ray + X * position.x + Y * position.y;
   gl_Position = a > 0.002 ? projectionMatrix * viewMatrix * vec4(cameraPosition + vRay, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 const FRAG = /* glsl */`
@@ -82,6 +84,11 @@ void main() {
     a *= smoothstep(1.0, 0.15, r) * smoothstep(0.42, 0.85, n) * 0.55;
     c = vec3(0.90, 0.94, 1.0) * lit + uLight * back * 0.5;
   }
+  else if (k == 6.0 && id < 0.0) {                 // toprakta: dışa savrulan damlacıklardan bir taç
+    vec2 q = vec2(vUv.x, vUv.y * 0.5 + 0.5); float rr = length(q), an = atan(q.y, q.x);
+    float tac = smoothstep(0.17, 0.0, abs(rr - 0.22 - 0.62 * vInfo.w)) * smoothstep(0.1, 0.9, cos(an * 9.0 + id * 40.0)), dip = smoothstep(0.38, 0.0, rr) * (1.0 - vInfo.w);
+    a *= clamp(tac * 0.62 + dip * 0.5, 0.0, 1.0); c = mix(fpHaze(v), vec3(1.0), 0.2) * (0.55 + 0.6 * dot(uAmbient, vec3(0.33))) + uLight * 0.25;
+  }
   else if (k == 6.0) {                             // damla halkası: genişledikçe incelen parlak çember, ilk anda ortada sıçrayan su
     float e = mix(0.30, 0.10, vInfo.w), halka = smoothstep(e, 0.0, abs(r - 0.80)), sicra = smoothstep(0.42, 0.0, r) * smoothstep(0.30, 0.0, vInfo.w);
     a *= clamp(halka * 0.26 + sicra * 0.75, 0.0, 1.0); c = mix(fpHaze(v), vec3(1.0), 0.25) * (0.55 + 0.6 * dot(uAmbient, vec3(0.33))) + uLight * 0.25;
@@ -94,9 +101,57 @@ void main() {
   gl_FragColor = vec4(mix(c, fpHaze(v), fpFogAmount(vRay)) * a, a);
 }`;
 
+// Yağmur perdesi: kameranın çevresinde iç içe üç koni. Yakın damlalar parçacıktır; onların ardındaki derinliği ve hamleyle gelen
+// yoğunluğu bu verir. Her konide sütun sütun düşen teller; önündeki her şey örter, ardındaki örtülür.
+const PERDE_R = [7, 15, 30], PERDE_N = [150, 230, 330];
+const PERDE_VERT = /* glsl */`
+attribute vec3 aKat;                              // kat, sütun sayısı, yarıçap
+uniform vec3 uVel; varying vec4 vS; varying vec3 vRay;
+void main() {
+  vec3 p = position; p.xz += uVel.xz / uVel.y * p.y;   // rüzgâr yönüne yatık
+  vS = vec4(uv.x * aKat.y, position.y, aKat.x, uv.y); vRay = p;
+  gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * p, 1.0);
+}`;
+const PERDE_FRAG = /* glsl */`
+${ATMO}
+uniform vec3 uVel; uniform float uPerde; uniform vec4 uFlash;
+varying vec4 vS; varying vec3 vRay;
+float h1(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+void main() {
+  float kat = floor(vS.z + 0.5), i = floor(vS.x), h = h1(vec2(i, kat + 3.0)), L = 2.6 + kat * 1.5;
+  float y = (vS.y - uVel.y * uTime * (0.86 + 0.28 * h)) / L + h * 41.0, r = floor(y), f = y - r, q = h1(vec2(i + 0.5, mod(r, 997.0) + kat * 7.0));
+  float px = fwidth(vS.x), w = max(0.020, px * 0.85), boy = 0.30 + 0.26 * q;
+  float tel = smoothstep(w, 0.0, abs(vS.x - i - 0.12 - 0.76 * q)) * smoothstep(0.0, 0.10, f) * smoothstep(boy, boy * 0.45, f) * min(1.0, 0.030 / w + 0.35);
+  // Hamle: yağmur dalga dalga koyulaşır
+  float hamle = texture2D(uNoise, vec2(vS.x / 330.0 + kat * 0.31 + uTime * 0.013, vS.y * 0.012 + uTime * 0.05)).r;
+  float a = tel * step(h1(vec2(i + 0.2, r + 9.0)), uPerde * (0.42 + 1.1 * smoothstep(0.32, 0.66, hamle))) * smoothstep(0.0, 0.14, vS.w) * smoothstep(1.0, 0.72, vS.w);
+  a *= (kat == 0.0 ? 0.20 : kat == 1.0 ? 0.24 : 0.26) * smoothstep(0.0, 0.25, uPerde);
+  if (a < 0.003) discard;
+  vec3 v = normalize(vRay), c = mix(fpHaze(v), vec3(dot(fpHaze(v), vec3(0.33))), 0.3) * 1.35 + uAmbient * 0.12 + vec3(0.45, 0.58, 1.0) * uFlash.w * 0.55;
+  gl_FragColor = vec4(c * a, a);
+}`;
+/** Üç koni tek ağda; dıştaki önce çizilir */
+function perdeAgi() {
+  const S = 40, pos = [], uv = [], kat = [], idx = [];
+  for (const k of [2, 1, 0]) {
+    const R = PERDE_R[k], o = pos.length / 3;
+    for (let j = 0; j < 4; j++) for (let i = 0; i <= S; i++) {
+      const v = j / 3, a = (i / S) * Math.PI * 2, r = R * (1 - 0.62 * v * v);
+      pos.push(Math.cos(a) * r, (-0.35 + 1.75 * v) * R, Math.sin(a) * r); uv.push(i / S, v); kat.push(k, PERDE_N[k], R);
+    }
+    for (let j = 0; j < 3; j++) for (let i = 0; i < S; i++) { const a = o + j * (S + 1) + i, b = a + S + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('aKat', new THREE.Float32BufferAttribute(kat, 3));
+  g.setIndex(idx);
+  return g;
+}
+
 const drift = [0, 1, 2, 3].map(() => new THREE.Vector3()), box = [new THREE.Vector3(), new THREE.Vector3()];
 const kind = new THREE.Vector2(SNOW, POLLEN), amount = new THREE.Vector2();
-let mesh, uni, version = -1;
+let mesh, perde, uni, version = -1;
 
 function setKind(slot, k) {
   if (slot) kind.y = k; else kind.x = k;
@@ -109,6 +164,7 @@ function move(v, b, x, y, z, dt) {
 
 function applyQuality(ctx) {
   version = ctx.quality.version;
+  perde.geometry.setDrawRange(ctx.quality.tier === 'eco' ? 720 : 0, Infinity);       // zayıf kademede yalnız orta ve yakın koni
   const [a, b] = COUNT[ctx.quality.min ? 'min' : ctx.quality.tier] || COUNT.high, g = mesh.geometry;
   if (g.instanceCount === a + b) return;            // yalnız ayrıntı uzaklığı değişti: tampon yeniden yazılmaz
   const s = g.getAttribute('aSeed'), rnd = rng(8);
@@ -139,6 +195,8 @@ function step(ctx, dt) {
   const w = fp.env.wind, st = fp.env.storm, x = WIND_X, z = WIND_Z, m = ctx.camera.matrixWorld.elements;
   const rain = kind.x === RAIN, vy = rain ? -11 : -(0.75 + w * 0.5 + st * 0.8), vh = rain ? 1.2 + w * 3.5 : 0.35 + w * 2.6 + st * 5.5;
   uni.uStorm.value = st;
+  uni.uPerde.value = rain ? amount.x : 0;
+  perde.visible = uni.uPerde.value > 0.02 && !ctx.quality.min;
   uni.uVel.value.set(x * vh, vy, z * vh);
   move(drift[0], box[0], x * vh, vy, z * vh, dt);
   move(drift[1], box[0], x * vh * 0.8, vy * 0.72, z * vh * 0.8, dt);
@@ -165,7 +223,7 @@ export default {
       ...atmo, uDrift: { value: drift }, uBox: { value: box }, uKind: { value: kind }, uAmount: { value: amount },
       uVel: { value: new THREE.Vector3(0, -1, 0) }, uRight: { value: new THREE.Vector3(1, 0, 0) }, uRes4: { value: new THREE.Vector4(0.001, 0, 0, 0) }, uGround: { value: 0 },
       uHeight: { value: null }, uHMap: { value: new THREE.Vector4(0, 0, 1, 1) }, uWaterY: { value: -9 },
-      uStorm: { value: 0 }, uFlow: { value: new THREE.Vector2(WIND_X * 0.045, WIND_Z * 0.045) },
+      uPerde: { value: 0 }, uStorm: { value: 0 }, uFlow: { value: new THREE.Vector2(WIND_X * 0.045, WIND_Z * 0.045) },
     };
     mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
       vertexShader: VERT, fragmentShader: FRAG, uniforms: uni, transparent: true, depthWrite: false, side: THREE.DoubleSide,
@@ -174,7 +232,14 @@ export default {
     mesh.name = 'fpWeather';
     mesh.frustumCulled = false;
     mesh.renderOrder = 50;
-    ctx.root.add(mesh);
+    perde = new THREE.Mesh(perdeAgi(), new THREE.ShaderMaterial({
+      vertexShader: PERDE_VERT, fragmentShader: PERDE_FRAG, uniforms: uni, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    }));
+    perde.name = 'fpYagmurPerdesi';
+    perde.frustumCulled = false;
+    perde.renderOrder = 49;
+    ctx.root.add(perde, mesh);
     applyQuality(ctx);
     setKind(0, SNOW); setKind(1, POLLEN);
   },
@@ -193,8 +258,8 @@ export default {
   },
 
   dispose(ctx) {
-    ctx.root.remove(mesh);
-    mesh.geometry.dispose(); mesh.material.dispose();
-    mesh = uni = null;
+    ctx.root.remove(perde, mesh);
+    for (const m of [mesh, perde]) { m.geometry.dispose(); m.material.dispose(); }
+    mesh = perde = uni = null;
   },
 };

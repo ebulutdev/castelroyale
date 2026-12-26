@@ -12,7 +12,7 @@ import * as THREE from '../../vendor/three.module.js';
 import { fp } from './state.js';
 import { clamp01, lerp, damp, smoothstep, noise1, fbm2 } from './mathpool.js';
 import { nightFromSeason } from '../daynight.js';
-import { WIND_X, WIND_Z, SHADE_N, SHADE_M, cloudField, cloudOffset, rainAt, stormAt, overcastAt, duskAt, flashAt } from '../weather.js';
+import { WIND_X, WIND_Z, SHADE_N, SHADE_M, cloudField, cloudOffset, seasonMix, rainAt, stormAt, overcastAt, duskAt, flashAt } from '../weather.js';
 import { store } from '../store.js';
 import { loadPack } from './pack.js';
 import { turn, nextFrame } from './jobs.js';
@@ -70,6 +70,7 @@ export const atmo = {
   uLightDir: v3(), uLight: col(), uAmbient: col(), // yüzeye düşen ışık (renk × şiddet)
   uCloudLit: col(), uCloudDark: col(),
   uFlash: { value: new THREE.Vector4(1, 0, 0, 0) },  // şimşek: yönü, w: ışığı
+  uYagis: num(),                                   // yağmur (0..1): gökteki yağmur perdesi
   uCover: num(), uNight: num(), uSnow: num(), uTime: num(), uWind: { value: new THREE.Vector2() },
   uNoise: { value: null },                         // döşenebilir gürültü: r iri küme, g ince ayrıntı, b tel bulut, a dalga yüksekliği
 };
@@ -83,6 +84,14 @@ vec3 fpSky(vec3 d) {
   vec3 c = mix(uLow, uZenith, 1.0 - exp(-y * 2.7));
   c += uGlow * (0.16 * pow(m, 5.0) + 0.5 * pow(m, 60.0));
   return mix(c, fpHaze(d), exp(-y * 12.0));
+}`;
+
+/** Yağmur halkası (deniz, göl, birikinti): her hücrede ömrü boyunca genişleyen bir çember. Dönen: yüzeyin eğimi. guc: yağmur (0..1) */
+export const DAMLA = /* glsl */`
+vec2 damla(vec2 p, float t, float guc) {
+  vec2 i = floor(p), f = p - i, h = fract(sin(vec2(dot(i, vec2(127.1, 311.7)), dot(i, vec2(269.5, 183.3)))) * 43758.5453);
+  float q = t * (0.9 + 0.5 * h.x) + h.y * 7.0, y = fract(q); vec2 o = 0.3 + 0.4 * fract(h * 17.0 + floor(q) * 0.618), d = f - o; float r = length(d), w = r - y * 0.30;
+  return d / max(r, 0.02) * sin(w * 60.0) * exp(-w * w * 700.0) * (1.0 - y) * step(h.x * 0.6, guc);
 }`;
 
 // ---------------------------------------------------------------- gürültü dokusu (ekran kartında bir kez pişer)
@@ -109,11 +118,12 @@ void main() {
   float c = 0.0; a = 0.5; n = 4.0;
   for (int o = 0; o < 5; o++) { c += a * vn(vUv * vec2(n, n * 4.0) + float(o) * 3.0, vec2(n, n * 4.0)); a *= 0.55; n *= 2.0; }
   float s = 0.0; a = 0.5; n = 6.0;
-  for (int o = 0; o < 5; o++) { s += a * (1.0 - abs(vn(vUv * n + 11.0 * float(o), vec2(n)) * 2.0 - 1.0)); a *= 0.5; n *= 2.0; }
+  // Sırt yumuşatılır: keskin tepe suyun yüzünde koyu kontur çizerdi. Hedef yarım duyarlıklıdır: 8 bitte eğim basamak basamak olur
+  for (int o = 0; o < 5; o++) { float q = vn(vUv * n + 11.0 * float(o), vec2(n)) * 2.0 - 1.0; s += a * (1.0 - sqrt(q * q + 0.03)); a *= 0.5; n *= 2.0; }
   gl_FragColor = vec4(clamp(f * 0.62 + w * 0.5 - 0.12, 0.0, 1.0), e, c, s);
 }`;
 
-const noiseTarget = () => new THREE.WebGLRenderTarget(512, 512, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy: 4 });
+const noiseTarget = () => new THREE.WebGLRenderTarget(512, 512, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy: 4 });
 function noisePass() {
   const geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
   const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ vertexShader: FULL, fragmentShader: NOISE, depthTest: false, depthWrite: false }));
@@ -134,7 +144,7 @@ const DOME = /* glsl */`
 ${ATMO}
 varying vec3 vDir;
 #ifndef ENV
-uniform vec4 uFlash;
+uniform vec4 uFlash; uniform float uYagis;
 float h3(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
 vec3 stars(vec3 d) {
   vec3 p = d * 95.0, i = floor(p), f = fract(p) - 0.5;
@@ -173,6 +183,13 @@ vec4 clouds(vec3 d) {
   float ci = smoothstep(0.42, 0.80, texture2D(uNoise, cp).b) * smoothstep(0.42, 0.60, texture2D(uNoise, cp.yx * 0.45 + 0.6).r) * 0.13 * T;
   float m = max(dot(d, uLightDir), 0.0);
   vec3 c = uCloudDark * sum + uCloudLit * (lit + ci) * (1.0 + 1.6 * pow(m, 9.0) * T);
+  float agir = smoothstep(0.74, 1.0, uCover) * (1.0 - 0.6 * uSnow);
+  if (agir > 0.01) {                              // kapalı göğün karnı düz gri değildir: kabarık kümeler, altında hızlı giden yırtık alçak bulut
+    float kab = textureLod(uNoise, dir * 0.085 + uWind * 1.2 + 0.2, max(lod, 2.6)).r * 0.68 + textureLod(uNoise, dir * 0.21 + uWind * 1.5, lod + 1.6).g * 0.32;
+    c *= mix(1.0, mix(1.50, 0.56, smoothstep(0.36, 0.66, kab)), agir);
+    float yirtik = smoothstep(0.50, 0.70, textureLod(uNoise, dir * 0.115 + uWind * 3.2 + 0.63, max(lod, 1.0) + 1.6).r + (textureLod(uNoise, dir * 0.42 + uWind * 3.6, lod + 2.4).g - 0.5) * 0.16);
+    c = mix(c, uCloudDark * 0.52 * sum, yirtik * 0.46 * agir);
+  }
   float a = sum + ci, fade = smoothstep(0.015, 0.20, d.y), low = smoothstep(0.0, 0.07, d.y);
   return vec4(mix(fpHaze(d) * a, c, fade) * low, 1.0 - a * low);
 }
@@ -187,10 +204,11 @@ void main() {
     if (uNight > 0.01 && cl.a > 0.02) {             // kapalı bulutun arkasındaki yıldız ve ay hesaplanmaz
       float up = smoothstep(0.02, 0.35, d.y) * uNight;
       vec3 s = stars(d);
-      float off = dot(d, normalize(vec3(0.62, 0.30, -0.72)));           // samanyolu: ince yapılı, ortası tozlu kuşak
-      float dust = textureLod(uNoise, d.xy * 1.1 + 0.2, 0.0).r * 0.6 + textureLod(uNoise, d.zy * 2.3, 0.6).g * 0.4;
-      float band = exp(-off * off * 26.0) * smoothstep(0.34, 0.78, dust) * (1.0 - 0.55 * exp(-off * off * 260.0));
-      c += (s * (1.0 + 1.5 * band) + vec3(0.085, 0.10, 0.155) * band) * up;
+      float off = dot(d, vec3(0.6222, 0.3011, -0.7226));                // samanyolu: ince yapılı, ortası tozlu kuşak
+      vec2 ku = vec2(dot(d, vec3(0.758, 0.0, 0.6525)), dot(d, vec3(0.1958, -0.9503, -0.2274))) * (1.0 + 1.5 * off);   // kuşağın kendi ekseninde: desen uzayıp akmaz
+      float dust = textureLod(uNoise, ku * 0.55 + 0.2, 2.0).r * 0.66 + textureLod(uNoise, ku * 2.3 + 0.7, 0.6).r * 0.34;
+      float band = exp(-off * off * 26.0) * smoothstep(0.36, 0.72, dust) * (1.0 - 0.55 * exp(-off * off * 260.0));
+      c += (s * (1.0 + 1.5 * band) + vec3(0.060, 0.076, 0.120) * band) * up;
       float a = acos(clamp(dot(d, uMoonDir), -1.0, 1.0)), R = 0.040;
       vec3 e = normalize(cross(uMoonDir, vec3(0.0, 1.0, 0.0)));
       vec2 q = vec2(dot(d, e), dot(d, cross(e, uMoonDir))) / R;
@@ -203,14 +221,19 @@ void main() {
     float sa = acos(clamp(dot(d, uSunDir), -1.0, 1.0));
     c += uGlow * 14.0 * smoothstep(0.030, 0.024, sa) * smoothstep(-0.02, 0.01, d.y);
     c = c * cl.a + cl.rgb;
+    if (uYagis > 0.02 && d.y < 0.46) {              // uzak yağmur perdesi: bulutun karnından ufka inen, rüzgârla yatan teller
+      float az = atan(d.z, d.x) * 0.1591549, y = max(d.y, 0.0);
+      float tel = textureLod(uNoise, vec2(az * 6.0 + y * 0.42, y * 0.16 - uTime * 0.006), 2.2).r * 0.62 + textureLod(uNoise, vec2(az * 23.0 + y * 1.6, y * 0.30 - uTime * 0.02), 1.4).r * 0.38;
+      c = mix(c, fpHaze(d) * 0.82, smoothstep(0.40, 0.66, tel) * smoothstep(0.46, 0.10, y) * smoothstep(-0.01, 0.05, d.y) * 0.72 * uYagis);
+    }
     if (uFlash.w > 0.004) {                         // uzak şimşek: bulutu içinden aydınlatır; ilk anında ufka inen çatal
       float m = max(dot(d, uFlash.xyz), 0.0), n = textureLod(uNoise, d.xz / (max(d.y, 0.0) + 0.3) * 0.22 + uWind, 2.0).r;
       c += vec3(0.50, 0.62, 1.0) * uFlash.w * (0.10 + 0.50 * pow(m, 5.0) + 0.95 * pow(m, 40.0)) * mix(0.35, 1.35, smoothstep(0.35, 0.62, n)) * smoothstep(-0.05, 0.10, d.y);
-      if (m > 0.9 && d.y > 0.0 && d.y < 0.30) {
+      if (m > 0.86 && d.y > 0.0 && d.y < 0.46) {
         float az = d.x * uFlash.z - d.z * uFlash.x, y = d.y, s = uFlash.x * 3.7;
         float kok = (textureLod(uNoise, vec2(s, y * 0.9), 1.0).r - 0.5) * 0.16 + (textureLod(uNoise, vec2(s + 0.3, y * 4.0), 0.0).g - 0.5) * 0.030;
-        float w = abs(az - kok), dal = abs(az - kok - (0.17 - y) * 0.45 - (textureLod(uNoise, vec2(s + 0.6, y * 3.1), 0.0).g - 0.5) * 0.05) + step(0.17, y) + step(y, 0.07);
-        c += vec3(0.78, 0.86, 1.0) * smoothstep(0.35, 0.8, uFlash.w) * (3.4 * smoothstep(0.0022, 0.0006, w) + 0.0045 / (w + 0.006) + 1.6 * smoothstep(0.0014, 0.0004, dal)) * smoothstep(0.30, 0.20, y);
+        float w = abs(az - kok), dal = abs(az - kok - (0.26 - y) * 0.45 - (textureLod(uNoise, vec2(s + 0.6, y * 3.1), 0.0).g - 0.5) * 0.05) + step(0.26, y) + step(y, 0.09), dal2 = abs(az - kok + (0.19 - y) * 0.62 - (textureLod(uNoise, vec2(s + 0.9, y * 3.7), 0.0).g - 0.5) * 0.05) + step(0.19, y) + step(y, 0.10);
+        c += vec3(0.78, 0.86, 1.0) * smoothstep(0.35, 0.8, uFlash.w) * (5.0 * smoothstep(0.0032, 0.0008, w) + 0.0075 / (w + 0.007) + 2.2 * smoothstep(0.0019, 0.0005, dal) + 1.5 * smoothstep(0.0016, 0.0004, dal2)) * smoothstep(0.46, 0.30, y);
       }
     }
   #endif
@@ -272,7 +295,6 @@ function buildRange() {
 // ---------------------------------------------------------------- renk düzeni
 
 const c3 = (h) => new THREE.Color(h);
-const S5 = ['spring', 'summer', 'autumn', 'frost', 'winter'];
 // Gündüz: gök tepesi, ufuk üstü, pus, güneş rengi/şiddeti/yüksekliği (derece), yerden seken renk, bulut örtüsü, sis çarpanı, zemin sisi
 const DAY = [
   { zenith: c3('#2c6fcb'), low: c3('#86bfec'), haze: c3('#a3c6e2'), sun: c3('#fff0d4'), I: 3.5, el: 43, ground: c3('#5d7038'), cover: 0.46, fog: 0.95, mist: 0.0016, forest: c3('#3d5c33') },
@@ -282,8 +304,9 @@ const DAY = [
   { zenith: c3('#5585bf'), low: c3('#93b8da'), haze: c3('#b2c8dc'), sun: c3('#fff0dc'), I: 2.9, el: 29, ground: c3('#aab8c8'), cover: 0.54, fog: 1.15, mist: 0.0030, forest: c3('#6d7f86') },
 ];
 const DUSK = { zenith: c3('#284a78'), low: c3('#9f8c8e'), haze: c3('#9a8786'), sun: c3('#ff9a50'), glow: c3('#ff9648') };   // güneşin yanı turuncu, karşısı soğuk
-const NIGHT = { zenith: c3('#0a1226'), low: c3('#1a2b48'), haze: c3('#243752'), moon: c3('#b8cdf6') };
-const GRAY = c3('#8d99a4');
+// Gece karanlık değil mavidir: gök yerden hep açık kalır ki silüet okunsun
+const NIGHT = { zenith: c3('#15284c'), low: c3('#2d4c78'), haze: c3('#3e608b'), moon: c3('#bccff5') };
+const GRAY = c3('#8797a6'), DUSK_GRAY = c3('#647f95'), NIGHT_GRAY = c3('#3b4e67');          // kapalı göğün gündüzü, yağmurlu akşamı, gecesi
 
 const w5 = new Float32Array(5), target5 = new Float32Array(5);
 const day = { zenith: c3(0), low: c3(0), haze: c3(0), sun: c3(0), ground: c3(0), forest: c3(0) }, dayN = { I: 0, el: 0, cover: 0, fog: 0, mist: 0 };
@@ -291,15 +314,6 @@ const DAY_KEYS = Object.keys(day);
 const tmp = c3(0);
 const AZ_SUN = Math.atan2(0.52, -0.45), AZ_MOON = Math.atan2(-0.80, 0.50);
 
-/** scene.js _computeSoftSeasonState ile aynı geçiş eğrileri */
-function seasonTarget() {
-  const s = store.season || 'spring', p = clamp01(Number(store.seasonProgress) || 0);
-  target5.fill(0);
-  let a = 0, b = 0;
-  if (s === 'winter') { a = 3; b = p < 0.65 ? smoothstep(0, 0.65, p) : 1; }
-  else { a = S5.indexOf(s); b = s === 'autumn' ? smoothstep(0.42, 1, p) : smoothstep(0.45, 1, p); }
-  target5[a] = 1 - b; target5[a + 1] = b;
-}
 /** Yerdeki kar: kırağıda ince, kış boyunca kalınlaşır */
 const coverTarget = () => clamp01(w5[4] + w5[3] * 0.22);
 function nightTarget() {
@@ -342,10 +356,11 @@ function paint(ctx) {
   mix3(U.uLow.value, day.low, wDay, DUSK.low, wDusk, NIGHT.low, wNight);
   mix3(fog.color, day.haze, wDay, DUSK.haze, wDusk, NIGHT.haze, wNight);
   // Kapalı havada gök griye döner ve kararır
-  tmp.copy(GRAY).multiplyScalar(wDay + wDusk * 0.45 + wNight * 0.035);
-  U.uZenith.value.lerp(tmp, over * 0.72).multiplyScalar(1 - over * 0.12);
-  U.uLow.value.lerp(tmp, over * 0.78);
-  fog.color.lerp(tmp, over * 0.72);
+  mix3(tmp, GRAY, wDay, DUSK_GRAY, wDusk, NIGHT_GRAY, wNight);
+  const gri = Math.min(1, over * 0.72 + rain * 0.26);
+  U.uZenith.value.lerp(tmp, gri).multiplyScalar(1 - over * 0.12);
+  U.uLow.value.lerp(tmp, Math.min(1, gri * 1.08));
+  fog.color.lerp(tmp, gri);
 
   // Gökteki güneş alacakaranlıkta ufka iner, ay karşı yönden yükselir
   dirTo(U.uSunDir.value, AZ_SUN, lerp(dayN.el, -7, smoothstep(0, 0.55, n)));
@@ -355,7 +370,7 @@ function paint(ctx) {
   // Işık en çok 11° alçalır; altında gölgeler sonsuza uzar
   if (moon) dirTo(ctx.sunDir, AZ_MOON, 44); else dirTo(ctx.sunDir, AZ_SUN, Math.max(11, lerp(dayN.el, 6, smoothstep(0, 0.5, n))));
   ctx.sun.intensity = moon ? moonI : sunI;
-  if (moon) ctx.sun.color.copy(NIGHT.moon); else ctx.sun.color.copy(day.sun).lerp(DUSK.sun, smoothstep(0.02, 0.34, n)).lerp(GRAY, over * 0.62);
+  if (moon) ctx.sun.color.copy(NIGHT.moon); else ctx.sun.color.copy(day.sun).lerp(DUSK.sun, smoothstep(0.02, 0.34, n)).lerp(GRAY, Math.min(1, over * 0.62 + rain * 0.40));
   U.uLightDir.value.copy(ctx.sunDir);
   U.uLight.value.copy(ctx.sun.color).multiplyScalar(ctx.sun.intensity / Math.PI);
 
@@ -363,14 +378,14 @@ function paint(ctx) {
   U.uGlow.value.copy(day.sun).lerp(DUSK.glow, smoothstep(0, 0.3, n)).multiplyScalar((1 - smoothstep(0.4, 0.62, n)) * clear * clear);
   const L = moon ? U.uMoonDir.value : U.uSunDir.value;
   fogData[0] = L.x; fogData[1] = L.y; fogData[2] = L.z;
-  fogData[3] = (moon ? 0.35 * wNight : lerp(0.5, 0.95, smoothstep(0.05, 0.35, n)) * (1 - smoothstep(0.42, 0.5, n))) * clear;
+  fogData[3] = (moon ? 0.35 * wNight : lerp(0.5, 0.95, smoothstep(0.05, 0.35, n)) * (1 - smoothstep(0.42, 0.5, n))) * clear * (1 - rain * 0.7);
   if (moon) tmp.copy(NIGHT.haze).multiplyScalar(2.1); else tmp.copy(day.haze).lerp(day.sun, 0.55).multiplyScalar(1.12).lerp(DUSK.glow, smoothstep(0, 0.3, n));
   fogData[4] = tmp.r; fogData[5] = tmp.g; fogData[6] = tmp.b;
 
   // Sis: yüksekten bakarken (dalış) incelir ki 2B haritadan geçiş kesintisiz olsun
   const cy = ctx.camera.position.y, high = 1 / (1 + Math.max(0, cy - 5) * 0.09);
   // Yağış görüşü her kademede aynıdır: düşük kademenin mesafe sisi zaten yakındır, tipi onu bir de çarpıp savaşı gizlemez
-  fog.density = Math.max(tierFog, FULL_FOG * (1 + rain * 0.35 + env.snow * 0.45 + storm * 1.5)) * lerp(dayN.fog, 1.12, n) * high;
+  fog.density = Math.max(tierFog, FULL_FOG * (1 + rain * 0.80 + env.snow * 0.45 + storm * 1.5)) * lerp(dayN.fog, 1.12, n) * high;
   U.fogDensity.value = fog.density;
   fogData[7] = 0.42;
   fogData[8] = (dayN.mist + 0.0045 * wDusk + 0.0040 * wNight + 0.004 * rain) * (1 + env.snow * 0.5) * high;
@@ -380,7 +395,7 @@ function paint(ctx) {
   fogData[14] = 1 - (0.10 + 0.52 * U.uCover.value); fogData[15] = lerp(0.62, 0.22, wNight) * (1 - over * 0.85);
 
   // Ortam ışığı: gökten gelen + yerden seken. Yansıma haritası (scene.environment) bunun üstüne biner.
-  const amb = 0.80 * (1 + 0.55 * wDusk) * (1 + over * 0.35) * (1 - w5[4] * 0.30);   // kar kendi zemininden zaten çok ışık alır
+  const amb = 0.80 * (1 + 0.55 * wDusk) * (1 + over * 0.35 + rain * 0.80) * (1 - w5[4] * 0.30);   // kar kendi zemininden zaten çok ışık alır
   hemi.color.copy(U.uLow.value).lerp(U.uZenith.value, 0.35);
   hemi.color.lerp(tmp.setScalar(hemi.color.g), 0.35);              // gölgeler lacivert değil, serin gri
   if (n > 0) hemi.color.lerp(tmp.setRGB(0.29, 0.37, 0.53), wNight * 0.8);
@@ -388,12 +403,13 @@ function paint(ctx) {
   hemi.intensity = amb;
   U.uAmbient.value.copy(hemi.color).multiplyScalar(amb * 0.75);
   ctx.scene.environmentIntensity = lerp(0.60, 1.2, wNight);
-  ctx.post.saturation = lerp(1.08, 0.84, wNight);                  // göz ay ışığında rengi az seçer
+  ctx.post.saturation = lerp(1.08, 0.74, wNight) - 0.16 * rain * wDusk;                  // göz ay ışığında rengi az seçer
 
   U.uCloudLit.value.copy(ctx.sun.color).multiplyScalar(moon ? 0.16 * wNight : lerp(1.05, 1.15, wDusk) * (1 - smoothstep(0.34, 0.5, n)) * (1 - over * 0.74));
   // Yağmur bulutu ağır ve koyudur; karnı ufkun ışığını alır
   U.uCloudDark.value.copy(U.uLow.value).lerp(U.uZenith.value, 0.45).multiplyScalar(lerp(0.78, 0.6, n) * (1 - rain * 0.42 - overcast * 0.10)).lerp(fog.color, 0.25);
-  U.uCover.value = clamp01(lerp(dayN.cover, dayN.cover * 0.75, wNight) + over * 0.55);
+  U.uCover.value = clamp01(lerp(dayN.cover, dayN.cover * 0.75, wNight) + over * 0.66);
+  U.uYagis.value = rain;
   U.uNight.value = wNight * (1 - over * 0.75);
   U.uSnow.value = w5[4] + w5[3] * 0.55 + w5[2] * 0.12;
   range.material.uniforms.uForest.value.copy(day.forest);
@@ -467,7 +483,7 @@ function applyQuality(ctx) {
 /** Hedef değerlere yaklaş; dt = sonsuz ise hemen otur */
 function settle(dt) {
   const prog = Number(store.seasonProgress) || 0;
-  seasonTarget();
+  seasonMix(store.season || 'spring', prog, target5);
   for (let i = 0; i < 5; i++) w5[i] = damp(w5[i], target5[i], 0.8, dt);
   night = damp(night, nightTarget(), 1.2, dt);
   rain = damp(rain, rainAt(store.season, prog), 0.35, dt);

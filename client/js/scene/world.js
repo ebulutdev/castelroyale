@@ -6,7 +6,6 @@ import { QuadGfx } from '../worldfx.js';
 import { WORLD_SCALE } from './base.js';
 import { GpuWeatherLayer } from '../weather_gpu.js';
 import { SHADE_N, SHADE_M, cloudOffset, rainAt, stormAt } from '../weather.js';
-import { Deniz } from '../deniz.js';
 
 // Bulut gölgesi deseni: fp/sky.js ile aynı alan, aynı yer. 1 m = 13,5765 × 9,6 mantıksal birim
 const SHADE_TEX = SHADE_N * 2, SHADE_SX = (SHADE_M * 13.5765 * WORLD_SCALE) / SHADE_TEX, SHADE_SY = (SHADE_M * 9.6 * WORLD_SCALE) / SHADE_TEX;
@@ -255,19 +254,11 @@ export default {
   _populateLivingLandmarks(continent) {
     this._cevreIste();          // bölge süsleri (scene/yerlesim.js)
     this._coastEdgePaths = [];
-    this._lakeCenters = [];
     if (!continent) return;
 
     for (const e of continent.edges || []) {
       if (e.zoneB === -1 && e.path?.length > 1) {
         this._coastEdgePaths.push(e.path.map(([x, y]) => [x * WORLD_SCALE, y * WORLD_SCALE]));
-      }
-    }
-    for (const z of continent.zones || []) {
-      const wx = z.cx * WORLD_SCALE;
-      const wy = z.cy * WORLD_SCALE;
-      if (z.biome === 'lake_fish') {
-        this._lakeCenters.push({ wx, wy, phase: (z.id * 1.73) % 6.28 });
       }
     }
   },
@@ -284,18 +275,12 @@ export default {
     const wf = Phaser.Math.Clamp(this._winterFactorVisual || 0, 0, 1);
     const nightN = Phaser.Math.Clamp(this.dayNight?.night || 0, 0, 1);
 
-    // 1) Deniz: dünyaya çakılı döşeme (deniz.js). Çizimden hemen önce kameranın son yerine göre yayılır
+    // 1) Su: deniz, göl, nehir (su.js). Karolardaki su da bu değerlerle boyanır
     const worldCx = cam.scrollX + cam.width * 0.5;
     const worldCy = cam.scrollY + cam.height * 0.5;
-    this.deniz ??= new Deniz(this);
-    this.deniz.guncelle(tSec, wf, nightN, this.dayNight?.spriteMul || [1, 1, 1]);
-    // Ekranı baştan başa kara kaplıyorsa altındaki tam ekran deniz katmanları boyanmaz
+    // Ekranı baştan başa kara kaplıyorsa altındaki tam ekran deniz boyanmaz
     const hw = cam.width * 0.5 * invZ, hh = cam.height * 0.5 * invZ;
-    const acik = this.tileStreamer?.denizVar(worldCx - hw, worldCy - hh, worldCx + hw, worldCy + hh) ?? true;
-    if (this.oceanDeepTile && this.oceanDeepTile.visible !== acik) {
-      this.oceanDeepTile.setVisible(acik);
-      this.oceanCausticsTile?.setVisible(acik);
-    }
+    this.deniz.guncelle(tSec, nightN, this.tileStreamer?.denizVar(worldCx - hw, worldCy - hh, worldCx + hw, worldCy + hh) ?? true);
     if (this.sunWashImg) {
       this.sunWashImg
         .setPosition(vw / 2, vh / 2)
@@ -304,59 +289,7 @@ export default {
         .setAlpha(Phaser.Math.Linear(0.48, 0.22, wf) * (1 - nightN));   // gece güneş yıkaması yok
     }
 
-    // 2) Derin okyanus kabartma kıyı gölgesi + zarif kıyı dalgası & canlı iç göl parıltısı
-    const wg = this.waterFxGfx;
-    if (wg) {
-      wg.clear();
-      // Kıyı altına hafif güneydoğu derinlik gölgesi (adayı denizden kabartmalı şekilde ayırır!)
-      const shW = Phaser.Math.Clamp(22 * (1 / Math.max(0.035, z)), 18, 95);
-      wg.lineStyle(shW, 0x030a12, Phaser.Math.Linear(0.22, 0.14, wf));
-      for (let i = 0; i < this._coastEdgePaths.length; i++) {
-        const path = this._coastEdgePaths[i];
-        wg.beginPath();
-        for (let k = 0; k < path.length; k++) {
-          const sx = path[k][0] + 24, sy = path[k][1] + 32;
-          if (k === 0) wg.moveTo(sx, sy); else wg.lineTo(sx, sy);
-        }
-        wg.strokePath();
-      }
-      // Sert sticker parıltısı yerine ince, nefes alan yarı-saydam kıyı köpüğü fısıltısı (%42 yumuşatılmış)
-      const surfWave = 0.5 + 0.5 * Math.sin(tSec * 1.45);
-      const surfAlpha = Phaser.Math.Linear(0.030 + surfWave * 0.042, 0.028, wf) * (1 - 0.6 * nightN);
-      const surfWidth = Phaser.Math.Linear(8 + surfWave * 6, 8, wf);
-      wg.lineStyle(surfWidth, wf > 0.55 ? 0xcce2f2 : 0xaedce8, surfAlpha);
-      for (let i = 0; i < this._coastEdgePaths.length; i++) {
-        const path = this._coastEdgePaths[i];
-        wg.beginPath();
-        for (let k = 0; k < path.length; k++) {
-          if (k === 0) wg.moveTo(path[k][0], path[k][1]);
-          else wg.lineTo(path[k][0], path[k][1]);
-        }
-        wg.strokePath();
-      }
-      // İç göller: İlkbahar/Yaz/Sonbahar canlı parıltı + genişleyen su halkaları; Kış donmuş buz parıltısı
-      for (let i = 0; i < this._lakeCenters.length; i++) {
-        const lk = this._lakeCenters[i];
-        if (wf < 0.72) {
-          const rp1 = (tSec * 0.34 + lk.phase) % 1.0;
-          const rp2 = (tSec * 0.34 + lk.phase + 0.5) % 1.0;
-          const openA = (1 - wf / 0.72) * (1 - 0.65 * nightN);   // gece göl parıltısı söner
-          wg.lineStyle(8, 0xd8f8ff, (1 - rp1) * 0.36 * openA);
-          wg.strokeEllipse(lk.wx, lk.wy, 50 + rp1 * 210, 30 + rp1 * 125);
-          wg.lineStyle(6, 0xb8ecff, (1 - rp2) * 0.28 * openA);
-          wg.strokeEllipse(lk.wx + 38, lk.wy - 22, 36 + rp2 * 165, 22 + rp2 * 96);
-          const gl = 0.5 + 0.5 * Math.sin(tSec * 2.4 + lk.phase * 2);
-          wg.fillStyle(0xe8fbff, (0.18 + gl * 0.22) * openA);
-          wg.fillEllipse(lk.wx - 24, lk.wy - 14, 48 + gl * 22, 16);
-        }
-        if (wf > 0.35) {
-          wg.fillStyle(0xdcf0ff, ((wf - 0.35) / 0.65) * 0.16);
-          wg.fillEllipse(lk.wx, lk.wy, 210, 130);
-        }
-      }
-    }
-
-    // 3) Kayan bulut gölgeleri: güneş yokken (gece, yağmur, tipi) gölge de yoktur
+    // 2) Kayan bulut gölgeleri: güneş yokken (gece, yağmur, tipi) gölge de yoktur
     const q = this.power?.q, showClouds = q?.clouds ?? true;
     this._syncWeather(time, dtSec, z, nightN, wf, q?.weather ?? 0.75);
     const cl = this.cloudShade;
@@ -371,7 +304,7 @@ export default {
       }
     }
 
-    // 4) Süzülen martılar
+    // 3) Süzülen martılar
     const ag = this.atmoGfx;
     if (ag) {
       ag.clear();

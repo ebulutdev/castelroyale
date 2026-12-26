@@ -162,7 +162,9 @@ C ve 1–7: ordu emri (`fp.in.orderEdge`) · T: emri alacak sınıf · Tab: imle
 - `fp.env.wet` ıslaklık, `over` kapalı gök, `flash` ve `bolt` şimşek (0..1); yazan sky.js. Saatleri `weather.js`: `rainAt`, `overcastAt`, `duskAt`, `flashAt`. `ground.heightMap`, `ground.waterY`: birikinti ve damla halkası için.
 - `ground.tracks`, `ground.foot`, `ground.mapColor` uniform nesneleridir: iz dokusu, penceresi (flora.js bağlar) ve harita rengi (water.js okur).
 - Sis ve bulut gölgesi sky.js'te ortaktır (`fpFog[4]`, `fpShade`): `fog: true` olan ışıklı malzeme ikisini de kendiliğinden alır.
-- Rüzgâr, yağmur, tipi ve bulut deseni iki bakışta aynıdır, tek kaynak `client/js/weather.js`: `WIND_X`, `WIND_Z`, `rainAt`, `stormAt`, `cloudField`, `cloudOffset`.
+- Rüzgâr, yağmur, tipi ve bulut deseni iki bakışta aynıdır, tek kaynak `client/js/weather.js`: `WIND_X`, `WIND_Z`, `rainAt`, `stormAt`, `cloudField`, `cloudOffset`, `seasonMix` (mevsim payları).
+- Su iki bakışta aynıdır: dalga dokusu `assets/fx/dalga.webp` (`art/gorsel/deniz.py`), derinlik ve açık deniz payı `client/js/derinlik.js` (`map_*.kfp`'den). Kuşbakışı yüzeyi `client/js/su.js`: karodaki su pikselini `zemin.js` canlı yüzeyle değiştirir, açık denizi `deniz.js` boyar.
+- `atmo.uYagis` yağmur (0..1); `DAMLA` (sky.js) yağmur halkasının eğimidir: su, zemin birikintisi ve yapı çevresi ortak kullanır. Uzun yağmur perdesi `fpYagmurPerdesi` ağıdır (weather.js), düşük kademede seyrelir, en düşükte çizilmez.
 - `motion.rockTop(x, z, pay)`: kayanın tepe yüksekliği (dive.js). Kaya ve engel hazırlığı `motion_data.js`'te, ayrı iş parçacığında.
 - Sınır kuralı komutan gözünde de geçerlidir: emirsiz düşman bölge çizgisinin ötesindeki komutanı kovalamaz.
   Tek ayrıcalık: yönetilen komutanın çizginin ötesinden vurduğu asker 4 sn sınırı geçip karşılık verir, sonra yerine döner (`fp_crowd.js → CONFIG.revenge`).

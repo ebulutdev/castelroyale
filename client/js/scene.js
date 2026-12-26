@@ -12,6 +12,7 @@ import { iso, setProj, TW2, TH2 } from './iso.js';
 import { setSoundscape } from './sfx.js';
 import { ContinentTileStreamer } from './mapTiles.js';
 import { DayNight } from './daynight.js';
+import { Deniz } from './deniz.js';
 import { computeTacticalSlots } from './tactics.js';
 import { tickUnitFeel } from './battlefeel.js';
 import { QuadGfx } from './worldfx.js';
@@ -48,8 +49,7 @@ export class BlitzScene extends Phaser.Scene {
     this.tacticalH = 2000 * WORLD_SCALE;
 
     // Sonsuz Canlı 4D Okyanus, Şeffaf 8K 3D Kıta & Yaşayan Atmosfer Katmanları
-    this.oceanDeepTile = null;
-    this.oceanCausticsTile = null;
+    this.deniz = null;
     this.sunWashImg = null;
     this.overviewImg = null;
     this.dayNight = null;
@@ -63,11 +63,9 @@ export class BlitzScene extends Phaser.Scene {
     this._winterFactorVisual = 0;
     this._guzVisual = 0;        // sonbahar payı: yapıların dibindeki ot sararır
 
-    this.waterFxGfx = null;
     this.atmoGfx = null;
     this.seabirds = [];
     this._coastEdgePaths = [];
-    this._lakeCenters = [];
 
     this.zoneEdgesGfx = null;
     this.tacticalBorderGfx = null;
@@ -152,10 +150,6 @@ export class BlitzScene extends Phaser.Scene {
     const c3d = store.continent3d, ms = this._resolveMapSeason(store.season);
     if (c3d?.seasons?.[ms]) this._queueSmallOverviews({ seasons: { [ms]: c3d.seasons[ms] } }, store.mapId);
     this._initTeamShader();
-    // Dikişsiz sonsuz okyanus
-    const B4 = store.manifest?.biomes || {};
-    this.load.image('ocean_deep', B4.ocean_deep?.file || 'assets/biomes/ocean_deep.webp');
-    this.load.image('ocean_caustics', B4.ocean_caustics?.file || 'assets/biomes/ocean_caustics.webp');
     this.load.on('progress', (p) => ilerle('harita', p));
   }
 
@@ -245,18 +239,8 @@ export class BlitzScene extends Phaser.Scene {
     for (const k of SANAT_ISTER) this[k] = bos;     // görüntüleri _sanatYukle getirene kadar
     await kare();
 
-    // 1) SONSUZ CANLI 2 KATMANLI 4D OKYANUS (Sıfır dikdörtgen kesik / sıfır boşluk!)
-    const vw = Math.max(320, this.scale.width);
-    const vh = Math.max(400, this.scale.height);
-    if (this.textures.exists('ocean_deep')) {
-      this.oceanDeepTile = this.add.tileSprite(0, 0, 64, 64, 'ocean_deep')      // boyu deniz.js verir; ekran boyu kurulursa boş tuval de dokuya yazılır
-        .setOrigin(0.5, 0.5).setScrollFactor(0).setDepth(-100);
-    }
-    if (this.textures.exists('ocean_caustics')) {
-      this.oceanCausticsTile = this.add.tileSprite(0, 0, 64, 64, 'ocean_caustics')
-        .setOrigin(0.5, 0.5).setScrollFactor(0).setDepth(-99)
-        .setBlendMode(Phaser.BlendModes.SCREEN).setAlpha(0.16);
-    }
+    // 1) Açık deniz: karoların bittiği yer (deniz.js + su.js)
+    this.deniz = new Deniz(this);
 
     // 2) Şeffaf Okyanuslu 8K 3D Blender Cycles kıta ana görseli + Çift Katmanlı Yumuşak Mevsim Çapraz Geçişi
     const initOv = this._resolveOverviewKey('spring');
@@ -272,9 +256,6 @@ export class BlitzScene extends Phaser.Scene {
 
     await kare();
     ilerle('kurulum', 0.5);
-
-    // Canlı kıyı köpüğü & iç göl parıltısı katmanı
-    this.waterFxGfx = new QuadGfx(this, 8);
 
     // Sınır çizgilerinin ağı ekran kartında durur; kalınlığı gölgelendirici bulur (scene/gpu.js pisir)
     this.zoneEdgesGfx = pisir(this.add.graphics().setDepth(10));

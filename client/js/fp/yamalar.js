@@ -5,16 +5,18 @@ import * as THREE from '../../vendor/three.module.js';
 import { fp } from './state.js';
 import { loadBitmap, loadPack } from './pack.js';
 import { cevre, cevreSil } from './yerlesim.js';
+import { atmo, DAMLA } from './sky.js';
 
 const DIR = new URL('../../assets/fp/', import.meta.url).href, EN_COK = 1024, N = 8, UZAK = 70;
 let ctx = null, mesh = null, F = null, boy = 1, surum = -1, atY = null, atU = null, mat = null, tex = [], omur = 0, sonX = 1e9, sonZ = 1e9;
-const U = { uHeight: { value: null }, uHeightK: { value: new THREE.Vector4() }, uNrm: { value: null }, uKar: { value: 0 }, uYagmur: { value: 0 } };
+const U = { uHeight: { value: null }, uHeightK: { value: new THREE.Vector4() }, uNrm: { value: null }, uKar: { value: 0 }, uYagmur: { value: 0 }, uTime: atmo.uTime, uYagis: atmo.uYagis };
 
 const VERT = /* glsl */`
 attribute vec4 iYer, iUv; uniform sampler2D uHeight; uniform vec4 uHeightK; varying vec2 vYU; varying vec4 vYD; varying vec3 vYN, vYW;
 float yh(vec2 w) { return texture2D(uHeight, (w - uHeightK.xy) * uHeightK.zw).r; }`;
 const FRAG = /* glsl */`
-uniform sampler2D uNrm; uniform float uKar, uYagmur; varying vec2 vYU; varying vec4 vYD; varying vec3 vYN, vYW; float yRough;
+uniform sampler2D uNrm; uniform float uKar, uYagmur; varying vec2 vYU; varying vec4 vYD; varying vec3 vYN, vYW; float yRough, ySu; uniform float uTime, uYagis;
+${DAMLA}
 float yh1(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
 float yn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(yh1(i), yh1(i + vec2(1, 0)), f.x), mix(yh1(i + vec2(0, 1)), yh1(i + vec2(1, 1)), f.x), f.y); }`;
 
@@ -34,11 +36,15 @@ gl_Position = projectionMatrix * vec4(mvPosition.xyz * (1.0 - 0.005 - 0.035 / ma
       .replace('#include <map_fragment>', `
 vec4 yc = texture2D(map, vYU); float yk = yn(vYW.xz * 5.0) * 0.6 + yn(vYW.xz * 17.0) * 0.4;
 yc.rgb *= 0.86 + 0.28 * yn(vYW.xz * 38.0) * (1.0 - smoothstep(4.0, 16.0, vYD.z)) + 0.14 * smoothstep(4.0, 16.0, vYD.z);
-yc.rgb *= 1.0 - 0.34 * uYagmur; yRough = 0.95 - 0.35 * uYagmur;
+yc.rgb *= 1.0 - 0.15 * uYagmur; yRough = 0.95 - 0.45 * uYagmur;
+// Birikinti: basılmış toprağın çukurunda göğü yansıtan su; yağarken yüzü halkalanır
+ySu = uYagmur * smoothstep(0.50, 0.58, yn(vYW.xz * 1.15 + 7.0) * 0.66 + yn(vYW.xz * 3.1) * 0.34) * smoothstep(0.35, 0.75, yc.a) * smoothstep(0.95, 0.985, vYN.y);
+yc.rgb = mix(yc.rgb, vec3(0.24, 0.27, 0.30), ySu); yRough = mix(yRough, 0.04, ySu);
 float ykar = smoothstep(0.10, 0.75, uKar * 1.25 - yk * 0.45); yc.rgb = mix(yc.rgb, vec3(0.80, 0.85, 0.92), ykar * 0.6); yc.a *= (1.0 - 0.94 * ykar) * vYD.y * (1.0 - smoothstep(${(UZAK * 0.8).toFixed(1)}, ${UZAK.toFixed(1)}, vYD.z));
 diffuseColor = vec4(yc.rgb * diffuse, yc.a); if (yc.a < 0.012) discard;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = yRough;')
-      .replace('#include <normal_fragment_maps>', '{ vec3 t = texture2D(uNrm, vYU).xyz * 2.0 - 1.0; normal = normalize(mat3(viewMatrix) * normalize(vYN * t.z + vec3(t.x * vYD.x, 0.0, t.y) * 1.25)); }');
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = 0.55 * ySu;')          // sığ suyun aynası: dik bakışta da gök seçilsin
+      .replace('#include <normal_fragment_maps>', '{ vec3 t = texture2D(uNrm, vYU).xyz * 2.0 - 1.0; normal = normalize(mat3(viewMatrix) * normalize(vYN * t.z + vec3(t.x * vYD.x, 0.0, t.y) * 1.25 * (1.0 - ySu))); if (ySu > 0.05) { vec2 dm = uYagis > 0.02 && vYD.z < 14.0 ? (damla(vYW.xz * 3.1, uTime, uYagis) + damla(vYW.xz * 4.3 + 2.7, uTime * 1.2, uYagis)) * 0.30 * smoothstep(14.0, 5.0, vYD.z) : vec2(0.0); normal = normalize(mix(normal, mat3(viewMatrix) * normalize(vec3(-dm.x, 1.0, -dm.y)), ySu)); } }');
   };
   return m;
 }

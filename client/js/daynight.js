@@ -609,7 +609,7 @@ export class DayNight {
       if (uc) {
         const hw = uc.w * kx * 0.5, hh = uc.h * ky * 0.5;
         isik.damga(T.getFrame('dn_unclaimed'), (uc.x - v.x) * kx + hw, (uc.y - v.y) * ky + hh, hw, hh, 1, 0,
-          0xffffff, Math.min(0.42, 0.42 * smooth(n) + 0.05 * this.dusk), false);
+          0xffffff, Math.min(0.28, 0.28 * smooth(n) + 0.05 * this.dusk), false);      // silüet her yerde okunur kalsın
       }
     }
 

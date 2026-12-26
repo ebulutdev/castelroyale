@@ -15,6 +15,7 @@ import { LX, LY, grid2x, grid2z, lx2x, ly2z } from './coords.js';
 import { loadPack, loadBitmap } from './pack.js';
 import { hypot, clamp, damp } from './mathpool.js';
 import { compute, nextFrame } from './jobs.js';
+import { atmo, DAMLA } from './sky.js';
 import { PATCH, LEVELS, ZT, EDGE_MAX, DECK, zoneIndex, onDeck } from './ground_data.js';
 
 const DIR = new URL('../../assets/fp/', import.meta.url).href;
@@ -48,9 +49,10 @@ const FRAG_HEAD = /* glsl */`
 precision highp sampler2DArray;
 uniform sampler2D uGeo, uMapA, uMapB, uEdge, uZone, uOwner, uWear; uniform sampler2DArray uDet;
 uniform sampler2D uTracks; uniform vec2 uFoot;
-uniform vec4 uMap, uZoneMap; uniform float uFade, uRain, uGlow;
+uniform vec4 uMap, uZoneMap; uniform float uFade, uRain, uGlow, uTime, uYagis;
 varying vec3 vW; varying vec2 vGeo;
-vec3 gN, gBase; float gRough, gAo; vec3 gGlow, gCol;
+${DAMLA}
+vec3 gN, gBase; float gRough, gAo, gSu; vec3 gGlow, gCol;
 float gTile;                               // tekrar kırıcı seçim (0..8)
 vec4 det(float l, vec2 uv, vec2 dx, vec2 dy) {
   float i = floor(gTile), f = smoothstep(0.35, 0.65, gTile - i);
@@ -242,11 +244,13 @@ void ground() {
   }
 
   float damp_ = max(wet, uRain * (0.55 + 0.45 * n3) * (1.0 - s.w));
-  c *= mix(1.0, 0.50, damp_); ro = mix(ro, mix(0.30, 0.55, clamp(lum - 0.4, 0.0, 1.0)), damp_ * (1.0 - s.w * 0.7));
+  c *= mix(1.0, 0.60, damp_); ro = mix(ro, mix(0.30, 0.55, clamp(lum - 0.4, 0.0, 1.0)), damp_ * (1.0 - s.w * 0.7));
   // Su birikintisi: düz yerin çukurunda, toprakta ve patikada daha çok; göğü yansıtır
   float pud = uRain * (1.0 - smoothstep(0.05, 0.15, slope)) * smoothstep(0.05, 0.25, vW.y + 0.3) * (1.0 - s.w) * (1.0 - s.z)
-            * smoothstep(0.70, 0.76, (1.0 - n1) * 0.52 + (1.0 - n3) * 0.42 + (s.y + t.y) * 0.16 - lum * 0.06);
-  c *= 1.0 - 0.55 * pud; ro = mix(ro, 0.05, pud); n = mix(n, vec3(0.0), pud * 0.96); base = normalize(mix(base, vec3(0.0, 1.0, 0.0), pud * 0.9));
+            * smoothstep(0.665, 0.725, (1.0 - n1) * 0.52 + (1.0 - n3) * 0.42 + (s.y + t.y) * 0.16 - lum * 0.06);
+  gSu = pud; c = mix(c, vec3(0.24, 0.27, 0.30), pud); ro = mix(ro, 0.05, pud); n = mix(n, vec3(0.0), pud * 0.96);
+  if (pud > 0.05 && uYagis > 0.02 && dist < 14.0) n.xz -= (damla(vW.xz * 3.1, uTime, uYagis) + damla(vW.xz * 4.3 + 2.7, uTime * 1.2, uYagis)) * 0.30 * pud * smoothstep(14.0, 5.0, dist);
+  base = normalize(mix(base, vec3(0.0, 1.0, 0.0), pud * 0.9));
   gAo = geo.b * mix(1.0, clamp(0.52 + 0.48 * lum, 0.45, 1.1), 1.0 - smoothstep(12.0, 40.0, dist));
   gBase = base; gN = normalize(base + n - base * dot(n, base));
   gRough = ro;
@@ -274,6 +278,7 @@ function patchShader(mat, uniforms, color) {
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${FRAG_HEAD}`)
       .replace('#include <map_fragment>', 'ground(); diffuseColor.rgb = gCol;')
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = 0.55 * gSu;')          // birikinti: dik bakışta da göğü yansıtır
       .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(gN, 0.0)).xyz);')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += gGlow;')
       .replace('#include <lights_fragment_maps>', LITE_ENV)
@@ -658,7 +663,7 @@ export default {
       uGrid: { value: new THREE.Vector4(M.x0, M.z0, G.cols - 1, G.rows - 1) }, uStep: { value: new THREE.Vector2(G.sx, G.sz) },
       uMap: { value: new THREE.Vector4(M.x0, M.z0, 1 / (M.x1 - M.x0), 1 / (M.z1 - M.z0)) },
       uZoneMap: { value: new THREE.Vector4(0, 0, 1 / (G.zw * ZT), 1 / (G.zh * ZT)) },
-      uEye: { value: new THREE.Vector3() }, uLod0: { value: 36 }, uFade: { value: 0 }, uRain: { value: 0 }, uGlow: { value: 0.05 },
+      uEye: { value: new THREE.Vector3() }, uLod0: { value: 36 }, uFade: { value: 0 }, uRain: { value: 0 }, uTime: atmo.uTime, uYagis: atmo.uYagis, uGlow: { value: 0.05 },
       uTime: { value: 0 }, uWind: { value: 0.3 }, uTracks: { value: null }, uFoot: { value: new THREE.Vector2(1e6, 1e6) },
     };
 
