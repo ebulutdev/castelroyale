@@ -696,6 +696,57 @@ function charge(S) {
   kept(S, mat.air('bolt', o), 0.1, -1, 1);
 }
 
+// Gök Mızrağı deldiğinin çok ötesine saplanır: bize değdiğinde patlaması çoğu kez arkamızda kalır ve görülmezdi. Değdiği an
+// yıldırım önümüze de düşer, sonra kısa süre eldeki mızrakta gezer.
+const JOLT = 650;              // ms: vurulduktan sonra mızrakta gezen kıvılcım
+const Z = { till: 0.1, next: 0.1, color: 0 };
+
+function jolt(I) {
+  if (fp.p.dead || !isFoe(I.ownerId)) return;
+  // Vurdu mu: sunucudaki yerimize göre (öngörülen yer bir adım önde olabilir)
+  let px = fp.p.x, pz = fp.p.z;
+  const all = ctx.state?.units;
+  if (all) for (let i = 0; i < all.length; i++) if (all[i].id === fp.heroId) { px = lx2x(all[i].x); pz = ly2z(all[i].y); break; }
+  const dx = px - I.x, dz = pz - I.z, t = dx * I.fx + dz * I.fz, lane = t >= 0 && t <= I.len && Math.abs(dx * I.fz - dz * I.fx) <= (cfgOf(SPEAR)?.widthM || 0.9);
+  if (!lane && hypot(px - I.tx, pz - I.tz) > I.r) return;
+  Z.till = fp.now + JOLT; Z.next = 0; Z.color = COLORS.bolt;
+  const soft = calm?.matches ? 0.3 : 1;
+  fxShake(0.45); fxSlam(0.3); fxRumble(0.6, 0.45);
+  // Bakış (vx, vz) ile hattın açısı: önden gelende atana doğru, arkadan gelende gidiş yönünde, yandan gelende baktığımız yerde
+  const vx = -Math.sin(fp.p.yaw), vz = -Math.cos(fp.p.yaw), dot = vx * I.fx + vz * I.fz, ex = I.tx - fp.p.x, ez = I.tz - fp.p.z, end = hypot(ex, ez);
+  if (end > 2.6 && end < 18 && ex * vx + ez * vz > end * 0.75) return;      // patlama zaten gözümüzün önünde
+  let gx = vx * (1 - Math.abs(dot)) + I.fx * dot, gz = vz * (1 - Math.abs(dot)) + I.fz * dot;
+  const l = hypot(gx, gz) || 1;
+  gx /= l; gz /= l;
+  const x = fp.p.x + gx * 4 + gz * 0.5, z = fp.p.z + gz * 4 - gx * 0.5, y = height(x, z);      // biraz solda: sağda eldeki mızrak durur
+  if (0.5 * soft > V.flash || fp.now >= V.flashEnd) V.flash = 0.5 * soft;
+  V.flashEnd = fp.now + LIFE.flash * 1000;
+  glow(x, y + 2, z, 3, 20, 0.2, 0xb4d0ff, 0, 0, true);
+  fxSparks('steel', x, y + 0.5, z, 0, 1, 0, 26, 6);
+  if (!mat) return;
+  clearO();
+  o.x = x; o.y = y; o.z = z; o.r = 0.5; o.size = o.len = 10; o.life = 0.36; o.color = Z.color; o.heat = 1.7; o.glow = 1; o.fx = gx; o.fz = gz;
+  mat.air('bolt', o);
+  o.y = y + 0.08; o.r = 1.5; o.len = 0; o.size = 0.26; o.life = 0.42; o.heat = 1.4;
+  mat.air('arc', o);
+}
+
+/** Vurulduktan sonra eldeki mızrakta gezen yıldırım */
+function tickJolt() {
+  if (Z.till <= fp.now || fp.now < Z.next) return;
+  if (fp.p.dead) { Z.till = 0; return; }
+  Z.next = fp.now + 60 / V.dens;
+  const tip = lance();
+  if (!tip) return;
+  const e = ctx.camera.position, f = 0.35 + rnd() * 0.6;                      // gözle uç arasında, sapın üstünde bir yer
+  const x = e.x + (tip.x - e.x) * f, y = e.y + (tip.y - e.y) * f, z = e.z + (tip.z - e.z) * f;
+  fxSparks('steel', x, y, z, rnd() - 0.5, 0.4, rnd() - 0.5, 3, 1.8);
+  if (!mat) return;
+  clearO();
+  o.x = x; o.y = y - 0.2; o.z = z; o.r = 0.05; o.size = o.len = 0.45; o.life = 0.09; o.color = Z.color; o.heat = 1; o.glow = 0.8; o.k = 0.8 * (Z.till - fp.now) / JOLT + 0.2;
+  mat.air('bolt', o);
+}
+
 /** Eldeki mızrağın ucu (viewmodel.js, dünya konumu); modül yoksa null */
 function lance() {
   const m = ctx.modules;
@@ -878,6 +929,7 @@ function onEvent(ev) {
   clearTele(ev.unitId, i);
   readEvent(tmp, ev, i);
   strikeShow(i, tmp);
+  if (i === SPEAR) jolt(tmp);
 }
 
 /** Ölenin hazırlığı ve sınırı kalkar; ultinin henüz yarılmamış halkaları çizilmez (sunucu da vurmaz) */
@@ -1082,6 +1134,7 @@ function reset() {
   for (let i = 0; i < N_GLOW; i++) if (GLOWS[i].on) dropGlow(GLOWS[i]);
   lamps = null;
   V.flash = V.flashEnd = V.fade = V.shock = 0; V.dirty = false; V.still = -1;
+  Z.till = Z.next = 0;
   fresh = true;
   mat?.killAll();
   if (ctx?.post) { ctx.post.flash = ctx.post.fade = ctx.post.shock = ctx.post.shockR = 0; }
@@ -1091,12 +1144,12 @@ const quiet = (is) => is.catch((e) => { console.warn('[fp] vfx varlığı yok, y
 
 export default {
   name: 'vfx',
-  /** Geliştirme ve ölçüm için: süren gösterim ve sınır sayısı, çizim çağrısı */
+  /** Geliştirme ve ölçüm için: süren gösterim ve sınır sayısı, düşman mızrağının yıldırımı, çizim çağrısı */
   get stats() {
     let shows = 0, teles = 0;
     for (let n = 0; n < N_SHOW; n++) shows += SHOWS[n].on ? 1 : 0;
     for (let n = 0; n < N_TELE; n++) teles += TELES[n].on ? 1 : 0;
-    return { shows, teles, calls: mat ? mat.calls : 0, mat: !!mat };
+    return { shows, teles, jolt: Z.till > fp.now, calls: mat ? mat.calls : 0, mat: !!mat };
   },
 
   async init(c) {
@@ -1134,6 +1187,7 @@ export default {
       tickOwn();
       tickTeles();
       tickScreen(tickShows());
+      tickJolt();
       tickGlows();
     }
     mat?.update(c);

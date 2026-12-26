@@ -71,6 +71,7 @@ Olaylar (`_pushEvent(ev, true)`, konumlar mantıksal, bir ondalık; istemcide `o
 ## 7. İstemci iç olayları (`state.js → emit/on`)
 - `ability({ id })`: basıldığı kare (yayan skills.js) → his başlar (el, at, nefes, toz). Mızrakta nişan başlar.
 - `abilityThrow({ id: 'spear' })`: mızrak bırakıldı (skills.js).
+- Düşman mızrağı bize değdiğinde (sunucudaki yerimiz hatta ya da patlamada) yıldırım önümüze de düşer: mızrak deldiğinin ötesine, çoğu kez arkamıza saplanır (vfx.js → `jolt`). Patlama zaten görüşteyse yalnız eldeki mızrakta kıvılcım gezer.
 - `denied(neden, id)`: ret ya da vazgeçme; id doluysa o yeteneğin hissi geri alınır (bugünkü).
 - `strike({ id, x, z, fx, fz, r })`: KENDİ vuruşumuz oynadı (yayan yalnız vfx.js). An = `max(basış + wind, sunucu olayı)`. Nesne yeniden kullanılır. Dinleyen: viewmodel, juice, audio, hud, motion.
 - `castCancel({ id })`: kendi hazırlığımız kesildi (vfx.js, `castEnd` gelince).
