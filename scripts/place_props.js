@@ -19,13 +19,14 @@ const KOSE = {
   enkaz: [['+kirik_tekne', 0, 0, 0], ['kafes', 1.6, 3.0, 20], ['kafa_kirik', .8, 3.4, 170], ['kaval', 2.4, 3.3, 40], ['varil', -1.6, 3.0, 10], ['halat_kangal', -.6, 3.5, 60], ['karga', 1.2, 2.6, 118]],
   zirhli: [['zirhli_iskelet', 0, 0, 0], ['yer_kilic', 1.05, .35, 20], ['yer_kalkan', -1.0, .5, 60], ['karga', .75, -.75, 150], ['ok_tek', -.25, .15, 30], ['kirik_mizrak', -1.9, -.5, 70]],
 };
+const OZEL_R = { rune: 2.6, goblin: 2.6, damar: 2.0, kuyu: 0.6, degirmen: 1.1, kopru: 2.2 };
 const IZ = ['ok_kumesi', 'ok_kumesi', 'kafa_cenesiz', 'mizrak', 'kirik_kalkan', 'kirik_mizrak', 'kirik_cark', 'yer_migfer', 'uyluk'];          // arada tek tük iz
 
 /** Harita paketinden zemin yüksekliği (m); x, z oyun metresi */
 function heights(id) {
   const b = fs.readFileSync(path.join(__dirname, `../client/assets/fp/map_${id}.kfp`)), n = b.readUInt32LE(4), M = JSON.parse(b.toString('utf8', 8, 8 + n)), at = 8 + n + M.arrays.height[1];
   const h = (x, z) => { const i = Math.max(0, Math.min(M.cols - 1, Math.round((x - M.x0) / (M.x1 - M.x0) * (M.cols - 1)))), j = Math.max(0, Math.min(M.rows - 1, Math.round((z - M.z0) / (M.z1 - M.z0) * (M.rows - 1)))); return b.readInt16LE(at + (j * M.cols + i) * 2) / M.hScale; };
-  return { h, water: M.waterY, trees: M.trees || [] };
+  return { h, water: M.waterY, trees: M.trees || [], ozel: M.ozel || [], kaya: M.kaya || [] };
 }
 
 function build(n) {
@@ -44,6 +45,9 @@ function build(n) {
     const z = at(x, y); if (z < 0 || blocked(x, y)) return false;
     if (m(x, y, zones[z].cx, zones[z].cy) < (zones[z].isSpawn ? 9 : 4.6) + pad) return false;
     if (nav.bridges.some((b) => m(x, y, b.lx, b.ly) < 4 + pad)) return false;
+    const X = x / LX, Z = y / LY;                                                                       // bölge süsü (dikilitaş, damar, ocak, değirmen) ve kayalar
+    if (T.ozel.some(([ad, a, b]) => Math.hypot(a - X, b - Z) < OZEL_R[ad.split('_')[0]] + 0.4 + pad)) return false;
+    if (T.kaya.some(([ad, a, b, , , sx, , sz]) => Math.abs(a - X) < 3 && Math.hypot(a - X, b - Z) < 0.55 * Math.max(sx, sz) + pad)) return false;
     return roadD(x, y) > 0.7 + pad * .4;
   };
   const place = (kind, x, y, rot, z) => {
@@ -51,7 +55,8 @@ function build(n) {
     for (const [name, px, pz, r, s, dy] of KOSE[kind]) {
       const X = x + (px * ca + pz * sa) * S * LX, Y = y + (-px * sa + pz * ca) * S * LY, big = name[0] === '+';
       if (big ? !blocked(X, Y) || nav.bridges.some((b) => m(X, Y, b.lx, b.ly) < 4) : !free(X, Y, 0)) { if (big) return false; continue; }
-      put(name, X, Y, r + rot + (big ? 0 : (R() - .5) * 24), s, dy); k++;
+      const don = r + rot + (big ? 0 : (R() - .5) * 24);
+      put(name, X, Y, name === 'kuru_agac' || name.startsWith('olu_') ? Math.round(don / 45) * 45 : don, s, dy); k++;          // kuşbakışında ölü ve asılı adam 8 yönlü resimdir (kus.py sus=olu)
     }
     if (kind === 'asili') trees.push([+(x / LX).toFixed(2), +(y / LY).toFixed(2)]);
     corners.push({ kind, x, y, rot, zone: z, n: k }); return true;

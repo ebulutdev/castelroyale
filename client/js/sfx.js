@@ -7,6 +7,7 @@
 //  • aynı anda çalan kopya sınırı (ses başına ve toplam) + kısa tekrar aralığı
 //  • müzik ayrı veri yolunda, kesintisiz döngü, yavaş açılış; büyük olaylarda kısa süre kısılır
 // İlk kullanıcı dokunuşunda açılır (iOS / Android WebView ve masaüstü).
+import { rainAt, stormAt, cak } from './weather.js';
 
 const BASE = 'assets/audio/';
 const MASTER_VOL = 0.8;
@@ -358,6 +359,29 @@ function drift(t, seed, period) {
 const SEASONS = ['spring', 'summer', 'autumn', 'winter'], WIND_OF = ['soft', 'warm', 'gusty', 'cold'];
 const wind = { soft: 0, warm: 0, gusty: 0, cold: 0 };
 
+// Gök gürültüsü: çakmadan 1,2-3,5 sn sonra, uzaktan yuvarlanan boğuk gümbürtü. Kayıt yok, ilk çakmada bir kez üretilir.
+let gokNo = -1, gokTampon = null;
+function gokGurle(no, lvl) {
+  if (gokNo === no) return;
+  gokNo = no;
+  if (!gokTampon) {
+    const sr = ctx.sampleRate, n = Math.round(sr * 5.5), b = gokTampon = ctx.createBuffer(1, n, sr), d = b.getChannelData(0);
+    let kahve = 0, dalga = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      kahve = kahve * 0.994 + (Math.random() * 2 - 1) * 0.11;
+      if (i % 2600 === 0) dalga = 0.35 + 0.65 * Math.random();            // kabarıp sönen yuvarlanma
+      d[i] = kahve * Math.min(1, t / 0.12) * (Math.exp(-t / 0.55) + 0.75 * Math.exp(-(((t - 1.5) / 0.9) ** 2)) + 0.4 * Math.exp(-(((t - 3.1) / 0.9) ** 2))) * (0.5 + 0.5 * dalga) * Math.min(1, (5.5 - t) / 0.5);
+    }
+  }
+  const x = ctx.createBufferSource(), lp = ctx.createBiquadFilter(), g = ctx.createGain(), uzak = (no * 0.618) % 1, t0 = ctx.currentTime + 1.2 + 2.3 * uzak;
+  x.buffer = gokTampon; x.playbackRate.value = 0.8 + 0.3 * ((no * 0.37) % 1);
+  lp.type = 'lowpass'; lp.frequency.value = 620 - 380 * uzak;
+  g.gain.value = (0.55 - 0.25 * uzak) * lvl;
+  x.connect(lp).connect(g).connect(master); x.start(t0);
+  x.onended = () => { x.disconnect(); lp.disconnect(); g.disconnect(); };
+}
+
 /** Her karede çağrılır (içeride ~4 Hz'e kısılır). war: birinci şahısta savaş yoğunluğu (0..1), fp/audio.js verir */
 export function setSoundscape({ season = 'spring', progress = 0, night = 0, zoom = 0.5, inMatch = true, coast = 0, finale = false, war: fpWar = 0 } = {}) {
   const now = performance.now();
@@ -385,12 +409,10 @@ export function setSoundscape({ season = 'spring', progress = 0, night = 0, zoom
   setAmb('wind_gusty', wind.gusty * 0.6 * swell * lvl * nightWind);
   setAmb('wind_cold', wind.cold * 0.6 * swell * lvl * nightWind);
   // tipi: kışın ara ara kabaran kar fırtınası
-  const bliz = (wind.cold > 0 ? wind.cold : 0) * Math.max(0, drift(t, 4.1, 23) * 1.6 - 0.6);
+  const bliz = stormAt(s, progress);                          // ekrandaki havayla aynı saat
   setAmb('wind_blizzard', bliz * 0.7 * lvl);
-  // hafif yağmur: ilkbaharda ara sıra sağanak, sonbaharda daha sık
-  const rainP = (wind.soft * 0.8 + wind.gusty * 1.25);
-  const rain = rainP * Math.max(0, drift(t, 2.7, 31) * 1.5 - 0.55);
-  setAmb('rain', Math.min(0.75, rain) * 0.7 * lvl);
+  if (inMatch && cak.age >= 0) gokGurle(cak.no, lvl);
+  setAmb('rain', Math.min(0.8, rainAt(s, progress) * (0.85 + 0.15 * drift(t, 2.7, 31))) * 0.7 * lvl);
 
   // deniz: kıyıya yakın kamerada dalgalar net; harita uzaktan görülürken adayı saran uzak sörf
   const sea = Math.max(coast, farView * 0.6);

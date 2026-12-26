@@ -9,9 +9,46 @@ const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 const bump = (p, a, b, k) => smooth(a, a + k, p) * (1 - smooth(b - k, b, p));
 
-/** Yağmur (0..1): yalnız gündüz pencerelerinde */
+// Maçın havası: ilkbahar açık → yağmurlu alacakaranlık · yaz ay gecesi → açık · sonbahar fırtınalı gece → kapalı gün, çisenti · kış tipi, açık gece
+
+/** Yağmur (0..1) */
 export function rainAt(season, p) {
-  return season === 'spring' ? 0.8 * bump(p, 0.40, 0.66, 0.05) : season === 'autumn' ? bump(p, 0.46, 0.72, 0.05) : 0;
+  return season === 'spring' ? 0.85 * bump(p, 0.40, 0.68, 0.06) : season === 'autumn' ? Math.max(bump(p, 0.05, 0.38, 0.05), 0.42 * bump(p, 0.52, 0.78, 0.06)) : 0;
+}
+
+/** Kapalı gök (0..1): yağmurun önünde toplanır, ardında dağılır */
+export function overcastAt(season, p) {
+  return season === 'spring' ? bump(p, 0.33, 0.76, 0.09) : season === 'autumn' ? Math.max(bump(p, 0, 0.44, 0.05), 0.85 * bump(p, 0.40, 0.86, 0.08)) : 0;
+}
+
+/** Yağmur bulutunun gündüze çöken loşluğu (0..1). Gece değildir: gece karosu istemez, meşaleler yanar */
+export function duskAt(season, p) {
+  return season === 'spring' ? bump(p, 0.36, 0.73, 0.09) : 0;
+}
+
+const calm = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+const FLASH_SLOT = 9;                    // sn: her dilimde en çok bir çakma (saniyede üç parlamanın çok altında)
+const rnd01 = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+let saat0 = -1, saatT = 0;
+/** Oyun saatinin kareler arasında akan hâli: sunucu saniyede birkaç kez bildirir */
+function akan(elapsed) {
+  const now = performance.now() / 1000;
+  if (elapsed !== saat0) { saat0 = elapsed; saatT = now; }
+  return elapsed + Math.min(0.6, now - saatT);
+}
+
+/** Uzak şimşek: .k ışık (0..1), .no kaçıncı çakma (yönü ve sesi bundan türer), .age çakmadan beri geçen sn (yoksa -1). Tek nesne döner, saklanmaz. */
+export const cak = { k: 0, no: 0, age: -1 };          // sfx.js gök gürültüsü için son çakmayı buradan okur
+export function flashAt(season, p, elapsed) {
+  cak.k = 0; cak.age = -1;
+  const guc = season === 'autumn' ? bump(p, 0.07, 0.36, 0.03) : 0;
+  if (guc < 0.3) return cak;
+  const t = akan(elapsed || 0), i = Math.floor(t / FLASH_SLOT), a = t - i * FLASH_SLOT - (0.5 + rnd01(i) * (FLASH_SLOT - 4));
+  if (rnd01(i + 0.5) > 0.78 || a < 0) return cak;
+  cak.no = i; cak.age = a;
+  const iki = rnd01(i + 0.25) > 0.45 && a > 0.16 ? 0.62 * Math.exp(-(a - 0.16) * 7) : 0;         // kimi çakmanın ardı bir kez daha parlar
+  cak.k = calm?.matches ? 0.25 * smooth(0, 0.4, a) * (1 - smooth(0.6, 1.6, a)) : guc * Math.min(1, a / 0.03) * Math.min(1, 0.95 * Math.exp(-a * 9) + iki);
+  return cak;
 }
 
 /** Tipi (0..1): kışın üç dalga; aralarında hava açılır, ordular birbirini görür */

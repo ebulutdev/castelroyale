@@ -22,7 +22,7 @@ import { slicer, turn, kamerayiBekle } from './jobs.js';
 import { store, IS_MOBILE } from '../store.js';
 
 const HERO = 'commander';
-const BEFORE_RENDER = ['guard', 'input', 'motion', 'combat', 'skills', 'net', 'ground', 'sky', 'water', 'weather', 'flora', 'structures', 'props', 'units', 'viewmodel', 'juice', 'gore', 'dive', 'camera'];
+const BEFORE_RENDER = ['guard', 'input', 'motion', 'combat', 'skills', 'net', 'ground', 'sky', 'water', 'weather', 'flora', 'yamalar', 'kayalar', 'structures', 'props', 'units', 'viewmodel', 'juice', 'gore', 'dive', 'camera'];
 const AFTER_RENDER = ['hud', 'eye', 'audio'];
 const NAMES = [...BEFORE_RENDER, ...AFTER_RENDER];
 const REINIT_ON_SEASON = ['ground', 'flora', 'water'];
@@ -30,7 +30,7 @@ const DIVE_MAX_MS = 2500, DIVE_MAX_FRAMES = 30;   // dive.js takılırsa oyuncu 
 const STEP_MS = 6;              // giriş hazırlığının bir karede tuttuğu süre
 const DRAW_MAX_MS = 1500;       // ilk kare ekran kartında bu sürede bitmezse beklenmez
 // Provada çalışanlar: yalnız görüntü kuran, oyuna ve sunucuya dokunmayan modüller
-const REHEARSE = ['ground', 'sky', 'water', 'weather', 'flora', 'structures', 'props', 'units', 'gore'];
+const REHEARSE = ['ground', 'sky', 'water', 'weather', 'flora', 'yamalar', 'kayalar', 'structures', 'props', 'units', 'gore'];
 const MAX_ERRORS = 120;         // art arda bu kadar hata veren modül maç sonuna kadar susturulur
 
 let deps = {};
@@ -321,13 +321,14 @@ async function load(id) {
     if (ok) mods.set(m.name, m); else if (m.name === 'ground') throw new Error('zemin kurulamadı');
     progress += step;
   };
-  const ground = found.find((m) => m.name === 'ground');
+  const ground = found.find((m) => m.name === 'ground'), ilk = ctx.season;
   if (ground) await start(ground);
   const jobs = [], breathe = slicer();
   for (const m of found) if (m !== ground) { jobs.push(start(m)); await breathe(); }   // hepsi aynı görevde başlarsa kare düşer
   await Promise.all(jobs);
   if (!alive()) return false;
   relist();
+  if (ctx.season !== ilk) seasonChanged();      // yüklerken mevsim döndü: kurulmuş modüller haberi almadı
   await warm();
   if (!alive()) return false;
   progress = 1;

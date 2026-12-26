@@ -1,6 +1,7 @@
 // Bölge sınırları, ad levhaları ve ittifak sancakları. BlitzScene'in parçası: buradaki "this" sahnedir (scene.js birleştirir).
 import { store } from '../store.js';
-import { WORLD_SCALE, ISO_ELLIPSE, hexToInt } from './base.js';
+import { WORLD_SCALE, hexToInt } from './base.js';
+import { kenarlar, halkalar, parcala, kenarYolu, doldur, yumusakPoly } from './sinir.js';
 
 /** Uzak bakışta artan siyasi boyama: 0 yakın … 1 en uzak; kıyı seçiminde sabit */
 const siyasiOran = (z) => (store.mode === 'landing' ? 0.24 : Math.min(1, Math.max(0, (0.22 - z) / 0.125)));
@@ -29,37 +30,13 @@ function yolKur(P) {
   return yol;
 }
 
-/** Yolun her noktasından bölge merkezine: birim yön ve içeri kaymanın üst sınırı */
-function icKur(yol, zn) {
-  const ic = new Float32Array(yol.n * 3);
-  for (let i = 0; i < yol.n; i++) {
-    const dx = zn.cx * WORLD_SCALE - yol.k[i * 5], dy = zn.cy * WORLD_SCALE - yol.k[i * 5 + 1], d = Math.sqrt(dx * dx + dy * dy);
-    if (d > 1) { ic[i * 3] = dx / d; ic[i * 3 + 1] = dy / d; ic[i * 3 + 2] = d * 0.28; }
-  }
-  return ic;
-}
+const earcut = (P, delik) => Phaser.Geom.Polygon.Earcut(P, delik);
 
-/** Kıtanın hiç değişmeyen sınır biçimi: kenar yolları ve bölgelerin dolgu üçgenleri (maç başında bir kez) */
+/** Kıtanın hiç değişmeyen sınır biçimi (maç başında bir kez): bölünmüş kenarlar ve her birinin yumuşak yolu */
 function bicimKur(c) {
-  const kose = new Map();
-  const koseNo = (x, y) => { const k = `${Math.round(x)},${Math.round(y)}`; if (!kose.has(k)) kose.set(k, kose.size); return kose.get(k); };
-  const kenar = [];
-  for (const e of c.edges) {
-    if (!(e.path?.length > 1)) continue;
-    const y = yolKur(e.path.flatMap((p) => [p[0] * WORLD_SCALE, p[1] * WORLD_SCALE])), s = e.path[e.path.length - 1];
-    y.a = e.zoneA; y.b = e.zoneB;
-    y.icA = icKur(y, c.zones[e.zoneA]);
-    y.icB = e.zoneB >= 0 ? icKur(y, c.zones[e.zoneB]) : null;
-    y.uc0 = koseNo(e.path[0][0], e.path[0][1]); y.uc1 = koseNo(s[0], s[1]);
-    kenar.push(y);
-  }
-  const dolgu = c.zones.map((z) => {
-    const duz = z.poly.flatMap((p) => [p[0] * WORLD_SCALE, p[1] * WORLD_SCALE]), u = Phaser.Geom.Polygon.Earcut(duz);
-    const t = new Float32Array(u.length * 2);
-    for (let i = 0; i < u.length; i++) { t[i * 2] = duz[u[i] * 2]; t[i * 2 + 1] = duz[u[i] * 2 + 1]; }
-    return t;
-  });
-  return { c, kenar, dolgu, koseGoren: new Int32Array(kose.size) };
+  const kenar = kenarlar(c, WORLD_SCALE);
+  for (const e of kenar) e.yol = kenarYolu(e);
+  return { c, kenar, sakli: new Map() };
 }
 
 function ayniBicim(a, b) {
@@ -73,21 +50,15 @@ function ayniBicim(a, b) {
 }
 
 export default {
-  /** Bölgeler arası çift katmanlı gravür çizgi: oyuk koyu gölge + ince sıcak parşömen ışıltısı. Maç boyunca değişmez. */
+  /** Sahipsiz bölgelerin arası: toprağa basılmış yumuşak koyu iz, üstünde parşömen renginde kesik çizgi. Maç boyunca değişmez. */
   _drawSubtleZoneEdges(kenar) {
     const ag = this.zoneEdgesGfx?.ag;
     if (!ag) return;
     ag.bosalt();
-    ag.acik = 9.5; ag.donem = 17;
-    ag.renk(0x061018, 0.24);
-    for (const y of kenar) if (y.b >= 0) ag.cizgi(y, 1.35, 0, null, 0, 0, true);
-    // 0,7 birim sağa ve aşağı kaydırılmış kenar parıltısı (kabartmalı harita çizgisi)
-    ag.renk(0xf4e8c8, 0.14);
-    for (const y of kenar) {
-      if (y.b < 0) continue;
-      const kay = new Float32Array(y.n * 3);
-      for (let i = 0; i < kay.length; i += 3) { kay[i] = kay[i + 1] = 1; kay[i + 2] = 100; }
-      ag.cizgi(y, 0.72, 0, kay, 0.7, 100, true);
+    ag.acik = 9; ag.donem = 15;
+    for (const [renk, alfa, en, kesik] of [[0x0a0d0c, 0.16, 6.4, 0], [0x0a0d0c, 0.34, 3.4, 0], [0xefe0b4, 0.62, 1.9, true]]) {
+      ag.renk(renk, alfa);
+      for (const e of kenar) if (e.b >= 0) ag.cizgi(e.yol, en, 0, null, 0, 0, kesik);
     }
   },
 
@@ -156,92 +127,81 @@ export default {
     this._kiyiVurgusu();
   },
 
-  _sinirKur({ kenar, dolgu, koseGoren }, ag) {
-    const own = store.zoneOwners, sahip = (z) => (z >= 0 ? own[z] || null : null), pl = store.players || {};
-    const muhur = this._muhur = [];
+  /**
+   * Krallığın toprağını saran yumuşak halkalar, komşuluk türüne göre dilimlenmiş. Siyasi durum değişince yalnız değişen krallık
+   * yeniden kurulur. tür: 'kara' yabancı ya da sahipsiz, 'ortak' müttefikle ortak, 'kiyi' deniz.
+   */
+  _toprak(bicim, pid, own, pl) {
+    const { kenar, sakli } = bicim, ekip = pl[pid].allianceId ? pl[pid].teamId : null, benim = (z) => own[z] === pid;
+    const dost = (z) => { const o = own[z] && pl[own[z]]; return !!(ekip && o && o.id !== pid && o.teamId === ekip); };
+    let imza = '';
+    for (let z = 0; z < own.length; z++) if (benim(z)) imza += z + ','; else if (dost(z)) imza += '+' + z + ',';
+    let t = sakli.get(pid);
+    if (t?.imza === imza) return t;
+    const H = halkalar(kenar, benim), tur = (i) => { const e = kenar[i]; return e.b < 0 ? 'kiyi' : dost(benim(e.a) ? e.b : e.a) ? 'ortak' : 'kara'; };
+    t = { imza, dilim: H.flatMap((h) => parcala(h, tur)), dolgu: doldur(H, earcut), ic: kenar.filter((e) => e.b >= 0 && benim(e.a) && benim(e.b)) };
+    sakli.set(pid, t);
+    return t;
+  },
+
+  _sinirKur(bicim, ag) {
+    const own = store.zoneOwners || [], pl = store.players || {}, { kenar } = bicim;
+    const muhur = this._muhur = [], KOYU = 0x070a10;
     ag.oran = siyasiOran;
     ag.bosalt();
+    const krallik = [];
+    for (const pid in pl) if (pl[pid] && own.includes(pid)) krallik.push({ pid, p: pl[pid], col: hexToInt(pl[pid].color), t: this._toprak(bicim, pid, own, pl) });
+
     // 1) Uzak harita siyasi boyaması: çim kırılımını sıfırlayan koyu arduvaz + krallığın saf rengi (kırmızı/mor kahverengiye bulanmaz).
-    //    Yakında (z ≥ 0,22) hiç yok: zemin dokusu korunur. Çatışan bölge ayrıca boyanmaz.
-    for (let z = 0; z < dolgu.length; z++) {
-      const p = pl[own[z]];
-      if (!p) continue;
-      ag.renk(0x0d121a, 0, 0.60); ag.dolgu(dolgu[z]);
-      ag.renk(hexToInt(p.color), 0, own[z] === store.myPlayerId ? 0.62 : 0.58); ag.dolgu(dolgu[z]);
+    //    Yakında (z ≥ 0,22) hiç yok: zemin dokusu korunur.
+    for (const { pid, col, t } of krallik) {
+      ag.renk(0x0d121a, 0, 0.42); ag.dolgu(t.dolgu);
+      ag.renk(col, 0, pid === store.myPlayerId ? 0.50 : 0.46); ag.dolgu(t.dolgu);
     }
-    koseGoren.fill(-1);
-    let sira = 0;
-    for (const pid in pl) {
-      const player = pl[pid];
-      if (!player) continue;
-      sira++;
-      const col = hexToInt(player.color), pakt = !!(player.allianceId && player.allianceColor), pactCol = pakt ? hexToInt(player.allianceColor) : 0;
-      const isMe = pid === store.myPlayerId, yakin = isMe || this._isAllyOwner(pid), isLeader = pid === store.leaderId;
-      const kara = [], kiyi = [], icKenar = [];
-      for (const y of kenar) {
-        const a = sahip(y.a) === pid, b = sahip(y.b) === pid;
-        if (a && b) icKenar.push(y);
-        else if (a || b) (y.b < 0 ? kiyi : kara).push(y);
+
+    // 2) İçe doğru sönen toprak ışıması ve çizginin yere düşen yumuşak gölgesi: hepsi çizgilerin altında kalır
+    for (const { pid, col, t } of krallik) {
+      const ben = pid === store.myPlayerId;
+      ag.renk(0x050a11, 0, 0.28); for (const e of t.ic) ag.cizgi(e.yol, 1.1, 0);               // iç bölge dikişi: yalnız uzakta
+      ag.renk(0xffffff, 0, 0.20); for (const e of t.ic) ag.cizgi(e.yol, 0.70, 0);
+      for (const y of t.dilim) {
+        const g = (y.tur === 'kiyi' ? 0.55 : y.tur === 'ortak' ? 0.4 : 1) * (ben ? 1 : 0.86);
+        ag.isima(y, col, 0.8, 11, 0.56 * g, 0.24 * g, 0.12, 0.16);
+        ag.isima(y, col, 11, 40, 0.24 * g, 0, 0.16, 0);
+        ag.renk(KOYU, 0.20); ag.cizgi(y, (ben ? 4.8 : 4.2) + 6.4, 0, y.ic, 3.6, 150);
       }
-      if (!kara.length && !kiyi.length) continue;
-      const ic = (y) => (sahip(y.a) === pid ? y.icA : y.icB);
-      const hepsi = (l, en, enEk, uc = true) => { for (const y of l) ag.cizgi(y, en, enEk, null, 0, 0, false, uc); };
-      const iceri = (l, en, pay, sinir) => { for (const y of l) ag.cizgi(y, en, 0, ic(y), pay, sinir); };
+    }
 
-      // Kendi iç bölge dikişleri: yalnız uzakta, eyalet çizgisi
-      ag.renk(0x050a11, 0, 0.28); hepsi(icKenar, 1.1, 0, false);
-      ag.renk(0xffffff, 0, 0.20); hepsi(icKenar, 0.70, 0, false);
-      // İmparatorluğun dış çevresi boyunca iç kenar renk yastığı
-      ag.renk(col, 0.08, 0.34); iceri(kara, 10.5, 5.2, 150); iceri(kiyi, 10.5, 5.2, 150);
-
-      // 2) Okyanus kıyısı: ittifaktaysa dışta pakt rengi, içte kendi rengi
-      if (pakt) {
-        ag.renk(0x04080f, 0.72); hepsi(kiyi, 4.8, 0);
-        ag.renk(pactCol, 0.96); hepsi(kiyi, 2.4, 0);
-        ag.renk(col, 0.94); iceri(kiyi, 2.0, 5.4, 145);
-      } else {
-        ag.renk(0x04080f, 0.65); hepsi(kiyi, 3.8, 0);
-        ag.renk(col, 0.96); hepsi(kiyi, 1.65, 0.75);
-      }
-
-      // 3) Kara sınırı: ittifakın dış cephesi pakt rengiyle, iki müttefikin arası kesikli dostluk hattı ve ortak mühürle
-      if (pakt) {
-        const dis = [], ortakK = [];
-        for (const y of kara) {
-          const o = pl[sahip(sahip(y.a) === pid ? y.b : y.a)];
-          (o && o.id !== pid && o.teamId === player.teamId ? ortakK : dis).push(y);
+    // 3) Tok çizgi: koyu çerçeve + oyuncu renginde, kalınlığı elle çekilmiş gibi oynayan boya. Herkesinki kendi toprağına
+    //    çekilidir: iki komşunun çizgisi yan yana durur, aralarında koyu bir oluk kalır.
+    for (const { pid, p, col, t } of krallik) {
+      const ben = pid === store.myPlayerId, pakt = !!(p.allianceId && p.allianceColor), pactCol = pakt ? hexToInt(p.allianceColor) : 0;
+      for (const y of t.dilim) {
+        const en = (ben ? 4.8 : 4.2) - (y.tur === 'kiyi' ? 0.6 : 0);
+        if (!pakt || y.tur === 'ortak') {
+          const e = y.tur === 'ortak' ? 2.7 : en, pay = y.tur === 'ortak' ? 4.6 : 1.5 + en / 2;
+          ag.renk(KOYU, 0.78); ag.cizgi(y, e + 2.3, 0.6, y.ic, pay, 150);
+          ag.renk(col, 0.97); ag.cizgi(y, e, 0.6, y.ic, pay, 150, 2);
+          continue;
         }
-        ag.renk(pactCol, 0.24, 0.12); hepsi(dis, yakin ? 9.5 : 8.2, 0, false);
-        ag.renk(0x04080f, 0.84); hepsi(dis, yakin ? 5.6 : 4.8, 0);
-        ag.renk(pactCol, 1); hepsi(dis, yakin ? 3.1 : 2.65, 0);
-        ag.renk(0x04080f, 0.76); iceri(dis, isMe ? 4.2 : 3.6, 6.4, 180);
-        ag.renk(col, 0.98); iceri(dis, isMe ? 2.45 : 2.15, 6.4, 180);
-
-        ag.renk(col, 0.92); iceri(ortakK, 2.0, 4.6, 130);
-        for (const y of ortakK) {
-          const oteki = sahip(y.a) === pid ? sahip(y.b) : sahip(y.a);
-          if (pid >= oteki) continue;
-          ag.renk(0x04080f, 0.70); ag.cizgi(y, 3.8, 0, null, 0, 0, true);
-          ag.renk(pactCol, 0.98); ag.cizgi(y, 2.2, 0, null, 0, 0, true);
-          const o = (y.n >> 1) * 5;
-          muhur.push({ wx: y.k[o], wy: y.k[o + 1], pactCol, colA: col, colB: hexToInt(pl[oteki]?.color) });
-        }
-      } else {
-        // Koyu dış çerçeve iki komşu rengi keskin ayırır
-        const en = isMe ? 2.55 : 2.15;
-        ag.renk(0x04080f, 0.80); hepsi(kara, en + 2.4, 0.75);
-        ag.renk(col, 1); hepsi(kara, en, 0.75);
+        // İttifakın dış cephesi: dışta pakt rengi, içte krallığın kendi rengi, ikisi tek koyu çerçevede
+        const d = 2.9, i = ben ? 2.9 : 2.5, pd = 1.4 + d / 2, pi = pd + d / 2 + 0.7 + i / 2;
+        ag.renk(KOYU, 0.80); ag.cizgi(y, d + i + 3.0, 0.4, y.ic, (pd + pi) / 2, 170);
+        ag.renk(pactCol, 1); ag.cizgi(y, d, 0.4, y.ic, pd, 170, 2);
+        ag.renk(col, 0.98); ag.cizgi(y, i, 0, y.ic, pi, 170, 2);
       }
+    }
 
-      // 4) Sınır köşe mühürleri (izometrik elips)
-      const r = yakin ? 3.6 : 2.9, cerceve = pakt ? pactCol : isMe || isLeader ? 0xd8b366 : col;
-      const tas = (y, no, o) => {
-        if (koseGoren[no] === sira) return;
-        koseGoren[no] = sira;
-        ag.renk(pakt ? col : 0x162330, 0.95); ag.daire(y.k[o], y.k[o + 1], r, ISO_ELLIPSE);
-        ag.renk(cerceve, 0.98); ag.halka(y.k[o], y.k[o + 1], r, 1.25, ISO_ELLIPSE);
-      };
-      for (const y of kara) { tas(y, y.uc0, 0); tas(y, y.uc1, (y.n - 1) * 5); }
+    // 4) İki müttefikin arası: ortada kesikli dostluk hattı ve ortak mühür
+    for (const { pid, p, t } of krallik) for (const y of t.dilim) {
+      if (y.tur !== 'ortak' || !p.allianceColor) continue;
+      const e = kenar[y.no], o = own[e.a] === pid ? own[e.b] : own[e.a], pactCol = hexToInt(p.allianceColor);
+      if (pid > o) continue;                                                                    // hat iki krallığın ortak malı: bir kez çizilir
+      ag.renk(KOYU, 0.70); ag.cizgi(y, 3.8, 0, null, 0, 0, true);
+      ag.renk(pactCol, 0.98); ag.cizgi(y, 2.2, 0, null, 0, 0, true);
+      if (muhur.some((m) => m.no === y.no)) continue;
+      const k = e.yol.k, i = (e.yol.n >> 1) * 5;
+      muhur.push({ no: y.no, wx: k[i], wy: k[i + 1], pactCol, colA: hexToInt(p.color), colB: hexToInt(pl[o].color) });
     }
   },
 
@@ -287,10 +247,8 @@ export default {
     ov.clear();
     if (zid < 0) return;
     ov.fillStyle(0xe8c36e, 0.14).lineStyle(2.0 * px, 0xf2cf78, 0.64).beginPath();
-    for (let i = 0; i < hz.poly.length; i++) {
-      const x = hz.poly[i][0] * WORLD_SCALE, y = hz.poly[i][1] * WORLD_SCALE;
-      if (i === 0) ov.moveTo(x, y); else ov.lineTo(x, y);
-    }
+    const P = yumusakPoly(hz.poly, WORLD_SCALE);
+    for (let i = 0; i < P.length; i += 2) if (i === 0) ov.moveTo(P[0], P[1]); else ov.lineTo(P[i], P[i + 1]);
     ov.closePath().fillPath().strokePath();
   },
 

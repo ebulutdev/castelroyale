@@ -33,11 +33,17 @@ void main() {
 const FRAG = /* glsl */`
 ${ATMO}
 uniform sampler2D uDepth; uniform vec4 uMap; uniform float uWaterY, uWind01; uniform vec3 uDeep, uShallow;
-uniform sampler2D uHeight, uMapColor;
+uniform sampler2D uHeight, uMapColor; uniform float uRainW;
 varying vec3 vW; varying float vSwell;
 vec2 slope(vec2 p, float e) {                    // dalga yüksekliğinin eğimi (doku tekrar eder, uzakta kendiliğinden düzleşir)
   float h = texture2D(uNoise, p).a;
   return vec2(texture2D(uNoise, p + vec2(e, 0.0)).a - h, texture2D(uNoise, p + vec2(0.0, e)).a - h) / e;
+}
+// Yağmur halkası: her hücrede ömrü boyunca genişleyen bir çember; dönen: eğim
+vec2 damla(vec2 p, float t) {
+  vec2 i = floor(p), f = p - i, h = fract(sin(vec2(dot(i, vec2(127.1, 311.7)), dot(i, vec2(269.5, 183.3)))) * 43758.5453);
+  float q = t * (0.9 + 0.5 * h.x) + h.y * 7.0, y = fract(q); vec2 o = 0.3 + 0.4 * fract(h * 17.0 + floor(q) * 0.618), d = f - o; float r = length(d), w = r - y * 0.30;
+  return d / max(r, 0.02) * sin(w * 60.0) * exp(-w * w * 700.0) * (1.0 - y) * step(h.x * 0.6, uRainW);
 }
 #if REFLECT_STEPS > 0
 /** Yansıyan ışın araziye değerse rengi (a: değme payı) */
@@ -79,6 +85,7 @@ void main() {
     run = smoothstep(0.60, 0.86, mix(texture2D(uNoise, u0).g, texture2D(uNoise, u1).g, m)) * fl;                       // akıntı boyunca uzayan köpük telleri
   }
   n *= (0.35 + 0.65 * max(open, fl * 0.8)) * (0.75 + 0.6 * uWind01) * mix(1.0, 0.35, smoothstep(15.0, 150.0, dist));
+  if (uRainW > 0.02 && dist < 30.0) n += (damla(vW.xz * 1.9, t) + damla(vW.xz * 2.7 + 4.3, t * 1.13)) * 0.16 * smoothstep(30.0, 8.0, dist);
   vec3 N = normalize(vec3(-n.x, 1.0, -n.y));
 
   float F = 0.02 + 0.98 * pow(1.0 - clamp(dot(N, -v), 0.0, 1.0), 5.0);
@@ -100,6 +107,7 @@ void main() {
   vec3 lum = uAmbient * 1.15 + sunL * (0.35 + 0.65 * max(uLightDir.y, 0.0));
   vec3 body = mix(uShallow, uDeep, smoothstep(0.05, 1.15, depth)) * lum;
   body = mix(body, dot(body, vec3(0.3, 0.6, 0.1)) * vec3(0.55, 1.02, 0.98), 0.5 * fl);                               // akarsu toprak taşır: denizden daha donuk, yeşile çalar
+  body *= 1.0 - 0.30 * uRainW;                                    // yağmur altında su kurşuni ve koyudur
   body *= mix(0.50 + 0.62 * texture2D(uNoise, vW.xz * 0.045 + n * 0.6 + t * 0.002).r, 1.0, sea);                     // durgun su daha koyu, bulut gibi dalgalı tonlu
   body += uShallow * sunL * max(vSwell, 0.0) * 0.45 * pow(max(dot(vec3(v.x, 0.0, v.z), vec3(uLightDir.x, 0.0, uLightDir.z)), 0.0), 2.0);   // dalga sırtından geçen ışık
 
@@ -302,7 +310,7 @@ function place(ctx, dt) {
   if (version !== ctx.quality.version) applyQuality(ctx);
   const p = ctx.camera.position, M = sea.userData.waterY;
   sea.position.set(Math.round(p.x), 0, Math.round(p.z));
-  sea.material.uniforms.uWind01.value = fp.env.wind;
+  sea.material.uniforms.uWind01.value = fp.env.wind; sea.material.uniforms.uRainW.value = fp.env.rain;
   tint(ctx, 1 - Math.exp(-0.6 * dt));
   if (!ice) return;
   iceK = damp(iceK, store.lakesFrozen ? 1 : 0, 1.4, dt);
@@ -325,7 +333,7 @@ export default {
       vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
       uniforms: { ...atmo, uDepth: { value: depthTex }, uMap: { value: new THREE.Vector4(M.x0 - w / M.cols / 2, M.z0 - h / M.rows / 2, 1 / w, 1 / h) },
-        uWaterY: { value: M.waterY }, uWind01: { value: 0.3 }, uDeep: { value: c3(0) }, uShallow: { value: c3(0) },
+        uWaterY: { value: M.waterY }, uWind01: { value: 0.3 }, uRainW: { value: 0 }, uDeep: { value: c3(0) }, uShallow: { value: c3(0) },
         uHeight: { value: null }, uMapColor: { value: null } },
     });
     sea = new THREE.Mesh(buildDisk(), mat);

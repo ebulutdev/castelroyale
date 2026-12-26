@@ -22,7 +22,7 @@ import { lx2x, ly2z, grid2x, grid2z, LX, LY } from './coords.js';
 import { loadBitmap, loadPack } from './pack.js';
 import { compute, slicer, nextFrame } from './jobs.js';
 import { hypot, clamp, clamp01, smoothstep, noise1, hash, scratch } from './mathpool.js';
-import { FIRES, CHIMNEYS } from './structures_data.js';
+import { cevre } from './yerlesim.js';
 import cull from './cull.js';
 
 const DIR = new URL('../../assets/fp/struct_', import.meta.url).href;
@@ -32,7 +32,7 @@ const ARMS = [['px', 1, 0], ['nx', -1, 0], ['py', 0, 1], ['ny', 0, -1]];
 const NEUTRAL = '#8c8a82';           // sahipsiz bölgede kalan yapı (scene.js _ownerColorInt ile aynı)
 const DYING = 2.1;                   // sn, yıkılma
 const GATE_R = 0.56, GATE_SEC = 0.5, GATE_HOLD = 900;       // m: gövdenin duvara en az yolu · sn: kapı kaç sn'lik yol önden açılır · ms: geçtikten sonra açık kalma
-const FX_CAP = 512, BAR_CAP = 24, FOOT_CAP = 256, FOOT_LAYERS = 72, PILES = 24;
+const FX_CAP = 512, BAR_CAP = 24, FOOT_CAP = 256, FOOT_LAYERS = 104, PILES = 24;
 const TAN0 = Math.tan(36 * Math.PI / 180);   // 72° görüş: uzaklık eşikleri buna göredir, dar açıda ölçeklenir
 
 const recs = new Map();              // yapı id -> kayıt
@@ -129,6 +129,9 @@ varying vec3 vBase;
 precision highp sampler2DArray;
 uniform sampler2DArray uDet; uniform float uDetFar; varying vec3 vGrid, vGN; varying vec4 vMat;
 #endif
+#ifdef RELIEF
+uniform sampler2D uNrm; vec3 rN;
+#endif
 uniform float uGlow, uSnow, uNight; varying vec4 vExt, vTeam, vFx; varying vec3 vObj; varying float vUp, vLow;
 float sGlow, sTeam, dRough = 0.0; vec3 dN = vec3(0.0);
 float h3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -154,6 +157,14 @@ diffuseColor.rgb = pow(max(vBase, 0.0), vec3(2.2));
 #else
 #include <map_fragment>
 #endif
+#ifdef RELIEF
+{                                          // nesne uzayında pişmiş normal; kumaşın arka yüzünde terstir
+  vec3 g = vec3((vGN.x - vGN.z) * 0.70711, vGN.y, (vGN.x + vGN.z) * 0.70711); rN = texture2D(uNrm, vMapUv).xyz * 2.0 - 1.0; rN = normalize(rN + g * 0.05); if (dot(rN, g) < -0.1) rN = -rN;
+}
+#define UP_ rN.y
+#else
+#define UP_ vUp
+#endif
 {
   vec3 c = diffuseColor.rgb;
   float blue = vExt.z * smoothstep(1.15, 1.6, c.b / max(max(c.r, c.g), 0.002));
@@ -168,10 +179,17 @@ diffuseColor.rgb = pow(max(vBase, 0.0), vec3(2.2));
     #endif
     vec3 px = dFdx(vGrid), py = dFdy(vGrid), w = vGN * vGN; w *= w; w *= w; w *= step(0.06, w / max(w.x + w.y + w.z, 1e-5)); w /= max(w.x + w.y + w.z, 1e-5);
     if (fade > 0.0 && cl > 0.5 && cl < 7.5) {
+      #ifdef RELIEF
+      float brick = 0.0;                   // derz ve taş zaten dokuda pişmiş; ayrıntı yalnız yakında yüzeyin dokusunu verir
+      #else
       float brick = vMat.z * step(cl, 2.5) * (1.0 - w.y);
+      #endif
       // katman, 1 / döşeme boyu (m), kabartma, renk payı
       vec4 k = brick > 0.5 ? vec4(1.0, 0.80, 0.95, 0.95) : cl < 2.5 ? vec4(0.0, 1.35, 0.75, 0.85) : cl < 3.5 ? vec4(2.0, 1.7, 0.8, 0.75) : cl < 4.5 ? vec4(3.0, 1.6, 0.7, 0.8) : cl < 5.5 ? vec4(4.0, 2.4, 0.55, 0.8) : cl < 6.5 ? vec4(5.0, 2.2, 0.6, 0.8) : vec4(6.0, 0.9, 0.7, 0.9);
       vec4 t = tri(k.x, vGrid * k.y + (brick > 0.5 ? vec3(0.0) : vMat.w * vec3(7.3, 3.7, 5.1)), px * k.y, py * k.y, w, cl > 2.5 && cl < 3.5 ? floor(vMat.y + 0.5) : -1.0, dN);
+      #ifdef RELIEF
+      k.zw *= vec2(0.55, 0.45);
+      #endif
       dN *= k.z * fade;
       c *= 1.0 + (t.z * 2.0 - 1.0) * k.w * fade;
       dRough = (0.5 - t.w) * 0.5 * fade;
@@ -198,20 +216,26 @@ diffuseColor.rgb = pow(max(vBase, 0.0), vec3(2.2));
     c = mix(c, vec3(0.74, 0.79, 0.86), uSnow * smoothstep(0.16, 0.05, vLow + (n - 0.5) * 0.22) * 0.9);
     sTeam *= 1.0 - b; dN *= 1.0 - 0.5 * b;
   }
-  if (uSnow > 0.001) { float s = uSnow * smoothstep(0.35, 0.75, vUp + (n3(vObj * 7.0) - 0.5) * 0.35) * (1.0 - sGlow); c = mix(c, vec3(0.80, 0.85, 0.92), s); dN *= 1.0 - 0.7 * s; }
+  if (uSnow > 0.001) { float s = uSnow * smoothstep(0.35, 0.75, UP_ + (n3(vObj * 7.0) - 0.5) * 0.35) * (1.0 - sGlow); c = mix(c, vec3(0.80, 0.85, 0.92), s); dN *= 1.0 - 0.7 * s; }
   diffuseColor.rgb = c;
-}`;
+}
+`;
 
 /** conf: ağ zemini izler mi (duvar ve moloz); malzemeye özgü tek uniform */
 function patchShader(sh) {
   Object.assign(sh.uniforms, U);
   sh.uniforms.uConf = { value: this.userData.conf || 0 };
+  if (this.userData.nrm) sh.uniforms.uNrm = { value: this.userData.nrm };
   sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${VERT_PARS}`).replace('#include <begin_vertex>', VERT_MAIN);
   sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${FRAG_PARS}`)
     .replace('#include <map_fragment>', FRAG_MAIN)
     .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(vExt.y + dRough, 0.25, 1.0);')
     .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vExt.x * 0.45;')
-    .replace('#include <normal_fragment_maps>', 'normal = normalize(normal + mat3(viewMatrix) * vec3((dN.x - dN.z) * 0.70711, dN.y, (dN.x + dN.z) * 0.70711));')
+    .replace('#include <normal_fragment_maps>', `
+#ifdef RELIEF
+normal = mat3(viewMatrix) * rN;
+#endif
+normal = normalize(normal + mat3(viewMatrix) * vec3((dN.x - dN.z) * 0.70711, dN.y, (dN.x + dN.z) * 0.70711));`)
     .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = diffuseColor.rgb * (sGlow * uGlow * vec3(1.0, 0.80, 0.55) + vec3(sTeam * mix(0.22, 0.04, uNight))) + vec3(1.0, 0.62, 0.34) * vFx.x * 0.4;');
 }
 function patchDepth(sh) {
@@ -220,10 +244,11 @@ function patchDepth(sh) {
   sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${MOVE_PARS}`).replace('#include <begin_vertex>', MOVE);
 }
 
-function makeMaterial(map, conf, defs) {
+function makeMaterial(map, conf, defs, nrm = null) {
   const m = new THREE.MeshStandardMaterial({ map, roughness: 1, metalness: 0 });
   for (const k of defs) m.defines[k] = 1;
-  m.userData.conf = conf;
+  if (nrm) m.defines.RELIEF = 1;
+  m.userData.conf = conf; m.userData.nrm = nrm;
   m.onBeforeCompile = patchShader;
   return m;
 }
@@ -270,31 +295,45 @@ let lowMat = null, lowWall = null;
 
 function model(name) {
   let m = models.get(name);
-  if (!m) models.set(name, (m = { name, ready: false, asked: false, top: 1, rad: 1, hi: null, lo: null, tex: null, burn: [], layer: -1 }));
+  if (!m) models.set(name, (m = { name, ready: false, asked: false, top: 1, rad: 1, hi: null, lo: null, burn: [], fires: null, chimney: null, layer: -1 }));
   return m;
+}
+
+const sheets = new Map();            // doku adı -> { map, nrm }: surlar ve eşyalar aynı dokuyu paylaşır
+
+/** Yapının dokusu (renk, kabartma); ekran kartına geçince ana bellekteki kopyası bırakılır */
+async function loadSheet(name) {
+  const { quality, renderer } = ctx, tier = quality.tier, size = tier === 'eco' ? 512 : tier === 'balanced' && /^(tower|esya|sur)/.test(name) ? 1024 : 0, id = life;
+  const one = async (file, srgb) => {
+    const get = () => loadBitmap(`${DIR}${file}.webp`, { imageOrientation: 'flipY', ...(size ? { resizeWidth: size, resizeHeight: size, resizeQuality: 'medium' } : {}) }), bmp = await get().catch(get);
+    if (id !== life) { bmp.close(); return null; }
+    const t = new THREE.Texture(bmp);
+    t.flipY = false; if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = tier === 'high' ? 8 : 4;
+    t.onUpdate = () => { bmp.close(); t.onUpdate = null; };
+    t.needsUpdate = true;
+    await nextFrame();
+    if (id !== life) { t.dispose(); bmp.close(); return null; }
+    renderer.initTexture(t);
+    return t;
+  };
+  const map = await one(name, true), nrm = await one(`${name}_n`, false);
+  return map && nrm ? { map, nrm } : null;
 }
 
 /** Modelleri yükle: geometri ayrı iş parçacığında hazırlanır, dokular dilim dilim ekran kartına geçer */
 async function loadModels(names) {
-  const tier = ctx.quality.tier, size = (n) => (tier === 'eco' ? 512 : tier === 'balanced' && n.startsWith('tower') ? 1024 : 0);
-  const id = life, image = (n) => loadBitmap(`${DIR}${n}.webp`, { imageOrientation: 'flipY', ...(size(n) ? { resizeWidth: size(n), resizeHeight: size(n), resizeQuality: 'medium' } : {}) });
-  const [data, bmps] = await Promise.all([compute('./structures_data.js', { dir: DIR, names }), Promise.all(names.map((n) => image(n).catch(() => image(n)).catch(() => null)))]);
-  const breathe = slicer();
+  const id = life, data = await compute('./structures_data.js', { dir: DIR, names }), breathe = slicer();
   for (let i = 0; i < names.length; i++) {
-    const name = names[i], bmp = bmps[i], D = data[name];
-    if (id !== life || D.fail || !bmp) {             // arada kapandıysa sessizce bırak
-      bmp?.close();
-      if (id === life) console.warn(`[fp] yapı modeli yüklenemedi: ${name}`, D.fail || 'doku');
-      continue;
-    }
-    const tex = new THREE.Texture(bmp), m = model(name);
-    tex.flipY = false; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = ctx.quality.tier === 'high' ? 8 : 4;
-    tex.onUpdate = () => { bmp.close(); tex.onUpdate = null; };       // ekran kartında: ana bellekteki kopya gerekmez
-    tex.needsUpdate = true;
-    ctx.renderer.initTexture(tex);
-    const cap = /^(wall|def)/.test(name) ? 384 : 64, wall = name.startsWith('wall');
-    m.top = D.top; m.rad = D.rad; m.tex = tex; m.burn = D.burn;
-    m.hi = makeMesh(toGeometry(D.hi), makeMaterial(tex, wall ? 1 : 0, ['DETAIL']), cap, true, wall ? depthWall : depthMat);
+    const name = names[i], D = data[name];
+    if (id !== life) return;                         // arada kapandı: sessizce bırak
+    if (!D.fail && !sheets.has(D.sheet)) sheets.set(D.sheet, loadSheet(D.sheet));
+    const S = D.fail ? null : await sheets.get(D.sheet).catch((e) => { D.fail = String(e); return null; });
+    if (id !== life) return;
+    if (!S) { sheets.delete(D.sheet); console.warn(`[fp] yapı modeli yüklenemedi: ${name}`, D.fail || 'doku'); continue; }
+    const m = model(name), cap = /^(wall|def)/.test(name) ? 384 : /^[pky]_/.test(name) ? 128 : 64, wall = name.startsWith('wall');
+    m.top = D.top; m.rad = D.rad; m.burn = D.burn; m.fires = D.fires; m.chimney = D.chimney;
+    m.hi = makeMesh(toGeometry(D.hi), makeMaterial(S.map, wall ? 1 : 0, ['DETAIL'], S.nrm), cap, true, wall ? depthWall : depthMat);
     m.lo = makeMesh(toGeometry(D.lo), wall ? lowWall : lowMat, cap, false, depthMat);
     if (ready.length < FOOT_LAYERS) {                       // ayak izi: temas gölgesinin katmanı
       m.layer = ready.length;
@@ -386,7 +425,7 @@ function buildFeet(now) {
   let n = 0;
   for (let k = 0; k < all.length && n < FOOT_CAP - 5; k++) {
     const r = all[k], d = hypot(r.x - px, r.z - pz);
-    if (d > (r.code === 1 || r.code === 2 ? 22 : 40)) continue;
+    if (d > (r.code === 1 || r.code === 2 ? 22 : r.esya ? 16 : 40)) continue;
     for (let i = 0; i < r.parts.length; i++) {
       const m = r.parts[i];
       if (!m.ready || m.layer < 0) continue;
@@ -431,15 +470,6 @@ function modelName(code, lv) {
   return code === 99 ? `tower_${lv}` : KIND[code] ? `${KIND[code]}_${lv}` : code === 1 ? 'wall_wood_post' : code === 2 ? 'wall_stone_post' : DEF[code];
 }
 
-/** 2B oyundaki ölçek × manifestteki birim ölçek (scene.js _composeStructures ile aynı katsayılar) */
-function scaleOf(code, lv) {
-  const B = ctx.store.manifest?.blitz_structures, grow = 1 + (lv - 1) * 0.025, sfx = lv > 1 ? `_lv${lv}` : '';
-  if (code === 15) return 0.40 * grow * (B?.[`scout_tower_${lv}`]?.k ?? 1.7);
-  if (code === 16) return (lv >= 5 ? 0.30 : lv >= 4 ? 0.31 : 0.32) * grow * (B?.[`c_lumber${sfx}`]?.k ?? 2.2);
-  if (code === 17) return 0.32 * 1.3845 * 1.3 * grow;
-  return 1;
-}
-
 /** Zeminin en alçak kenarına otur: eğimde bir köşesi havada kalmasın */
 function groundY(x, z, r) {
   const g = ctx.ground;
@@ -455,6 +485,7 @@ function newRec(id) {
     id, idx: recs.size, stamp: 0, uid: ++uid, code: -1, level: 0, gx: 0, gy: 0, owner: null, color: '', neutral: false, name: '',
     x: 0, y: 0, z: 0, k: 1, r: 1, top: 1, seed: hash(typeof id === 'number' ? id : 7), hp: 1, mhp: 1, shown: 1,
     hitAt: -1e9, hitPow: 0, flashAt: -1e9, popAt: -1e9, dieAt: 0, damage: 0, stage: 0, burstAt: -1e9, team: new Float32Array([0.5, 0.5, 0.5, 1]), push: 0, parts: [], dist: 1e9, enemy: false,
+    esya: 0,                                            // çevre eşyası: listenin hangi sürümünde vardı
     arms: 0, gate: 0, gateAt: -1e9, gateOn: -1e9,       // komşu kolları (bit), kapı açıklığı 0..1, açılmaya başladığı an, en son gerektiği an
   };
   recs.set(id, r); all.push(r); placed = false;
@@ -502,7 +533,7 @@ function onState(st) {
         if (!fresh && r.code === s.code) r.popAt = now;
         const c = KIND[s.code] ? 0.5 : 0, camp = c > 0;
         r.code = s.code; r.level = lv; r.gx = s.gx; r.gy = s.gy;
-        place(r, m.name, grid2x(s.gx + c, s.gy + c), grid2z(s.gx + c, s.gy + c), scaleOf(s.code, lv),
+        place(r, m.name, grid2x(s.gx + c, s.gy + c), grid2z(s.gx + c, s.gy + c), 1,
           push ? (s.code === 99 ? push.castle : camp ? push.camp : s.code <= 2 ? push.wall : push.tower) : 15);
         moved = true; if (s.code <= 6) walls = true;
         clearPiles(r);
@@ -517,23 +548,25 @@ function onState(st) {
     setHp(r, s.hp, s.maxHp, now);
   }
 
+  const C = cevre(ctx, st);
+  if (C.v !== cevreV || fresh) syncItems(C, players);
   const dens = st.wolfDens;
-  if (dens) for (let i = 0; i < dens.length; i++) moved = syncDen(dens[i], now, push) || moved;
+  if (dens) for (let i = 0; i < dens.length; i++) if (!C.gizli.has(dens[i].z)) moved = syncDen(dens[i], now, push) || moved;
   const traps = players?.[me]?.traps;
   if (traps) for (let i = 0; i < traps.length; i++) {
     const t = traps[i], id = `t${t.id}`, name = t.armed ? 'trap' : 'trap_sprung';
     const r = recs.get(id) || newRec(id);
     r.stamp = stamp; r.dieAt = 0;
-    if (r.name !== name) { place(r, name, lx2x(t.wx), ly2z(t.wy), 0.701, 0); r.code = 0; setTeam(r, NEUTRAL, 1); }
+    if (r.name !== name) { place(r, name, lx2x(t.wx), ly2z(t.wy), 1, 0); r.code = 0; setTeam(r, NEUTRAL, 1); }
   }
 
   for (let k = 0; k < all.length; k++) {
     const r = all[k];
-    if (r.stamp === stamp || r.dieAt) continue;
+    if (r.stamp === stamp || r.dieAt || (r.esya && r.esya === cevreV)) continue;
     moved = walls = true;
     if (fresh || r.code <= 0) drop(k--); else { r.dieAt = now; leavePile(r, now); }
   }
-  if (walls) linkWalls();
+  if (walls || later) linkWalls();
   if (moved) writeColliders();
   if (queue.length) drain();
   fresh = false;
@@ -556,6 +589,21 @@ function setHp(r, hp, mhp, now) {
   if (dmg !== r.damage) { r.damage = dmg; touch(r); }
 }
 
+let cevreV = -1;
+/** Çevre eşyası (fıçı, araba, çalı, leş…): kuşbakışındaki listenin aynısı. Kaydı yalnız görüntüdür: kod 0, çarpışması yok */
+function syncItems(C, players) {
+  cevreV = C.v;
+  for (const e of C.liste) {
+    if (e.ad[0] === 'y' && !e.ad.startsWith('y_ot')) continue;          // zemin yaması: yamalar.js
+    const id = `${e.ad}:${e.x.toFixed(2)},${e.z.toFixed(2)}`;
+    let r = recs.get(id);
+    if (!r) { r = newRec(id); place(r, e.ad, e.x, e.z, 1, 0); r.seed = hash(r.idx * 7 + 3); r.code = 0; }
+    r.esya = cevreV;
+    const color = players?.[e.ownerId]?.color || NEUTRAL;
+    if (r.color !== color) { r.color = color; setTeam(r, color, 1); }
+  }
+}
+
 function syncDen(d, now, push) {
   const id = `d${d.z}`, name = d.dead ? 'den_ruined' : 'den';
   let r = recs.get(id), moved = false;
@@ -563,7 +611,7 @@ function syncDen(d, now, push) {
   r.stamp = stamp;
   if (r.name !== name && (r.name === '' || want(name).ready)) {
     if (r.name && !fresh) r.popAt = now;
-    place(r, name, lx2x(d.wx), ly2z(d.wy), 0.56 * 1.524 * (d.dead ? 0.96 : 1), push ? (d.dead ? push.denRuined : push.den) : 24);
+    place(r, name, lx2x(d.wx), ly2z(d.wy), 1, push ? (d.dead ? push.denRuined : push.den) : 24);
     r.code = -2; r.enemy = !d.dead; r.owner = 'wild'; r.color = '#d97706';
     setTeam(r, r.color, 1);
     want('den_ruined');
@@ -580,7 +628,7 @@ function syncDen(d, now, push) {
       for (const rr of [240, 190, 150]) {
         const wx = d.wx * 5 + Math.cos(a) * rr, wy = d.wy * 5 + Math.sin(a) * rr * 0.62, x = lx2x(wx / 5), z = ly2z(wy / 5);
         if ((sc?.hitTestZone && sc.hitTestZone(wx, wy) !== d.z) || ctx.ground?.blocked?.(x, z)) continue;
-        place(t, 'totem', x, z, 0.701, 0);
+        place(t, 'totem', x, z, 1, 0);
         break;
       }
       t.code = 0;
@@ -592,9 +640,10 @@ function syncDen(d, now, push) {
 }
 const totemIds = ['k0_', 'k1_', 'k2_'];
 
+let later = false;                   // istenen sur ayağı henüz inmedi: bağlama yeniden denenecek
 /** Komşu duvar ve kuleler kollarla bağlanır */
 function linkWalls() {
-  cells.clear();
+  cells.clear(); later = false;
   for (let k = 0; k < all.length; k++) {
     const r = all[k];
     if (r.code >= 1 && r.code <= 6 && !r.dieAt) cells.set(cellKey(r.gx, r.gy), r);
@@ -606,6 +655,10 @@ function linkWalls() {
     for (let i = 0; i < ARMS.length; i++) {
       const A = ARMS[i], nb = cells.get(cellKey(r.gx + A[1], r.gy + A[2]));
       if (nb && nb.owner === r.owner) { setPart(r, n++, `wall_${mat}_${A[0]}`); r.arms |= 1 << i; }
+    }
+    if (r.code === 2) {                          // taş ayak: düz gidişte payanda, uçta çatılı ayak, köşe ve kavşakta burç (2B ile aynı)
+      const duz = r.arms === 3 || r.arms === 12, ad = duz ? 'wall_stone_ara' : r.arms & (r.arms - 1) ? 'wall_stone_burc' : 'wall_stone_post';
+      if (r.parts[0].name !== ad) { const m = want(ad); if (m.ready || !r.parts[0].ready) { r.parts[0] = m; r.name = ad; r.r = m.rad; r.top = m.top; placed = false; } else later = true; }
     }
     if (r.parts.length !== n) r.parts.length = n;
     touch(r);
@@ -754,6 +807,18 @@ function addFx(kind, x, y, z, size, seed, c, strength) {
 
 const near = [0, 1, 2].map(() => ({ d: 0, x: 0, y: 0, z: 0, s: 0 }));   // oyuncuya en yakın ateşler
 
+/** Sönmeyen ateş: dil, gece halesi; en yakın üçü çevresini aydınlatır */
+function yanan(x, y, z, s, seed, night, px, pz) {
+  addFx(0, x, y, z, s, seed, 0, 1);
+  if (night > 0.05) addFx(2, x, y + s * 0.5, z, s * 3.0 + 0.4, seed, 0, 0.18 * night);
+  const q = (x - px) ** 2 + (z - pz) ** 2 - s * 6;
+  for (let k = 0; k < 3; k++) if (q < near[k].d) {
+    const o = near[2]; near[2] = k < 2 ? near[1] : o; if (k < 1) near[1] = near[0]; near[k] = o;      // sıraya sok (nesneler yer değiştirir)
+    o.d = q; o.x = x; o.y = y + 0.45; o.z = z; o.s = Math.min(1.6, 0.6 + s * 1.6);
+    break;
+  }
+}
+
 /** Alev ve duman konumları 100 ms'de bir yazılır; hareketleri gölgelendiricidedir */
 function buildFx(now) {
   const { x: px, z: pz } = fp.p, far = ctx.quality.tier === 'eco' ? 30 : 60, night = U.uNight.value;
@@ -768,20 +833,10 @@ function buildFx(now) {
       for (let i = 0; i < n; i++) addFx(3, r.x, r.y + 0.1, r.z, s, hash(i * 13 + r.idx), (r.dieAt / 1000 + (i & 3) * 0.16) % 3600, 0.75);
       continue;
     }
-    if (d < far && !(r.neutral && r.code !== 17)) {
-      const F = FIRES[r.name];
-      if (F) for (let i = 0; i < F.length; i++) {
-        const f = F[i], x = r.x + f[0] * r.k, y = r.y + f[1] * r.k, z = r.z + f[2] * r.k, s = f[3] * r.k, seed = r.seed + i * 0.37;
-        addFx(0, x, y, z, s, seed, 0, 1);
-        if (night > 0.05) addFx(2, x, y + s * 0.5, z, s * 3.0 + 0.4, seed, 0, 0.18 * night);
-        const q = (x - px) ** 2 + (z - pz) ** 2 - s * 6;
-        for (let k = 0; k < 3; k++) if (q < near[k].d) {
-          const o = near[2]; near[2] = k < 2 ? near[1] : o; if (k < 1) near[1] = near[0]; near[k] = o;      // sıraya sok (nesneler yer değiştirir)
-          o.d = q; o.x = x; o.y = y + 0.45; o.z = z; o.s = Math.min(1.6, 0.6 + s * 1.6);
-          break;
-        }
-      }
-      const C = CHIMNEYS[r.name];
+    if (d < far && !(r.neutral && r.code !== 17) && r.name !== 'den_ruined') {
+      const F = m.fires;
+      if (F) for (let i = 0; i < F.length; i++) { const f = F[i]; yanan(r.x + f[0] * r.k, r.y + f[1] * r.k, r.z + f[2] * r.k, f[3] * r.k, r.seed + i * 0.37, night, px, pz); }
+      const C = m.chimney;
       if (C) for (let i = 0; i < 6; i++) addFx(1, r.x + C[0] * r.k, r.y + C[1] * r.k, r.z + C[2] * r.k, 0.42, r.seed + i / 6, 1.9, 0.32);
     }
     if (now - r.burstAt < 1900) for (let i = 0; i < 7; i++) addFx(3, r.x, r.y + r.top * 0.3, r.z, clamp(r.r * 0.55, 0.3, 1.1), hash(i * 17 + r.idx), r.burstAt / 1000 % 3600, 0.5);
@@ -796,6 +851,7 @@ function buildFx(now) {
       }
     }
   }
+  for (const f of ctx.dogaAtes || []) if (!f[5].gizli && hypot(f[0] - px, f[2] - pz) < far) yanan(f[0], f[1], f[2], f[3], f[4], night, px, pz);      // çapulcu ocağı, köprü mangalları (kayalar.js)
   fx.g.instanceCount = fx.n;
   fx.a.needsUpdate = fx.b.needsUpdate = true;
 }
@@ -1002,7 +1058,8 @@ function update() {
   U.uTime.value = now / 1000 % 3600;
   U.uDetFar.value = quality.tier === 'high' ? 17 : quality.tier === 'balanced' ? 11 : 5;
   if (ctx.ground?.heightTex && U.uHeight.value !== ctx.ground.heightTex) { U.uHeight.value = ctx.ground.heightTex; U.uHeightK.value.copy(heightK); }
-  U.uNight.value = env.night; U.uSnow.value = Math.max(env.snow * 0.85, env.cover * 0.95);   // çatıda biriken kar yağış dinince hemen erimez U.uWind.value = env.wind;
+  U.uNight.value = env.night; U.uSnow.value = Math.max(env.snow * 0.85, env.cover * 0.95);   // çatıda biriken kar yağış dinince hemen erimez
+  U.uWind.value = env.wind;
   U.uGlow.value = (0.4 + 2.3 * env.night) * (1 + 0.1 * noise1(now * 0.008));
   // Dumanın aydınlığı: güneş ve gök ışığının kabaca toplamı
   U.uLight.value.copy(sun.color).multiplyScalar(sun.intensity * 0.22).addScalar(0.32 - 0.24 * env.night);
@@ -1074,7 +1131,7 @@ export default {
     life++;
     for (const m of models.values()) if (m.ready) {
       for (const L of [m.hi, m.lo]) { L.mesh.geometry.dispose(); L.mesh.dispose(); }
-      m.hi.mesh.material.dispose(); m.tex.dispose();
+      m.hi.mesh.material.dispose();
     }
     for (const b of [fx, bars, feet]) { b.g.dispose(); b.mesh.material.dispose(); }
     for (const L of rubble) { L.mesh.geometry.dispose(); L.mesh.material.dispose(); L.mesh.dispose(); }
@@ -1082,8 +1139,9 @@ export default {
     U.uDet.value = U.uHeight.value = null; ready.length = 0;
     for (let i = 0; i < PILES; i++) piles[i].at = -1e9;
     for (const L of lights) L.dispose();
+    for (const q of sheets.values()) q.then((S) => { S?.map.dispose(); S?.nrm?.dispose(); }, () => {});
     group.removeFromParent();
-    models.clear(); recs.clear(); all.length = 0; cells.clear(); queue.length = 0;
+    sheets.clear(); cevreV = -1; models.clear(); recs.clear(); all.length = 0; cells.clear(); queue.length = 0;
     colliders.count = 0; colliders.version++;
   },
 };

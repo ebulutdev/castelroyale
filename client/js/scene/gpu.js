@@ -213,10 +213,21 @@ float kesik(float d) {
   float l = uKesik.x * d;
   return clamp((0.5 * l - abs(mod(vIz.z + 0.5 * (d - l), d) - 0.5 * d)) / uKesik.w + 0.5, 0.0, 1.0);
 }
+float sec(float i) { return fract(sin(mod(i, 512.0) * 12.9898) * 43758.5453); }
+float ses(float x) { float i = floor(x), f = fract(x); return mix(sec(i), sec(i + 1.0), f * f * (3.0 - 2.0 * f)); }
 void main() {
-  float a = min(vRenk.a, 1.0) * uSon.x * clamp((vIz.y - abs(vIz.x)) / uSon.y + 0.5, 0.0, 1.0);
+  float en = vIz.y, k = 1.0;
+  vec3 c = vRenk.rgb;
+  if (vIz.z < -1.5) {      // elle çekilmiş çizgi: kalınlığı ve boyası yol boyunca oynar, içe bakan kenarı ışık alır
+    float u = (-2.0 - vIz.z) / (uKesik.y * 5.0);
+    float n = mix(ses(u), ses(0.5 * u), uKesik.z), m = mix(ses(u * 6.3 + 31.0), ses(u * 3.15 + 31.0), uKesik.z);
+    en *= 0.70 + 0.24 * n + 0.06 * m;
+    k = 0.84 + 0.16 * m;
+    c = min(c * (1.0 + 0.30 * clamp(vIz.x / en, -1.0, 1.0)) + 0.05 * max(vIz.x / en, 0.0), 1.0);
+  }
+  float a = min(vRenk.a, 1.0) * uSon.x * k * clamp((en - abs(vIz.x)) / uSon.y + 0.5, 0.0, 1.0);
   if (vIz.z >= 0.0) a *= mix(kesik(uKesik.y), kesik(2.0 * uKesik.y), uKesik.z);
-  gl_FragColor = vec4(vRenk.rgb * a, a);
+  gl_FragColor = vec4(c * a, a);
 }`;
 
 /** Çizgi birimi, dünya pikseli olarak */
@@ -275,12 +286,13 @@ class CizgiAgi {
   /**
    * en + enEk × oran kalınlığında çizgi. ic verilirse her nokta [birim x, birim y, en çok] yönünde pay birim (sinir dünya pikselini
    * geçmeden) içeri kayar. uc: uçları yarım en kadar uzat (birleşen iki kenar arasında çentik kalmasın).
+   * kesikli: false düz, true kesik, 2 elle çekilmiş (kalınlığı oynayan) çizgi.
    */
   cizgi(yol, en, enEk, ic = null, pay = 0, sinir = 0, kesikli = false, uc = false) {
     const { n, k } = yol, ilk = this.n, y = en / 2, ye = enEk / 2;
     this._yer(n * 2 + 2);
     for (let i = 0; i < n; i++) {
-      const o = i * 5, nx = k[o + 2], ny = k[o + 3], t = uc ? (i === 0 ? -1 : i === n - 1 ? 1 : 0) : 0, boy = kesikli ? k[o + 4] : -1;
+      const o = i * 5, nx = k[o + 2], ny = k[o + 3], t = uc ? (i === 0 ? -1 : i === n - 1 ? 1 : 0) : 0, boy = kesikli === 2 ? -2 - k[o + 4] : kesikli ? k[o + 4] : -1;
       const tx = ny * t, ty = -nx * t;                    // teğet = dikmenin çeyrek dönüşü
       let ix = 0, iy = 0, ip = 0;
       if (ic) { const s = Math.min(sinir, ic[i * 3 + 2]); if (s > 0) { ix = ic[i * 3] * s; iy = ic[i * 3 + 1] * s; ip = pay / s; } }
@@ -288,6 +300,22 @@ class CizgiAgi {
       this._kose(k[o], k[o + 1], nx + tx, ny + ty, y, ye, 1, boy, ix, iy, ip);
       this._kose(k[o], k[o + 1], tx - nx, ty - ny, y, ye, -1, boy, ix, iy, ip);
       if (i === n - 1) this._kose(k[o], k[o + 1], tx - nx, ty - ny, y, ye, -1, boy, ix, iy, ip);
+    }
+    this._parca(ilk, yol.x0, yol.y0, yol.x1, yol.y1);
+  }
+
+  /** İçe doğru sönen ışıma: yoldan p0 … p1 birim içeride, saydamlığı a0 → a1 (ek: uzak bakışta artan). yol.pay: noktanın üst sınırı */
+  isima(yol, rgb, p0, p1, a0, a1, ek0, ek1) {
+    const { n, k, ic, pay } = yol, ilk = this.n;
+    this._yer(n * 2 + 2);
+    for (let i = 0; i < n; i++) {
+      const o = i * 5, z = 1 / pay[i], ix = ic[i * 3] * pay[i], iy = ic[i * 3 + 1] * pay[i];
+      this.renk(rgb, Math.max(a0, 0.012), ek0);         // sıfır saydam köşe gölgelendiricide atılır: üçgen bozulmasın
+      if (i === 0) this._kose(k[o], k[o + 1], 0, 0, 0, 0, 0, -1, ix, iy, p0 * z);
+      this._kose(k[o], k[o + 1], 0, 0, 0, 0, 0, -1, ix, iy, p0 * z);
+      this.renk(rgb, Math.max(a1, 0.012), ek1);
+      this._kose(k[o], k[o + 1], 0, 0, 0, 0, 0, -1, ix, iy, p1 * z);
+      if (i === n - 1) this._kose(k[o], k[o + 1], 0, 0, 0, 0, 0, -1, ix, iy, p1 * z);
     }
     this._parca(ilk, yol.x0, yol.y0, yol.x1, yol.y1);
   }
@@ -320,7 +348,7 @@ class CizgiAgi {
   /** Yalnız ekrana değen parçalar; ekran kartında art arda duranlar tek çizimde birleşir */
   ciz(gl, v, px, oran) {
     if (oran > 0.004 && this.nDolgu) gl.drawArrays(gl.TRIANGLES, 0, this.nDolgu);
-    const { parca, kutu, nParca } = this, pay = 14 * px;   // en geniş çizgi + iç kayma
+    const { parca, kutu, nParca } = this, pay = 44 * px;   // en geniş çizgi + içe kayan ışıma
     const x0 = v.x - pay, y0 = v.y - pay, x1 = v.right + pay, y1 = v.bottom + pay;
     let bas = -1, son = 0;
     for (let i = 0, o = 0; i < nParca; i++, o += 4) {

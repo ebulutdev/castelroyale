@@ -7,6 +7,10 @@ _FP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "common.py")
 __file__ = _FP
 exec(compile(open(_FP, encoding="utf-8").read(), _FP, "exec"))
 
+# Ağaçlar eski iskeletten gelir (istemci yaprakları kendisi giydirir); kaya ve bölge süslerinin yalnız yerleri yazılır, modelleri
+# doga_set.kfp'dedir (art/gorsel/fp_yapi.py adlar=doga → fp_doga.py)
+DOGA_FP, DOGA_YER = True, {}
+
 # Bu script yalnız okur: sunucu engel ızgarası yeniden YAZILMAZ, çim öbekleri kurulmaz (istemci kendi çimini çizer)
 _export_nav_obstacles = lambda *a, **k: None
 _scatter_points = lambda *a, **k: None
@@ -29,6 +33,28 @@ setup_scene()
 for o in bpy.data.objects:          # gölge yakalayıcı düzlem (z = 0) çukurları ve denizi örter
     if o.name.startswith('catcher'):
         o.hide_render = True
+
+
+def yaprak_boya(P, C, season):
+    """Yapraklı ağacın tepesi kuşbakışındaki kopyasının rengini alır (parça içi açık koyu korunur); kışın dallar çıplak"""
+    if season == 'winter':
+        return C
+    C = C.copy(); f = C.astype(np.float32) / 255; f = np.where(f <= .04045, f / 12.92, ((f + .055) / 1.055) ** 2.4)
+    n = 0
+    for x, y, z, s, c in DOGA_YER['yaprak']:
+        X, Z = (x - y) / SQ2, (x + y) / SQ2
+        k = np.nonzero((np.hypot(P[:, 0] - X, P[:, 2] - Z) < .78 * s) & (P[:, 1] > z + .45 * s) & (f.min(1) < .27 * f.max(1)))[0]
+        if not len(k):
+            continue
+        h = np.clip((P[k, 1] - z) / s - .62, 0, .85) / .85; l = f[k].max(1) / max(1e-4, float(np.median(f[k].max(1))))
+        r = np.array(c)[None] * (1.0 + .75 * h[:, None]) * np.clip(l, .8, 1.25)[:, None]
+        r = np.clip(r, 0, 1); r = np.where(r <= .0031308, r * 12.92, 1.055 * r ** (1 / 2.4) - .055)
+        C[k] = np.round(r * 255).astype(C.dtype); n += 1
+    print(f'[fp] {season}: {n}/{len(DOGA_YER["yaprak"])} yapraklı ağaç boyandı')
+    return C
+
+
+ZEMIN = '--agac' not in ARGS     # --agac: yalnız ağaç/kaya ağı (zemin resmi yeniden çizilmez)
 pk = Pack()
 seasons = only or ['spring', 'summer', 'autumn', 'frost', 'winter']
 for si, season in enumerate(seasons):
@@ -49,6 +75,10 @@ for si, season in enumerate(seasons):
         pk.put('height', np.round(H.T * 4000).astype(np.int16))      # satır = Z, sütun = X
         pk.meta.update(mapId=lid, seed=geo['seed'], worldW=geo['worldW'], worldH=geo['worldH'], waterY=-0.85, hScale=4000,
                        cols=len(x), rows=len(z), x0=float(x[0]), x1=float(x[-1]), z0=float(z[0]), z1=float(z[-1]), props={})
+        # Kaya: [ad, x, z, y, Y dönüşü (rad), ölçek x, y, z, ton] · süs: [ad, x, z, y, Y dönüşü (rad)]
+        ist = lambda a, b: (round((a - b) / SQ2, 2), round((a + b) / SQ2, 2))
+        pk.meta['kaya'] = [[f'{t}_{i}', *ist(a, b), round(c, 2), round(-(rz + math.pi / 4), 2), round(sx, 2), round(sz, 2), round(sy, 2), round(k, 2)] for t, i, a, b, c, rz, sx, sy, sz, k in DOGA_YER['kaya']]
+        pk.meta['ozel'] = [[f'{t}_{i}', *ist(a, b), round(c, 2), round(math.radians(d), 3)] for t, i, a, b, c, d in DOGA_YER['ozel']]
         pk.meta['trees'] = [[round((a - b) / SQ2, 2), round((a + b) / SQ2, 2), round(s, 2)] for a, b, s in TREES]
     # Zemin rengi: tepeden ortografik, ışıksız baz renk
     m = terr.data.materials[0]
@@ -72,12 +102,13 @@ for si, season in enumerate(seasons):
     r.image_settings.file_format, r.image_settings.color_mode, r.image_settings.color_depth = 'PNG', 'RGB', '8'
     sc.cycles.samples, sc.cycles.use_denoising = 12, False
     p = os.path.join(TMP, f'_fp_{lid}_{season}.png')
-    r.filepath = p
-    bpy.ops.render.render(write_still=True)
-    a = _read_img_arr(p)
-    im = np.ones((*a.shape[:2], 4), np.float32); im[..., :3] = a[..., :3]
-    save_rgba_webp(im, os.path.join(FP_OUT, f'map_{lid}_{season}.webp'), quality=84, mode='RGB')
-    os.remove(p)
+    if ZEMIN:
+        r.filepath = p
+        bpy.ops.render.render(write_still=True)
+        a = _read_img_arr(p)
+        im = np.ones((*a.shape[:2], 4), np.float32); im[..., :3] = a[..., :3]
+        save_rgba_webp(im, os.path.join(FP_OUT, f'map_{lid}_{season}.webp'), quality=84, mode='RGB')
+        os.remove(p)
     restore()
     # Ağaç / kaya / köprü: tek mesh, köşe rengi
     dg = bpy.context.evaluated_depsgraph_get()
@@ -91,6 +122,7 @@ for si, season in enumerate(seasons):
     col = bake_colors(ob)
     world_to_three(ob)
     P, Nn, C, _, idx, _ = loops_to_arrays(ob.data, col)
+    C = yaprak_boya(P, C, season)
     ext = float(np.abs(P).max())
     # Mevsim nesneleri ayrı dosyada: istemci yalnız gereken mevsimi indirir
     sp = Pack()
@@ -101,3 +133,5 @@ for si, season in enumerate(seasons):
     print(f'[fp] {lid} {season}: ızgara {M["cols"]}×{M["rows"]}, zemin {r.resolution_x}×{r.resolution_y}, nesne {len(idx) // 3} üçgen, ağaç {len(TREES)}, {time.time() - t0:.1f}s')
     drop_coll(tmp); drop_coll(coll)
 pk.save(f'map_{lid}.kfp' if not only else f'map_{lid}_test.kfp')
+if not only:                     # sivri tepede havada kalan kayalar zemine iner
+    sys.path.insert(0, os.path.dirname(_FP)); import kaya_otur; kaya_otur.isle(lid)

@@ -1,4 +1,5 @@
 // İnşa ve yıkım: ızgara, hayalet çizimler, akıllı sur, yerleştirme denetimi, yıkım kutusu. BlitzScene'in parçası: buradaki "this" sahnedir (scene.js birleştirir).
+import { yumusakPoly } from './sinir.js';
 import { store, IS_MOBILE } from '../store.js';
 import { iso, TW2 } from '../iso.js';
 import { sfx } from '../sfx.js';
@@ -101,10 +102,8 @@ export default {
         g.fillStyle(col, 0.11);
         g.lineStyle(strokeW, col, 0.45);
         g.beginPath();
-        for (let i = 0; i < z.poly.length; i++) {
-          const x = z.poly[i][0] * WORLD_SCALE, y = z.poly[i][1] * WORLD_SCALE;
-          if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
-        }
+        const P = z._yumusak || (z._yumusak = yumusakPoly(z.poly, WORLD_SCALE));
+        for (let i = 0; i < P.length; i += 2) if (i === 0) g.moveTo(P[0], P[1]); else g.lineTo(P[i], P[i + 1]);
         g.closePath();
         g.fillPath();
         g.strokePath();
@@ -949,9 +948,8 @@ export default {
     g.fillStyle(col, 0.12).fillEllipse(wx, wy, rr * 2, rr * 2 * ISO_ELLIPSE);
     g.lineStyle(2, col, 0.85).strokeEllipse(wx, wy, rr * 2, rr * 2 * ISO_ELLIPSE);
     this.ghostObjs.push(g);
-    if (this.textures.exists('bs_wolf_trap')) {
-      const tm = this._bsMeta('wolf_trap', 0.26);
-      const img = this.add.image(wx, wy, 'bs_wolf_trap').setOrigin(tm.ox, tm.oy).setScale(tm.sc).setAlpha(0.75).setDepth(4991);
+    const img = this._placeSprite('kurt_kapan', wx, wy, 4991, 0.85);
+    if (img) {
       if (!good) img.setTint(0xff8080);
       this.ghostObjs.push(img);
     }

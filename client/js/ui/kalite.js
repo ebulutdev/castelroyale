@@ -6,6 +6,8 @@ import { getChoice, saveChoice } from '../perf.js';
 import { Intents } from './intents.js';
 import { level, setLevel } from '../fp/gore_level.js';
 
+const kan = (v) => { setLevel(v); store.scene?._cevreIste?.(); };          // haritadaki ölüler ve asılı adam da ayara uyar
+
 const CHOICES = [
   ['auto', 'Otomatik', 'bilgisayara göre'],
   ['eco', 'Düşük', 'en akıcı'],
@@ -86,14 +88,14 @@ export function bloodPanel() {
     b.type = 'button';
     b.setAttribute('role', 'radio');
     b.append(el('b', '', label), el('small', '', hint));
-    b.addEventListener('click', () => { setLevel(i); paint(); });
+    b.addEventListener('click', () => { kan(i); paint(); });
     seg.append(b);
   });
   seg.addEventListener('keydown', (e) => {
     const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
     if (!d) return;
     e.preventDefault(); e.stopPropagation();
-    setLevel((level() + d + BLOOD.length) % BLOOD.length);
+    kan((level() + d + BLOOD.length) % BLOOD.length);
     paint();
     seg.querySelector('[aria-checked="true"]')?.focus();
   });

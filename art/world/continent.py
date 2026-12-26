@@ -55,11 +55,11 @@ SEASON_LOOK = {
                    grass_n=700000, grass_h=1.0, tip_add=(0.05, 0.10, 0.0), tip_white=0.0, dry=0.0,
                    flowers=(0.006, [(0.80, 0.78, 0.70), (0.86, 0.66, 0.12), (0.58, 0.44, 0.74)]),
                    litter=(0, [])),
-    'summer': dict(sun_elev=46.0, world_col=(0.62, 0.73, 0.93), world_str=0.84, snow_line=3.9, frost=0.0,
+    'summer': dict(sun_elev=46.0, world_col=(0.62, 0.73, 0.93), world_str=0.84, snow_line=8.0, frost=0.0,
                    grass_n=720000, grass_h=1.25, tip_add=(0.14, 0.11, 0.0), tip_white=0.0, dry=0.55,
                    flowers=(0.003, [(0.86, 0.68, 0.14), (0.52, 0.36, 0.66)]),
                    litter=(0, [])),
-    'autumn': dict(sun_elev=30.0, world_col=(0.72, 0.68, 0.78), world_str=0.80, snow_line=3.1, frost=0.0,
+    'autumn': dict(sun_elev=30.0, world_col=(0.76, 0.70, 0.72), world_str=1.05, snow_line=3.1, frost=0.0,
                    grass_n=620000, grass_h=1.05, tip_add=(0.16, 0.08, 0.0), tip_white=0.0, dry=0.35,
                    flowers=(0.0, []),
                    litter=(42, [(0.78, 0.36, 0.06), (0.86, 0.56, 0.10), (0.90, 0.70, 0.16), (0.62, 0.18, 0.05), (0.52, 0.30, 0.08)]),
@@ -313,12 +313,12 @@ def _make_continent_ground_mat(season='spring'):
     if season == 'autumn':
         # Zeytin yeşili zemin üstünde altın/turuncu yamalar (düz turuncu "çöl" görünümü yok)
         sun_patch = _rng(nt, n_med, 0.42, 0.66, 0.0, 0.8)
-        warm_grass = mix_color(nt, n_turf, (0.34, 0.20, 0.040), (0.50, 0.32, 0.062))
+        warm_grass = mix_color(nt, n_turf, (0.250, 0.165, 0.050), (0.370, 0.250, 0.078))
         col = mix_color(nt, sun_patch, col, warm_grass)
     elif season == 'summer':
         sun_patch = maprange(nt, n_med, -0.16, 0.74)
         sun_patch.node.clamp = True
-        warm_grass = mix_color(nt, n_turf, (0.20, 0.32, 0.042), (0.34, 0.40, 0.058))
+        warm_grass = mix_color(nt, n_turf, (0.150, 0.190, 0.050), (0.235, 0.250, 0.078))
         col = mix_color(nt, sun_patch, col, warm_grass)
     elif season == 'frost':
         # Erken kırağı: yalnızca soğuk/rüzgarlı yamalara ince gümüşi kırağı serpilir, çayır alttan nefes alır!
@@ -335,8 +335,35 @@ def _make_continent_ground_mat(season='spring'):
     else:
         sun_patch = maprange(nt, n_med, -0.22, 0.68)
         sun_patch.node.clamp = True
-        warm_grass = mix_color(nt, n_turf, (0.14, 0.28, 0.036), (0.24, 0.36, 0.056))
+        warm_grass = mix_color(nt, n_turf, (0.110, 0.185, 0.045), (0.180, 0.240, 0.066))
         col = mix_color(nt, sun_patch, col, warm_grass)
+
+    # KURU OT ve ÇIPLAK TOPRAK (MaskB): kenarı otun gürültüsüyle dağılır, içinde çakıl ve çatlak
+    vc_b = N.new('ShaderNodeVertexColor')
+    vc_b.layer_name = 'MaskB'
+    sep_b = N.new('ShaderNodeSeparateColor')
+    Lk.new(vc_b.outputs['Color'], sep_b.inputs['Color'])
+    n_peb = N.new('ShaderNodeTexVoronoi')
+    n_peb.inputs['Scale'].default_value = 7.5
+    Lk.new(vec, n_peb.inputs['Vector'])
+    peb_sep = N.new('ShaderNodeSeparateColor')
+    Lk.new(n_peb.outputs['Color'], peb_sep.inputs['Color'])
+    if season != 'winter':
+        dry_c = mix_color(nt, n_turf, (0.215, 0.180, 0.070), (0.330, 0.270, 0.110)) if season != 'frost' else mix_color(nt, n_turf, (0.200, 0.185, 0.110), (0.300, 0.270, 0.170))
+        col = mix_color(nt, _mathop(nt, 'MULTIPLY', sep_b.outputs['Green'], _rng(nt, n_med, 0.34, 0.62, 0.10, 0.62)), col, dry_c)
+        col = mul_color(nt, col, (0.84, 0.84, 0.82))
+    soil_f = _rng(nt, _mathop(nt, 'ADD', sep_b.outputs['Red'], _mathop(nt, 'ADD', _rng(nt, n_turf, 0.25, 0.75, -0.34, 0.34, smooth=False), _rng(nt, n_blade, 0.25, 0.75, -0.16, 0.16, smooth=False))), 0.40, 0.72)
+    if season == 'winter':
+        soil_c = mix_color(nt, n_turf, (0.30, 0.32, 0.35), (0.50, 0.54, 0.60))
+        soil_f = _mathop(nt, 'MULTIPLY', soil_f, 0.55)
+    else:
+        soil_c = mix_color(nt, n_turf, (0.105, 0.074, 0.043), (0.215, 0.158, 0.095))
+        soil_c = mix_color(nt, _rng(nt, n_med, 0.48, 0.66, 0.0, 0.7), soil_c, (0.072, 0.052, 0.034))
+        peb_f = _mathop(nt, 'MULTIPLY', _rng(nt, n_peb.outputs['Distance'], 0.34, 0.24), _rng(nt, peb_sep.outputs['Red'], 0.62, 0.70))
+        soil_c = mix_color(nt, peb_f, soil_c, mix_color(nt, n_blade, (0.150, 0.135, 0.115), (0.270, 0.250, 0.215)))
+        if season == 'frost':
+            soil_c = mix_color(nt, _rng(nt, n_med, 0.40, 0.60, 0.0, 0.5), soil_c, (0.42, 0.45, 0.48))
+    col = mix_color(nt, soil_f, col, soil_c)
 
     # Yumuşak patikalar (MaskA.G)
     dirt_add = N.new('ShaderNodeMath')
@@ -385,8 +412,8 @@ def _make_continent_ground_mat(season='spring'):
     slope_ramp.inputs['To Max'].default_value = 0.0
     Lk.new(sep_n.outputs['Z'], slope_ramp.inputs['Value'])
     cliff_col = mix_color(nt, n_rock,
-                          (0.075, 0.078, 0.082) if season != 'winter' else (0.16, 0.20, 0.26),
-                          (0.165, 0.160, 0.150) if season != 'winter' else (0.32, 0.37, 0.44))
+                          (0.150, 0.142, 0.130) if season != 'winter' else (0.20, 0.23, 0.28),
+                          (0.330, 0.315, 0.288) if season != 'winter' else (0.38, 0.42, 0.48))
     col = mix_color(nt, slope_ramp.outputs['Result'], col, cliff_col)
 
     look = SEASON_LOOK.get(season, SEASON_LOOK['spring'])
@@ -403,10 +430,20 @@ def _make_continent_ground_mat(season='spring'):
     wave.inputs['Detail'].default_value = 3.0
     Lk.new(vec, wave.inputs['Vector'])
     strata = _rng(nt, wave.outputs[1], 0.15, 0.95)
-    rock_lo = (0.095, 0.092, 0.088) if season != 'winter' else (0.15, 0.18, 0.23)
-    rock_hi = (0.205, 0.195, 0.180) if season != 'winter' else (0.34, 0.38, 0.45)
+    rock_lo = (0.155, 0.146, 0.132) if season != 'winter' else (0.20, 0.23, 0.28)
+    rock_hi = (0.360, 0.345, 0.318) if season != 'winter' else (0.42, 0.46, 0.52)
     strata_col = mix_color(nt, strata, rock_lo, rock_hi)
-    strata_col = mul_color(nt, strata_col, maprange(nt, n_rock, 0.72, 1.22))
+    strata_col = mul_color(nt, strata_col, maprange(nt, n_rock, 0.55, 1.35))
+    n_crk = N.new('ShaderNodeTexVoronoi')
+    n_crk.feature = 'DISTANCE_TO_EDGE'
+    n_crk.inputs['Scale'].default_value = 4.6
+    w_crk = N.new('ShaderNodeVectorMath')
+    w_crk.operation = 'ADD'
+    Lk.new(vec, w_crk.inputs[0])
+    Lk.new(mix_color(nt, n_turf, (0.0, 0.0, 0.0), (0.55, 0.40, 0.65)), w_crk.inputs[1])
+    Lk.new(w_crk.outputs[0], n_crk.inputs['Vector'])
+    crk = _mathop(nt, 'MULTIPLY', _rng(nt, n_crk.outputs['Distance'], 0.045, 0.0), _rng(nt, n_med, 0.44, 0.60))
+    strata_col = mix_color(nt, _mathop(nt, 'MULTIPLY', crk, 0.7), strata_col, (0.030, 0.027, 0.024))
     # Dağ (z > 0.7 m) yamaçlarında kaya baskın; alçak tepe yamaçlarında eski arduvaz tonu kalır
     mtn_w = _rng(nt, pz, 0.7, 1.8)
     rock_mix = _mathop(nt, 'MULTIPLY', slope_ramp.outputs['Result'], mtn_w)
@@ -486,7 +523,13 @@ def _make_continent_ground_mat(season='spring'):
     bp.inputs['Strength'].default_value = 0.58
     bp.inputs['Distance'].default_value = 0.06
     Lk.new(sep_bh.outputs['Red'], bp.inputs['Height'])
-    Lk.new(bp.outputs['Normal'], bs.inputs['Normal'])
+    # Kaya: çatlak ve iri pürüz ayrı, daha derin bir kabartmayla (düz, plastik yamaç kalmaz)
+    bp2 = N.new('ShaderNodeBump')
+    bp2.inputs['Distance'].default_value = 0.22
+    Lk.new(_mathop(nt, 'MULTIPLY', _mathop(nt, 'MAXIMUM', rock_mix, slope_ramp.outputs['Result']), 0.95), bp2.inputs['Strength'])
+    Lk.new(_mathop(nt, 'SUBTRACT', n_rock, _mathop(nt, 'MULTIPLY', crk, 0.45)), bp2.inputs['Height'])
+    Lk.new(bp.outputs['Normal'], bp2.inputs['Normal'])
+    Lk.new(bp2.outputs['Normal'], bs.inputs['Normal'])
 
     Lk.new(bs.outputs[0], out.inputs['Surface'])
     return m
@@ -1211,6 +1254,14 @@ def _build_continent_scene(coll, geo, season='spring'):
     if '--nav-only' in ARGS:
         raise _NavOnlyDone()
 
+    # DAĞ YÜZEYİ (yalnız görüntü; engel ızgarası yukarıda, bundan önce yazıldı): kat kat basamak, oluk ve sivri sırt
+    m_w = np.clip((mtn_final - 0.30) / 0.80, 0.0, 1.0) * np.clip(min_d_center / 0.9, 0.0, 1.0)
+    tk = (mtn_final + 0.16 * _fbm(gx * 0.55, gy * 0.55, 3, seed=int(geo['seed']) + 41)) / 0.46
+    fr = tk - np.floor(tk)
+    ledge = 0.46 * (np.clip((fr - 0.45) / 0.5, 0.0, 1.0) - fr) * 0.75
+    crag = (_ridged(gx * 1.15 + 3.7, gy * 1.15 - 9.2, 4, seed=int(geo['seed']) + 43) - 0.55) * 0.62
+    z_arr = (z_arr + m_w * (ledge + crag)).astype(np.float32)
+
     if season == 'winter':
         BIO_COL = {
             'plains': (0.46, 0.53, 0.61), 'forest': (0.34, 0.42, 0.50), 'fertile': (0.52, 0.59, 0.67),
@@ -1236,6 +1287,37 @@ def _build_continent_scene(coll, geo, season='spring'):
             'plains': (0.076, 0.222, 0.032), 'forest': (0.046, 0.158, 0.028), 'fertile': (0.150, 0.272, 0.038),
             'lake_fish': (0.064, 0.192, 0.036), 'mine': (0.084, 0.172, 0.042), 'rune': (0.080, 0.172, 0.050), 'goblin': (0.086, 0.132, 0.036),
         }
+
+    if season != 'winter':
+        # Soluk, topraklı çayır: parlak zümrüt yerine zeytin ve saman tonu (birlikler ve çatılar zeminden rahat ayrılır)
+        def _sol(c):
+            y = 0.30 * c[0] + 0.59 * c[1] + 0.11 * c[2]
+            return tuple(c[i] * 0.56 + y * (1.10, 1.0, 0.56)[i] * 0.44 for i in range(3))
+        BIO_COL = {k: _sol(v) for k, v in BIO_COL.items()}
+
+    # ÇIPLAK TOPRAK: çayırda yama yama ezilmiş, taşlı toprak; bölge süslerinin ve köprü başlarının çevresi aşınmış
+    s_n = 0.5 + 0.5 * _fbm(gx * 0.17 + 3.1, gy * 0.17 - 8.4, 5, seed=int(geo['seed']) + 61)
+    soil = np.clip((s_n - 0.60) / 0.13, 0.0, 1.0) * 0.85
+    for z in zones:
+        r_s = {'rune': 3.1, 'goblin': 3.3, 'mine': 0.0, 'fertile': 0.0}.get(z['biome'], 0.0)
+        cxg, cyg = _l_to_g(z['cx'], z['cy'])
+        if z['biome'] == 'mine':
+            cxg, cyg, r_s = cxg + 3.0, cyg - 3.0, 2.7
+        elif z['biome'] == 'fertile':
+            if not z['isSpawn']:          # yel değirmeninin avlusu (yeri istemcide: scene/world.js)
+                soil = np.maximum(soil, np.clip((1.9 - np.hypot(gx - cxg + 0.08, gy - cyg + 4.04)) / 1.1, 0.0, 1.0) * 0.95)
+            cxg, cyg, r_s = cxg + 3.6, cyg - 2.4, 1.15
+        if r_s > 0:
+            soil = np.maximum(soil, np.clip((r_s - np.hypot(gx - cxg, gy - cyg)) / (r_s * 0.55), 0.0, 1.0) * 0.95)
+    for e in edges:
+        if e['kind'] == 'bridge':
+            m_ = e['path'][len(e['path']) // 2]
+            bxg, byg = _l_to_g(m_[0], m_[1])
+            soil = np.maximum(soil, np.clip((3.0 - np.hypot(gx - bxg, gy - byg)) / 1.6, 0.0, 1.0) * 0.8)
+    soil = np.maximum(soil, np.clip(road_m / 0.46, 0.0, 1.0) * 0.92)
+    soil = (soil * (sd_eff > 0.6)).astype(np.float32)
+    # KURU OT: geniş, yumuşak saman lekeleri
+    dry_n = np.clip((0.5 + 0.5 * _fbm(gx * 0.075 - 11.0, gy * 0.075 + 5.0, 4, seed=int(geo['seed']) + 87) - 0.46) / 0.22, 0.0, 1.0).astype(np.float32)
 
     bio_rgb = np.zeros((n_pts, 3), dtype=np.float32)
     bio_w = np.full(n_pts, 1e-4, dtype=np.float32)
@@ -1289,6 +1371,8 @@ def _build_continent_scene(coll, geo, season='spring'):
     me.color_attributes.new('BiomeCol', 'FLOAT_COLOR', 'POINT').data.foreach_set('color', c_bio.ravel())
     c_msk = np.stack([shore_sand, road_m, wetness, land_alpha], axis=1).astype(np.float32)
     me.color_attributes.new('MaskA', 'FLOAT_COLOR', 'POINT').data.foreach_set('color', c_msk.ravel())
+    c_msb = np.stack([soil, dry_n, np.zeros(n_pts, np.float32), np.ones(n_pts, np.float32)], axis=1).astype(np.float32)
+    me.color_attributes.new('MaskB', 'FLOAT_COLOR', 'POINT').data.foreach_set('color', c_msb.ravel())
     me.materials.append(_make_continent_ground_mat(season))
     me.polygons.foreach_set('use_smooth', np.ones(nf, bool))
     ob_t = bpy.data.objects.new('cont_terrain', me)
@@ -1380,10 +1464,10 @@ def _build_continent_scene(coll, geo, season='spring'):
     slope = np.hypot(g_u, g_w).ravel().astype(np.float32)
     patch = (0.5 + 0.5 * _fbm(gx * 0.11, gy * 0.11, 4, seed=seed_i + 21)).astype(np.float32)
     land_ok = (sd_eff > 0.85) & (z_arr > -0.18) & (inland_water < 0.05) & (road_m < 0.42)
-    dens = land_ok.astype(np.float32) * (0.30 + 0.70 * patch)
+    dens = land_ok.astype(np.float32) * (0.42 + 0.58 * patch) * np.clip(1.06 - soil * 1.05, 0.03, 1.0)
     dens *= np.clip(1.0 - mtn_final / 1.5, 0.06, 1.0) * np.clip(1.3 - slope * 0.9, 0.08, 1.0)
     dens *= np.clip(1.0 - (z_arr - look['snow_line']) / 0.5, 0.0, 1.0) if season != 'winter' else np.clip(1.0 - z_arr / 0.6, 0.15, 1.0)
-    n_cl = int(look['grass_n'] * (0.25 if FAST else 1.0) * _cont_area_k(geo))
+    n_cl = int(look['grass_n'] * (0.25 if FAST else 2.3 if season != 'winter' else 1.4) * _cont_area_k(geo))
     n_blades = 0
     if dens.sum() > 0 and n_cl > 0:
         p_d = dens.astype(np.float64)
@@ -1404,16 +1488,18 @@ def _build_continent_scene(coll, geo, season='spring'):
             vid[is_fl] = np.array(flower_ids, np.int32)[np_rng.integers(0, len(flower_ids), int(is_fl.sum()))]
         rz = np_rng.uniform(0, 2 * np.pi, n_cl).astype(np.float32)
         s_xy = np_rng.uniform(0.8, 1.3, n_cl).astype(np.float32)
-        h_m = (np_rng.uniform(0.10, 0.22, n_cl) * look['grass_h'] * (0.72 + 0.55 * pt) * (1.0 - 0.5 * np.clip(mt / 2.0, 0, 1))).astype(np.float32)
+        uzun = np.clip((p2 - 0.50) / 0.16, 0.0, 1.0)          # çayırda diz boyu öbekler, aralarında kısa çim
+        h_m = (np_rng.uniform(0.06, 0.13, n_cl) * (1.0 + 1.35 * uzun) * look['grass_h'] * (0.72 + 0.55 * pt) * (1.0 - 0.5 * np.clip(mt / 2.0, 0, 1))).astype(np.float32)
         scl = np.stack([s_xy, s_xy, h_m], axis=1)
         if season == 'winter':
             gcol = np.tile(np.array([0.20, 0.19, 0.12], np.float32), (n_cl, 1))
         else:
             gcol = bio_rgb[pick_i].astype(np.float32).copy()
         gcol *= (0.80 + 0.40 * p2)[:, None] * np_rng.uniform(0.9, 1.1, n_cl).astype(np.float32)[:, None]
-        if look['dry'] > 0:
+        if season != 'winter':
             # Kuru saman yamaları: tepecik/yüksek ve güneşli yerlerde
             dry_m = np.clip((z_arr[pick_i] - 0.18) / 0.55, 0.0, 1.0) * np.clip((pt - 0.35) * 2.2, 0.0, 1.0) * look['dry']
+            dry_m = np.maximum(dry_m, dry_n[pick_i] * 0.62 * (0.35 + 0.65 * uzun) * min(1.0, look['dry'] + 0.35))
             straw = np.array([0.40, 0.33, 0.12] if season != 'autumn' else [0.46, 0.28, 0.08], np.float32)
             gcol = gcol * (1 - dry_m[:, None]) + straw * dry_m[:, None]
         alp = np.clip((mt - 0.6) / 1.6, 0.0, 1.0)[:, None]
@@ -1425,6 +1511,12 @@ def _build_continent_scene(coll, geo, season='spring'):
     # NORTHGARD "%60 TEMİZ ÇAYIR KURALI" — DAĞLAR -%75, AĞAÇLAR -%60 (SIFIR GÜRÜLTÜ!)
     # ================================================================
     rb, tb, pb = MB(), MB(), MB()
+    # Eski düşük poligonlu modeller yalnız rastgele sırayı korumak için 'bos'a kurulur (ağaç, kaya ve köprü yerleri bir gram kaymaz);
+    # görünen modeller art/gorsel/doga.py'den, aynı yerlere kopyalanır. DOGA_FP: komutan gözü ağaç iskeletini hâlâ buradan okur.
+    bos = MB()
+    if not DOGA_FP:
+        tb = bos
+    YER = {k: [] for k in ('cam', 'yaprakli', 'cali', 'kaya', 'falez', 'ozel')}
     is_win = (season == 'winter')
     all_zone_centers = [(_l_to_g(z['cx'], z['cy']), z) for z in zones]
     lake_centers = [_l_to_g(z['cx'], z['cy']) for z in lake_zones]
@@ -1464,7 +1556,8 @@ def _build_continent_scene(coll, geo, season='spring'):
             if in_any_clearing(gx0, gy0, radius_mul=0.92):
                 continue
             sc_k = prng.uniform(1.35, 2.05)
-            nordic_cliff(rb, gx0, gy0, -0.88, 1.15 * sc_k, 0.95 * sc_k, 1.25 * sc_k, prng)
+            nordic_cliff(bos, gx0, gy0, -0.88, 1.15 * sc_k, 0.95 * sc_k, 1.25 * sc_k, prng)
+            YER['falez'].append((gx0, gy0, -0.88, 1.15 * sc_k, 0.95 * sc_k, 1.25 * sc_k))
 
     # B) Sıradağ yamaçlarına gömülü kaya çıkıntıları (dağın kendisi arazi yükseltisi, prizma yığını yok)
     placed_mtn = []
@@ -1480,7 +1573,9 @@ def _build_continent_scene(coll, geo, season='spring'):
                 if prng.random() < 0.5:
                     ox, oy = px + prng.gauss(0, width * 0.35), py + prng.gauss(0, width * 0.35)
                     if sample_mtn(ox, oy) > 0.6:
-                        nordic_boulder(rb, ox, oy, sample_z(ox, oy) - 0.08, prng.uniform(0.7, 1.4), prng)
+                        s_k = prng.uniform(0.7, 1.4)
+                        nordic_boulder(bos, ox, oy, sample_z(ox, oy) - 0.08, s_k, prng)
+                        YER['kaya'].append((ox, oy, sample_z(ox, oy) - 0.08, s_k * 1.35))
 
     # C) Köprüler & Nehir Kıyıları
     bridge_pts = []
@@ -1494,7 +1589,8 @@ def _build_continent_scene(coll, geo, season='spring'):
             za, zb = zones[e['zoneA']], zones[e['zoneB']]
             gax, gay = _l_to_g(za['cx'], za['cy'])
             gbx, gby = _l_to_g(zb['cx'], zb['cy'])
-            _oriented_bridge(pb, bx, by, gbx - gax, gby - gay, prng, length=3.4)
+            _oriented_bridge(bos, bx, by, gbx - gax, gby - gay, prng, length=3.4)
+            YER['ozel'].append(('kopru', bx, by, 0.0, gbx - gax, gby - gay, 3.4))
             bridge_pts.append((bx, by))
 
     # D) Göl Kıyıları (az sayıda yosunlu kıyı taşı & sazlık demeti — göl suyu temiz ve ferah okunsun!)
@@ -1507,7 +1603,9 @@ def _build_continent_scene(coll, geo, season='spring'):
             z0 = sample_z(px, py)
             if z0 < -0.82:
                 continue
-            nordic_boulder(rb, px, py, z0, prng.uniform(0.55, 0.90), prng)
+            s_k = prng.uniform(0.55, 0.90)
+            nordic_boulder(bos, px, py, z0, s_k, prng)
+            YER['kaya'].append((px, py, z0, s_k))
             for _ in range(7):
                 sx, sy = px + prng.gauss(0, 0.35), py + prng.gauss(0, 0.35)
                 sz = sample_z(sx, sy)
@@ -1536,9 +1634,11 @@ def _build_continent_scene(coll, geo, season='spring'):
             s = prng.uniform(1.35, 2.20)
             if prng.random() < (1.0 - autumn_prob):
                 nordic_pine(tb, tx, ty, z0, s, prng, season=season)
+                YER['cam'].append((tx, ty, z0, s))
             else:
                 tr_s = 'autumn' if (season != 'winter' and prng.random() < 0.65) else season
                 nordic_autumn_tree(tb, tx, ty, z0, s * 0.92, prng, season=tr_s)
+                YER['yaprakli'].append((tx, ty, z0, s * 0.92))
             placed_trees.append((tx, ty))
 
     for (zcx, zcy), z in all_zone_centers:
@@ -1552,21 +1652,26 @@ def _build_continent_scene(coll, geo, season='spring'):
                 plant_cluster(zcx + math.cos(a) * r, zcy + math.sin(a) * r, n_trees=5 if not FAST else 3, radius=2.1, autumn_prob=0.30)
         elif b == 'mine':
             # Maden arka sırtında 1 okunaklı kayalık + altın damarı odak kümesi (merkez %60 açık!)
-            _mine_vein_landmark(rb, zcx + 3.2, zcy - 3.2, sample_z(zcx + 3.2, zcy - 3.2), prng)
+            _mine_vein_landmark(bos, zcx + 3.2, zcy - 3.2, sample_z(zcx + 3.2, zcy - 3.2), prng)
+            YER['ozel'].append(('damar', zcx + 3.2, zcy - 3.2, sample_z(zcx + 3.2, zcy - 3.2)))
             for k in range(2):
                 a = k * 3.1 + 0.8
                 plant_cluster(zcx + math.cos(a) * 7.8, zcy + math.sin(a) * 7.8, n_trees=3, radius=1.6, autumn_prob=0.22)
         elif b == 'rune':
-            _rune_circle(rb, zcx, zcy, z_c, prng)
+            _rune_circle(bos, zcx, zcy, z_c, prng)
+            YER['ozel'].append(('rune', zcx, zcy, z_c))
             for k in range(2):
                 a = k * 3.1 + 0.4
                 plant_cluster(zcx + math.cos(a) * 7.8, zcy + math.sin(a) * 7.8, n_trees=3, radius=1.7, autumn_prob=0.40)
         elif b == 'goblin':
-            _goblin_camp_landmark(pb, zcx, zcy, z_c, prng)
+            _goblin_camp_landmark(bos, zcx, zcy, z_c, prng)
+            YER['ozel'].append(('goblin', zcx, zcy, z_c))
             plant_cluster(zcx - 6.8, zcy - 5.2, n_trees=3, radius=1.7, autumn_prob=0.45)
         elif b == 'fertile':
             if z_c > -0.18:
-                well(pb, zcx + 3.6, zcy - 2.4, prng)
+                well(bos, zcx + 3.6, zcy - 2.4, prng)
+                YER['ozel'].append(('kuyu', zcx + 3.6, zcy - 2.4, sample_z(zcx + 3.6, zcy - 2.4)))
+            if not z['isSpawn']: YER['ozel'].append(('degirmen', zcx - .08, zcy - 4.04, sample_z(zcx - .08, zcy - 4.04)))          # aynı yerler: client/js/cevre.js SUS
             plant_cluster(zcx + 7.2, zcy + 5.0, n_trees=3, radius=1.6, autumn_prob=0.38)
         elif b == 'lake_fish':
             # Göl kıyısında 3 zarif koruluk kümesi (su yüzeyi & etrafı nefes alır!)
@@ -1643,10 +1748,12 @@ def _build_continent_scene(coll, geo, season='spring'):
         if safe_prop_spot(bx, by):
             bush_spots.append((bx, by, prng.uniform(0.95, 1.35)))
     add_bushes(tb, bush_spots, prng, sample_z, season=season)
+    YER['cali'] = [(x_, y_, sample_z(x_, y_) - 0.02, s_) for x_, y_, s_ in bush_spots]
+    _dik_doga(coll, YER, season, seed_i, dict(harita=geo.get('mapId', 'm8'), yuk=sample_z, gx=gx, gy=gy, sd=sd_eff, road=road_m, shore=shore_sand, slope=slope, mtn=mtn_final, gol=np.maximum(lake_bank, riv_bank), su=inland_water, z=z_arr, ok=land_ok, zf=sample_z_np, acik=in_any_clearing))
 
     if rb.v:
         rb.build('cont_rocks', coll)
-    if tb.v:
+    if tb.v and DOGA_FP:
         tb.build('cont_forest', coll)
     if pb.v:
         pb.build('cont_props', coll)
@@ -1655,7 +1762,56 @@ def _build_continent_scene(coll, geo, season='spring'):
     return (gc_x, gc_y, 0.0), half_u, half_v
 
 
-def _export_cont_tiles(top_down, cols, rows, prefix, out_dir, quality=92, url_dir='assets/continent'):
+DOGA_FP = False      # art/fp/export_map.py açar
+DOGA_YER = None      # art/fp/export_map.py sözlük verir: kopyaların yerleri buraya yazılır
+
+
+def _dik_doga(coll, YER, season, seed, A):
+    """Yeni ağaç, kaya, çalı ve bölge süslerini aynı yerlere kopyalar (art/gorsel/doga.py). Kendi rastgele sırası var: oyunu etkileyen yerleşime dokunmaz."""
+    sys.path[:0] = [p for p in (os.path.join(_ART, 'gorsel'),) if p not in sys.path]
+    import doga
+    kol, no = doga.kitaplik(season) if DOGA_YER is None else (None, doga.sirala())
+    g = np.random.default_rng(seed * 7 + 12345)
+    P, V, RZ, S, C = [], [], [], [], []
+
+    def koy(tur, x, y, z, s, renk=None, don=None):
+        P.append((x, y, z)); V.append(no[tur][int(g.integers(len(no[tur])))]); RZ.append(g.random() * 6.283 if don is None else don)
+        S.append(tuple(s) if hasattr(s, '__len__') else (s * (.94 + .12 * g.random()), s * (.94 + .12 * g.random()), s * (.95 + .13 * g.random())))
+        C.append(renk if renk is not None else np.ones(3) * (.84 + .32 * g.random()))
+
+    for x, y, z, s in YER['cam']:
+        koy('cam', x, y, z - .02, s)
+    R = doga.renk_sec(g, season, max(1, len(YER['yaprakli'])))
+    if DOGA_YER is not None:         # komutan gözündeki ağaç kuşbakışındakiyle aynı renkte
+        DOGA_YER['yaprak'] = [(x, y, z, s, tuple(map(float, c))) for (x, y, z, s), c in zip(YER['yaprakli'], R)]
+    for (x, y, z, s), c in zip(YER['yaprakli'], R):
+        koy('hus' if g.random() < .36 else 'mese', x, y, z - .02, s, c)
+    R = doga.renk_sec(g, season, max(1, len(YER['cali'])))
+    for (x, y, z, s), c in zip(YER['cali'], R):
+        koy('cali', x, y, z, s, c)
+    for x, y, z, s in YER['kaya']:
+        koy('kaya', x, y, z, s)
+    for x, y, z, sx, sy, h in YER['falez']:
+        # Kıyı yarı: tek iri yumru yerine omuz omuza sivri kayalar, önlerinde denize dökülmüş küçükler
+        for k in range(5):
+            a_ = k * 1.257 + g.random() * .8; q = (0.0 if k == 0 else .62 + .2 * g.random()); b_ = (.74 if k == 0 else .40 + .22 * g.random())
+            koy('dag', x + math.cos(a_) * sx * q, y + math.sin(a_) * sy * q, z + h * .10, (sx * b_, sy * b_, h * (.92 if k == 0 else .42 + .34 * g.random())), np.array([.80, .775, .73]) * (.86 + .2 * g.random()))
+        for k in range(6):
+            a_ = g.random() * 6.283; q = 1.05 + .45 * g.random(); koy('kaya', x + math.cos(a_) * sx * q, y + math.sin(a_) * sy * q, z - .10, .7 + 1.1 * g.random())
+    doga.susle(koy, YER, A, g, season)
+    if DOGA_YER is not None:         # komutan gözü yalnız iri olanları alır: (tür, çeşit, x, y, z, dönüş, sx, sy, sz, ton)
+        ters = {v: (t, i) for t, L in no.items() for i, v in enumerate(L)}
+        DOGA_YER['kaya'] = [(*ters[int(v)], *map(float, p), float(rz), *map(float, s), float(np.mean(c))) for p, v, rz, s, c in zip(P, V, RZ, S, C) if ters[int(v)][0] in ('dag', 'kaya', 'kutuk')]
+        DOGA_YER['ozel'] = doga.ozel_yerler(YER['ozel'])
+        return
+    _scatter_points('doga_dikili', coll, np.array(P, np.float32), np.array(V), np.array(RZ), np.array(S), np.array(C), _make_scatter_gn(f'doga_{season}', kol))
+    # Üstüne yapı kurulabilen süsler (dikilitaş, damar, ocak, kuyu) haritaya çizilmez: istemci ayrı görsel olarak koyar, yapı gelince kaldırır
+    doga.ozel_kur(coll, [q for q in YER['ozel'] if q[0] == 'kopru'], season, seed, A)
+    if os.environ.get('KI_SAVASSIZ') != '1': import alan_harita; alan_harita.kur(coll, A['harita'], season, seed, A['yuk'])
+    print(f'[doga] {season}: {len(P)} kopya')
+
+
+def _export_cont_tiles(top_down, cols, rows, prefix, out_dir, quality=87, url_dir='assets/continent'):
     """Üst→alt düzenli tam görüntüyü cols×rows karoya keser. Her karo CONT_TILE_PAD px komşu taşma payı içerir
     (istemci çekirdek dikdörtgeni birebir yerleştirir, taşma komşunun altında kalır → bilinear dikiş yok).
     Tamamen şeffaf (açık okyanus) karolar kaydedilmez: 'empty' işaretlenir, istemci hiç yüklemez."""
@@ -1786,7 +1942,7 @@ def _render_continent_season(geo, season='spring', out_dir=None, full_w=CONT_FUL
                         print('denoise ayarı atlandı', k, ex)
         c.samples = samples
         c.use_adaptive_sampling = True
-        c.adaptive_threshold = 0.03 if FAST else 0.01
+        c.adaptive_threshold = 0.03 if FAST else 0.015
 
         tmp_png = os.path.join(TMP, f'_continent_{pre}_master.png')
         sc.render.filepath = tmp_png
@@ -1866,7 +2022,7 @@ def render_continent(man):
     full_w0, full_h0 = (CONT_FULL_W, CONT_FULL_H) if layout_id == 'm8' else (hc * CONT_TILE_W, hr * CONT_TILE_H)
     full_w = full_w0 // 2 if FAST else full_w0
     full_h = full_h0 // 2 if FAST else full_h0
-    samples = 32 if FAST else 128
+    samples = 24 if FAST else 48        # OIDN ile 128 örnekten ayırt edilmiyor; dört harita × beş mevsim × gece bir gecede biter
 
     meta_path = os.path.join(out_dir, 'meta.json')
     meta = json.load(open(meta_path, encoding='utf-8')) if os.path.exists(meta_path) else {}
@@ -1895,7 +2051,7 @@ def render_continent(man):
 
     night = '--night' in ARGS
     if night:
-        samples = 32 if FAST else 96
+        samples = 24 if FAST else 40
     for s_name in pick:
         if s_name not in SEASON_LOOK:
             continue

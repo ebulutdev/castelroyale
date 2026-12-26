@@ -18,6 +18,7 @@
 import { store, IS_MOBILE, TUVAL } from './store.js';
 import { compute } from './fp/jobs.js';
 import { Isik } from './scene/gpu.js';
+import { duskAt, overcastAt, flashAt } from './weather.js';
 
 const WORLD_SCALE = 5;
 const OVERLAY_DEPTH = 4880;   // birlik/yapı/bulutların üstü, oyun içi arayüzün (≥4990) altı
@@ -113,11 +114,11 @@ function kumele(list, mergeR, maxR, kind) {
   }
 }
 const yakinOnce = (a, b) => a.d - b.d;
-const SICAK = { unit: 0xff8a3a, top: 0xff9a48, struct: 0xff9442 };
+const SICAK = { unit: 0xff8a3a, top: 0xff9a48, struct: 0xff9442, rune: 0x5c9dff };
 
 /** Mevsim ilerlemesinden (0..1) gece oranı: alacakaranlık → gece → şafak */
 export function nightFromSeason(season, p) {
-  // Maç başına en fazla 3 gece (yaz, sonbahar, kış); ilkbahar hep gündüz.
+  // Maç başına en fazla 3 gece (yaz, sonbahar, kış); ilkbahar hep gündüz (yağmurlu loşluğu weather.js → duskAt).
   // Mevsim çapraz geçişi yaz/sonbaharda p>0.42'de başlar, kışta p<0.65'te biter;
   // gece pencereleri bu aralıkların dışında kalır (gece karosu tek mevsim). Geçişler uzun ve yavaş.
   if (season === 'spring') return 0;
@@ -274,7 +275,7 @@ function makeTorchTexture(scene) {
     ctx.globalCompositeOperation = 'source-over';
   }
   const tex = scene.textures.addCanvas('dn_torch', c);
-  for (let f = 0; f < N; f++) tex.add(f, 0, f * W, 0, W, H);
+  for (let f = 0; f < N; f++) { tex.add(f, 0, f * W, 0, W, H); tex.add('alev_' + f, 0, f * W, 0, W, H * 0.455); }      // alev_: sapsız, yapının kendi demirine oturur
 }
 
 export class DayNight {
@@ -282,10 +283,13 @@ export class DayNight {
     this.scene = scene;
     this.night = 0;          // görsel (süzülmüş) gece oranı
     this.dusk = 0;
+    this.gloom = 0;          // yağmur bulutunun loşluğu ve kapalı gök (weather.js), süzülmüş
+    this.over = 0;
+    this.flash = 0;          // şimşek ışığı
     this.flames = new Map(); // unit id -> { torch, halo }
     this._ucOwners = null; this._ucJob = null; this._uc = null;   // sahipsiz toprak maskesi
     this.isik = new Isik();
-    this._yapi = havuz(); this._tepe = havuz(); this._birim = havuz();
+    this._yapi = havuz(); this._tepe = havuz(); this._soguk = havuz(); this._birim = havuz();
     this._src = { n: 0, a: [] };                                  // bu karede çizilecek ışıklar (havuzlardaki nesneler)
     this._glows = null;                                           // yapı ışıkları hangi meşale listesinden kümelendi
     this._v = { x: 0, y: 0, width: 0, height: 0, right: 0, bottom: 0 };          // ışık haritasının dünyadaki yeri
@@ -321,6 +325,10 @@ export class DayNight {
     if (Math.abs(target - this.night) < 0.0005) this.night = target;
     // Alacakaranlık / şafak: geçişin ortasında en güçlü sıcak ton
     this.dusk = 4 * this.night * (1 - this.night);
+    const live = store.mode === 'playing' || store.mode === 'landing';
+    this.gloom += ((live ? duskAt(season, p) : 0) - this.gloom) * k;
+    this.over += ((live ? overcastAt(season, p) : 0) - this.over) * k;
+    this.flash = live ? flashAt(season, p, store.elapsed).k : 0;
     return this.night;
   }
 
@@ -332,9 +340,11 @@ export class DayNight {
   /** Sahnenin çarpanı (0xRRGGBB). Gece render'ı zaten koyu: çarpan hafif; yoksa gündüz render'ı daha çok karartılır. */
   _overlayColor(w) {
     const n = this.night, d = this.dusk * 0.6;
-    const r = lerp(1, lerp(0.34, 0.60, w), n);
-    const g = lerp(1, lerp(0.40, 0.66, w), n) * lerp(1, 0.76, d);
-    const b = lerp(1, lerp(0.64, 0.86, w), n) * lerp(1, 0.56, d);
+    const o = this.over * (1 - n), k = this.gloom * (1 - n), f = this.flash * 0.8;      // kapalı gök soğutur, yağmur bulutu karartır, şimşek açar
+    const kis = this.scene.nightMapSeason === 'winter' ? 0 : 1;                          // karın gecesi zaten aydınlık; çayırınki ay ışığını tutar
+    const r = lerp(lerp(1, lerp(0.34, 0.60 + 0.16 * kis, w), n) * lerp(1, 0.79, o) * lerp(1, 0.56, k), 1, f);
+    const g = lerp(lerp(1, lerp(0.40, 0.66 + 0.17 * kis, w), n) * lerp(1, 0.76, d) * lerp(1, 0.85, o) * lerp(1, 0.65, k), 1, f);
+    const b = lerp(lerp(1, lerp(0.64, 0.86 + 0.14 * kis, w), n) * lerp(1, 0.56, d) * lerp(1, 0.92, o) * lerp(1, 0.82, k), 1, f);
     return (Math.round(r * 255) << 16) | (Math.round(g * 255) << 8) | Math.round(b * 255);
   }
 
@@ -500,14 +510,14 @@ export class DayNight {
     // Çekişmeli bölge vurgusu gece katmanının üstünde çizilir: gece onu da kıs
     if (S.overlayGfx) S.overlayGfx.setAlpha(1 - 0.62 * n);
 
-    if (!this._lmOk || (n <= 0.003 && this.dusk <= 0.003)) {
+    if (!this._lmOk || (n <= 0.003 && this.dusk <= 0.003 && this.over <= 0.01 && this.gloom <= 0.01)) {
       if (this.lm?.visible) { this.lm.setVisible(false); this.veil.setVisible(false); }
       this._yas = Infinity;
       this._hideTorches();
       S._torchNightBoost = 0;
       return;
     }
-    const lightA = smooth((n - 0.06) / 0.6);
+    const lightA = smooth((Math.max(n, 0.44 * this.gloom) - 0.06) / 0.6);
     S._torchNightBoost = lightA;
     const cam = S.cameras.main, c = this._cam, v = this._v;
     c.width = cam.width / cam.zoom; c.height = cam.height / cam.zoom;
@@ -517,7 +527,7 @@ export class DayNight {
     // Kademeye göre 2-5 karede bir yenilenir; dünyaya çakılı ve taşmalı olduğu için arada kayan
     // kamerada yerinde durur. Görünüm dokunun dışına çıkarsa beklenmez.
     const lm = this._ensureLightmap(cam), her = Math.max(2, (S.power?.q?.lightDiv ?? LM_DIV) - 1);
-    if (++this._yas < her && c.x >= v.x && c.y >= v.y && c.x + c.width <= v.right && c.y + c.height <= v.bottom) return;
+    if (++this._yas < (this.flash > 0.02 ? 1 : her) && c.x >= v.x && c.y >= v.y && c.x + c.width <= v.right && c.y + c.height <= v.bottom) return;
     this._yas = 0; this._cizim++;
     v.x = c.x - c.width * LM_PAD; v.y = c.y - c.height * LM_PAD;
     v.width = c.width * (1 + 2 * LM_PAD); v.height = c.height * (1 + 2 * LM_PAD);
@@ -543,25 +553,25 @@ export class DayNight {
 
   /** Bu karede çizilecek ışıklar: yapılarınki meşale listesi değişince bir kez kümelenir, atlılarınki her çizimde */
   _isiklar(lightA) {
-    const { _yapi: yapi, _tepe: tepe, _birim: birim, _src: src } = this;
+    const { _yapi: yapi, _tepe: tepe, _birim: birim, _soguk: soguk, _src: src } = this;
     src.n = 0;
     if (lightA <= 0.002) return;
     const glows = this.scene.torchGlows;
     if (glows && (glows !== this._glows || glows.length !== this._glowN)) {
       this._glows = glows; this._glowN = glows.length;
-      yapi.n = tepe.n = 0;
+      yapi.n = tepe.n = soguk.n = 0;
       for (let i = 0; i < glows.length; i++) {
         const tg = glows[i], spr = tg.spr;
         if (!spr?.active) continue;
         if (!tg.small) { yapi.ekle(spr.x, spr.y + 60, tg.baseScale >= 1.0 ? 760 : 560); continue; }
-        if (tg.pool) yapi.ekle(tg.pool.x, tg.pool.y, tg.pool.r || 560);
+        if (tg.pool) (tg.pool.soguk ? soguk : yapi).ekle(tg.pool.x, tg.pool.y, tg.pool.r || 560);
         if (tg.top) tepe.ekle(tg.top.x, tg.top.y, 190);
       }
       kumele(yapi, 260, 1000, 'struct');
-      kumele(tepe, 60, 320, 'top');
+      kumele(tepe, 60, 320, 'top'); kumele(soguk, 60, 700, 'rune');
     }
     kumele(birim, 150, 620, 'unit');
-    this._sec(birim); this._sec(yapi); this._sec(tepe);
+    this._sec(birim); this._sec(yapi); this._sec(tepe); this._sec(soguk);
 
     // Üst sınır: ekranın ortasına yakın olan kalır (küçük tepe alevleri en son). Sınırdaki ışık sönerek girip çıkar.
     const max = this.scene.power?.q?.lights ?? MAX_LIGHTS, a = src.a;
@@ -599,7 +609,7 @@ export class DayNight {
       if (uc) {
         const hw = uc.w * kx * 0.5, hh = uc.h * ky * 0.5;
         isik.damga(T.getFrame('dn_unclaimed'), (uc.x - v.x) * kx + hw, (uc.y - v.y) * ky + hh, hw, hh, 1, 0,
-          0xffffff, Math.min(0.80, 0.80 * smooth(n) + 0.05 * this.dusk), false);
+          0xffffff, Math.min(0.42, 0.42 * smooth(n) + 0.05 * this.dusk), false);
       }
     }
 

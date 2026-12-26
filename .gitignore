@@ -27,3 +27,4 @@ data/
 
 # büyük ham fragman video çıktıları (GitHub dosya boyutu sınırı)
 art/trailer/out/
+logs/

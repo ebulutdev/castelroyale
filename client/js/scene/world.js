@@ -144,6 +144,8 @@ export default {
       if (Math.abs(this._seasonBlendTarget - this._seasonBlendVisual) < 0.001) this._seasonBlendVisual = this._seasonBlendTarget;
     }
     if (!fromState) this._winterFactorVisual += (st.winterFactor - this._winterFactorVisual) * Math.min(1, dtSec * 0.35);
+    const guz = { autumn: 1, frost: 0.5 };
+    if (!fromState) this._guzVisual += ((guz[st.from] || 0) * (1 - st.blend) + (guz[st.to] || 0) * st.blend - this._guzVisual) * Math.min(1, dtSec * 0.35);
 
     const live = this._seasonCarry;
     const a = live ? live.a : Phaser.Math.Clamp(this._seasonBlendVisual, 0, 1);
@@ -251,8 +253,7 @@ export default {
   },
 
   _populateLivingLandmarks(continent) {
-    for (const l of this.landmarkSprites) l.destroy();
-    this.landmarkSprites = [];
+    this._cevreIste();          // bölge süsleri (scene/yerlesim.js)
     this._coastEdgePaths = [];
     this._lakeCenters = [];
     if (!continent) return;
@@ -267,13 +268,6 @@ export default {
       const wy = z.cy * WORLD_SCALE;
       if (z.biome === 'lake_fish') {
         this._lakeCenters.push({ wx, wy, phase: (z.id * 1.73) % 6.28 });
-      }
-      // Bereketli tarlalarda dönen 3D Cycles yel değirmeni (merkezdeki %60 çayırı açık bırakarak kenar odakta!)
-      if (z.biome === 'fertile' && !z.isSpawn && this.textures.exists('anim_fertile_mill')) {
-        const sp = this.add.sprite(wx + 190, wy - 140, 'anim_fertile_mill', 0)
-          .setOrigin(0.5, 0.72).setScale(0.72).setDepth(45);
-        if (this.power?.tier !== 'eco' && this.power?.tier !== 'min' && this.anims.exists('spin_mill')) sp.play('spin_mill');
-        this.landmarkSprites.push(sp);
       }
     }
   },
@@ -368,7 +362,7 @@ export default {
     const cl = this.cloudShade;
     if (cl) {
       // Uzaktan bakınca gölge küçülüp lekeye döner: orada soluklaşır
-      const a = showClouds ? Phaser.Math.Clamp(0.16 + 0.35 * (z - 0.1), 0.16, 0.30) * (1 - nightN) * (1 - 0.8 * Math.max(this.weatherLayer?.rainAmt || 0, this.weatherLayer?.blizAmt || 0)) : 0;
+      const a = showClouds ? Phaser.Math.Clamp(0.16 + 0.35 * (z - 0.1), 0.16, 0.30) * (1 - nightN) * (1 - 0.85 * Math.max(this.weatherLayer?.rainAmt || 0, this.weatherLayer?.blizAmt || 0, this.dayNight?.over || 0)) : 0;
       if (cl.visible !== a > 0.004) cl.setVisible(a > 0.004);
       if (a > 0.004) {
         cl.setAlpha(a).setPosition(vw / 2, vh / 2).setSize(vw + 16, vh + 16).setScale(invZ).setTileScale(SHADE_SX * z, SHADE_SY * z);
@@ -426,7 +420,7 @@ export default {
     }
     const near = Phaser.Math.Clamp((z - 0.08) / 0.12, 0, 1);
     W.setClimate(c);
-    W.update(time, dtSec, near * (1 - 0.45 * nightN), yogun);
+    W.update(time, dtSec, near * (1 - 0.45 * nightN), yogun, (this.dayNight?.flash || 0) * nightN);
   },
 
   /** Deniz sesi için: kamera kıyıya ne kadar yakın (0 = iç kara, 1 = kıyı ekranın ortasında). ~2 Hz'de hesaplanır. */
