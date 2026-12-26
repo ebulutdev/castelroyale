@@ -588,26 +588,39 @@ def build_arm(s):
     for u in (0.16, 0.5, 0.84):
         dome(f'backR{s}{u}', sirt(u, 0.14, 0.0004), (sx, 0, 0), 0.0032, 0.0022, 'trim', 9, 3)
     G0 = A(0.027, 0, 0.100)
+
+    def bogum(ad, a, k, c, dis_, r):            # iki parmak plakasının arasını eklem boyunca kapatan kavisli lame: bükülen boğumda boşluk açılmaz
+        d0, d1 = nrm(k - a), nrm(c - k)
+        n0, n1 = (nrm(q - d * d.dot(q)) for q, d in ((nrm(dis_(a, k)), d0), (nrm(dis_(k, c)), d1)))
+        yan = nrm(np.cross(d0, n0) + np.cross(d1, n1))
+
+        def yuz(u, v):
+            t = min(1, max(0, (v - .18) / .64)); n = nrm(n0 * (1 - t) + n1 * t); w = math.radians(-93 + 186 * u)
+            kay = d0 * (min(0, v - .18) * .040) + d1 * (max(0, v - .82) * .040)
+            return el(*(k + kay + (n * math.cos(w) * (1 + .05 * math.cos(w) ** 8) + yan * math.sin(w)) * r))
+        grid(ad, yuz, 14, 6, 'steel2', solid=0.0012, out=el(*(k + (n0 + n1) * .02)) - el(*k), den=2.0, minu=6, minv=4)
     for i, (f_, b_) in enumerate(((.0315, .97), (.0105, 1.03), (-.0105, .99), (-.0310, .87))):
         rr = (.0101, .0104, .0100, .0088)[i] + .0034
         Y_ = [np.array(p) + G0 + A(0, f_, 0) for p in ((-.0275, 0, -.0060), (-.0180, 0, .0215 * b_), (.0065, 0, .0285 * b_), (.0250, 0, .0085))]
         for j in range(3):
             a, c = Y_[j], Y_[j + 1]
-            d = nrm(c - a); dis = nrm((a + c) / 2 - G0 - A(0, f_, 0)); dis = nrm(dis - d * dis.dot(d)); yan = np.cross(d, dis); a, c = a - d * .0020, c + d * .0040
+            d = nrm(c - a); dis = nrm((a + c) / 2 - G0 - A(0, f_, 0)); dis = nrm(dis - d * dis.dot(d)); yan = np.cross(d, dis); a, c = a - d * .0010, c - d * .0008
 
             def pf(u, v, a=a, c=c, dis=dis, yan=yan, rr=rr, j=j):
                 w = math.radians(-92 + 184 * u)
                 return el(*(a + (c - a) * v + (dis * math.cos(w) * (1 + .05 * math.cos(w) ** 8) + yan * math.sin(w)) * (rr + .0018 * v * v + .0010 * (j == 0))))
             o_ = el(*((a + c) / 2 + dis * .02)) - el(*((a + c) / 2))
             grid(f'fpl{s}{i}{j}', pf, 14, 5, 'steel' if j != 1 else 'steel2', solid=0.0013, out=o_, den=2.0, minu=6, minv=2)
+        for j in (1, 2): bogum(f'fpk{s}{i}{j}', Y_[j - 1], Y_[j], Y_[j + 1], lambda a, c, f_=f_: (a + c) / 2 - G0 - A(0, f_, 0), rr + .0031)
         k_ = Y_[0] + nrm(Y_[0] - G0 - A(0, f_, 0)) * (rr + .001)      # boğum
         dome(f'knk{s}{i}', el(*k_), el(*(k_ + A(-.01, 0, .004))) - el(*k_), 0.0080, 0.0050, 'steel2', 12, 5, den=1.8)
     bp = [np.array(p) for p in ((.012, .033, .026), (.030, .046, .058), (.049, .041, .090), (.055, .018, .108))]
+    for j in (1, 2): bogum(f'thk{s}{j}', bp[j - 1], bp[j], bp[j + 1], lambda a, c: A(.55, .85, -.1), (.0176, .0162)[j - 1] + .0026)
     for j in range(3):
         a, c = bp[j], bp[j + 1]
         d = nrm(c - a); o0 = A(.55, .85, -.1); dis = nrm(o0 - d * o0.dot(d)); yan = np.cross(d, dis); r0 = (.0176, .0162, .0148)[j]
         o_ = el(*(a + dis * .02)) - el(*a)
-        grid(f'thp{s}{j}', lambda u, v, a=a, c=c, dis=dis, yan=yan, r0=r0: el(*(a + (c - a) * (v * 1.12 - .05) + (dis * math.cos(math.radians(-88 + 176 * u)) + yan * math.sin(math.radians(-88 + 176 * u))) * (r0 + .0014 * v * v))),
+        grid(f'thp{s}{j}', lambda u, v, a=a, c=c, dis=dis, yan=yan, r0=r0: el(*(a + (c - a) * (v * 1.0 - .02) + (dis * math.cos(math.radians(-88 + 176 * u)) + yan * math.sin(math.radians(-88 + 176 * u))) * (r0 + .0014 * v * v))),
              14, 5, 'steel' if j != 1 else 'steel2', solid=0.0013, out=o_, den=2.0, minu=6, minv=2)
 
 
@@ -768,11 +781,18 @@ def build_shield():
     # Tutamak: yumruğun içinden geçen kalın deri
     g = ap(inv, W + G_OFF['L'])
     zf = lambda X: 0.045 * (1 - (X / (SH_W / 2)) ** 2) - 0.0150
-    tube('shgrip', [ap(M, p) for p in ((g[0], g[1] + 0.105, zf(g[0])), (g[0], g[1] + 0.082, g[2] + 0.030), (g[0], g[1] + 0.045, g[2] + 0.002), (g[0], g[1] - 0.045, g[2] + 0.002), (g[0], g[1] - 0.082, g[2] + 0.030), (g[0], g[1] - 0.105, zf(g[0])))],
-         [(0.0190, 0.0036), (0.0185, 0.0046), (0.0140, 0.0110), (0.0140, 0.0110), (0.0185, 0.0046), (0.0190, 0.0036)], 'leather', 10, 26, up=tuple(n), e=3, den=1.6, minu=6, minv=12)
-
-    for y_ in (0.100, -0.100):
-        dome(f'shgr{y_}', ap(M, (g[0], g[1] + y_, zf(g[0]) - 0.005)), -n, 0.0085, 0.0045, 'steel2', 10, 3)
+    zg = zf(g[0])
+    yol = [(0.146, zg - 0.0030), (0.120, zg - 0.0032), (0.100, zg - 0.012), (0.078, g[2] + 0.026), (0.045, g[2] + 0.002)]
+    tube('shgrip', [ap(M, (g[0], g[1] + y_, z_)) for y_, z_ in yol] + [ap(M, (g[0], g[1] - y_, z_)) for y_, z_ in yol[::-1]],
+         [(0.0185, 0.0036), (0.0190, 0.0036), (0.0190, 0.0040), (0.0175, 0.0062), (0.0140, 0.0110), (0.0140, 0.0110), (0.0175, 0.0062), (0.0190, 0.0040), (0.0190, 0.0036), (0.0185, 0.0036)],
+         'leather', 10, 34, up=tuple(n), e=3, den=1.6, minu=6, minv=18)
+    for y_ in (0.131, -0.131):                        # kayışın ucunu tahtaya basan demir lama
+        def lama(u, v, y_=y_):
+            x = (u - 0.5) * 0.066
+            return ap(M, (g[0] + x, g[1] + y_ + (v - 0.5) * 0.019, zf(g[0] + x) - 0.0020 - 0.0062 * min(1, max(0, 1.62 - abs(x) / 0.0165)) ** 0.6))
+        grid(f'shgm{y_}', lama, 14, 2, 'steel2', solid=0.0026, out=-n, den=1.8, minu=10)
+        for sx in (-1, 1):
+            dome(f'shgr{y_}{sx}', ap(M, (g[0] + sx * 0.0285, g[1] + y_, zf(g[0] + sx * 0.0285) - 0.0044)), -n, 0.0058, 0.0036, 'trim', 9, 3)
 
 
 # ================================================================ yetenek eşyası: savaş borusu ve sancak

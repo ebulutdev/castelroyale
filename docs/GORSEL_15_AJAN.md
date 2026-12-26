@@ -68,16 +68,23 @@ Cevap biçimi: `ONAY 3` · `DÜZELT 3: ağaç daha kuru olsun` · `ATLA 3`
 | 5 · Hava | oyunda, iki bakışta denendi | gök, yağmur, şimşek aynı saatten (`weather.js`); su iki bakışta aynı dalga dokusu ve derinlikten (`su.js`, `fp/water.js`); maçın %69'u aydınlık |
 | 6 · Asker gövdesi | **ONAY**, 25 Aralık 2026 | oyunda: kılıçlı, okçu, şövalye (`units.js`) |
 | 7 · Kafa kesme ve kan | **ONAY**, 25 Aralık 2026; en yüksek kan ayarı = bugünkü **Tam** dozu | oyunda (`gore.js`, `server/heroes/behead.js`) |
+| 8 · Zırh ve kumaş | önizlemesiz, 26 Aralık 2026 | oyunda: üç sınıf, altışar çeşit, üç kademe ayrıntı (`units.js`) |
+| 9 · Silah ve göz elleri | önizlemesiz, 26 Aralık 2026 | oyunda: yeni eldiven, kalkan, mızrak; 23 klip (`export_viewmodel.py`, `viewmodel.js`) |
+| 10 · At, komutan, kurt | önizlemesiz, 26 Aralık 2026 | oyunda, iki bakışta aynı model (`at.py`, `units.js`) |
+| 11 · Hareket | önizlemesiz, 26 Aralık 2026 | oyunda: üç vuruş, sersemleme, hücum, üç düşüş, uluma, kapan |
 | 12 · Kamplar | gösterildi, 25 Aralık 2026 | oyunda (`kamp.py`) |
-| 14 · Kuşbakışı görünüm | bölge sınırları: 26 Aralık 2026 | sınırlar oyunda; asker ve işçi atlasları bekliyor |
+| 13 · Son görüntü | önizlemesiz, 26 Aralık 2026 | oyunda, yalnız yüksek kademede: temas gölgesi, 60 m gölge, güneş ve ay huzmesi, sekiz ateş ışığı, havaya göre renk (`son.js`) |
+| 14 · Kuşbakışı görünüm | bölge sınırları gösterildi; askerler önizlemesiz, 26 Aralık 2026 | oyunda: kılıçlı, okçu, şövalye, atlı, komutan ve kurtlar göz modelinden çizilir (`art/units/paket.py`) |
+| 15 · Birleştirme | 26 Aralık 2026 | `map` (arayüz, mini harita, haberler, 8 yetenek) ile görsel dal birleşti; iki tarafın dosyaları tek tek karşılaştırıldı |
 
-B aşaması kullanıcının 25 Aralık 2026 tarihli "hepsini koda ekle … her şeyi maine gönder" sözüyle yapıldı.
+B aşaması kullanıcının 25 Aralık 2026 tarihli "hepsini koda ekle … her şeyi maine gönder" sözüyle, 8-15 ise 26 Aralık tarihli "ben demeden onay verip bitince … maine pushla" sözüyle yapıldı.
 
 Onaylanan taslağın kaynağı: asker `art/gorsel/asker.py` ve `asker_bas.py`, hareket `hareket.py` (`SAVUR`, `COK`), kan `kan.py` (`DOZ['tam']`; bu değerler değişmez). Görseller `art/_tmp/gorsel/onay/a06` ve `a07`.
 
 Onaydan sonraya kalanlar:
 - Ajan 6: miğfersiz yüzlerin dudağı ve gömlek yakası düzeltilecek, kol kalkınca koltuk altındaki zincirin uzaması giderilecek.
-- Ajan 7: kol kopması, geriye savrulma, ateş ve duman karesi, yağmurda akan kan çizilmedi. Bunlar oyuna girmeden önce ayrıca gösterilip onay alınacak.
+- Ajan 7: kol kopması ve yağmurda akan kan çizilmedi. Oyuna girmeden önce ayrıca gösterilip onay alınacak.
+- Ajan 14: kuşbakışındaki aşçı ve madenci eski modeldir (sunucuda birlik değildirler, yalnız kampın yanında dururlar).
 
 ## 4. Ortak kurallar
 

@@ -524,7 +524,9 @@ function reins() {
     const ax = a.x, ay = a.y, az = a.z, dx = O.x + side * 0.006, dy = O.y, dz = O.z;
     X.set(1, 0, 0).applyQuaternion(HQ); Y.set(0, 1, 0).applyQuaternion(HQ);
     // Boynun yanından dolaşır; sağdaki eli bulmadan önce yelenin üstünden geçer. Yalpada gevşeyip sallanır.
-    const slack = sSlack.x * 0.02, w1 = side * (s ? 0.13 : 0.085), u1 = (s ? 0.145 + M.duck * 0.45 : -0.035) - slack, w2 = s ? 0.1 : -0.075, u2 = (s ? 0.28 : 0.02) - slack;
+    // El hangi yandaysa öteki dizgin yelenin üstünden aşar (k); el yükseldikçe ilmek küçülür (kalkan vuruşunda havada kıvrılmasın).
+    const ex = dx - v3.x, ey = dy - v3.y, ez = dz - v3.z, k = smoothstep(0.02, -0.08, side * (ex * X.x + ey * X.y + ez * X.z)), up = 1 - 0.75 * smoothstep(0.18, 0.3, ex * Y.x + ey * Y.y + ez * Y.z);
+    const slack = sSlack.x * 0.02, w1 = side * lerp(0.085, 0.13, k), u1 = lerp(-0.035, (0.145 + M.duck * 0.45) * up, k) - slack, w2 = side * lerp(0.075, 0.1, k), u2 = lerp(0.02, 0.28 * up, k) - slack;
     const bx = lerp(ax, dx, 0.3) + X.x * w1 + Y.x * u1, by = lerp(ay, dy, 0.3) + X.y * w1 + Y.y * u1, bz = lerp(az, dz, 0.3) + X.z * w1 + Y.z * u1;
     const cx = lerp(ax, dx, 0.72) + X.x * w2 + Y.x * u2, cy = lerp(ay, dy, 0.72) + X.y * w2 + Y.y * u2, cz = lerp(az, dz, 0.72) + X.z * w2 + Y.z * u2;
     for (let i = 0; i < REIN; i++) {

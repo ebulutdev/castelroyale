@@ -275,3 +275,10 @@ Eşit iki orduda (komutan + 14 asker, 40 düello) yeteneği yalnız bir taraf ku
 - **Silinenler:** `client/js/seasons.js`, `barriers.js`, `fog.js`, `selection.js`, `server/fog.js`. Seçim `scene/select.js`'tedir.
 
 Kalanlar: ekran kartı olmayan bilgisayarda 8 kişilik kış gecesinde zoom; 6 kat yavaş işlemcide maçın ilk uzaklaştırması ve göze ilk giriş; oyunu tarayıcıda ilk kez açanın ilk maç başındaki 0,2-0,35 sn'lik duraklama (arayüz gölgelendiricilerinin derlenmesi); büyük kayaya dik yürürken sağa sola salınma (`fp/motion.js`). Gerçek zayıf bilgisayarda denenmedi.
+
+## Görsel tur (26 Aralık 2026)
+
+- **Tek model:** yapı, asker, at, kurt ve süs iki bakışta aynı Blender modelindendir (`art/gorsel/`, `art/units/paket.py`). Birini değiştiren ötekini de yeniden üretir.
+- **Işık ve son görüntü:** `client/js/fp/son.js`; kuralları `client/js/fp/SOZLESME.md` §14.
+- **Eklem kuralı:** bilek en çok 48°, ön kol dönmesi en çok 85°; basan ayak 5 mm'den, silah elde 1 mm'den çok kaymaz (`docs/GORSEL_15_AJAN.md` §4).
+- **Kan:** en yüksek doz bugünkü `Tam`'dır, artırılmaz.

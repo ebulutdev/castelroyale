@@ -185,7 +185,20 @@ C ve 1–7: ordu emri (`fp.in.orderEdge`) · T: emri alacak sınıf · Tab: imle
 ## 13. Savaş alanı, kan ve kopan baş
 - `props.js`: bütün parçalar tek `BatchedMesh`'tir. Hiçbiri engel değildir (sunucu bilmez); tek istisna `ctx.propTrees = [[x, z, yarıçap]…]`, asılı adam ağacının gövdesi (`motion.js` okur, yalnız komutana katıdır).
 - `gore.js`: `ctx.gore.wound(x, y, z, yönX, yönZ, güç 0..1)` yara kanı, `ctx.gore.open(kayıt, yönX, yönZ)` boyun akışı. İki çizim çağrısı: damlalar ve yerdeki lekeler.
-- Kan düzeyi `gore_level.js → level()`: 0 kapalı, 1 az, 2 tam (kayıt `kule_kan`; ayar menüsünde değişir). 0'da kan, baş kopması ve yerdeki ölü eşyaları yoktur; 1'de baş kopmaz. En yüksek doz `Tam`'dır, artırılmaz.
+- Kan düzeyi `gore_level.js → level()`: 0 kapalı, 1 az, 2 tam (kayıt `kule_kan`; ayar menüsünde değişir; ilk açılışta dokunmatik cihazda 1, bilgisayarda 2). 0'da kan, baş kopması ve yerdeki ölü eşyaları yoktur; 1'de baş kopmaz. En yüksek doz `Tam`'dır, artırılmaz.
 - Başın kopup kopmadığına sunucu karar verir: `server/heroes/behead.js → beheads(hedef, vuruş)`. `death` olayında `cut: 'head'`, vuruş yanıtının `hits[]` kaydında `cut`. Yalnız piyade; saplamada olmaz.
 - `units.js` ölen piyadeyi yerde bırakır (`LIE_MAX`, `LIE_SEC`; güç kademesine göre azalır). `ctx.units.neckAt(kayıt, çıktı6)` kopan boynun dünya yeri ve yönüdür.
 - Birlik örnek özniteliği `i2.w` bitleri: +512 başsız gövde, +1024 yalnız baş. Baş ayrı örnek olarak çizilir, gölgelendirici öteki kemikleri eler.
+
+## 14. Son görüntü (`son.js`)
+- `renderer.js` kurar ve sırayla çağırır (`stage.son`, `ctx.son`); yalnız en yüksek ekran kartı kademesinde çalışır. Katmanlar `ctx.son.ayar = { ao, uzak, hava }` ile kapanır.
+- Uzak gölge (60 m) sahneye ikinci ışık EKLEMEZ: `sis[10]` gücüdür, bütün sisli malzemeler ortak uniform'dan okur. Bu haritaya çizilmeyecek hareketli ağ `ctx.son?.gezen.push(ağ)` ile bildirilir.
+- `post` alanları: `huzme`, `alev` (sky.js), `ates` 8×4 (x, y, z, güç; structures.js), `alan`, `odak` (dalışın alan derinliği; dive.js), `golge`, `isik`, `kont`, `siyah` (havaya göre renk eğrisi; sky.js), `flash`, `fade`, `shock` (juice.js, vfx.js).
+- Yüksek kademede en yakın 8, dengelide 3, en altta 0 ateş ışığı vardır; sayı kademe içinde değişmez (değişirse malzemeler yeniden derlenir). Menzil dışındaki piksel hesaplanmaz.
+- Göz elleri dünyanın önüne sıkıştırılmış derinlikte çizilir; derinlik okuyan geçiş `DERIN → derin(z)` kullanır.
+
+## 15. Birlik paketleri ve kuşbakışı
+- `unit_*.kfp` ağları tek kaynaktır: kuşbakışı atlasları da bu paketten çizilir (`art/units/paket.py`). Asker değişirse atlas yeniden üretilir: `python art/build_assets.py units --only=soldier_blue,soldier_red,…` (Blender ile).
+- Atlas mavi kumaşla çizilir, `TEAM_COLOR_FS` (`scene/base.js`) sahibinin rengine boyar. Boyutlar ve çapalar `manifest.json`'dadır, koda yazılmaz.
+- Ek klipler (paketinde yoksa atlanır): `attack2`, `attack3`, `guard`, `charge`, `roar`, `stun`, `idle2`, `death2`, `death3`, `death4`, atlıda `skill`, kurtta `howl`, `sniff`, `trapped`.
+- Göz elleri `art/fp/export_viewmodel.py` ile üretilir; içinde 10 yetenek klibi vardır (`ability_contract.js → CLIPS`). Betik değişirse klip adları, süreleri ve vuruş kareleri aynı kalmalıdır.
