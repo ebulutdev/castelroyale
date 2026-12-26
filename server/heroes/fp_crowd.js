@@ -75,7 +75,7 @@ function aroundHero(c, u, dt) {
   for (let i = 0; i < buf.length; i++) {
     const o = buf[i];
     o._fpOwn = false;
-    if (o === u || o.hp <= 0 || o.ctl || o.dash || !c.units.has(o.id)) continue;
+    if (o === u || o.hp <= 0 || o.ctl || o.dash || o.cast || !c.units.has(o.id)) continue;      // yetenek hazırlığındaki komutan yerinde durur
     const st = stats[o.kind] || stats.soldier, x = o.wx - u.wx, y = (o.wy - u.wy) / ISO_Y, d = Math.hypot(x, y);
     if (d > CONFIG.radius) continue;
     if (!c._isHostile(u.ownerId, u.teamId, o.ownerId, o.teamId)) {
@@ -142,7 +142,7 @@ function aroundHero(c, u, dt) {
   // At kalabalığa hızla girince ayrıştırma yetişemez: içinde kalan dışına çıkarılır
   for (let i = 0; i < buf.length; i++) {
     const o = buf[i], need = (hr + (stats[o.kind] || stats.soldier).rad) * 0.92;
-    if (o === u || o.hp <= 0 || o.ctl) continue;
+    if (o === u || o.hp <= 0 || o.ctl || o.cast) continue;
     let x = o.wx - u.wx, y = (o.wy - u.wy) / ISO_Y, d = Math.hypot(x, y);
     if (d >= need) continue;
     if (d < 0.1) { x = o.id & 1 ? 1 : -1; y = 0; d = 1; }

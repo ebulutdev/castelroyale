@@ -173,17 +173,24 @@ function finish(ctx, s) {
 
 // ---------------------------------------------------------------- yetenekler
 
-/** Yarma başladı (skills.js yolladı): sürerken salınım da kalkan da olmaz */
+/** Kilidi süren bir hazırlık var mı (mızrak omuzdayken de)? skills.js → fp.c.cast */
+function casting(now) {
+  const K = fp.c.cast;
+  return K.id !== '' && (K.aiming || now < K.at + K.lock * 1000);
+}
+
+/** Yetenek başladı (skills.js yolladı): iki eli isteyenlerde salınım kesilir. Yarma sürerken kalkan da kalkmaz */
 function onAbility(e) {
-  const ab = e.id === 'breach' ? store.config?.heroAbilities?.[HERO]?.breach : null;
+  const ab = store.config?.heroAbilities?.[HERO]?.[e.id];
   if (!ab) return;
-  cancelSwing();
+  if (!ab.instant || e.id === 'breach') cancelSwing();       // nara, duvar ve boru süren vuruşu bozmaz
+  if (e.id !== 'breach') return;
   fp.c.block = false;
-  dashUntil = fp.now + ab.range / ab.speed * 1000 / (store.timeScale || 1);
-  fp.c.readyAt = Math.max(fp.c.readyAt, dashUntil);
+  dashUntil = fp.now + ab.rangeM / ab.speedM * 1000 / (store.timeScale || 1);
 }
 function onDenied(_, id) { if (id === 'breach') dashUntil = 0; }
 let offs = [];
+let mute = false;                       // nişandan vazgeçiren sağ tık bırakılana kadar kalkan kaldırmaz
 
 // ---------------------------------------------------------------- gelen darbeler
 
@@ -230,7 +237,7 @@ function reset() {
   const C = fp.c;
   gen++; n = 0;
   C.swing = 0; C.swingAt = C.swingDur = C.swingHitAt = C.blockAt = C.parryAt = C.staggerUntil = C.readyAt = 0;
-  C.block = false;
+  C.block = mute = false;
   lastStep = 0; sent = true; guardAt = dashUntil = riposteUntil = tiredAt = 0; bufferAt = -1e9; haste = 1;
   for (let i = 0; i < SLOTS; i++) { slots[i].live = false; slots[i].res = null; slots[i].n = 0; }
 }
@@ -287,9 +294,11 @@ export default {
 function act(ctx, C, I, K, now) {
   if (I.attackEdge) bufferAt = now;
   if (now < C.staggerUntil) { C.block = false; bufferAt = -1e9; return; }
+  if (!I.block) mute = false;
+  if (C.cast.aiming) { mute ||= I.blockEdge; C.block = false; bufferAt = -1e9; return; }
   if (now < dashUntil) { C.block = false; return; }
 
-  const guard = I.block || I.blockEdge;
+  const guard = (I.block || I.blockEdge) && !mute;
   if (I.blockEdge && C.swing && C.swing < 4 && !sent) {  // aldatmaca: vuruş hiç gitmedi
     cancelSwing();
     lastStep--;
@@ -300,7 +309,7 @@ function act(ctx, C, I, K, now) {
   if (up && !C.block) C.blockAt = now;
   C.block = up;
 
-  if (now < C.readyAt) return;
+  if (now < C.readyAt || casting(now)) return;              // basış saklanır, kilit açılınca vurur
   const pressed = now - bufferAt < BUFFER_MS;
   if (guard) {
     if (!pressed || !C.block) return;

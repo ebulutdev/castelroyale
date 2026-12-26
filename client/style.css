@@ -2854,6 +2854,8 @@ button.norse-rank:active { transform: scale(0.94); }
   position: absolute; left: max(8px, var(--sl)); top: calc(var(--st) + 52px); z-index: 22;
   display: flex; flex-direction: column; gap: 6px; pointer-events: none;
 }
+/* 5 temel + 2 taktik + 1 ulti: kümeler aralıkla ayrılır, ulti büyüktür ve en alttadır */
+.hb-tac, #heroBar .hb-ult { margin-top: 8px; }
 #heroBar.hidden, #finaleBanner.hidden, #guideCard.hidden, #treasuryModal.hidden { display: none; }
 .hb-btn {
   pointer-events: auto; position: relative; width: 54px; height: 54px; padding: 0; border: 0; cursor: pointer;
@@ -2875,22 +2877,32 @@ button.norse-rank:active { transform: scale(0.94); }
   padding: 2px 5px; border-radius: 5px; background: #16212d; box-shadow: 0 0 0 1px var(--norse-brass);
 }
 .hb-num { position: absolute; inset: 0; display: grid; place-items: center; font: 800 18px/1 var(--font-ui); text-shadow: 0 1px 3px #000, 0 0 6px #000; pointer-events: none; }
-.hb-btn.cooling img { filter: grayscale(.6) brightness(.8); }
+/* Bu çubukta filter YOK: her değişimi ekran kartında yeni yüzey açtırıyor, ilk ultilerde 128-231 ms donuyordu. Parlama box-shadow, solma opacity */
+.hb-btn[data-ability] { border-radius: 15px; }
+.hb-btn.cooling img { opacity: .45; }
 .hb-btn.cooling::after {
   content: ''; position: absolute; inset: 7px; border-radius: 9px; pointer-events: none;
-  background: conic-gradient(rgba(5, 11, 18, .56) calc(var(--cd, 0) * 360deg), transparent 0);
+  background: rgba(5, 11, 18, .6); transform: scaleY(var(--cd, 0)); transform-origin: top;
 }
 .hb-btn .hb-num, .hb-btn span { z-index: 1; }
-.hb-btn.aiming { background-image: url('assets/ui/frame_medal_active.webp'); filter: brightness(1.2) drop-shadow(0 0 5px rgba(252, 211, 77, .8)); }
-.hb-btn[data-ability]:hover { filter: brightness(1.14); }
+.hb-btn.aiming { background-image: url('assets/ui/frame_medal_active.webp'); box-shadow: 0 0 9px 1px rgba(252, 211, 77, .85); }
+@media (hover: hover) { .hb-btn[data-ability]:hover { box-shadow: 0 0 6px rgba(255, 227, 154, .55); } }
 .hb-btn:active { transform: scale(.95); }
 .hb-btn:focus-visible { outline: 2px solid #fcd34d; outline-offset: 1px; }
+#heroBar .hb-ult { width: 72px; height: 72px; }
+.hb-btn.hb-ult img { position: relative; width: 48px; height: 48px; margin-top: -6px; opacity: .45; }
+.hb-fill { position: absolute; inset: 9px; border-radius: 10px; overflow: hidden; background: #131b25; pointer-events: none; }
+.hb-fill::before { content: ''; position: absolute; inset: 0; background: linear-gradient(0deg, #8e2a10, #ff7a24 88%, #ffd98a); transform: scaleY(var(--ult, 0)); transform-origin: bottom; transition: transform .35s; }
+.hb-ult .hb-num { font-size: 16px; padding-bottom: 6px; }
+.hb-btn.hb-ult.full img { opacity: 1; }
+.hb-btn.hb-ult.full:not(.cooling) { background-image: url('assets/ui/frame_medal_active.webp'); box-shadow: 0 0 11px 1px rgba(255, 138, 44, .9); }
+.hb-btn.hb-ult.full.aiming { box-shadow: 0 0 14px 4px #ffd76a; }
 .hb-hero::before {
   content: ''; position: absolute; inset: 1px; border-radius: 50%; pointer-events: none;
   background: conic-gradient(#4ade80 calc(var(--hp, 1) * 360deg), rgba(127, 29, 29, .85) 0);
   -webkit-mask: radial-gradient(circle, transparent 23px, #000 23.5px); mask: radial-gradient(circle, transparent 23px, #000 23.5px);
 }
-.hb-hero.dead img { filter: grayscale(1) brightness(.45); }
+.hb-hero.dead img { opacity: .35; }
 
 #finaleBanner {
   position: absolute; left: 50%; top: 24%; transform: translateX(-50%); z-index: 45; pointer-events: none; text-align: center;
@@ -3070,12 +3082,21 @@ button.norse-rank:active { transform: scale(0.94); }
   .hb-btn { width: 48px; height: 48px; }
   .hb-btn img { width: 26px; height: 26px; }
   .hb-btn[data-ability] img { width: 32px; height: 32px; }
+  #heroBar .hb-ult { width: 66px; height: 66px; }
+  .hb-btn.hb-ult img { width: 44px; height: 44px; }
   .hb-hero::before { -webkit-mask: radial-gradient(circle, transparent 20px, #000 20.5px); mask: radial-gradient(circle, transparent 20px, #000 20.5px); }
   .land-actions { flex-wrap: wrap; justify-content: center; }
 }
+@media (max-height: 680px) {
+  /* Alçak ekran: iki sütun, ulti altta ortada */
+  #heroBar { display: grid; grid-template-columns: auto auto; justify-items: center; gap: 5px 6px; }
+  .hb-tac { margin-top: 0; }
+  #heroBar .hb-ult { grid-column: 1 / -1; margin-top: 4px; }
+  #guideCard { left: calc(max(8px, var(--sl)) + 126px); width: min(250px, calc(100vw - 204px)); }
+}
 @media (max-height: 460px) {
-  #heroBar { top: calc(var(--st) + 44px); display: grid; grid-template-columns: auto auto; gap: 5px 6px; }
-  #guideCard { top: calc(var(--st) + 46px); left: calc(var(--sl) + 122px); }
+  #heroBar { top: calc(var(--st) + 44px); }
+  #guideCard { top: calc(var(--st) + 46px); }
 }
 @media (max-height: 520px) {
   /* Yatay telefon: tomar genişler, ödül ve düğme tek satıra iner */
@@ -3108,3 +3129,30 @@ html[data-sade] #palette .cat.has::before, html[data-sade] #palette .cat.has .me
   font-variant-numeric: tabular-nums;
 }
 #sanatNotu b { color: var(--norse-brass-hi); }
+
+/* ============================================================================
+   OYUN HABERLERİ (#news, js/news.js): üst ortada küçük, tek satır, kısa süreli. İki bakışta da aynı
+   ============================================================================ */
+#news {
+  position: absolute; z-index: 49; left: 50%; top: calc(var(--st) + 52px); transform: translateX(-50%); pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: calc(100% - 24px);
+  font: 700 clamp(11.5px, calc(6px + .72vh), 16px)/1 var(--font-ui); transition: transform .18s ease;
+}
+#toast.on ~ #news { transform: translate(-50%, 44px); }
+#app:not(.mode-playing) #news { display: none; }
+#news div {
+  --c: #e6dcc3; display: none; align-items: center; gap: .5em; max-width: 100%; height: 2em; padding: 0 .8em 0 .6em; white-space: nowrap;
+  color: #f3ead2; background: rgba(14, 22, 31, .84); border-radius: .35em; box-shadow: inset 0 0 0 1px rgba(213, 174, 94, .38), inset .2em 0 0 var(--c), 0 2px 6px rgba(0, 0, 0, .35);
+}
+#news .on { display: flex; animation: newsIn .2s ease-out; }
+#news .danger { --c: #ff5b43; } #news .gain { --c: #ffd76a; } #news .ally { --c: #7fe08c; }
+#news svg { flex: none; width: 1.05em; height: 1.05em; fill: var(--c); }
+#news b { overflow: hidden; text-overflow: ellipsis; line-height: 1.4; font-weight: 800; color: var(--c); }
+#news .dost b { color: #7fe08c; }          /* ad müttefikin: saldıranla karışmasın */
+#news b:empty { display: none; }
+#app:not(.mode-fp) #news .git { pointer-events: auto; cursor: pointer; }
+#app:not(.mode-fp) #news .git:hover { background: #263747; }
+#app.mode-fp #news { top: calc(48px + 7.4vh); }
+@keyframes newsIn { from { opacity: 0; transform: translateY(-6px); } }
+@media (max-width: 780px) { #news { top: calc(var(--st) + 76px); } }
+@media (prefers-reduced-motion: reduce) { #news .on { animation: none; } }

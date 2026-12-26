@@ -99,7 +99,7 @@ const aliveCastle = (p) => p.structures.find((s) => s.code === 99 && s.hp > 0) |
 
 function _heroRec(p, kind) {
   if (!p.heroes) p.heroes = {};
-  if (!p.heroes[kind]) p.heroes[kind] = { unitId: null, respawnAt: 0, deaths: 0 };
+  if (!p.heroes[kind]) p.heroes[kind] = { unitId: null, respawnAt: 0, deaths: 0, ult: 0, lockUntil: 0, next: null, std: null };
   return p.heroes[kind];
 }
 
@@ -148,6 +148,8 @@ function tickPlayerHeroes(c, p) {
       // Az önce öldü (birim haritadan silindi): yeniden doğma sayacını başlat
       rec.unitId = null;
       rec.deaths++;
+      rec.ult *= ULT_DEATH;
+      rec.next = null;
       rec.respawnAt = c.elapsed + heroRespawnSec(def, p.castleLvl);
       c._pushEvent({ type: 'heroDown', kind, ownerId: p.id, respawnIn: Math.round(rec.respawnAt - c.elapsed) });
       c.hasBurst = true;
@@ -173,7 +175,7 @@ function onCastleLevelUp(c, p) {
   }
 }
 
-/** İstemciye giden oyuncu özeti: { kind: { alive, unitId, respawnLeft, lvl } } */
+/** İstemciye giden oyuncu özeti: { kind: { alive, unitId, respawnLeft, lvl, ab, ult, std } } */
 function heroSummary(c, p) {
   const out = {};
   for (const kind of heroKinds()) {
@@ -186,16 +188,18 @@ function heroSummary(c, p) {
       lvl: Math.max(1, Math.min(5, p.castleLvl || 1)),
       // Yetenek bekleme süreleri (sn): { warcry: 0, breach: 12 }
       ab: Object.fromEntries(Object.keys(HERO_DEFS[kind].abilities || {}).map((id) => [id, Math.ceil(Abilities.abilityLeft(c, rec, id))])),
+      ult: Abilities.ultPoints(rec),
+      // Dikili sancak: süre değil bitiş yollanır, fark paketi boşuna değişmesin
+      std: rec?.std && rec.std.until > c.elapsed ? { x: rec.std.x, y: rec.std.y, r: rec.std.r, until: Number(rec.std.until.toFixed(1)) } : null,
     };
   }
   return out;
 }
 
 /** Oyuncu yetenek düğmesine bastı. Yük istemcidendir: tür adı yalnız kayıtlı bir metinse kabul edilir */
-function useHeroAbility(c, p, { kind = 'commander', ability, wx, wy } = {}) {
+function useHeroAbility(c, p, { kind = 'commander', ability, wx, wy, phase } = {}) {
   if (typeof kind !== 'string' || !isHeroKind(kind)) return { error: 'Kahraman bulunamadı.' };
-  const def = HERO_DEFS[kind];
-  return Abilities.useAbility(c, p, def, _liveHeroUnit(c, p, kind), _heroRec(p, kind), ability, { wx, wy });
+  return Abilities.useAbility(c, p, HERO_DEFS[kind], _liveHeroUnit(c, p, kind), _heroRec(p, kind), ability, { wx, wy, phase });
 }
 
 /** Dalıştaki kahramanı ilerletir; true dönerse birimin olağan yapay zekâsı bu tik atlanır */
@@ -214,7 +218,9 @@ function possessHero(c, p, on) {
 }
 /** Yönetimi bırak (çıkış, kopma, ayrılma, maç sonu); yönetilmiyorsa etkisiz */
 function releaseHero(c, p) {
-  Control.release(c, _liveHeroUnit(c, p, FP_KIND));
+  const u = _liveHeroUnit(c, p, FP_KIND);
+  Abilities.dropPending(u, p.heroes?.[FP_KIND]);
+  Control.release(c, u);
 }
 /** Oyuncunun şu an sürdüğü komutan ya da null */
 function controlledHero(c, p) {
@@ -231,11 +237,11 @@ function botUseAbilities(c, p) {
 
 // ---- Süreli etkilerin çarpanları (blitz.js her birim için sorar: tek alan karşılaştırması, ayırma yok) ----
 const tune = (type) => Object.values(HERO_DEFS).flatMap((d) => Object.values(d.abilities || {})).find((a) => a.type === type) || {};
-const CRY = tune('warcry'), WALL = tune('shieldwall'), RALLY = tune('rally');
+const CRY = tune('warcry'), WALL = tune('shieldwall'), RALLY = tune('rally'), BANNER = tune('banner');
 /** Nara etkisindeki askerin saldırı hızı çarpanı */
 const CRY_ATK_SPEED = Math.max(1, CRY.atkSpeed || 1);
 const CRY_MOVE = CRY.moveSpeed || 1, WALL_MOVE = WALL.moveSpeed || 1, RALLY_MOVE = RALLY.moveSpeed || 1;
-const WALL_DMG = WALL.dmgTaken ?? 1, WALL_ARROW = WALL.arrowTaken ?? WALL_DMG;
+const WALL_DMG = WALL.dmgTaken ?? 1, WALL_ARROW = WALL.arrowTaken ?? WALL_DMG, BANNER_DMG = BANNER.dmgTaken ?? 1, FIRST_HIT = RALLY.firstHit || 1;
 
 /** Boruyla verilen emir hâlâ geçerli mi: süresi dolmadı ve asker başka emir almadı */
 const isRallied = (c, u) => u.ralUntil > c.elapsed && u.ralSeq === u.cmdSeq;
@@ -249,11 +255,43 @@ function moveMult(c, u) {
   return u.wallUntil > now ? m * WALL_MOVE : m;
 }
 
-/** Kalkan duvarındaki birimin aldığı hasar; ok kalkanda kalırsa istemciye bildirilir */
-function wallDamage(c, u, dmg, isRanged) {
-  if (!(u.wallUntil > c.elapsed)) return dmg;
-  if (isRanged) c._pushEvent({ type: 'arrowBlock', unitId: u.id, x: Number(u.wx.toFixed(1)), y: Number(u.wy.toFixed(1)) });
-  return Math.max(1, Math.round(dmg * (isRanged ? WALL_ARROW : WALL_DMG)));
+/** Kalkan duvarındaki ya da sancak altındaki birimin aldığı hasar: ikisi çarpılmaz, güçlüsü sayılır. Ok kalkanda kalırsa istemciye
+ *  bildirilir; duvarı kuran komutan ulti puanı alır (attacker kurtsa almaz) */
+function guardDamage(c, u, dmg, isRanged, attacker = null) {
+  const wall = u.wallUntil > c.elapsed, S = u.stdBy, std = !!S && S.until > c.elapsed && S.p.teamId === u.teamId && Abilities.inside(S, u);
+  if (!wall && !std) return dmg;
+  let m = std ? BANNER_DMG : 1;
+  if (wall) {
+    m = Math.min(m, isRanged ? WALL_ARROW : WALL_DMG);
+    const W = u.wallBy;
+    if (W && W.left > 0 && attacker?.ownerId !== 'wild') { W.left -= ULT_GAIN.wall; W.rec.ult = Math.min(100, W.rec.ult + ULT_GAIN.wall); }
+    if (isRanged) c._pushEvent({ type: 'arrowBlock', unitId: u.id, x: Number(u.wx.toFixed(1)), y: Number(u.wy.toFixed(1)) });
+  }
+  return Math.max(1, Math.round(dmg * m));
+}
+
+/** Borunun ilk vuruşu: hasar çarpanı, çağrıldığında harcanır (yalnız gerçek vuruşta çağır) */
+function strikeMult(c, attacker) {
+  if (!attacker || !attacker.ralHit) return 1;
+  attacker.ralHit = 0;
+  return isRallied(c, attacker) ? FIRST_HIT : 1;
+}
+
+// ---- Ulti puanı (kalkan ve savuşturma: fp_combat.js, savaş saniyesi: abilities.js) ----
+const ULT_GAIN = { hero: 12, kill: 2, near: 0.5, nearM: 15, wall: 0.5 };
+const ULT_DEATH = 0.85;           // ölünce kalan pay
+
+/** Bir birim öldü (blitz.js → _applyUnitDamage): nara uzar, komutan ulti puanı alır. Kurtlar sayılmaz */
+function onKill(c, attacker, target) {
+  if (!attacker || attacker.id == null || attacker.ownerId === 'wild' || target.ownerId === 'wild' || attacker.ownerId === target.ownerId) return;
+  Abilities.extendCry(c, attacker);
+  if (Abilities.isUltBlow()) return;                // ulti kendini doldurmaz
+  if (attacker.hero) { Control.gainUlt(c, attacker, target.hero ? ULT_GAIN.hero : ULT_GAIN.kill); return; }
+  for (const p of c.players.values()) {
+    if (p.teamId !== attacker.teamId || p.eliminatedAt) continue;
+    const u = _liveHeroUnit(c, p, FP_KIND);
+    if (u && Control.ground(u.wx - attacker.wx, u.wy - attacker.wy) <= ULT_GAIN.nearM) Control.gainUlt(c, u, target.hero ? ULT_GAIN.hero : ULT_GAIN.near);
+  }
 }
 
 /** İstemci arayüzü için yetenek tanımları: { commander: { warcry: {...}, breach: {...} } } */
@@ -273,7 +311,13 @@ module.exports = {
   abilityConfig,
   isRallied,
   moveMult,
-  wallDamage,
+  guardDamage,
+  wallDamage: guardDamage,
+  strikeMult,
+  onKill,
+  tickSkills: (c, dt) => Abilities.tickSkills(c, dt, HERO_DEFS),
+  tickCast: Abilities.tickCast,
+  clearSkills: Abilities.clearSkills,
   CRY_ATK_SPEED,
   HERO_DEFS,
   registerHero,

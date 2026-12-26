@@ -36,7 +36,7 @@ interface GameModeState {
 // fp.c.cd[SkillId]             kalan bekleme (sn), her kare; yazan skills.js
 // on('ability', ({ id }))      basıldığı karede, sunucuyu beklemeden. Efekt, ses, el hareketi buna bağlanır
 // on('denied', (neden, id))    id yalnız sunucu reddettiyse doludur: o yeteneğin öngörülen hareketi geri alınır. 'order': ordu emri verilemedi
-// fp.in.orderEdge: ArmyOrder | ''    bu karede basılan ordu emri (C, 1–7) · fp.in.filterCycleEdge: T · fp.in.tactical: Tab imleci açık (input.js yazar, hud.js okur)
+// fp.in.orderEdge: ArmyOrder | ''    bu karede basılan ordu emri (C, 1–7) · fp.in.filterCycleEdge: T · fp.in.mapEdge: M (bütün harita) · fp.in.tactical: Tab imleci açık (input.js yazar, hud.js okur)
 // fp.env (yazan sky.js): { season, night, snow, rain, wind, storm, cover }    storm: tipi, cover: birikmiş kar (0..1)
 
 // Komutan yetenekleri: RTS ve FPS aynı olayı yollar, sunucu doğrular

@@ -1,5 +1,7 @@
 // Komutan gözü: ses sentezi (44,1 kHz, tek kanal). audio.js bunu iş parçacığında (Worker) çalıştırır: oyun hiç takılmaz.
-// Yanıt: { ad: [Float32Array, …varyantlar] }; ayrıca speedWind (dikişsiz döngü) ve echo (yankı: sol, sağ).
+// Yanıt: { ad: [Float32Array, …varyantlar] }; ayrıca speedWind, spearHum (dikişsiz döngüler) ve echo (yankı: sol, sağ).
+// İşçinin adı 'rts' ise yalnız kuşbakışının dört yetenek sesi üretilir (sfx.js).
+import { DOOM_STEP } from './ability_contract.js';
 
 // mathpool.js'teki iki işlevin eşi: oradan alınsa three.js de iş parçacığına yüklenirdi
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -88,6 +90,19 @@ function finish(x, peak = 0.8, drive = 1.2, out = 0.03) {
   const k = drive / (m || 1), norm = peak / Math.tanh(drive), fade = Math.min(x.length, Math.round(out * SR));
   for (let i = 0; i < x.length; i++) x[i] = Math.tanh(x[i] * k) * norm;
   for (let i = 1; i <= fade; i++) x[x.length - i] *= (i - 1) / fade;
+  return x;
+}
+
+/** Seyrek çıtırtı: n küçük kıvılcım/kırıntı; at(0..1 rastgele) → sn */
+function crackle(r, o, n, lo, hi, tau, at, gain) {
+  for (let i = 0; i < n; i++) { const t = at(r()); mix(o, noise(r, tau * 5, lo, hi, decay(tau, 0.0004)), t, gain * (0.25 + 0.75 * r())); }
+}
+
+/** Kesik kesik cızırtı: tiz gürültü, rastgele açılıp kapanan */
+function sizzle(r, sec, lo, hi, env) {
+  let g = 0, to = 0;
+  const x = noise(r, sec, lo, hi);
+  for (let i = 0; i < x.length; i++) { if (i % 180 === 0) to = r() ** 3; g += (to - g) * 0.02; x[i] *= g * env(i / SR); }
   return x;
 }
 
@@ -229,6 +244,129 @@ const SYNTH = {
 };
 for (const k in HOOF) SYNTH['hoof_' + k] = [4, 0.85, 0.28, HOOF[k]];
 
+// Komutan yetenekleri: hazırlık ayrı kayıt; vuruş ile sönen kuyruğu tek kayıttadır
+Object.assign(SYNTH, {
+  gasp: [2, 0.7, 0.34, (r, o, v) => {               // göğse çekilen hızlı nefes + deri
+    mix(o, filt(noise(r, 0.32, 300, 5500), 'bp', (u) => 700 + 1100 * u + v * 80, 1.4)); shape(o, swell(0.32, 0.62, 1.4));
+    mix(o, noise(r, 0.18, 400, 1800, swell(0.18, 0.4)), 0.02, 0.18);
+  }],
+  roarWave: [1, 0.9, 1.6, (r, o) => {               // kükreyen dalga: göğüs sesi + yere yayılan basınç
+    const v = buf(1.3);
+    let ph = 0;
+    for (let i = 0; i < v.length; i++) { const t = i / SR; ph += (118 - 34 * t + 5 * Math.sin(t * 41)) / SR; v[i] = (2 * (ph % 1) - 1) * (0.6 + 0.4 * Math.sin(2 * Math.PI * 27 * t)); }
+    const w = Float32Array.from(v);
+    mix(o, shape(filt(v, 'bp', (u) => 640 - 180 * u, 2.2), swell(1.3, 0.14, 1.3)), 0, 0.9);
+    mix(o, shape(filt(w, 'bp', 1150, 3), swell(1.1, 0.14, 1.6)), 0, 0.4);
+    mix(o, filt(noise(r, 1.5, 60, 2200, swell(1.5, 0.13, 1.7)), 'bp', (u) => 520 - 360 * u, 0.9), 0, 1.6);
+    mix(o, thump(0.7, 88, 38, 0.19), 0, 1);
+  }],
+  scrape: [2, 0.65, 0.34, (r, o, v) => {            // kalkan kenarının sürtünmesi
+    let g = 0;
+    mix(o, filt(noise(r, 0.32, 600, 7000), 'bp', (u) => 1300 + 1500 * u + v * 150, 3), 0, 1);
+    mix(o, filt(noise(r, 0.32, 200, 1500), 'bp', 480, 2), 0, 0.7);
+    shape(o, (t) => { g += (68 + 60 * t) / SR; return swell(0.32, 0.7, 1.2)(t) * (0.45 + 0.55 * (g % 1)); });
+  }],
+  wallClose: [2, 0.9, 1.35, (r, o) => {             // sırayla kapanan kalkanlar, sonuncusu en ağırı
+    let at = 0;
+    for (let k = 0; k < 7; k++) {
+      const end = k === 6, f = (end ? 170 : 215 + r() * 90), g = end ? 1.25 : 0.55 + 0.06 * k;
+      mix(o, thump(0.3, 150, end ? 48 : 70, end ? 0.12 : 0.05), at, g);
+      mix(o, modes(r, 0.45, [[f, 0.8, 0.07], [f * 1.7, 0.5, 0.05], [f * 2.6, 0.35, 0.035], [1040 + r() * 300, 0.26, end ? 0.16 : 0.07], [1720 + r() * 400, 0.18, end ? 0.12 : 0.05]]), at, 0.75 * g);
+      mix(o, noise(r, 0.06, 700, 5200, decay(0.009)), at, 1.7 * g);
+      at += 0.115 - 0.009 * k;
+    }
+  }],
+  wallOpen: [1, 0.7, 1, (r, o) => {                 // duvarın dağılması: seyrelen takırtı, inen zırh
+    for (let k = 0; k < 6; k++) {
+      const f = 330 - k * 22 + r() * 40, at = 0.05 * k + 0.018 * k * k, g = 0.85 - 0.11 * k;
+      mix(o, modes(r, 0.25, [[f, 0.7, 0.045], [f * 2.3, 0.4, 0.03], [1500 + r() * 900, 0.24, 0.05]]), at, g);
+      mix(o, noise(r, 0.05, 600, 4200, decay(0.01)), at, 0.9 * g);
+    }
+    mix(o, noise(r, 0.7, 400, 2200, swell(0.7, 0.25)), 0.05, 0.3);
+  }],
+  ping: [4, 0.6, 0.5, (r, o, v) => {                // duvarda kesilen ok
+    const f = 1280 + v * 190;
+    mix(o, modes(r, 0.48, [[f, 0.7, 0.11], [f * 1.51, 0.4, 0.08], [f * 2.4, 0.2, 0.05], [260, 0.5, 0.03]]), 0, 0.5); mix(o, noise(r, 0.03, 1200, 6500, decay(0.005)), 0, 1);
+  }],
+  quakeWind: [1, 0.75, 0.5, (r, o) => {             // kalkan havaya: gıcırtı, kabaran uğultu; tepe 0,35'te
+    mix(o, filt(noise(r, 0.48, 60, 3200), 'bp', (u) => 170 + 720 * u * u, 1.2), 0, 1.2); shape(o, swell(0.48, 0.73, 1.6));
+    let c = 0;
+    mix(o, shape(filt(noise(r, 0.3, 300, 2600), 'bp', (u) => 620 + 500 * u, 5), (t) => { c += (46 + 90 * t) / SR; return swell(0.3, 0.5, 1)(t) * (c % 1) ** 3; }), 0.02, 1.6);
+  }],
+  quakeHit: [2, 0.92, 1.9, (r, o) => {              // taş ve toprak yarılması, alt bas
+    mix(o, thump(1.5, 105, 33, 0.36), 0, 1.7); mix(o, thump(0.3, 210, 80, 0.05), 0, 0.9);
+    mix(o, noise(r, 0.08, 900, 6500, decay(0.012)), 0, 2.2); mix(o, noise(r, 1.2, 70, 900, decay(0.24, 0.003)), 0, 3);
+    for (let k = 0; k < 6; k++) { const f = 300 + r() * 420; mix(o, modes(r, 0.1, [[f, 0.8, 0.014], [f * 1.9, 0.5, 0.01], [f * 3.2, 0.3, 0.007]]), 0.03 + k * 0.055 + r() * 0.03, 0.95 - 0.12 * k); }
+    crackle(r, o, 34, 700, 4200, 0.006, (u) => 0.08 + 1.5 * u * u, 1);
+  }],
+  gallop: [2, 0.85, 0.85, (r, o) => {               // yarma: sıklaşan nal
+    let at = 0;
+    for (let k = 0; k < 7; k++) { const h = buf(0.2); HOOF.dirt(r, h); mix(o, h, at, 0.6 + 0.07 * k); at += (k % 3 === 2 ? 0.125 : 0.085) - 0.004 * k; }
+  }],
+  coneWind: [1, 0.85, 1.1, (r, o) => {              // önde açılan rüzgâr konisi
+    mix(o, filt(noise(r, 1.05, 70, 7000), 'bp', (u) => 380 + 1500 * Math.sin(Math.PI * Math.sqrt(u)) ** 2, 1.1), 0, 1.2);
+    mix(o, filt(noise(r, 1.05, 700, 9000), 'bp', (u) => 2600 - 1300 * u, 6), 0, 0.35);
+    mix(o, noise(r, 1.05, 45, 190), 0, 2.4); shape(o, swell(1.05, 0.2, 1.6)); mix(o, thump(0.4, 100, 44, 0.1), 0, 0.5);
+  }],
+  spearCharge: [1, 0.7, 0.55, (r, o) => {           // yıldırım dolumu
+    const x = buf(0.5);
+    let ph = 0;
+    for (let i = 0; i < x.length; i++) { const u = i / x.length; ph += (70 + 190 * u * u) / SR; x[i] = Math.sin(2 * Math.PI * ph) + 0.5 * Math.sin(6 * Math.PI * ph) + 0.3 * Math.sin(14 * Math.PI * ph); }
+    mix(o, shape(x, swell(0.5, 0.62, 1.6)), 0, 0.5);
+    mix(o, sizzle(r, 0.5, 1800, 8500, swell(0.5, 0.62, 1.4)), 0, 1.8);
+    crackle(r, o, 16, 1800, 8500, 0.0025, (u) => 0.4 * Math.sqrt(u), 0.8);
+  }],
+  spearThrow: [2, 0.85, 0.75, (r, o, v) => {        // kırbaç gibi fırlayış + uzaklaşan ıslık
+    mix(o, shape(filt(noise(r, 0.3, 150, 7000), 'bp', (u) => 500 + 1900 * Math.sin(Math.PI * u) ** 2, 1.3), swell(0.3, 0.3, 1.5)), 0, 1.3);
+    mix(o, shape(filt(noise(r, 0.7, 700, 9000), 'bp', (u) => 3000 - 1900 * u + v * 150, 6), swell(0.7, 0.2, 1.5)), 0.03, 0.7);
+    mix(o, sizzle(r, 0.6, 2200, 9000, swell(0.6, 0.12, 1.5)), 0.04, 1.2); mix(o, thump(0.2, 160, 70, 0.05), 0.04, 0.5);
+  }],
+  spearHit: [2, 0.92, 1.8, (r, o) => {              // saplanma, 35 ms sonra patlama, 1 sn cızırtı
+    mix(o, modes(r, 0.12, [[240, 0.9, 0.03], [610, 0.5, 0.015]]), 0, 0.8); mix(o, noise(r, 0.03, 900, 6000, decay(0.004)), 0, 1.4);
+    mix(o, noise(r, 0.12, 1200, 9500, decay(0.018)), 0.035, 2.6); mix(o, thump(1, 125, 40, 0.2), 0.035, 1.4); mix(o, noise(r, 0.8, 90, 1500, decay(0.15, 0.002)), 0.035, 2.6);
+    crackle(r, o, 10, 900, 6000, 0.006, (u) => 0.06 + 0.3 * u, 1.3);
+    mix(o, sizzle(r, 1.3, 2000, 8500, (t) => clamp01(t / 0.05) * Math.max(0, 1 - t / 1.25)), 0.2, 1.3);
+    crackle(r, o, 22, 2200, 9000, 0.002, (u) => 0.25 + 1.05 * u, 0.45);
+  }],
+  cloth: [2, 0.6, 0.42, (r, o, v) => {              // sancağın açılışı
+    let g = 0;
+    mix(o, filt(noise(r, 0.4, 200, 4500), 'bp', (u) => 500 + 900 * u + v * 80, 1)); shape(o, (t) => { g += (13 + 26 * t) / SR; return swell(0.4, 0.65, 1.2)(t) * (0.4 + 0.6 * Math.abs(Math.sin(Math.PI * g))); });
+  }],
+  bannerPlant: [1, 0.9, 1.15, (r, o) => {           // sırık toprağa, bez gerilir
+    mix(o, thump(0.7, 135, 46, 0.15), 0, 1.4); mix(o, modes(r, 0.4, [[155, 0.9, 0.08], [330, 0.6, 0.05], [545, 0.4, 0.03], [905, 0.2, 0.02]]), 0, 0.9);
+    mix(o, noise(r, 0.3, 250, 2200, decay(0.05, 0.002)), 0, 2); crackle(r, o, 10, 900, 4200, 0.005, (u) => 0.05 + 0.35 * u, 0.6);
+    for (const [at, g] of [[0.16, 1], [0.36, 0.6], [0.6, 0.35]]) mix(o, noise(r, 0.16, 260, 3200, (t) => decay(0.03, 0.006)(t) * (1 + 0.6 * Math.sin(t * 240))), at, 1.5 * g);
+  }],
+  flap: [4, 0.6, 0.42, (r, o) => {                  // kumaş şaklaması
+    const n = 1 + Math.floor(r() * 2.4);
+    for (let k = 0; k < n; k++) mix(o, noise(r, 0.2, 180 + r() * 120, 2600, (t) => decay(0.032, 0.007)(t) * (1 + 0.5 * Math.sin(t * 210))), k * (0.09 + r() * 0.04), 1 - 0.25 * k);
+    mix(o, noise(r, 0.4, 300, 1400, swell(0.4, 0.3)), 0, 0.16);
+  }],
+  ultReady: [1, 0.85, 2.4, (r, o) => {              // gösterge doldu: tok demir çınlaması
+    const f = 174;
+    mix(o, thump(0.4, 120, 58, 0.09), 0, 0.8); mix(o, noise(r, 0.04, 700, 4200, decay(0.006)), 0, 0.9);
+    mix(o, modes(r, 2.35, [[f, 0.9, 0.62], [f * 1.004, 0.6, 0.6], [f * 2.02, 0.6, 0.42], [f * 2.77, 0.42, 0.3], [f * 4.13, 0.24, 0.16], [f * 5.43, 0.12, 0.09]]), 0, 0.5);
+  }],
+  doomStorm: [1, 0.85, 1.6, (r, o) => {             // yükselen fırtına: tepe 1,1 sn; onay gecikirse kendiliğinden söner
+    const T = 1.1;
+    mix(o, filt(noise(r, 1.6, 80, 6000), 'bp', (u) => 200 + 1300 * Math.min(1, u * 1.6 / T) ** 2, 1.3), 0, 1.4);
+    mix(o, filt(noise(r, 1.6, 700, 9000), 'bp', (u) => 900 + 2100 * Math.min(1, u * 1.6 / T) ** 2, 8), 0, 0.45);
+    mix(o, noise(r, 1.6, 36, 170, (t) => 0.7 + 0.3 * Math.sin(t * 38)), 0, 3);
+    shape(o, (t) => (t < T ? (0.1 + 0.9 * (t / T) ** 1.7) * clamp01(t / 0.05) : Math.exp(-(t - T) / 0.13)));
+    crackle(r, o, 26, 1500, 8000, 0.003, (u) => 0.15 + 0.95 * Math.sqrt(u), 0.7);
+  }],
+  doomHit: [1, 0.92, 3, (r, o) => {                 // üç dalga, her biri daha geniş ve koyu; ardından gümbürtü
+    for (let k = 0; k < 3; k++) {
+      const at = k * DOOM_STEP, g = [1, 0.8, 0.64][k];
+      mix(o, thump(1.6, 118 - 14 * k, 35 - 1.5 * k, 0.3 + 0.08 * k), at, 1.5 * g);
+      mix(o, noise(r, 0.1, 800, 7000 - 1400 * k, decay(0.014)), at, 3 * g);
+      mix(o, noise(r, 0.9, 70, 1300 - 280 * k, decay(0.09 + 0.03 * k, 0.002)), at, 2.8 * g);
+    }
+    mix(o, noise(r, 2.5, 38, 260, (t) => clamp01(t / 0.1) * Math.exp(-t / 0.75) * (0.75 + 0.25 * Math.sin(t * 23))), 0.45, 3);
+    crackle(r, o, 46, 600, 4200, 0.007, (u) => 0.4 + 2 * u * u, 0.9);
+  }],
+});
+
 /** Hız rüzgârı: iki uç üst üste bindirilmiş, dikişsiz döngü */
 function speedWind() {
   const r = rng(77), n = 4 * SR, over = Math.round(0.6 * SR), x = noise(r, 4.6, 90, 1500), out = new Float32Array(n);
@@ -239,6 +377,21 @@ function speedWind() {
   return finish(out, 0.6, 1, 0);
 }
 
+/** Omuzda bekleyen mızrağın uğultusu: bütün frekanslar 2 sn'ye tam sığar, çıtırtılar uçtan başa sarar → dikişsiz döngü */
+function spearHum() {
+  const r = rng(91), n = 2 * SR, out = new Float32Array(n), w = 2 * Math.PI / SR;
+  for (let i = 0; i < n; i++) {
+    const a = 0.8 + 0.2 * Math.sin(w * 3.5 * i);
+    out[i] = 0.4 * a * (Math.sin(w * 62 * i) + 0.7 * Math.sin(w * 124.5 * i) + 0.35 * Math.sin(w * 249 * i) + 0.16 * Math.sin(w * 621 * i) * Math.sin(w * 31 * i));
+  }
+  for (let k = 0; k < 40; k++) {
+    const c = noise(r, 0.012, 1600, 7500, decay(0.002, 0.0004)), at = Math.floor(r() * n), g = 0.15 + 0.5 * r();
+    for (let i = 0; i < c.length; i++) out[(at + i) % n] += c[i] * g * (1 - i / c.length);
+  }
+  for (let i = 0; i < n; i++) out[i] = 0.7 * Math.tanh(out[i]);
+  return out;
+}
+
 /** Yankı: açık arazide uzaktan dönen seyrek yansımalar + kısa koyu kuyruk (sol, sağ) */
 function openAir(c) {
   const r = rng(500 + c), x = noise(r, 1.1, 120, 2400, (t) => (t < 0.02 ? 0 : 0.35 * Math.exp(-t / 0.2)));
@@ -246,12 +399,13 @@ function openAir(c) {
   return shape(x, (t) => 1 - t / 1.1);
 }
 
-const bank = { speedWind: [speedWind()], echo: [openAir(0), openAir(1)] }, moved = [];
+const RTS = self.name === 'rts';
+const bank = RTS ? {} : { speedWind: [speedWind()], spearHum: [spearHum()], echo: [openAir(0), openAir(1)] }, moved = [];
 let seed = 1;
-for (const name in SYNTH) {
+for (const name of RTS ? ['spearHit', 'bannerPlant', 'doomHit', 'doomStorm'] : Object.keys(SYNTH)) {
   const [n, peak, sec, write] = SYNTH[name];
   bank[name] = [];
-  for (let v = 0; v < n; v++) {
+  for (let v = 0; v < (RTS ? 1 : n); v++) {
     const o = buf(sec);
     write(rng(seed++ * 1013), o, v);
     bank[name].push(finish(o, peak));

@@ -9,9 +9,11 @@ import { LobbyUi } from './lobbyUi.js';
 import { openQualityDialog } from './ui/kalite.js';
 import { zoneTypeLimit, zoneLimitMessage } from './buildLimits.js';
 import { setupHeroBar, updateHeroBar, pressAbility, cancelAim } from './heroBar.js';
+import { RTS_KEYS as ABILITY_KEYS } from './fp/ability_contract.js';   // kuşbakışı; göz modunun tuşları fp/input.js
 import { setupTreasury, refreshTreasury } from './treasury.js';
 import { renderEndSummary } from './endSummary.js';
 import { setupGuide, startGuide, updateGuide } from './guide.js';
+import { newsAttack, newsFall, newsZone, newsWolves, newsHeroDown, newsDoom, newsFpOnly, newsState, clearNews } from './news.js';
 import { bitkiYukle } from './bitki.js';
 
 const $ = (id) => document.getElementById(id);
@@ -38,7 +40,6 @@ const SEASON_SVGS = {
   winter: '<svg viewBox="0 0 20 20" fill="none"><path d="M10 2.5v15M3.5 6.25l13 7.5M16.5 6.25l-13 7.5M8 4l2 2 2-2M8 16l2-2 2 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 let _lastSeasonSvg = '';
-const ABILITY_KEYS = { f: 'warcry', h: 'shieldwall', t: 'quake', y: 'rally', g: 'breach' };   // kuşbakışı; göz modunun tuşları fp/input.js
 const KINDS = ['wood', 'stone', 'archer', 'fire', 'double', 'catapult'];
 const CAMP_KIND_MAP = { 11: 'knight', 12: 'archer', 13: 'mine', 14: 'cook', 15: 'scout', 16: 'lumber', 17: 'outpost' };
 const CARD_META = {
@@ -155,40 +156,18 @@ function showToast(msg, { dur = 1800, onClick = null } = {}) {
   }, dur);
 }
 store.onToast = showToast;
-store.onWolfRaid = (ev) => {
-  const label = ev.hasAlpha
-    ? `Alfa Kurt Sürüsü (${ev.packSize}) Sınırına İniyor!`
-    : 'Aç Kurt Sürüsü Sınırına Yaklaşıyor!';
-  showToast(label, {
-    dur: 4500,
-    onClick: () => {
-      if (store.scene && Number.isFinite(ev.x) && Number.isFinite(ev.y)) {
-        store.scene.panToLogical?.(ev.x, ev.y);
-      }
-    },
-  });
-};
-
-/** Yeri olan haber: dokununca oraya kayar. Komutan gözündeyken harita olmadığından yalnız haber verilir. */
-const toastAt = (msg, ev) => (isFpActive()
-  ? showToast(msg, { dur: 5000 })
-  : showToast(`${msg}. Görmek için dokun`, { dur: 5000, onClick: () => store.scene?.panToLogical?.(ev.x, ev.y) }));
-store.onUnderAttack = (ev) => {
-  const who = store.players?.[ev.by]?.nickname || 'Bir krallık';
-  haptic('medium');
-  sfx.horn?.();
-  toastAt(ev.castle ? `${who} Ana Kalene saldırıyor` : `${who} toprağına saldırıyor`, ev);
-};
-store.onZoneChanged = (ev) => {
-  const me = store.myPlayerId;
-  if (!me) return;
-  if (ev.ownerId === me) { haptic('medium'); sfx.reveal?.(); if (ev.dbl) showToast('Final fethi: bu bölge çift puan', { dur: 2600 }); }
-  else if (ev.prevId === me) { haptic('medium'); toastAt('Bir bölgeni kaybettin', ev); }
-};
+// Oyun haberleri küçük şeritte (news.js); #toast oyuncunun yaptığına yanıt verir
+store.onWolfRaid = newsWolves;
+store.onUnderAttack = newsAttack;
+store.onStructFall = newsFall;
+store.onZoneChanged = newsZone;
+store.onHeroDown = newsHeroDown;
+store.onFoeUlt = newsDoom;
 let finaleTimer = null;
 store.onFinale = (ev) => {
   const el = $('finaleBanner');
   if (!el || store.mode !== 'playing') return;
+  newsFpOnly(ev);
   const lead = store.players?.[ev.leaderId || store.leaderId];
   const min = Math.round((ev.dur / Math.max(0.1, store.timeScale || 1)) / 60);
   el.querySelector('b').textContent = min >= 1 ? `SON ${min} DAKİKA` : 'SON DÜZLÜK';
@@ -1519,6 +1498,7 @@ function connectServer() {
     }
     store.scene?.syncState();
     if (st.events?.length) store.scene?.handleCombatEvents?.(st.events);
+    newsState();
     fpMod?.fpState(st);
   });
 
@@ -1606,6 +1586,7 @@ function applyContinentInit(data, isReconnect) {
     // Açılış paketi yapı listesi taşımaz: ilk durum paketine kadar eski maçın kaleleri yeni haritada duruyordu
     store.structures = []; store._lastWinterWarn = '';
   }
+  clearNews();
   store.profile = data.profile || store.profile;
   store.continentId = data.continentId; store.inviteCode = data.inviteCode;
   store.continent = data.continent; store.config = data.config;
@@ -2586,6 +2567,7 @@ function pushAllianceNotice({ kind = 'formed', urgent = false, color = '#5effd8'
 function handleDiplomacyEvent(ev) {
   const myId = store.myPlayerId;
   if (!ev || store.mode !== 'playing') return;
+  newsFpOnly(ev);
 
   if (ev.type === 'allianceProposed') {
     if (Array.isArray(ev.requiredVoters) && ev.requiredVoters.includes(myId)) {

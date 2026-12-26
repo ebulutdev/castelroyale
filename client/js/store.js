@@ -95,6 +95,9 @@ export const store = {
   onDemolishChanged: () => {},
   onWolfRaid: () => {},
   onUnderAttack: () => {},
+  onStructFall: () => {},
+  onHeroDown: () => {},
+  onFoeUlt: () => {},        // başkasının komutanı Kıyamet Darbesi'ne hazırlanıyor ('cast' olayı)
   onZoneChanged: () => {},
   onFinale: () => {},
   finale: false,

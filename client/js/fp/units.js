@@ -277,7 +277,7 @@ function makeRec() {
     clip: '', phase: 0, A0: 0, A1: 0, tA: 0, B0: 0, B1: 0, tB: 0, w: 0, wk: 0, at01: 0,   // oynayan klip (A) ve sönmekte olan önceki (B)
     ac: null, rate: 0, bc: null, b01: 0, bRate: 0,       // A ve B'nin klipleri, saniyede aldıkları yol: geçişte önceki klip de oynamayı sürdürür
     acc: 0, step: 0, was: 0, snap: true, gx: 0, gz: 0, gy: 0, slope: 0,              // son pozdan beri geçen süre; hemen poz iste; zeminin son okunduğu yer
-    wind: 0, target: 0, dir: 1, hitAt: -1e9, hurtAt: 0, stunAt: 0, cd: 900, striking: false, hurt: 0, skill: 0, flash: 0, hpGhost: 1, barT: 0,
+    wind: 0, target: 0, dir: 1, hitAt: -1e9, hurtAt: 0, stunAt: 0, cd: 900, striking: false, hurt: 0, skill: 0, prep: 0, prepAt: 0, flash: 0, hpGhost: 1, barT: 0,
     atk: 'attack', turn: 0, roar: 0, cry: 0, alt: 0, altAt: 0,          // sıradaki vuruş klibi, vuruş sayısı, nara (sn), hücum koşusunun bitişi (ms), bekleyiş çeşidi (sn) ve sıradaki anı (ms)
     dead: false, deadAt: 0, kx: 0, kz: 0, lod: 1, dist: 0, show: false, cast: 0,          // lod: 2 yakın, 1 orta, 0 uzak; cast: gölge 0..1
     goneAt: 0, lies: false, fall: 'death',          // bedenin gömülüp biteceği an; yerde kalanlardan mı; düşüş klibi
@@ -297,7 +297,7 @@ function spawnRec(u) {
   r.hurtAt = r.stunAt = 0;
   r.wind = r.target = 0; r.dir = 1;
   r.clip = ''; r.w = 0; r.phase = r.rnd; r.hitAt = r.atkAt = -1e9; r.striking = r.dead = false; r.state = '';
-  r.hurt = r.skill = r.flash = r.barT = 0; r.lod = 1; r.dist = 0; r.show = false;
+  r.hurt = r.skill = r.prep = r.flash = r.barT = 0; r.lod = 1; r.dist = 0; r.show = false;
   r.cut = r.lies = false; r.fall = 'death';
   r.turn = Math.floor(r.rnd * 997); r.roar = r.cry = r.alt = 0; r.altAt = 0; nextSwing(r);
   r.ac = r.bc = null; r.acc = r.rnd * RATE_T[3]; r.snap = true;                              // pozlar aynı kareye yığılmasın
@@ -528,7 +528,18 @@ function onEvent(ev) {
       if ((r = fallen(ev.id))) die(r, (ev.kx || 0) / LX, (ev.ky || 0) / LY, ev.kx || ev.ky ? 1.5 : 0, ev.cut);
       break;
     case 'fpSwing': if ((r = byId.get(ev.unitId))) strike(r); break;
-    case 'quake': if ((r = byId.get(ev.unitId))) strike(r); break;
+    // Komutan yeteneğinin hazırlığı: klip vuruş anına (ev.ms) oturur; vuruş olayı darbe karesine getirir, kesilince bırakır
+    case 'cast':
+      if (!(r = byId.get(ev.unitId)) || r.dead || !r.def.clips.skill) break;
+      r.prep = Math.max(60, ev.ms || 0); r.prepAt = performance.now(); r.skill = r.def.clips.skill.dur; r.wind = 0; r.snap = true;
+      break;
+    case 'castEnd':
+      if ((r = byId.get(ev.unitId)) && r.prep) { r.prep = r.skill = 0; r.snap = true; }
+      break;
+    case 'quake': case 'spear': case 'banner': case 'doom':
+      if (!(r = byId.get(ev.unitId)) || r.dead || !r.def.clips.skill) break;
+      r.prep = 0; r.skill = r.def.clips.skill.dur * (1 - r.def.clips.skill.hit); r.snap = true;
+      break;
     case 'warcry': case 'shieldwall': case 'rally':
       for (let i = 0; i < list.length; i++) {
         const q = list[i], C = q.def.clips;
@@ -631,6 +642,15 @@ function animate(r) {
     if (!setClip(r, 'hurt', 0.06, true)) { keepClip(r); return; }
     r.at01 = 1 - r.hurt / (C.hurt.dur * 1.35);
     setFrames(r, C.hurt);
+    return;
+  }
+  if (r.prep > 0) {                                       // hazırlık: gerilir, son anda iner
+    const q = clamp01((now - r.prepAt) / r.prep), K = C.skill;
+    if (!setClip(r, 'skill', 0.12, true)) { keepClip(r); return; }
+    r.at01 = K.hit * (q < 0.8 ? 0.72 * (1 - (1 - q / 0.8) ** 2) : 0.72 + 0.28 * ((q - 0.8) / 0.2) ** 2);
+    if (now - r.prepAt > r.prep + 400) r.prep = 0;       // vuruş olayı gelmedi
+    r.skill = K.dur * (1 - r.at01);
+    setFrames(r, K);
     return;
   }
   if (r.skill > 0) { r.skill -= step; if (!setClip(r, 'skill', 0.12, true)) { keepClip(r); return; } r.at01 = 1 - r.skill / C.skill.dur; setFrames(r, C.skill); return; }

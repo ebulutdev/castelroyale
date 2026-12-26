@@ -6,6 +6,9 @@
 //  * Klipler ebeveyne göre dönüş + konumdur. Geçişte görünen pozla yeni hedefin farkı (hızıyla birlikte) yay gibi söner:
 //    hangi pozdan hangisine geçilirse geçilsin sıçrama olmaz.
 //  * Saldırı klibi fp.c.swingAt/swingHitAt'e oturur; fp.hitStop yalnız bu klibi tutar, sonra kaybedilen süre kapanır.
+//  * Yetenek klibi (kind 'cast') fp.c.cast'ın saatiyle yürür: hazırlık vuruş anına oturur, onay gecikirse el gerilmenin tepesinde
+//    en çok APEX_HOLD bekler, sonra yavaşça iner; 'strike' geldiği karede darbe pozuna geçer. Boru, sancak ve atılan mızrak
+//    klibin başlığındaki horn / sancak / nolance aralığında görünür ya da kaybolur (ayrı kemikler, ölçekle).
 //  * Derinlik: yakın parçalar kendi yakın düzlemiyle hep önde çizilir; mızrak 0,8 m'den ötede gerçek derinliğe geçer ki
 //    ucu düşmana ve duvara gerçekten girsin.
 //  * Aşınma: darbe çiziği, çamur ve kar dokuya değil gölgelendiricideki uWear'a yazılır (wear); modele yapışık durur.
@@ -18,13 +21,17 @@ import { loadPack, loadTexture } from './pack.js';
 import { clothTone } from './units_mat.js';
 import { level } from './gore_level.js';
 import { eyePose, FOV } from './camera.js';
+import { CLIPS, APEX_HOLD, COLORS } from './ability_contract.js';
 import { hypot, scratch, clamp, clamp01, damp, dampAngle, lerp, smoothstep, spring, noise1 } from './mathpool.js';
 
 const S = 0.72;                               // modelin sahne ölçeği (export_viewmodel.py SCALE)
 const SWINGS = [null, 'thrust', 'sweepR', 'sweepWide', 'heavy'];
 const PEN = 4, PEN_SEG = 0.16 * S, PEN_H = 1 / 120;
 const REIN = 7, REIN_STEP = 0.15 * S;
-const QUAKE_LEAD = 0.14;                      // sn: yer darbesinde mızrak, yer sarsılırken iner (kaldırış atlanır)
+const LATE_MS = 220;                          // onaysız kalan el bu sürede iner
+const AIMED = { [CLIPS.spear]: 1, [CLIPS.spearHold]: 1, [CLIPS.spearThrow]: 1, [CLIPS.breach]: 1 };       // kollar bakışı tam izler: uç nişanda
+const THUD = { quake: 0.9, banner: 0.55, doom: 1.7, shieldwall: 0.35 };    // vuruşta kolların çöküşü
+const REAR_RISE = 0.34;                       // m/rad: at şaha kalkınca göz yükselir (nişan açısı değişmez)
 const SHADOW_SKIP = 2.2;                      // m: komutanın kendi gölge gövdesi görünüm modelini karartmasın
 const TAU = Math.PI * 2;
 
@@ -36,7 +43,7 @@ euler.order = 'YXZ';
 const VERT_PARS = /* glsl */`
 attribute vec4 ext, skin;                     // ext: kemik, metal, pürüz (255 = plaka kenarı), takım · skin: ikinci kemik, ağırlığı, dalgalanma, kumaş parıltısı
 uniform vec4 uBones[BONES * 3]; uniform float uExt, uTime, uSkip, uZoom; uniform vec2 uWave;
-varying vec3 vCloth, vVmP;
+varying vec3 vCloth, vVmP; varying float vPart;         // vPart: + temrende dipten uca, - boynuzda ağızlıktan ağza
 void vmSkin(out vec3 p, out vec3 n) {
   int a = int(ext.x) * 3, b = int(skin.x) * 3;
   float w = skin.y / 255.0;
@@ -47,8 +54,9 @@ void vmSkin(out vec3 p, out vec3 n) {
     q.xyz += f * vec3(sin(uTime * 7.0 + k) * uWave.x, uWave.y + sin(uTime * 9.0 + k * 1.7) * uWave.x * 0.5, cos(uTime * 5.0 + k) * uWave.x * 0.4);
   }
   vVmP = position * uExt;                     // iz ve leke modele yapışık durur
+  vPart = abs(ext.x - LANCE) < 0.5 ? max(0.0, (vVmP.y - BLADE0) / BLADE_H) : abs(ext.x - HORN) < 0.5 && ext.y < 1.0 && ext.z < 150.0 ? min(-0.001, (vVmP.y - HORN0) / HORN_H) : 0.0;
   p = vec3(dot(r0, q), dot(r1, q), dot(r2, q));
-  n = normalize(vec3(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal)));
+  n = normalize(vec3(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal) + 1e-9));      // sıfıra ölçeklenen eşyada tanımsız kalmasın
 }
 #include <common>`;
 
@@ -62,7 +70,8 @@ gl_Position.xy *= uZoom;                      // koşuda açılan görüş açı
 }`;
 
 const FRAG_PARS = /* glsl */`
-uniform vec3 uTeam; uniform float uWet, uTime; uniform vec4 uWear; uniform vec2 uBlood;      // uWear: kar, çamur, darbe izi, gece · uBlood: temrende, eldiven ve kalkanda (0..1)
+uniform vec3 uTeam, uTipC; uniform float uWet, uTime; uniform vec2 uTip; varying float vPart;       // uTip: mızrak ucunda parıltı, kıvılcım
+uniform vec4 uWear; uniform vec2 uBlood;      // uWear: kar, çamur, darbe izi, gece · uBlood: temrende, eldiven ve kalkanda (0..1)
 varying vec3 vCloth, vVmP;                                              // takım maskesi, kumaş parıltısı, plaka kenarı · dinlenme konumu
 float vmHash(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 float vmNoise(vec3 p) {
@@ -81,6 +90,10 @@ float vmTeam = vmHair ? 0.0 : vCloth.x;
   // Takım kumaşı ve boyası: dokunun mavisi × açıklığı → sahip rengi (altın işleme, tahta ve aşınma kendi renginde kalır)
   float hi = max(diffuseColor.r, diffuseColor.g), blue = smoothstep(0.04, 0.32, (diffuseColor.b - hi) / max(diffuseColor.b, 0.004));
   float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+  if (vPart < 0.0) {                          // öküz boynuzu: ağızlık yanı koyu, ağza doğru kemik rengi, boyuna damarlı
+    float t = -vPart, g = vmNoise(vec3(vVmP.x * 210.0, vVmP.y * 14.0, vVmP.z * 210.0));
+    diffuseColor.rgb = mix(vec3(0.045, 0.028, 0.020), vec3(0.50, 0.36, 0.20), smoothstep(0.25, 0.95, t + 0.35 * (g - 0.5))) * (0.72 + 0.45 * g);
+  }
   diffuseColor.rgb = mix(diffuseColor.rgb, mix(uTeam, vec3(dot(uTeam, vec3(0.2126, 0.7152, 0.0722))), 0.1) * min(lum / 0.115, 1.7), vmTeam * blue) * (1.0 - 0.3 * uWet) * (1.0 - 0.82 * vCloth.z);
 }
 float vmScar = 0.0, vmCover = 0.0, vmBlood = 0.0, vmDrop = 0.0;         // çizik · çamur ya da kar örtüsü · kan · yağmur damlası
@@ -112,6 +125,16 @@ float vmScar = 0.0, vmCover = 0.0, vmBlood = 0.0, vmDrop = 0.0;         // çizi
   vmCover = max(max(mud, snow), vmBlood);
 }`;
 
+// Mızrak ucu: dolu ulti hafif, hazırlık güçlü parlar; üstünde uca doğru koşan kıvılcım taneleri (ışık kaynağı yok)
+const FRAG_TIP = /* glsl */`
+if (vPart > 0.0 && uTip.x + uTip.y > 0.004) {
+  float k = smoothstep(0.0, 0.85, vPart), n = vmNoise(vec3(vVmP.x * 70.0, vVmP.y * 42.0 - uTime * 5.0, vVmP.z * 70.0));
+  float s = vmNoise(vec3(vVmP.x * 260.0 + uTime * 3.0, vVmP.y * 190.0 - uTime * 17.0, vVmP.z * 260.0));
+  float heat = min(1.0, uTip.x * k * (0.9 + 0.9 * n));
+  diffuseColor.rgb *= 1.0 - 0.85 * heat;      // kızgın çelik gökyüzünü yansıtmaz, kendi rengiyle parlar
+  totalEmissiveRadiance += uTipC * (uTip.x * k * (0.35 + 1.9 * n * n) + uTip.y * k * smoothstep(0.78, 0.92, s) * 1.8);
+}`;
+
 const FRAG_SHEEN = /* glsl */`
 {
   float rim = 1.0 - saturate(dot(normal, normalize(vViewPosition)));      // kadife ve kumaş: yandan bakınca açılan tüy
@@ -121,12 +144,16 @@ const FRAG_SHEEN = /* glsl */`
 
 const U = {
   uBones: { value: null }, uExt: { value: 1 }, uTime: { value: 0 }, uSkip: { value: 0 }, uZoom: { value: 1 },
+  uTip: { value: new THREE.Vector2() }, uTipC: { value: new THREE.Color() },
   uWave: { value: new THREE.Vector2() }, uTeam: { value: new THREE.Color() }, uWet: { value: 0 }, uWear: { value: new THREE.Vector4() }, uBlood: { value: new THREE.Vector2() },
 };
 
 function buildMaterial(base, nrm, orm) {
   const m = new THREE.MeshStandardMaterial({ map: base, normalMap: nrm, aoMap: orm, roughnessMap: orm, metalnessMap: orm, roughness: 1, metalness: 1, fog: false });
-  m.defines = { ...m.defines, BONES: N, LANCE: `${B.lance}.0`, PEN0: `${B.pen0}.0` };
+  m.defines = { ...m.defines, BONES: N, LANCE: `${B.lance}.0`, PEN0: `${B.pen0}.0`, HORN: `${B.horn}.0` };
+  // Temrenin ve boynuzun dinlenme pozundaki boyu (sahne ölçeğinde)
+  const y = (b) => piv[b * 3 + 1], f = (x) => x.toFixed(4);
+  Object.assign(m.defines, { BLADE0: f(y(B.lance) + tipLocal.y - 0.55 * S), BLADE_H: f(0.55 * S), HORN0: f(y(B.horn) + 0.215 * S), HORN_H: f(0.49 * S) });
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, U);
     s.vertexShader = s.vertexShader.replace('#include <common>', VERT_PARS)
@@ -140,7 +167,7 @@ function buildMaterial(base, nrm, orm) {
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = max(0.23 + 0.35 * vCloth.z, roughnessFactor * (1.0 - 0.45 * uWet));\nroughnessFactor = mix(roughnessFactor + 0.12 * vmScar, 0.86 - 0.3 * uWet, vmCover);\nroughnessFactor = mix(mix(roughnessFactor, 0.30, vmBlood), 0.07, vmDrop);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= vmHair ? 0.0 : 1.0 - vmCover;')
       // Ay ışığının dolgusu: mızrak sapı ve sahip rengi gece de seçilir
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * uWear.w * (0.022 + 0.07 * vmTeam);')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * uWear.w * (0.022 + 0.07 * vmTeam);' + FRAG_TIP)
       // İnce plaka kenarında doku yönü tanımsızdır: kabartma uygulanırsa beyaz çizgi olarak parlar
       .replace('#include <normal_fragment_maps>', 'vec3 flatN = normal;\n#include <normal_fragment_maps>\nnormal = normalize(mix(normal, flatN, vCloth.z));')
       .replace('#include <opaque_fragment>', FRAG_SHEEN);
@@ -233,7 +260,9 @@ function addDelta(out, d, k, from, to) {
 // ---------------------------------------------------------------- hareket durumu
 
 const M = {
-  act: '', kind: '', t: 0, t0: 0, th: 0, t1: 0,     // çalan klip; kind: swing | guard | free
+  act: '', kind: '', t: 0, t0: 0, th: 0, t1: 0,     // çalan klip; kind: swing | guard | free | cast (yetenek)
+  cast: '', conf: false, struck: false, held: false, rate: 1, throwAt: 0,       // yetenek: kimliği, sunucu onayı, vuruş oynadı, tepede bekliyor, oyun hızı, sıradaki atış
+  rear: 0, horn: 0, cloth: 0, lance: 1, tip: 0, spark: 0,                       // şaha kalkış (rad); boru, açılan sancak, eldeki mızrak (0..1); uç parıltısı
   u: 0, hold: 0, hurtT: 9, hurtK: 1, blend: 0, fresh: true, w: 14,
   scar: 0, mud: 0, snow: 0, hero: 0, blade: 0, spat: 0,      // gövdedeki iz: aldığı darbe, sıçrayan çamur, tutunan kar, temrendeki ve eldivendeki kan
   idle: 0, phase: 0, follow: 0, raise: 0, yaw: 0, droop: 0, tired: 0, slope: 0, lean: 0, back: 0, bobK: 1, duck: 0,
@@ -265,6 +294,7 @@ const scar = (k) => { M.scar = Math.min(1, M.scar + k); };
 /** Klibe geç. rate: görünen pozdan yeni pozaki hızlanma (1/sn); büyük = çabuk */
 function play(name, kind, rate) {
   M.act = name; M.kind = kind; M.t = 0; M.u = 0;
+  if (kind !== 'cast') { M.cast = ''; M.throwAt = 0; }
   M.blend = 1; M.w = rate;
 }
 
@@ -274,11 +304,102 @@ function onSwing(step) {
   M.t0 = C.swingAt; M.th = C.swingHitAt; M.t1 = C.swingAt + C.swingDur; M.hold = 0;
 }
 
+// ---- yetenekler
+
+/** Yetenek basıldı: hazırlık klibi basış anına ve hazırlık süresine oturur */
+function onAbility(e) {
+  const name = CLIPS[e.id], c = clips[name], K = fp.c.cast;
+  if (!c) return;
+  const clipWind = c.hit * c.dur, mine = K.id === e.id && K.wind > 0, wind = mine ? K.wind : clipWind;
+  play(name, 'cast', 30);
+  M.cast = e.id; M.conf = M.struck = M.held = false; M.throwAt = 0; M.hold = 0;
+  M.t0 = mine ? K.at : fp.now; M.th = M.t0 + wind * 1000;
+  M.rate = clamp(clipWind / wind, 0.5, 4);          // hızlandırılmış maçta toparlanma da hızlanır
+}
+
+/** Mızrak bırakıldı: kaldırış bitmediyse bitince atılır */
+function onThrow() {
+  if (M.cast !== 'spear' || M.act === CLIPS.spearThrow) return;
+  M.throwAt = Math.max(fp.now, M.th - clips[CLIPS.spearThrow].apex * clips[CLIPS.spearThrow].dur * 1000 / M.rate);
+}
+
+function startThrow() {
+  const c = clips[CLIPS.spearThrow], rate = M.rate, conf = M.conf;
+  play(CLIPS.spearThrow, 'cast', 34);
+  M.throwAt = 0; M.struck = M.held = false; M.conf = conf; M.hold = 0;
+  M.t0 = fp.now; M.th = fp.now + c.hit * c.dur * 1000 / rate;
+}
+
+/** Vuruş anı: el nerede olursa olsun darbe karesine oturur */
+function onStrike(e) {
+  if (e.id !== M.cast || M.struck) return;
+  if (e.id === 'spear' && M.act !== CLIPS.spearThrow) startThrow();
+  const h = clips[M.act].hit;
+  if (M.u < h - 1e-4) { M.blend = 1; M.w = 75; M.u = h; M.th = fp.now; }
+  else M.th = fp.now - (M.u - h) * clips[M.act].dur * 1000 / M.rate;            // onaysız inmişti: kaldığı yerden toparlanır
+  M.struck = true; M.held = false;
+  sDrop.v -= THUD[e.id] || 0;
+}
+
+/** Ret, vazgeçme ya da kesilme: el bulunduğu pozdan durağan hâline döner */
+function dropCast(id) {
+  if (id && id === M.cast) play('', '', 9);
+}
+
+function onOwnEvent(ev) {
+  if (ev.type === M.cast && ev.unitId === fp.heroId) M.conf = true;           // sunucu saydı: tepede beklemeye gerek yok
+}
+
+function advanceCast(c, dt) {
+  const now = fp.now;
+  if (M.throwAt && now >= M.throwAt) { startThrow(); c = clips[M.act]; }
+  if (M.act === CLIPS.spearHold) { M.t += dt; M.u = M.t / c.dur; return; }
+  if (fp.hitStop > 0 && M.struck) M.hold += dt * 1000;
+  const h = c.hit, a = c.apex, x = (now - M.t0) / (M.th - M.t0), late = (now - M.th) - APEX_HOLD * 1000 + (h - a) / h * (M.th - M.t0);
+  if (M.act === CLIPS.spear) {                                               // kaldırış: onay beklemez, omuzda bekleyişe bağlanır
+    M.u = clamp01(x);
+    if (x >= 1) { M.act = CLIPS.spearHold; M.t = 0; M.u = 0; M.blend = 1; M.w = 16; }
+    return;
+  }
+  if (M.struck) M.u = Math.max(M.u, h + Math.max(0, now - M.th - M.hold) * M.rate / (c.dur * 1000));
+  else if (M.conf && M.u <= h) {
+    if (M.held) { M.held = false; M.blend = 1; M.w = 70; }
+    M.u = h * clamp01(x);
+  } else if (h * x < a) M.u = h * Math.max(0, x);
+  else if (late < 0) { M.u = a; M.held = true; }                              // gerilmenin tepesinde onay bekler
+  else {                                                                     // onay gelmedi: yavaşça iner, sonra toparlanır
+    const down = a < h ? LATE_MS : 0;
+    M.held = false;
+    M.u = late < down ? a + (h - a) * smoothstep(0, 1, late / down) : h + (late - down) * M.rate / (c.dur * 1000);
+  }
+  if (M.u > 0.93) play('', '', 9);
+}
+
+/** Boru, sancak, atılan mızrak ve uç parıltısı: klibin aralığından ölçeklere */
+function items(dt) {
+  const c = M.kind === 'cast' ? clips[M.act] : null, u = M.u, go = dt / 0.11;
+  const horn = c?.horn && u >= c.horn[0] && u <= c.horn[1] ? 1 : 0, s = c?.sancak, away = c?.nolance && u >= c.nolance[0] && u <= c.nolance[1];
+  M.horn = horn ? 1 : c?.horn ? 0 : Math.max(0, M.horn - go);                 // klip içinde el görünmezken alınır; yarıda kesilirse küçülüp gider
+  const planted = M.struck && M.cast === 'banner';                            // sancak yere dikildi: elde çıplak mızrak kalır
+  const cloth = s && !planted ? smoothstep(s[0], s[1], u) * (1 - smoothstep(s[2], s[3], u)) : 0;
+  M.cloth = cloth >= M.cloth ? cloth : Math.max(cloth, M.cloth - (planted ? go * 2 : go));
+  M.lance = away ? 0 : c?.nolance ? 1 : Math.min(1, M.lance + dt / 0.16);
+  // Uç: ulti dolunca hafif ve titrek; mızrak ve ulti hazırlığında tepeye doğru güçlenir, vuruştan sonra söner
+  const K = clips[M.act], doom = M.cast === 'doom', pre = K && !M.struck && (doom || M.cast === 'spear') ? (M.act === CLIPS.spearHold || M.act === CLIPS.spearThrow ? 1 : clamp01(M.u / K.hit)) : 0;
+  const full = fp.c.ult >= 100 ? 0.55 + 0.18 * noise1(fp.now * 0.004, 3) : 0;
+  M.tip = damp(M.tip, Math.max(full, pre * (doom ? 1.3 : 0.9)), pre ? 16 : 5, dt);
+  M.spark = damp(M.spark, Math.max(full > 0 ? 0.55 : 0, pre * (doom ? 1.6 : 0.8)), pre ? 16 : 5, dt);
+  U.uTip.value.set(M.tip * M.lance, M.spark * M.lance);
+  U.uTipC.value.lerp(M.cast === 'spear' ? C_BOLT : C_EMBER, 1 - Math.exp(-10 * dt));
+}
+const C_BOLT = new THREE.Color(COLORS.bolt), C_EMBER = new THREE.Color(COLORS.ember).lerp(new THREE.Color(COLORS.gold), 0.12);
+
 /** Çalan klibi ilerlet, bitince sıradakine geç */
 function advance(dt) {
   const C = fp.c, c = clips[M.act];
   if (C.block && M.kind !== 'guard') play('blockIn', 'guard', 34);
   else if (!C.block && M.kind === 'guard' && !(M.act === 'parry' && M.u < 0.6)) play('', '', 13);
+  else if (M.kind === 'cast') advanceCast(c, dt);
   else if (M.kind === 'swing') {
     const h = c.hit;
     if (fp.hitStop > 0) M.hold += dt * 1000;
@@ -313,7 +434,7 @@ function target(motion, dt) {
   if (M.hurtT < 1) {
     M.hurtT += dt / clips.hurt.dur;
     sample('hurt', M.hurtT, tmpB);
-    addDelta(pose, tmpB, M.hurtK * (M.kind === 'swing' ? 0.45 : 1), 0, NA);
+    addDelta(pose, tmpB, M.hurtK * (M.kind === 'swing' || M.kind === 'cast' ? 0.45 : 1), 0, NA);
   }
 }
 
@@ -367,6 +488,29 @@ function compose() {
     X.set(1, 0, 0).applyQuaternion(q1); Y.set(0, 1, 0).applyQuaternion(q1); Z.set(0, 0, 1).applyQuaternion(q1);
     writeBasis(b, 1);
   }
+}
+
+/** Kemiği ebeveynine göre dinlenme yerinde, k ölçeğiyle yazar; kz: z (sahnede y) boyunca ayrı ölçek, sway: kumaşın yana kayması, far: ebeveyne uzaklığın ölçeği */
+function writeItem(b, r, k, kz, sway, far) {
+  const o = b * 12, px = piv[b * 3], py = piv[b * 3 + 1], pz = piv[b * 3 + 2];
+  boneQ(r, q1); boneP(r, P);
+  if (b !== r) P.add(v1.set(px - piv[r * 3], py - piv[r * 3 + 1], pz - piv[r * 3 + 2]).multiplyScalar(far).applyQuaternion(q1));
+  X.set(1, 0, 0).applyQuaternion(q1); Y.set(0, 1, 0).applyQuaternion(q1); Z.set(0, 0, 1).applyQuaternion(q1);
+  if (sway) Y.addScaledVector(X, sway).addScaledVector(Z, sway * 0.6);
+  for (let c = 0; c < 3; c++) {
+    const i = o + c * 4, a = X.getComponent(c) * k, d = Y.getComponent(c) * kz, e = Z.getComponent(c) * k;
+    UB[i] = a; UB[i + 1] = d; UB[i + 2] = e; UB[i + 3] = P.getComponent(c) - (a * px + d * py + e * pz);
+  }
+}
+
+/** Yetenek eşyası ve elden çıkan mızrak (flamadan sonra) */
+function writeItems() {
+  writeItem(B.horn, B.haL, M.horn, M.horn, 0, 1);
+  const on = M.cloth > 0.01 ? M.lance : 0;
+  writeItem(B.sancak, B.lance, on, on * M.cloth, 0.05 * Math.sin(fp.now * 0.009) + clamp(sYaw.v * 0.12 + sRoll.v * 0.1, -0.2, 0.2), 1);
+  if (M.lance >= 1) return;
+  writeItem(B.lance, B.lance, M.lance, M.lance, 0, 1);
+  for (let b = B.pen0; b < B.pen0 + PEN; b++) writeItem(b, B.lance, M.lance, M.lance, 0, M.lance);          // flama da tek noktaya toplanır
 }
 
 /** Dizgin: gem halkasından sol avuca */
@@ -489,7 +633,8 @@ function updateProxy(g) {
   proxy.position.set(fp.p.x, fp.p.y, fp.p.z);
   proxy.rotation.y = M.yaw;
   if (g < 1) frames('idle', M.idle * 3, F); else frames('walk', M.phase, F);
-  if (M.kind === 'swing') { const h = clips[M.act].hit; frames('attack', M.u < h ? M.u / h * 0.5 : 0.5 + (M.u - h) / (1 - h) * 0.5, PU.uG.value); F.w = damp(F.w, 1, 18, fp.dt); } else {
+  if (M.kind === 'cast') { const h = clips[M.act].hit || 0, k = pClips.skill.hit; frames('skill', h >= 1 || !h ? k * 0.8 : M.u < h ? M.u / h * k : k + (M.u - h) / (1 - h) * (1 - k), PU.uG.value); F.w = damp(F.w, 1, 18, fp.dt); }
+  else if (M.kind === 'swing') { const h = clips[M.act].hit; frames('attack', M.u < h ? M.u / h * 0.5 : 0.5 + (M.u - h) / (1 - h) * 0.5, PU.uG.value); F.w = damp(F.w, 1, 18, fp.dt); } else {
     if (g < 1) frames('walk', M.phase, PU.uG.value); else frames('run', M.phase, PU.uG.value);
     F.w = g < 1 ? g : g - 1;
   }
@@ -513,7 +658,10 @@ function bob(motion, dt) {
   C.bobY = k * (trot * 0.012 * Math.sin(2 * a + 3.46) + run * 0.034 * Math.sin(a + 3.14));
   C.bobX = k * (trot * 0.007 * Math.sin(a) + run * 0.005 * Math.sin(a + 1));
   M.lean = damp(M.lean, clamp((motion?.lean ?? 0) * 0.016, -0.045, 0.045), 5, dt);
-  C.bobRoll = M.lean * k + k * (trot * 0.0035 * Math.sin(a) + run * 0.004 * Math.sin(a + 0.6));
+  // Şaha kalkış: göz atla birlikte yükselir ve hafifçe yana yatar; bakış açısına dokunulmaz
+  M.rear = damp(M.rear, M.kind === 'cast' ? 2 * Math.asin(clamp(shown[0], -0.5, 0.5)) : 0, M.kind === 'cast' ? 26 : 9, dt);
+  C.bobY += k * REAR_RISE * M.rear;
+  C.bobRoll = M.rear * k * -0.035 + M.lean * k + k * (trot * 0.0035 * Math.sin(a) + run * 0.004 * Math.sin(a + 0.6));
 }
 
 const viewmodel = {
@@ -541,7 +689,7 @@ const viewmodel = {
 
   enter() {
     play('', '', 14);
-    Object.assign(M, { hold: 0, hurtT: 9, fresh: true, phase: 0, follow: 0, raise: 0, yaw: fp.p.yaw, droop: 0, slope: 0, lean: 0, back: 0, tired: 0, duck: 0, bobK: calm.matches ? 0.3 : 1 });
+    Object.assign(M, { hold: 0, hurtT: 9, fresh: true, phase: 0, follow: 0, raise: 0, yaw: fp.p.yaw, droop: 0, slope: 0, lean: 0, back: 0, tired: 0, duck: 0, bobK: calm.matches ? 0.3 : 1, cast: '', throwAt: 0, rear: 0, horn: 0, cloth: 0, lance: 1, tip: 0, spark: 0 });
     for (const s of [sYaw, sPitch, sRoll, sDrop, sSlack]) s.x = s.v = 0;
     penLive = false;
     PU.uF.value.w = 0;
@@ -552,7 +700,8 @@ const viewmodel = {
       on('hit', bloody),
       on('block', () => { play('blockHit', 'guard', 60); sDrop.v -= 0.5; scar(0.05); }),
       on('parry', () => { play('parry', 'guard', 55); scar(0.02); }),
-      on('ability', (e) => { if (e.id === 'warcry' || e.id === 'rally' || e.id === 'shieldwall') play('cry', 'free', 16); else if (e.id === 'quake') { play(SWINGS[4], 'free', 30); M.t = clips.heavy.dur * clips.heavy.hit - QUAKE_LEAD; } }),
+      on('ability', onAbility), on('abilityThrow', onThrow), on('strike', onStrike), on('event', onOwnEvent),
+      on('denied', (_, id) => dropCast(id)), on('castCancel', (e) => dropCast(e.id)),
       on('hurt', (e) => {
         const side = e.dirX * Math.cos(fp.p.yaw) - e.dirZ * Math.sin(fp.p.yaw);     // + sağdan geldi
         if (M.hurtT < 1) M.blend = 1;                 // önceki irkilme sürüyordu: baştan başlarken poz atlamasın
@@ -584,6 +733,7 @@ const viewmodel = {
 
     bob(motion, dt);
     advance(dt);
+    items(dt);
     target(motion, dt);
     settle(dt);
 
@@ -601,16 +751,17 @@ const viewmodel = {
     HP.x += p.x - eye.x; HP.y += p.y + p.eye - eye.y; HP.z += p.z - eye.z;
     HP.applyQuaternion(camQi); HQ.premultiply(camQi);
 
-    M.duck = damp(M.duck, clamp((-0.05 - p.pitch) * 0.42, 0, 0.22) + Math.max(0, M.slope) + (M.act && M.kind !== 'free' ? 0.03 : 0), 7, dt);
+    const casting = M.kind === 'cast', aimed = M.act && M.kind !== 'free' && (!casting || AIMED[M.act]) ? 1 : 0;
+    M.duck = damp(M.duck, clamp((-0.05 - p.pitch) * 0.42, 0, 0.22) + Math.max(0, M.slope) + (aimed ? 0.03 : 0), 7, dt);
     duckQ.set(-Math.sin(M.duck / 2), 0, 0, Math.cos(M.duck / 2));
 
     // Kollar: bakışın gerisinden gelir; dik bakışta (vuruş dışında) tam izlemez
-    M.follow = damp(M.follow, M.act && M.kind !== 'free' ? 1 : 0, 14, dt);
+    M.follow = damp(M.follow, aimed, 14, dt);
     M.raise = Math.min(1, M.raise + dt / 0.42);
     const stun = fp.now < fp.c.staggerUntil ? 1 : 0;
     M.droop = damp(M.droop, stun, stun ? 12 : 5, dt);
     M.back = damp(M.back, clamp((motion?.accel ?? 0) * 0.0022, -0.03, 0.03), 9, dt);
-    const loose = 1 - 0.6 * M.follow, up = 1 - M.raise, low = up * up * up;
+    const loose = 1 - (casting ? 0.25 : 0.6) * M.follow, up = 1 - M.raise, low = up * up * up;
     spring(sYaw, clamp(-fp.in.yawRate * 0.022, -0.12, 0.12) * loose, 2.6, 0.62, dt);
     spring(sPitch, clamp(-fp.in.pitchRate * 0.020, -0.09, 0.09) * loose, 2.8, 0.65, dt);
     spring(sRoll, clamp(fp.in.yawRate * 0.012, -0.07, 0.07) * loose, 2.2, 0.6, dt);
@@ -623,6 +774,7 @@ const viewmodel = {
     compose();
     reins();
     pennon(dt);
+    writeItems();
 
     const zoom = U.uZoom.value = fps ? Math.tan(eye.fov * Math.PI / 360) / Math.tan(FOV * Math.PI / 360) : 1;
     boneP(B.lance, v1); boneQ(B.lance, q1);

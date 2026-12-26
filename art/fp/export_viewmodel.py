@@ -87,6 +87,10 @@ MANES = 10                                            # dokuları ayrı yele tut
 for s, sx in (('L', -1), ('R', 1)):
     for i in range(N_REIN):
         bone(f'rein{s}{i}', None, (sx * 3.0, 0.15 * i, 0))   # dinlenmede düz şerit, sahneden uzakta (AO'yu bozmasın)
+# Yetenek eşyası: viewmodel.js klibin `horn` / `sancak` aralığında gösterir, öteki zaman sıfıra ölçekler
+SANCAK_Z = 1.62                                       # sancağın sapa bağlandığı yer (tutuştan yukarı)
+bone('horn', 'haL', PIVOT['haL'] + G_OFF['L'])
+bone('sancak', 'lance', PIVOT['lance'] + A(0, 0, SANCAK_Z))
 
 
 # ================================================================ ağ: parametrik yüzeyler
@@ -771,11 +775,50 @@ def build_shield():
         dome(f'shgr{y_}', ap(M, (g[0], g[1] + y_, zf(g[0]) - 0.005)), -n, 0.0085, 0.0045, 'steel2', 10, 3)
 
 
+# ================================================================ yetenek eşyası: savaş borusu ve sancak
+# Dokuları var olan parçalarla ortaktır (share): atlasın yerleşimi ve pişmiş dokular değişmez.
+def build_items():
+    global BONE
+    BONE = 'horn'                                     # sol yumrukta öküz boynuzu: ağızlık başparmak yanında (+z), ağzı ileri-yukarı kıvrık
+    O = PIVOT['horn']
+    path = [O + A(0, y, z) for y, z in ((0.030, 0.215), (0.008, 0.130), (0.000, 0.045), (0.000, -0.045), (0.018, -0.135), (0.062, -0.215), (0.128, -0.275))]
+    rad_ = [0.0080, 0.0125, 0.0165, 0.0205, 0.0270, 0.0350, 0.0440]
+    fr = frames(path, (0, 1, 0))
+
+    def horn(u, v, off=0.0):
+        c, B, N = fr(v)
+        a = 2 * PI * u
+        rr = tab(rad_, v) * (1 + 0.018 * math.sin(v * 46) * v) + off
+        return c + (B * math.cos(a) + N * math.sin(a)) * rr
+    grid('hornB', horn, 18, 22, 'leather', cu=True, solid=0.0030, den=1.0, minu=11, minv=11, share='seat')
+    for k, (v0, v1, o) in enumerate(((0.000, 0.045, 0.0030), (0.270, 0.300, 0.0022), (0.690, 0.722, 0.0026), (0.945, 1.0, 0.0030))):
+        grid(f'hornT{k}', lambda u, v, v0=v0, v1=v1, o=o: horn(u, v0 + (v1 - v0) * v, o + 0.0018 * math.sin(PI * v)), 18, 2, 'trim', cu=True, den=1.0, minu=11, minv=2, share='chanfE')
+    lathe('hornM', [(0.0125, 0.020), (0.0135, 0.012), (0.0095, 0.002), (0.0085, -0.006)], frame(path[0], path[0] - path[1]), 'trim', 16, 6, den=1.0, minu=9, share='chanfE')
+    c0, c1 = horn(0.75, 0.29, 0.003), horn(0.75, 0.70, 0.003)            # askı kayışı
+    tube('hornS', [c0, c0 * 0.7 + c1 * 0.3 + A(0, -0.075, -0.01), c0 * 0.3 + c1 * 0.7 + A(0, -0.085, -0.01), c1], [(0.0055, 0.0018)] * 2, 'glove', 6, 14, up=(1, 0, 0), e=4, den=1.0, minv=8, share='br_nose')
+
+    BONE = 'sancak'                                   # saptaki ara çubuktan aşağı dökülen kırlangıç kuyruklu sancak
+    O = PIVOT['sancak']
+    W2, H = 0.205, 0.86
+
+    def cloth(u, v):                                  # u: aşağı (flamanın boyu), v: sağa
+        s = v * 2 - 1
+        z = -0.020 - H * u * (1 - 0.20 * (1 - abs(s)) ** 1.2 * u ** 3)
+        return O + A(s * W2 * (1 - 0.04 * u), 0.034 + (0.010 + 0.016 * u) * math.sin(s * 5.2 + u * 3.0) + 0.010 * math.sin(u * 8), z)
+    grid('sancakC', cloth, 20, 12, 'pennon', solid=0.0018, out=(0, -1, 0), den=1.0, minu=14, minv=8, sheen=160, share='pennon',
+         skin=lambda q: ('sancak', 'sancak', 0.0, min(1, max(0, (O[2] - q[2]) / H)) ** 1.4))
+    tube('sancakR', [O + A(-W2 - 0.035, 0.030, 0), O + A(0, 0.030, 0.004), O + A(W2 + 0.035, 0.030, 0)], 0.0088, 'shaft', 10, 8, den=1.0, share='thigh1')
+    for sx in (-1, 1):
+        ball(f'sancakK{sx}', O + A(sx * (W2 + 0.040), 0.030, 0), 0.0165, 'trim', 10, 7, den=1.0, share='chanfE')
+        tube(f'sancakI{sx}', [O + A(sx * W2 * 0.8, 0.030, 0.004), O + A(sx * W2 * 0.4, 0.024, 0.060), O + A(0, 0.020, 0.105)], 0.0032, 'leather', 5, 8, den=1.0, share='br_nose')
+    lathe('sancakH', [(0.0215, 0.020), (0.0265, 0.010), (0.0265, -0.010), (0.0215, -0.020)], frame(O, (0, 0, 1)), 'trim', 16, 4, den=1.0, minu=9, share='chanfE')
+
+
 def build_parts(q):
     global Q
     Q = q
     PARTS.clear()
-    build_horse(); build_seat(); build_arm('R'); build_arm('L'); build_lance(); build_shield()
+    build_horse(); build_seat(); build_arm('R'); build_arm('L'); build_lance(); build_shield(); build_items()
     return list(PARTS)
 
 
@@ -1310,7 +1353,9 @@ IDLE = dict(
     gx=0.350, gy=0.53, gz=-0.262, az=4, el=44, sl=0,                # sağ
     wx=-0.215, wy=0.51, wz=-0.365, faz=28, fel=3, fro=-26,          # sol
     bx=0, by=0, bz=0, bp=0, byaw=0, br=0,                           # iki kol birlikte (göz çevresinde): konum, yunuslama, sapma, yalpa
-    nk=0, nkz=0, nr=0, hd=0, hdz=0, eL=0, eR=0, rz=0, rp=0, rr=0)   # at: boyun kaldır/dön/yatır, baş, kulaklar, gövde yükselme/yunuslama/yalpa
+    nk=0, nkz=0, nr=0, hd=0, hdz=0, eL=0, eR=0, rz=0, rp=0, rr=0,   # at: boyun kaldır/dön/yatır, baş, kulaklar, gövde yükselme/yunuslama/yalpa
+    eb=0, gw=0,                                                     # yetenek: sağ dirsek omuz hizasına kalkar (0..1), avuç sapa döner (0..1)
+    sf=0, sx=-0.40, sy=0.36, sz=-0.50, saz=14, sel=-16, sro=-20)    # kalkan kayışından eyere asılır (0..1) ve orada durduğu yer
 COUCH = dict(gx=0.275, gy=0.43, gz=-0.215, az=-0.5, el=3.0)
 BLOCK = dict(wx=0.010, wy=0.455, wz=-0.330, faz=74, fel=10, fro=-8, gx=0.345, gy=0.36, gz=-0.225, az=9, el=17)
 
@@ -1465,6 +1510,152 @@ CLIPS = {
 }
 
 
+# ---------------------------------------------------------------- yetenek klipleri (docs/YETENEK_SOZLESMESI.md §7-8; adlar ability_contract.js)
+# Vuruş anı (hit) sunucudaki hazırlık süresidir (wind). Anahtarlar SANİYE ile yazılır. EK alanları klibin başlığına gider:
+#   apex: gerilmenin tepesi (onay gecikirse el burada bekler) · horn / sancak / nolance: eşyanın göründüğü (mızrağın olmadığı) aralık, hepsi 0..1
+EK = {}
+FPS = 56
+
+
+def skill(name, dur, hit, apex, keys, drag=None, shake=None, **ek):
+    """shake(t, poz) → poz: anahtarların üstüne titreme / nefes"""
+    f = keyed([(t / dur, d) for t, d in keys], drag)
+    CLIPS[name] = (max(18, round(dur * FPS)) + 1, dur, False, round(hit / dur, 4), f if shake is None else lambda u: shake(u * dur, f(u)))
+    EK[name] = {'apex': round(apex / dur, 4), **{k: [round(x / dur, 4) for x in v] for k, v in ek.items()}}
+
+
+def env(t, a, b, c, d):                               # a..b yükselir, c..d söner
+    ss_ = lambda x: (lambda k: k * k * (3 - 2 * k))(min(1, max(0, x)))
+    return ss_((t - a) / (b - a)) * (1 - ss_((t - c) / (d - c)))
+
+
+# Aslan Narası: çök, mızrağı göğe fırlat, kalkanı aç; göğüs tepede titrer
+skill('roarRaise', 1.35, 0.20, 0.20, [
+    (0.00, END),
+    (0.075, {**G_(0.345, 0.43, -0.300, 11, 25), **B_(bz=-0.020, bp=-1.8, by=0.012, br=0.8, nk=-6, hd=4, rp=-1.6, wx=-0.150, wy=0.46, wz=-0.345, faz=36, eL=-18, eR=-18)}),
+    (0.20, {**G_(0.330, 0.500, -0.030, 12, 63), **B_(bz=0.018, bp=2.2, by=-0.012, br=-1.6, eb=0.15, nk=11, hd=-8, rp=5.0, rz=0.032, wx=-0.275, wy=0.51, wz=-0.245, faz=15, fel=16, fro=-40, eL=-30, eR=-30)}),
+    (0.275, {**G_(0.326, 0.505, 0.004, 13, 69), **B_(bz=0.026, bp=2.9, br=-2.0, nk=14, rp=6.0, rz=0.038, wx=-0.290, wz=-0.232, faz=12, fro=-45)}),
+    (0.42, {**G_(0.330, 0.498, -0.016, 12, 64), **B_(bz=0.018, bp=2.0, br=-1.4, nk=11, rp=4.8, wx=-0.275, wz=-0.245, faz=15, fro=-40)}),
+    (0.80, {**G_(0.332, 0.495, -0.020, 12, 62), **B_(bz=0.014, bp=1.5, br=-1.0, nk=8, hd=-5, rp=3.0, rz=0.018, wx=-0.265, wz=-0.255, faz=17, fro=-36)}),
+    (1.08, {**G_(0.335, 0.510, -0.255, 9, 29), **B_(bz=-0.008, bp=-0.5, br=0.2, eb=0, nk=-3, hd=2, rp=-0.8, rz=-0.006, wx=-0.165, wy=0.495, wz=-0.330, faz=30, fel=3, fro=-22, eL=-6, eR=-6)}),
+    (1.35, END)], drag=dict(el=0.02, hd=0.02),
+    shake=lambda t, p: (lambda k: add(p, gz=0.010 * k * S(t * 7.5), el=2.0 * k * S(t * 7.5 - .15), wz=0.006 * k * S(t * 7.5 - .1), bz=0.003 * k * S(t * 7.5), br=0.5 * k * S(t * 5)))(env(t, 0.26, 0.36, 0.62, 0.90)))
+
+# Kalkan Duvarı: omuz geri, sonra bütün gövdeyle kalkanı öne çarp; seker, siperde bir an durur
+skill('shieldBash', 0.85, 0.15, 0.085, [
+    (0.00, END),
+    (0.085, {**G_(0.345, 0.44, -0.235, 10, 27), **B_(wx=-0.150, wy=0.330, wz=-0.300, faz=60, fel=4, fro=-14, byaw=-4, by=-0.030, bp=1.0, br=1.4, nk=3, rp=1.2, eL=-14, eR=-14)}),
+    (0.150, {**G_(0.350, 0.34, -0.235, 12, 20), **B_(wx=0.015, wy=0.600, wz=-0.262, faz=80, fel=12, fro=-8, byaw=4, by=0.045, bz=-0.008, bp=-1.6, br=-1.6, nk=-5, hd=4, rp=-1.8, eL=-24, eR=-24)}),
+    (0.190, {**G_(0.352, 0.33, -0.235, 12, 18), **B_(wx=0.028, wy=0.622, wz=-0.258, faz=83, fel=13, byaw=5, by=0.052, br=-1.9)}),
+    (0.270, {**G_(0.350, 0.36, -0.230, 11, 20), **B_(wx=0.010, wy=0.520, wz=-0.296, faz=77, fel=9, fro=-6, byaw=1.5, by=0.012, bp=0.4, br=0.4, nk=-1, rp=0.4)}),
+    (0.360, {**G_(0.348, 0.38, -0.230, 10, 21), **B_(wx=0.006, wy=0.540, wz=-0.300, faz=76, fel=11, fro=-8, byaw=2, by=0.018, bp=-0.2, br=-0.2, rp=0)}),
+    (0.520, {**G_(0.345, 0.42, -0.232, 10, 25), **B_(wx=-0.045, wy=0.515, wz=-0.312, faz=66, fel=9, fro=-12, byaw=1, by=0.008, bp=0, br=0, nk=0, hd=0)}),
+    (0.85, END)])
+
+# Yer Sarsan Darbe: at toplanıp ön ayaklarını kaldırır, mızrak omzun üstüne çıkar; ikisi birden iner. Uç saplı kalır, sökülür
+skill('quakeSlam', 1.25, 0.35, 0.275, [
+    (0.00, END),
+    (0.10, {**G_(0.340, 0.44, -0.290, 9, 24), **B_(bz=-0.024, bp=-1.6, by=0.010, nk=-7, hd=5, rp=-2.4, rz=-0.014, wx=-0.160, wy=0.46, wz=-0.340, eL=-22, eR=-22)}),
+    (0.235, {**G_(0.300, 0.400, 0.020, 6, 32), **B_(bz=0.030, bp=2.8, by=-0.030, br=1.8, eb=0.75, gw=0.6, nk=9, hd=-9, rp=12.5, rz=0.055, wx=-0.200, wy=0.42, wz=-0.300, faz=26, fel=8, fro=-30, eL=-30, eR=-30)}),
+    (0.275, {**G_(0.298, 0.385, 0.034, 5, 30), **B_(sl=0, bz=0.034, bp=3.0, by=-0.034, br=2.0, eb=0.8, gw=0.7, nk=11, rp=14.0, rz=0.060)}),
+    (0.350, {**G_(0.335, 0.520, -0.115, -3, -40), **B_(sl=0.40, bz=-0.022, bp=-1.4, by=0.045, br=-1.0, eb=0.5, gw=0.9, nk=-9, hd=7, rp=-4.5, rz=-0.040, wx=-0.170, wy=0.50, wz=-0.345, faz=34, fel=0, fro=-20)}),
+    (0.395, {**G_(0.333, 0.535, -0.150, -3, -42.5), **B_(sl=0.48, bz=-0.034, bp=-2.0, br=-1.3, eb=0.45, nk=-11, rp=-5.2, rz=-0.048, wz=-0.356)}),
+    (0.480, {**G_(0.334, 0.525, -0.132, -3, -41.5), **B_(sl=0.45, bz=-0.018, bp=-1.0, br=-0.7, nk=-6, hd=3, rp=-1.6, rz=-0.016, wz=-0.336)}),
+    (0.640, {**G_(0.334, 0.520, -0.126, -3, -41), **B_(sl=0.45, bz=-0.014, bp=-0.8, br=-0.5, eb=0.45, nk=-3, hd=1, rp=0.5, rz=0, eL=-16, eR=-16)}),
+    (0.780, {**G_(0.335, 0.400, -0.085, 1, -26), **B_(sl=0.32, bz=0.004, bp=0.6, by=-0.012, br=0.9, gw=0.7, eb=0.5, nk=1, rp=0.4)}),
+    (1.000, {**G_(0.335, 0.480, -0.225, 9, 26), **B_(sl=0, bz=0, bp=0, by=0, br=0.2, gw=0, eb=0, nk=0, hd=0, rp=0, wx=-0.165, wy=0.50, wz=-0.315, faz=30, fel=4, fro=-24, eL=0, eR=0)}),
+    (1.25, END)], drag=dict(hd=0.02),
+    shake=lambda t, p: add(p, gz=0.006 * env(t, .35, .36, .38, .62) * S(t * 17), el=0.9 * env(t, .35, .36, .38, .62) * S(t * 17 + .2)))
+
+# Hücum Borusu: el eyere iner (kalkan orada asılı kalır), boruyu alıp ağza götürür; nefes boyunca boru hafif kalkar
+skill('hornBlow', 1.45, 0.25, 0.25, [
+    (0.00, {**END}),
+    (0.095, {**G_(0.340, 0.50, -0.245, 9, 36), **B_(wx=-0.270, wy=0.290, wz=-0.520, faz=10, fel=-24, fro=10, br=-1.6, bz=-0.010, byaw=-1.5, nk=-2)}),
+    (0.120, {**B_(wx=-0.270, wy=0.270, wz=-0.520, faz=16, fel=-16, fro=30, sf=1)}),
+    (0.250, {**G_(0.345, 0.50, -0.235, 10, 40), **B_(wx=-0.118, wy=0.214, wz=-0.194, faz=74, fel=47, fro=81, br=0.6, bz=0.004, by=0.0, byaw=0, bp=0, nk=5, hd=-3, rp=1.0, eL=8, eR=8)}),
+    (0.320, {**G_(0.346, 0.50, -0.230, 10, 42), **B_(wx=-0.115, wy=0.221, wz=-0.180, faz=75, fel=50, fro=83, bp=0.5, br=0.8, bz=0.002, nk=7)}),
+    (0.860, {**G_(0.345, 0.50, -0.232, 10, 41), **B_(wx=-0.116, wy=0.218, wz=-0.184, faz=74.7, fel=49, fro=82.4, bp=0.2, br=0.5, bz=0.000, nk=4, hd=-1, rp=0.3)}),
+    (0.960, {**B_(wx=-0.122, wy=0.212, wz=-0.200, fel=45, fro=79, bp=0, bz=-0.002, eL=0, eR=0)}),
+    (1.120, {**G_(0.340, 0.51, -0.240, 9, 36), **B_(wx=-0.270, wy=0.270, wz=-0.520, faz=16, fel=-16, fro=30, sf=1, br=-0.8, nk=0, hd=0, rp=0)}),
+    (1.160, {**B_(wx=-0.270, wy=0.290, wz=-0.510, faz=12, fel=-22, fro=10, sf=1)}),
+    (1.270, {**B_(sf=0)}),
+    (1.45, END)],
+    shake=lambda t, p: (lambda k: add(p, wz=0.0022 * k * S(t * 8), fel=0.7 * k * S(t * 8), bz=0.0015 * k * S(t * 4), el=0.5 * k * S(t * 4)))(env(t, 0.26, 0.34, 0.80, 0.95)),
+    horn=(0.115, 1.135))
+
+# Yarma Hücumu: mızrak koltuk altına yatar, gövde öne kapanır; dalış boyunca (0,6 sn) kilitli kalır
+C_ = {**G_(0.262, 0.455, -0.200, -1.4, 2.2)}
+skill('chargeCouch', 1.10, 0.10, 0.10, [
+    (0.00, END),
+    (0.045, {**G_(0.320, 0.420, -0.205, 3, 20), **B_(by=-0.014, bz=0.004, nk=3, rp=1.2)}),
+    (0.100, {**C_, **B_(by=0.030, bz=-0.022, bp=-1.0, br=-1.2, nk=-9, hd=6, rp=-1.6, eL=-30, eR=-30, wx=-0.120, wy=0.500, wz=-0.300, faz=46, fel=6, fro=-18)}),
+    (0.150, {**C_, 'gy': 0.475, 'el': 1.0, **B_(by=0.040, bz=-0.028, bp=-1.4, br=-1.5, nk=-11)}),
+    (0.260, {**C_, **B_(by=0.032, bz=-0.022, bp=-1.0, br=-1.1, nk=-9)}),
+    (0.620, {**C_, 'gy': 0.465, **B_(by=0.036, bz=-0.022, bp=-1.0, br=-1.1, nk=-8, hd=5, rp=-1.2, wx=-0.120, wy=0.500, wz=-0.300, faz=46, fel=6, fro=-18, eL=-30, eR=-30)}),
+    (0.720, {**G_(0.275, 0.410, -0.205, -0.5, 6), **B_(by=-0.006, bz=-0.004, bp=0.6, br=0.4, nk=2, hd=0, rp=0.8)}),
+    (0.900, {**G_(0.325, 0.485, -0.232, 7, 29), **B_(by=0, bz=0, bp=0, br=0.1, nk=0, rp=0, eL=-6, eR=-6, wx=-0.165, wy=0.50, wz=-0.315, faz=30, fel=4, fro=-24)}),
+    (1.10, END)],
+    shake=lambda t, p: (lambda k: add(p, gz=0.007 * k * S(t * 4), el=0.9 * k * S(t * 4 - .15), az=0.4 * k * S(t * 4 - .3), wz=0.006 * k * S(t * 4 - .1), bz=0.003 * k * S(t * 4)))(env(t, 0.10, 0.22, 0.52, 0.70)))
+
+# Gök Mızrağı: üç parça. HOLD_ üçünün ortak pozudur (parçalar birbirine tam oturur)
+HOLD_ = {**G_(0.300, 0.330, -0.030, -3.2, 2.2), **B_(eb=1, gw=1, byaw=4, by=-0.030, bz=0.010, bp=0.8, br=2.4, nk=2, wx=-0.150, wy=0.555, wz=-0.270, faz=32, fel=12, fro=-30, eL=-12, eR=-12)}
+skill('spearReady', 0.30, 0.30, 0.30, [
+    (0.00, END),
+    (0.080, {**G_(0.352, 0.430, -0.265, 10, 25), **B_(bz=-0.014, bp=-0.8, byaw=1)}),
+    (0.210, {**G_(0.330, 0.340, -0.050, 0, 12), **B_(eb=0.8, gw=0.8, byaw=3.5, by=-0.024, bz=0.012, br=2.0)}),
+    (0.260, {**HOLD_, 'gy': 0.310, 'gz': -0.020, 'el': 1.2, 'byaw': 5, 'by': -0.036}),
+    (0.300, HOLD_)])
+TREM = lambda p, t, k: add(p, gz=0.0022 * k * S(t * 9) + 0.004 * k * S(t / 1.6), gy=0.003 * k * S(t / 1.6 + .2), gx=0.0012 * k * S(t * 11.25), el=0.35 * k * S(t * 9 + .2) + 0.5 * k * S(t / 1.6 + .1),
+                           az=0.22 * k * S(t * 11.25 + .3), byaw=0.6 * k * S(t / 1.6 - .1), wz=0.003 * k * S(t / 1.6 - .2), fel=0.7 * k * S(t / 1.6 - .25))
+CLIPS['spearHold'] = (64, 1.6, True, None, lambda u: TREM({**IDLE, **HOLD_}, u * 1.6, 1.0))
+skill('spearThrow', 1.70, 0.13, 0.075, [
+    (0.00, HOLD_),
+    (0.075, {**HOLD_, 'gx': 0.330, 'gy': 0.215, 'gz': 0.010, 'el': 3.4, 'byaw': 9, 'by': -0.050, 'br': 3.2, 'bz': 0.014, 'wy': 0.575, 'nk': 3, 'rp': 0.8}),
+    (0.130, {**G_(0.215, 0.660, 0.000, -3.0, -1.0), **B_(eb=0.7, gw=1, byaw=-3, by=0.045, bz=-0.004, bp=-1.6, br=-2.2, nk=-4, rp=-1.4, wx=-0.190, wy=0.440, wz=-0.320, faz=24, fel=2, fro=-22)}),
+    (0.185, {**G_(0.130, 0.665, -0.130, -8, -20), **B_(eb=0.45, gw=1, byaw=-7, by=0.058, bz=-0.014, bp=-2.4, br=-3.2)}),
+    (0.300, {**G_(0.110, 0.540, -0.330, -14, -38), **B_(eb=0.1, gw=0.8, byaw=-7, by=0.040, br=-2.4, nk=-1)}),
+    (0.480, {**G_(0.300, 0.330, -0.560, 40, 10), **B_(eb=0, gw=0, byaw=0, by=0, bz=-0.004, bp=0, br=0.6, nk=0, rp=0, wx=-0.165, wy=0.50, wz=-0.315, faz=30, fel=4, fro=-24)}),
+    (0.900, {**G_(0.420, 0.220, -0.680, 78, 30), **B_(br=1.2)}),
+    (1.130, {**G_(0.430, 0.240, -0.640, 74, 32), **B_(br=1.4)}),
+    (1.300, {**G_(0.385, 0.430, -0.330, 34, 44), **B_(br=-0.6)}),
+    (1.440, {**G_(0.332, 0.530, -0.216, 7, 39), **B_(br=-0.3)}),
+    (1.70, END)], nolance=(0.135, 1.13))
+
+# Sancak: mızrağın sapındaki sancak açılır, direk kalkar ve avuçtan kayarak atın sağına saplanır; sonra yalın mızrak geri çekilir
+skill('bannerPlant', 1.30, 0.30, 0.225, [
+    (0.00, END),
+    (0.070, {**G_(0.345, 0.43, -0.300, 9, 30), **B_(bz=-0.018, bp=-1.2, br=0.6)}),
+    (0.195, {**G_(0.345, 0.560, -0.020, 9, 74), **B_(sl=-0.55, bz=0.020, bp=1.8, br=-1.6, by=-0.010, eb=0.2, nk=5, hd=-3, rp=1.6, wx=-0.190, wy=0.48, wz=-0.330)}),
+    (0.225, {**G_(0.345, 0.560, 0.000, 9, 76), **B_(sl=-0.58, bz=0.024, bp=2.0, br=-1.8)}),
+    (0.300, {**G_(0.350, 0.590, -0.330, 7, 82), **B_(sl=-0.66, bz=-0.036, bp=-2.6, br=2.2, by=0.030, eb=0, nk=-5, hd=3, rp=-1.4, rz=-0.012)}),
+    (0.340, {**G_(0.350, 0.592, -0.352, 7, 83), **B_(bz=-0.042, bp=-3.0, br=2.6)}),
+    (0.430, {**G_(0.350, 0.588, -0.336, 7, 82), **B_(sl=-0.66, bz=-0.026, bp=-1.6, br=1.4, nk=-1, hd=0, rp=0, rz=0)}),
+    (0.600, {**G_(0.350, 0.580, -0.325, 8, 80), **B_(sl=-0.64, bz=-0.018, bp=-1.0, br=0.9, by=0.020)}),
+    (0.820, {**G_(0.345, 0.520, -0.180, 10, 62), **B_(sl=-0.28, bz=0.004, bp=0.4, br=-0.4, by=0)}),
+    (1.020, {**G_(0.336, 0.515, -0.245, 9, 31), **B_(sl=0, bz=0, bp=0, br=0.1, nk=0, wx=-0.165, wy=0.50, wz=-0.315)}),
+    (1.30, END)],
+    shake=lambda t, p: add(p, el=1.2 * env(t, .30, .31, .33, .60) * S(t * 14), az=1.0 * env(t, .30, .31, .33, .60) * S(t * 14 + .25)),
+    sancak=(0.06, 0.17, 0.31, 0.43))
+
+# Kıyamet Darbesi: fren, şaha kalkış, mızrak göğe, tepede bir nefes, bütün ağırlıkla iniş, saplanıp kalma, toparlanma
+skill('doomRear', 2.20, 1.10, 0.985, [
+    (0.00, END),
+    (0.150, {**G_(0.350, 0.410, -0.300, 11, 22), **B_(bz=-0.026, bp=-2.6, by=0.034, br=0.6, nk=8, hd=-14, rp=-3.6, rz=-0.030, wx=-0.150, wy=0.380, wz=-0.330, faz=34, fel=8, fro=-20, eL=-30, eR=-30)}),
+    (0.380, {**G_(0.345, 0.430, -0.120, 11, 48), **B_(bz=0.006, bp=1.0, by=-0.010, br=-0.6, eb=0.1, nk=4, hd=-16, rp=13, rz=0.050)}),
+    (0.620, {**G_(0.330, 0.480, 0.010, 10, 70), **B_(bz=0.026, bp=3.0, by=-0.030, br=-1.8, eb=0.25, nk=-1, hd=-10, hdz=3, nkz=2, rp=23, rz=0.080, wx=-0.235, wy=0.42, wz=-0.270, faz=20, fel=14, fro=-36, eL=-36, eR=-36)}),
+    (0.860, {**G_(0.320, 0.470, 0.045, 8, 78), **B_(bz=0.034, bp=3.6, by=-0.036, br=-2.2, eb=0.4, gw=0.3, nk=-2, hd=-13, hdz=-3, nkz=-2, rp=26, rz=0.090, wx=-0.245, wz=-0.262, faz=18, fel=16, fro=-40)}),
+    (0.985, {**G_(0.310, 0.420, 0.062, 7, 70), **B_(sl=0, bz=0.042, bp=4.4, by=-0.046, br=-1.0, eb=0.8, gw=0.7, nk=0, hd=-14, hdz=0, nkz=0, rp=25, rz=0.092)}),
+    (1.100, {**G_(0.335, 0.530, -0.110, -3, -40), **B_(sl=0.42, bz=-0.030, bp=-1.8, by=0.055, br=-1.2, eb=0.5, gw=0.9, nk=-11, hd=9, rp=-6.5, rz=-0.060, wx=-0.165, wy=0.50, wz=-0.350, faz=34, fel=-1, fro=-18)}),
+    (1.155, {**G_(0.332, 0.548, -0.158, -3, -43), **B_(sl=0.52, bz=-0.048, bp=-2.8, br=-1.7, eb=0.45, nk=-14, hd=10, rp=-7.4, rz=-0.070, wz=-0.362)}),
+    (1.270, {**G_(0.334, 0.532, -0.134, -3, -41.5), **B_(sl=0.47, bz=-0.026, bp=-1.4, br=-0.9, nk=-7, hd=4, rp=-1.8, rz=-0.020, wz=-0.340)}),
+    (1.480, {**G_(0.334, 0.525, -0.128, -3, -41), **B_(sl=0.46, bz=-0.020, bp=-1.0, by=0.045, br=-0.7, eb=0.45, gw=0.9, nk=-5, hd=2, rp=0.6, rz=0.004, eL=-18, eR=-18)}),
+    (1.680, {**G_(0.335, 0.400, -0.085, 1, -24), **B_(sl=0.32, bz=0.004, bp=0.6, by=-0.014, br=0.9, gw=0.7, eb=0.5, nk=2, hd=0, rp=0.4, rz=0)}),
+    (1.930, {**G_(0.336, 0.490, -0.228, 9, 28), **B_(sl=0, bz=0, bp=0, by=0, br=0.2, gw=0, eb=0, nk=0, rp=0, wx=-0.165, wy=0.50, wz=-0.315, faz=30, fel=4, fro=-24, eL=0, eR=0)}),
+    (2.20, END)], drag=dict(hd=0.015),
+    shake=lambda t, p: (lambda k, j: add(p, gz=0.005 * k * S(t * 9) + 0.007 * j * S(t * 16), el=1.1 * k * S(t * 9 + .2) + 1.1 * j * S(t * 16 + .2), rr=1.3 * k * S(t * 2.6), nk=1.6 * k * S(t * 5.2), hdz=2.2 * k * S(t * 3.4),
+                                                      wz=0.004 * k * S(t * 7), eL=6 * k * S(t * 6), eR=6 * k * S(t * 6 + .3)))(env(t, .40, .60, .86, .98), env(t, 1.10, 1.11, 1.14, 1.42)))
+
+
 def rx(a): c, s = math.cos(a), math.sin(a); return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
 def ry(a): c, s = math.cos(a), math.sin(a); return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
 def rz(a): c, s = math.cos(a), math.sin(a); return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
@@ -1509,7 +1700,7 @@ def solve(p):
     f = nrm(G - So + A(-0.05, 0.25, 0.10))
     for _ in range(12):
         upf = nrm(up - f * f[2])
-        Zh = nrm(D * 0.55 + upf * 0.45)
+        Zh = nrm(D * (0.55 + 0.45 * p['gw']) + upf * (0.45 - 0.45 * p['gw']))
         Rh = basis(f, Zh)
         Rh = np.stack([np.cross(nrm(f - Zh * f.dot(Zh)), Zh), nrm(f - Zh * f.dot(Zh)), Zh], 1)
         W = G - Rh @ G_OFF['R']
@@ -1519,7 +1710,8 @@ def solve(p):
         d = W - Sr; L = max(np.linalg.norm(d), 0.16); dn = d / np.linalg.norm(d)
         a = (L1 * L1 - L2 * L2 + L * L) / (2 * L)
         h = math.sqrt(max(0, L1 * L1 - a * a))
-        pole = nrm(A(0.62, -0.35, -0.70) - dn * np.dot((0.62, -0.35, -0.70), dn))
+        po = A(0.62, -0.35, -0.70) + A(0.38, 0.05, 0.75) * p['eb']
+        pole = nrm(po - dn * np.dot(po, dn))
         E = Sr + dn * a + pole * h
         f = nrm(f * 0.4 + nrm(W - E) * 0.6)
     M['uaR'] = (basis(E - Sr, up), Sr)
@@ -1535,6 +1727,12 @@ def solve(p):
     M['uaL'] = (basis(d, up), E - nrm(d) * L1)
     M['faL'], M['haL'] = (Rf, E), (Rf, W)
     M['shield'] = (Rf, W + Rf @ G_OFF['L'])
+    if p['sf'] > 0:
+        Ra, Ta = M['shield']
+        Rs = basis(dirv(p['saz'], p['sel']), up) @ ry(rad(p['sro']))
+        k = p['sf']
+        y = Ra[:, 1] * (1 - k) + Rs[:, 1] * k
+        M['shield'] = (basis(y, Ra[:, 2] * (1 - k) + Rs[:, 2] * k), Ta * (1 - k) + A(p['sx'], p['sy'], p['sz']) * k)
     for b in BONES[BONES.index('uaR'):N_ANIM]:
         R, T = M[b]
         M[b] = (RB @ R, RB @ T + TB)
@@ -1553,13 +1751,23 @@ def put_anim(pk):
                 t = (T - R @ PIVOT[b]) * SCALE
                 fr.append(np.c_[F3 @ R @ F3.T, F3 @ t])
             rows.append(fr)
-        info[name] = {'at': at, 'n': n, 'loop': loop, 'dur': dur, 'hit': hit}
+        info[name] = {'at': at, 'n': n, 'loop': loop, 'dur': dur, 'hit': hit, **EK.get(name, {})}
         at += n
     pk.put(NAME + '.anim', np.array(rows, np.float32))
     u = pk.meta['units'][NAME]
     piv = {k: [round(float(x), 5) for x in F3 @ v * SCALE] for k, v in PIVOT.items()}
     u.update(bones=BONES, parents=PARENT, animBones=N_ANIM, pivots=piv, frames=at, clips=info, speed={'walk': 2.0, 'run': 8.0},
              gait='idle walk gallop'.split(), bit=[[round(float(x), 5) for x in F3 @ (chain(HEAD, HEAD_R, 0.84, (0 if sx > 0 else 180) - sx * 28, 1.10) + A(sx * 0.012, -0.03, 0)) * SCALE] for sx in (-1, 1)])
+
+
+def base_pixels():
+    """--mesh: köşe rengi, yeniden pişirmeden var olan dokudan"""
+    import bpy
+    im = bpy.data.images.load(os.path.join(OUT, NAME + '_base.webp'))
+    if im.size[0] != SIZE: return None
+    a = np.empty(SIZE * SIZE * 4, np.float32)
+    im.pixels.foreach_get(a)
+    return np.round(a.reshape(SIZE, SIZE, 4)[:, :, :3] * 255).astype(np.uint8)
 
 
 def main():
@@ -1578,7 +1786,7 @@ def main():
         hi = build_parts(1.0)
         rects_i = pack_uv(hi, 5 if SIZE > 1024 else 3)
         rects = {p.name: rects_i[i] for i, p in enumerate(hi) if i in rects_i}
-        base = None if '--mesh' in ARGS else bake([p for p in hi if p.share == p.name], rects)
+        base = base_pixels() if '--mesh' in ARGS else bake([p for p in hi if p.share == p.name], rects)
         pk = Pack()
         pk.meta['units'] = {NAME: {'hi': geometry(pk, 'hi', 1.0, rects, base), 'lo': geometry(pk, 'lo', 0.5, rects, base)}}
     put_anim(pk)
@@ -1586,4 +1794,5 @@ def main():
     print(f'[fp] bitti {time.time() - t0:.1f}s')
 
 
-main()
+if __name__ == '__main__':
+    main()

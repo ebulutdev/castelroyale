@@ -164,9 +164,11 @@ export default {
     for (const ev of events) {
       switch (ev.type) {
         case 'wolfRaid': if (ev.targetPlayerId === me) store.onWolfRaid?.(ev); break;
-        case 'underAttack': if (ev.ownerId === me) store.onUnderAttack?.(ev); break;
+        case 'underAttack': store.onUnderAttack?.(ev); break;
+        case 'structDestroyed': store.onStructFall?.(ev); break;
         case 'zoneChanged': store.onZoneChanged?.(ev); break;
         case 'finale': store.onFinale?.(ev); break;
+        case 'cast': if (ev.ab === 'doom' && ev.ownerId !== me) store.onFoeUlt?.(ev); break;
         case 'heroDown': if (ev.ownerId === me) this._fpLast.push(ev); break;   // aynı pakette index.js çıkışı başlatır
         case 'death': if (ev.o === me && isHeroKind(ev.kind)) this._fpLast.push(ev); break;
         case 'allianceProposed': case 'allianceFormed': case 'allianceBroken': case 'allianceRejected':

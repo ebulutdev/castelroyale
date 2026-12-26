@@ -1,16 +1,18 @@
 // Birinci şahıs arayüzü. Bütün düğümler init'te bir kez kurulur (sabit havuz); karede yalnız transform/opacity yazılır,
 // yazı ve sınıflar değer değişince değişir. Ölçü okuma (layout) yalnız girişte ve pencere boyu değişince.
 //
-// Tazeleme: nişan, pusula, yön yayları her kare · hedef listesi, tehdit yönleri ve pusula işaretleri paketle (10 Hz)
-//           küçük harita 5 Hz (aradaki kareler tuvali kaydırır, takılma görünmez).
+// Tazeleme: nişan, yön çubuğu, yön yayları her kare · hedef listesi, tehdit yönleri ve yön hedefleri paketle (10 Hz)
+//           küçük harita 5 Hz (aradaki kareler tuvali kaydırır, takılma görünmez), büyük harita (M) açıkken 5 Hz.
+// Renk dili üçünde de aynı: altın benim, yeşil müttefik, kırmızı düşman, mor kurt ini.
 // Vurulan yerin üstündeki hasar sayıları sahnenin içindedir (juice.js).
 import { fp, MODE, on, emit } from './state.js';
-import { lx2x, ly2z, x2lx, z2ly, grid2x, grid2z, facingFromYaw, LX } from './coords.js';
+import { lx2x, ly2z, x2lx, z2ly, grid2x, grid2z, facingFromYaw, LX, LY } from './coords.js';
 import { hypot } from './mathpool.js';
 import { loadPack } from './pack.js';
 import { store } from '../store.js';
 import { compute, nextFrame } from './jobs.js';
 import { pressSkill } from './input.js';
+import { HERO, BASIC, TACTIC, ULT, ULT_MAX, FP_CAPS, FP_MOUSE } from './ability_contract.js';
 
 const DIR = new URL('../../assets/fp/', import.meta.url).href;
 const DEG = 180 / Math.PI, RAD = Math.PI / 180;
@@ -25,11 +27,13 @@ const SEASON_PATHS = {
 };
 const STRUCTS = { 1: 'Ahşap duvar', 2: 'Taş duvar', 3: 'Okçu kulesi', 4: 'Ateş kulesi', 5: 'Çift kule', 6: 'Mancınık', 11: 'Atlı kampı', 12: 'Okçu kampı', 13: 'Maden', 14: 'Aşevi', 15: 'Gözcü kulesi', 16: 'Oduncu', 17: 'Karakol', 99: 'Kale' };
 // Üçüncü alan 1: kısa listede de görünür. Yeteneklerin ve ordu emirlerinin tuşu kendi düğmesinde yazar
-const TIPS = [['WASD', 'Yürü'], ['Shift', 'Koş'], ['Sol tık', 'Saldır'], ['Sağ tık', 'Kalkan', 1], ['Sağ + Sol', 'Ağır vuruş', 1], ['[ ]', 'Fare hızı'], ['ESC', 'Kuşbakışı', 1]];
+const TIPS = [['WASD', 'Yürü'], ['Shift', 'Koş'], ['Sol tık', 'Saldır'], ['Sağ tık', 'Kalkan', 1], ['Sağ + Sol', 'Ağır vuruş', 1], ['V basılı', 'Mızrak nişanı', 1], ['M', 'Harita', 1], ['[ ]', 'Fare hızı'], ['ESC', 'Kuşbakışı', 1]];
 const TIPS_KEY = 'kule_fp_tips';      // kaç kez girildi: ilkinde tam liste, sonra kısası
-// Yetenek çubuğu: tuş sırası klavyedeki gibi. Sunucunun tanımadığı yeteneğin yuvası gizlidir
-const HERO = 'commander';
-const SKILLS = [['warcry', 'Q', 'Nara'], ['shieldwall', 'E', 'Duvar'], ['quake', 'R', 'Darbe'], ['rally', 'F', 'Boru'], ['breach', 'G', 'Yarma']];
+// Yetenek çubuğu: 5 temel · 2 taktik · ulti mührü (ability_contract.js). Sunucunun tanımadığı yeteneğin yuvası gizlidir
+const NAMES = { warcry: 'Nara', shieldwall: 'Duvar', quake: 'Darbe', rally: 'Boru', breach: 'Yarma', spear: 'Mızrak', banner: 'Sancak', doom: 'Kıyamet' };
+// Simge dosyası yoksa yerine çizilen (20'lik kutu)
+const GLYPHS = { spear: 'M4 16L13.5 6.5M16.5 3.5L15.4 8.6L11.4 4.6Z', banner: 'M6 17.5V3M6 3.8H15.5L13 7.2L15.5 10.6H6', doom: 'M10 2.5V9M7 6.2L10 9.2L13 6.2M3 12.5L7 13.6L8.6 17M17 12.5L13 13.6L11.4 17M10 12V15' };
+const RING = 2 * Math.PI * 43;        // mührün dolum halkası (100'lük kutu)
 // Ordu emirleri (server/heroes/fp_orders.js) ve emri alacak sınıf. Tuşları input.js okur: C, 1–7, T; Tab imleçle tıklatır
 const ORDERS = [
   ['follow', 'C', 'Beni Takip Et', 'Ordu sen nereye gidersen arkandan gelir; yeniden basınca bırakır',
@@ -52,9 +56,10 @@ const ORDERS = [
 const KINDS = [['all', 'Tümü'], ['infantry', 'Piyade'], ['archer', 'Okçu'], ['cavalry', 'Atlı']];
 const ORDER_GAP = 135;                // ms: sunucu saniyede en çok 8 emir alır
 
-const COMP_DEG = 150;                 // pusulanın gösterdiği açı
-const SEAM = 8;                       // şeritte 0° bu kadar içeridedir: K harfi dikiş yerinde kesilmesin
-const MAP_R = 34;                     // küçük haritanın yarıçapı (m)
+const COMP_DEG = 150;                 // yön çubuğunun gösterdiği açı
+const SEAM = 20;                      // şeritte 0° bu kadar içeridedir: KUZEY yazısı dikiş yerinde kesilmesin
+const MAP_R = 45;                     // küçük haritanın yarıçapı (m)
+const DANGERS = 2;                    // aynı anda gösterilen, görüş dışındaki hazırlık
 const MAX_FOE = 160, MAX_MARK = 48, ARCS = 4, ROWS = 6, ROW_MS = 5200;
 const AIM_R = 22;                     // m: nişanın ucundaki düşman bu uzaklığa kadar "menzil dışı" diye gösterilir
 const WEDGES = 12, NEAR_FOE = 13;     // çevredeki tehdit: 30°'lik dilimler, bu uzaklıktan (m) yakındaki düşmanlar
@@ -70,18 +75,20 @@ let foeN = 0, aimD = 0;                // aimD: nişanın ucundaki düşmana uza
 const wD = new Float32Array(WEDGES), wA = new Float32Array(WEDGES), wHot = new Uint8Array(WEDGES);
 const wOp = new Uint8Array(WEDGES), wRot = new Int16Array(WEDGES).fill(-1), wCls = new Uint8Array(WEDGES);
 let wedges = 0;                        // görünen dilim sayısı
-// Pusula işaretleri. tür: 0 düşman, 1 dost, 2 kendi kalem, 3 müttefik kale, 4 düşman kale, 5 in
+// Kaleler ve inler. tür: 2 kendi kalem, 3 müttefik kale, 4 düşman kale, 5 in
 const mkX = new Float32Array(MAX_MARK), mkZ = new Float32Array(MAX_MARK), mkT = new Uint8Array(MAX_MARK);
 let mkN = 0;
+// Yön çubuğundaki hedefler: kendi kalem, en yakın düşman kalesi, en yakın in. Görüş dışındaki, çubuğun ucunda okla bekler
+const GOALS = [[2, 'own', 'Kalen'], [4, 'foe', 'Düşman kalesi'], [5, 'den', 'Kurt ini']];
+const goals = GOALS.map(([t]) => ({ t, el: null, num: null, on: false, x: 0, z: 0, at: 0, px: 0, wrote: NaN, shown: false, side: 0, look: false, m: -1 }));
+const order = [];                      // görünen hedefler, soldan sağa
 // Çevre: yapılar yerinden oynamaz, 800'ünü her pakette ve haritada taramak yerine saniyede bir çevredekiler ayıklanır
 const AROUND = 58;                    // m: haritanın köşesi (40) + bir saniyede alınan yol
 const forts = [], around = [], crowd = [];
 let structs = null, aroundAt = 0;
-const bins = new Uint8Array(120);     // 3°'lik dilim başına tek birlik işareti: kalabalıkta şerit dolup taşmasın
-const MARK_NAME = ['', '', 'Kalen', 'Müttefik kalesi', 'Düşman kalesi', 'Kurt ini'];
-
 // Olay havuzları
 const arcs = Array.from({ length: ARCS }, () => ({ el: null, at: -1, a: 0, k: 1, op: 0, rot: -1 }));
+const dangers = Array.from({ length: DANGERS }, () => ({ el: null, until: -1, unit: null, x: 0, z: 0, on: false, rot: -1 }));
 const rows = Array.from({ length: ROWS }, () => ({ el: null, sw: null, txt: null, at: -1, slot: -1 }));
 // Son paketlerin birim ve yapı listeleri: devrilenin adı, paketten düşmüş olsa da bulunur
 const PAST = 5, past = new Array(PAST).fill(null), pastS = new Array(PAST).fill(null);
@@ -95,20 +102,36 @@ let skillCfg = null, pressId = '', pressAt = -1e9, answered = -1;     // son bas
 const armyN = new Int32Array(4), trailN = new Int32Array(4);
 let kindI = 0, orderAt = 0;
 const orderEv = { order: '', filter: 'all', count: 0, following: true, x: 0, y: 0 };
-let lastYaw = NaN, marksDirty = true, mapAt = 0, mapX = 0, mapZ = 0, lastMx = NaN, lastMz = NaN, tipsUntil = 0, unlockedAt = 0;
+let lastYaw = NaN, marksDirty = true, mapAt = 0, mapX = 0, mapZ = 0, lastMx = NaN, lastMz = NaN, tipsUntil = 0, tipsAt = 0, unlockedAt = 0;
 
+const CASTLE = 'M-8 8V-7H-4.5V-4H-1.8V-7H1.8V-4H4.5V-7H8V8H2.5V3A2.5 2.5 0 0 0 -2.5 3V8Z', DEN = 'M-8 7C-8 -1 -5 -7 0 -7C5 -7 8 -1 8 7H5L3 1L1 7H-1L-3 1L-5 7Z';
+const shapeSvg = (d) => `<svg viewBox="-10 -10 20 20"><path d="${d}"/></svg>`;
+const goal = ([, id, name]) => `<div class="fh-goal ${id}">${shapeSvg(id === 'den' ? DEN : CASTLE)}<p><span>${name}</span><b></b></p></div>`;
+const ARROW = '<path d="M0 -17L12 13L0 6.5L-12 13Z" fill="#fffdf4" stroke="#16100a" stroke-width="3" stroke-linejoin="round"/>';
+const LEGEND = [['me', ARROW.replace('stroke-width="3"', 'stroke-width="4"'), 'Sen', '-20 -20 40 40'], ['own', CASTLE, 'Kalen'], ['foe', CASTLE, 'Düşman kalesi'], ['ally', CASTLE, 'Müttefik kalesi'], ['den', DEN, 'Kurt ini'], ['unit', 'M0 -5A5 5 0 1 0 0 5A5 5 0 1 0 0 -5Z', 'Asker']];
+const legend = ([id, d, name, box]) => `<span class="${id}">${box ? `<svg viewBox="${box}">${d}</svg>` : shapeSvg(d)}${name}</span>`;
 const svgIcon = (d) => `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 const two = (d) => `<path class="o" d="${d}"/><path class="l" d="${d}"/>`;
-const skill = ([id, key, name]) => `<div class="fh-ab off" data-id="${id}"><div class="m"><img src="assets/ui/ab_${id}.webp" alt=""><i class="cd"></i><b></b><i class="act"></i><i class="rdy"></i><i class="nope"></i></div><p><kbd>${key}</kbd><span>${name}</span></p></div>`;
+const label = (id) => `<p><kbd>${FP_CAPS[id]}</kbd><span>${NAMES[id]}</span></p>`;
+/** Yan fare tuşu ipucu: farenin sol yanındaki iki düğmeden hangisi (1 arkadaki, 2 öndeki) */
+const sideKey = (id) => {
+  const n = Object.keys(FP_MOUSE).findIndex((k) => FP_MOUSE[k] === id);
+  return n < 0 ? '' : `<em class="yan" title="${n + 1}. yan fare tuşu"><svg viewBox="0 0 16 20"><rect x="3" y="1" width="12" height="18" rx="6"/><path d="M9 1V7"/><path class="${n ? '' : 'v'}" d="M3 10.6V14"/><path class="${n ? 'v' : ''}" d="M3 5.4V8.8"/></svg>${n + 1}</em>`;
+};
+const skill = (id) => `<div class="fh-ab off" data-id="${id}"><div class="m"><img src="assets/ui/ab_${id}.webp" alt=""><i class="cd"></i><b></b><i class="act"></i><i class="rdy"></i><i class="nope"></i>${sideKey(id)}</div>${label(id)}</div>`;
+/** Ulti mührü: halka savaştıkça dolar (stroke-dashoffset; saydam öğede konik degrade ekran kartını tutuyordu) */
+const seal = (id) => `<div class="fh-ab ulti off" data-id="${id}"><div class="m"><i class="kor"></i><svg viewBox="0 0 100 100"><circle class="taban" cx="50" cy="50" r="47"/><circle class="yol" cx="50" cy="50" r="43"/><circle class="dol" cx="50" cy="50" r="43" stroke-dasharray="${RING.toFixed(2)}" stroke-dashoffset="${RING.toFixed(2)}" transform="rotate(-90 50 50)"/><circle class="cizgi" cx="50" cy="50" r="38"/></svg><img src="assets/ui/ab_${id}.webp" alt=""><b></b><i class="rdy"></i><i class="nope"></i></div>${label(id)}</div>`;
 const orderBtn = ([id, key, name, tip, d]) => `<button type="button" class="fh-ord ${id}" data-ord="${id}" title="${tip} [${key}]"><kbd>${key}</kbd>${id === 'surround' ? svgIcon(d) : `<svg viewBox="0 0 20 20" fill="currentColor"><path d="${d}"/></svg>`}<span>${name}</span><b></b></button>`;
 const kindBtn = ([, name], i) => `<button type="button" class="fh-kind" data-kind="${i}" title="Emri alacak sınıf: ${name} [T]"><span>${name}</span><b>0</b></button>`;
 const HTML = `
 <div class="fh-mid"><svg class="fh-threat" viewBox="-150 -150 300 300">${'<path d="M-10 -119L0 -133L10 -119L0 -124Z" opacity="0"/>'.repeat(WEDGES)}</svg></div>
+<div class="fh-teh fh-arcs fh-mid">${'<svg class="fh-tehlike" viewBox="-100 -100 200 200"><path d="M-46 -84.9A96.6 96.6 0 0 1 46 -84.9L42.5 -78.6A89.4 89.4 0 0 0 -42.5 -78.6Z"/><path d="M-24 -84.6L-19 -76L-13 -86.6M-6 -87.6L0 -78L6 -87.6M13 -86.6L19 -76L24 -84.6"/></svg>'.repeat(DANGERS)}</div>
 <div class="fh-arcs fh-mid">${'<svg class="fh-arc" viewBox="-100 -100 200 200"><path d="M-40 -80.6A90 90 0 0 1 40 -80.6A300 300 0 0 0 -40 -80.6Z" fill="#f0432b" stroke="#2a0906" stroke-width="1" stroke-linejoin="round"/></svg>'.repeat(ARCS)}</div>
 <div class="fh-mid">
   <svg class="fh-ret" viewBox="-40 -40 80 80">
     <g class="t">${two('M0 -20V-11M0 20V11M-20 0H-11M20 0H11')}</g>
     <g class="sh">${two('M-19 -15C-12 -15 -5 -17 0 -21C5 -17 12 -15 19 -15C19 4 12 15 0 22C-12 15 -19 4 -19 -15Z')}</g>
+    <g class="hat">${two('M-17 33L-4 8M17 33L4 8M-6 -9L0 -15L6 -9')}</g>
     <circle class="dot" r="2.2"/>
     <path class="far" d="M-9 -4V-9H-4M9 -4V-9H4M-9 4V9H-4M9 4V9H4"/>
   </svg>
@@ -116,15 +139,22 @@ const HTML = `
   <svg class="fh-x" viewBox="-40 -40 80 80">${two('M-19 -19L-9 -9M19 -19L9 -9M-19 19L-9 9M19 19L9 9')}</svg>
   <svg class="fh-par" viewBox="-40 -40 80 80"><circle r="26"/><path d="M0 -38V-31M0 38V31M-38 0H-31M38 0H31M-27 -27L-22 -22M27 -27L22 -22M-27 27L-22 22M27 27L22 22"/></svg>
   <div class="fh-pips"><i></i><i></i><i></i></div>
+  <div class="fh-vaz"><kbd>Sağ tık</kbd><span>vazgeç</span></div>
   <div class="fh-word"></div>
 </div>
-<div class="fh-comp plate"></div>
+<div class="fh-comp">${GOALS.map(goal).join('')}</div>
 <div class="fh-tl">
   <div class="fh-clock plate"><i></i><span></span><b></b></div>
   <button type="button" class="fh-exit"><span>Kuşbakışı</span><kbd>ESC</kbd></button>
 </div>
-<div class="fh-map"><canvas></canvas><svg viewBox="-50 -50 100 100"><path d="M0 0L-30 -46A55 55 0 0 1 30 -46Z" fill="#fff3cf" opacity=".2"/><path d="M0 -12L8 9L0 4.5L-8 9Z" fill="#fff8e2" stroke="#16100a" stroke-width="2" stroke-linejoin="round"/></svg></div>
-<div class="fh-rim"><i>K</i></div>
+<div class="fh-map"><canvas></canvas><svg viewBox="-50 -50 100 100"><path d="M0 0L-30 -46A55 55 0 0 1 30 -46Z" fill="#fff3cf" opacity=".28"/><circle r="16" fill="none" stroke="#ffd76a" stroke-width="2.5"/><g transform="scale(.8)">${ARROW}</g></svg></div>
+<div class="fh-rim"><i>K</i><i>D</i><i>G</i><i>B</i></div>
+<button type="button" class="fh-loc" title="Bütün haritayı aç / kapat [M]"><i></i><span></span><kbd>M</kbd><em>Harita</em></button>
+<div class="fh-big"><div>
+  <header><b>Harita</b><span></span><kbd>M</kbd><em>Kapat</em></header>
+  <div class="fh-all"><canvas></canvas><div class="fh-me"><i></i><svg viewBox="-20 -20 40 40">${ARROW}</svg><b>Buradasın</b></div></div>
+  <footer>${LEGEND.map(legend).join('')}</footer>
+</div></div>
 <div class="fh-feed">${'<div><i></i><span></span></div>'.repeat(ROWS)}</div>
 <div class="fh-life">
   <div class="fh-face"><img src="assets/icons/helmet.png" alt=""></div>
@@ -135,7 +165,7 @@ const HTML = `
 </div>
 <div class="fh-loss"><b></b><b></b><b></b></div>
 <div class="fh-why"><span></span></div>
-<div class="fh-abs">${SKILLS.map(skill).join('')}</div>
+<div class="fh-abs">${BASIC.map(skill).join('')}<i class="ara"></i>${TACTIC.map(skill).join('')}<i class="ara"></i>${seal(ULT)}</div>
 <div class="fh-army">
   <div class="fh-kinds">${KINDS.map(kindBtn).join('')}</div>
   <div class="fh-ords">${ORDERS.map(orderBtn).join('')}</div>
@@ -184,104 +214,164 @@ function side(owner) {
 const structRadius = (code) => (code === 99 ? 23 : code >= 11 ? 15.5 : 9.5) / LX;
 const structShift = (code) => (code >= 11 && code !== 99 ? 0.5 : 0);
 
-// ---------------------------------------------------------------- çizim: simgeler, pusula, harita
+// ---------------------------------------------------------------- çizim: simgeler, yön çubuğu, harita
 
-const P = {
-  foe: new Path2D('M-5 -4.5H5L0 5Z'),
-  friend: new Path2D('M0 -3.5A3.5 3.5 0 1 0 0 3.5A3.5 3.5 0 1 0 0 -3.5Z'),
-  castle: new Path2D('M-8 8V-7H-4.5V-4H-1.8V-7H1.8V-4H4.5V-7H8V8H2.5V3A2.5 2.5 0 0 0 -2.5 3V8Z'),
-  den: new Path2D('M-8 7C-8 -1 -5 -7 0 -7C5 -7 8 -1 8 7H5L3 1L1 7H-1L-3 1L-5 7Z'),
-};
-const COLORS = [FOE, FRIEND, OWN, FRIEND, FOE, WILD];
-const SHAPES = [P.foe, P.friend, P.castle, P.castle, P.castle, P.den];
+const HOUSE = new Path2D('M-5 5V-1L0 -6L5 -1V5Z'), TOWER = new Path2D('M-3.5 5V-5H-1.5V-3H1.5V-5H3.5V5Z');
+const COLORS = ['', '', OWN, FRIEND, FOE, WILD], SIDE = [FOE, FRIEND, OWN];      // tür → renk · side() → renk
+const SHAPES = [CASTLE, CASTLE, CASTLE, CASTLE, CASTLE, DEN].map((d) => new Path2D(d));
 
 function icon(g, type, x, y, k) {
   g.setTransform(k, 0, 0, k, x, y);
-  g.lineWidth = 2.4;
+  g.lineWidth = 3;
   g.stroke(SHAPES[type]);
   g.fillStyle = COLORS[type];
   g.fill(SHAPES[type]);
 }
 
-const comp = { cv: null, g: null, strip: null, w: 0, h: 0, ppd: 0, icons: null, cell: 0 };
-const NEAR = 9;                       // birlik simgesinin uzaklık basamağı: uzaktaki küçük ve soluk
+const comp = { cv: null, g: null, strip: null, fade: null, w: 0, h: 0, ppd: 0, css: 0, tag: 0 };
 
-/** 360°'lik şerit bir kez çizilir; karede yalnız kaydırılarak kopyalanır */
-function buildCompass(cssW, cssH) {
+/** 360°'lik şerit bir kez çizilir; karede yalnız kaydırılarak kopyalanır. tag: bir hedef etiketinin eni (px) */
+function buildCompass(cssW, cssH, tag) {
   const w = Math.round(cssW * dpr), h = Math.round(cssH * dpr);
   const ppd = w / COMP_DEG, s = comp.strip;
   comp.cv.width = w; comp.cv.height = h;
-  comp.w = w; comp.h = h; comp.ppd = ppd;
+  comp.w = w; comp.h = h; comp.ppd = ppd; comp.css = cssW; comp.tag = tag;
+  comp.fade = comp.g.createLinearGradient(0, 0, w, 0);      // yazılar uçlarda söner
+  for (const [at, a] of [[0, 0], [0.16, 1], [0.84, 1], [1, 0]]) comp.fade.addColorStop(at, `rgba(0,0,0,${a})`);
   s.width = Math.round(ppd * 360); s.height = h;
-  const g = s.getContext('2d'), names = ['K', 'KD', 'D', 'GD', 'G', 'GB', 'B', 'KB'];
+  const g = s.getContext('2d'), names = ['KUZEY', 'DOĞU', 'GÜNEY', 'BATI'];
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  for (let d = 0; d < 360; d += 5) {
+  for (let d = 0; d < 360; d += 15) {
     const x = (d + SEAM) * ppd;
-    if (d % 45 === 0) {
-      const main = d % 90 === 0;
-      g.font = `800 ${h * (main ? 0.42 : 0.3)}px "Alegreya SC", Georgia, serif`;
-      g.fillStyle = d === 0 ? '#ffb3a1' : main ? '#fff3cf' : '#d5c08a';
-      g.fillText(names[d / 45], x, h * 0.3);
-    } else {
-      g.fillStyle = d % 15 === 0 ? 'rgba(244,235,212,.75)' : 'rgba(244,235,212,.32)';
-      g.fillRect(x - dpr / 2, h * 0.2, Math.max(1, dpr), h * (d % 15 === 0 ? 0.24 : 0.14));
+    if (d % 90 === 0) {
+      g.font = `800 ${h * 0.56}px "Alegreya SC", Georgia, serif`;
+      g.fillStyle = d === 0 ? '#ffd76a' : '#fff3cf';
+      g.fillText(names[d / 90], x, h * 0.52);
+    } else if (d % 90 !== 15 && d % 90 !== 75) {            // yazının iki yanı boş kalır
+      const tall = d % 45 === 0;
+      g.fillStyle = tall ? 'rgba(244,235,212,.8)' : 'rgba(244,235,212,.4)';
+      g.fillRect(Math.round(x - dpr / 2), h * (tall ? 0.3 : 0.38), Math.max(1, Math.round(dpr)), h * (tall ? 0.4 : 0.24));
     }
   }
-  buildIcons();
   lastYaw = NaN;
-}
-
-/** Pusula simgeleri bir kez çizilir: ilk iki satır birlikler (sütun = uzaklık basamağı), üçüncü satır kale ve in */
-function buildIcons() {
-  const k = comp.h / 46, D = Math.ceil(36 * k) + 2 & ~1, c = comp.icons, g = c.getContext('2d');
-  comp.cell = D; c.width = D * NEAR; c.height = D * 3;
-  g.lineJoin = 'round';
-  g.strokeStyle = 'rgba(8,13,19,.85)';
-  for (let t = 0; t < 2; t++) for (let i = 0; i < NEAR; i++) {
-    const near = 0.35 + i * 0.1;
-    g.globalAlpha = Math.min(1, near);
-    icon(g, t, (i + 0.5) * D, (t + 0.5) * D, k * (0.75 + 0.4 * near));
-  }
-  g.globalAlpha = 1;
-  for (let t = 2; t < 6; t++) icon(g, t, (t - 1.5) * D, 2.5 * D, k);
 }
 
 const heading = () => { const h = (-fp.p.yaw * DEG) % 360; return h < 0 ? h + 360 : h; };   // saat yönünde, 0 = kuzey (-Z)
 
 function drawCompass() {
   const { g, w, h, ppd } = comp, hd = heading(), sw = comp.strip.width;
-  g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, w, h);
-  let x = Math.round(w / 2 - (hd + SEAM) * ppd);        // şerit ve simgeler aynı tam piksele oturur
+  let x = Math.round(w / 2 - (hd + SEAM) * ppd);
   while (x > 0) x -= sw;
   for (; x < w; x += sw) g.drawImage(comp.strip, x, 0);
-  const px = fp.p.x, pz = fp.p.z, D = comp.cell, top = Math.round(h * 0.76) - (D >> 1), left = Math.round(w / 2) - (D >> 1);
-  let faded = false;
-  bins.fill(0);
-  let aim = -1, aimD = 0, aimA = 4;
-  for (let i = mkN - 1; i >= 0; i--) {          // birlikler listenin sonunda: kale ve in simgeleri üstte kalır
-    const dx = mkX[i] - px, dz = mkZ[i] - pz, t = mkT[i];
+  g.globalCompositeOperation = 'destination-in';
+  g.fillStyle = comp.fade;
+  g.fillRect(0, 0, w, h);
+  g.globalCompositeOperation = 'source-over';
+  placeGoals(hd);
+}
+
+/** Hedef etiketleri: yönünün altında durur, görüş dışındaki uçta bekler, üst üste gelenler yana itilir */
+function placeGoals(hd) {
+  const W = comp.css, tw = comp.tag, lo = tw / 2, hi = W - lo;
+  order.length = 0;
+  for (let i = 0; i < goals.length; i++) {
+    const q = goals[i];
+    if (q.shown !== q.on) { q.shown = q.on; q.el.classList.toggle('on', q.on); }
+    if (!q.on) continue;
+    const dx = q.x - fp.p.x, dz = q.z - fp.p.z, m = Math.round(hypot(dx, dz));
     let a = Math.atan2(dx, -dz) * DEG - hd;
     a -= Math.round(a / 360) * 360;
-    const d = hypot(dx, dz);
-    if (t >= 2 && Math.abs(a) < aimA && d > 5) { aim = i; aimD = d; aimA = Math.abs(a); }
-    if (Math.abs(a) > COMP_DEG / 2) continue;
-    if (t < 2) {
-      const b = ((a + 180) / 3) | 0;
-      if (bins[b]) continue;
-      bins[b] = 1;
-    }
-    const edge = COMP_DEG / 2 - Math.abs(a);            // şeridin ucunda solar
-    if (edge < 14) { g.globalAlpha = edge / 14; faded = true; } else if (faded) { g.globalAlpha = 1; faded = false; }
-    const col = t < 2 ? Math.max(0, Math.min(NEAR - 1, Math.round(8 - d / 4.5))) : t - 2;
-    g.drawImage(comp.icons, col * D, Math.min(t, 2) * D, D, D, left + Math.round(a * ppd), top, D, D);
+    q.at = W / 2 + a * W / COMP_DEG;
+    q.px = Math.max(lo, Math.min(hi, q.at));
+    const side = q.at < lo ? -1 : q.at > hi ? 1 : 0, look = Math.abs(a) < 5;
+    if (q.side !== side) { q.side = side; q.el.classList.toggle('sol', side < 0); q.el.classList.toggle('sag', side > 0); }
+    if (q.look !== look) { q.look = look; q.el.classList.toggle('look', look); }
+    if (q.m !== m) { q.m = m; q.num.textContent = `${m} m`; }
+    let k = order.length;
+    for (; k > 0 && order[k - 1].at > q.at; k--) order[k] = order[k - 1];
+    order[k] = q;
   }
-  if (faded) g.globalAlpha = 1;
-  cls('aimOn', E.aim, 'on', aim >= 0);
-  if (aim >= 0) { const m = Math.round(aimD), key = mkT[aim] * 10000 + m; if (last.aim !== key) { last.aim = key; E.aim.textContent = `${MARK_NAME[mkT[aim]]} · ${m} m`; } }
+  const n = order.length;
+  for (let i = 1; i < n; i++) order[i].px = Math.max(order[i].px, order[i - 1].px + tw);
+  for (let i = n - 1, max = hi; i >= 0; i--, max -= tw) order[i].px = Math.min(order[i].px, max);
+  for (let i = 0; i < n; i++) {
+    const q = order[i], x = Math.round((q.px - lo) * 2) / 2;
+    if (q.wrote !== x) { q.wrote = x; q.el.style.transform = `translate3d(${x}px,0,0)`; }
+  }
+}
+
+/** Türünün en yakını hedef olur; eskisi belirgin uzak kalmadıkça değişmez (iki in arasında gidip gelmesin) */
+function pickGoals() {
+  for (let i = 0; i < goals.length; i++) {
+    const q = goals[i];
+    let best = -1, bd = 1e9;
+    for (let k = 0; k < mkN; k++) {
+      if (mkT[k] !== q.t) continue;
+      let d = hypot(mkX[k] - fp.p.x, mkZ[k] - fp.p.z);
+      if (q.on && mkX[k] === q.x && mkZ[k] === q.z) d *= 0.88;
+      if (d < bd) { bd = d; best = k; }
+    }
+    q.on = best >= 0;
+    if (q.on) { q.x = mkX[best]; q.z = mkZ[best]; }
+  }
 }
 
 const map = { g: null, size: 0, base: null, meta: null, season: '', loading: '', ppm: 1, dots: null, dot: 0 };
+const big = { g: null, open: false, w: 0, h: 0, k: 1, x0: 0, z0: 0, at: 0, pose: '' };       // bütün harita (M); w, h, k: CSS pikseli
+
+// Topraklar: bölge biçimleri maçta bir kez kurulur (metre), boyası sahibine göre her çizimde seçilir
+const TINT = ['rgba(240,45,30,.42)', 'rgba(70,215,140,.26)', 'rgba(255,200,50,.36)'];      // side() sırası
+const land = { c: null, zones: [], edges: [], zone: -1 };
+
+function buildLand() {
+  const c = store.continent;
+  if (!c?.zones || land.c === c) return;
+  land.c = c; land.zone = -1;
+  const trace = (pts, ring) => {
+    const p = new Path2D(), o = { p, x0: 1e9, x1: -1e9, z0: 1e9, z1: -1e9 };
+    pts.forEach(([a, b], i) => {
+      const x = lx2x(a), z = ly2z(b);
+      if (i) p.lineTo(x, z); else p.moveTo(x, z);
+      o.x0 = Math.min(o.x0, x); o.x1 = Math.max(o.x1, x); o.z0 = Math.min(o.z0, z); o.z1 = Math.max(o.z1, z);
+    });
+    if (ring) p.closePath();
+    return o;
+  };
+  land.zones = c.zones.map((z) => trace(z.poly, true));
+  land.edges = c.edges.filter((e) => e.zoneB >= 0 && e.path?.length > 1).map((e) => Object.assign(trace(e.path, false), { a: e.zoneA, b: e.zoneB }));
+}
+
+/** Toprakların boyası ve sahibi değişen yerdeki sınır çizgisi. (ox, oz): dünyanın sıfır noktası, k: px/m, u: çizgi kalınlığı */
+function drawLand(g, ox, oz, k, W, H, u) {
+  const own = store.zoneOwners, Z = land.zones, L = land.edges;
+  const out = (o) => o.x1 * k + ox < 0 || o.x0 * k + ox > W || o.z1 * k + oz < 0 || o.z0 * k + oz > H;
+  g.setTransform(k, 0, 0, k, ox, oz);
+  for (let i = 0; i < Z.length; i++) {
+    if (!own[i] || out(Z[i])) continue;
+    g.fillStyle = TINT[side(own[i])];
+    g.fill(Z[i].p);
+  }
+  g.lineJoin = g.lineCap = 'round';
+  for (let pass = 0; pass < 2; pass++) {
+    g.strokeStyle = pass ? 'rgba(255,246,218,.9)' : 'rgba(10,16,22,.55)';
+    g.lineWidth = (pass ? 1.3 : 3) * u / k;
+    for (let i = 0; i < L.length; i++) if ((own[L[i].a] || null) !== (own[L[i].b] || null) && !out(L[i])) g.stroke(L[i].p);
+  }
+  g.lineCap = 'butt';
+}
+
+/** Komutanın bastığı bölge ve haritanın altındaki yazı */
+function whereAmI(g) {
+  const Z = land.zones, x = fp.p.x, z = fp.p.z;
+  const inside = (o) => o && x >= o.x0 && x <= o.x1 && z >= o.z0 && z <= o.z1 && g.isPointInPath(o.p, x, z);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  if (!inside(Z[land.zone])) { const i = Z.findIndex(inside); if (i >= 0) land.zone = i; }     // kıyıda, köprüde son bölge kalır
+  const id = store.zoneOwners[land.zone], w = id ? side(id) : -1, nick = store.players[id]?.nickname;
+  const msg = land.zone < 0 ? '' : w < 0 ? 'Sahipsiz toprak' : w === 2 ? 'Kendi toprağın' : w === 1 ? `Müttefik: ${nick || 'toprağı'}` : `Düşman: ${nick || 'toprağı'}`;
+  if (last.loc !== msg) { last.loc = msg; E.loc.textContent = E.bigLoc.textContent = msg; }
+  if (last.locC !== w) { last.locC = w; E.locC.style.background = w < 0 ? '#b9b4a4' : SIDE[w]; }
+}
 
 /** Harita zemini (hud_data.js, ayrı iş parçacığında çizilir) */
 async function loadMap(season) {
@@ -292,7 +382,8 @@ async function loadMap(season) {
   if (dead || map.loading !== key) { image.close(); return; }
   map.base?.close();
   map.meta = pack.meta; map.base = image;
-  mapAt = 0;
+  mapAt = big.at = 0;
+  sizeBig();
 }
 
 /** Çevredeki yapılar ve bütün kaleler */
@@ -308,14 +399,25 @@ function survey() {
   }
 }
 
-/** Birlik noktaları bir kez çizilir: [dost, düşman] × [asker, komutan] */
+/** Birlik noktaları bir kez çizilir: [benim, müttefik, düşman] × [asker, komutan] */
 function buildDots() {
-  const u = dpr * em / 10, D = Math.ceil(6.8 * u + 2 * dpr) + 2 & ~1, c = map.dots, g = c.getContext('2d');
-  c.width = D * 4; c.height = D; map.dot = D;
-  g.lineWidth = 2 * dpr; g.strokeStyle = 'rgba(8,13,19,.8)';
-  for (let i = 0; i < 4; i++) {
-    g.fillStyle = i & 2 ? FOE : FRIEND;
-    g.beginPath(); g.arc(D * (i + 0.5), D / 2, (i & 1 ? 3.4 : 2.2) * u, 0, 7); g.stroke(); g.fill();
+  const u = dpr * em / 10, D = Math.ceil(7.6 * u + 2 * dpr) + 2 & ~1, c = map.dots, g = c.getContext('2d');
+  c.width = D * 6; c.height = D; map.dot = D;
+  g.lineWidth = 2 * dpr; g.strokeStyle = 'rgba(8,13,19,.85)';
+  for (let i = 0; i < 6; i++) {
+    g.fillStyle = SIDE[2 - (i >> 1)];
+    g.beginPath(); g.arc(D * (i + 0.5), D / 2, (i & 1 ? 3.8 : 2.4) * u, 0, 7); g.stroke(); g.fill();
+  }
+}
+
+/** crowd[0..n-1]: önce dost, sonra düşman (düşman üstte kalır) */
+function drawDots(g, n, ox, oz, k) {
+  const D = map.dot;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  for (let pass = 0; pass < 2; pass++) for (let i = 0; i < n; i++) {
+    const u = crowd[i];
+    if ((u.rel === 2 ? 1 : 0) !== pass) continue;
+    g.drawImage(map.dots, (u.rel * 2 + (u.kind === 'commander' ? 1 : 0)) * D, 0, D, D, Math.round(u.x * k + ox) - (D >> 1), Math.round(u.z * k + oz) - (D >> 1), D, D);
   }
 }
 
@@ -331,27 +433,25 @@ function drawMap(units) {
     const M = map.meta;
     g.drawImage(map.base, ox + M.x0 * k, oz + M.z0 * k, (M.x1 - M.x0) * k, (M.z1 - M.z0) * k);
   }
-  const rim = Math.round(dpr);
+  buildLand();
+  drawLand(g, ox, oz, k, S, S, dpr);
+  // Yapılar: duvar küçük kare, kule burç, kamp ve ötekiler ev
+  const uk = dpr * em / 12;
+  g.lineJoin = 'round'; g.strokeStyle = 'rgba(8,13,19,.85)'; g.lineWidth = 2.4;
   for (let i = 0; i < around.length; i++) {
     const s = around[i], c = s.code, o = structShift(c);
     if (c === 99) continue;
-    const a = Math.round((c <= 2 ? 0.9 : c <= 6 ? 1.5 : 2) * k), x = Math.round(grid2x(s.gx + o, s.gy + o) * k) + ox - (a >> 1), z = Math.round(grid2z(s.gx + o, s.gy + o) * k) + oz - (a >> 1);
-    if (x > S || x < -a || z > S || z < -a) continue;
-    g.fillStyle = '#0d1319';
-    g.fillRect(x - rim, z - rim, a + 2 * rim, a + 2 * rim);
-    g.fillStyle = store.players[s.ownerId]?.color || '#9a9a9a';
-    g.fillRect(x, z, a, a);
+    const x = Math.round(grid2x(s.gx + o, s.gy + o) * k) + ox, z = Math.round(grid2z(s.gx + o, s.gy + o) * k) + oz;
+    if (x > S || x < 0 || z > S || z < 0) continue;
+    g.fillStyle = s.ownerId ? SIDE[side(s.ownerId)] : '#b9b4a4';
+    if (c <= 2) { const a = Math.max(2, Math.round(1.1 * k)); g.setTransform(1, 0, 0, 1, x - (a >> 1), z - (a >> 1)); g.fillRect(0, 0, a, a); continue; }
+    g.setTransform(uk, 0, 0, uk, x, z);
+    const p = c <= 6 ? TOWER : HOUSE;
+    g.stroke(p); g.fill(p);
   }
-  // Birlikler: önce dost, sonra düşman (düşman üstte kalır)
-  const D = map.dot, far = Math.ceil(R * 1.42);
-  const n = units ? units.near(px, pz, far, crowd) : 0;
-  for (let pass = 0; pass < 2; pass++) for (let i = 0; i < n; i++) {
-    const u = crowd[i];
-    if ((u.rel === 2 ? 1 : 0) !== pass) continue;
-    g.drawImage(map.dots, (pass * 2 + (u.kind === 'commander' ? 1 : 0)) * D, 0, D, D, Math.round(u.x * k) + ox - (D >> 1), Math.round(u.z * k) + oz - (D >> 1), D, D);
-  }
+  drawDots(g, units ? units.near(px, pz, Math.ceil(R * 1.42), crowd) : 0, ox, oz, k);
   g.lineJoin = 'round'; g.strokeStyle = 'rgba(8,13,19,.9)';
-  const ik = dpr * em / 10;
+  const ik = dpr * em / 9;
   // Kaleler ve inler: harita dışındaysa kenara yapışır
   for (let i = 0; i < mkN; i++) {
     if (mkT[i] < 2) continue;
@@ -359,6 +459,57 @@ function drawMap(units) {
     const d = hypot(x, z), lim = MAP_R * k * 0.86, out = d > lim;
     if (out) { if (mkT[i] !== 2) continue; x *= lim / d; z *= lim / d; }     // yalnız kendi kalen kenarda gösterilir
     icon(g, mkT[i], half + x, half + z, ik * (out ? 0.8 : 1));
+  }
+  whereAmI(g);
+}
+
+/** Büyük haritanın ölçüsü: üstte yön çubuğuna, altta yeteneklere yer bırakır */
+function sizeBig() {
+  const M = map.meta;
+  if (!M) return;
+  buildLand();
+  let { x0, x1, z0, z1 } = M;                // açık deniz kırpılır: karanın çevresinde 9 m pay kalır
+  if (land.zones.length) {
+    const edge = (f, key) => f(...land.zones.map((o) => o[key]));
+    x0 = Math.max(x0, edge(Math.min, 'x0') - 9); x1 = Math.min(x1, edge(Math.max, 'x1') + 9);
+    z0 = Math.max(z0, edge(Math.min, 'z0') - 9); z1 = Math.min(z1, edge(Math.max, 'z1') + 9);
+  }
+  const ratio = (x1 - x0) / (z1 - z0), W = window.innerWidth, H = window.innerHeight, narrow = W < 110 * em;
+  big.w = Math.round(Math.max(200, Math.min(narrow ? W - 4 * em : W - 52 * em, 110 * em, (H - (narrow ? 56 : 33) * em) * ratio)));
+  big.h = Math.round(big.w / ratio);
+  big.k = big.w / (x1 - x0);
+  big.x0 = x0; big.z0 = z0;
+  E.all.style.width = `${big.w}px`; E.all.style.height = `${big.h}px`;
+  E.bigCv.width = Math.round(big.w * dpr); E.bigCv.height = Math.round(big.h * dpr);
+  big.at = 0; big.pose = '';
+}
+
+function openBig(v) {
+  big.open = v; big.at = 0;
+  cls('harita', root, 'harita', v);
+}
+
+/** Bütün kıta: topraklar, birlikler, adlarıyla kaleler, inler */
+function drawBig(units) {
+  const g = big.g, W = E.bigCv.width, H = E.bigCv.height, k = big.k * dpr, ox = -big.x0 * k, oz = -big.z0 * k, M = map.meta;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.imageSmoothingQuality = 'medium';
+  g.drawImage(map.base, M.x0 * k + ox, M.z0 * k + oz, (M.x1 - M.x0) * k, (M.z1 - M.z0) * k);
+  buildLand();
+  drawLand(g, ox, oz, k, W, H, 1.3 * dpr);
+  drawDots(g, units ? units.near(fp.p.x, fp.p.z, 1000, crowd) : 0, ox, oz, k);
+  const ik = dpr * em / 8;
+  g.lineJoin = 'round'; g.strokeStyle = 'rgba(8,13,19,.9)';
+  for (let i = 0; i < mkN; i++) icon(g, mkT[i], mkX[i] * k + ox, mkZ[i] * k + oz, ik * (mkT[i] === 5 ? 0.8 : 1));
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.font = `800 ${1.25 * em * dpr}px ${getComputedStyle(root).fontFamily}`;
+  g.textAlign = 'center'; g.textBaseline = 'top'; g.lineWidth = 3.5 * dpr;
+  for (let i = 0; i < forts.length; i++) {
+    const s = forts[i], w = side(s.ownerId), name = w === 2 ? 'Kalen' : store.players[s.ownerId]?.nickname || 'Kale';
+    const x = grid2x(s.gx, s.gy) * k + ox, z = grid2z(s.gx, s.gy) * k + oz + 9.5 * ik;
+    g.strokeText(name, x, z);
+    g.fillStyle = ['#ffc4b8', '#c9f7ce', '#ffe9ad'][w];
+    g.fillText(name, x, z);
   }
 }
 
@@ -403,6 +554,41 @@ function onHit(h) {
   E.xAnim.play();
 }
 
+/** Rakip ulti, darbe ya da mızrak hazırlıyor ve biz alanındayız: kaynağı görüş dışındaysa kenardaki yay yönünü gösterir */
+function onEvent(e) {
+  if (e.type === 'castEnd') {
+    for (let i = 0; i < DANGERS; i++) if (dangers[i].unit === e.unitId) dangers[i].until = -1;
+    return;
+  }
+  if (e.type !== 'cast' || (e.ab !== 'doom' && e.ab !== 'quake' && e.ab !== 'spear') || side(e.ownerId) !== 0) return;
+  const x = lx2x(e.x), z = ly2z(e.y), dx = fp.p.x - x, dz = fp.p.z - z, d = hypot(dx, dz);
+  if (e.ab === 'spear') {
+    const fx = e.fx / LX, fz = e.fy / LY, l = hypot(fx, fz) || 1, along = (dx * fx + dz * fz) / l;      // yön mantıksaldan metreye
+    if (along < -1 || along > (e.lm || 20) + 3 || Math.abs(dx * fz - dz * fx) / l > 3) return;          // hat yanımızdan geçmiyor
+  } else if (d > (e.rm || 5) + 3) return;
+  let q = dangers[0];
+  for (let i = 1; i < DANGERS; i++) if (q.unit !== e.unitId && (dangers[i].unit === e.unitId || dangers[i].until < q.until)) q = dangers[i];
+  q.unit = e.unitId; q.x = x; q.z = z;
+  q.until = fp.now + (e.ms || 400) + 250;
+}
+
+function drawDangers(now) {
+  for (let i = 0; i < DANGERS; i++) {
+    const q = dangers[i];
+    let on = now < q.until, k = 0;
+    if (on) {
+      let a = Math.atan2(q.x - fp.p.x, fp.p.z - q.z) + fp.p.yaw;          // bakışa göre: 0 ön
+      a -= Math.round(a / (2 * Math.PI)) * 2 * Math.PI;
+      on = Math.abs(a) > 0.7;                                             // 40° içi zaten ekranda
+      k = Math.round(a * DEG * 2);
+      if (k < 0) k += 720;
+      if (k > 719) k = 0;
+    }
+    if (q.on !== on) { q.on = on; q.el.classList.toggle('on', on); }
+    if (on && q.rot !== k) { q.rot = k; q.el.style.transform = ROT[k]; }
+  }
+}
+
 function onHurt(h) {
   const a = arcs[arcI];
   arcI = (arcI + 1) % ARCS;
@@ -420,20 +606,28 @@ function word(msg) {
   E.wordAnim.play();
 }
 
+/** İlk yetenekte ya da ilk saldırıda ipuçları kapanır; 3 sn'den az göründüyse görülmüş sayılmaz */
+function closeTips() {
+  const now = performance.now();
+  if (now >= tipsUntil) return;
+  if (now < tipsAt + 3000) tipsCounted = true;
+  tipsUntil = 0;
+}
+
 function onMode(m) {
   root.classList.toggle('on', m === MODE.FPS);
-  if (m === MODE.FPS) tipsUntil = performance.now() + (seen ? 3800 : 10000);
+  if (m === MODE.FPS) { tipsAt = performance.now(); tipsUntil = tipsAt + (seen ? 3800 : 10000); }
 }
 
 // ---------------------------------------------------------------- yetenekler
 // Beklemeyi skills.js yürütür (fp.c.cd). O modül yüklü değilse burada izlenir: 'ability' olayı başlatır, paketteki tam saniye düzeltir.
 
-const slotOf = (id) => { for (let i = 0; i < E.abs.length; i++) if (E.abs[i].id === id) return E.abs[i]; return null; };
+const slotOf = (id) => { if (id === ULT) return E.ult; for (let i = 0; i < E.abs.length; i++) if (E.abs[i].id === id) return E.abs[i]; return null; };
 
 /** Sunucunun yetenek ayarı: tanımadığı yeteneğin yuvası gizli kalır. skills.js yoksa yalnız combat.js'in yürüttüğü ikisi görünür */
 function readSkills() {
   skillCfg = store.config;
-  for (const a of E.abs) {
+  for (const a of [...E.abs, E.ult]) {
     const ab = skillCfg?.heroAbilities?.[HERO]?.[a.id];
     a.on = !!ab && (!!fp.c.cd || a.id === 'warcry' || a.id === 'breach'); a.max = ab?.cd || 30; a.dur = ab?.dur || 0; a.label = ab?.label || '';
     a.el.classList.toggle('off', !a.on);
@@ -458,14 +652,15 @@ function onAbility(e) {
   const a = slotOf(e.id);
   answered = fp.frame;
   if (!a?.on) return;
-  a.left = a.max; a.hold = fp.now + 800;
+  if (e.id !== ULT) { a.left = a.max; a.hold = fp.now + 800; }
   a.press.play();
   if (e.id === 'rally') markOrder('');      // boru yeni bir emirdir
 }
 
 function onDenied(msg, what) {
   if (what === 'order') return word(msg);
-  const id = fp.in.skill || (fp.now - pressAt < 1500 ? pressId : ''), a = id ? slotOf(id) : null;
+  if (msg === '') { answered = fp.frame; return; }            // mızraktan vazgeçildi: ret değil
+  const id = what || fp.in.skill || (fp.now - pressAt < 1500 ? pressId : ''), a = id ? slotOf(id) : null;
   if (!a?.on || typeof msg !== 'string') return word(msg);
   answered = fp.frame;
   if (a.hold) syncSkill(a, true);           // sunucu geri çevirdi: başlatılan bekleme geri alınır
@@ -552,15 +747,20 @@ function measure() {
   const W = window.innerWidth, H = window.innerHeight;
   dpr = Math.min(2, window.devicePixelRatio || 1);
   em = Math.max(8, Math.min(5 + 0.007 * H, 0.008 * W, 24));        // 720p'de 10 px, 1080p'de 12,6 px
-  const narrow = W < 110 * em, w = narrow ? Math.min(48 * em, W - 23.5 * em) : Math.min(48 * em, W - 84 * em);
+  const narrow = W < 110 * em, mw = narrow ? 17 : 21, w = narrow ? Math.min(48 * em, W - 23.5 * em) : Math.min(48 * em, W - 84 * em);
   root.style.fontSize = `${em}px`;
   root.style.setProperty('--cw', `${w}px`);
   root.classList.toggle('dar', narrow);
-  buildCompass(w + 1.2 * em, 5.9 * em);
-  map.size = Math.round(20 * em * dpr);
+  root.style.setProperty('--mw', `${mw}em`);
+  const brief = w < 40 * em;               // dar çubukta hedefin adı yazılmaz, simgesi ve uzaklığı kalır
+  E.comp.classList.toggle('kisa', brief);
+  buildCompass(w, 2.8 * em, (brief ? 8.4 : 13.4) * em);
+  for (const q of goals) q.wrote = NaN;
+  map.size = Math.round((mw + 3) * em * dpr);
   E.mapCv.width = E.mapCv.height = map.size;
-  map.ppm = 8.5 * em * dpr / MAP_R;       // 17 em çap = 2 × MAP_R
+  map.ppm = mw / 2 * em * dpr / MAP_R;    // mw em çap = 2 × MAP_R
   buildDots();
+  sizeBig();
   mapAt = 0; lastMx = NaN;
   resized = false;
 }
@@ -574,6 +774,18 @@ function onResize() {
 }
 
 // ---------------------------------------------------------------- kare
+
+/** Mızrak omuzdayken: 2 = hatta düşman var */
+function laneState() {
+  const ab = store.config?.heroAbilities?.[HERO]?.spear;
+  if (!ab) return 0;
+  const fx = -Math.sin(fp.p.yaw), fz = -Math.cos(fp.p.yaw), w = ab.widthM || 0.9;
+  for (let i = 0; i < foeN; i++) {
+    const dx = foeX[i] - fp.p.x, dz = foeZ[i] - fp.p.z, along = dx * fx + dz * fz;
+    if (along > 0 && along - foeR[i] < ab.rangeM && Math.abs(dx * fz - dz * fx) < w + foeR[i]) return 2;
+  }
+  return 0;
+}
 
 /** Nişan durumu. 2: vuruş uzağında düşman var (sunucunun koni kuralıyla aynı: gövde payı açıya da eklenir) ·
  *  1: nişanın ucunda ama menzil dışında (uzaklığı aimD) · 0: boş */
@@ -593,8 +805,23 @@ function aimState() {
   return 1;
 }
 
+/** Ulti mührü: halka ve sayı değişince yazılır; dolduğu an bir kez tutuşur, sonra sakin yanar */
+function updateUlt(a) {
+  if (!a.on) return;
+  const u = Math.floor(Math.max(0, Math.min(1, fp.c.ult / ULT_MAX)) * 100);
+  if (a.u === u) return;
+  const was = a.u;
+  a.u = u;
+  a.ring.style.strokeDashoffset = RING * (1 - u / 100);
+  a.num.textContent = u > 0 && u < 100 ? u : '';
+  if ((was >= 100) !== (u >= 100)) a.el.classList.toggle('dolu', u >= 100);
+  if (u >= 100 && was >= 0) { a.ready.play(); a.ignite.play(); }
+}
+
 function updateSkill(a, dt) {
   if (!a.on) return;
+  const busy = fp.c.cast.aiming && a.id === fp.c.cast.id;
+  if (a.busy !== busy) { a.busy = busy; a.el.classList.toggle('elde', busy); }
   if (fp.c.cd) a.left = fp.c.cd[a.id] || 0;
   else if (a.left > 0) a.left = Math.max(0, a.left - dt);
   const left = a.left, q = left > 0 ? Math.ceil(left / a.max * 120) : 0;
@@ -646,22 +873,23 @@ export default {
     try { seen = Number(localStorage.getItem(TIPS_KEY)) || 0; } catch { /* gizli pencere */ }
     const $ = (s) => root.querySelector(s), all = (s) => [...root.querySelectorAll(s)];
     E = {
-      comp: $('.fh-comp'), aim: null, clock: $('.fh-clock'), emblem: $('.fh-clock i'), season: $('.fh-clock span'), time: $('.fh-clock b'),
+      comp: $('.fh-comp'), clock: $('.fh-clock'), emblem: $('.fh-clock i'), season: $('.fh-clock span'), time: $('.fh-clock b'),
       ret: $('.fh-ret'), x: $('.fh-x'), pips: $('.fh-pips'), pip: all('.fh-pips i'), word: $('.fh-word'),
-      mapCv: $('.fh-map canvas'), cone: $('.fh-map svg'),
+      mapCv: $('.fh-map canvas'), cone: $('.fh-map svg'), loc: $('.fh-loc span'), locC: $('.fh-loc i'),
+      bigCv: $('.fh-all canvas'), all: $('.fh-all'), me: $('.fh-me'), meArrow: $('.fh-me svg'), bigLoc: $('.fh-big header span'),
       hp: $('.fh-hp'), hpFill: $('.fh-hp .fill'), hpGhost: $('.fh-hp .ghost'), hpText: $('.fh-hp span'),
       stm: $('.fh-stm'), stmFill: $('.fh-stm .fill'), tips: $('.fh-tips'), lock: $('.fh-lock'), life: $('.fh-life'),
-      range: $('.fh-range'), threat: $('.fh-threat'), wedge: all('.fh-threat path'), bar: $('.fh-abs'), why: $('.fh-why span'), army: $('.fh-army'),
+      range: $('.fh-range'), vaz: $('.fh-vaz'), threat: $('.fh-threat'), wedge: all('.fh-threat path'), bar: $('.fh-abs'), why: $('.fh-why span'), army: $('.fh-army'),
     };
     comp.cv = document.createElement('canvas');
     comp.g = comp.cv.getContext('2d');
     comp.strip = document.createElement('canvas');
-    E.aim = document.createElement('div');
-    E.aim.className = 'fh-aim';
-    E.comp.append(comp.cv, E.aim);
+    E.comp.prepend(comp.cv);
+    all('.fh-goal').forEach((el, i) => Object.assign(goals[i], { el, num: el.querySelector('b'), on: false, shown: false, side: 0, look: false, m: -1, wrote: NaN }));
     map.g = E.mapCv.getContext('2d', { alpha: false });
     map.dots = document.createElement('canvas');
-    comp.icons = document.createElement('canvas');
+    big.g = E.bigCv.getContext('2d', { alpha: false });
+    big.open = false; land.c = null;
 
     E.xAnim = anim(E.x, [{ opacity: 1, transform: 'scale(1.35)' }, { opacity: 1, transform: 'scale(.95)', offset: 0.25 }, { opacity: 1, transform: 'scale(1)', offset: 0.6 }, { opacity: 0, transform: 'scale(1)' }], 420);
     E.parAnim = anim($('.fh-par'), [{ opacity: 1, transform: 'scale(.55)' }, { opacity: 1, transform: 'scale(1.1)', offset: 0.35 }, { opacity: 0, transform: 'scale(1.5)' }], 520);
@@ -677,7 +905,17 @@ export default {
       nope: anim(el.querySelector('.nope'), [{ opacity: 1 }, { opacity: 1, offset: 0.4 }, { opacity: 0 }], 520),
       shake: anim(el.querySelector('.m'), [{ transform: 'translateX(-.4em)' }, { transform: 'translateX(.35em)' }, { transform: 'translateX(-.2em)' }, { transform: 'none' }], 240, 'linear'),
       press: anim(el.querySelector('.m'), [{ transform: 'scale(.88)' }, { transform: 'none' }], 180),
+      busy: false, ring: null, ignite: null, u: -1,
     }));
+    E.ult = E.abs.pop();                    // mühür beklemeyle değil göstergeyle dolar
+    E.ult.ring = E.ult.el.querySelector('.dol');
+    E.ult.ignite = anim(E.ult.el.querySelector('.kor'), [{ opacity: 0, transform: 'scale(.7)' }, { opacity: 1, transform: 'scale(1.55)', offset: 0.3 }, { opacity: 1, transform: 'none' }], 900);
+    for (const img of root.querySelectorAll('.fh-ab img')) img.addEventListener('error', () => {
+      const d = GLYPHS[img.closest('.fh-ab').dataset.id];
+      if (d) img.insertAdjacentHTML('afterend', svgIcon(d).replace('<svg', '<svg class="yedek"'));
+      img.remove();
+    }, { once: true });
+    all('.fh-tehlike').forEach((el, i) => Object.assign(dangers[i], { el, until: -1, unit: null, on: false, rot: -1 }));
     E.kinds = all('.fh-kind').map((el) => ({ el, num: el.querySelector('b'), n: -1 }));
     E.ords = all('.fh-ord').map((el) => ({
       el, id: el.dataset.ord,
@@ -701,6 +939,7 @@ export default {
     };
     tap(E.army, (d) => { if (d.ord) sendOrder(ctx, d.ord); else setKind(+d.kind); });
     tap(E.bar, (d) => pressSkill(d.id));
+    tap($('.fh-loc'), () => openBig(!big.open));
 
     ctx.hudRoot.append(root);
     // Yazı tipi gelmeden şeride harf çizilirse yedek tiple kalır; çevrimdışıyken beklemeden sürer
@@ -719,10 +958,11 @@ export default {
     h.inert = true;
     for (const p of parts) p.style.visibility = 'hidden';
     h.style.cssText += ';visibility:visible;opacity:.004';
-    root.classList.add('on');
+    root.classList.add('on', 'harita');
     for (const p of parts) { p.style.visibility = ''; await nextFrame(); await nextFrame(); }
     h.inert = false;
     h.style.opacity = '';
+    root.classList.toggle('harita', big.open);
     if (fp.mode === MODE.RTS) { h.style.visibility = 'hidden'; root.classList.remove('on'); }
   },
 
@@ -730,6 +970,7 @@ export default {
     root.classList.remove('on');
     for (const a of anims) if (a.playState !== 'idle') a.cancel();     // önceki girişte yarım kalan yazı ve işaret yeniden belirmesin
     foeN = mkN = 0; structs = null;
+    openBig(false);
     mapAt = 0; marksDirty = true; tipsUntil = 0; unlockedAt = 0;
     for (const a of arcs) { a.at = -1; if (a.op) { a.op = 0; a.el.style.opacity = '0'; } }
     if (skillCfg !== store.config) readSkills();
@@ -738,6 +979,8 @@ export default {
     orderAt = 0;
     setKind(0); markOrder('');
     wD.fill(1e9); drawThreat();
+    for (const q of dangers) { q.until = -1; q.unit = null; if (q.on) { q.on = false; q.el.classList.remove('on'); } }
+    E.ult.u = -1; E.ult.el.classList.remove('dolu');
     cls('kisa', E.tips, 'kisa', seen > 0);
     for (const r of rows) { r.at = r.slot = -1; r.el.style.opacity = '0'; }
     cls('tips', E.tips, 'on', false);
@@ -747,14 +990,14 @@ export default {
       on('block', () => E.shAnim.play()),
       on('parry', () => { E.parAnim.play(); word('Savuşturma!'); }),
       on('exhausted', () => { E.nopeAnim.play(); word('Nefesin tükendi'); }),
-      on('denied', onDenied),
+      on('denied', onDenied), on('event', onEvent), on('ability', closeTips), on('swing', closeTips),
     ];
   },
 
   onSeason(ctx) { loadMap(ctx.season).catch(() => {}); },
 
   onState(_, ctx) {
-    // Yakındaki hedefler ve pusula işaretleri
+    // Yakındaki hedefler, kaleler ve inler
     const st = store.structures, dens = store.wolfDens, px = fp.p.x, pz = fp.p.z;
     const pad = fp.cfg?.combat?.bodyPad || 0;
     pastI = (pastI + 1) % PAST;
@@ -771,6 +1014,7 @@ export default {
       const s = forts[i], w = side(s.ownerId);
       mark(grid2x(s.gx, s.gy), grid2z(s.gx, s.gy), w === 2 ? 2 : w === 1 ? 3 : 4);
     }
+    pickGoals();
     const ga = Math.round(px * Math.SQRT2), gb = Math.round(pz * Math.SQRT2);
     for (let i = 0; i < around.length; i++) {
       const s = around[i], c = s.code, o = structShift(c), u = s.gx - s.gy - ga, v = s.gx + s.gy - gb;
@@ -780,15 +1024,13 @@ export default {
     wD.fill(1e9); wHot.fill(0);
     for (let i = 0; i < n; i++) {                       // ön eleme tam metreyle: ondalıklı ara değer üretilmez
       const u = crowd[i], dx = (u.x | 0) - ix, dz = (u.z | 0) - iz, dd = dx * dx + dz * dz;
-      if (u.rel === 2) {
-        if (dd < 600) foe(u.x, u.z, pad, px, pz);
-        if (dd < NEAR_FOE * NEAR_FOE) {
-          const a = Math.atan2(u.x - px, pz - u.z), w = ((a / (2 * Math.PI) + 1) * WEDGES | 0) % WEDGES;
-          if (dd < wD[w]) { wD[w] = dd; wA[w] = a; }
-          if (u.state === 'attack') wHot[w] = 1;
-        }
-      } else if (dd > 484) continue;
-      if (mkN < MAX_MARK) { mkX[mkN] = u.x; mkZ[mkN] = u.z; mkT[mkN++] = u.rel === 2 ? 0 : 1; }
+      if (u.rel !== 2) continue;
+      if (dd < 600) foe(u.x, u.z, pad, px, pz);
+      if (dd < NEAR_FOE * NEAR_FOE) {
+        const a = Math.atan2(u.x - px, pz - u.z), w = ((a / (2 * Math.PI) + 1) * WEDGES | 0) % WEDGES;
+        if (dd < wD[w]) { wD[w] = dd; wA[w] = a; }
+        if (u.state === 'attack') wHot[w] = 1;
+      }
     }
     marksDirty = true;
     drawThreat();
@@ -819,7 +1061,7 @@ export default {
     if (resized) measure();
     const now = fp.now, p = fp.p, c = fp.c;
 
-    // Pusula: yalnız bakış dönünce ya da işaretler yenilenince
+    // Yön çubuğu: yalnız bakış dönünce ya da hedefler yenilenince
     if (marksDirty || Math.abs(p.yaw - lastYaw) > 0.0009) { lastYaw = p.yaw; marksDirty = false; drawCompass(); }
 
     // Küçük harita: 5 Hz çizim, aradaki kareler kaydırma
@@ -827,10 +1069,21 @@ export default {
     const mx = Math.round((mapX - p.x) * map.ppm / dpr * 4) / 4, mz = Math.round((mapZ - p.z) * map.ppm / dpr * 4) / 4;
     if (mx !== lastMx || mz !== lastMz) { lastMx = mx; lastMz = mz; E.mapCv.style.transform = `translate3d(${mx}px,${mz}px,0)`; }
     turn('cone', E.cone, -p.yaw);
+
+    // Bütün harita: zemin 5 Hz, komutanın oku her kare
+    if (fp.in.mapEdge) openBig(!big.open);
+    if (big.open && map.base) {
+      if (now - big.at > 200 || !big.at) { big.at = now; drawBig(ctx.units); }
+      const pose = `translate3d(${Math.round((p.x - big.x0) * big.k * 2) / 2}px,${Math.round((p.z - big.z0) * big.k * 2) / 2}px,0)`;
+      if (big.pose !== pose) { big.pose = pose; E.me.style.transform = pose; }
+      turn('me', E.meArrow, -p.yaw);
+    }
     if (wedges) turn('threat', E.threat, p.yaw);
 
     // Nişan: hedef var, menzil dışı, kalkan açık, sersem
-    const aim = aimState();
+    const spear = c.cast.aiming, aim = spear ? laneState() : aimState();
+    cls('mizrak', E.ret, 'mizrak', spear);
+    cls('vaz', E.vaz, 'on', spear);
     cls('guard', E.ret, 'guard', c.block);
     cls('foe', E.ret, 'foe', aim === 2);
     cls('far', E.ret, 'far', aim === 1);
@@ -852,6 +1105,8 @@ export default {
     if (fp.in.orderEdge) sendOrder(ctx, fp.in.orderEdge);
     const dt = fp.dt * (store.timeScale || 1);
     for (let i = 0; i < E.abs.length; i++) updateSkill(E.abs[i], dt);
+    updateUlt(E.ult);
+    drawDangers(now);
 
     // Hasar yönü yayları: dünyadaki yöne bağlı kalır, oyuncu dönünce kayar
     for (let i = 0; i < ARCS; i++) {
@@ -894,10 +1149,11 @@ export default {
     clearTimeout(resizeT);
     window.removeEventListener('resize', onResize);
     root?.remove();
-    for (const o of [comp.cv, comp.strip, comp.icons, map.dots, E?.mapCv]) if (o) o.width = o.height = 0;   // tuval belleğini hemen bırak
+    for (const o of [comp.cv, comp.strip, map.dots, E?.mapCv, E?.bigCv]) if (o) o.width = o.height = 0;   // tuval belleğini hemen bırak
     map.base?.close();
     map.base = map.meta = null;
     map.loading = '';
+    land.c = null; land.zones = []; land.edges = [];
   },
 };
 
