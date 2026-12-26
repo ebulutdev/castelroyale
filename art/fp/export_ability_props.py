@@ -61,38 +61,30 @@ class Ag:
         print('[vfx]', ad, pk.meta['parts'][ad])
 
 
-def tas(tohum, olcu):
-    """Kırık taş: düzlemlerle yontulmuş dışbükey gövde, düz yüzler; kırık yüzler açık, toprak yüzler koyu"""
-    rng = np.random.default_rng(tohum); bm = bmesh.new()
-    bmesh.ops.create_cube(bm, size=1.0)
-    for i in range(9):
-        n = Vector(rng.normal(size=3)).normalized(); co = n * rng.uniform(0.40, 0.56)
-        r = bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=co, plane_no=n, clear_outer=True)
-        kn = [e for e in bm.edges if e.is_boundary]
-        if kn:
-            bmesh.ops.holes_fill(bm, edges=kn, sides=0)
-    bmesh.ops.convex_hull(bm, input=bm.verts)
-    while len(bm.verts) > 26:                                       # en kısa kenarı kapat: üçgen sayısı 2·köşe − 4
-        e = min(bm.edges, key=lambda e: e.calc_length())
-        bmesh.ops.pointmerge(bm, verts=e.verts[:], merge_co=(e.verts[0].co + e.verts[1].co) / 2)
-    nok = [v.co.copy() for v in bm.verts]; bm.free(); bm = bmesh.new()
-    for q in nok:
-        bm.verts.new(q)
-    h = bmesh.ops.convex_hull(bm, input=bm.verts)
-    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
-    bmesh.ops.triangulate(bm, faces=bm.faces)
-    V = np.array([v.co for v in bm.verts]) * np.array(olcu); bm.verts.index_update()
-    F = [[v.index for v in f.verts] for f in bm.faces]
-    V -= (V.max(0) + V.min(0)) / 2; V /= (V.max(0) - V.min(0)).max()
+def tas(tohum, olcu, kesik, puruz):
+    """Kırık taş ya da toprak kesek: düzlemlerle yontulup gürültüyle pürüzlendirilmiş gövde. Keskin kırıklar sert, yüzler yumuşak
+    gölgelenir. kesik: düzlem sayısı, puruz: yüzey girintisi (m). Renk yalnız açık-koyudur: çukur koyu, tümsek açık"""
+    from mathutils import noise
+    rng = np.random.default_rng(tohum); bm = bmesh.new(); bmesh.ops.create_icosphere(bm, subdivisions=3, radius=0.5)
+    V = np.array([v.co for v in bm.verts]); bm.verts.index_update(); F = np.array([[v.index for v in f.verts] for f in bm.faces]); bm.free()
+    for i in range(kesik):
+        n = rng.normal(size=3); n /= np.linalg.norm(n); c = rng.uniform(0.27, 0.44); d = V @ n - c; V -= np.outer(np.clip(d, 0, None) * 0.94, n)
+    B = V / np.maximum(1e-6, np.linalg.norm(V, axis=1, keepdims=True)); ote = Vector(rng.uniform(-50, 50, 3))
+    iri = np.array([noise.fractal(Vector(q) * 3.2 + ote, 1.0, 2.0, 4) for q in V]); ince = np.array([noise.noise(Vector(q) * 11 + ote) for q in V])
+    V = V + B * (iri * puruz + ince * puruz * 0.45)[:, None]
+    V *= np.array(olcu); V -= (V.max(0) + V.min(0)) / 2; V /= (V.max(0) - V.min(0)).max()
+    P = V[F]; N = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]); al = np.linalg.norm(N, axis=1, keepdims=True); N /= np.maximum(al, 1e-9)
+    kom = [[] for _ in V]
+    for i, f in enumerate(F):
+        for v in f: kom[v].append(i)
+    koyu = np.clip(0.95 + iri * 0.55 + ince * 0.35, 0.45, 1.5)
     a = Ag()
-    for f in F:
-        p = V[f]; n = np.cross(p[1] - p[0], p[2] - p[0])
-        if n @ p.mean(0) < 0: n = -n
-        n = n / np.linalg.norm(n)
-        taze = rng.random() < 0.4
-        renk = np.array((138, 128, 114) if taze else (98, 84, 68)) * rng.uniform(0.88, 1.12) * (0.86 + 0.14 * n[1])
-        a.ekle(p, [n] * 3, [(0, 1, 2)], renk, 0.0, 0.92)
-    bm.free()
+    for i, f in enumerate(F):
+        nn = []
+        for v in f:
+            j = [q for q in kom[v] if N[q] @ N[i] > 0.86]             # ~30 dereceden keskin kenar sert kalır
+            nn.append((N[j] * al[j]).sum(0))
+        a.ekle(P[i], nn, [(0, 1, 2)], np.clip(np.array((122, 112, 100)) * koyu[f][:, None], 0, 255), 0.0, 0.94)
     return a
 
 
@@ -160,11 +152,12 @@ def sancak():
 
 
 pk = Pack(); pk.meta = {'parts': {}, 'eksen': 'x sağ, y yukarı, z öne; metre'}
-for i, (t, o) in enumerate(((3, (1.0, 0.78, 0.86)), (11, (1.0, 0.55, 0.7)), (29, (0.72, 1.0, 0.66)))):
-    tas(t, o).yaz(pk, f'rock{i}')
+# 0 köşeli kaya, 1 yassı kaya, 2 toprak kesek
+for i, (t, o, k, q) in enumerate(((3, (1.0, 0.78, 0.86), 9, 0.075), (11, (1.0, 0.52, 0.72), 11, 0.060), (29, (0.90, 0.80, 1.0), 4, 0.190))):
+    tas(t, o, k, q).yaz(pk, f'rock{i}')
 m, uc = mizrak(); m.yaz(pk, 'spear', len=uc)
 s, t = sancak(); s.yaz(pk, 'banner', pole=t)
-SINIR = {'rock0': 60, 'rock1': 60, 'rock2': 60, 'spear': 200, 'banner': 500}
+SINIR = {'rock0': 320, 'rock1': 320, 'rock2': 320, 'spear': 200, 'banner': 500}
 for k, v in SINIR.items():
     assert pk.meta['parts'][k]['tris'] <= v, (k, pk.meta['parts'][k]['tris'])
 pk.save('vfx_props.kfp')

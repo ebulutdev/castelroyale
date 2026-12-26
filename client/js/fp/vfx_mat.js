@@ -2,7 +2,7 @@
 //
 // En çok 4 çizim çağrısı; boş olan hiç çizilmez:
 //   zemin (çatlak, halka, tehlike sınırı, sancak halkası, iz) · hava (ses, kalkan, sütun, koni, yıldırım, uçuş izi)
-//   duman (duman, ateş, toz) · nesne (taş, mızrak, sancak)
+//   duman (duman, alev, toz, toprak fıskiyesi) · nesne (taş, mızrak, sancak)
 // Hareketi köşe gölgelendiricisi yaştan hesaplar. Zemin, hava ve nesne yuvalıdır (move, kill); duman atılıp unutulur.
 //
 // Ölçüler: en = r (yarıçap ya da yarı en), boy = len || size (m). life sn. k şiddet (yazılmazsa 1).
@@ -18,11 +18,11 @@ import { turn, slicer } from './jobs.js';
 
 const G = 9.8, FADE = 0.12, BREAK = 0.35;
 const GROUND = { crack: 0, ring: 1, teleFriend: 2, teleFoe: 3, laneFriend: 4, laneFoe: 5, standard: 6, trail: 7 };
-const AIR = { sound: 0, shield: 1, pillar: 2, cone: 3, bolt: 4, streak: 5 };
-const SMOKE = { smoke: 0, fire: 1, dust: 2 };
+const AIR = { sound: 0, shield: 1, pillar: 2, cone: 3, bolt: 4, streak: 5, halo: 6, glint: 7, arc: 8, surge: 9 };
+const SMOKE = { smoke: 0, fire: 1, dust: 2, soil: 3 };         // fire ve soil yere basar: dipleri yer çizgisinde durur
 const PROP = { rock: 0, spear: 3, banner: 4 };                 // taşın üç çeşidi var: 0, 1, 2
-const GCOL = [0xff6a1e, 0xffd9a0, 0, 0, 0, 0, 0xffc65a, 0x4a3420], ACOL = [0xffc65a, 0x8fc4ff, 0xffc65a, 0xf2f6ff, 0xa9d4ff, 0xa9d4ff];
-const SCOL = [0x5c5751, 0xffffff, 0xa8977c], PCOL = [0x7d776c, 0x7d776c, 0x7d776c, 0xa9d4ff, 0xb02a20];
+const GCOL = [0xff6a1e, 0xffd9a0, 0, 0, 0, 0, 0xffc65a, 0x4a3420], ACOL = [0xffc65a, 0x8fc4ff, 0xffc65a, 0xf2f6ff, 0xa9d4ff, 0xa9d4ff, 0xffc65a, 0xfff0d0, 0xa9d4ff, 0xc4ab84];
+const SCOL = [0x5c5751, 0xffffff, 0xa8977c, 0x8a6a48], PCOL = [0x6b6257, 0x5a4c3c, 0x5f4a33, 0xa9d4ff, 0xb02a20];
 const VEIL = 96;                         // perdenin çevre boyunca bölümü (hatta 36 + 12 + 36 + 12)
 const SMOKES = 1200, NEAR_MAX = 12;
 
@@ -139,8 +139,8 @@ void main() {
     if (kind == 1.0 || kind == 6.0) {                                       // halkanın ince ışığı
       float q = clamp(age / min(life * 0.9, 0.18 + 0.045 * R), 0.0, 1.0), stay = step(1.5, life);
       float f = kind == 6.0 ? smoothstep(0.0, 0.4, left) * (0.85 + 0.15 * sin(uTime * 2.2)) * 0.62 : mix(pow(1.0 - clamp(age / life, 0.0, 1.0), 1.25) * 1.5, smoothstep(0.0, 0.5, left) * 0.42, stay * smoothstep(0.7, 1.0, q));
-      float b = (exp(-v * 5.0) * 0.75 + s * 0.35) * (0.75 + 0.5 * n.r) * smoothstep(1.0, 0.8, v) * f * near * k;
-      a = clamp(b * 0.75, 0.0, 0.8); c = fC.rgb * 0.30; e = fC.rgb * b * 0.95 * fB.y * uDim;
+      float torn = smoothstep(0.25, 0.75, textureLod(uNoise, vec2(p.x * 0.11, uTime * 0.05), 0.0).g), b = (exp(-v * 5.0) * 0.55 + s * 0.22) * (0.15 + 1.1 * torn) * smoothstep(1.0, 0.8, v) * f * near * k;
+      a = clamp(b * mix(0.22, 0.75, stay), 0.0, 0.8); c = fC.rgb * 0.30; e = fC.rgb * b * mix(0.55, 0.95, stay) * fB.y * uDim;      // geçip giden halkada yalnız hafif bir parıltı
     } else {
     vec3 col = foe ? vec3(1.0, 0.012, 0.022) : vec3(1.0, 0.50, 0.06);
     float b = foe ? max(max(tooth * mix(0.92, 0.55, v), foot * 0.92), s * 0.42) : max(foot * 0.55, s * 0.30);
@@ -181,10 +181,10 @@ void main() {
   } else if (kind == 1.0) {                                                 // ---- halka: açılır; uzun ömürlüyse yerde durup soluk alır
     float grow = min(life * 0.9, 0.18 + 0.045 * R), q = clamp(age / grow, 0.0, 1.0), rr = R * (1.0 - pow(1.0 - q, 2.4));
     float stay = step(1.5, life), fade = mix(pow(1.0 - clamp(age / life, 0.0, 1.0), 1.25), smoothstep(0.0, 0.5, left) * (0.42 + 0.08 * sin(uTime * 3.0)), stay * smoothstep(0.7, 1.0, q));
-    float d = r - rr, w = mix(0.05 + 0.035 * R, 0.05, q) * (1.0 - 0.45 * stay * q);
-    float wisp = 0.45 + 1.1 * n.r, core = line(d, w * 0.5, fr), body = (d < 0.0 ? exp(d / (0.10 + 0.13 * R)) : exp(-d / (0.03 + 0.4 * w))) * bed;
-    e = fC.rgb * (core * 2.6 + body * body * 0.55 * wisp) * fade * k * fB.y * uDim;
-    a = clamp((core * 0.55 + body * 0.20 * wisp) * fade * k, 0.0, 0.7); c = fC.rgb * 0.22 * light;
+    float d = r - rr + (n.r - 0.5) * (0.22 + 0.035 * R), w = mix(0.05 + 0.030 * R, 0.05, q) * (1.0 - 0.45 * stay * q), torn = smoothstep(0.30, 0.72, n.g * 0.65 + n.a * 0.35);
+    float wisp = 0.30 + 1.3 * n.r * torn, core = line(d, w * 0.5, fr) * torn, body = (d < 0.0 ? exp(d / (0.10 + 0.13 * R)) : exp(-d / (0.03 + 0.4 * w))) * bed;
+    e = fC.rgb * (core * 0.55 + body * body * 0.20 * wisp) * fade * k * fB.y * uDim;
+    a = clamp((core * 0.22 + body * 0.46 * wisp) * fade * k, 0.0, 0.7); c = mix(vec3(0.20, 0.16, 0.11), fC.rgb, 0.22) * light;      // savrulan toprağın kendi rengi
 
   } else if (kind < 5.5) {                                                  // ---- tehlike sınırı ve hattı
     bool foe = kind == 3.0 || kind == 5.0, lane = kind > 3.5;
@@ -211,13 +211,13 @@ void main() {
     float band = line(d + 0.05, 0.045, fr), dash = line(d + 0.24, 0.045, fr) * smoothstep(0.80, 0.70, u), in0 = step(d, 0.0);
     float breath = 0.85 + 0.15 * sin(uTime * 2.2), wave = exp(-abs(r - mod(uTime * 1.6, R + 1.5)) * 3.0) * 0.10;
     float show = smoothstep(0.0, 0.4, left) * k * mix(1.7, 1.0, q), soft = in0 * (0.05 + 0.09 * smoothstep(R * 0.55, R, r) + wave) * (0.7 + 0.6 * n.r) * bed;
-    float solid = max(band, dash * 0.9);
-    a = clamp(max(max(solid * 0.94, soft * 1.3), line(d + 0.05, 0.10, fr * 1.5) * 0.55), 0.0, 0.95) * min(show, 1.0);
-    c = fC.rgb * max(solid, 0.6) * 0.45; e = fC.rgb * (solid * 0.75 * breath + soft * 0.35) * show * fB.y * uDim;
+    float torn = 0.30 + 0.70 * smoothstep(0.28, 0.62, n.g * 0.6 + n.r * 0.4), solid = max(band, dash * 0.9) * torn;
+    a = clamp(max(max(solid * 0.85, soft * 1.1), line(d + 0.05, 0.10, fr * 1.5) * 0.45 * torn), 0.0, 0.95) * min(show, 1.0);
+    c = fC.rgb * max(solid, 0.6) * 0.40; e = fC.rgb * (solid * 0.42 * breath + soft * 0.22) * show * fB.y * uDim;
 
   } else {                                                                  // ---- sürtünme izi: iki yarık, arası sıyrık toprak
-    float u = p.x / R, v = p.y, ends = smoothstep(-0.1, 0.5, v) * smoothstep(L + 0.1, L - 0.6, v), wob = (n.r - 0.5) * 0.5;
-    float g1 = 1.0 - smoothstep(0.10, 0.34, abs(abs(u + wob * 0.4) - 0.55)), scr = textureGrad(uNoise, vec2(p.x * 1.9, p.y * 0.10) + fB.w, vec2(dFdx(p.x) * 1.9, dFdx(p.y) * 0.1), vec2(dFdy(p.x) * 1.9, dFdy(p.y) * 0.1)).g;
+    float u = p.x / R, v = p.y, ends = smoothstep(-0.1, 0.5, v) * smoothstep(L + 0.1, L - 0.6, v) * smoothstep(0.0, 1.6, age * 27.0 - v + 1.0), wob = (n.r - 0.5) * 0.5;
+    float g1 = 1.0 - smoothstep(0.10, 0.34, abs(abs(u + wob * 0.4) - 0.55)), scr = textureGrad(uNoise, vec2(p.x * 1.9, p.y * 0.34) + fB.w, vec2(dFdx(p.x) * 1.9, dFdx(p.y) * 0.34), vec2(dFdy(p.x) * 1.9, dFdy(p.y) * 0.34)).g;      // iz atla birlikte ilerler
     float body = (1.0 - smoothstep(0.55, 1.0, abs(u) + wob * 0.6)), keep = min(1.0, left / min(life * 0.35, 2.5));
     float gr = g1 * smoothstep(0.25, 0.6, scr + 0.15);
     a = clamp(body * smoothstep(0.35, 0.75, scr) * 0.60 + gr * 0.75, 0.0, 0.88) * ends * keep * min(k, 1.0);
@@ -253,11 +253,13 @@ void main() {
   if (kind == 0.0) {                       // ses kubbesi
     float th = u * 6.28318, el = (v * 1.06 - 0.06) * 1.5708, q = 1.0 - pow(1.0 - k, 2.2);
     n = vec3(cos(el) * cos(th), sin(el), cos(el) * sin(th));
-    p = a0.xyz + n * R * max(q, 0.03) * vec3(1.0, 0.72, 1.0);
+    float w = zn(u * 13.0 + s) * (1.0 - u) + zn(u * 13.0 + s - 13.0) * u, w2 = zn(u * 37.0 + s) * (1.0 - u) + zn(u * 37.0 + s - 37.0) * u;      // basınç her yöne eşit yayılmaz; dikişte iki uç birleşir
+    p = a0.xyz + n * R * max(q, 0.03) * vec3(1.0, 0.72, 1.0) * (1.0 + (0.34 * w + 0.13 * w2) * (0.4 + 0.6 * v));
     if (v < 0.2) p.y = min(p.y, mix(terr(p.xz), p.y, v * 5.0) + 0.02);                       // eteği yamaca değer
   } else if (kind == 1.0) {                // kalkan paneli: öne bombeli
     float x = u * 2.0 - 1.0, b = terr(a0.xz), t = v - 0.6;
-    p = a0.xyz + S * x * R * 0.94 - D * (x * x * R * 0.48 + t * t * L * 0.38); p.y = clamp(b, a0.y - 0.7, a0.y + 0.7) + 0.06 + v * L * 1.16;
+    float f = min(1.0, age / 0.12), back = sin(clamp((age - 0.12) / 0.16, 0.0, 1.0) * 3.1416) * 0.05;                                                                     // yukarıdan iner, yere vurup hafif seker
+    p = a0.xyz + S * x * R * 0.94 - D * (x * x * R * 0.48 + t * t * L * 0.38 - (1.0 - f) * 0.30 * v); p.y = clamp(b, a0.y - 0.7, a0.y + 0.7) + 0.03 + v * L * 1.16 + (1.0 - f * f) * L * 0.85 + back;
     n = normalize(D + S * x * 0.95 + vec3(0.0, t * 0.8, 0.0));
   } else if (kind == 2.0) {                // sütun: göze dönük iki şerit
     if (st > 1.0) ${DEAD}
@@ -277,7 +279,26 @@ void main() {
       float tt = t + 0.02; q1 = b0 + (o * 0.75 - vec3(0.0, 0.8, 0.0)) * tt * ln * L + (vec3(zn(tt * 6.0 + z2), zn(tt * 7.0 + z2 + 5.0), zn(tt * 6.0 + z2 + 9.0)) - vec3(zn(z2), zn(z2 + 5.0), zn(z2 + 9.0))) * amp * 0.9 * tt;
       br = 2.0;
     }
-    p = wide(a0.xyz + q0, st < 0.5 ? vec3(0.0, -1.0, 0.0) : normalize(q1 - q0), R * (st < 0.5 ? 2.2 : st < 1.5 ? 0.24 : 0.13 * (1.0 - 0.7 * t)));
+    p = wide(a0.xyz + q0, st < 0.5 ? vec3(0.0, -1.0, 0.0) : normalize(q1 - q0), R * (st < 0.5 ? 2.2 : st < 1.5 ? 0.24 : 0.13 * (1.0 + 0.5 * step(0.6, R)) * (1.0 - 0.7 * t)));
+  } else if (kind == 6.0) {                // askerin ARDINDA duran ışık: önündeki gövde örter, geriye kenar ışığı kalır
+    if (st > 0.5) ${DEAD}
+    p = a0.xyz + vec3(0.0, u * L, 0.0); p = wide(p, vec3(0.0, 1.0, 0.0), R);
+  } else if (kind == 7.0) {                // çeliğin dört kollu parıltısı, göze dönük
+    if (st > 0.5) ${DEAD}
+    float g = R * (0.35 + 0.65 * sin(min(1.0, k * 1.6) * 1.9));
+    p = a0.xyz + (vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]) * (u * 2.0 - 1.0) + vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]) * (sd * 2.0 - 1.0)) * g;
+  } else if (kind == 8.0) {                // yerde koşan elektrik kolları: her şerit bir kol, saniyede 20 kez yön değiştirir
+    float f = floor(uTime * 20.0 + st * 0.37), z = s + f * 5.13 + st * 17.0, an = (st + 0.7 * h11(st + s)) / ${STRIPS.toFixed(1)} * 6.28318 + zn(f * 1.7 + st * 9.0) * 0.35, ln = R * (0.45 + 0.65 * h11(st * 3.1 + s)) * min(1.0, 0.25 + age / 0.14);
+    vec3 A = vec3(cos(an), 0.0, sin(an)), B = vec3(-A.z, 0.0, A.x); float tt = u + 0.025;
+    vec2 j0 = vec2(zn(u * 6.0 + z) + 0.7 * zn(u * 17.0 + z), zn(u * 9.0 + z + 31.0)) * min(1.0, u * 6.0), j1 = vec2(zn(tt * 6.0 + z) + 0.7 * zn(tt * 17.0 + z), zn(tt * 9.0 + z + 31.0)) * min(1.0, tt * 6.0);
+    vec3 q0 = a0.xyz + A * u * ln + B * j0.x * ln * 0.42, q1 = a0.xyz + A * tt * ln + B * j1.x * ln * 0.42;
+    q0.y = terr(q0.xz) + 0.10 + max(0.0, j0.y) * L; q1.y = terr(q1.xz) + 0.10 + max(0.0, j1.y) * L;      // yerden yer yer sıçrar
+    br = step(0.45, h11(f * 3.7 + st * 11.0)); p = wide(q0, normalize(q1 - q0 + vec3(1e-4)), 0.13 * (1.0 - 0.6 * u) * clamp(distance(q0, cameraPosition) / 9.0, 0.30, 1.0));
+  } else if (kind == 9.0) {                // koşan toz cephesi: yerden kalkan alçak duvar, tepesi öne devrilir
+    float th = u * 6.28318, w = zn(u * 23.0 + s) * (1.0 - u) + zn(u * 23.0 + s - 23.0) * u, w2 = zn(u * 61.0 + s) * (1.0 - u) + zn(u * 61.0 + s - 61.0) * u;
+    float q = 1.0 - (1.0 - k) * (1.0 - k), rr = R * max(q, 0.05) * (1.0 + 0.10 * w) + 0.30 * w2 - 0.55 * (1.0 - v) * (1.0 - v) + 0.45 * v * v;
+    n = vec3(cos(th), 0.55 * v, sin(th)); p = a0.xyz + vec3(cos(th), 0.0, sin(th)) * rr;
+    p.y = terr(p.xz) - 0.06 + v * L * (0.75 + 0.8 * w + 0.5 * w2) * smoothstep(0.0, 0.14, k);
   } else {                                 // uçuş izi: 0 hale, 1 öz, 2-5 burulan yel
     if (st > 5.0) ${DEAD}
     float w = R * (st < 0.5 ? 2.6 : st < 1.5 ? 0.5 : 0.38), a = u * L * 1.3 + st * 1.5708 + s, o = st < 1.5 ? 0.0 : R * (0.8 + 3.0 * k);
@@ -287,108 +308,149 @@ void main() {
   vec4 mvPosition = viewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
-  vUv = vec4(u, kind == 2.0 || kind > 3.5 ? sd : v, br, st); vN = n; vW = p;
+  vUv = vec4(u, kind == 2.0 || (kind > 3.5 && kind < 8.5) ? sd : v, br, st); vN = n; vW = p;
   float hit = uTime - a4.z;
   fA = vec4(age, k, left, a4.x); fB = vec4(kind, R, L, hit < 0.0 ? 0.0 : a4.w * exp(-hit * 7.0)); fC = vec4(a3.rgb * a3.a, a2.w);
 }`;
 
 const AIR_F = /* glsl */`
 ${CLOCK}
-uniform sampler2D uNoise;
+uniform sampler2D uNoise; uniform vec3 uAmb, uSunC, uSunDir;
 varying vec4 vUv; varying vec3 vN, vW;
 flat varying vec4 fA, fB, fC;
+${HASH}
 ${FOG_F}
 void main() {
-  float kind = fB.x, age = fA.x, k = fA.y, u = vUv.x, v = vUv.y, x = v * 2.0 - 1.0, sd = fA.w; vec3 V = cameraPosition - vW, col = fC.rgb; float dist = length(V); V /= max(dist, 1e-3);
+  float kind = fB.x, age = fA.x, k = fA.y, u = vUv.x, v = vUv.y, x = v * 2.0 - 1.0, night = clamp((1.0 - uDim) / 0.42, 0.0, 1.0), sd = fA.w; vec3 V = cameraPosition - vW, col = fC.rgb; float dist = length(V); V /= max(dist, 1e-3);
   u = clamp(u, 0.0, 1.0); v = clamp(v, 0.0, 1.0);                                              // çoklu örneklemede kenar dışına taşan değer NaN üretmesin
-  vec2 q = kind == 0.0 ? vec2(u * 6.0, v * 1.6 - age * 0.9) : kind == 1.0 ? vec2((u - 0.5) * fB.y, v * fB.z) * 0.55 : kind == 2.0 ? vec2(x * 0.16 + sd, u * fB.z * 0.10 - age * 1.3) : kind == 3.0 ? vec2(u * 3.0, v * 0.35 - age * 2.6) : vec2(u * fB.z * 0.16, x * 0.12 + sd * 7.0 + vUv.w * 0.3);
+  vec2 q = kind == 0.0 ? vec2(u * 7.0 + sd * 3.0, v * 1.5 - age * 0.55) : kind == 1.0 ? vec2((u - 0.5) * fB.y, v * fB.z) * vec2(0.9, 0.35) + sd * 5.0 : kind == 2.0 ? vec2(x * 0.22 * fB.y + sd, u * fB.z * 0.045 - age * 0.05) : kind == 3.0 ? vec2(u * 3.0, v * 0.35 - age * 2.6) : kind == 6.0 ? vec2(x * 0.35 + sd * 5.0, u * 0.7 - age * 1.1) : kind == 9.0 ? vec2(u * floor(1.0 + fB.y * 1.4) + sd, v * 0.34 * fB.z - age * 0.42) : vec2(u * fB.z * 0.16, x * 0.12 + sd * 7.0 + vUv.w * 0.3);
   vec4 n = texture2D(uNoise, q);
-  float fres = clamp(1.0 - abs(dot(normalize(vN), V)), 0.0, 1.0), b = 0.0, cover = 0.0, near = smoothstep(0.30, 1.30, dist);
-  if (kind == 0.0) {                       // ince kabuk: kenarı parlar, içinden bakınca yere değdiği çizgi ve ince dalgalar görünür
-    float shell = pow(fres, 3.5) * (0.35 + 1.1 * n.r), foot = exp(-v * 60.0) * (0.35 + 0.9 * n.g), rip = pow(0.5 + 0.5 * sin(v * 34.0 - age * 22.0), 8.0) * 0.16 * (1.0 - v) * (0.4 + n.r);
-    b = (shell * 1.25 + foot * 0.95 + rip) * pow(1.0 - k, 1.35) * 1.7 * uDim; cover = 0.16;
+  float fres = clamp(1.0 - abs(dot(normalize(vN), V)), 0.0, 1.0), b = 0.0, cover = 0.0, near = smoothstep(0.30, 1.30, dist), cov = 0.0;
+  vec3 mat = vec3(0.0), light = uAmb + uSunC * (0.30 + 0.45 * max(uSunDir.y, 0.0));                  // mat, cov: ışığı yansıtan madde (buğu, toz, çelik) ve örtmesi
+  if (kind == 0.0) {                       // basınç dalgası: yırtık buğu ve toz; yalnız dar açıyla bakılan yerde yoğunlaşır, göğe tırmanmaz
+    vec4 n2 = texture2D(uNoise, q * 2.7 + vec2(0.31, age * 0.4));
+    float wide = smoothstep(3.0, 7.0, fB.y), low = exp(-v * mix(2.4, 9.0, wide)), torn = smoothstep(0.42, 0.86, n.r * 0.60 + n2.g * 0.40 + 0.16 * low);
+    float d = (mix(0.24, 0.62, wide) + mix(0.55, 1.25, wide) * fres * fres) * torn * low * pow(1.0 - k, 1.5) * smoothstep(0.0, 0.10, k);
+    cov = clamp(d * 0.62 * min(length(col), 1.6), 0.0, 0.60); mat = mix(vec3(0.62, 0.60, 0.56), vec3(0.36, 0.29, 0.20), clamp(low * low * 0.8, 0.0, 1.0)) * light;
+    b = d * 0.10 * uDim; near = smoothstep(0.6, 2.6, dist);
   } else if (kind == 1.0) {
-    // Kalkan biçimi: üstü hafif kavisli düz, yanları aşağıda sivrilir. sd: kenara uzaklık (m)
+    // Kalkan: üstü hafif kavisli düz, yanları aşağıda sivrilir. sd1: kenara uzaklık (m)
     float X = abs(u * 2.0 - 1.0), H = fB.z * 1.16, W = fB.y * 0.94, t = clamp((0.56 - v) / 0.56, 0.0, 1.0), wd = 1.0 - pow(t, 2.2), sl = 2.2 * pow(t, 1.2) / 0.56 * W / H;
     float sd1 = min((wd - X) * W / sqrt(1.0 + sl * sl), (1.0 - 0.05 * X * X - v) * H), fw = max(fwidth(sd1), 1e-4); if (sd1 < -fw) discard;
-    float open = min(1.0, age / 0.24), vis = smoothstep(open + 0.01, open - 0.05, v) + step(0.999, open), lead = exp(-abs(open - v) * 14.0) * (1.0 - smoothstep(0.20, 0.36, age));
-    float rim = 1.0 - smoothstep(0.014, 0.022 + fw, sd1), in1 = 1.0 - smoothstep(0.004, 0.006 + fw, abs(sd1 - 0.075)), glow = exp(-max(sd1, 0.0) * 15.0), aa = smoothstep(-fw, 0.0, sd1);
-    vec2 P = vec2((u - 0.5) * 2.0 * W, (v - 0.60) * H), A = abs(P); float cr = min(max(A.x - 0.030, A.y - H * 0.24), max(A.y - 0.030, A.x - W * 0.52)), emb = 1.0 - smoothstep(-0.004, 0.006 + fw, abs(cr) - 0.006) + (1.0 - smoothstep(-fw, fw, cr)) * 0.35;
-    vec2 gd = abs(fract(vec2(P.x + P.y, P.x - P.y) * 4.2) - 0.5) * 2.0; float mesh = max(smoothstep(0.90, 1.0, gd.x), smoothstep(0.90, 1.0, gd.y)) * smoothstep(0.05, 0.10, sd1) * smoothstep(9.0, 4.0, dist);
-    float hr = length(P), wave = fB.w * (exp(-hr * 3.0) + exp(-abs(hr - (1.0 - clamp(fB.w, 0.0, 1.0)) * 1.2) * 9.0)), glare = pow(max(0.0, 1.0 - abs(u - v * 0.35 - 0.15 - 0.25 * sin(uTime * 0.7 + sd * 6.0)) * 5.0), 2.0) * 0.10;
-    float side = pow(fres, 2.2);                                                                    // yandan bakınca yüzey ışır, incelip kaybolmaz
-    b = (rim * 1.40 + glow * 0.24 + in1 * 0.26 + emb * 0.26 + mesh * 0.07 + 0.030 + 0.05 * n.r + glare + side * 0.55) * (0.66 + 0.9 * exp(-age * 5.0)) * aa + lead * 1.3 + wave * 1.3;
-    cover = 0.30;
-    float br = 1.0 - clamp(fA.z / ${BREAK.toFixed(2)}, 0.0, 1.0);                              // kırılma: hücre hücre dökülür, derzler parlar
-    if (br > 0.0) { b = b * step(br * 1.15 - 0.10, n.a) + (1.0 - smoothstep(0.0, 0.10, n.b)) * 2.4 * (1.0 - br) * step(br * 0.9 - 0.10, n.a); }
-    b *= vis * uDim * 1.25;
-  } else if (kind == 2.0) {
-    float g = vUv.z < 0.5 ? exp(-x * x * 5.0) * (1.0 - x * x) * 0.34 : exp(-x * x * 4.0) * (1.0 - x * x) * (0.55 + 0.8 * n.r);
-    b = g * pow(1.0 - u, 0.8) * smoothstep(1.0, 0.7, u) * (0.40 + 1.5 * exp(-age * 5.5)) * smoothstep(0.0, 0.4, fA.z) * 2.1 * uDim * (0.65 + 0.7 * n.g); cover = 0.12; near = smoothstep(0.6, 2.4, dist);
-  } else if (kind == 3.0) {
-    float str = smoothstep(0.50, 0.82, n.g * 0.65 + n.r * 0.45), rim = exp(-v * 9.0) * 0.8;
-    b = (str * 0.75 * (1.0 - v) + rim + pow(fres, 3.0) * 0.18 * (1.0 - v)) * smoothstep(0.0, 0.05, age) * smoothstep(0.0, 0.15, fA.z) * smoothstep(1.0, 0.75, v) * 1.15 * uDim; cover = 0.38;
+    float aa = smoothstep(-fw, 0.0, sd1), rim = 1.0 - smoothstep(0.006, 0.011 + fw, sd1), bevel = 1.0 - smoothstep(0.012, 0.030 + fw, sd1);
+    // 0,35 sn dolu çelik, sonra ~1,5 sn boyunca okunan yarı saydam levha; geriye kenarda ince ışık kalır: asker hep görünür
+    float body = 1.0 - smoothstep(0.38, 0.66, age), hold = 1.0 - smoothstep(1.25, 1.95, age), stay = mix(0.60, 0.30, smoothstep(0.15, 0.85, v));
+    vec2 P = vec2((u - 0.5) * 2.0 * W, (v - 0.60) * H); float hr = length(P);
+    // Kabartma: ortada göbek, boydan boya sırt, perçinli çember
+    float boss = 1.0 - smoothstep(0.085, 0.10, hr), ring = smoothstep(0.018, 0.0, abs(hr - 0.105)), ridge = exp(-abs(P.x) * 38.0), band = smoothstep(0.075, 0.070, sd1), nail = band * smoothstep(0.55, 0.75, sin(v * H * 58.0) * sin(1.57 + P.x * 30.0));
+    vec3 S1 = normalize(cross(vec3(0.0, 1.0, 0.0), vN)), N = vN + S1 * (boss * P.x * 9.0 + sign(P.x) * ridge * 0.55) + vec3(0.0, boss * P.y * 9.0 + (n.g - 0.5) * 0.35, 0.0);
+    N = normalize(N); if (dot(N, V) < 0.0) N = -N;
+    float sp = pow(max(0.0, dot(N, normalize(uSunDir + V))), 26.0), grain = 0.72 + 0.55 * n.g;
+    float cyc = fract(uTime * 0.17 + sd), sweep = exp(-abs(v + u * 0.45 - (age < 0.8 ? age * 2.7 - 0.25 : cyc * 7.0 - 0.4)) * 16.0);       // tek parıltı: önce inerken, sonra ~6 sn'de bir
+    float wave = fB.w * (exp(-hr * 5.0) + exp(-abs(hr - (1.0 - clamp(fB.w, 0.0, 1.0)) * 0.8) * 12.0));
+    float br = 1.0 - clamp(fA.z / ${BREAK.toFixed(2)}, 0.0, 1.0), keep = br > 0.0 ? step(br * 1.15 - 0.10, n.a) : 1.0;
+    cov = aa * keep * clamp(0.05 + 0.56 * hold * (1.0 + 0.35 * max(band, boss)) + 0.36 * body + wave * 0.35, 0.0, 0.95);
+    vec3 R0 = reflect(-V, N); float sky = smoothstep(-0.30, 0.70, R0.y) * (0.55 + 0.75 * smoothstep(-0.3, 0.95, dot(R0.xz, uSunDir.xz) / max(length(uSunDir.xz), 0.2)));      // çelik göğü yansıtır: altı koyu, üstü ve güneşe bakan yanı ak
+    mat = (vec3(0.46, 0.485, 0.53) * grain * (1.0 - 0.45 * band * (1.0 - bevel)) * (uAmb * mix(0.35, 2.0, sky) + uSunC * (0.10 + 0.34 * sky + 0.55 * max(dot(N, uSunDir), 0.0)) * (1.0 + 0.9 * night)) + uSunC * sp * (1.1 + 1.6 * night)) * (1.0 - 0.60 * ring) + vec3(0.12, 0.13, 0.15) * (0.6 * bevel + nail) * light + vec3(0.215, 0.240, 0.280) * night * grain * (0.45 + 0.8 * sky) * (0.35 + 0.65 * hold);
+    b = aa * keep * (rim * (stay * 0.46 + (0.30 + 0.25 * night) * hold + 0.45 * body) + sweep * (0.30 + 1.3 * body) * (0.35 + 0.65 * rim + 0.25 * grain) * (age < 0.8 ? 1.0 : 0.30) + (age < 0.13 ? exp((age - 0.13) * 26.0) : exp((0.13 - age) * 10.0)) * (0.18 + 0.60 * bevel + 0.25 * ridge) + wave * 1.4) + (br > 0.0 ? (1.0 - smoothstep(0.0, 0.10, n.b)) * 1.3 * (1.0 - br) * aa : 0.0);
+    b *= uDim; cover = 0.20;
+  } else if (kind == 2.0) {                // ışık demeti: tozun içinden süzülen huzme ve ağır ağır yükselen zerreler
+    float soft = exp(-x * x * 3.2) * (1.0 - x * x), rise = pow(1.0 - u, 1.7) * smoothstep(0.0, 0.04, u), life = smoothstep(0.0, 0.18, age) * smoothstep(0.0, 0.5, fA.z), burst = 0.30 + 1.9 * exp(-age * 2.2), fresh = exp(-max(age - 0.35, 0.0) * 1.9);
+    if (vUv.z < 0.5) { b = soft * rise * (0.10 + 0.55 * smoothstep(0.35, 0.90, n.r)) * burst; cov = soft * (pow(1.0 - u, 3.0) * smoothstep(0.35, 0.8, n.g) * 0.16 + pow(1.0 - u, 0.8) * (0.25 + 0.75 * smoothstep(0.30, 0.75, n.g * 0.5 + n.r * 0.5)) * 0.62 * fresh) * life; b += (exp(-x * x * 90.0) * 0.62 + exp(-x * x * 12.0) * 0.16) * pow(1.0 - u, 1.5) * smoothstep(0.0, 0.03, u) * (0.12 + 1.5 * exp(-age * 2.6)) * (0.15 + 1.5 * smoothstep(0.30, 0.80, n.r * 0.6 + n.g * 0.4)) * (1.0 + 0.35 * night); mat = mix(vec3(0.50, 0.42, 0.30), vec3(1.05, 0.80, 0.46), fresh) * light * (1.0 + 0.5 * fresh); }
+    else {
+      vec2 g = vec2((x + sd) * 3.5, u * fB.z * 3.2 - age * (0.55 + 0.3 * sd)), id = floor(g); float h = h11(id.x * 3.7 + id.y * 17.3 + sd), h2 = h11(h * 91.7 + 3.1);
+      float r = length((fract(g) - 0.5 - (vec2(h, h2) - 0.5) * 0.62) * vec2(1.0, 0.9)), size = 0.05 + 0.07 * h2; b = smoothstep(size, size * 0.2, r) * step(0.45, h) * (0.5 + 0.5 * sin(uTime * (2.0 + 3.0 * h2) + h * 40.0)) * rise * soft * 2.6;
+    }
+    b *= life * 1.5 * uDim; cover = 0.10; near = smoothstep(0.8, 3.0, dist);
+  } else if (kind == 3.0) {                // yarmanın önünde yığılan hava ve toz; kendi gözümüzün dibinde görünmez
+    float str = smoothstep(0.45, 0.85, n.g * 0.55 + n.r * 0.5);
+    cov = str * (1.0 - v) * (0.25 + 0.75 * fres) * smoothstep(0.0, 0.05, age) * smoothstep(0.0, 0.15, fA.z) * smoothstep(0.02, 0.25, v) * 0.55 * min(length(col), 1.0); mat = vec3(0.42, 0.36, 0.27) * light; near = smoothstep(2.6, 6.0, dist);
   } else if (kind == 4.0) {
-    float f = floor(uTime * 24.0), fl = 0.55 + 0.75 * fract(sin(f * 12.9898 + sd * 78.0) * 43758.5), fall = age < 0.045 ? step(u, age / 0.045) : 1.0, env = pow(1.0 - k, 0.8) * fl * fall;
+    float f = floor(uTime * 24.0), fl = 0.55 + 0.75 * fract(sin(f * 12.9898 + sd * 78.0) * 43758.5), fall = age < 0.045 ? step(u, age / 0.045) : 1.0, env = pow(1.0 - k, fB.y > 0.6 ? 0.45 : 0.8) * fl * fall;
     float g = max(0.0, 1.0 - x * x);
-    if (vUv.z < 0.5) b = g * g * g * 0.30; else if (vUv.z < 1.5) { b = g * 7.0; col = mix(col, vec3(1.0), g * 0.55); } else b = g * 3.4 * (1.0 - u);
-    b *= env * (vUv.z < 0.5 ? smoothstep(0.0, 0.12, u) * smoothstep(1.0, 0.90, u) : 1.0); cover = vUv.z < 0.5 ? 0.0 : 0.10;
+    if (vUv.z < 0.5) b = g * g * g * 0.24; else if (fB.y > 0.6) { float g4 = g * g * g * g; b = (g4 * g4 * 9.0 + g4 * 1.1 + g * 0.35) * (vUv.z < 1.5 ? 1.0 : 0.75 * (1.0 - u)); col = mix(col, vec3(1.0), g4 * 0.6); }      // iri yıldırım: ince ak öz, çevresi mavi
+    else if (vUv.z < 1.5) { b = g * g * 6.0; col = mix(col, vec3(1.0), g * 0.55); } else b = g * 2.8 * (1.0 - u);
+    b *= env * mix(0.72, 1.0, (uDim - 0.58) / 0.42) * (vUv.z < 0.5 ? smoothstep(0.0, 0.12, u) * smoothstep(1.0, 0.90, u) : 1.0); cover = vUv.z < 0.5 ? 0.0 : 0.10;
+  } else if (kind == 6.0) {                // kenar ışığı: ortası dolu, kıyısı yukarı yalayan ışık
+    float g = max(0.0, 1.0 - x * x), lick = smoothstep(0.25, 0.85, n.r * 0.6 + n.g * 0.4 + 0.25 * g);
+    b = g * g * smoothstep(0.0, 0.16, u) * pow(max(0.0, 1.0 - u), 0.8) * (0.35 + 1.1 * lick) * mix(0.75, 1.0, night) * smoothstep(0.0, 0.10, k) * pow(1.0 - k, 1.4) * mix(1.0, 0.62, night); cover = 0.30; near = smoothstep(1.2, 2.4, dist);
+  } else if (kind == 7.0) {
+    vec2 g = vec2(u * 2.0 - 1.0, x); float r = length(g), arm = exp(-abs(g.x) * 60.0) * exp(-abs(g.y) * 4.6) + exp(-abs(g.y) * 60.0) * exp(-abs(g.x) * 4.6);
+    b = (exp(-r * 22.0) * 3.4 + arm * 1.9 + exp(-r * 7.0) * 0.10) * max(0.0, 1.0 - r * r) * pow(1.0 - k, 1.2) * smoothstep(0.0, 0.12, k) * mix(1.0, 0.70, night); col = mix(col, vec3(1.0), exp(-r * 9.0) * 0.7); cover = 0.25; near = smoothstep(0.18, 0.45, dist);
+  } else if (kind == 8.0) {
+    float g = max(0.0, 1.0 - x * x), core = smoothstep(0.93, 0.995, g);
+    b = (core * 3.6 + g * g * g * g * 0.50) * vUv.z * pow(1.0 - k, 1.3) * smoothstep(1.0, 0.55, u) * mix(1.0, 0.72, night); col = mix(col, vec3(1.0), core * 0.5); cover = 0.14; near = smoothstep(1.2, 4.5, dist);
+  } else if (kind == 9.0) {
+    // Yerden kopan toz: dibi dolu, tepesi lif lif; arkadan vuran güneş ya da ay tepesini yakar, geçen dalganın ılık ışığı içinde söner
+    vec4 n2 = texture2D(uNoise, vec2(u * floor(1.0 + fB.y * 4.4), v * 0.80 * fB.z - age * 0.9) + sd * 3.0 + (n.rg - 0.5) * 0.22);
+    float d = n.r * 0.52 + n2.g * 0.30 + n.a * 0.18, body = smoothstep(0.20 + 0.52 * v, 0.44 + 0.50 * v, d + 0.16 * (1.0 - v)), show = smoothstep(0.02, 0.10, k) * (1.0 - smoothstep(0.55, 1.0, k)), back = pow(clamp(dot(-V, uSunDir), 0.0, 1.0), 3.0), top = smoothstep(0.15, 0.85, v + (d - 0.5) * 0.6);
+    cov = clamp(body * show * smoothstep(1.0, 0.72, v) * min(length(col), 1.0) * 1.15, 0.0, 0.86);
+    mat = fC.rgb * (0.62 + 0.75 * d) * (uAmb * (0.9 + 0.4 * v) + uSunC * (0.45 + 0.55 * top + 1.6 * back * top + 1.8 * night * top)); near = smoothstep(1.2, 3.8, dist);
+    b = body * show * (0.10 + 0.30 * top) * smoothstep(1.0, 0.72, v) * pow(1.0 - k, 1.6) * (fC.a - 1.0); col = vec3(1.0, 0.74, 0.44) * mix(1.0, 0.55, night); cover = 0.0;
   } else {
     float head = min(1.0, age * 70.0 / fB.z), vis = step(u, head), tail = smoothstep(k * 1.25 - 0.25, k * 1.25 + 0.15, u), g = max(0.0, 1.0 - x * x), tip = exp(-(head - u) * fB.z * 0.9) * (1.0 - smoothstep(0.1, 0.25, age));
-    b = vUv.z < 0.5 ? g * g * 0.22 : vUv.z < 1.5 ? g * (1.9 + tip * 4.0) * (1.0 - k) : g * 0.75 * smoothstep(0.25, 0.8, n.r);
-    b *= vis * tail * pow(1.0 - k, 0.9) * smoothstep(0.0, 0.10, u) * smoothstep(1.0, vUv.z > 1.5 ? 0.80 : 0.94, u); cover = vUv.z < 0.5 ? 0.0 : 0.30; near = smoothstep(0.5, 2.0, dist);
+    b = vUv.z < 0.5 ? g * g * 0.16 : vUv.z < 1.5 ? g * (1.3 + tip * 4.0) * (1.0 - k) * (0.35 + 0.9 * n.r) : g * 0.45 * smoothstep(0.25, 0.8, n.r);
+    b *= vis * tail * pow(1.0 - k, 0.9) * smoothstep(0.0, 0.10, u) * smoothstep(1.0, vUv.z > 1.5 ? 0.80 : 0.94, u) * uDim; cover = vUv.z < 0.5 ? 0.0 : 0.22; near = smoothstep(0.5, 2.0, dist);
   }
-  b *= near * fC.a;
-  if (b < 0.003) discard;
+  b *= near * (kind == 9.0 ? 1.0 : fC.a); cov *= near;
+  if (b < 0.003 && cov < 0.004) discard;
   vec3 e = col * b;
-  gl_FragColor = put(vec3(0.0), min(0.5, max(max(e.r, e.g), e.b) * cover), e);          // az örter: kar ve parlak gökte de okunur
+  gl_FragColor = put(mat, max(cov, min(0.5, max(max(e.r, e.g), e.b) * cover)), e);      // ışıyan az örter: kar ve parlak gökte de okunur
 }`;
 
 const SMOKE_V = /* glsl */`
-attribute vec4 s0, s1, s2, s3;             // yer+doğum · hız+ömür · boy, tür, tohum, şiddet · renk, -
+attribute vec4 s0, s1, s2, s3;             // yer+doğum · hız+ömür · boy, tür, tohum, şiddet · renk, alttan vuran kor ışığı (alevde parlaklık)
 ${CLOCK}
 uniform float uHas; uniform vec3 uWind;
 varying vec2 vQ; varying vec3 vW; varying vec4 vF;   // vF: kare köşeleri (şimdiki, sonraki)
 flat varying vec4 fA, fC;                  // tür, ömür oranı, kareler arası pay, tohum · renk+saydamlık
-flat varying float fS;
+flat varying vec2 fS;                      // boy, kor ışığı
+${TERRAIN}
 #include <fog_pars_vertex>
 vec2 cell(float f) { return vec2(mod(f, 8.0), 7.0 - floor(f / 8.0)); }
 void main() {
-  float age = uTime - s0.w, k = age / s1.w, kind = s2.y;
+  float age = uTime - s0.w, k = age / s1.w, kind = s2.y, sd = s2.z;
   if (k < 0.0 || k >= 1.0) ${DEAD}
-  float drag = kind == 0.0 ? 1.5 : kind == 1.0 ? 2.6 : 2.3, run = (1.0 - exp(-drag * age)) / drag, inv = 1.0 - k;
-  vec3 p = s0.xyz + s1.xyz * run + uWind * (kind == 0.0 ? 0.7 : 0.3) * age * k;
-  p.y += (kind == 0.0 ? 0.32 : kind == 1.0 ? 0.75 : 0.03) * age;
+  bool foot = kind == 1.0 || kind == 3.0;
+  float drag = kind == 0.0 ? 1.5 : kind == 1.0 ? 2.6 : 2.3, run = (1.0 - exp(-drag * age)) / drag, inv = 1.0 - k, size = s2.x;
+  vec3 p = s0.xyz + s1.xyz * run;
+  if (foot) p.y = s0.y + terr(p.xz) - terr(s0.xz); else { p += uWind * (kind == 0.0 ? 0.7 : 0.3) * age * k; p.y += (kind == 0.0 ? 0.32 : 0.03) * age; }
   vec4 mvPosition = viewMatrix * vec4(p, 1.0);
-  float d = length(mvPosition.xyz);
+  float d = length(mvPosition.xyz), a = 0.0;
   if (d < 0.5) ${DEAD}
-  float grow = kind == 1.0 ? mix(0.55, 1.0, sqrt(k)) : kind == 2.0 ? mix(0.42, 1.0, 1.0 - inv * inv * inv) : mix(0.42, 1.0, 1.0 - inv * inv), size = s2.x * (uHas > 0.5 ? mix(1.0, 1.55, grow) : grow);      // atlasta öbek karenin içinde kendisi büyür
-  float a = (kind == 2.0 ? 0.35 : 0.9) * (fract(s2.z * 7.13) - 0.5) * (1.0 + 0.5 * k), sn = sin(a), cs = cos(a);
-  vec2 q = position.xy, off = mat2(cs, sn, -sn, cs) * q * size;
-  if (kind == 1.0) {                       // alev dili: hızı ve yükselişi boyunca uzar, yavaşladıkça toparlanır
-    vec2 sv = (viewMatrix * vec4(s1.xyz * exp(-drag * age) + vec3(0.0, 1.3, 0.0), 0.0)).xy; float sp = length(sv), st = 1.0 + min(0.85, sp * 0.24) * inv;
-    vec2 up = mat2(cs, sn, -sn, cs) * (sv / max(sp, 0.01)); off = (vec2(up.y, -up.x) * q.x / sqrt(st) + up * q.y * st) * size * 1.18;
+  vec2 q = position.xy;
+  if (foot) {                              // alev ve toprak fıskiyesi: dik duran levha, dibi yerde; hızına ve rüzgâra yatar
+    vec3 V = p - cameraPosition; vec2 r = normalize(vec2(-V.z, V.x) + 1e-5); float t = q.y + 0.5, hh = size * (kind == 1.0 ? 1.23 : 1.0) * (0.72 + 0.62 * fract(sd * 5.3));
+    vec3 o = vec3(r.x * q.x * size, (t - 0.045) * hh, r.y * q.x * size); o.xz += (s1.xz * 0.09 + uWind.xz * 0.18) * t * t * hh;
+    vW = p + o; mvPosition = viewMatrix * vec4(vW, 1.0);
+    a = s2.w * (1.0 - smoothstep(0.80, 1.0, k)) * smoothstep(0.9, 2.1, d) * mix(1.0, 0.7, smoothstep(1.6, 0.6, d / size));
+  } else {
+    float grow = kind == 2.0 ? mix(0.42, 1.0, 1.0 - inv * inv * inv) : mix(0.42, 1.0, 1.0 - inv * inv); size *= uHas > 0.5 ? mix(1.0, 1.55, grow) : grow;      // atlasta öbek karenin içinde kendisi büyür
+    float w = (kind == 2.0 ? 0.35 : 0.9) * (fract(sd * 7.13) - 0.5) * (1.0 + 0.5 * k), sn = sin(w), cs = cos(w); vec2 off = mat2(cs, sn, -sn, cs) * q * size;
+    mvPosition.xy += off;
+    vW = p + vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]) * off.x + vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]) * off.y;
+    a = s2.w * smoothstep(0.0, 0.08, k) * (1.0 - smoothstep(0.35, 1.0, k)) * smoothstep(0.5, 1.5, d) * mix(1.0, 0.6, smoothstep(1.2, 0.2, d / max(size, 0.1)));
   }
-  mvPosition.xy += off;
-  vW = p + vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]) * off.x + vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]) * off.y;
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
+  // Kareler: duman ve toz 64 (R, B) · alev iki çeşit 24, toprak 16 (G)
   #ifdef FX_LITE
     float F = 32.0, sk = 2.0;
   #else
     float F = 64.0, sk = 1.0;
   #endif
-  float f = (kind == 1.0 ? k * 0.64 : kind == 2.0 ? pow(k, 0.7) * 0.84 : pow(k, 0.75) * 0.80) * (F - 1.001), i = floor(f);
-  vQ = vec2(fract(s2.z * 3.7) > 0.5 ? q.x : -q.x, q.y);
-  vF = vec4(cell(i * sk), cell((i + 1.0) * sk));
-  fA = vec4(kind, k, f - i, s2.z); fS = size;
-  float in0 = kind == 1.0 ? smoothstep(0.0, 0.04, k) : smoothstep(0.0, 0.08, k), out0 = kind == 1.0 ? 1.0 - smoothstep(0.45, 1.0, k) : 1.0 - smoothstep(0.35, 1.0, k);
-  fC = vec4(s3.rgb, s2.w * in0 * out0 * smoothstep(0.5, 1.5, d) * mix(1.0, 0.6, smoothstep(1.2, 0.2, d / max(size, 0.1))));
+  float from = 0.0, f;
+  if (foot) { sk = 1.0; F = kind == 1.0 ? 24.0 : 16.0; from = kind == 3.0 ? 48.0 : fract(sd * 11.7) > 0.5 ? 24.0 : 0.0; f = (kind == 1.0 ? 0.11 + 0.89 * pow(k, 0.66) : pow(k, 0.85) * 0.86) * (F - 1.001); }
+  else f = (kind == 2.0 ? 0.06 + pow(k, 0.7) * 0.78 : 0.16 + pow(k, 0.75) * 0.66) * (F - 1.001);      // ilk kareler yusyuvarlak öbek: atlanır
+  float i = floor(f);
+  vQ = vec2(fract(sd * 3.7) > 0.5 ? q.x : -q.x, q.y);
+  vF = vec4(cell(from + i * sk), cell(from + (i + 1.0) * sk));
+  fA = vec4(kind, k, f - i, sd); fS = vec2(size, s3.w); fC = vec4(s3.rgb, a);
 }`;
 const SMOKE_F = /* glsl */`
 ${CLOCK}
 uniform sampler2D uAtlas, uNoise; uniform float uHas, uMin; uniform vec3 uAmb, uSunC, uSunV;
-varying vec2 vQ; varying vec3 vW; varying vec4 vF; flat varying vec4 fA, fC; flat varying float fS;
+varying vec2 vQ; varying vec3 vW; varying vec4 vF; flat varying vec4 fA, fC; flat varying vec2 fS;
 ${TERRAIN}
 ${FOG_F}
 vec3 atl(vec2 q) { vec2 c = clamp(q + 0.5, 0.012, 0.988); return mix(texture2D(uAtlas, (vF.xy + c) / 8.0).rgb, texture2D(uAtlas, (vF.zw + c) / 8.0).rgb, fA.z); }
@@ -398,28 +460,27 @@ float puff(vec2 q) {                       // atlas yokken: kenarı gürültüyl
   return smoothstep(0.0, 0.55, 1.02 - length(q) * 1.9 - (1.0 - n) * (0.35 + 0.45 * fA.y) + 0.10);
 }
 void main() {
-  float r2 = dot(vQ, vQ) * 4.0; if (r2 > 1.9 || fC.a < 0.004) discard;
-  if (fA.x == 1.0) {                                                                            // ateş: komşu parçalar aynı dünya gürültüsüyle aşınır, tek bir alev dalgası gibi birleşir
-    float k = fA.y, rise = uTime * 1.25; vec2 q = vQ * 2.0;
-    vec4 l = texture2D(uNoise, vec2(vQ.x * 0.42 + fA.w * 7.3, vQ.y * 0.30 + fA.w * 3.1 - uTime * 0.55));
-    #ifdef FX_LITE
-      float n = l.r;
-    #else
-      float n = clamp((texture2D(uNoise, vec2(vW.x * 0.62, vW.y * 0.42 - rise)).r + texture2D(uNoise, vec2(vW.z * 0.62 + 0.37, vW.y * 0.42 - rise)).r - 1.0) * 0.80 + 0.5, 0.0, 1.0) * 0.62 + l.g * 0.38;
-    #endif
-    float rr = length(q); q += (l.rg - 0.5) * vec2(0.75, 0.45); q.x *= 0.95 + 0.50 * smoothstep(-0.5, 1.0, q.y);                 // ucu incelir
-    float g = max(0.0, 1.0 - dot(q, q)), h = g * 1.30 - (1.0 - n) * mix(0.42, 1.15, k);
-    if (uMin > 0.5) h = g * (1.0 - 0.5 * k);
-    float d = smoothstep(0.0, 0.52, h) * (1.0 - smoothstep(0.72, 1.0, rr));
-    #ifndef FX_LITE
-      d *= smoothstep(-0.03, 0.10 + 0.40 * fS, vW.y - terr(vW.xz));
-    #endif
-    float a = d * fC.a; if (a < 0.004) discard;
-    float T = clamp(h * (1.10 - 0.70 * k) * (0.35 + 1.05 * n) - 0.16 * k, 0.0, 1.0), cool = 1.0 - smoothstep(0.40, 0.95, k);
-    vec3 e = vec3(0.62, 0.050, 0.004) * smoothstep(0.0, 0.28, T) + vec3(1.05, 0.33, 0.020) * smoothstep(0.20, 0.60, T) + vec3(0.95, 0.75, 0.18) * smoothstep(0.55, 0.98, T);      // sıcaktan soğuğa: sarı öz, turuncu, kızıl kenar
-    gl_FragColor = put(vec3(0.060, 0.050, 0.043) * (uAmb + uSunC * 0.4), a * mix(0.78, 0.55, k), e * fC.rgb * fC.a * d * cool * mix(0.62, 1.0, smoothstep(0.0, 0.18, k)));
+  if (fC.a < 0.004) discard;
+  float k = fA.y;
+  if (fA.x == 1.0 || fA.x == 3.0) {        // yere basanlar
+    vec4 l = texture2D(uNoise, vec2(vQ.x * 0.55 + fA.w * 7.3, vQ.y * 0.50 + fA.w * 3.1 - (fA.x == 1.0 ? uTime * 0.6 : 0.0)));
+    vec2 q = vQ + (l.rg - 0.5) * (fA.x == 1.0 ? vec2(0.080, 0.100) : vec2(0.05)) * smoothstep(-0.5, 0.0, vQ.y);      // aynı kare iki yerde aynı görünmesin
+    float v = uHas > 0.5 ? atl(q).g : puff(vec2(q.x * 1.25, q.y * 0.8 + 0.12)) * (0.45 + 0.6 * (0.5 - q.y)) * (1.0 - 0.6 * k), base = smoothstep(-0.06, 0.09, vW.y - terr(vW.xz));
+    if (fA.x == 3.0) {
+      float a = clamp(v * 1.1, 0.0, 1.0) * base * fC.a; if (a < 0.004) discard;
+      vec3 c = fC.rgb * (0.40 + 0.95 * l.g) * (uAmb * (0.8 + 0.4 * vQ.y) + uSunC * (0.42 + 0.30 * vQ.y));
+      if (fS.y < 0.0) { gl_FragColor = put(c, a, (fC.rgb + vec3(0.10, 0.16, 0.26)) * -fS.y * a * pow(1.0 - k, 3.0) * (0.35 + 0.9 * l.r) * uDim); return; }      // şimşeğin aydınlattığı toprak
+      gl_FragColor = put(c, a, vec3(0.42, 0.10, 0.012) * a * fS.y * (1.0 - k) * (1.0 - k) * pow(clamp(0.25 - vQ.y, 0.0, 0.8), 2.0));
+      return;
+    }
+    v = clamp(v * (1.10 - 0.16 * k) - (1.0 - l.g) * 0.10, 0.0, 1.0) * base;
+    float a = smoothstep(0.03, 0.46, v) * fC.a; if (a < 0.004) discard;
+    // Isı rengi: kızıl kenar, turuncu gövde, sarı öz; soğuyan yer isli ve örter
+    vec3 e = vec3(0.62, 0.085, 0.005) * smoothstep(0.04, 0.34, v) + vec3(1.35, 0.50, 0.040) * smoothstep(0.24, 0.62, v) + vec3(1.20, 0.92, 0.30) * smoothstep(0.58, 0.95, v);
+    gl_FragColor = put(vec3(0.050, 0.042, 0.036) * (uAmb + uSunC * 0.4), a * 0.80, e * fC.rgb * fC.a * fS.y * mix(0.62, 1.30, (uDim - 0.58) / 0.42));
     return;
   }
+  float r2 = dot(vQ, vQ) * 4.0; if (r2 > 1.9) discard;
   float t, sh = 0.0;
   if (uMin > 0.5) { t = 1.0 - smoothstep(0.0, 1.0, sqrt(r2)); t *= 0.85; }                    // en alt kademe: düz leke
   else if (uHas > 0.5) {
@@ -431,12 +492,18 @@ void main() {
   float edge = 1.0 - smoothstep(0.72, 1.0, sqrt(r2) * 0.80);
   t *= edge;
   #ifndef FX_LITE
-    t *= smoothstep(-0.02, 0.10 + 0.22 * fS, vW.y - terr(vW.xz));                               // yere bıçak gibi girmesin
+    t *= smoothstep(-0.02, 0.10 + 0.22 * fS.x, vW.y - terr(vW.xz));                             // yere bıçak gibi girmesin
   #endif
   float a = clamp(t * 1.15, 0.0, 1.0) * fC.a; if (a < 0.004) discard;
   vec3 n = normalize(vec3(vQ * 2.0, 0.75)); float d = 0.5 + 0.5 * dot(n, uSunV);
   vec3 light = uAmb * (0.85 + 0.3 * vQ.y) + uSunC * (0.18 + 0.72 * d * d) * exp(-1.5 * max(sh, 0.0));
-  gl_FragColor = put(fC.rgb * light, a, vec3(0.0));
+  vec3 lit = vec3(0.0);
+  if (fS.y < 0.0) {
+    float night = clamp((1.0 - uDim) / 0.42, 0.0, 1.0), thin = smoothstep(0.85, 0.15, t);
+    light += uSunC * d * d * thin * (0.35 + 2.4 * night); lit = fC.rgb * vec3(1.0, 0.84, 0.62) * -fS.y * pow(1.0 - k, 2.2) * (0.35 + 0.65 * d) * mix(1.0, 0.50, night);
+  }
+  float under = max(fS.y, 0.0) * pow(1.0 - k, 4.0) * pow(clamp(0.40 - vQ.y * 1.5, 0.0, 1.0), 2.0);                  // altındaki alevin dumana vuran ışığı
+  gl_FragColor = put(fC.rgb * light, a, vec3(0.34, 0.085, 0.010) * under * a * t + lit * a);
 }`;
 
 const PROP_V = /* glsl */`
@@ -444,7 +511,7 @@ attribute vec3 color; attribute vec4 aExt; attribute float aPart;   // aExt: met
 attribute vec4 p0, p1, p2, p3, p4;         // yer+doğum · hız+ömür · boy, çeşit, uçuş süresi, tohum · renk, kor sn · yön xz, zemin, bitiş
 ${CLOCK}
 uniform vec3 uWind;
-varying vec3 vCol, vN, vV; varying vec4 vM; varying vec3 vGlow;
+varying vec3 vCol, vN, vV, vO; varying vec4 vM; varying vec3 vGlow;   // vO: taşın kendi uzayında yer (doku bununla oturur)
 ${HASH}
 #include <fog_pars_vertex>
 vec3 spin(vec3 v, vec3 k, float a) { float c = cos(a), s = sin(a); return v * c + cross(k, v) * s + k * dot(k, v) * (1.0 - c); }
@@ -484,25 +551,33 @@ void main() {
     q = vec3(W.x * q.x - W.y * q.z, q.y, W.y * q.x + W.x * q.z); n = vec3(W.x * n.x - W.y * n.z, n.y, W.y * n.x + W.x * n.z);      // rüzgâr yönüne savrulur
     p.y += drop * drop * 0.7 - 0.06 - gone * 1.2; q *= 1.0 - 0.5 * gone;
   }
-  p += q; vN = n; vV = cameraPosition - p;
+  p += q; vN = n; vV = cameraPosition - p; vO = position * (0.55 + 0.9 * p2.x) + s * 3.1;
   vec4 mvPosition = viewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
   float lum = dot(color, vec3(0.2126, 0.7152, 0.0722));
-  vCol = part < 2.5 ? color * p3.rgb * (0.7 + 0.6 * h11(s + 8.0)) : mix(color, p3.rgb * clamp(lum * 1.6 + 0.25, 0.35, 1.15), part > 3.5 ? aExt.z : 0.0);
+  vCol = part < 2.5 ? color * p3.rgb * (0.75 + 0.5 * h11(s + 8.0)) : mix(color, p3.rgb * clamp(lum * 1.6 + 0.25, 0.35, 1.15), part > 3.5 ? aExt.z : 0.0);
   vM = vec4(aExt.xy, aExt.z, part);
-  vGlow = part < 2.5 ? vec3(2.2, 0.36, 0.03) * hot * hot : part < 3.5 ? p3.rgb * hot * (1.6 * aExt.x + 0.35) * smoothstep(0.9, 0.0, position.y) : vec3(0.0);
+  vGlow = part < 2.5 ? vec3(0.62, 0.115, 0.010) * hot * hot : part < 3.5 ? p3.rgb * hot * (1.6 * aExt.x + 0.35) * smoothstep(0.9, 0.0, position.y) : vec3(0.0);
 }`;
 const PROP_F = /* glsl */`
 uniform sampler2D uNoise; uniform vec3 uAmb, uSunC, uSunDir;
-varying vec3 vCol, vN, vV; varying vec4 vM; varying vec3 vGlow;
+varying vec3 vCol, vN, vV, vO; varying vec4 vM; varying vec3 vGlow;
 ${FOG_F}
 void main() {
   vec3 n = normalize(vN), V = normalize(vV); if (!gl_FrontFacing) n = -n;
+  vec3 col = vCol, glow = vGlow * smoothstep(0.10, -0.75, n.y);
+  vec4 t = texture2D(uNoise, vO.xy * 0.62 + vO.z * 0.31) * 0.5 + texture2D(uNoise, vO.zy * 0.62 + vO.x * 0.27 + 0.4) * 0.5;
+  if (vM.w < 2.5) {                                                                              // taş ve toprak kesek: ekran türevinden kabartma, çatlak içi koyu, üstünde açık toz
+    float h = t.r * 0.62 + t.g * 0.38; vec3 X = dFdx(-vV), Y = dFdy(-vV), R1 = cross(Y, n), R2 = cross(n, X); float D = dot(X, R1);
+    n = normalize(abs(D) * n - sign(D) * (dFdx(h) * R1 + dFdy(h) * R2) * 0.085);
+    col *= (0.42 + 1.15 * h) * mix(0.55, 1.0, smoothstep(0.02, 0.16, t.b)); col = mix(col, vec3(0.19, 0.15, 0.10), 0.35 * smoothstep(0.45, 0.8, t.g) * smoothstep(-0.2, 0.7, n.y));
+    glow *= 0.35 + 1.3 * t.g;
+  }
   float d = dot(n, uSunDir), cloth = step(3.5, vM.w) * vM.z, dif = max(d, 0.0) + cloth * max(-d, 0.0) * 0.45;       // ince kumaşın arkasından ışık geçer
   float gloss = mix(60.0, 6.0, vM.y), sp = pow(max(0.0, dot(n, normalize(uSunDir + V))), gloss) * (0.03 + 0.9 * vM.x);
-  vec3 c = vCol * (1.0 - 0.55 * vM.x) * (uAmb * (0.78 + 0.32 * n.y) + uSunC * (dif + 0.08)) + mix(vec3(1.0), vCol * 2.0, vM.x) * uSunC * sp + vCol * vM.x * uAmb * 0.8;
-  gl_FragColor = vec4(fogged(c + vGlow * (0.12 + 0.88 * smoothstep(0.35, -0.6, n.y + n.x * 0.5))), 1.0);
+  vec3 c = col * (1.0 - 0.55 * vM.x) * (uAmb * (0.78 + 0.32 * n.y) + uSunC * (dif + 0.08)) + mix(vec3(1.0), col * 2.0, vM.x) * uSunC * sp + col * vM.x * uAmb * 0.8;
+  gl_FragColor = vec4(fogged(c + (vM.w < 2.5 ? glow : vGlow)), 1.0);
 }`;
 
 // ---------------------------------------------------------------- yedek dokular ve geometriler
@@ -792,7 +867,7 @@ export async function createFx(ctx, load) {
   const strips = stripGeometry(), solids = await propGeometry(load?.props || null, step);
   own.push(quad, grid, strips, solids);
   const five = (c) => [0, 1, 2, 3, 4].map((i) => c + i);
-  const gs = new Slots(1, grid, material(GROUND_V, GROUND_F), 40, five('g'), 2, 17), as = new Slots(2, strips, material(AIR_V, AIR_F), 48, five('a'), 19, 17), ps = new Slots(3, solids, material(PROP_V, PROP_F, true), 72, five('p'), 0, 19);
+  const gs = new Slots(1, grid, material(GROUND_V, GROUND_F), 40, five('g'), 2, 17), as = new Slots(2, strips, material(AIR_V, AIR_F), 48, five('a'), 19, 17), ps = new Slots(3, solids, material(PROP_V, PROP_F, true), 96, five('p'), 0, 19);
   const sm = new Ring(quad, material(SMOKE_V, SMOKE_F), SMOKES, ['s0', 's1', 's2', 's3'], 17), all = [gs, as, ps], nearEnd = new Float32Array(NEAR_MAX);
   group.add(gs.mesh, as.mesh, ps.mesh, sm.mesh);
   ctx.root.add(group);
@@ -853,7 +928,7 @@ export async function createFx(ctx, load) {
   function smoke(kind, o) {
     const no = SMOKE[kind]; if (no === undefined) return;
     const t = now(), life = Math.max(0.05, o.life || 1.2), e = ctx.camera.matrixWorld.elements, dx = o.x - e[12], dy = o.y - e[13], dz = o.z - e[14]; let size = o.size || 0.8;
-    if (size > 0.7 && no !== 1 && dx * dx + dy * dy + dz * dz < 12) {    // göz dibindeki büyük duman sınırlı: ekranı kat kat kaplamasın
+    if (size > 0.7 && !(no & 1) && dx * dx + dy * dy + dz * dz < 12) {    // göz dibindeki büyük duman sınırlı: ekranı kat kat kaplamasın
       let f = -1;
       for (let i = 0; i < NEAR_MAX; i++) if (nearEnd[i] <= t) { f = i; break; }
       if (f < 0) size = 0.6; else nearEnd[f] = t + life * 0.6;
@@ -861,8 +936,8 @@ export async function createFx(ctx, load) {
     const born = t + (o.delay || 0), r = sm.at(born + life, smokeCap), a = sm.a;
     a[r] = o.x; a[r + 1] = o.y || 0; a[r + 2] = o.z; a[r + 3] = born;
     a[r + 4] = o.vx || 0; a[r + 5] = o.vy || 0; a[r + 6] = o.vz || 0; a[r + 7] = life;
-    a[r + 8] = size; a[r + 9] = no; a[r + 10] = seedOf(o); a[r + 11] = (o.k ?? 1) * (no === 0 ? 0.62 : no === 1 ? 1 : 0.6);
-    paint(a, r + 12, o.color, SCOL[no]); a[r + 15] = 0;
+    a[r + 8] = size; a[r + 9] = no; a[r + 10] = seedOf(o); a[r + 11] = (o.k ?? 1) * (no === 0 ? 0.62 : no === 2 ? 0.6 : 1);
+    paint(a, r + 12, o.color, SCOL[no]); a[r + 15] = no === 1 ? o.heat || 1 : o.heat || 0;
   }
   function writeProp(a, i, o) {
     const no = a[i + 9], vx = o.vx || 0, vy = o.vy || 0, vz = o.vz || 0; let x = o.x, z = o.z, y = o.y || 0;

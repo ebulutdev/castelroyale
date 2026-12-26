@@ -16,7 +16,7 @@ import { loadPack, loadTexture } from './pack.js';
 import { store } from '../store.js';
 import { HERO, IDS, APEX_HOLD, COLORS } from './ability_contract.js';
 import { compile, COLS, W, OPS, GROUND, AIR, SMOKE, PROP, LIFE } from './vfx_data.js';
-import { fxShake, fxRumble, fxKick, fxSparks, fxChips, fxMotes } from './juice.js';
+import { fxShake, fxRumble, fxKick, fxSlam, fxSparks, fxChips, fxMotes, fxBlades, fxEmbers } from './juice.js';
 
 const FAR = 90;                 // m: ötesindeki yetenek çizilmez (ulti 1,4 katı)
 const GIVE_UP = 2000;           // ms: vuruş anından bu kadar sonra da onay yoksa basış unutulur (geç gelen olay yine oynar)
@@ -24,7 +24,7 @@ const STD_WAIT = 700;           // ms: sancak olayı bu sürede gelmezse `std` a
 const N_SHOW = 20, N_TELE = 16, N_SLOT = 28, N_ID = 24, N_STD = 8;
 const DENS = { high: 1, balanced: 0.75, eco: 0.45 };
 const FOREVER = 1e9;
-const FIRE_NEAR = 1.9;          // m: gözden bu kadar yakına kor konmaz (kor boyu 1 m: 1,5 m'den yakına taşmasın)
+const FIRE_NEAR = 1.9;          // m: gözden bu kadar yakına alev konmaz; iri dilde pay boyuyla artar
 const WAKE = 1500;              // ms: naranın parıltısı bu süre güçlü, sonra zayıf ışıltı
 const GRASS_HOLD = 1500;        // ms: dalga geçtikten sonra ot bu süre yatık kalır, sonra flora.js doğrultur
 const PUFF = 1.45;              // atlastaki duman ve toz öbeği karenin yarısını kaplar: tarifteki boy gözle görülen boydur
@@ -41,8 +41,8 @@ const cT = c('t'), cOP = c('op'), cN = c('n'), cR = c('r'), cBAND = c('band'), c
   cMUST = c('must'), cHOLD = c('hold'), cFOL = c('fol');
 const AIR0 = GROUND.length, SMOKE0 = AIR0 + AIR.length, PROP0 = SMOKE0 + SMOKE.length, EXTRA0 = PROP0 + PROP.length;
 const op = (n) => OPS.indexOf(n);
-const oROCK = op('rock'), oFIRE = op('fire'), oSTREAK = op('streak'), oFLASH = op('flash'), oSHOCK = op('shock'), oSHAKE = op('shake'), oRUMBLE = op('rumble'), oKICK = op('kick'), oSPARKS = op('sparks'), oCHIPS = op('chips'),
-  oDARKEN = op('darken'), oGRASS = op('grass'), oGLINT = op('glint'), oWALL = op('wall'), oFLOW = op('flow'), oWAKE = op('wake'), oCRACKLE = op('crackle'), oTIP = op('tip'), oPLANT = op('plant');
+const oROCK = op('rock'), oFIRE = op('fire'), oDUST = op('dust'), oSOIL = op('soil'), oSTREAK = op('streak'), oFLASH = op('flash'), oSHOCK = op('shock'), oSHAKE = op('shake'), oRUMBLE = op('rumble'), oKICK = op('kick'), oSPARKS = op('sparks'), oCHIPS = op('chips'),
+  oDARKEN = op('darken'), oGRASS = op('grass'), oGLINT = op('glint'), oWALL = op('wall'), oFLOW = op('flow'), oWAKE = op('wake'), oCRACKLE = op('crackle'), oTIP = op('tip'), oPLANT = op('plant'), oLIGHT = op('light'), oSLAM = op('slam'), oBLADES = op('blades'), oEMBERS = op('embers'), oTOUCH = op('touch'), oBREATH = op('breath'), oGLEAM = op('gleam');
 
 let table = null, from = null, count = null;
 let ctx = null, mat = null, offs = [], textures = [];
@@ -72,12 +72,12 @@ const P = {
 const SHOWS = Array.from({ length: N_SHOW }, (_, n) => ({
   n, on: false, id: 0, feel: false, own: false, full: true, flashed: false, unitId: -1, ownerId: null, ti: -1,
   t0: 0.1, step: 0, end: 0, scale: 0.1, dur: 0.1, x: 0.1, y: 0.1, z: 0.1, fx: 0.1, fz: 0.1, tx: 0.1, ty: 0.1, tz: 0.1, r: 0.1, len: 0.1, rm: new Float64Array(3),
-  dark: 0.1, wallTill: 0.1, glintTill: 0.1, flowTill: 0.1, wakeTill: 0.1, crackTill: 0.1, tipTill: 0.1, grassTill: 0.1, grassR: 0.1, grassLife: 0.1, next: 0.1,
+  dark: 0.1, wallTill: 0.1, glintTill: 0.1, flowTill: 0.1, wakeTill: 0.1, touchR: 0.1, touchLife: 0.1, crackTill: 0.1, tipTill: 0.1, grassTill: 0.1, grassR: 0.1, grassLife: 0.1, next: 0.1,
   color: 0, turn: 0,
   // Çizdiği uzun ömürlü parçalar: yuva, bitiş (ms), tablodaki satırı (birimi ya da hedefi izleyenler; -1 = durur), vuruşta kalkar mı
   nSlot: 0, slot: new Int32Array(N_SLOT), slotEnd: new Float64Array(N_SLOT), slotRow: new Int32Array(N_SLOT), slotHold: new Uint8Array(N_SLOT),
   // Etkilenen askerler (nara parıltısı, kalkanlar, boru izleri)
-  nId: 0, ids: new Int32Array(N_ID), key: new Float64Array(N_ID), shield: new Int32Array(N_ID).fill(-1),
+  nId: 0, ids: new Int32Array(N_ID), key: new Float64Array(N_ID), shield: new Int32Array(N_ID).fill(-1), at: new Float32Array(N_ID * 2),
 }));
 
 // Tehlike sınırları
@@ -87,7 +87,7 @@ const TELES = Array.from({ length: N_TELE }, () => ({ on: false, unitId: -1, id:
 const STDS = Array.from({ length: N_STD }, () => ({ owner: null, until: -1.5, seen: 0.1, at: 0.1, show: -1 }));
 
 // Ekran: parlama, kararma, hava bükülmesi
-const V = { flash: 0.1, flashEnd: 0.1, fade: 0.1, shock: 0.1, shockAt: 0.1, shockLife: 0.1, sx: 0.1, sy: 0.1, sz: 0.1, own: false, dirty: false, dens: 0.9 };
+const V = { flash: 0.1, flashEnd: 0.1, fade: 0.1, shock: 0.1, shockAt: 0.1, shockLife: 0.1, sx: 0.1, sy: 0.1, sz: 0.1, sr: 0.1, cy: 0.1, own: false, dirty: false, still: -0.5, dens: 0.9 };
 
 // ---------------------------------------------------------------- küçük yardımcılar
 
@@ -191,7 +191,7 @@ function begin(i, info, feel, at, wind) {
   S.x = info.x; S.z = info.z; S.y = height(S.x, S.z); S.fx = info.fx; S.fz = info.fz; S.tx = info.tx; S.tz = info.tz; S.ty = height(S.tx, S.tz);
   S.r = info.r; S.len = info.len; S.rm.set(info.rm);
   S.dark = S.wallTill = S.glintTill = S.flowTill = S.wakeTill = S.crackTill = S.tipTill = S.grassTill = S.next = 0;
-  S.nSlot = S.nId = 0; S.flashed = false; S.turn = 0; S.color = 0;
+  S.touchR = S.touchLife = 0; S.nSlot = S.nId = 0; S.flashed = false; S.turn = 0; S.color = 0;
   S.full = own || Math.min(d, dT) < 45;
   if (i === DOOM && !feel) rankDoom(S);
   return S;
@@ -234,6 +234,10 @@ function clearO() {
 }
 /** Tozun rengi: kar örtüsünde ak, yoksa türün kendi rengi (0) */
 const dustColor = () => (fp.env.snow > 0.4 ? 0xe4ebf3 : 0);
+/** Tarifteki renk; 1 (DUST) güneş vuran tozdur, karda aklaşır */
+const tone = (c) => (c === 1 ? (fp.env.snow > 0.4 ? 0xe4ebf3 : 0xb8a588) : c);
+/** Fışkıran toprağın rengi: kar örtüsünde kara karışık boz */
+const soilColor = () => (fp.env.snow > 0.4 ? 0x9a958f : 0);
 
 function play(S, a) {
   const T = table, no = T[a + cOP] | 0, must = T[a + cMUST];
@@ -248,7 +252,7 @@ function play(S, a) {
   if ((no >= SMOKE0 && no < PROP0) || no === oROCK) return cloud(S, a, no, cx, gy, cz, R, life);
   clearO();
   o.x = cx; o.y = gy + T[a + cH]; o.z = cz; o.r = R; o.len = T[a + cLEN] ? S.len * T[a + cLEN] : T[a + cSIZE]; o.fx = S.fx; o.fz = S.fz;
-  o.size = T[a + cSIZE] || R; o.life = life; o.color = T[a + cCOLOR]; o.heat = T[a + cHEAT]; o.glow = T[a + cGLOW]; o.k = T[a + cK];
+  o.size = T[a + cSIZE] || R; o.life = life; o.color = tone(T[a + cCOLOR]); o.heat = T[a + cHEAT]; o.glow = T[a + cGLOW]; o.k = T[a + cK];
   if (no === oSTREAK && S.own) fromHand(S);
   const slot = no < AIR0 ? mat.ground(OPS[no], o) : no < SMOKE0 ? mat.air(OPS[no], o) : mat.prop(OPS[no], o);
   kept(S, slot, life, T[a + cFOL] || (target && S.ti >= 0) ? a : -1, T[a + cHOLD]);
@@ -263,29 +267,51 @@ function fromHand(S) {
 
 const near3 = (a, b) => hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
-/** n parça: r × spread halkasından dışa (out) ve yukarı (up) */
+/**
+ * n parça: r × spread halkasından dışa (out) ve yukarı (up). Göze uzak olandan yakına doğru dizilir: saydam parçalar yazılış
+ * sırasıyla çizilir, öndeki alev arkadakinin üstüne binsin.
+ */
 function cloud(S, a, no, cx, gy, cz, R, life) {
-  const T = table, n = many(S, T[a + cN], cx, cz), ring = R * T[a + cSPREAD], out = T[a + cOUT], up = T[a + cUP], turn = rnd() * 6.283, prop = no === oROCK;
-  const size = T[a + cSIZE] * (prop || no === oFIRE ? 1 : PUFF), wall = T[a + cWALL], tan = T[a + cTAN], eye = ctx.camera.position;
+  const T = table, n = many(S, T[a + cN], cx, cz), ring = R * T[a + cSPREAD], out = T[a + cOUT], up = T[a + cUP], prop = no === oROCK, foot = no === oFIRE || no === oSOIL;
+  const size = T[a + cSIZE] * (prop || foot ? 1 : PUFF), wall = T[a + cWALL], tan = T[a + cTAN], eye = ctx.camera.position, far = Math.atan2(cz - eye.z, cx - eye.x) + (rnd() - 0.5) * 6.283 / n;
   clearO();
-  o.color = T[a + cCOLOR] || (OPS[no] === 'dust' ? dustColor() : 0); o.heat = T[a + cHEAT]; o.glow = T[a + cGLOW]; o.k = T[a + cK];
+  o.color = tone(T[a + cCOLOR]) || (no === oDUST ? dustColor() : no === oSOIL ? soilColor() : 0); o.heat = T[a + cHEAT]; o.glow = T[a + cGLOW]; o.k = T[a + cK];
   for (let i = 0; i < n; i++) {
-    const g = turn + (i + rnd() * (wall ? 0.35 : 0.8)) / n * 6.283, s = Math.sin(g), co = Math.cos(g);
-    const q = ring * (wall ? 0.96 + rnd() * 0.08 : 0.7 + rnd() * 0.45), v = out * (0.6 + rnd() * 0.8), w = tan * (0.3 + rnd());
+    const g = far + ((i & 1 ? 1 : -1) * ((i + 1) >> 1) + (rnd() - 0.5) * (wall ? 0.4 : 0.9)) / n * 6.283, s = Math.sin(g), co = Math.cos(g);
+    const q = ring * (wall ? 0.94 + rnd() * 0.12 : 0.7 + rnd() * 0.45), v = out * (0.6 + rnd() * 0.8), w = tan * (0.3 + rnd()), big = foot ? 0.62 + rnd() * rnd() * 1.05 : prop ? 0.45 + rnd() * rnd() * 1.6 : 0.7 + rnd() * 0.65;
     o.x = cx + co * q; o.z = cz + s * q; o.y = height(o.x, o.z) + T[a + cH];
-    if (no === oFIRE && near3(o, eye) < FIRE_NEAR) continue;   // göz dibindeki kor atın üstünde beyaz top olurdu
+    o.size = size * big; o.r = o.size;
+    if (foot && near3(o, eye) < Math.max(FIRE_NEAR, o.size * 1.15)) continue;                      // göz dibindeki levha ekranı kaplardı
     o.vx = co * v - s * w; o.vz = s * v + co * w; o.vy = up * (0.5 + rnd());
     o.fx = co; o.fz = s;
-    o.size = size * (0.7 + rnd() * 0.65); o.r = o.size; o.life = life * (0.75 + rnd() * 0.45); o.seed = rnd();
-    if (prop) mat.prop('rock', o); else mat.smoke(OPS[no], o);
+    o.life = life * (0.75 + rnd() * 0.45); o.seed = rnd(); o.delay = foot ? rnd() * 0.09 : 0;      // diller aynı anda kalkmaz
+    if (prop) { mat.prop('rock', o); if (big > 0.8 || rnd() < 0.35) plume(); } else mat.smoke(OPS[no], o);
   }
+}
+
+const Q = { x: 0.1, y: 0.1, z: 0.1, vx: 0.1, vy: 0.1, vz: 0.1, size: 0.1, heat: 0.1, life: 0.1, color: 0 };
+/** Uçan taşın ardında bıraktığı toz ve düştüğü yerde kalkan öbek: yolu baştan bellidir, parçalar gecikmeyle şimdiden atılır */
+function plume() {
+  Q.x = o.x; Q.y = o.y; Q.z = o.z; Q.vx = o.vx; Q.vy = o.vy; Q.vz = o.vz; Q.size = o.size; Q.heat = o.heat; Q.life = o.life; Q.color = o.color;
+  const fl = o.y - 0.1, t1 = (o.vy + Math.sqrt(o.vy * o.vy + 2)) / 9.8, n = V.dens > 0.9 ? 3 : V.dens > 0.5 ? 2 : 0;
+  o.heat = 0; o.k = 0.42; o.color = dustColor();
+  for (let i = 0; i < n; i++) {
+    const t = t1 * (0.12 + 0.24 * i);
+    o.x = Q.x + Q.vx * t; o.z = Q.z + Q.vz * t; o.y = Q.y + Q.vy * t - 4.9 * t * t; o.vx = Q.vx * 0.35; o.vz = Q.vz * 0.35; o.vy = 0.1;
+    o.size = o.r = (0.16 + Q.size * 1.5) * PUFF * (1 - i * 0.18); o.life = 0.55 + rnd() * 0.3; o.delay = t; o.seed = rnd();
+    mat.smoke('dust', o);
+  }
+  o.x = Q.x + Q.vx * t1; o.z = Q.z + Q.vz * t1; o.y = Math.max(fl, height(o.x, o.z)) + 0.05; o.vx = Q.vx * 0.2; o.vz = Q.vz * 0.2; o.vy = 0.45;
+  o.size = o.r = (0.22 + Q.size * 1.9) * PUFF; o.life = 0.8 + rnd() * 0.4; o.delay = t1; o.k = 0.62; o.seed = rnd();
+  mat.smoke('dust', o);
+  o.heat = Q.heat; o.k = 1; o.color = Q.color; o.delay = 0;
 }
 
 function extra(S, a, no, target, life, cx, cz, R) {
   const T = table, k = T[a + cK], till = fp.now + life * 1000;
   switch (no) {
     case oFLASH: {
-      const q = k * closeness(S, target) * (calm?.matches ? 0.3 : 1);
+      const q = k * closeness(S, target) * (calm?.matches ? 0.3 : 1) * (T[a + cAT] ? 1 - 0.4 * fp.env.snow : 1);      // karda çevre zaten ak
       if (S.flashed || q < 0.04) return;
       S.flashed = true;
       if (q > V.flash || fp.now >= V.flashEnd) V.flash = q;
@@ -295,10 +321,12 @@ function extra(S, a, no, target, life, cx, cz, R) {
     case oSHOCK: {
       const q = k * closeness(S, target);
       if (q < 0.08 || calm?.matches || ctx.quality?.tier === 'eco' || ctx.quality?.min) return;
-      V.shock = q; V.shockAt = fp.now; V.shockLife = life * 1000; V.sx = cx; V.sz = cz; V.sy = height(cx, cz) + 0.8; V.own = S.own && !target;
+      V.shock = q; V.shockAt = fp.now; V.shockLife = life * 1000; V.sx = cx; V.sz = cz; V.sy = height(cx, cz) + 0.8; V.own = S.own && !target; V.cy = T[a + cH] || 0.4;
+      V.sr = V.own ? R || 1.05 : Math.min(1.05, R / Math.max(1, distTo(cx, cz)) * ctx.camera.projectionMatrix.elements[5] * 0.5);     // uzaktaki patlama ekranı değil kendi çevresini büker
       return;
     }
     case oSHAKE: { const q = k * closeness(S, target); if (q > 0.02) fxShake(q); return; }
+    case oSLAM: { const q = k * closeness(S, target); if (q > 0.02) fxSlam(q); return; }
     case oRUMBLE: { const q = k * closeness(S, target); if (q > 0.02) fxRumble(q, life); return; }
     case oKICK: if (S.own) fxKick(T[a + cUP], T[a + cOUT] * (calm?.matches ? 0.25 : 1)); return;
     case oSPARKS: fxSparks('steel', cx, height(cx, cz) + T[a + cH], cz, S.fx * 0.3, T[a + cUP], S.fz * 0.3, S.full ? T[a + cN] : 4, T[a + cSIZE]); return;
@@ -307,9 +335,15 @@ function extra(S, a, no, target, life, cx, cz, R) {
       for (let i = 0; i < 4; i++) { const g = turn + i * 1.571; fxChips(cx + Math.cos(g) * 0.7, y, cz + Math.sin(g) * 0.7, Math.cos(g), Math.sin(g), T[a + cN] / 4, T[a + cSIZE], k * 2); }
       return;
     }
+    case oLIGHT: glow(cx, height(cx, cz) + T[a + cH], cz, T[a + cAT] ? k * Math.max(0.16, Math.min(1, distTo(cx, cz) / 11)) : k, T[a + cSIZE], life, T[a + cCOLOR], S.fx * T[a + cOUT], S.fz * T[a + cOUT], S.own); return;
+    case oBLADES: fxBlades(cx, cz, R * T[a + cSPREAD], T[a + cOUT], T[a + cUP], S.full ? T[a + cN] : 6); return;
+    case oTOUCH: gather(S, N_ID, false); S.color = T[a + cCOLOR]; S.touchR = R; S.touchLife = life * 1000; S.key.fill(0); break;
+    case oBREATH: breath(S, a, life); return;
+    case oGLEAM: if (S.own) gleam(T[a + cSIZE], life, T[a + cCOLOR]); return;
+    case oEMBERS: fxEmbers(cx, cz, R * T[a + cSPREAD], T[a + cUP], S.full ? T[a + cN] : 6); return;
     case oDARKEN: S.dark = S.own ? k : Math.min(0.5, k) * clamp01(1.3 - distTo(S.x, S.z) / 40); return;     // başkasınınki kırmızı sınırı soldurmasın
     case oGRASS: S.grassR = R; S.grassLife = life * 1000; S.grassTill = till + GRASS_HOLD; if (S.grassTill > S.end) S.end = S.grassTill; return;
-    case oGLINT: gather(S, N_ID, false); S.color = T[a + cCOLOR]; S.glintTill = till; break;
+    case oGLINT: if (!S.nId) gather(S, N_ID, false); S.color = T[a + cCOLOR]; S.glintTill = till; break;
     case oFLOW: gather(S, N_ID, true); S.color = T[a + cCOLOR]; S.flowTill = till; break;
     case oWAKE: S.color = T[a + cCOLOR]; S.wakeTill = till; break;
     case oCRACKLE: S.color = T[a + cCOLOR]; S.crackTill = till; break;
@@ -318,6 +352,70 @@ function extra(S, a, no, target, life, cx, cz, R) {
     case oPLANT: plant(S, life); break;
   }
   if (till > S.end) S.end = till;
+}
+
+/** Ağızdan (nara) ya da borudan çıkan soluk: bakış yönünde fırlayıp dağılan buğu */
+function breath(S, a, life) {
+  if (!mat) return;
+  const T = table, n = Math.max(2, Math.round(T[a + cN] * V.dens)), e = ctx.camera.position, x = S.own ? e.x : S.x, z = S.own ? e.z : S.z, y = S.own ? e.y - 0.12 : S.y + 2.3;
+  clearO();
+  o.color = 0xd2d2cc; o.k = T[a + cK]; o.heat = -0.25;
+  for (let i = 0; i < n; i++) {
+    const f = 1.5 + rnd() * 0.5, v = T[a + cOUT] * (0.45 + 0.75 * i / n);
+    o.x = x + S.fx * f + (rnd() - 0.5) * 0.16; o.z = z + S.fz * f + (rnd() - 0.5) * 0.16; o.y = y + (rnd() - 0.5) * 0.14;
+    o.vx = S.fx * v + (rnd() - 0.5) * 1.6; o.vz = S.fz * v + (rnd() - 0.5) * 1.6; o.vy = 0.2 + rnd() * 0.7;
+    o.size = o.r = T[a + cSIZE] * (0.7 + rnd() * 0.7); o.life = life * (0.7 + rnd() * 0.5); o.seed = rnd();
+    mat.smoke('smoke', o);
+  }
+}
+
+/** Kendi kalkanımızın kenarında kısa çelik parıltısı */
+function gleam(size, life, color) {
+  if (!mat) return;
+  ctx.camera.getWorldDirection(v2);
+  v3.set(-v2.z, 0, v2.x).normalize();
+  clearO();
+  for (let i = 0; i < 2; i++) {
+    v1.copy(ctx.camera.position).addScaledVector(v2, 0.72).addScaledVector(v3, i ? 0.16 : -0.20);
+    o.x = v1.x; o.y = v1.y + (i ? 0.02 : 0.10); o.z = v1.z; o.r = o.size = size * (i ? 0.6 : 1); o.len = 1; o.life = life; o.delay = i * 0.07; o.color = color; o.heat = 1; o.k = 1; o.seed = rnd();
+    mat.air('glint', o);
+  }
+}
+
+/** Silahın ucunda göz kırpan çelik: kol boyu yukarıda, göze biraz yakın */
+function weaponGlint(r, size, color) {
+  const e = ctx.camera.position, dx = e.x - r.x, dz = e.z - r.z, d = hypot(dx, dz) || 1;
+  clearO();
+  o.x = r.x + dx / d * 0.35 - Math.sin(r.yaw) * 0.2; o.z = r.z + dz / d * 0.35 - Math.cos(r.yaw) * 0.2; o.y = r.y + r.h * (0.80 + rnd() * 0.25);
+  o.r = o.size = size; o.len = 1; o.life = 0.30; o.color = color; o.heat = 1.1;
+  mat.air('glint', o);
+}
+
+/** Dalga askere değdi: ardında ılık ışık (gövdesi örter, kenarı parlar), silahında kıvılcım */
+function touched(r, S) {
+  const e = ctx.camera.position, dx = r.x - e.x, dz = r.z - e.z, d = hypot(dx, dz) || 1;
+  fxSparks('spark', r.x, r.y + r.h * 0.6, r.z, S.fx * 0.3, 0.9, S.fz * 0.3, 7, 2.6);
+  fxMotes(r.x, r.y + r.h * 0.4, r.z, 0.35, 4);
+  if (!mat) return;
+  clearO();
+  o.x = r.x + dx / d * 0.42; o.z = r.z + dz / d * 0.42; o.y = r.y - 0.05; o.r = o.size = r.h * 0.36; o.len = r.h * 1.3; o.life = 0.75; o.color = S.color; o.heat = 1.5;
+  mat.air('halo', o);
+  weaponGlint(r, 0.34, 0xffe2b0);
+}
+
+/** Dalganın o anki yarıçapının içine giren askerler; key 0 = henüz değmedi */
+function tickTouch(S) {
+  const t = (fp.now - S.t0) / S.touchLife;
+  if (t >= 1) { S.touchLife = 0; return; }
+  const R = S.touchR * (1 - (1 - t) * (1 - t)), R2 = R * R;
+  for (let i = 0; i < S.nId; i++) {
+    if (S.key[i]) continue;
+    const r = unit(S.ids[i]);
+    if (!r) { S.key[i] = 1; continue; }
+    const dx = r.x - S.x, dz = r.z - S.z;
+    if (dx * dx + dz * dz > R2) continue;
+    S.key[i] = 1; touched(r, S);
+  }
 }
 
 const WX = 0.865, WZ = 0.503;  // rüzgârın yönü (vfx_mat.js → uWind)
@@ -349,12 +447,34 @@ function gather(S, max, mine) {
 
 // ---------------------------------------------------------------- Kalkan Duvarı
 
+const SHIELD_H = 0.60;         // panel ayak bileğinden omuz altına kadar (boyun ~0,7'si): yüzü örtmez
 function shieldAt(S, r) {
   o.x = r.x + S.fx * 0.5; o.z = r.z + S.fz * 0.5; o.y = r.y;      // panel yerden yükselir
   o.fx = S.fx; o.fz = S.fz;
 }
 
-/** Askerlerin önünde soldan sağa sırayla açılan kalkanlar */
+/** Komşu iki kalkanın inişi arasındaki süre, sn */
+const wallStep = (n) => Math.min(0.035, 0.24 / n);
+const LAND = 0.12;             // sn: kalkanın yere vuruşu (vfx_mat.js → AIR_V, kind 1)
+
+/** Kalkan yere vurdu: dibinde toz ve kıvılcım */
+function landed(S, r) {
+  const x = r.x + S.fx * 0.5, z = r.z + S.fz * 0.5;
+  fxSparks('steel', x, r.y + 0.12, z, S.fx * 0.5, 0.8, S.fz * 0.5, 10, 3.6);
+  if (!mat) return;
+  clearO();
+  o.x = x - S.fx * 0.12; o.z = z - S.fz * 0.12; o.y = r.y + r.h * 0.66; o.r = o.size = 0.62; o.len = 1; o.life = 0.36; o.color = 0xf4f8ff; o.heat = 1.2;      // üst kenarında çelik parıltısı
+  mat.air('glint', o);
+  clearO();
+  o.color = tone(1); o.heat = -0.55; o.k = 1.15; o.y = r.y + 0.12;
+  for (let i = 0; i < 3; i++) {
+    const w = (i - 1) * 0.32 + (rnd() - 0.5) * 0.2;
+    o.x = x - S.fz * w; o.z = z + S.fx * w; o.vx = S.fx * 0.8 - S.fz * w * 3; o.vz = S.fz * 0.8 + S.fx * w * 3; o.vy = 0.7 + rnd() * 0.5; o.size = o.r = 0.85 + rnd() * 0.35; o.life = 0.8 + rnd() * 0.5; o.seed = rnd();
+    mat.smoke('dust', o);
+  }
+}
+
+/** Askerlerin önüne soldan sağa sırayla inen kalkanlar */
 function raiseWall(S, a, life) {
   gather(S, Math.round(8 + 8 * V.dens), false);
   const T = table, n = S.nId;
@@ -371,9 +491,9 @@ function raiseWall(S, a, life) {
     if (!r) continue;
     clearO();
     shieldAt(S, r);
-    o.delay = i * Math.min(0.08, 0.6 / n); o.life = life - o.delay; o.size = o.r = T[a + cSIZE] * r.h * 0.5; o.len = o.r * 2; o.color = T[a + cCOLOR]; o.heat = T[a + cHEAT]; o.glow = T[a + cGLOW];
+    o.delay = i * wallStep(n); o.life = life - o.delay; o.size = o.r = T[a + cSIZE] * r.h * 0.5; o.len = r.h * SHIELD_H; o.color = T[a + cCOLOR]; o.heat = T[a + cHEAT]; o.glow = T[a + cGLOW];
     const s = mat.air('shield', o);
-    S.shield[i] = s >= 0 ? s : -1;
+    S.shield[i] = s >= 0 ? s : -1; S.at[i * 2] = r.x; S.at[i * 2 + 1] = r.z;
   }
 }
 
@@ -384,13 +504,19 @@ function shatter(r, S) {
 function tickWall(S) {
   if (fp.now >= S.wallTill - 30) { dropShields(S, true); S.wallTill = 0; return; }
   if (!mat) return;
-  const T = table, a = wallRow;
+  const T = table, a = wallRow, P = S.at;
+  if (S.turn < S.nId) {
+    const down = Math.floor(((fp.now - S.t0) / 1000 - LAND) / wallStep(S.nId)) + 1;
+    while (S.turn < S.nId && S.turn < down) { const r = S.shield[S.turn] >= 0 ? unit(S.ids[S.turn]) : null; S.turn++; if (r) landed(S, r); }
+  }
   for (let i = 0; i < S.nId; i++) {
     if (S.shield[i] < 0) continue;
     const r = unit(S.ids[i]);
     if (!r) { mat.kill(S.shield[i]); S.shield[i] = -1; continue; }
+    if (Math.abs(r.x - P[i * 2]) < 0.012 && Math.abs(r.z - P[i * 2 + 1]) < 0.012) continue;      // yerinde duran askerin kalkanına dokunma
+    P[i * 2] = r.x; P[i * 2 + 1] = r.z;
     shieldAt(S, r);
-    o.size = o.r = T[a + cSIZE] * r.h * 0.5; o.len = o.r * 2; o.k = 1;
+    o.size = o.r = T[a + cSIZE] * r.h * 0.5; o.len = r.h * SHIELD_H; o.k = 1;
     mat.move(S.shield[i], o);
   }
 }
@@ -410,6 +536,55 @@ function onArrowBlock(ev) {
   }
 }
 
+// ---------------------------------------------------------------- çevreye vuran ışık
+
+// Yeni ışık eklenmez (bütün malzemeler yeniden derlenirdi): structures.js'in en uzaktaki ateş ışıkları kısa süre ödünç alınır.
+// structures her karede bizden önce yazar; bırakınca eski yerine döner, o da kendi söndürmesiyle geri alır.
+const N_GLOW = 2;
+const GLOWS = Array.from({ length: N_GLOW }, () => ({ on: false, own: false, L: null, no: 0, fall0: 0.1, x: 0.1, y: 0.1, z: 0.1, vx: 0.1, vz: 0.1, x0: 0.1, y0: 0.1, z0: 0.1, far0: 0.1, k: 0.1, at: 0.1, life: 0.1, warm: false, seed: 0.1 }));
+let lamps = null;
+
+function findLamps() {
+  const L = ctx.scene.getObjectByName('fpStructures')?.children.filter((q) => q.isPointLight) || [];
+  lamps = L;
+  for (let i = 0; i < N_GLOW; i++) GLOWS[i].L = null;
+  for (let i = 0; i < Math.min(N_GLOW, L.length >> 1); i++) { GLOWS[i].L = L[L.length - 1 - i]; GLOWS[i].no = L.length - 1 - i; }
+}
+
+function glow(x, y, z, k, far, life, color, vx, vz, own) {
+  if (distTo(x, z) > 45 || ctx.quality?.min) return;
+  if (!lamps) findLamps();
+  let q = null;
+  for (let i = 0; i < N_GLOW; i++) { const g = GLOWS[i]; if (g.L && (own || !g.on || !g.own) && (!q || (q.on && (!g.on || g.at + g.life < q.at + q.life)))) q = g; }
+  if (!q) return;
+  const L = q.L;
+  if (!q.on) { q.x0 = L.position.x; q.y0 = L.position.y; q.z0 = L.position.z; q.far0 = L.distance; q.fall0 = L.decay; }
+  q.on = true; q.own = own; q.x = x; q.y = y; q.z = z; q.vx = vx; q.vz = vz; q.k = k; q.at = fp.now; q.life = life * 1000; q.warm = (color & 255) < 120; q.seed = rnd() * 100;
+  L.color.setHex(color); L.distance = far; L.decay = 0.9;      // yayvan sönüş: dibindeki asker ve ağaç yanmaz, halkanın çevresi aydınlanır
+}
+
+function dropGlow(q) {
+  const L = q.L;
+  q.on = false;
+  L.position.set(q.x0, q.y0, q.z0); L.color.setHex(0xffa45c); L.distance = q.far0; L.decay = q.fall0; L.intensity = 0;
+}
+
+function tickGlows() {
+  const A = ctx.post?.ates;
+  for (let i = 0; i < N_GLOW; i++) {
+    const q = GLOWS[i];
+    if (!q.on) continue;
+    const t = (fp.now - q.at) / q.life;
+    if (t >= 1) { dropGlow(q); continue; }
+    // Hızlı parlar, alevle birlikte titreyerek söner. Gece göz karanlığa alışıktır: aynı güç patlardı
+    const rise = Math.min(1, (fp.now - q.at) / 45), beat = q.warm ? 0.80 + 0.28 * Math.sin(fp.now * 0.031 + q.seed) * Math.sin(fp.now * 0.0173 + q.seed * 2) : 1, night = fp.env.night, L = q.L;
+    if (q.vx || q.vz) { const go = fp.dt * (1 - t); q.x += q.vx * go; q.z += q.vz * go; }
+    L.position.set(q.x, q.y, q.z);
+    L.intensity = q.k * rise * (q.life < 250 ? 1 - t * t * t : Math.pow(1 - t, q.warm ? 1.3 : 2)) * beat * (9 - 5.6 * night) * (1 - 0.55 * fp.env.snow);      // kar ışığı geri verir
+    if (A && q.no < 8) { const j = q.no * 4; A[j] = q.x; A[j + 1] = q.y; A[j + 2] = q.z; A[j + 3] = q.warm ? L.intensity * 0.2 : 0; }
+  }
+}
+
 // ---------------------------------------------------------------- süren etkiler
 
 /** Bu kare bir parça atılacak mı: aralık ms, kademeyle seyrekleşir */
@@ -422,6 +597,7 @@ function due(S, ms) {
 function tickSustained(S) {
   const now = fp.now;
   if (S.wallTill > 0) tickWall(S);
+  if (S.touchLife > 0) tickTouch(S);
   if (S.grassTill > now) pressGrass(S);
   if (S.glintTill > now && S.nId && due(S, now - S.t0 < WAKE ? 18 : 120)) {      // silahlarda altın parıltı
     const r = unit(S.ids[S.turn++ % S.nId]);
@@ -430,9 +606,10 @@ function tickSustained(S) {
       fxMotes(r.x, r.y + r.h * 0.45, r.z, 0.32, now - S.t0 < WAKE ? 3 : 1);
     }
   }
-  if (S.flowTill > now && S.nId && mat && due(S, 45)) {        // askerden hedefe akan iz
+  if (S.flowTill > now && S.nId && mat && due(S, 45)) {        // askerin silahı parlar, oradan hedefe iz akar
     const r = unit(S.ids[S.turn++ % S.nId]);
     if (r) {
+      if (S.turn <= S.nId * 2) { weaponGlint(r, 0.42, 0xffe6ba); fxSparks('spark', r.x, r.y + r.h * 0.9, r.z, 0, 1, 0, 3, 1.2); }
       const dx = S.tx - r.x, dz = S.tz - r.z, d = hypot(dx, dz);
       if (d > 1.5) {
         clearO();
@@ -442,7 +619,7 @@ function tickSustained(S) {
       }
     }
   }
-  if (S.wakeTill > now && due(S, 40)) wake(S);
+  if (S.wakeTill > 0) { if (!S.turn) ram(S); if (S.wakeTill > now) { if (due(S, 30)) wake(S); } else S.wakeTill = 0; }
   if (S.crackTill > now && due(S, 55)) {
     fxSparks('steel', S.tx, S.ty + 0.35 + rnd() * 0.7, S.tz, rnd() - 0.5, 0.8, rnd() - 0.5, 4, 3.2);
     if (mat && rnd() < 0.5) {
@@ -454,24 +631,59 @@ function tickSustained(S) {
   if (S.tipTill > now && due(S, 85)) charge(S);
 }
 
-/** Yarma: atın ardında toz, yanından geçen beyaz rüzgâr */
+/** Yarma: nalların söktüğü toprak, iki yandan arkaya akan ot ve ardında kalın toz */
 function wake(S) {
   if (!mat) return;
   where(S);
-  const y = height(v1.x, v1.z), side = rnd() < 0.5 ? -1 : 1;
+  const px = -S.fz, pz = S.fx, lead = S.own ? 4.5 : 0;                      // sağ · 26 m/sn'de kendi tozumuzu görmek için parçalar önümüzden kalkar
   clearO();
-  o.color = dustColor();
-  for (let i = 0; i < 2; i++) {
-    o.x = v1.x - S.fx * (0.6 + rnd()) + (rnd() - 0.5) * 0.9; o.z = v1.z - S.fz * (0.6 + rnd()) + (rnd() - 0.5) * 0.9; o.y = y + 0.12;
-    o.vx = -S.fx * 1.5 + (rnd() - 0.5) * 1.6; o.vz = -S.fz * 1.5 + (rnd() - 0.5) * 1.6; o.vy = 0.5 + rnd() * 0.7;
-    o.size = o.r = 0.6 + rnd() * 0.5; o.life = 0.9 + rnd() * 0.5; o.k = 0.8; o.seed = rnd();
+  o.color = tone(1); o.heat = -0.28;
+  for (let i = 0; i < 4; i++) {
+    const side = i === 3 ? 0 : i === 2 ? (rnd() < 0.5 ? -1 : 1) : i ? 1 : -1, q = side * (0.6 + lead * 0.17 + rnd() * 0.9), f = side ? lead + 1.2 + rnd() * 4 : -0.6 - rnd();       // iki yanda önden, biri arkada
+    o.x = v1.x + px * q + S.fx * f; o.z = v1.z + pz * q + S.fz * f; o.y = height(o.x, o.z) + 0.15;
+    o.vx = px * side * (1.8 + rnd() * 1.6) + S.fx * (side ? 2.2 : -1.2); o.vz = pz * side * (1.8 + rnd() * 1.6) + S.fz * (side ? 2.2 : -1.2); o.vy = 0.8 + rnd() * 0.9;
+    o.size = o.r = ((side ? 1.0 : 1.1) + rnd() * 0.8) * PUFF; o.life = side && S.own ? 0.5 + rnd() * 0.35 : 0.8 + rnd() * 0.6; o.k = side ? 1.15 : 1.1; o.seed = rnd();
     mat.smoke('dust', o);
   }
+  for (let i = 0; i < 2; i++) {
+    const side = i ? 1 : -1, w = 1.5 + rnd() * 0.7;
+    clearO();
+    o.color = soilColor(); o.x = v1.x + px * side * w + S.fx * (lead + 2.5 + rnd() * 1.5); o.z = v1.z + pz * side * w + S.fz * (lead + 2.5 + rnd() * 1.5); o.y = height(o.x, o.z); o.vx = px * side * 2 + S.fx * 6; o.vz = pz * side * 2 + S.fz * 6;
+    o.size = o.r = 1.4 + rnd() * 1.1; o.life = 0.48 + rnd() * 0.2; o.k = 1.5; o.seed = rnd();
+    mat.smoke('soil', o);
+  }
+  if (!S.own) fxBlades(v1.x + S.fx * 0.6, v1.z + S.fz * 0.6, 0.8, 2.4, 3.2, S.full ? 7 : 2);      // kendimizinki juice.js → updateRider
+}
+
+/** Yarmanın çarpışması: ilk düşmana değdiği ya da hattın bittiği an tek toprak patlaması */
+function ram(S) {
+  where(S);
+  const x = v1.x + S.fx * 1.7, z = v1.z + S.fz * 1.7, foe = isFoe(S.ownerId), end = fp.now >= S.wakeTill - 40;
+  let hit = false;
+  if (ctx.units?.near) for (let i = ctx.units.near(x, z, 1.7, near) - 1; i >= 0; i--) if (near[i].id !== S.unitId && (near[i].rel === 2) !== foe) { hit = true; break; }
+  if (!hit && !end) return;
+  S.turn = 1;
+  const p = hit ? 1 : 0.6, cx = v1.x + S.fx * 3.2, cz = v1.z + S.fz * 3.2, q = p * closeness(S, false);
+  if (q > 0.02) { fxShake(0.42 * q); fxSlam(0.4 * q); fxRumble(0.45 * q, 0.35); }
+  glow(cx, height(cx, cz) + 0.8, cz, 0.55 * p, 9, 0.28, 0xffd8a0, 0, 0, S.own);
+  fxSparks('steel', x, height(x, z) + 1, z, S.fx * 0.5, 0.7, S.fz * 0.5, hit ? 26 : 6, 6);
+  fxBlades(cx, cz, 0.9, 5.5, 4.6, S.full ? Math.round(44 * p) : 6);
+  if (!mat) return;
+  const n = Math.max(3, Math.round(9 * p * V.dens)), m = Math.max(4, Math.round(13 * p * V.dens));
   clearO();
-  const q = side * (0.75 + rnd() * 0.6);
-  o.x = v1.x - S.fz * q + S.fx * 2; o.z = v1.z + S.fx * q + S.fz * 2; o.y = y + 0.6 + rnd() * 1.3;
-  o.fx = S.fx; o.fz = S.fz; o.len = 2.6; o.r = o.size = 0.025; o.life = 0.2; o.vx = -S.fx * 6; o.vz = -S.fz * 6; o.color = S.color; o.heat = 0.4; o.glow = 0.6; o.k = 0.5;
-  mat.air('streak', o);
+  o.color = soilColor(); o.heat = -0.35; o.k = 1.6;
+  for (let i = 0; i < n; i++) {
+    const g = (i + rnd() * 0.7) / n * 6.283, r = 0.4 + rnd() * 1.1, co = Math.cos(g), si = Math.sin(g);
+    o.x = cx + co * r; o.z = cz + si * r; o.y = height(o.x, o.z); o.vx = co * 2.4 + S.fx * 3.5; o.vz = si * 2.4 + S.fz * 3.5; o.size = o.r = (1.7 + rnd() * 1.5) * (0.6 + 0.4 * p); o.life = 0.75 + rnd() * 0.35; o.delay = rnd() * 0.05; o.seed = rnd();
+    mat.smoke('soil', o);
+  }
+  clearO();
+  o.color = tone(1); o.heat = -0.5; o.k = 1.2;
+  for (let i = 0; i < m; i++) {
+    const g = (i + rnd() * 0.7) / m * 6.283, co = Math.cos(g), si = Math.sin(g), v = 3 + rnd() * 3;
+    o.x = cx + co * 0.7; o.z = cz + si * 0.7; o.y = height(o.x, o.z) + 0.3; o.vx = co * v + S.fx * 2.5; o.vz = si * v + S.fz * 2.5; o.vy = 1 + rnd() * 1.6; o.size = o.r = (1.0 + rnd() * 0.7) * PUFF; o.life = 1 + rnd() * 0.6; o.seed = rnd();
+    mat.smoke('dust', o);
+  }
 }
 
 /** Mızrak ucunda toplanan yıldırım (nişan boyunca ve ultinin şaha kalkışında) */
@@ -838,19 +1050,23 @@ function followTarget(S) {
 
 function tickScreen(dark) {
   const post = ctx.post, now = fp.now;
-  if (!post) return;
-  if (now < V.flashEnd && dark === 0) V.fade = Math.min(V.fade, 0.3);        // vuruşta renk birden geri gelir: ilk kor dalgası soluk kalmasın
-  V.fade += (dark - V.fade) * (1 - Math.exp(-(dark > V.fade ? 3.2 : 14) * fp.dt));
-  if (V.fade < 0.004 && dark === 0) V.fade = 0;
-  const flash = now < V.flashEnd ? V.flash * (V.flashEnd - now) / (LIFE.flash * 1000) : 0, t = V.shock > 0 ? (now - V.shockAt) / V.shockLife : 1;
+  if (!post || (!V.dirty && dark === 0 && V.fade === 0 && V.shock === 0 && now >= V.flashEnd)) return;      // boş karede hesap ve ayırma yok
+  const lit = now < V.flashEnd;
+  if (V.fade !== dark) {
+    if (lit && dark === 0) V.fade = Math.min(V.fade, 0.3);        // vuruşta renk birden geri gelir: ilk kor dalgası soluk kalmasın
+    V.fade += (dark - V.fade) * (1 - Math.exp(-(dark > V.fade ? 3.2 : 14) * fp.dt));
+    if (Math.abs(V.fade - dark) < 0.004) V.fade = dark;
+  } else if (!lit && V.shock === 0 && V.still === dark) return;      // kısma yerine oturdu, başka oynayan yok: alanlar zaten doğru
+  V.still = lit || V.shock > 0 || V.fade !== dark ? -1 : dark;
+  const flash = lit ? V.flash * (V.flashEnd - now) / (LIFE.flash * 1000) : 0, t = V.shock > 0 ? (now - V.shockAt) / V.shockLife : 1;
   if (t >= 1) V.shock = 0;
   if (!flash && !V.fade && !V.shock && !V.dirty) return;       // hepsi sönük: alanlara dokunulmaz
   V.dirty = flash > 0 || V.fade > 0 || V.shock > 0;
   post.flash = flash; post.fade = V.fade;
   if (V.shock > 0) {
-    post.shockR = 0.04 + 1.05 * (1 - (1 - t) * (1 - t));
+    post.shockR = 0.02 + V.sr * (1 - (1 - t) * (1 - t));
     post.shock = V.shock * (1 - t);
-    if (V.own) { post.shockX = 0.5; post.shockY = 0.4; }
+    if (V.own) { post.shockX = 0.5; post.shockY = V.cy; }
     else {
       v1.set(V.sx, V.sy, V.sz).project(ctx.camera);
       if (v1.z > 1 || v1.x < -1.6 || v1.x > 1.6) { V.shock = 0; post.shock = 0; } else { post.shockX = v1.x * 0.5 + 0.5; post.shockY = v1.y * 0.5 + 0.5; }
@@ -863,7 +1079,9 @@ function reset() {
   for (let j = 0; j < N_TELE; j++) { TELES[j].on = false; TELES[j].slot = -1; }
   for (let j = 0; j < N_STD; j++) { STDS[j].owner = null; STDS[j].show = -1; STDS[j].until = -1; }
   P.on.fill(0); P.have.fill(0); P.fresh.fill(0); P.show.fill(-1);
-  V.flash = V.flashEnd = V.fade = V.shock = 0; V.dirty = false;
+  for (let i = 0; i < N_GLOW; i++) if (GLOWS[i].on) dropGlow(GLOWS[i]);
+  lamps = null;
+  V.flash = V.flashEnd = V.fade = V.shock = 0; V.dirty = false; V.still = -1;
   fresh = true;
   mat?.killAll();
   if (ctx?.post) { ctx.post.flash = ctx.post.fade = ctx.post.shock = ctx.post.shockR = 0; }
@@ -916,6 +1134,7 @@ export default {
       tickOwn();
       tickTeles();
       tickScreen(tickShows());
+      tickGlows();
     }
     mat?.update(c);
   },

@@ -5,7 +5,7 @@
 //   text (hasar yazısı) · ribbon (mızrak izi + şok dalgası)
 // İlk dördü halka tampondur: olay anında tek yuva yazılır, hareketi köşe gölgelendiricisi yaştan hesaplar. Yaşayan parça
 // için karede ne işlemci harcanır ne bellek ayrılır.
-// Yeteneklerin görüntüsü vfx.js'indir; parçacık ve kamera tepkisini buradan ister: fxShake, fxRumble, fxKick, fxSparks, fxPuffs, fxChips.
+// Yeteneklerin görüntüsü vfx.js'indir; parçacık ve kamera tepkisini buradan ister: fxShake, fxRumble, fxKick, fxSlam, fxSparks, fxPuffs, fxChips, fxBlades, fxEmbers.
 import { fp, on, MODE } from './state.js';
 import { lx2x, ly2z, grid2x, grid2z, LX, LY } from './coords.js';
 import { hypot, Pool, clamp, clamp01, damp, lerp, smoothstep, spring, noise1 } from './mathpool.js';
@@ -27,8 +27,10 @@ const C = {
   spark: [6.5, 3.4, 1.1], sparkEnd: [2.2, 0.35, 0.04], steel: [5, 5.4, 6.2], gold: [3.4, 2.1, 0.55], goldEnd: [1.1, 0.42, 0.05],
   flame: [2.7, 0.95, 0.13], flameEnd: [0.9, 0.09, 0.005], smoke: [0.085, 0.078, 0.072], smokeEnd: [0.2, 0.195, 0.19], wind: [1.5, 1.55, 1.65],
   frost: [0.55, 0.75, 0.95], stoneDust: [0.42, 0.38, 0.32], stone: [0.3, 0.285, 0.26], rock: [0.13, 0.13, 0.135], wood: [0.135, 0.082, 0.042],
-  armor: [0.3, 0.32, 0.35], soil: [0.13, 0.085, 0.045],
+  armor: [0.3, 0.32, 0.35], soil: [0.085, 0.056, 0.032], snow: [0.72, 0.77, 0.84],
 };
+// Sökülen otun rengi (flora.js'in mevsim tonlarına yakın)
+const BLADE = { spring: [0.085, 0.125, 0.026], summer: [0.13, 0.14, 0.036], autumn: [0.17, 0.115, 0.036], frost: [0.16, 0.15, 0.09], winter: [0.2, 0.17, 0.11] };
 const DUST = { spring: [0.36, 0.29, 0.18], summer: [0.42, 0.33, 0.2], autumn: [0.37, 0.26, 0.15], frost: [0.6, 0.61, 0.62], winter: [0.82, 0.86, 0.92] };
 // 1'in üstünde: ton eşlemeden sonra beyaz beyaz kalsın
 const TXT = { hit: [2.6, 2.5, 2.3], heavy: [2.4, 1.25, 0.12], kill: [2.4, 0.42, 0.08], loot: [2.2, 1.5, 0.3] };
@@ -285,7 +287,7 @@ const U = {                                 // bütün malzemelerin ortak değer
 };
 let ctx = null, parts, debris, arrows, text, ribbon, viewmodel = null, blurOn = false;
 let baseGeos = [], textures = [], hemis = [], offs = [];
-let dust = DUST.spring;
+let dust = DUST.spring, blade = BLADE.spring;
 const ARROWS = 220, stuckTo = new Array(ARROWS).fill(null);   // okun saplandığı (saplanacağı) yapının kimliği
 let structs = null;
 let budMelee = 0, budDust = 0, budDeath = 0; // paket başına efekt bütçesi
@@ -298,7 +300,7 @@ const J = {
   trauma: 0, rum: 0, rumFall: 0, rumAmp: 0,  // kısa sarsıntı · gümbürtünün gücü, saniyede sönüşü, yumuşatılmış hali
   hurt: 0, fovRun: 0, fovDash: 0, dashUntil: 0, dashX: 0, dashZ: 0, dashAcc: 0, hoofAcc: 0, trailAcc: 0,
 };
-const kickP = { x: 0, v: 0 }, kickY = { x: 0, v: 0 }, kickR = { x: 0, v: 0 }, kickF = { x: 0, v: 0 };
+const sag = { x: 0, v: 0 }, kickP = { x: 0, v: 0 }, kickY = { x: 0, v: 0 }, kickR = { x: 0, v: 0 }, kickF = { x: 0, v: 0 };
 
 const flying = new Pool(128, { x0: 1, y0: 1, z0: 1, x1: 1, y1: 1, z1: 1, arc: 1, kind: 1, on: 1 });   // kind 0 ok, 1 ateş, 2 taş · on 0 birim, 1 yapı, 2 yer, 3 komutanımız
 const fires = new Pool(20, { x: 1, y: 1, z: 1, r: 1, h: 1, fire: 1, acc: 1, acc2: 1 });
@@ -425,6 +427,38 @@ export function fxRumble(k, sec) {
 export function fxKick(pitch, fov) {
   if (!live()) return;
   kickP.v += pitch; kickF.v += fov;
+}
+
+/** Darbenin ağırlığı, 0..1: gövde bir an çöker, bakış öne düşer, yay kaldırır. Yönü hep aynı: titreşim değil, tek hareket */
+export function fxSlam(k) {
+  if (!live()) return;
+  sag.v -= 3.2 * k; kickP.v -= 0.55 * k;
+}
+
+/** Yerden sökülen ot ve toprak: halkanın (ring, m) çevresinden dışa (out) ve yukarı (up), m/sn. Karda kar topağı */
+export function fxBlades(x, z, ring, out, up, n) {
+  if (!live()) return;
+  const d = away(x, z);
+  if (d > FAR) return;
+  const m = many(n, d), snow = fp.env.snow > 0.4;
+  for (let i = 0; i < m; i++) {
+    const a = rnd() * 6.283, c = Math.cos(a), s = Math.sin(a), r = ring * (0.6 + rnd() * 0.6), v = out * (0.35 + rnd() * 0.9), px = x + c * r, pz = z + s * r, g = height(px, pz), clod = rnd() < (snow ? 0.7 : 0.38);
+    put(px, g + 0.06, pz); go(c * v + spread(0.5), up * (0.4 + rnd() * 0.9), s * v + spread(0.5));
+    if (clod) { const b = 0.012 + rnd() * rnd() * 0.045; dim(b, b * (0.6 + rnd() * 0.4), b * (0.8 + rnd() * 0.5)); } else dim(0.004 + rnd() * 0.003, 0.002, 0.045 + rnd() * 0.06);
+    chunk(1.3 + rnd() * 1.1, g + 0.015, clod ? (snow ? C.snow : C.soil) : blade, 0, 8 + rnd() * 12);
+  }
+}
+
+/** Yanan yerden kalkıp savrulan korlar */
+export function fxEmbers(x, z, ring, up, n) {
+  if (!live()) return;
+  const d = away(x, z);
+  if (d > FAR) return;
+  for (let i = many(n, d); i > 0; i--) {
+    const a = rnd() * 6.283, c = Math.cos(a), s = Math.sin(a), r = ring * (0.7 + rnd() * 0.5), px = x + c * r, pz = z + s * r;
+    put(px, height(px, pz) + 0.1 + rnd() * 0.5, pz); go(c * 0.5 + spread(0.7) + 0.3, up * (0.35 + rnd() * 0.9), s * 0.5 + spread(0.7));
+    part(K.ember, 0.9);
+  }
 }
 
 /** kind: 'spark' | 'steel'; (dx, dy, dz) yönüne koni, power m/sn */
@@ -923,14 +957,15 @@ function updateRider(dt) {
       if (p.run && rnd() < 0.3) { go(s * 1.2 + spread(0.7), 1.5 + rnd() * 1.4, c * 1.2 + spread(0.7)); dim(0.03, 0.02, 0.035); chunk(1.2, gy, C.soil, 0, 12); }
     }
   }
-  if (J.T < J.dashUntil) {
-    J.dashAcc += dt * 150 * J.dens;
-    const cam = ctx.camera.position;
+  if (J.T < J.dashUntil && !calm?.matches) {                   // yarma: önden sökülen toprak ve toz yanımızdan geçer
+    J.dashAcc += dt * 210 * J.dens;
+    const snow = fp.env.snow > 0.4;
     for (; J.dashAcc >= 1; J.dashAcc--) {
-      const a = rnd() * 6.283, r = 0.75 + rnd() * 1.7, f = 2.5 + rnd() * 7;
-      put(p.x + J.dashX * f - J.dashZ * Math.cos(a) * r, Math.max(gy + 0.15, cam.y + Math.sin(a) * r * 0.8), p.z + J.dashZ * f + J.dashX * Math.cos(a) * r);
-      go(-J.dashX * 6, 0, -J.dashZ * 6);
-      if (!calm?.matches) part(K.wind, 1);
+      const side = (rnd() < 0.5 ? -1 : 1) * (0.7 + rnd() * 1.7), f = 5 + rnd() * 6, x = p.x + J.dashX * f - J.dashZ * side, z = p.z + J.dashZ * f + J.dashX * side, g = height(x, z), v = 4 + rnd() * 6, w = Math.sign(side) * (0.6 + rnd() * 1.4), kind = rnd();
+      put(x, g + 0.08, z); go(J.dashX * v - J.dashZ * w, 1.8 + rnd() * 3.2, J.dashZ * v + J.dashX * w);
+      if (kind < 0.5) { dim(0.010, 0.003, 0.09 + rnd() * 0.12); chunk(1.2, g + 0.015, snow ? C.snow : blade, 0, 14); }
+      else if (kind < 0.85) { const b = 0.026 + rnd() * rnd() * 0.095; dim(b, b * 0.7, b * 0.9); chunk(1.6, g + 0.015, snow ? C.snow : C.soil, 0, 12); }
+      else { q[4] = 0.7 + rnd(); part(K.dust, 0.9); }
     }
   }
 }
@@ -938,20 +973,21 @@ function updateRider(dt) {
 function updateCamera(dt) {
   const cam = fp.cam, soft = calm?.matches ? 1 / 3 : 1, p = fp.p, n = fp.now * 0.001, dash = J.T < J.dashUntil;
   if (fp.hitStop > 0) fp.hitStop = Math.max(0, fp.hitStop - dt);
-  J.trauma = Math.max(0, J.trauma - dt * 1.7);
+  J.trauma = Math.max(0, J.trauma - dt * (1.35 + 2.6 * J.trauma));                 // sert darbe çabuk söner: titreşim uzarsa mide bulandırır
   const s = J.trauma * J.trauma * soft;
   cam.shakeX = cam.shakeY = cam.shakeZ = 0;
   let np = 0, ny = 0, nr = 0;
   if (s > 1e-4) {
     cam.shakeX = noise1(n * 21, 1) * 0.07 * s; cam.shakeY = noise1(n * 23, 2) * 0.06 * s; cam.shakeZ = noise1(n * 19, 3) * 0.05 * s;
-    np = noise1(n * 17, 4) * 0.028 * s; ny = noise1(n * 18, 5) * 0.028 * s; nr = noise1(n * 15, 6) * 0.045 * s;
+    np = noise1(n * 17, 4) * 0.028 * s; ny = noise1(n * 18, 5) * 0.028 * s; nr = noise1(n * 15, 6) * 0.028 * s;
   }
+  cam.shakeY += clamp(spring(sag, 0, 2.1, 0.62, dt), -0.13, 0.05) * soft;            // darbede çöküş
   // Gümbürtü: 2-4 Hz, gövdeden gelen ağır salınım; başlarken de sıçramaz
   J.rum = Math.max(0, J.rum - J.rumFall * dt);
   J.rumAmp = damp(J.rumAmp, J.rum * soft, 22, dt);
   if (J.rumAmp > 1e-3) {
     cam.shakeX += noise1(n * 4.1, 7) * 0.035 * J.rumAmp; cam.shakeY += noise1(n * 5.3, 8) * 0.075 * J.rumAmp;
-    np += noise1(n * 4.7, 9) * 0.009 * J.rumAmp; nr += noise1(n * 3.7, 10) * 0.022 * J.rumAmp;
+    np += noise1(n * 4.7, 9) * 0.009 * J.rumAmp; nr += noise1(n * 3.7, 10) * 0.012 * J.rumAmp;
   }
   // Yaylar darbe hızıyla itilir, hafif taşıp oturur
   cam.kickPitch = clamp(spring(kickP, 0, 3.2, 0.55, dt) * soft, -0.09, 0.09) + np;
@@ -968,7 +1004,7 @@ function updateCamera(dt) {
   const low = p.maxHp > 1 ? smoothstep(0.35, 0.1, p.hp / p.maxHp) : 0;
   ctx.post.hurt = Math.min(1, J.hurt * (1.5 - 0.5 * J.hurt) + low * (0.32 + 0.1 * Math.sin(n * 5.5) * soft));
   if (fp.mode === MODE.FPS && (dash || blurOn)) {              // blur'u dalışta dive.js yazar; burada yalnız yarma
-    ctx.post.blur = J.fovDash > 0.6 && soft === 1 ? J.fovDash / 14 * 0.26 : 0;
+    ctx.post.blur = J.fovDash > 0.6 && soft === 1 ? J.fovDash / 14 * 0.17 : 0;
     blurOn = ctx.post.blur > 0;
   }
 }
@@ -1085,7 +1121,7 @@ export default {
 
   enter() {
     fp.hitStop = J.trauma = J.rum = J.rumFall = J.rumAmp = J.hurt = J.fovRun = J.fovDash = J.dashUntil = J.dashAcc = J.hoofAcc = J.trailAcc = histN = 0;
-    for (const k of [kickP, kickY, kickR, kickF]) k.x = k.v = 0;
+    for (const k of [sag, kickP, kickY, kickR, kickF]) k.x = k.v = 0;
     flying.clear(); fires.clear(); waves.clear(); waveDrawn.fill(1);
     J.heroX = fp.p.x; J.heroZ = fp.p.z;
     structs = null;
@@ -1099,7 +1135,7 @@ export default {
   /** Paket başına bütçe + çevredeki süvarilerin nal tozu */
   onState(st) {
     budMelee = 14; budDeath = 10; budDust = 9;
-    K.dust.c0 = K.dust.c1 = dust = DUST[ctx.season] || DUST.spring;
+    K.dust.c0 = K.dust.c1 = dust = DUST[ctx.season] || DUST.spring; blade = BLADE[ctx.season] || BLADE.spring;
     readQuality();
     if (fp.mode === MODE.RTS) return;
     if (store.structures !== structs) { structs = store.structures; dropStuck(structs); }
