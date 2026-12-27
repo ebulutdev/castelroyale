@@ -42,15 +42,27 @@ export function susler(zones, hucre) {
   return out;
 }
 
+/** İki nokta en çok r uzakta mı (Math.hypot ile aynı sonuç; uzaktakiler hesaplanmadan elenir) */
+const yakin = (dx, dy, r) => dx < r && dx > -r && dy < r && dy > -r && Math.hypot(dx, dy) < r;
+/** Hücrenin sayı anahtarı (harita ±2048 hücreden küçüktür) */
+const ak = (x, y) => (x + 2048) * 4096 + y + 2048;
+
 /**
  * @param structs [{ id, code, gx, gy, ownerId }]
  * @param engel (gx, gy) → dağ, su gibi yapı konamayan yer mi
  * @param inler [{ id, gx, gy, olu }] kurt inleri (ondalıklı hücre); bolge (gx, gy) → bölge no
  * @param sus susler() listesi; bitki (gx, gy) → haritada ağaç ya da kaya var mı (bitki.js)
+ * @param bellek Map: haritaya bağlı cevaplar (inlerin çevresi) çağrılar arasında burada kalır; harita, engel ya da bitki değişince yenisi verilir
  * @returns [{ ad, gx, gy, f, ownerId, sus }]  ad: 'y_…' zemin yaması, 'p_…' eşya, sus: true ise bölge süsü; f: aynalı
  */
-export function yerlesim(structs, engel, inler = [], bolge = null, sus = [], bitki = null) {
-  const dolu = new Set(), out = [], ak = (x, y) => `${x},${y}`;
+export function yerlesim(structs, engel, inler, bolge, sus, bitki, bellek) {
+  const is = yerlesimAdim(structs, engel, inler, bolge, sus, bitki, bellek);
+  for (;;) { const r = is.next(); if (r.done) return r.value; }
+}
+
+/** Aynı iş, küçük adımlarla: her "yield"de durup sonraki karede sürdürülebilir (adım ≈ 0,02 ms). Bitene dek structs ve sus değişmemelidir */
+export function* yerlesimAdim(structs, engel, inler = [], bolge = null, sus = [], bitki = null, bellek = null) {
+  const dolu = new Set(), out = [];
   const orta = new Map();
   for (const s of structs) {
     if (kale(s.code)) for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) dolu.add(ak(s.gx + x, s.gy + y));
@@ -58,10 +70,13 @@ export function yerlesim(structs, engel, inler = [], bolge = null, sus = [], bit
     else dolu.add(ak(s.gx, s.gy));
     if (s.code > 2) { const L = orta.get(s.ownerId); const o = { x: s.gx + (kamp(s.code) ? 0.5 : 0), y: s.gy + (kamp(s.code) ? 0.5 : kale(s.code) ? 2 : 0), k: kale(s.code) }; if (L) L.push(o); else orta.set(s.ownerId, [o]); }
   }
-  const kare = [...dolu].map((k) => k.split(',').map(Number)), acik = sus.filter((u) => !kare.some(([x, y]) => Math.hypot(x - u.gx, y - u.gy) < u.r + 0.5));
+  yield;
+  const acik = [];
+  for (const u of sus) if (!ustunde(u)) acik.push(u);
   for (const u of acik) out.push({ ad: u.ad, gx: u.gx, gy: u.gy, f: false, sus: true });
   /** Eşya konmaz: süsün, haritadaki ağacın ya da kayanın üstü */
-  const kapali = (x, y) => (bitki?.(x, y) ?? false) || acik.some((u) => Math.hypot(x - u.gx, y - u.gy) < u.r + 0.3);
+  const kapali = (x, y) => (bitki?.(x, y) ?? false) || susta(x, y);
+  yield;
   const esya = new Set();
   const koy = (ad, x, y, t, ownerId) => {
     const k = ak(x, y);
@@ -71,6 +86,7 @@ export function yerlesim(structs, engel, inler = [], bolge = null, sus = [], bit
     return true;
   };
   for (const s of [...structs].sort((a, b) => (b.code > 2) - (a.code > 2) || a.gx - b.gx || a.gy - b.gy)) {
+    yield;
     const L = ESYA[s.code];
     if (s.code <= 2) {        // sur: her karede toprak, arada bir eşya
       const r = serp(s.gx, s.gy, 3);
@@ -99,37 +115,69 @@ export function yerlesim(structs, engel, inler = [], bolge = null, sus = [], bit
   }
   // patikalar: her sahibin yapıları kaleden başlayarak en yakınına bağlanır
   for (const L of orta.values()) {
-    const bagli = [], bekle = L.slice().sort((a, b) => b.k - a.k || a.x - b.x || a.y - b.y);
+    const bekle = L.slice().sort((a, b) => b.k - a.k || a.x - b.x || a.y - b.y);
     if (bekle.length < 2) continue;
-    bagli.push(bekle.shift());
-    while (bekle.length) {
-      let en = Infinity, bi = 0, bb = bagli[0];
-      for (let i = 0; i < bekle.length; i++) for (const b of bagli) { const d = Math.hypot(b.x - bekle[i].x, b.y - bekle[i].y); if (d < en) { en = d; bi = i; bb = b; } }
-      const a = bekle.splice(bi, 1)[0]; bagli.push(a);
-      if (en <= YOL_EN_UZUN && en > 1.5) yol(bb, a, en);
+    // en yakın bağlı yapı her bekleyenin üstünde durur (d, b): yeni bağlananla bir kez karşılaştırılır
+    let son = bekle.shift();
+    const uzak = bekle.map((o) => ({ o, d: Infinity, b: son }));
+    while (uzak.length) {
+      yield;
+      let bi = 0;
+      for (let i = 0; i < uzak.length; i++) {
+        const u = uzak[i], d = Math.hypot(son.x - u.o.x, son.y - u.o.y);
+        if (d < u.d) { u.d = d; u.b = son; }
+        if (u.d < uzak[bi].d) bi = i;
+      }
+      const u = uzak.splice(bi, 1)[0]; son = u.o;
+      if (u.d <= YOL_EN_UZUN && u.d > 1.5) yol(u.b, son, u.d);
     }
   }
-  for (const n of inler) kurtlar(n);
+  for (const n of inler) { yield; kurtlar(n, cevresi(n)); }
+  return out;
 
-  /** Kurt bölgesi: ağızdan çıkan çiğnenmiş yollar, çevrede leş, kemik, kuru ağaç ve kaya */
-  function kurtlar(n) {
-    const uy = (x, y) => !dolu.has(ak(Math.round(x), Math.round(y))) && !engel(x, y) && (!bolge || bolge(x, y) === n.id);
-    const K = (ad, x, y, f = false) => { if (uy(x, y)) out.push({ ad, gx: x, gy: y, f }); };
+  /** Süsün üstüne yapı kurulmuş mu: yalnız çevresindeki hücrelere bakılır */
+  function ustunde(u) {
+    const r = u.r + 0.5, x1 = Math.ceil(u.gx + r), y1 = Math.ceil(u.gy + r);
+    for (let x = Math.floor(u.gx - r); x <= x1; x++) for (let y = Math.floor(u.gy - r); y <= y1; y++) if (dolu.has(ak(x, y)) && Math.hypot(x - u.gx, y - u.gy) < r) return true;
+    return false;
+  }
+  function susta(x, y) {
+    for (let i = 0; i < acik.length; i++) { const u = acik[i]; if (yakin(x - u.gx, y - u.gy, u.r + 0.3)) return true; }
+    return false;
+  }
+
+  /** Kurt bölgesinin yapılara bağlı olmayan yanı: engelsiz ve bölge içindeki yerler. { yol: [öğe], aday: [[öğe…] her eşya için sırayla denenecek yerler] } */
+  function cevresi(n) {
+    const ad = `${n.id}:${n.gx}:${n.gy}`, eski = bellek?.get(ad);
+    if (eski) return eski;
+    const uy = (x, y) => !engel(x, y) && (!bolge || bolge(x, y) === n.id), yol = [];
+    const K = (ad, x, y, f = false) => { if (uy(x, y)) yol.push({ ad, gx: x, gy: y, f }); };
     const s = (i) => serp(n.id * 31 + 7, i, 17);
     // ağız ekranda aşağı (+gx, +gy) bakar
     for (let i = 0; i < 5; i++) { const t = 1.5 + i * 0.62; K(i & 1 ? 'y_kurt2' : 'y_kurt', n.gx + t + (s(i) - 0.5) * 0.4, n.gy + t * 0.72, s(i + 9) < 0.5); }
     for (let i = 0; i < 3; i++) K(i & 1 ? 'y_kurt' : 'y_kurt2', n.gx + 0.9 - i * 0.55, n.gy + 1.9 + i * 0.6, i === 1);
     K('y_iz', n.gx + 5.0, n.gy + 3.4, true); K('y_iz', n.gx + 6.0, n.gy + 3.5, true); K('y_iz', n.gx - 0.6, n.gy + 4.1); K('y_iz', n.gx - 0.7, n.gy + 5.1);
-    const yer = [];
-    const dene = (ad, r0, r1, i) => {
+    const aday = KURT.map(([ad, r0, r1], i) => {
+      const L = [];
       for (let k = 0; k < 6; k++) {
         const a = s(i * 13 + k * 5) * Math.PI * 2, r = r0 + (r1 - r0) * s(i * 7 + k * 3 + 100), x = n.gx + Math.cos(a) * r, y = n.gy + Math.sin(a) * r;
-        if (!uy(x, y) || kapali(x, y) || yer.some((q) => Math.hypot(q[0] - x, q[1] - y) < 1.5)) continue;
-        yer.push([x, y]); out.push({ ad, gx: x, gy: y, f: s(i + 200 + k) < 0.5 });
-        return;
+        if (uy(x, y) && !bitki?.(x, y)) L.push({ ad, gx: x, gy: y, f: s(i + 200 + k) < 0.5 });
       }
-    };
-    KURT.forEach(([ad, r0, r1], i) => dene(ad, r0, r1, i));
+      return L;
+    }), yeni = { yol, aday };
+    bellek?.set(ad, yeni);
+    return yeni;
+  }
+
+  /** Kurt bölgesi: ağızdan çıkan çiğnenmiş yollar, çevrede leş, kemik, kuru ağaç ve kaya */
+  function kurtlar(n, { yol, aday }) {
+    const bos = (e) => !dolu.has(ak(Math.round(e.gx), Math.round(e.gy))), yer = [];
+    for (const e of yol) if (bos(e)) out.push(e);
+    for (const L of aday) for (const e of L) {
+      if (!bos(e) || susta(e.gx, e.gy) || yer.some((q) => Math.hypot(q.gx - e.gx, q.gy - e.gy) < 1.5)) continue;
+      yer.push(e); out.push(e);
+      break;
+    }
   }
 
   function yol(a, b, d) {
@@ -143,5 +191,4 @@ export function yerlesim(structs, engel, inler = [], bolge = null, sus = [], bit
     }
     if (ret <= n * 0.25) out.push(...L);
   }
-  return out;
 }

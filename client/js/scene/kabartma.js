@@ -206,6 +206,10 @@ export class KabSayfa {
 
 /** Phaser.GameObjects.Graphics. Bu dosya Phaser inmeden de okunur (heroBar.js → nisan.js): üst sınıfa ilk katman kurulurken bağlanır */
 function Base(scene) { const G = Phaser.GameObjects.Graphics; if (Object.getPrototypeOf(Base.prototype) !== G.prototype) Object.setPrototypeOf(Base.prototype, G.prototype); return Reflect.construct(G, [scene], new.target); }
+// Karede bellek ayrılmasın: ondalık sayı, derleyicinin gövdesine katmadığı bir çağrıya verilince ayrı bir nesne olur. Parça işlevleri sayılarını buraya bırakıp çağırır
+/** Sıcak döngüde çağıran da böyle yapar: Q[0..]'a yazar, sonu Q ile biten işlevi çağırır (renkQ, turQ, _dikQ, _golgeQ, _yerdeQ, _elipsQ) */
+export const Q = new Float64Array(12);
+const SIRA = new Uint8Array([0, 1, 2, 0, 2, 3]), DUZ = (128 << 8) | 255, DUZ_AYNA = DUZ | (1 << 24);
 const b8 = (v) => (v < 0 ? 0 : v > 1 ? 255 : (v * 255) & 255);
 const tint = (rgb, a) => ((b8(a) << 24) | rgb) >>> 0;
 
@@ -232,17 +236,36 @@ export class KabGfx extends Base {
   /** Biçim (KAB ya da 8+), ısı 0..2 (ışıyan yerlerin gücü), çözülme 0..1, p ve q: biçimin kendi değerleri 0..1 */
   tur(bicim, isi = 0, coz = 0, p = 0, q = 0) { this._b = bicim; this.C[3] = ((b8(q) << 24) | (b8(p) << 16) | (b8(coz) << 8) | b8(isi / 2)) >>> 0; return this; }
 
+  /** Q[0] saydamlık */
+  renkQ(rgb) { this.C[0] = this.C[1] = ((b8(Q[0]) << 24) | rgb) >>> 0; return this; }
+
+  /** Q[0] ısı, Q[1] çözülme, Q[2] p, Q[3] q */
+  turQ(bicim) { this._b = bicim; this.C[3] = ((b8(Q[3]) << 24) | (b8(Q[2]) << 16) | (b8(Q[1]) << 8) | b8(Q[0] / 2)) >>> 0; return this; }
+
   /** Gölgelendiriciye giden dört serbest bayt (0..1); sıfırlamak için ek() */
   ek(a = 0, b = 0, c = 0, d = 0) { this.C[4] = ((b8(d) << 24) | (b8(c) << 16) | (b8(b) << 8) | b8(a)) >>> 0; return this; }
+
+  /** ek'in yalnız ilk baytı: Q[0] */
+  ekQ() { this.C[4] = b8(Q[0]); return this; }
 
   _eks(c, s, ayna) { this.C[2] = (((ayna ? 1 : 0) << 24) | (this._b << 16) | (((s * 0.5 + 0.5) * 255 + 0.5 & 255) << 8) | ((c * 0.5 + 0.5) * 255 + 0.5 & 255)) >>> 0; }
 
   /** a-b-c-d çevre sırası; a, d birinci uç · b, c ikinci uç */
   _dort(ax, ay, bx, by, cx, cy, dx, dy, u0, v0, u1, v1) {
+    Q[0] = ax; Q[1] = ay; Q[2] = bx; Q[3] = by; Q[4] = cx; Q[5] = cy; Q[6] = dx; Q[7] = dy; Q[8] = u0; Q[9] = v0; Q[10] = u1; Q[11] = v1;
+    return this._dortQ();
+  }
+
+  /** Q'daki dört köşeyi (a-b-c, a-c-d) diziye yazar */
+  _dortQ() {
     if (this.n + 6 > this.cap) this.alloc(this.cap * 2);
-    this._k(ax, ay, u0, v0, 0); this._k(bx, by, u1, v0, 1); this._k(cx, cy, u1, v1, 1);
-    this._k(ax, ay, u0, v0, 0); this._k(cx, cy, u1, v1, 1); this._k(dx, dy, u0, v1, 0);
-    return this;
+    const V = this.V, T = this.T, C = this.C; let o = this.n * STEP;
+    for (let i = 0; i < 6; i++, o += STEP) {
+      const k = SIRA[i], uc = k === 1 || k === 2;
+      V[o] = Q[k * 2]; V[o + 1] = Q[k * 2 + 1]; V[o + 2] = Q[uc ? 10 : 8]; V[o + 3] = Q[k > 1 ? 11 : 9];
+      T[o + 4] = C[2]; T[o + 5] = C[3]; T[o + 6] = C[uc ? 1 : 0]; T[o + 7] = C[4];
+    }
+    this.n += 6; return this;
   }
 
   _k(x, y, u, v, uc) {
@@ -251,33 +274,56 @@ export class KabGfx extends Base {
   }
 
   /** Yere yatan parça: çapası (x, y)'de, yon'e dönük (dokunun sağı yöne bakar). boy: boyuna, en: enine çarpan */
-  yerde(k, x, y, boy = 1, yon = 0, en = boy, kare = 0) {
+  yerde(k, x, y, boy = 1, yon = 0, en = boy, kare = 0) { Q[0] = x; Q[1] = y; Q[2] = boy; Q[3] = yon; Q[4] = en; return this._yerdeQ(k, kare | 0); }
+
+  /** Q: x, y, boy, yon, en */
+  _yerdeQ(k, kare) {
     if (k.bos) return this;
-    const c = Math.cos(yon), s = Math.sin(yon), l = -k.ax * boy / MX, r = l + k.en * boy, t = -k.ay * en / MX, b = t + k.boy * en, e = Math.min(k.n - 1, kare | 0) * 4, U = k.uv;
-    this._eks(c, s, false);
-    return this._dort(x + (c * l - s * t) * MX, y + (s * l + c * t) * MY, x + (c * r - s * t) * MX, y + (s * r + c * t) * MY, x + (c * r - s * b) * MX, y + (s * r + c * b) * MY, x + (c * l - s * b) * MX, y + (s * l + c * b) * MY,
-      U[e], U[e + 1], U[e + 2], U[e + 3]);
+    const x = Q[0], y = Q[1], boy = Q[2], en = Q[4], c = Math.cos(Q[3]), s = Math.sin(Q[3]), l = -k.ax * boy / MX, r = l + k.en * boy, t = -k.ay * en / MX, b = t + k.boy * en, e = (kare < k.n ? kare : k.n - 1) * 4, U = k.uv;
+    this.C[2] = ((this._b << 16) | (((s * 0.5 + 0.5) * 255 + 0.5 & 255) << 8) | ((c * 0.5 + 0.5) * 255 + 0.5 & 255)) >>> 0;
+    Q[0] = x + (c * l - s * t) * MX; Q[1] = y + (s * l + c * t) * MY; Q[2] = x + (c * r - s * t) * MX; Q[3] = y + (s * r + c * t) * MY;
+    Q[4] = x + (c * r - s * b) * MX; Q[5] = y + (s * r + c * b) * MY; Q[6] = x + (c * l - s * b) * MX; Q[7] = y + (s * l + c * b) * MY;
+    Q[8] = U[e]; Q[9] = U[e + 1]; Q[10] = U[e + 2]; Q[11] = U[e + 3];
+    return this._dortQ();
   }
 
   /** Dikilen nesne (45° bakışla pişmiş), dibi (x, y)'de. kare: klip karesi; ayna: sağ-sol çevrilir */
-  dik(k, x, y, boy = 1, kare = 0, ayna = false, sy = 1) {
+  dik(k, x, y, boy = 1, kare = 0, ayna = false, sy = 1) { Q[0] = x; Q[1] = y; Q[2] = boy; Q[3] = sy; return this._dikQ(k, kare | 0, ayna); }
+
+  /** Q: x, y, boy, sy */
+  _dikQ(k, kare, ayna) {
     if (k.bos) return this;
-    const e = Math.min(k.n - 1, kare | 0) * 4, U = k.uv, l = x - (ayna ? k.w - k.ax : k.ax) * boy, r = l + k.w * boy, t = y - k.ay * boy * sy, b = t + k.h * boy * sy;
-    this._eks(1, 0, ayna);
-    return this._dort(l, t, r, t, r, b, l, b, ayna ? U[e + 2] : U[e], U[e + 1], ayna ? U[e] : U[e + 2], U[e + 3]);
+    const e = (kare < k.n ? kare : k.n - 1) * 4, U = k.uv, boy = Q[2], h = boy * Q[3], l = Q[0] - (ayna ? k.w - k.ax : k.ax) * boy, r = l + k.w * boy, t = Q[1] - k.ay * h, b = t + k.h * h;
+    this.C[2] = ((ayna ? DUZ_AYNA : DUZ) | (this._b << 16)) >>> 0;
+    Q[0] = l; Q[1] = t; Q[2] = r; Q[3] = t; Q[4] = r; Q[5] = b; Q[6] = l; Q[7] = b;
+    Q[8] = U[ayna ? e + 2 : e]; Q[9] = U[e + 1]; Q[10] = U[ayna ? e : e + 2]; Q[11] = U[e + 3];
+    return this._dortQ();
   }
 
   /** Dikilen nesnenin yere düşen gölgesi (tur(KAB.GOLGE) ile). Güneş soldan: gölge sağa ve hafif yukarı yatar */
-  golge(k, x, y, boy = 1, kare = 0, ayna = false, uzun = 1) {
+  golge(k, x, y, boy = 1, kare = 0, ayna = false, uzun = 1) { Q[0] = x; Q[1] = y; Q[2] = boy; Q[3] = uzun; return this._golgeQ(k, kare | 0, ayna); }
+
+  /** Q: x, y, boy, uzun */
+  _golgeQ(k, kare, ayna) {
     if (k.bos) return this;
-    const e = Math.min(k.n - 1, kare | 0) * 4, U = k.uv, l = (ayna ? k.w - k.ax : k.ax) * -boy, r = l + k.w * boy, h = k.ay * boy * uzun, a = (k.h - k.ay) * boy * 0.4;
+    const e = (kare < k.n ? kare : k.n - 1) * 4, U = k.uv, x = Q[0], y = Q[1], boy = Q[2], l = (ayna ? k.w - k.ax : k.ax) * -boy, r = l + k.w * boy, h = k.ay * boy * Q[3], a = (k.h - k.ay) * boy * 0.4;
     const gx = GOLGE_X * h * (MX / MY), gy = GOLGE_Y * h;
-    this._eks(1, 0, ayna);
-    return this._dort(x + l + gx, y + gy, x + r + gx, y + gy, x + r, y + a, x + l, y + a, ayna ? U[e + 2] : U[e], U[e + 1], ayna ? U[e] : U[e + 2], U[e + 3]);
+    this.C[2] = ((ayna ? DUZ_AYNA : DUZ) | (this._b << 16)) >>> 0;
+    Q[0] = x + l + gx; Q[1] = y + gy; Q[2] = x + r + gx; Q[3] = y + gy; Q[4] = x + r; Q[5] = y + a; Q[6] = x + l; Q[7] = y + a;
+    Q[8] = U[ayna ? e + 2 : e]; Q[9] = U[e + 1]; Q[10] = U[ayna ? e : e + 2]; Q[11] = U[e + 3];
+    return this._dortQ();
   }
 
   /** Dokusuz elips: LEKE, OYUK ya da kendi biçimin (uv −1..1, yerde rx metre yarıçap). yon: OYUK'ta yayın ortası */
-  elips(x, y, rm, yon = 0, em = rm) { const rx = rm * MX, ry = em * MY; this._eks(Math.cos(yon), Math.sin(yon), false); return this._dort(x - rx, y - ry, x + rx, y - ry, x + rx, y + ry, x - rx, y + ry, -1, -1, 1, 1); }
+  elips(x, y, rm, yon = 0, em = rm) { Q[0] = x; Q[1] = y; Q[2] = rm; Q[3] = yon; Q[4] = em; return this._elipsQ(); }
+
+  /** Q: x, y, rm, yon, em */
+  _elipsQ() {
+    const x = Q[0], y = Q[1], rx = Q[2] * MX, ry = Q[4] * MY, c = Math.cos(Q[3]), s = Math.sin(Q[3]);
+    this.C[2] = ((this._b << 16) | (((s * 0.5 + 0.5) * 255 + 0.5 & 255) << 8) | ((c * 0.5 + 0.5) * 255 + 0.5 & 255)) >>> 0;
+    Q[0] = x - rx; Q[1] = y - ry; Q[2] = x + rx; Q[3] = y - ry; Q[4] = x + rx; Q[5] = y + ry; Q[6] = x - rx; Q[7] = y + ry; Q[8] = Q[9] = -1; Q[10] = Q[11] = 1;
+    return this._dortQ();
+  }
 
   /**
    * Yolda akan desen: P [x0, y0, x1, y1, …] dünya pikseli, n nokta. k'nin kareleri boyuna aralik (m) ile dizilir, faz (0..1) akıtır; her parça yola göre döner.

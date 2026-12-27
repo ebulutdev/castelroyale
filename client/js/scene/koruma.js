@@ -14,7 +14,7 @@ import { ETKI } from '../etki.js';
 import { SlotPool, FX } from '../worldfx.js';
 import { TH2 } from '../iso.js';
 import { WORLD_SCALE } from './base.js';
-import { KAB, MX, MY, GOLGE_X, GOLGE_Y, KabGfx, kabSayfa, kabIsik } from './kabartma.js';
+import { KAB, MX, MY, GOLGE_X, GOLGE_Y, Q, KabGfx, kabSayfa, kabIsik } from './kabartma.js';
 
 const TAU = Math.PI * 2, BEYAZ = 0xffffff, SICAK = 0xffb765;
 const calm = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -29,12 +29,16 @@ const CEV = 0.13, CEV_ARA = 0.85;        // yüz değişimi: kalkan kenarına d�
 const CEV_ARD = 2.30, CEV_ON = 1.60;    // ön yüzden arkaya, arkadan öne geçiş (güneyden sapma, radyan): arası geniş, sınırda gidip gelmez
 const SOK = 0.30;                       // sökülüp toplanması (sn)
 const OK_EN_COK = 4, OKB = 5;           // kalkanda kalan ok; alanları: u, v, cins, yaş, tüyünün rengi
+const FL_ARA = 1.75, FL_SEYREK = 1.2, FL_KAT = 0.40;    // boru flaması: kalabalıkta iki flama arası (m), seyrek dizilişte; ikinci kademenin yüksekliği (m)
 const MAKS_BIRIM = 512, MAKS_PARCA = 160, MAKS_YAPI = 256, DILIM = 6, DILIM_ASKER = 3, DILIM_COK = 3;      // yalnız asker sırası için en çok DILIM_ASKER; gerisi komutana ve araya yapı ya da ağaç girince. DILIM_COK'tan çoğu birleştirilmeye çalışılır (_birlestir)
-const KALKAN = 8, SOLUK = 9, SIFA = 10;           // kendi gölgelendirici biçimlerimiz
+const KALKAN = 8, SOLUK = 9, SIFA = 10, FLAMA = 11;           // kendi gölgelendirici biçimlerimiz
+
+// Karede bellek ayrılmasın: işlevlere ondalık sayı doğrudan verilmez, buradan geçer (kabartma.js → Q). A: _parca, B: _yy ve _yapiArasi. RT: hazır rastgele sayılar
+const A = new Float64Array(9), B = new Float64Array(6), RT = Float32Array.from({ length: 256 }, (_, i) => { const v = Math.sin(i * 12.9898 + 4.1) * 43758.5453; return v - Math.floor(v); });
 
 const cl = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const rnd = (a, b) => { const v = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453; return v - Math.floor(v); };
-const sar = (a) => { a %= TAU; return a > Math.PI ? a - TAU : a < -Math.PI ? a + TAU : a; };
+const yuv = Math.round, sar = (a) => a - TAU * yuv(a / TAU);           // kısa kalmalı: derleyici çağıranın içine katar, bellek ayrılmaz
 const yumusak = (p) => p * p * (3 - 2 * p);
 const tuy = (c) => ((c >> 17 & 0x7f) + 0x5e) << 16 | ((c >> 9 & 0x7f) + 0x56) << 8 | ((c >> 1 & 0x7f) + 0x4a);      // ok tüyü: kirli beyaza çalan krallık rengi
 const derinlik = (y) => 1000 + y / TH2 * 10 + 3, UST = 1e8;   // birimlerin derinlik ölçüsü (scene.js); UST: önünde kimse yok
@@ -70,6 +74,14 @@ const EK = { ad: 'Koruma', glsl: `if (bicim < 8.5) {      // kalkan. ek.x kalan 
     float n = gurultu(vec2(p.x * 2.6 + to, h * 1.5 - zaman * 0.55)) * 0.6 + gurultu(vec2(p.x * 6.5 - to, h * 3.2 - zaman * 1.0)) * 0.4;
     float f = pow(max(0.0, 1.0 - p.x * p.x * 1.15), 1.6) * smoothstep(0.0, 0.14, h) * pow(max(0.0, 1.0 - h), 1.15) * (0.30 + 1.35 * smoothstep(0.34, 0.78, n));
     c = vec4(vRenk.rgb * min(f, 1.0), min(f, 1.0) * uGun.w) * a;
+  } else if (bicim < 11.5) {             // boru flaması: krallık rengi, çevresinde kenar ışığı; gece örtüsünü yener. p: komutan
+    vec4 t = doku(vUv), n = nrm(vUv); vec3 r = t.rgb / max(t.a, 0.004);
+    float mx = max(r.r, max(r.g, r.b)), gece = clamp((uGun.y - 0.55) * 5.0, 0.0, 1.0);
+    vec3 b = mix(vRenk.rgb, vec3(1.0), smoothstep(0.10, 0.26, (mx - min(r.r, min(r.g, r.b))) / max(mx, 0.02)));
+    vec3 s = isikla(r * b, n.xyz, clamp(n.w, 0.0, 1.0)) * (1.0 + 0.9 * gece) + r * b * 0.35 * gece;
+    float kenar = 1.0 - smoothstep(0.42, 0.90, texture2D(uMainSampler[0], vUv, 2.3 - clamp((vYer.z - 1.6) * 0.9, 0.0, 1.2)).a);      // uzakta kenar incelir, renk okunur kalır
+    s += vec3(1.0, 0.76, 0.44) * kenar * (0.10 + 0.22 * vAyar.z + 0.62 * gece);
+    c = vec4(min(s, vec3(1.0)) * t.a, t.a) * a;
   }` };
 
 /** Kalkan katmanının bir dilimi: ana katmanın dizisinden [bas, son) köşelerini kendi derinliğinde çizer */
@@ -109,6 +121,7 @@ const yuva = () => ({
   tasi: 0.5, geri: 0.5, vgeri: 0.5, sal: 0.5, vsal: 0.5, parla: 0.5, vur: 0.5, isi: 1.5,                // taşınma 0..1; geri itilme ve yana sallanma yayı; vuruş parlaması; ısı
   dus: 12.5, pk: 0.5, okSay: 0, okBas: 0, ok: new Float32Array(OK_EN_COK * OKB), okYon: 0.5, okT: 9.5,               // saplı oklar · son okun geldiği yön
   cry: 0.5, cryT: 0.5, cseri: 0, cx: 0.5, cy: 0.5, ral: 0.5, flX: 1, sifa: 0.5,                           // nara, boru, şifa zarfları (0..1)
+  calar: false, tas: false, sec: false, kat: -1, yog: false, fl: 0.5, flB: 0.5, flK: 0.5, yuk: 0.5,                              // flamayı taşıyor mu, bu yoklamada seçildi mi, yükseklik kademesi; flamanın zarfı, boyu, ek yüksekliği · üst üste binen öbür etkiler 0..1
 });
 
 export class Koruma {
@@ -139,7 +152,8 @@ export class Koruma {
     this.P = { cins: b(), s: new Array(MAKS_PARCA).fill(null), x: f(), y: f(), kal: f(), boy: f(), kare: b(), ay: b(), a: f(), sy: f(), ge: f(), eg: f(), lo: f(), hi: f(), ylo: f(), yhi: f(), sira: f(), dil: b(), yap: b(), n: 0 };
     this.sHi = h(); this.sY = h(); this.nokta = f();
     this.sx = new Float32Array(8); this.sy = new Float32Array(8); this.srx = new Float32Array(8); this.sry = new Float32Array(8); this.se = new Array(8).fill(null); this.sn = 0;      // dikili sancaklar
-    this.kare = 0; this.now = 0; this.uz = 1; this.zoom = 1; this.ts = 1; this.say = 0; this.kom = 0; this.kart = 1; this.dilSay = 0;
+    this.kare = 0; this.now = 0; this.uz = 1; this.zoom = 1; this.ts = 1; this.say = 0; this.kom = 0; this.kart = 1; this.dilSay = 0; this.dt = 0.5; this.hiz = 0.5; this.kY = this.kP = this.kA = this.kS = 0.5; this.vx0 = this.vx1 = this.vy0 = this.vy1 = 0.5;
+    this.tasiyan = new Array(128).fill(null);
     this._ob = null; this._bakF = (u) => this._bak(u); this._yapiF = (o) => this._yapiAl(o); this._inF = (d) => this._yapiAl(d.img); this._dizF = (u) => this._diz(u);
   }
 
@@ -196,7 +210,7 @@ export class Koruma {
   _al(u) {
     let s = u.kor;
     if (s && s.live && s.u === u) return s;
-    s = this.S.take(); s.u = u; u.kor = s; s.k = 0; s.cry = s.cryT = s.ral = s.sifa = 0; s.gor = this.kare; s.x = u.curX; s.y = u.curY; s.h = u.h || 84; s.ob = null; s.q = 0; s.cx = 1e9; s.seri++; s.cseri++;
+    s = this.S.take(); s.u = u; u.kor = s; s.k = 0; s.cry = s.cryT = s.ral = s.sifa = s.fl = s.flK = s.yuk = 0; s.flB = 0.6; s.tas = s.calar = false; s.kat = -1; s.gor = this.kare; s.x = u.curX; s.y = u.curY; s.h = u.h || 84; s.ob = null; s.q = 0; s.cx = 1e9; s.seri++; s.cseri++;
     s.bey = !!u.heroic; s.ekip = this._dost(u.ownerId); s.foe = this.scene._isHostileOwner ? this.scene._isHostileOwner(u.ownerId) : false;
     s.boy = s.bey || u.kind === 'knight' ? BOY * 1.12 : BOY; s.pay = s.bey ? 1.30 : u.kind === 'knight' ? 0.95 : 0.68;
     return s;
@@ -278,7 +292,7 @@ export class Koruma {
     let s = u.kor;
     if (s && (!s.live || s.u !== u)) s = null;
     if (!s) {
-      if (!vis || !(u.wall || u.cry || u.ral || (this.sn && this._sifada(u)))) return;
+      if (!vis || !(u.wall || u.cry || u.ral || (u.heroic && this.boru.count > 0 && this._caliyor(u.ownerId)) || (this.sn && this._sifada(u)))) return;
       s = this._al(u);
     }
     s.gor = this.kare; s.x = u.curX; s.y = u.curY; s.h = u.h || 84;
@@ -288,6 +302,9 @@ export class Koruma {
     for (let i = 0; i < this.sn; i++) { const dx = (u.curX - this.sx[i]) / this.srx[i], dy = (u.curY - this.sy[i]) / this.sry[i]; if (dx * dx + dy * dy <= 1 && this.se[i] === this._dost(u.ownerId)) return true; }
     return false;
   }
+
+  /** Komutanın borusu hâlâ sürüyor mu: bayrağını o da kaldırır */
+  _caliyor(o) { for (let i = 0; i < this.boru.cap; i++) { const b = this.boru.items[i]; if (b.live && b.sahip === o && b.bit - 1 > store.elapsed) return true; } return false; }
 
   _sancaklar() {
     this.sn = 0;
@@ -333,12 +350,13 @@ export class Koruma {
   }
 
   /** Yapılar, surlar, ağaçlar, değirmen: görünenlerin kutusu. Resimlerin kenarı boştur, kutu biraz daralır */
-  _yapilar() { this.yn = 0; const S = this.scene; if (S.structObjs) for (let i = 0; i < S.structObjs.length; i++) this._yapiAl(S.structObjs[i]); S._cevre?.forEach(this._yapiF); S.wolfDenSprites?.forEach(this._inF); }
+  _yapilar() { this.yn = 0; const S = this.scene, v = S.cameras.main.worldView; this.vx0 = v.x; this.vx1 = v.x + v.width; this.vy0 = v.y; this.vy1 = v.y + v.height; if (S.structObjs) for (let i = 0; i < S.structObjs.length; i++) this._yapiAl(S.structObjs[i]); S._cevre?.forEach(this._yapiF); S.wolfDenSprites?.forEach(this._inF); }
 
   _yapiAl(o) {
-    if (!o || !o.visible || this.yn >= MAKS_YAPI || !(o._depth >= 1000) || o._depth >= 4800 || !o.displayWidth) return;
-    const v = this.scene.cameras.main.worldView, w = o.displayWidth, h = o.displayHeight, x = o.x - w * o.originX, y = o.y - h * o.originY;
-    if (h < 40 || x > v.right || x + w < v.x || y > v.bottom + 60 || y + h < v.y) return;
+    if (!o || !o.visible || this.yn >= MAKS_YAPI || !(o._depth >= 1000) || o._depth >= 4800) return;
+    if (o.x < this.vx0 - 700 || o.x > this.vx1 + 700 || o.y < this.vy0 - 700 || o.y > this.vy1 + 900 || !o.frame) return;
+    const w = Math.abs(o._scaleX * o.frame.realWidth), h = Math.abs(o._scaleY * o.frame.realHeight), x = o.x - w * o.originX, y = o.y - h * o.originY;
+    if (h < 40 || x > this.vx1 || x + w < this.vx0 || y > this.vy1 + 60 || y + h < this.vy0) return;
     const i = this.yn++; this.yx0[i] = x + w * 0.10; this.yx1[i] = x + w * 0.90; this.yy0[i] = y + h * 0.04; this.yy1[i] = y + h; this.yd[i] = o._depth;
   }
 
@@ -381,7 +399,7 @@ export class Koruma {
   /** Kalkan tam boyuyla önde dursa, arkasında kalan dostların baş ve göğsünün en çok ne kadarını örter (0..1). Kuzeye bakan kalkan zaten askerin ardındadır */
   _ortme(s) {
     if (Math.sin(s.hyon) < -0.42) return 0;
-    const c = Math.cos(s.hyon), pk = Math.max(0.46, Math.min(s.pay, s.dus - 0.46)), b = s.boy * this.uz, x = s.x + c * pk * MX, y = this._yy(s, s.y + Math.sin(s.hyon) * pk * MY), w = EN * 0.5 * b * MX * Math.max(0.70, Math.abs(Math.sin(s.hyon))), t = y - YUK * 0.92 * b * MY;
+    const c = Math.cos(s.hyon), pk = Math.max(0.46, Math.min(s.pay, s.dus - 0.46)), b = s.boy * this.uz, x = s.x + c * pk * MX; B[0] = s.y + Math.sin(s.hyon) * pk * MY; B[1] = 0; this._yy(s); const y = B[0], w = EN * 0.5 * b * MX * Math.max(0.70, Math.abs(Math.sin(s.hyon))), t = y - YUK * 0.92 * b * MY;
     let en = 0;
     for (let i = 0; i < this.un; i++) {
       const X = this.ux[i], Y = this.uy[i], h = this.uh[i]; if (Y > y || this.ue[i] !== s.ekip || (X === s.x && Y === s.y)) continue;
@@ -395,7 +413,7 @@ export class Koruma {
     const S = this.scene, cam = S.cameras.main, P = this.S;
     this.zoom = cam.zoom; this.now = S.time.now * 0.001; this.ts = store.timeScale || 1;
     this.uz = Math.min(1.72, Math.max(1, 0.44 / cam.zoom)); this.kart = cam.zoom >= 0.105 ? 1 : 0;
-    this._sancaklar(); this._birimler();
+    this._sancaklar(); this._birimler(); this.dt = dt; this.hiz = 1 - Math.exp(-dt * 9);
     if (this.bekN) { for (let i = 0; i < this.bekN; i++) { const u = S.unitSprites.get(this.bek[i]); if (u?.kor) this._vurusEkle(u, true, false, 0x8a8a8a, 0.05, u.kor.hyon); } this.bekN = 0; }      // okun kendisi gelmedi (ekran dışından)
     this.say = 0; this.P.n = 0;
     if (P.count) {
@@ -403,9 +421,9 @@ export class Koruma {
         this.kom = this.now + 0.1;
         for (let i = 0; i < this.obek.cap; i++) { const o = this.obek.items[i]; if (o.live) { if (o.bit + 1 < store.elapsed) this.obek.drop(o); else this._obekYon(o); } }
         for (let i = 0; i < P.cap; i++) { const s = P.items[i]; if (s.live && s.k === 1) this._tehdit(s); }
-        this._yapilar(); this._komsular(); this._saf(false);
+        this._yapilar(); this._komsular(); this._saf(false); this._seyrelt();
       }
-      for (let i = 0; i < P.cap; i++) if (P.items[i].live) this._adim(P.items[i], dt);
+      for (let i = 0; i < P.cap; i++) if (P.items[i].live) this._adim(P.items[i]);
     }
     if (this.vurus.count) for (let i = 0; i < this.vurus.cap; i++) { const v = this.vurus.items[i]; if (!v.live || (v.t -= dt) > 0) continue; this.vurus.drop(v); if (v.s.live && v.s.seri === v.seri && v.s.k === 1) this._karsila(v); }
     if (!this.sayfa.hazir || !this.kart) { this._parcaciklar(dt, false); return; }
@@ -417,11 +435,14 @@ export class Koruma {
   }
 
   /** Bir askerin karesi: durum, yaylar, çizilecek parçalar */
-  _adim(s, dt) {
-    const u = s.u, var_ = s.gor === this.kare, wall = var_ && u.wall, hiz = 1 - Math.exp(-dt * 9);
+  _adim(s) {
+    const dt = this.dt, u = s.u, var_ = s.gor === this.kare, wall = var_ && u.wall, ral = var_ && (u.ral || (s.bey && this.boru.count > 0 && this._caliyor(u.ownerId)));
     // ---- zarflar
     s.cry += ((var_ && u.cry ? 1 : 0) - s.cry) * Math.min(1, dt * 7); if (s.cry < 0.01 && !u.cry) s.cry = s.cryT = 0; else s.cryT += dt;
-    s.ral = cl(s.ral + (var_ && u.ral ? dt / 0.24 : -dt / 0.2)); const sf = var_ && this.sn > 0 && this._sifada(u); s.sifa = cl(s.sifa + (sf ? dt / 0.4 : -dt / 0.5));
+    s.calar = ral; if (ral && !s.ral) this.kom = 0;                // boru yeni çaldı: flamayı kimin taşıyacağı hemen seçilir
+    const sf = var_ && this.sn > 0 && this._sifada(u); let z = s.ral + (ral ? dt / 0.24 : -dt / 0.2); s.ral = z < 0 ? 0 : z > 1 ? 1 : z; z = s.sifa + (sf ? dt / 0.4 : -dt / 0.5); s.sifa = z < 0 ? 0 : z > 1 ? 1 : z;
+    // Üst üste binen etkiler: ikincisinde yarım, üçüncüsünde tam. Komutanınki hiç kısılmaz
+    const c = (s.k === 1 ? 1 : 0) + (u.cry ? 1 : 0) + (ral ? 1 : 0) + (sf ? 1 : 0); s.yuk += ((s.bey || c < 2 ? 0 : c < 3 ? 0.5 : 1) - s.yuk) * Math.min(1, dt * 5);
     // ---- kalkan
     if (s.k === 0 && wall) {                                 // olayı görmedik (görüşe yeni girdi, komutan gözünden dönüş): dikili bulunur
       for (let i = 0; i < this.obek.cap; i++) { const o = this.obek.items[i]; if (o.live && o.ekip === s.ekip && o.bit > store.elapsed) { s.ob = o; s.sure = o.sure; s.kalan = o.bit - store.elapsed; } }
@@ -433,20 +454,21 @@ export class Koruma {
       if (s.ob && s.ob.live) { const e = s.ob.bit - store.elapsed; if (Math.abs(e - s.kalan) > 0.5) s.kalan = Math.max(0, e); }
       if (!var_ || (!u.wall && s.t > 0.7)) { s.k = 2; s.cik = var_ ? -(1 - s.q) * 0.24 : 0; s.seri++; this.say--; }
     } else if (s.k === 2) { s.cik += dt; if (wall && s.cik < 0) { s.k = 1; } else if (s.cik > SOK) s.k = 0; }
-    if (!s.k && !s.cry && !s.ral && !s.sifa) { if (!var_ || !(u.wall || u.cry || u.ral || sf)) { this.S.drop(s); return; } }
+    if (!s.k && !s.cry && !s.ral && !s.sifa) { if (!var_ || !(u.wall || u.cry || ral || sf)) { this.S.drop(s); return; } }
     if (!var_ && !s.k) { this.S.drop(s); return; }
-    if (s.k) this._kalkanAdim(s, dt, hiz, var_);
+    if (s.k) this._kalkanAdim(s, var_);
     if (!var_ || !u.spr.visible) return;
     if (s.cry > 0) this._naraAdim(s);
-    if (s.ral > 0) this._flamaAdim(s);
+    let f = s.fl + (s.tas && ral ? dt / 0.22 : -dt / 0.18); s.fl = f < 0 ? 0 : f > 1 ? 1 : f; if (!s.fl && !s.tas) s.kat = -1;
+    if (s.ral > 0 && s.fl > 0) this._flamaAdim(s);
   }
 
   /**
    * Yönü ve bakan yüzü. Hedefe aynı yüzle varılabiliyorsa o yandan döner (öne bakan güneyden, arkası dönük olan kuzeyden dolaşır); yüz değişecekse kalkan CEV sürede
    * kenarına daralır, dar anda öbür yüzüyle açılır. Bekleme dolmadan yön, o yüzün sınırında durur
    */
-  _don(s, dt, hiz) {
-    const GN = Math.PI / 2, f = sar(s.yon - GN), hf = sar(s.hyon - GN), g = sar(s.yon + GN), hg = sar(s.hyon + GN);
+  _don(s) {
+    const dt = this.dt, hiz = this.hiz, GN = Math.PI / 2, f = sar(s.yon - GN), hf = sar(s.hyon - GN), g = sar(s.yon + GN), hg = sar(s.hyon + GN);
     let d = !s.arka && Math.abs(hf) < CEV_ARD ? hf - f : s.arka && Math.abs(hg) < Math.PI - CEV_ON ? hg - g : sar(hf - f);
     let y = sar(f + d * hiz), m = Math.abs(y); const i = y < 0 ? -1 : 1;
     if (!s.arka && m > CEV_ARD + 0.08) m = CEV_ARD + 0.08; else if (s.arka && m < CEV_ON - 0.08) m = CEV_ON - 0.08;
@@ -461,10 +483,10 @@ export class Koruma {
     this.kY = i * (1.30 + (gun ? 0.10 : -0.06) * k); this.kP = -0.16 * (1 - k); this.kA = i * 0.30 * (1 - 0.7 * k); this.kS = k;
   }
 
-  _kalkanAdim(s, dt, hiz, var_) {
-    const u = s.u;
+  _kalkanAdim(s, var_) {
+    const u = s.u, dt = this.dt, hiz = this.hiz;
     // yön: hedefe doğru yumuşak döner
-    this._don(s, dt, hiz);
+    this._don(s);
     s.kx += (s.hx - s.kx) * hiz; s.ky += (s.hy - s.ky) * hiz; s.kb += (s.hb - s.kb) * hiz;
     if (s.k === 1) { const h = s.onde ? 0 : 1; if (s.ard !== h) { const e = s.ard; s.ard = h ? Math.min(1, e + dt / 0.20) : Math.max(0, e - dt / 0.16); if (s.vurdu) { if (e === 0) s.seri++; if (!s.ard) { s.isi = Math.max(s.isi, 1.4); this._izVur(s, 0.6); } } } }      // sıraya girer ya da öne diker
     // yürürken yerden kalkar, durunca yeniden vurur
@@ -491,10 +513,11 @@ export class Koruma {
     const ar = yumusak(s.ard), uz = this.uz, b = s.boy * boy * uz * (1 - (1 - ARD_BOY / (1 + (uz - 1) * 0.35)) * ar), g = Math.min(1.5, 0.5 + uz * 0.5) * (1 - 0.26 * s.yuz);
     if (s.cev) kal += 0.12 * Math.sin(s.yuz * Math.PI);        // dönerken yerden kalkar
     if (ar) kal += (ARD_KAL * uz + (calm?.matches ? 0 : 0.018 * Math.sin(this.now * 2.6 + s.no * 1.7))) * ar + 0.22 * Math.sin(ar * Math.PI) * (ar < 1 ? 1 : 0);
+    A[4] = kal; A[5] = a; A[6] = sy; A[7] = yak;
     if (s.bey) {
-      for (let i = -1; i < 2; i += 2) { this._kol(s, i); this._parca(s, 0, s.yon + this.kA, (s.pk + this.kP) * g, this.kY * b, b, kal, a, sy, yak, this.kS); }
-      this._parca(s, 1, s.yon, s.pk * g, 0, b / (BOY * 1.12) * BOY_ARMA, kal, a, sy, yak);
-    } else this._parca(s, 0, s.yon, s.pk * g * (1 - ar), 0, b, kal, a, sy, yak);
+      for (let i = -1; i < 2; i += 2) { this._kol(s, i); A[0] = s.yon + this.kA; A[1] = (s.pk + this.kP) * g; A[2] = this.kY * b; A[3] = b; A[8] = this.kS; this._parca(s, 0); }
+      A[0] = s.yon; A[1] = s.pk * g; A[2] = 0; A[3] = b / (BOY * 1.12) * BOY_ARMA; A[8] = 0; this._parca(s, 1);
+    } else { A[0] = s.yon; A[1] = s.pk * g * (1 - ar); A[2] = 0; A[3] = b; A[8] = 0; this._parca(s, 0); }
   }
 
   _izVur(s, guc) {
@@ -503,21 +526,24 @@ export class Koruma {
       if (i) this._kol(s, i); else this.kY = this.kP = this.kA = this.kS = 0;
       const yon = s.yon + this.kA, l = this.kY * s.boy * this.uz, p = (s.pk + this.kP) * g;
       const m = Math.cos(s.yon), k = Math.sin(s.yon);
-      this._yereVur(s, s.x + (m * p - k * l * (1 - 0.7 * this.kS) + s.kx) * MX, this._yy(s, s.y + (k * p + m * l + s.ky) * MY, this.kS), yon, (s.bey && !i ? 1.45 : s.boy) * Math.min(1.4, this.uz), i ? guc * 0.6 : guc);
+      B[0] = s.y + (k * p + m * l + s.ky) * MY; B[1] = this.kS; this._yy(s);
+      this._yereVur(s, s.x + (m * p - k * l * (1 - 0.7 * this.kS) + s.kx) * MX, B[0], yon, (s.bey && !i ? 1.45 : s.boy) * Math.min(1.4, this.uz), i ? guc * 0.6 : guc);
     }
   }
 
   /** Kalkanın dibi: ön yüz askerin önünde, arka yüz arkasında kalır. Yana bakan kalkan aynı hizada duranın (sıradaki dost, karşısındaki düşman) arkasında kalır, onu örtmez */
-  _yy(s, y, yan = 0) {
-    const ard = Math.min(y, s.y - 3); if (s.ard > 0.5) return ard;
+  _yy(s) {                       // B[0]: dibin y'si, B[1]: yan payı → B[0]
+    const y = B[0], yan = B[1], ard = Math.min(y, s.y - 3); if (s.ard > 0.5) { B[0] = ard; return; }
     const c = Math.abs(Math.cos(s.yon)), on = Math.max(y, s.y + 4) - (c > 0.80 ? 7 + 6 * (c - 0.80) : 0), z = on + (ard - on) * yumusak(s.yuz);
-    return z + (y - z) * yan;                    // yan: komutanın yan kalkanı kendi yerinde durur, atın önüne çekilmez
+    B[0] = z + (y - z) * yan;                    // yan: komutanın yan kalkanı kendi yerinde durur, atın önüne çekilmez
   }
 
-  _parca(s, cins, yon, pay, yan, boy, kal, a, sy, yak, yk = 0) {
+  /** A: yön, öne pay, yana kayma (m), boy, yükseklik, saydamlık, dikey esneme, askere yaklaşma, yan payı */
+  _parca(s, cins) {
     const P = this.P, n = P.n; if (n >= MAKS_PARCA) return;
+    const yon = A[0], pay = A[1], yan = A[2], boy = A[3], kal = A[4], a = A[5], sy = A[6], yak = A[7], yk = A[8];
     const c = Math.cos(s.yon), k = Math.sin(s.yon), p = (pay + s.geri) * (1 - yak), l = yan * (1 - yak);
-    const x = s.x + (c * p - k * l * (1 - 0.7 * yk) + s.kx * (1 - yak)) * MX, y = this._yy(s, s.y + (k * p + c * l + s.ky * (1 - yak)) * MY, yk);
+    const x = s.x + (c * p - k * l * (1 - 0.7 * yk) + s.kx * (1 - yak)) * MX; B[0] = s.y + (k * p + c * l + s.ky * (1 - yak)) * MY; B[1] = yk; this._yy(s); const y = B[0];
     // Kare: güneyden sapma. Kenardan bakışta (doğu, batı) yüzü okunur kalsın diye en çok 45° döner
     let f = sar(yon - Math.PI / 2), ay = f > 0 ? 1 : 0; f = Math.abs(f);
     let e = 0; if (s.arka) { e = ON; for (let i = ON + 1; i < AC.length; i++) if (Math.abs(AC[i] - f) < Math.abs(AC[e] - f)) e = i; } else e = Math.min(ON - 1, Math.round(f / AC[1]));
@@ -531,13 +557,13 @@ export class Koruma {
       if (X + W < x - w || X - W > x + w || Y < t || Y - h > alt || (ard && dost) || (X === s.x && Y === s.y)) continue;
       if (Y <= y) { if (Y > lo && !(dost && Y - t < h * 0.32)) lo = Y; } else if (Y < hi && (Y > s.y || (dost && !s.bey)) && alt - (Y - h) > h * 0.22) hi = Y;      // yalnız ayağı ya da tepesi değen sırayı bölmez; aynı hizadaki düşman kalkanı kendi sahibinin (atın boynunun) arkasına itmez
     }
-    this._yapiArasi(n, s, lo < -1e7 ? lo : derinlik(lo), hi > 1e7 ? hi : derinlik(hi), x - w, x + w, t, alt);
+    B[0] = lo < -1e7 ? lo : derinlik(lo); B[1] = hi > 1e7 ? hi : derinlik(hi); B[2] = x - w; B[3] = x + w; B[4] = t; B[5] = alt; this._yapiArasi(n, s);
     if (s.cev) P.ge[n] *= Math.max(0.10, Math.abs(Math.cos(s.yuz * Math.PI)));
   }
 
   /** Yapı ve ağaç: askeri önündeyse kalkan da önünde, arkasındaysa kalkan da arkasında. Asker sırasından önce gelir */
-  _yapiArasi(n, s, lo, hi, x0, x1, y0, y1) {
-    const z = derinlik(s.y), P = this.P, lo0 = lo, hi0 = hi;
+  _yapiArasi(n, s) {             // B: derinlik alt ve üst sınırı, kutu x0, x1, y0, y1
+    const z = derinlik(s.y), P = this.P, lo0 = B[0], hi0 = B[1], x0 = B[2], x1 = B[3], y0 = B[4], y1 = B[5]; let lo = lo0, hi = hi0;
     const px = (x1 - x0) * 0.15, py = (y1 - y0) * 0.12; let ylo = -UST, yhi = UST;            // kutuların köşesi boştur: ucu değen yapı sayılmaz
     for (let i = 0; i < this.yn; i++) {
       if (this.yx1[i] < x0 + px || this.yx0[i] > x1 - px || this.yy1[i] < y0 + py || this.yy0[i] > y1 - py) continue;
@@ -559,14 +585,40 @@ export class Koruma {
     }
   }
 
+  /**
+   * Boru flamasını kim taşır. Komutan her zaman; seyrek dizilişte herkes; yanaşık kalabalıkta aralarında FL_ARA olan askerler (üç dört askerde bir), sıra kalkansızlarda.
+   * Taşıyan, yanına çok sokulan olmadıkça bırakmaz. Komşu iki flama iki ayrı yüksekliktedir
+   */
+  _seyrelt() {
+    const L = this.S.items, T = this.tasiyan, buy = Math.min(1.3, 0.5 + this.uz * 0.5); let n = 0, var_ = false;
+    for (let i = 0; i < L.length; i++) { const s = L[i]; s.sec = false; if (s.live && s.calar && s.gor === this.kare) var_ = true; else s.tas = false; }
+    if (!var_) return;
+    for (let g = 0; g < 5; g++) for (let i = 0; i < L.length; i++) {            // öncelik: komutan · taşıyan · kalkansız · kalkanlı taşıyan · kalkanlı
+      const s = L[i]; if (!s.live || s.sec || !s.calar || s.gor !== this.kare || n >= T.length || g !== (s.bey ? 0 : (s.k === 1 ? 3 : 1) + (s.tas ? 0 : 1))) continue;
+      let kom = 0; if (!s.bey) for (let j = 0; j < L.length && kom < 3; j++) { const o = L[j]; if (o === s || !o.live || !o.calar || o.ekip !== s.ekip) continue; const dx = (o.x - s.x) / MX, dy = (o.y - s.y) / MY; if (dx * dx + dy * dy < 4.6) kom++; }
+      const ara = (kom < 3 ? FL_SEYREK : FL_ARA * (1 + 0.35 * s.yuk)) * buy * (s.k === 1 ? 1.25 : 1) * (s.tas ? 0.72 : 1); let olur = true, en = 14, kat = 1;
+      for (let j = 0; j < n && olur && !s.bey; j++) {
+        const o = T[j]; if (o.ekip !== s.ekip) continue;
+        const dx = (o.x - s.x) / MX, dy = (o.y - s.y) / MY * (o.bey && o.y < s.y ? 0.6 : 1), d = dx * dx + dy * dy, r = o.bey ? Math.max(ara, 1.7 * buy) : ara; if (d < r * r) olur = false; else if (d < en) { en = d; kat = o.kat > 0 ? 0 : 1; }
+      }
+      s.tas = olur; if (!olur) continue;
+      s.sec = true; T[n++] = s; if (s.bey) s.kat = 1; else if (s.kat < 0) { s.kat = kat; s.flK = kat * FL_KAT; s.flB = this._flamaBoy(s, kom); } s.yog = kom > 2;
+    }
+    for (let i = 0; i < n; i++) T[i] = null;
+  }
+
+  _flamaBoy(s, kom) { return s.bey ? 1.16 : s.k === 1 ? 0.62 : kom < 3 ? 0.92 : 0.86 - 0.12 * s.yuk; }
+
   _flamaAdim(s) {
     const P = this.P, n = P.n, u = s.u; if (n >= MAKS_PARCA) return;
     // Hepsi borunun gösterdiği yere bakar; bez, can çubuğunun üstünde dalgalanır
     let dx = 0; for (let i = 0; i < this.boru.cap; i++) { const b = this.boru.items[i]; if (!b.live) continue; if (b.bit < store.elapsed) this.boru.drop(b); else if (b.sahip === u.ownerId) dx = b.x - s.x; }
     if (Math.abs(dx) > 40) s.flX = dx > 0 ? 1 : -1; else if (!dx) { dx = u.targetX - u.curX; if (Math.abs(dx) > 4) s.flX = dx > 0 ? 1 : -1; else if (Math.abs(u.fx) > 0.35) s.flX = u.fx > 0 ? 1 : -1; }
-    const p = s.ral, e = p < 1 && u.ral ? 1 + 0.22 * Math.sin(p * Math.PI) : 1;
-    P.cins[n] = 2; P.s[n] = s; P.x[n] = s.x - s.flX * (s.bey ? 26 : 7); P.y[n] = s.y + 1; P.kal[n] = (s.h - (s.bey ? 14 : 18)) / MY + (p - 1) * 0.5; P.ge[n] = 1; P.boy[n] = 0.92 * this.uz * Math.min(1, 0.35 + p) * e; P.a[n] = cl(p * 2.5); P.kare[n] = 0; P.ay[n] = s.flX > 0 ? 0 : 1;
-    P.sira[n] = P.y[n]; P.n = n + 1; const w = 60 * this.uz, t = s.y - P.kal[n] * MY; this._yapiArasi(n, s, derinlik(s.y), UST, P.x[n] - w, P.x[n] + w, t - 75 * this.uz, t);
+    const uz = this.uz, p = Math.min(s.ral, s.fl), e = p < 1 && s.calar && s.tas ? 1 + 0.22 * Math.sin(p * Math.PI) : 1, k = Math.min(1, this.dt * 6);
+    s.flB += (this._flamaBoy(s, s.yog ? 3 : 0) - s.flB) * k; s.flK += (Math.max(0, s.kat) * FL_KAT - s.flK) * k;
+    const x = s.x - s.flX * (s.bey ? 26 : s.k === 1 ? 13 : 7), y = s.y + 1, kal = (s.h - (s.bey ? 14 : 18)) / MY + s.flK * uz + (p - 1) * 0.5;
+    P.cins[n] = 2; P.s[n] = s; P.x[n] = x; P.y[n] = y; P.kal[n] = kal; P.ge[n] = 1; P.boy[n] = s.flB * uz * Math.min(1, 0.35 + p) * e; P.a[n] = Math.min(1, p * 2.5); P.kare[n] = 0; P.ay[n] = s.flX > 0 ? 0 : 1;
+    P.sira[n] = y; P.n = n + 1; const w = 60 * uz, t = s.y - kal * MY; B[0] = derinlik(s.y); B[1] = UST; B[2] = x - w; B[3] = x + w; B[4] = t - 75 * uz; B[5] = t; this._yapiArasi(n, s);
   }
 
   /** En az sayıda derinlik: aralıklar üst uca göre sıralanır, ilk aralığın ucu ortak nokta olur. Dilim biterse kalan parça, önündekinin (hi) altında kalan en öndeki dilime girer */
@@ -633,24 +685,26 @@ export class Koruma {
   _parcaCiz(e) {
     const P = this.P, g = this.on, K = this.sayfa.k, s = P.s[e], c = P.cins[e], x = P.x[e], y = P.y[e], b = P.boy[e], a = P.a[e], f = P.kare[e], ay = P.ay[e] === 1, kal = P.kal[e], ge = P.ge[e];
     if (c === 2) {
-      const kr = (this.now * 13 + s.no * 3) % K.flama.n;
-      g.ek().tur(KAB.TAKIM).renk(s.u.ownerColor, a).dik(K.flama, x, y - kal * MY, b, kr, ay);
-      this.yer.ek().tur(KAB.GOLGE).renk(0x000000, 0.38 * a).golge(K.flama, x + 0.4 * MX, y - 0.15 * MY, b, kr, ay);
+      const kr = (this.now * 13 + s.no * 3) % K.flama.n | 0;
+      g.ek(); Q[0] = Q[1] = Q[3] = 0; Q[2] = s.bey ? 1 : 0; g.turQ(FLAMA); Q[0] = a; g.renkQ(s.u.ownerColor); Q[0] = x; Q[1] = y - kal * MY; Q[2] = b; Q[3] = 1; g._dikQ(K.flama, kr, ay);
+      const yer = this.yer; yer.ek().tur(KAB.GOLGE); Q[0] = 0.38 * a; yer.renkQ(0); Q[0] = x + 0.4 * MX; Q[1] = y - 0.15 * MY; Q[2] = b; Q[3] = 1; yer._golgeQ(K.flama, kr, ay);
       return;
     }
-    const k = c ? K.arma : K.kalkan, yer = this.yer, sv = s.k === 2 ? 0 : s.t < VUR ? 0 : Math.min(cl((s.t - VUR) / 0.22), s.kalan / s.sure), Yk = y - kal * MY, gb = c ? 1.35 : 1;
+    const k = c ? K.arma : K.kalkan, yer = this.yer, sv = s.k === 2 || s.t < VUR ? 0 : Math.min(1, (s.t - VUR) / 0.22, s.kalan / s.sure), Yk = y - kal * MY, gb = c ? 1.35 : 1;
     // gölge: yerde kalır, kalkan yükseldikçe kayar ve incelir
-    if (this.zoom > 0.16) yer.ek().tur(KAB.GOLGE).renk(0x000000, 0.62 * a * Math.min(1, 0.25 + ge) / (1 + kal)).golge(k, x + kal * GOLGE_X * MX, y + kal * GOLGE_Y * MY, b, f, ay);
-    yer.tur(KAB.LEKE, 0, 0, 0.35).renk(0x0a0703, 0.62 * a * (1 - cl(kal * 1.4))).elips(x + 5, y - 1, 0.62 * b * ge * gb, 0, 0.30 * b * gb);
-    g.tur(KALKAN, s.isi * (calm?.matches ? 0.9 : s.kalan < 1.1 && s.k === 1 ? 0.75 + 0.25 * Math.sin(this.now * 17) : 0.9), 0, (s.foe ? 0.5 : 0) + (f < ON ? 0 : 0.25), s.parla * 0.85).renk(s.u.ownerColor, a).ek(sv).dik(k, x, Yk, b * ge, f, ay, P.sy[e] / ge);
-    this._uc(g, P.eg[e] * b);
+    yer.ek();
+    if (this.zoom > 0.16) { yer.tur(KAB.GOLGE); Q[0] = 0.62 * a * Math.min(1, 0.25 + ge) / (1 + kal); yer.renkQ(0); Q[0] = x + kal * GOLGE_X * MX; Q[1] = y + kal * GOLGE_Y * MY; Q[2] = b; Q[3] = 1; yer._golgeQ(k, f, ay); }
+    yer.tur(KAB.LEKE, 0, 0, 0.35); Q[0] = 0.62 * a * Math.max(0, 1 - kal * 1.4); yer.renkQ(0x0a0703); Q[0] = x + 5; Q[1] = y - 1; Q[2] = 0.62 * b * ge * gb; Q[3] = 0; Q[4] = 0.30 * b * gb; yer._elipsQ();
+    Q[0] = s.isi * (calm?.matches ? 0.9 : s.kalan < 1.1 && s.k === 1 ? 0.75 + 0.25 * Math.sin(this.now * 17) : 0.9); Q[1] = 0; Q[2] = (s.foe ? 0.5 : 0) + (f < ON ? 0 : 0.25); Q[3] = s.parla * 0.85; g.turQ(KALKAN);
+    Q[0] = a; g.renkQ(s.u.ownerColor); Q[0] = sv; g.ekQ(); Q[0] = x; Q[1] = Yk; Q[2] = b * ge; Q[3] = P.sy[e] / ge; g._dikQ(k, f, ay);
+    Q[0] = P.eg[e] * b; this._uc(g);
     if (this.zoom < 0.17) return;
     if (f < ON && s.okSay && s.k === 1 && (c || !s.bey)) this._oklar(s, x, Yk, b * (c ? 1.35 : 1), f, ay, c ? 0.20 : 0, ge);
     if (kal < 0.06 && !s.ard && s.k === 1 && s.t > VUR) g.ek().tur(KAB.ESYA).renk(0xa8917a, a).dik(K.yigin, x, y + 8, b * gb * 0.92, 0, ay);
   }
 
   /** Son yazılan dikdörtgenin üst kenarı yana kayar (sarsılma) ve yükseklik değeri alır */
-  _uc(g, kay) { const V = g.V, T = g.T, o = (g.n - 6) * 8; for (let i = 0; i < 4; i++) if (i !== 2) { V[o + i * 8] += kay; T[o + i * 8 + 7] |= 0xff0000; } }
+  _uc(g) { const kay = Q[0], V = g.V, T = g.T, o = (g.n - 6) * 8; for (let i = 0; i < 4; i++) if (i !== 2) { V[o + i * 8] += kay; T[o + i * 8 + 7] |= 0xff0000; } }
 
   _oklar(s, x, y, b, f, ay, kavis, ge) {
     const g = this.on, K = this.sayfa.k, c = Math.cos(AC[f]), n = Math.sin(AC[f]), yn = ay ? -1 : 1;
@@ -663,27 +717,29 @@ export class Koruma {
   }
 
   _naraCiz(s) {
-    const g = this.on, yer = this.yer, h = s.h, a = s.cry, uz = this.uz, ilk = Math.exp(-Math.max(0, s.cryT - 0.22) * 4), b = (s.bey ? 0.62 : 0.30) * uz * (0.62 + 0.38 * ilk), geri = -Math.max(-1, Math.min(1, (s.u.targetX - s.u.curX) / 40)) * 10;
-    yer.tur(KAB.LEKE, 2, 0, 0).renk(0xff6a1c, 0.34 * a).elips(s.x, s.y, (s.bey ? 1.6 : 1.0) * uz, 0);
+    const g = this.on, yer = this.yer, h = s.h, a = s.cry, uz = this.uz, now = this.now, no = s.no, kis = 1 - 0.45 * s.yuk, ilk = Math.exp(-Math.max(0, s.cryT - 0.22) * 4), b = (s.bey ? 0.62 : 0.30) * uz * (0.62 + 0.38 * ilk), geri = -Math.max(-1, Math.min(1, (s.u.targetX - s.u.curX) / 40)) * 10;
+    yer.tur(KAB.LEKE, 2, 0, 0); Q[0] = 0.34 * a * kis; yer.renkQ(0xff6a1c); Q[0] = s.x; Q[1] = s.y; Q[2] = Q[4] = (s.bey ? 1.6 : 1.0) * uz; Q[3] = 0; yer._elipsQ();
     // Bağırdığı an kor soluğu omzundan taşar, sonra sırtında kısık bir köz kalır: asker yanıyor gibi görünmesin
-    yer.ek().tur(SOLUK, 0, 0, rnd(s.no, 1)).renk(BEYAZ, a * (0.42 + 0.58 * ilk)).elips(s.x + geri * 0.6, s.y - h * (0.58 + 0.10 * ilk), (s.bey ? 0.86 : 0.44) * uz, 0, b);
+    yer.ek(); Q[0] = Q[1] = Q[3] = 0; Q[2] = RT[(no * 7 + 1) & 255]; yer.turQ(SOLUK); Q[0] = a * (0.42 * kis + 0.58 * ilk); yer.renkQ(BEYAZ); Q[0] = s.x + geri * 0.6; Q[1] = s.y - h * (0.58 + 0.10 * ilk); Q[2] = (s.bey ? 0.86 : 0.44) * uz; Q[3] = 0; Q[4] = b; yer._elipsQ();
     // Omuzdan savrulan kor taneleri: nefes gibi kesik kesik
-    const say = this.zoom < 0.3 ? 2 : s.bey ? 7 : IS_MOBILE ? 3 : 4;
+    const say = this.zoom < 0.3 || s.yuk > 0.75 ? 2 : s.bey ? 7 : IS_MOBILE || s.yuk > 0.25 ? 3 : 4; g.ek();
     for (let i = 0; i < say; i++) {
-      const f = this.now * (0.95 + 0.17 * i) + rnd(s.no, i + 2), p = f - Math.floor(f), t = Math.floor(f), r = (0.026 + 0.022 * rnd(t, i)) * uz * (1 - p * 0.7), x = s.x + (rnd(t, s.no + i) - 0.5) * h * 0.5 + geri * p * 3 + Math.sin(p * 7 + i * 2 + t) * 5, y = s.y - h * (0.62 + 0.62 * p);
+      const f = now * (0.95 + 0.17 * i) + RT[(no * 7 + i + 2) & 255], t = Math.floor(f), p = f - t, r = (0.026 + 0.022 * RT[(t * 5 + i) & 255]) * uz * (1 - p * 0.7), x = s.x + (RT[(t * 11 + no + i) & 255] - 0.5) * h * 0.5 + geri * p * 3 + Math.sin(p * 7 + i * 2 + t) * 5, y = s.y - h * (0.62 + 0.62 * p);
       const c = a * Math.min(1, p * 6) * (1 - p * p);
-      g.ek().tur(KAB.LEKE, 2, 0, 0).renk(0xff5a14, 0.6 * c).elips(x, y, r * 3, 0, r * 4).tur(KAB.LEKE, 2, 0, 0.6).renk(0xffd890, c).elips(x, y, r, 0, r * 1.5);
+      g.tur(KAB.LEKE, 2, 0, 0); Q[0] = 0.6 * c; g.renkQ(0xff5a14); Q[0] = x; Q[1] = y; Q[2] = r * 3; Q[3] = 0; Q[4] = r * 4; g._elipsQ();
+      g.tur(KAB.LEKE, 2, 0, 0.6); Q[0] = c; g.renkQ(0xffd890); Q[0] = x; Q[1] = y; Q[2] = r; Q[3] = 0; Q[4] = r * 1.5; g._elipsQ();
     }
   }
 
   _sifaCiz(s) {
-    const g = this.on, a = s.sifa, uz = this.uz, yk = (s.u.healFlashUntil || 0) > this.scene.time.now ? 1 : 0.6, b = s.bey ? 1.8 : 1.15;
-    this.yer.tur(KAB.LEKE, 2, 0, 0).renk(SICAK, 0.46 * a * (0.8 + 0.2 * Math.sin(this.now * 3 + s.no))).elips(s.x, s.y, 0.95 * b / 1.15 * uz, 0);
-    this.yer.ek().tur(SIFA, 0, 0, rnd(s.no, 3)).renk(0xffc46a, a * (0.62 + 0.38 * yk)).elips(s.x, s.y - b * uz * MY * 0.94, 0.66 * b / 1.15 * uz, 0, b * uz); g.ek();
-    const say = this.zoom < 0.3 ? 2 : 4;
+    const g = this.on, yer = this.yer, a = s.sifa, uz = this.uz, now = this.now, no = s.no, kis = 1 - 0.55 * s.yuk, yk = (s.u.healFlashUntil || 0) > this.scene.time.now ? 1 : 0.6, b = s.bey ? 1.8 : 1.15;
+    yer.tur(KAB.LEKE, 2, 0, 0); Q[0] = 0.46 * a * kis * (0.8 + 0.2 * Math.sin(now * 3 + no)); yer.renkQ(SICAK); Q[0] = s.x; Q[1] = s.y; Q[2] = Q[4] = 0.95 * b / 1.15 * uz; Q[3] = 0; yer._elipsQ();
+    yer.ek(); Q[0] = Q[1] = Q[3] = 0; Q[2] = RT[(no * 7 + 3) & 255]; yer.turQ(SIFA); Q[0] = a * kis * (0.62 + 0.38 * yk); yer.renkQ(0xffc46a); Q[0] = s.x; Q[1] = s.y - b * uz * MY * 0.94; Q[2] = 0.66 * b / 1.15 * uz; Q[3] = 0; Q[4] = b * uz; yer._elipsQ(); g.ek();
+    const say = s.yuk > 0.75 ? 1 : this.zoom < 0.3 || s.yuk > 0.25 ? 2 : 4;
     for (let i = 0; i < say; i++) {                          // yükselen kor taneleri
-      const f = this.now * (0.55 + 0.12 * i) + rnd(s.no, i + 5), p = f - Math.floor(f), t = Math.floor(f), x = s.x + (rnd(t, s.no + i) - 0.5) * 0.85 * MX * uz + Math.sin(p * 5 + i) * 4, y = s.y - p * s.h * 1.25, r = (0.045 + 0.03 * rnd(t, i)) * uz * Math.sin(p * Math.PI) * (0.6 + 0.6 * yk);
-      g.tur(KAB.LEKE, 2, 0, 0).renk(0xffa23c, 0.55 * a).elips(x, y, r * 3.2, 0, r * 4.4).tur(KAB.LEKE, 2, 0, 0.6).renk(0xfff0c4, a).elips(x, y, r, 0, r * 1.4);
+      const f = now * (0.55 + 0.12 * i) + RT[(no * 7 + i + 5) & 255], t = Math.floor(f), p = f - t, x = s.x + (RT[(t * 11 + no + i) & 255] - 0.5) * 0.85 * MX * uz + Math.sin(p * 5 + i) * 4, y = s.y - p * s.h * 1.25, r = (0.045 + 0.03 * RT[(t * 5 + i) & 255]) * uz * Math.sin(p * Math.PI) * (0.6 + 0.6 * yk);
+      g.tur(KAB.LEKE, 2, 0, 0); Q[0] = 0.55 * a; g.renkQ(0xffa23c); Q[0] = x; Q[1] = y; Q[2] = r * 3.2; Q[3] = 0; Q[4] = r * 4.4; g._elipsQ();
+      g.tur(KAB.LEKE, 2, 0, 0.6); Q[0] = a; g.renkQ(0xfff0c4); Q[0] = x; Q[1] = y; Q[2] = r; Q[3] = 0; Q[4] = r * 1.4; g._elipsQ();
     }
   }
 
@@ -710,8 +766,8 @@ export class Koruma {
       p.t += dt; if (p.t > p.dur) { this.kes.drop(p); continue; }
       p.vz -= 13 * dt; p.x += p.vx * dt * MX; p.y += p.vy * dt * MY; p.z += p.vz * dt; if (p.z < 0) { p.z = 0; p.vz *= -0.25; p.vx *= 0.4; p.vy *= 0.4; }
       if (!ciz) continue;
-      const a = Math.min(1, (p.dur - p.t) / 0.15); if (p.z > 0.05) this.yer.ek().tur(KAB.LEKE, 0, 0, 0.2).renk(0x000000, 0.3 * a).elips(p.x + p.z * GOLGE_X * MX, p.y + p.z * GOLGE_Y * MY, 0.09 * p.r, 0, 0.06 * p.r);
-      g.ek().tur(KAB.ESYA).renk(0xb8a088, a).dik(K.kesek, p.x, p.y - p.z * MY, p.r * uz, p.f);
+      const a = Math.min(1, (p.dur - p.t) / 0.15); if (p.z > 0.05) { const yer = this.yer; yer.ek().tur(KAB.LEKE, 0, 0, 0.2); Q[0] = 0.3 * a; yer.renkQ(0); Q[0] = p.x + p.z * GOLGE_X * MX; Q[1] = p.y + p.z * GOLGE_Y * MY; Q[2] = 0.09 * p.r; Q[3] = 0; Q[4] = 0.06 * p.r; yer._elipsQ(); }
+      g.ek().tur(KAB.ESYA); Q[0] = a; g.renkQ(0xb8a088); Q[0] = p.x; Q[1] = p.y - p.z * MY; Q[2] = p.r * uz; Q[3] = 1; g._dikQ(K.kesek, p.f, false);
     }
     if (this.kiv.count) for (let i = 0; i < this.kiv.cap; i++) {
       const p = this.kiv.items[i]; if (!p.live) continue;
@@ -719,7 +775,7 @@ export class Koruma {
       p.vz -= 11 * dt; p.x += p.vx * dt * MX; p.y += p.vy * dt * MY; p.z += p.vz * dt; if (p.z < 0) { p.z = 0; p.vz *= -0.4; }
       if (!ciz) continue;
       const q = 1 - p.t / p.dur, x = p.x, y = p.y - p.z * MY, k = 0.022, vx = p.vx * MX * k, vy = (p.vy - p.vz) * MY * k;
-      this._cubuk(g, x, y, x - vx, y - vy, p.r * MX * uz * 2.2 * q, 0xff8a2c, 0.75 * q); this._cubuk(g, x, y, x - vx * 0.8, y - vy * 0.8, p.r * MX * uz * q, 0xfff2cc, q);
+      Q[0] = x; Q[1] = y; Q[2] = x - vx; Q[3] = y - vy; Q[4] = p.r * MX * uz * 2.2 * q; Q[5] = 0.75 * q; this._cubuk(g, 0xff8a2c); Q[0] = x; Q[1] = y; Q[2] = x - vx * 0.8; Q[3] = y - vy * 0.8; Q[4] = p.r * MX * uz * q; Q[5] = q; this._cubuk(g, 0xfff2cc);
     }
     if (this.toz.count) for (let i = 0; i < this.toz.cap; i++) {
       const p = this.toz.items[i]; if (!p.live) continue;
@@ -735,9 +791,10 @@ export class Koruma {
     }
   }
 
-  /** İki nokta arasında ucu incelen ışık çizgisi */
-  _cubuk(g, x0, y0, x1, y1, w, renk, a) {
-    let dx = x1 - x0, dy = y1 - y0; const l = Math.sqrt(dx * dx + dy * dy) || 1; dx /= l; dy /= l; x0 += dx * -w; y0 += dy * -w; x1 += dx * w; y1 += dy * w; const nx = -dy * w, ny = dx * w;
-    g.ek().tur(KAB.LEKE, 2, 0, 0.3).renk(renk, a)._eks(1, 0, false); g._dort(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, -1, -1, 1, 1);
+  /** İki nokta arasında ucu incelen ışık çizgisi. Q: x0, y0, x1, y1, yarı en, saydamlık */
+  _cubuk(g, renk) {
+    const w = Q[4]; let x0 = Q[0], y0 = Q[1], x1 = Q[2], y1 = Q[3], dx = x1 - x0, dy = y1 - y0; const l = Math.sqrt(dx * dx + dy * dy) || 1; dx *= w / l; dy *= w / l; x0 -= dx; y0 -= dy; x1 += dx; y1 += dy;
+    g.ek().tur(KAB.LEKE, 2, 0, 0.3)._eks(1, 0, false); Q[0] = Q[5]; g.renkQ(renk);
+    Q[0] = x0 - dy; Q[1] = y0 + dx; Q[2] = x1 - dy; Q[3] = y1 + dx; Q[4] = x1 + dy; Q[5] = y1 - dx; Q[6] = x0 + dy; Q[7] = y0 - dx; Q[8] = Q[9] = -1; Q[10] = Q[11] = 1; g._dortQ();
   }
 }

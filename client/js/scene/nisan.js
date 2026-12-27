@@ -2,14 +2,16 @@
 //   mızrak  – ortası kor yarık yol (gerçek en), içinde akan çelik uçlar, durduğu yerde yarılmış toprak (gerçek yarıçap); atılınca vuruşa kadar ısınır, mızrak geçtikçe yanar
 //   yarma   – çiğnenmiş toprak yol, içinde akan hücum okları, komutanın varacağı yerde at başlı madalyon ve tuğ
 //   boru    – sesi duyan askerin ayağında boru damgası, öbek başına bir flama ve ok akını, hedefte krallık sancağı ya da kızgın mühür
+//   kıyamet – yerden fırlamış kaya dişleri ve aralarındaki kor yatakları: iki aralıklı halka, ortada yarılmış toprak
 //   anlık   – düğmenin üstüne gelince (store.abilityHint) etki alanı ve etkilenecekler. Sınır yeteneğin kendi nesnesidir: duvar = saplı kalkanlar, nara = savrulan toprak, sancak = kandiller, boru = kazıklar
 // Vurulacak düşman kızgın mühürle, yapı çatısının üstünde asılı damgayla, yarar görecek dost tunç damgayla işaretlenir; künye kaç kişi olduğunu yazar.
-// İmleç yokken (ipucu, telefon) mızrak, yarma ve boru en yakın düşmana doğru örnek yolunu gösterir; yol sağa sola salınır: yönü oyuncu seçer.
+// İmleç yokken (ipucu, telefon) mızrak ve yarma en çok düşman vuran yönü örnek gösterir, künye o atışın vuracağını sayar; vurulacak kimse yoksa yol sağa sola salınır: yönü oyuncu seçer. Boru en yakın düşmanı gösterir.
 // combat.js → kit kurar; sil() kare başında, ciz(dt) kare sonunda (birimlerin yeni yeri belli olduktan sonra) çağrılır. Karede bellek ayırmaz.
 import { store, IS_MOBILE } from '../store.js';
 import { LX, LY } from '../fp/coords.js';
 import { WORLD_SCALE } from './base.js';
 import { KAB, KabGfx, kabIsik, kabSayfa, MX, MY } from './kabartma.js';
+import { ETKI, SUREN } from '../etki.js';
 
 const S = WORLD_SCALE, TAU = Math.PI * 2, KOK2 = Math.SQRT1_2;
 const AC = 0.17, KAPAN = 0.13, ATIS = 0.15, GECIS = 0.10;  // açılış, vazgeçme, atışa dönüşme, başka yeteneğe geçerken eskinin sönmesi (sn)
@@ -17,13 +19,15 @@ const UCUS = 0.095;                                       // mızrağın elden y
 const ISARET = 72, OBEK = 10;                             // aynı anda en çok işaretli birim ve yapı; flama taşıyan öbek
 const KOR = 8, OK = 9;                                    // bu katmanın kendi biçimleri: ısısı akan kor, üstünden ışık geçen dövme ok
 const PARILTI = 0.85;                                     // okların üstünden geçen ışığın gücü
+const YONLER = 72, ARA = 0.3;                              // örnek yol: bakılan yön sayısı, yeniden arama aralığı (sn)
 const TAS = 28;                                           // menzil çevresindeki kazık sayısı
 const ASILI_B = 0.70;                                     // askerin üstünde asılı damganın boyu
 const DUSMAN = 0, YAPI = 1, DOST = 2;                     // işaret türleri
+const OLASI = 0.62;                                       // işaretin gücü: menzilde ama örnek yolun vurmadığı düşman
 /** Dönemli şeritler (kab_nisan.py): dönem, resmin baştaki payı, gerçek yarı en (m) */
-const SERIT = { oluk: [3, 0.3, 0.9], toprak: [4, 0.3, 1.62], sinir_kor: [3, 0.25, 0.5] };
+const SERIT = { oluk: [3, 0.3, 0.9], toprak: [4, 0.3, 1.62] };
 const DAMGA = { warcry: 'd_nara', shieldwall: 'd_duvar', banner: 'd_sifa', rally: 'd_boru' };
-const PARCA = ['uc', 'ok', 'okcuk', 'oluk', 'toprak', 'sinir_kor', 'yarik', 'muhur', 'pence', 'asili', 'kazik', 'centik', 'dilim', 'kalkan', 'kandil', 'damga', 'alem', 'flama', 'sancak', 'tumsek', 'rozet', 's_kilic', 's_ordu', 'd_duvar', 'd_nara', 'd_sifa', 'd_boru', 'r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8', 'r9'];
+const PARCA = ['uc', 'ok', 'okcuk', 'oluk', 'toprak', 'dis', 'yatak', 'yarik', 'muhur', 'pence', 'asili', 'kazik', 'centik', 'dilim', 'kalkan', 'kandil', 'damga', 'alem', 'flama', 'sancak', 'tumsek', 'rozet', 's_kilic', 's_ordu', 'd_duvar', 'd_nara', 'd_sifa', 'd_boru', 'r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8', 'r9'];
 /** Kalkanın kareleri arasındaki sınırlar: yüzün kameradan sapması, derece (kab_nisan.py → AC) */
 const YUZ = [12, 35, 56, 90, 125, 147, 169];
 /** Komutanın nişan karesinde (throw klibi, bekleme) mızrağın ucu ve dibi, kare pikseli: yüz → [uç x, y, dip x, y] */
@@ -58,6 +62,8 @@ const cfg = (id) => store.config?.heroAbilities?.commander?.[id];
 const uzun = (a, b) => Math.sqrt(a * a + b * b);
 const kis = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const yum = (a, b, x) => { const t = kis((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+/** Diziliş için sabit rastgele sayı 0..1 */
+const rast = (i, no) => { const v = Math.sin(i * 12.9898 + no * 78.233) * 43758.5453; return v - Math.floor(v); };
 const cik = (t) => 1 - (1 - t) * (1 - t) * (1 - t);                                     // hızlı başlar, yumuşak oturur
 const zipla = (t) => 1 + 2.4 * (t - 1) * (t - 1) * (t - 1) + 1.4 * (t - 1) * (t - 1);    // hedefi biraz aşıp oturur
 const renkler = new Map();
@@ -87,19 +93,31 @@ function tepe(scene, s) { const k = s.code * 10 + (s.level || 1); let v = tepele
 const ustu = (scene, s) => tepe(scene, s) + ((s.code === 99 || s.code >= 11) && s.level >= 2 ? (s.code === 99 ? 24 : 16) + 12 * (scene._badgeK || 1) + 8 : 16);
 
 const hit = { x: 0, y: 0, r: 0, h: 0, on: false, tip: DUSMAN, id: 0 };
-let enY = 0, arX = 0, arY = 0;
-function yakala(px, py, body, r, tip, id, h) {
-  const gap = Math.max(0, uzun(px - arX, py - arY) - body * S);
-  if (gap >= enY && !(gap === 0 && !hit.on)) return;
-  enY = gap; hit.x = px; hit.y = py; hit.r = r; hit.on = true; hit.tip = tip; hit.id = id; hit.h = h;
-}
-/** Borunun hedefi (targetAt): noktaya en yakın düşman birim, yapı ya da in */
+/** Bu karenin birimleri: ciz() doldurur. Karede bir kez dolaşılır, yineleyici üretilmez */
+const KIM = []; let kimN = 0;
+const kimEkle = (u) => { KIM[kimN++] = u; };
+/** Borunun hedefi (targetAt): noktaya en yakın düşman birim, yapı ya da in. Uzaklıklar burada hesaplanır: işleve sayı geçirmek bellek ayırır */
 function snap(scene, x, y, pick) {
-  enY = pick * S; arX = x; arY = y;
-  hit.x = x; hit.y = y; hit.r = 0; hit.on = false; hit.id = 0;
-  for (const u of scene.unitSprites.values()) if (hostile(u.ownerId)) yakala(u.curX, u.curY, store.unitStats?.[u.kind]?.rad || 7, 0.72 * MX, DUSMAN, u.id, u.h || 100);
-  for (const s of store.structures || []) if (hostile(s.ownerId)) { yapiYer(s); yakala(yapi.x, yapi.y, yapiR(s.code), yapiR(s.code) * S * 1.1, YAPI, s.id, ustu(scene, s)); }
-  for (const d of store.wolfDens || []) if (!d.dead) yakala(d.wx * S, d.wy * S, IN_R, IN_R * S * 1.1, YAPI, d.zoneId ?? d.id, 162);
+  const Y = store.structures, W = store.wolfDens; let en = pick * S, tip = -1, kim = null;
+  for (let i = 0; i < kimN; i++) {
+    const u = KIM[i]; if (!hostile(u.ownerId)) continue;
+    const a = u.curX - x, b = u.curY - y, gap = Math.max(0, Math.sqrt(a * a + b * b) - (store.unitStats?.[u.kind]?.rad || 7) * S);
+    if (gap < en || (gap === 0 && !kim)) { en = gap; tip = DUSMAN; kim = u; }
+  }
+  if (Y) for (let i = 0; i < Y.length; i++) {
+    const s = Y[i]; if (!hostile(s.ownerId)) continue;
+    yapiYer(s); const a = yapi.x - x, b = yapi.y - y, gap = Math.max(0, Math.sqrt(a * a + b * b) - yapiR(s.code) * S);
+    if (gap < en || (gap === 0 && !kim)) { en = gap; tip = YAPI; kim = s; }
+  }
+  if (W) for (let i = 0; i < W.length; i++) {
+    const d = W[i]; if (d.dead) continue;
+    const a = d.wx * S - x, b = d.wy * S - y, gap = Math.max(0, Math.sqrt(a * a + b * b) - IN_R * S);
+    if (gap < en || (gap === 0 && !kim)) { en = gap; tip = YAPI; kim = d; }
+  }
+  hit.on = !!kim; hit.x = x; hit.y = y; hit.r = 0; hit.id = 0; hit.tip = tip;
+  if (tip === DUSMAN) { hit.x = kim.curX; hit.y = kim.curY; hit.r = 0.72 * MX; hit.h = kim.h || 100; hit.id = kim.id; }
+  else if (kim && kim.code !== undefined) { yapiYer(kim); hit.x = yapi.x; hit.y = yapi.y; hit.r = yapiR(kim.code) * S * 1.1; hit.h = ustu(scene, kim); hit.id = kim.id; }
+  else if (kim) { hit.x = kim.wx * S; hit.y = kim.wy * S; hit.r = IN_R * S * 1.1; hit.h = 162; hit.id = kim.zoneId ?? kim.id; }
   return hit;
 }
 
@@ -132,12 +150,13 @@ function denizAyir(W, H) {
     for (let b = -1; b < 2 && !deniz[i]; b++) for (let a = -1; a < 2; a++) if (x + a >= 0 && x + a < W && y + b >= 0 && y + b < H) { const v = deniz[i + b * W + a]; if (v && v < k) { deniz[i] = k; break; } }
   }
 }
+/** i numaralı hücrenin türü. Sıcak döngüler hücreyi kendileri bulup bunu çağırır: ondalık sayı işleve geçince bellek ayrılır, tam sayı geçince ayrılmaz */
+const zemin = (i) => (kapali && !kapali[i] ? 0 : dag && dag[i] ? 1 : gol && gol[i] ? 2 : kapali ? (deniz[i] ? 4 : 3) : 0);
 function arazi(lx, ly) {
   const tg = izgara;
   if (!tg) return 0;
-  const cx = Math.max(0, Math.min(tg.cols - 1, Math.floor(lx / tg.cell))), cy = Math.max(0, Math.min(tg.rows - 1, Math.floor(ly / tg.cell))), i = cy * tg.cols + cx;
-  if (kapali && !kapali[i]) return 0;
-  return dag && dag[i] ? 1 : gol && gol[i] ? 2 : kapali ? (deniz[i] ? 4 : 3) : 0;
+  const cx = Math.max(0, Math.min(tg.cols - 1, Math.floor(lx / tg.cell))), cy = Math.max(0, Math.min(tg.rows - 1, Math.floor(ly / tg.cell)));
+  return zemin(cy * tg.cols + cx);
 }
 
 const suda = (x, y) => { const t = arazi(x / S, y / S); return t === 4 || (t > 1 && !store.lakesFrozen); };
@@ -153,18 +172,22 @@ function kuru(x, y) {
 function laneStop(x, y, mx, my, range) {
   const X = x / LX, Y = y / LY, G = (X + Y) * KOK2, H = (Y - X) * KOK2, dg = (mx + my) * KOK2, dh = (my - mx) * KOK2;
   let best = range;
-  for (const s of store.structures || []) {
-    if (!hostile(s.ownerId)) continue;
+  const D = store.structures, W = store.wolfDens, tg = izgara;
+  if (D) for (let i = 0; i < D.length; i++) {
+    const s = D[i]; if (!hostile(s.ownerId)) continue;
     const lo = s.code === 99 ? 1.5 : 0.5, hi = s.code === 99 || s.code >= 11 ? 1.5 : 0.5;     // kale 3×3, kamp 2×2, ötekiler tek hücre
     const a = (s.gx - lo - G) / dg, b = (s.gx + hi - G) / dg, c = (s.gy - lo - H) / dh, d = (s.gy + hi - H) / dh;
     const from = Math.max(Math.min(a, b), Math.min(c, d)), to = Math.min(Math.max(a, b), Math.max(c, d));
     if (to >= Math.max(0, from) && from < best) best = Math.min(best, Math.max(0.25, Math.ceil(from * 4) / 4));      // sunucu çeyrek metre adımlar
   }
-  for (const n of store.wolfDens || []) {
-    if (n.dead) continue;
-    for (let m = 0.25; m < best; m += 0.25) if (uzun(x + mx * m * LX - n.wx, y + my * m * LY - n.wy) < IN_R) best = m;
+  if (W) for (let i = 0; i < W.length; i++) {
+    const n = W[i]; if (n.dead) continue;
+    for (let m = 0.25; m < best; m += 0.25) { const a = x + mx * m * LX - n.wx, b = y + my * m * LY - n.wy; if (a * a + b * b < IN_R * IN_R) best = m; }
   }
-  for (let m = 0.25; m < best || (m === best && m === range); m += 0.25) { const t = arazi(x + mx * m * LX, y + my * m * LY); if (t === 1 || t === 4) best = Math.max(0, m - 0.25); }
+  if (tg) for (let m = 0.25; m < best || (m === best && m === range); m += 0.25) {
+    const cx = Math.max(0, Math.min(tg.cols - 1, Math.floor((x + mx * m * LX) / tg.cell))), cy = Math.max(0, Math.min(tg.rows - 1, Math.floor((y + my * m * LY) / tg.cell))), t = zemin(cy * tg.cols + cx);
+    if (t === 1 || t === 4) best = Math.max(0, m - 0.25);
+  }
   return best;
 }
 
@@ -173,15 +196,21 @@ function laneStop(x, y, mx, my, range) {
 const yol = { x1: 0, y1: 0, x2: 0, y2: 0 }, AD = new Float64Array(160), TIK = 0.1;      // TIK: sunucunun adımı, sn (net_config.js → tickMs)
 let adim = 0;
 const acik = (x, y) => { const t = arazi(x, y); return !t || ((t === 2 || t === 3) && store.lakesFrozen); };
-function sur(x, y) { for (const s of store.structures || []) if (s.code <= 2 && hostile(s.ownerId)) { yapiYer(s); const a = x - yapi.x / S, b = y - yapi.y / S; if (a * a + b * b < 129) return true; } return false; }
+/** Yarmayı durduran düşman duvar ve kapıları: menzildekiler, mantıksal yer */
+const SUR = new Float64Array(128); let surN = 0;
+function surlar(x, y, uz) {
+  const D = store.structures; surN = 0;
+  if (D) for (let i = 0; i < D.length && surN < SUR.length; i++) { const s = D[i]; if (s.code > 2 || !hostile(s.ownerId)) continue; yapiYer(s); const a = yapi.x / S - x, b = yapi.y / S - y; if (a * a + b * b < uz * uz) { SUR[surN++] = yapi.x / S; SUR[surN++] = yapi.y / S; } }
+}
 function dalis(x, y, mx, my, range, hiz) {
   const k = uzun(mx * LX, my * LY), ux = mx * LX / k, uy = my * LY / k, dur = 1e-3;
   let left = range * k, kir = false, tik = 0; const pay = hiz * k * TIK * (store.timeScale || 1);
-  yol.x1 = x; yol.y1 = y; adim = 0;
+  yol.x1 = x; yol.y1 = y; adim = 0; surlar(x, y, left + 24);
   while (left > dur) {
     if (tik < dur) tik = pay;
     const st = Math.min(8, left, tik); let nx = x + ux * st, ny = y + uy * st;
-    if (sur(nx, ny)) break;
+    let duvar = false; for (let i = 0; i < surN; i += 2) { const a = nx - SUR[i], b = ny - SUR[i + 1]; if (a * a + b * b < 129) duvar = true; }
+    if (duvar) break;
     if (!acik(nx, ny)) {
       if (acik(nx, y)) ny = y; else if (acik(x, ny)) nx = x; else break;
       if (uzun(nx - x, ny - y) < st * 0.4) break;
@@ -195,8 +224,8 @@ function dalis(x, y, mx, my, range, hiz) {
   return yol;
 }
 
-/** Yarma (x, y) mantıksal noktasındaki düşmana değer mi */
-function carpar(x, y, r) { for (let i = 0; i < adim; i += 2) { const a = x - AD[i], b = y - AD[i + 1]; if (a * a + b * b <= r * r) return true; } return false; }
+/** Örnek yol aranırken menzildeki düşmanlar: komutana göre yer (m) */
+const DU = new Float64Array(256);
 
 /** Dörtgenin köşeleri: KabGfx._dort ile aynı sıra (a, b, c, d · u0 v0 u1 v1). Halka ve şerit karede yüzlerce dörtgen yazar: sayılar buradan geçer, çağrıda kutulanmaz */
 const Q = new Float64Array(12), KOSE = [0, 2, 4, 0, 4, 6], KU = [8, 10, 10, 8, 10, 8], KV = [9, 9, 11, 9, 11, 11], KUC = [0, 1, 1, 0, 1, 0];
@@ -220,7 +249,7 @@ export class Nisan {
     this.ust = new KabGfx(scene, 8890, this.sayfa, EK);     // hedefteki sancak ve tuğ, asılı damga, künye: can çubuklarının (8550) üstünde, yüzen yazının (8950) altında
     if (this.alt.V) { this.alt.alloc(6144); this.ust.alloc(3072); }
     this.P = null;                                          // sayfa inince parçalar
-    this.M = Array.from({ length: ISARET }, () => ({ live: false, on: false, id: 0, tip: 0, d: '', x: 0, y: 0, r: 0, g: 0, h: 0, k: 0, t: 0, kg: 1 }));
+    this.M = Array.from({ length: ISARET }, () => ({ live: false, on: false, ic: false, id: 0, tip: 0, d: '', x: 0, y: 0, r: 0, g: 0, h: 0, k: 0, t: 0, kg: 1 }));      // ic: görüşte
     this.B = Array.from({ length: OBEK }, () => ({ live: false, son: false, no: 0, n: 0, x: 0, y: 0, sx: 0, sy: 0, k: 0, ox: 0, oy: 0, hx: 0, hy: 0, yer: 0 }));      // borunun öbekleri
     this.O = { t: 0 }; kopya(this, this.O); this.T = { t: 0 }; kopya(this, this.T); this.O.id = null;      // sönen eski nişan, geçici yer
     this.id = null; this.ipucu = false; this.hero = null; this.imlec = false; this.gor = false; this.sus = null;       // gor: yol çiziliyor (imleç ya da örnek)
@@ -229,6 +258,8 @@ export class Nisan {
     this.mx = 1; this.my = 0; this.L = 0; this.x = 0; this.y = 0; this.ux = 0; this.uy = 0;    // yön (m), uzunluk (m), komutan, uç
     this.hedef = false; this.asker = false; this.hr = 0; this.on = 0; this.oran = 0; this.bx = 0; this.by = 0; this.say = 0; this.eski = -1; this.pop = 0; this.yon = NaN;
     this.kx = 0; this.ky = 0; this.KX = NaN; this.KY = 0; this.ax = 0; this.ay = 0; this.at = 0; this.aox = 0; this.aoy = 0;       // künyenin istenen ve şimdiki yeri; tuğun kayması
+    this.ara = 0; this.arY = 0; this.arN = 0; this.arU = 0; this.sal = 0;       // örnek yol: sonraki aramaya kalan (sn), bulunan yön, vuracağı, vurduğu en uzak düşman (m), salınım (radyan)
+    this.K = SUREN.map((id) => ({ id, e: ETKI[id], el: null, on: false, x: 0, y0: 0, y1: 0 })); this.en = 0; this.sol = 0;      // süren etkinin kayışları: sağ ucu, üstü, altı (ekran pikseli); künyenin sol payı
     this.kal = 1; this.kes = false; this.yer = 0; this.ucR = 0; this.ucB = 0; this.bos = { sol: 84, sag: 84, ust: 138, alt: 118 };      // askerlerin damgasının boyu (kalabalıkta küçülür); şerit suda kesilir; künyenin yeri; örnek yolun ucu (m); arayüzün kenarlarda kapladığı ekran pikseli
     this.buy = 1; this.z = 1; this.gece = 0; this.v = null; this.renk = 0xffffff;
   }
@@ -237,7 +268,7 @@ export class Nisan {
   sil() { this.alt.clear(); this.ust.clear(); }
 
   /** Maç değişti ya da göz moduna geçildi: süren her şey atılır */
-  temizle() { this.id = this.O.id = this.sus = null; this.hero = null; this.ac = this.e = this.g = this.kg = this.bit = this.atis = this.tut = 0; this.yon = this.KX = NaN; for (const m of this.M) m.live = false; for (const b of this.B) b.live = false; this.sil(); }
+  temizle() { this.id = this.O.id = this.sus = null; this.hero = null; this.ac = this.e = this.g = this.kg = this.bit = this.atis = this.tut = 0; this.yon = this.KX = NaN; for (const m of this.M) m.live = false; for (const b of this.B) b.live = false; for (const k of this.K) k.on = false; KIM.length = kimN = 0; this.sil(); }
 
   birak() {}                                                // katmanları sahne, dokuyu sayfa kendisi bırakır
 
@@ -269,29 +300,32 @@ export class Nisan {
       const ip = !store.abilityAim;
       if (this.id !== ister) {
         if (this.id) { kopya(this, O); O.t = 0; }            // eskisi yerinde söner; mühürler ve künye yeni nişana kalır
-        this.id = ister; this.ac = 0; this.eski = -1; this.yon = NaN;
+        this.id = ister; this.ac = 0; this.eski = -1; this.yon = NaN; this.ara = 0;
       } else if (this.bit || this.tut) this.ac = 1 - Math.sqrt(1 - kis(this.e));
       this.ipucu = ip; this.bit = this.tut = this.atis = this.uctu = 0;
       this.ac = Math.min(1, this.ac + dt / AC); this.e = 1 - (1 - this.ac) * (1 - this.ac);     // ilk karede bile görünür
       this.g = Math.min(1, this.g + dt / 0.09); this.kg = Math.min(1, this.kg + dt / 0.12);
-    } else this._kapanis(dt, h, p, scene);
+    }
+    kimN = 0; scene.unitSprites.forEach(kimEkle);
+    if (!ab) this._kapanis(dt, h, p, scene);
     if (!this.id) return;
     this.t += dt; this.v = cam.worldView; this.z = cam.zoom; this.buy = Math.min(3, Math.max(1, (IS_MOBILE ? 0.50 : 0.40) / cam.zoom)); this.gece = scene.dayNight?.night || 0; this.renk = takim(store.myPlayerId);
     this.akis += dt * (1 + this.atis * (this.tut ? 2.2 : 6)) * (calm?.matches ? 0.45 : 1);
     kabIsik(scene, this.alt, false); kabIsik(scene, this.ust, true); if (this.gece > 0.02) { mesale(this.alt, 1.15 * this.gece, 0); mesale(this.ust, 0.55 * this.gece, 0.62 * this.gece); }
     if (IS_MOBILE) { const b = this.bos, yatik = this.v.width > this.v.height; b.sol = yatik ? 128 : 84; b.sag = yatik ? 118 : 84; b.ust = yatik ? 138 : 205; b.alt = yatik ? 118 : 150; }
-    const a = cfg(this.id);
+    this._kayislar(); const a = cfg(this.id);
     if (!this.bit && !this.tut) {
       if (h) { this.x = h.curX; this.y = h.curY; }
       this.imlec = !this.ipucu && (!p.wasTouch && !IS_MOBILE || (p.isDown && !scene.dragMoved));      // dokunmatikte imleç yalnız parmak basılıyken vardır
       this.gor = this.imlec;
       for (const m of this.M) m.on = false;
       this.say = 0;
-      this._olc(h, a, p.worldX, p.worldY, cam, p);
+      this._olc(h, a, cam, p.x, p.y);
       if (this.say !== this.eski) { this.pop = this.eski < 0 ? 0 : 1; this.eski = this.say; }
     } else this._izle();
     this.pop = Math.max(0, this.pop - dt / 0.18);
-    for (const m of this.M) if (m.live) { m.k = kis(m.k + (m.on ? dt / 0.13 : -dt / 0.10)); m.t += dt; if (!m.k) m.live = false; }
+    const M = this.M, v = this.v, x0 = v.x - 300, x1 = v.right + 300, y0 = v.y - 300, y1 = v.bottom + 300;
+    for (let i = 0; i < M.length; i++) { const m = M[i]; if (!m.live) continue; const k = m.k + (m.on ? dt / 0.13 : -dt / 0.10); m.k = k < 0 ? 0 : k > 1 ? 1 : k; m.t += dt; m.ic = m.x > x0 && m.x < x1 && m.y > y0 && m.y < y1; if (k <= 0) m.live = false; }
     this._obekle(dt);
     if (O.id && cfg(O.id)) {
       const q = (O.t += dt) / GECIS;
@@ -309,6 +343,7 @@ export class Nisan {
     this.O.id = null;
     if (!this.bit && !this.tut) {                           // haritaya bırakılan sol tuş ya da parmak: atıldı. Değilse vazgeçildi
       this.atildi = this.ipucu ? !!this.sus : !!h && p.upElement === scene.game.canvas && performance.now() - p.upTime < 120 && p.button !== 2;
+      if (this.atildi && !this.ipucu) this._sonOlc(h, scene.cameras.main, p);
       this.ac0 = this.e; this.g0 = this.g; this.tt = 0; this.tut = this.atildi && !this.ipucu && this.gor && this.id === 'spear' ? 1 : 0;
     }
     this.kg = Math.max(0, this.kg - dt / 0.09);
@@ -325,58 +360,66 @@ export class Nisan {
     if (q >= 1 || !cfg(this.id)) { this.id = null; this.e = this.g = this.kg = 0; this.KX = NaN; for (const m of this.M) m.live = false; for (const b of this.B) b.live = false; }
   }
 
+  /** Atış parmağın ya da tuşun kalktığı yere gider: basıp bırakma, imlecin sıçraması tek kareye sığdıysa nişan orayı hiç görmemiştir */
+  _sonOlc(h, cam, p) {
+    this.x = h.curX; this.y = h.curY; this.imlec = this.gor = true; this.say = 0;
+    for (const m of this.M) m.on = false;
+    this._olc(h, cfg(this.id), cam, p.upX, p.upY); this.eski = this.say;
+  }
+
   /** Kapanırken yeni ölçüm yapılmaz; işaretler taşıyanı izler */
   _izle() { const U = this.scene.unitSprites; for (const m of this.M) if (m.live && m.tip !== YAPI) { const u = U.get(m.id); if (u) { m.x = u.curX; m.y = u.curY; } else m.on = false; } }
 
-  /** Sunucunun vuracağı ya da etkileyeceği herkesi bulur, işaretler; ucu ve yönü yazar */
-  _olc(h, a, wx, wy, cam, p) {
-    const U = this.scene.unitSprites, X = this.x, Y = this.y, id = this.id;
-    if (this.imlec) { const w = cam.getWorldPoint(p.x, p.y, NOKTA); wx = w.x; wy = w.y; }
-    const vx = (wx - X) / MX, vy = (wy - Y) / MY, l = uzun(vx, vy);
-    if (this.imlec && l > 0.05) { this.mx = vx / l; this.my = vy / l; }
+  /** Sunucunun vuracağı ya da etkileyeceği herkesi bulur, işaretler; ucu ve yönü yazar. (ex, ey) imlecin ekrandaki yeri */
+  _olc(h, a, cam, ex, ey) {
+    const X = this.x, Y = this.y, id = this.id, im = this.imlec, w = im ? cam.getWorldPoint(ex, ey, NOKTA) : NOKTA, wx = w.x, wy = w.y;
+    if (im) { const vx = (wx - X) / MX, vy = (wy - Y) / MY, l = Math.sqrt(vx * vx + vy * vy); if (l > 0.05) { this.mx = vx / l; this.my = vy / l; } }
     if (id === 'spear') {
-      const uz = this.imlec ? a.rangeM : this._ornek(h, a.rangeM, a.blastM, 0), L = this.L = laneStop(X / S, Y / S, this.mx, this.my, uz); this.ux = X + this.mx * L * MX; this.uy = Y + this.my * L * MY;
-      for (const u of U.values()) {
-        if (!hostile(u.ownerId)) continue;
-        const dx = (u.curX - X) / MX, dy = (u.curY - Y) / MY, t = dx * this.mx + dy * this.my, hat = t >= 0 && t <= L && Math.abs(dx * this.my - dy * this.mx) <= a.widthM;
-        if (hat || uzun((u.curX - this.ux) / MX, (u.curY - this.uy) / MY) <= a.blastM) this._birim(u, DUSMAN, 1);
-        else if (!this.imlec && uzun(dx, dy) <= a.rangeM) this._birim(u, DUSMAN, 0.62);         // olası hedef
+      const uz = im ? a.rangeM : this._ornek(h, a, a.blastM, 0), mx = this.mx, my = this.my, L = laneStop(X / S, Y / S, mx, my, a.rangeM), cx = mx * L, cy = my * L, R2 = a.rangeM * a.rangeM, B2 = a.blastM * a.blastM;
+      for (let i = 0; i < kimN; i++) {
+        const u = KIM[i]; if (!hostile(u.ownerId)) continue;
+        const dx = (u.curX - X) / MX, dy = (u.curY - Y) / MY, t = dx * mx + dy * my, n = dx * my - dy * mx, px = dx - cx, py = dy - cy;
+        if ((t >= 0 && t <= L && n <= a.widthM && n >= -a.widthM) || px * px + py * py <= B2) this._birim(u, DUSMAN, 1);
+        else if (!im && dx * dx + dy * dy <= R2) this._birim(u, DUSMAN, OLASI);         // olası hedef: işaretlenir, sayılmaz
       }
-      this._yapilar(this.ux, this.uy, a.blastM);
+      this._yapilar(X + cx * MX, Y + cy * MY, a.blastM);
+      const l = this.L = Math.min(L, uz); this.ux = X + mx * l * MX; this.uy = Y + my * l * MY;       // dar ekranda örnek yol kısa çizilir; sayım gerçek atışındır
     } else if (id === 'breach') {
-      const uz = this.imlec ? a.rangeM : this._ornek(h, a.rangeM, 1.45, 3), D = dalis(X / S, Y / S, this.mx, this.my, uz, a.speedM); this.ux = D.x2 * S; this.uy = D.y2 * S;
-      this.bx = D.x1 * S; this.by = D.y1 * S; this.L = uzun((this.bx - X) / MX, (this.by - Y) / MY);
-      for (const u of U.values()) {
-        if (!hostile(u.ownerId)) continue;
-        if (carpar(u.curX / S, u.curY / S, a.width)) this._birim(u, DUSMAN, 1);
-        else if (!this.imlec && uzun((u.curX - X) / MX, (u.curY - Y) / MY) <= a.rangeM) this._birim(u, DUSMAN, 0.62);
+      const uz = im ? a.rangeM : this._ornek(h, a, 1.45, 3), R2 = a.rangeM * a.rangeM, r2 = a.width * a.width; dalis(X / S, Y / S, this.mx, this.my, a.rangeM, a.speedM);
+      for (let i = 0; i < kimN; i++) {
+        const u = KIM[i]; if (!hostile(u.ownerId)) continue;
+        const x = u.curX / S, y = u.curY / S, dx = (u.curX - X) / MX, dy = (u.curY - Y) / MY; let vur = false;
+        for (let k = 0; k < adim && !vur; k += 2) { const p = x - AD[k], q = y - AD[k + 1]; vur = p * p + q * q <= r2; }
+        if (vur) this._birim(u, DUSMAN, 1);
+        else if (!im && dx * dx + dy * dy <= R2) this._birim(u, DUSMAN, OLASI);
       }
+      if (uz < a.rangeM) dalis(X / S, Y / S, this.mx, this.my, uz, a.speedM);
+      this.ux = yol.x2 * S; this.uy = yol.y2 * S; this.bx = yol.x1 * S; this.by = yol.y1 * S; this.L = uzun((this.bx - X) / MX, (this.by - Y) / MY);
     } else if (id === 'rally') {
-      const r = a.radius * S;
-      for (const u of U.values()) if (u.ownerId === store.myPlayerId && !u.heroic && uzun(u.curX - X, u.curY - Y) <= r) this._birim(u, DOST, 1);
-      let T = hit;
-      if (this.imlec) { const d = uzun(wx - X, wy - Y) || 1, far = Math.min(d, a.range * S); T = snap(this.scene, X + (wx - X) / d * far, Y + (wy - Y) / d * far, a.pick); }
+      const r = a.radius * S, M = this.M;
+      for (let i = 0; i < kimN; i++) { const u = KIM[i]; if (u.ownerId !== store.myPlayerId || u.heroic) continue; const dx = u.curX - X, dy = u.curY - Y; if (dx * dx + dy * dy <= r * r) this._birim(u, DOST, 1); }
+      const T = hit;
+      if (im) { const d = uzun(wx - X, wy - Y) || 1, far = Math.min(d, a.range * S); snap(this.scene, X + (wx - X) / d * far, Y + (wy - Y) / d * far, a.pick); }
       else {                                                // örnek hedef: en yakın düşman
-        let en = a.range * S; hit.on = false;
-        for (const u of U.values()) if (hostile(u.ownerId)) { const d = uzun(u.curX - X, u.curY - Y); if (d < en) { en = d; hit.x = u.curX; hit.y = u.curY; hit.r = 0.72 * MX; hit.h = u.h || 100; hit.on = true; hit.tip = DUSMAN; hit.id = u.id; } }
+        let en = a.range * S * a.range * S; hit.on = false;
+        for (let i = 0; i < kimN; i++) { const u = KIM[i]; if (!hostile(u.ownerId)) continue; const dx = u.curX - X, dy = u.curY - Y, d = dx * dx + dy * dy; if (d < en) { en = d; hit.x = u.curX; hit.y = u.curY; hit.r = 0.72 * MX; hit.h = u.h || 100; hit.on = true; hit.tip = DUSMAN; hit.id = u.id; } }
         this.gor = hit.on; if (!hit.on) { this.hedef = false; return; }
       }
       this.ux = T.x; this.uy = T.y; this.hedef = T.on; this.asker = T.on && T.tip === DUSMAN; this.hr = T.r; this.oran = uzun(T.x - X, T.y - Y) / (a.range * S);
-      if (T.on) this._isaret(T.id, T.tip, T.x, T.y, T.r / MX, 2, T.h, '');
+      if (T.on) { const m = this._isaret(T.id, T.tip, 2, ''); if (m) { m.x = T.x; m.y = T.y; m.r = T.r / MX; m.h = T.h; } }
       const lx = (T.x - X) / MX, ly = (T.y - Y) / MY, m = uzun(lx, ly); if (m > 0.05) { this.mx = lx / m; this.my = ly / m; this.L = m; }
-      this.on = 1.2;
-      for (const m of this.M) if (m.live && m.on && m.tip === DOST) { const px = (m.x - X) / MX, py = (m.y - Y) / MY, t = px * this.mx + py * this.my; if (Math.abs(px * this.my - py * this.mx) < 2.4 && t + 1.4 > this.on) this.on = t + 1.4; }
-    } else if (id === 'warcry' || id === 'shieldwall') {
-      const r = a.radius * S;
-      for (const u of U.values()) if (dost(u.ownerId) && uzun(u.curX - X, u.curY - Y) <= r) this._birim(u, DOST, 1);
-    } else if (id === 'banner') {
-      for (const u of U.values()) if (dost(u.ownerId) && uzun((u.curX - X) / MX, (u.curY - Y) / MY) <= a.radiusM) this._birim(u, DOST, 1);
+      const mx = this.mx, my = this.my; let on = 1.2;
+      for (let i = 0; i < M.length; i++) { const m = M[i]; if (!m.live || !m.on || m.tip !== DOST) continue; const px = (m.x - X) / MX, py = (m.y - Y) / MY, t = px * mx + py * my + 1.4, n = px * my - py * mx; if (n < 2.4 && n > -2.4 && t > on) on = t; }
+      this.on = on;
+    } else if (id === 'warcry' || id === 'shieldwall' || id === 'banner') {
+      const rx = id === 'banner' ? a.radiusM * MX : a.radius * S, ry = id === 'banner' ? a.radiusM * MY : rx;
+      for (let i = 0; i < kimN; i++) { const u = KIM[i]; if (!dost(u.ownerId)) continue; const dx = (u.curX - X) / rx, dy = (u.curY - Y) / ry; if (dx * dx + dy * dy <= 1) this._birim(u, DOST, 1); }
     } else {                                                // yer sarsan darbe ve kıyamet: halkanın içi
       const R = a.radiiM ? a.radiiM[a.radiiM.length - 1] : a.radius / LX, r0 = a.radiiM ? a.radiiM[0] : a.radiusIn / LX, r1 = a.radiiM ? a.radiiM[1] : r0;
-      for (const u of U.values()) {
-        if (!hostile(u.ownerId)) continue;
-        const d = uzun((u.curX - X) / MX, (u.curY - Y) / MY);
-        if (d <= R) this._birim(u, DUSMAN, d <= r0 ? 1.35 : d <= r1 ? 1.05 : 0.8);
+      for (let i = 0; i < kimN; i++) {
+        const u = KIM[i]; if (!hostile(u.ownerId)) continue;
+        const dx = (u.curX - X) / MX, dy = (u.curY - Y) / MY, d = dx * dx + dy * dy;
+        if (d <= R * R) this._birim(u, DUSMAN, d <= r0 * r0 ? 1.35 : d <= r1 * r1 ? 1.05 : 0.8);
       }
       this._yapilar(X, Y, R);
     }
@@ -388,36 +431,79 @@ export class Nisan {
     return Math.min(X / Math.max(0.01, Math.abs(c)), Y / Math.max(0.01, Math.abs(s)));
   }
 
-  /** İmleç yok: yön en yakın düşmana (yoksa komutanın baktığı yere) döner ve ağır ağır salınır. Telefonda yol ekranın boş alanına sığar: yer darsa kısalır, açık yana döner.
-   *  r: ucun yarıçapı, boy: uçta dikilen nesnenin boyu (m). Dönen: yolun boyu (m) */
-  _ornek(h, R, r, boy) {
-    this.ucR = r; this.ucB = boy;
-    let en = R, vx = (h?.fx || 0) / LX, vy = (h?.fy || 0) / LY;
-    if (!vx && !vy) vx = 1;
-    for (const u of this.scene.unitSprites.values()) if (hostile(u.ownerId)) { const dx = (u.curX - this.x) / MX, dy = (u.curY - this.y) / MY, d = uzun(dx, dy); if (d < en && d > 0.2) { en = d; vx = dx; vy = dy; } }
+  /** İmleç yok: örnek yol en çok düşman vuran yöne döner. Vurulacak kimse yoksa en yakın düşmana (o da yoksa komutanın baktığı yere) bakar ve ağır ağır salınır.
+   *  Telefonda yol ekranın boş alanına sığar: yer darsa kısalır ama saydığı düşmanların hepsinden geçer. r: ucun yarıçapı, boy: uçta dikilen nesnenin boyu (m). Dönen: çizilecek yolun boyu (m) */
+  _ornek(h, a, r, boy) {
+    const R = a.rangeM; this.ucR = r; this.ucB = boy;
+    if ((this.ara -= this.dt) <= 0) { this.ara = ARA; if (!(this.arN = this._enCok(a, r, boy))) this._bosYon(h, R, r, boy); }
+    const w = this.arY; if (this.yon !== this.yon) { this.yon = w; this.sal = this.arN ? 0 : 0.30; }
+    let f = w - this.yon; if (f > Math.PI) f -= TAU; else if (f < -Math.PI) f += TAU;
+    this.yon += f * Math.min(1, this.dt * 7); if (this.yon > Math.PI) this.yon -= TAU; else if (this.yon < -Math.PI) this.yon += TAU;
+    this.sal += ((this.arN ? 0 : 0.30) - this.sal) * Math.min(1, this.dt * 5);
+    const son = this.yon + (calm?.matches ? 0 : this.sal * Math.sin(this.t * 1.6)); this.mx = Math.cos(son); this.my = Math.sin(son); this.gor = true;
+    return IS_MOBILE ? Math.min(R, Math.max(3, this.arN ? this.arU + r * 0.8 : 0, this._sigar(son, r, boy))) : R;
+  }
+
+  /** Vurulacak kimse yok: en yakın düşmanın yönü; telefonda açık yana kayar */
+  _bosYon(h, R, r, boy) {
+    let en = R * R, vx = (h?.fx || 0) / LX, vy = (h?.fy || 0) / LY; if (!vx && !vy) vx = 1;
+    for (let i = 0; i < kimN; i++) { const u = KIM[i]; if (!hostile(u.ownerId)) continue; const dx = (u.curX - this.x) / MX, dy = (u.curY - this.y) / MY, d = dx * dx + dy * dy; if (d < en && d > 0.04) { en = d; vx = dx; vy = dy; } }
     let w = Math.atan2(vy, vx);
     if (IS_MOBILE) { let iyi = -1e9, w1 = w; for (let i = 0; i < 17; i++) { const q = ((i + 1) >> 1) * 0.2 * (i & 1 ? 1 : -1), l = Math.min(R, 8, this._sigar(w + q, r, boy), this._sigar(w + q + 0.3, r, boy), this._sigar(w + q - 0.3, r, boy)) - Math.abs(q) * 1.7 + (Math.cos(w + q - this.yon) > 0.96 ? 0.5 : 0); if (l > iyi) { iyi = l; w1 = w + q; } } w = Math.atan2(Math.sin(w1), Math.cos(w1)); }
-    let f = this.yon === this.yon ? w - this.yon : 0;
-    if (this.yon !== this.yon) this.yon = w;
-    if (f > Math.PI) f -= TAU; else if (f < -Math.PI) f += TAU;
-    this.yon += f * Math.min(1, this.dt * 5); if (this.yon > Math.PI) this.yon -= TAU; else if (this.yon < -Math.PI) this.yon += TAU;
-    const son = this.yon + (calm?.matches ? 0 : 0.30 * Math.sin(this.t * 1.6)); this.mx = Math.cos(son); this.my = Math.sin(son); this.gor = true;
-    return IS_MOBILE ? Math.max(Math.min(3, R), Math.min(R, this._sigar(son, r, boy))) : R;
+    this.arY = w;
   }
 
+  /** En çok düşman vuran yön (arY), sunucunun kuralıyla. Eşitse yolun ortasına en yakın dizilen, telefonda ekrana en iyi sığan; az farkla yön değiştirmez. Dönen: kaç düşman */
+  _enCok(a, r, boy) {
+    const X = this.x, Y = this.y, R = a.rangeM, mizrak = this.id === 'spear', yan = mizrak ? a.blastM : 2.4, uz = R + yan; let n = 0, iyi = -1e9, say = 0;
+    for (let i = 0; i < kimN && n < DU.length; i++) { const u = KIM[i]; if (!hostile(u.ownerId)) continue; const dx = (u.curX - X) / MX, dy = (u.curY - Y) / MY; if (dx * dx + dy * dy <= uz * uz) { DU[n++] = dx; DU[n++] = dy; } }
+    if (!n) return 0;
+    for (let q = 0; q < YONLER; q++) {
+      const w = q / YONLER * TAU - Math.PI, mx = Math.cos(w), my = Math.sin(w); let ust = 0, v = 0, kay = 0, u = 0;
+      for (let i = 0; i < n; i += 2) { const l = DU[i] * my - DU[i + 1] * mx; if (l <= yan && l >= -yan && DU[i] * mx + DU[i + 1] * my >= -yan) ust++; }
+      if (!ust || ust * 10 + 6 < iyi) continue;            // bu yönde daha çoğu olamaz: yol hesaplanmaz
+      if (mizrak) {
+        const L = laneStop(X / S, Y / S, mx, my, R), B2 = a.blastM * a.blastM;
+        for (let i = 0; i < n; i += 2) { const dx = DU[i], dy = DU[i + 1], t = dx * mx + dy * my, l = dx * my - dy * mx, px = dx - mx * L, py = dy - my * L; if ((t >= 0 && t <= L && l <= a.widthM && l >= -a.widthM) || px * px + py * py <= B2) { v++; kay += l < 0 ? -l : l; if (t > u) u = t; } }
+      } else {
+        dalis(X / S, Y / S, mx, my, R, a.speedM); const r2 = a.width * a.width;
+        for (let i = 0; i < n; i += 2) { const x = X / S + DU[i] * LX, y = Y / S + DU[i + 1] * LY; for (let k = 0; k < adim; k += 2) { const p = x - AD[k], c = y - AD[k + 1]; if (p * p + c * c <= r2) { const l = DU[i] * my - DU[i + 1] * mx; v++; kay += l < 0 ? -l : l; const t = DU[i] * mx + DU[i + 1] * my; if (t > u) u = t; break; } } }
+      }
+      if (!v) continue;
+      const puan = v * 10 - kay / v * 1.5 + (IS_MOBILE ? Math.min(8, this._sigar(w, r, boy)) * 0.25 : 0) + (Math.cos(w - this.yon) > 0.97 ? 3 : 0);
+      if (puan > iyi) { iyi = puan; say = v; this.arY = w; this.arU = u; }
+    }
+    return say;
+  }
+
+  /** Etki alanına giren düşman yapıları ve inler. Döngüde bellek ayrılmaz: uzaklık burada, çatı yalnız alandaki yapıda hesaplanır */
   _yapilar(x, y, R) {
-    for (const s of store.structures || []) if (hostile(s.ownerId)) { const r = yapiR(s.code); yapiYer(s); if (uzun((yapi.x - x) / MX, (yapi.y - y) / MY) * LX <= R * LX + r) { this._isaret(s.id, YAPI, yapi.x, yapi.y, r * S * 1.1 / MX, 1, ustu(this.scene, s), ''); this.say++; } }
-    for (const d of store.wolfDens || []) if (!d.dead && uzun((d.wx * S - x) / MX, (d.wy * S - y) / MY) * LX <= R * LX + IN_R) { this._isaret(d.zoneId ?? d.id, YAPI, d.wx * S, d.wy * S, IN_R * S * 1.1 / MX, 1, 162, ''); this.say++; }
+    const D = store.structures, W = store.wolfDens;
+    if (D) for (let i = 0; i < D.length; i++) {
+      const s = D[i]; if (!hostile(s.ownerId)) continue;
+      yapiYer(s); const r = yapiR(s.code), a = (yapi.x - x) / MX, b = (yapi.y - y) / MY, u = R + r / LX; if (a * a + b * b > u * u) continue;
+      const m = this._isaret(s.id, YAPI, 1, ''); this.say++; if (m) { m.x = yapi.x; m.y = yapi.y; m.r = r * S * 1.1 / MX; m.h = ustu(this.scene, s); }
+    }
+    if (W) for (let i = 0; i < W.length; i++) {
+      const d = W[i]; if (d.dead) continue;
+      const a = (d.wx * S - x) / MX, b = (d.wy * S - y) / MY, u = R + IN_R / LX; if (a * a + b * b > u * u) continue;
+      const m = this._isaret(d.zoneId ?? d.id, YAPI, 1, ''); this.say++; if (m) { m.x = d.wx * S; m.y = d.wy * S; m.r = IN_R * S * 1.1 / MX; m.h = 162; }
+    }
   }
 
-  _birim(u, tip, g) { this.say++; this._isaret(u.id, tip, u.curX, u.curY, (0.62 + (store.unitStats?.[u.kind]?.rad || 7) * 0.012) * (u.heroic ? 1.35 : 1), g, u.h || 100, tip === DOST ? DAMGA[this.id] : ''); }
+  _birim(u, tip, g) {
+    if (g !== OLASI) this.say++;
+    const m = this._isaret(u.id, tip, g, tip === DOST ? DAMGA[this.id] : '');
+    if (m) { m.x = u.curX; m.y = u.curY; m.r = (0.62 + (store.unitStats?.[u.kind]?.rad || 7) * 0.012) * (u.heroic ? 1.35 : 1); m.h = u.h || 100; }
+  }
 
-  _isaret(id, tip, x, y, r, g, h, d) {
-    let b = null;
-    for (const m of this.M) { if (!m.live) b = b || m; else if (m.id === id && m.tip === tip && m.d === d) { b = m; break; } }
-    if (!b) return;
+  /** Bu hedefin işareti: varsa o, yoksa boş yuva (yer kalmadıysa null). Yerini ve boyunu çağıran yazar */
+  _isaret(id, tip, g, d) {
+    const M = this.M; let b = null;
+    for (let i = 0; i < M.length; i++) { const m = M[i]; if (!m.live) b = b || m; else if (m.id === id && m.tip === tip && m.d === d) { b = m; break; } }
+    if (!b) return null;
     if (!b.live) { b.live = true; b.id = id; b.tip = tip; b.d = d; b.k = 0; b.t = 0; b.g = g; b.kg = 1; }
-    b.on = true; b.x = x; b.y = y; b.r = r; b.g += (g - b.g) * 0.25; b.h = h;
+    b.on = true; b.g += (g - b.g) * 0.25; return b;
   }
 
   // ================================================================ yetenekler
@@ -480,8 +566,8 @@ export class Nisan {
   /** Dikdörtgenin altında kalan can çubuğu (2) ve gövde (1) sayısı; dünya pikseli */
   _ortme(x0, y0, x1, y1) {
     let n = 0; const w = 14 / this.z;
-    for (const u of this.scene.unitSprites.values()) {
-      const x = u.curX, y = u.curY; if (x + w < x0 || x - w > x1) continue;
+    for (let i = 0; i < kimN; i++) {
+      const u = KIM[i], x = u.curX, y = u.curY; if (x + w < x0 || x - w > x1) continue;
       const b = y - (u.h || 100) - 12; if (b > y0 - 8 && b < y1 + 8) n += 2;
       if (y > y0 && b < y1 && x > x0 - 12 && x < x1 + 12) n += (Math.min(y, y1) - Math.max(b, y0)) / (y - b);
     }
@@ -538,11 +624,35 @@ export class Nisan {
     this._kunyeUst(R * MX, R * MY); this.simge = 's_kilic'; this.dostum = false;
   }
 
+  /** Üç dalga içten dışa: ortada yarılmış toprak, sonra iki aralıklı kaya dişi halkası; sıcaklık dalga dalga dışa yürür */
   _doom(a) {
-    const e = this.e, R = a.radiiM, isi = 1 + 0.6 * this.gece + this.atis * 0.5, k = Math.max(1, this.buy * 0.85);
-    for (let i = R.length - 1; i > 0; i--) { const q = kis(this.ac * 1.6 - i * 0.3); this._halka('sinir_kor', this.x, this.y, R[i] * MX * (0.8 + 0.2 * cik(q)), R[i] * MY * (0.8 + 0.2 * cik(q)), (i === 2 ? 1.7 : 1.3) * k, e * q, KOR, isi * (i === 2 ? 1.0 : 0.85)); }
-    this._patlak(this.x, this.y, R[0] * (0.7 + 0.3 * zipla(this.ac)), e, isi * 1.1, this.atis * 0.8);
-    this._kunyeUst(R[R.length - 1] * MX, R[R.length - 1] * MY); this.simge = 's_kilic'; this.dostum = false;
+    const e = this.e, R = a.radiiM, isi = 0.80 + 0.5 * this.gece + this.atis * 0.6, son = R.length - 1;
+    for (let i = 1; i <= son; i++) this._disler(this.x, this.y, R[i], i === son ? 1.10 : 0.86, i === son ? 3.15 : 3.4, e, isi * (0.72 + 0.55 * this._dalga(i)), i);
+    this._patlak(this.x, this.y, R[0] * (0.7 + 0.3 * zipla(this.ac)), e, isi * (0.72 + 0.30 * this._dalga(0)), this.atis * 0.8);
+    this._kunyeUst((R[son] + 0.5) * MX, (R[son] + 0.8) * MY); this.simge = 's_kilic'; this.dostum = false;
+  }
+
+  /** i. dalganın vuruş anı 1, sonra söner */
+  _dalga(i) { if (calm?.matches) return 0.4; const f = (this.t * 0.55 - i * 0.16 + 8) % 1; return f < 0.06 ? f / 0.06 : Math.max(0, 1 - (f - 0.06) * 2.6); }
+
+  /** Aralıklı halka: yerde kor yatakları, aralarında yerden fırlamış kaya dişleri. R yarıçap (m), b parçanın boyu, ara iki yatağın ortası (m), no: dizilişin tohumu */
+  _disler(x, y, R, b, ara, e, isi, no) {
+    const { alt, P } = this, boy = b * Math.max(1, this.buy * 0.92), rx = R * MX, ry = R * MY, n = this._kac(rx, ry, ara * (MX + MY) / 2), coz = this.atis * 0.8, kap = this.bit ? kis(this.e * 1.5) : 1;
+    for (let tur = 0; tur < 2; tur++) for (let i = 0; i < n; i++) {
+      const s0 = rast(i, no), s1 = rast(i + 31, no), s2 = rast(i + 67, no), w = -Math.PI / 2 + (((i + 1) >> 1) * (i & 1 ? 1 : -1) + (s0 - 0.5) * 0.32 + (tur ? 0.10 : 0)) * TAU / n, c = Math.cos(w), s = Math.sin(w), it = (s1 - 0.5) * 0.30 * b;
+      const X = x + c * (rx + it * MX), Y = y + s * (ry + it * MY), q = kis(this.ac * 2.0 - 0.28 * no - 0.35 * s2);      // içteki halka önce yükselir
+      if (q <= 0 || !this._ic(X, Y, 220) || suda(X, Y)) continue;
+      if (!tur) {
+        const k = boy * (0.78 + 0.34 * s2), a = e * kis(q * 1.8);
+        alt.renk(0x060302, 0.40 * a).tur(KAB.LEKE, 0, 0, 0.2).elips(X, Y, 1.25 * k * (0.6 + 0.5 * Math.abs(s)), 0, 1.25 * k * (0.6 + 0.5 * Math.abs(c)));
+        alt.renk(0xffffff, a).tur(KOR, isi * (0.75 + 0.5 * s1), coz, 0, 0.55).yerde(P.yatak, X, Y, k, w + (s0 - 0.5) * 0.3, k * (0.86 + 0.26 * s0), i & 1);
+        continue;
+      }
+      if (s2 < 0.14) continue;                              // her yatakta diş yok: dizi düzenli bir çit gibi durmasın
+      const k = boy * (0.80 + 0.42 * s1), sy = kap * zipla(q), a = e * kis(q * 3), kare = (s0 * 3.99) | 0, ayna = s1 > 0.5;
+      alt.renk(0x000000, 0.60 * a).tur(KAB.GOLGE).golge(P.dis, X, Y, k, kare, ayna, Math.max(0.05, sy));
+      alt.renk(0xffffff, a).tur(KOR, isi * 0.9, coz, 0, 0.35).dik(P.dis, X, Y, k, kare, ayna, Math.max(0.05, sy));
+    }
   }
 
   // ================================================================ etki alanının sınırı: yeteneğin kendi nesnesi
@@ -629,8 +739,8 @@ export class Nisan {
     if (borulu) for (const m of this.M) {
       if (!m.live || !m.on || m.tip !== DOST) continue;
       let e = null, d0 = 1e9;
-      for (const b of B) if (b.live && !b.son) { const d = uzun((m.x - b.x) / MX, (m.y - b.y) / MY); if (d < d0) { d0 = d; e = b; } }
-      if ((!e || d0 > R) && canli < en) { for (const b of B) if (!b.live) { e = b; break; } if (e && !e.live) { e.live = true; e.son = false; e.no = m.id; e.x = m.x; e.y = m.y; e.k = 0; e.yer = 0; e.n = 0; canli++; } }
+      for (const b of B) if (b.live && !b.son) { const p = (m.x - b.x) / MX, q = (m.y - b.y) / MY, d = p * p + q * q; if (d < d0) { d0 = d; e = b; } }
+      if ((!e || d0 > R * R) && canli < en) { for (const b of B) if (!b.live) { e = b; break; } if (e && !e.live) { e.live = true; e.son = false; e.no = m.id; e.x = m.x; e.y = m.y; e.k = 0; e.yer = 0; e.n = 0; canli++; } }
       if (e) { e.n++; e.sx += m.x; e.sy += m.y; }
     }
     for (let i = 0; i < B.length; i++) {
@@ -694,27 +804,6 @@ export class Nisan {
     }
   }
 
-  /** Yerde duran halka: şerit doku çevreye sarılır (üst = dış). rx, ry dünya pikseli */
-  _halka(ad, x, y, rx, ry, en, a, tur, isi) {
-    const g = this.alt, k = this.P[ad], L = SERIT[ad][0], pay = SERIT[ad][1], A = rx / MX, B = ry / MY, cev = Math.PI * (3 * (A + B) - Math.sqrt((3 * A + B) * (A + 3 * B))), kac = Math.max(3, Math.round(cev / (L * en))), n = kac * 6;
-    if (a < 0.01) return;
-    const U = k.uv, du = (U[2] - U[0]) / k.en, ust = -k.ay / MX * en, al = ust + k.boy * en, bas = Math.atan2(this.my * MY, this.mx * MX), oyna = 0.16;
-    let px = 0, py = 0, qx = 0, qy = 0;
-    for (let i = 0; i <= n; i++) {
-      const w = bas + i / n * TAU, c = Math.cos(w), s = Math.sin(w), kiv = (Math.sin(w * 7 + rx) * 0.5 + Math.sin(w * 13 - rx) * 0.3 + Math.sin(w * 23 + ry) * 0.2) * oyna, X = x + c * (rx + kiv * MX), Y = y + s * (ry + kiv * MY); let tx = -s * A, ty = c * B; const l = uzun(tx, ty); tx /= l; ty /= l;
-      const NX = -ty * MX, NY = tx * MY;
-      if (i && (this._ic(X, Y, 200) || this._ic(px, py, 200))) {
-        const uz = Math.min(i, n - i) / n * 2, q = kis(this.ac * 2.2 - uz * 1.2), j = (i - 1) % 6;                 // açılış: nişanın yönünden iki yana dolanır
-        if (q > 0) {
-          g.tur(tur, isi, 0, 0, 1); g._eks(tx, ty, false); g.renk(0xffffff, a * q * (suda(X, Y) ? 0.3 : 1));
-          Q[0] = px + qx * ust; Q[1] = py + qy * ust; Q[2] = X + NX * ust; Q[3] = Y + NY * ust; Q[4] = X + NX * al; Q[5] = Y + NY * al; Q[6] = px + qx * al; Q[7] = py + qy * al;
-          Q[8] = U[0] + (pay + j * L / 6) * du; Q[9] = U[1]; Q[10] = U[0] + (pay + (j + 1) * L / 6) * du; Q[11] = U[3]; dortgen(g);
-        }
-      }
-      px = X; py = Y; qx = NX; qy = NY;
-    }
-  }
-
   /** Yolda akan parçalar: yerden az yukarıda, gölgeleriyle. son: uca doğru büyüme */
   _akin(k, boy, ara, hiz, x, y, mx, my, d0, d1, son, tur, renk, a, isi) {
     const g = this.alt, yon = Math.atan2(my, mx), aral = ara * boy, top = d1 - d0;
@@ -744,10 +833,10 @@ export class Nisan {
   /** Menzil: çevrede kazıklar ve aralarında çakılı çentikler. Nişanın yönüne yakın kazık yerden yükselir (acik: radyan, guc: 0..1 görünürlük) */
   _menzil(rx, ry, acik, guc) {
     if (guc < 0.02) return;
-    const { alt, P } = this, e = this.e * guc, boy = this.buy, w0 = Math.atan2(this.my, this.mx), atla = this.buy > 1.5 ? 2 : 1, n = TAS * 4;
+    const { alt, P, v } = this, e = this.e * guc, boy = this.buy, w0 = Math.atan2(this.my, this.mx), atla = this.buy > 1.5 ? 2 : 1, n = TAS * 4, X0 = v.x - 140, X1 = v.right + 140, Y0 = v.y - 140, Y1 = v.bottom + 140;
     for (let i = 0; i < n; i++) {
       const w = i / n * TAU, c = Math.cos(w), s = Math.sin(w), x = this.x + c * rx, y = this.y + s * ry;
-      if (!this._ic(x, y, 140) || suda(x, y)) continue;
+      if (x < X0 || x > X1 || y < Y0 || y > Y1 || suda(x, y)) continue;
       let f = Math.abs(w - w0) % TAU; if (f > Math.PI) f = TAU - f;
       const yk = acik > 6 ? 1 : 1 - yum(acik * 0.35, acik, f), a = e * (0.35 + 0.65 * yk);
       if (i % 4) { if (atla === 1 && yk > 0.02) { alt.renk(0, 0.5 * a * yk).tur(KAB.GOLGE).yerde(P.centik, x + 0.05 * MX, y + 0.02 * MY, 0.8 * boy, w); alt.renk(0xffffff, a * yk).tur(KAB.ESYA).yerde(P.centik, x, y, 0.8 * boy, w); } continue; }
@@ -765,7 +854,7 @@ export class Nisan {
     const { alt, P } = this, kal = this.id === 'rally' ? 1 - yum(16, 32, this.say) : 1; this.kal += (kal - this.kal) * (this.ac < 0.3 ? 1 : Math.min(1, this.dt * 8));
     const kat = Math.max(1, this.buy * 0.92) * (0.70 + 0.30 * this.kal), g = this.g * (0.74 + 0.26 * this.kal), renk = this.renk, coz = this.atis * 0.8;
     for (const m of this.M) {
-      if (!m.live || m.tip !== DOST || !this._ic(m.x, m.y, 300)) continue;
+      if (!m.live || m.tip !== DOST || !m.ic) continue;
       const a = g * kis(m.k * 1.6), b = 1.52 * kat * (0.5 + 0.5 * zipla(m.k)), x = m.x, y = m.y + 0.34 * MY;
       alt.renk(0x070402, 0.55 * a).tur(KAB.LEKE, 0, 0, 0.3).elips(x + 0.06 * MX, y + 0.03 * MY, 0.60 * b);
       alt.renk(0, 0.4 * a).tur(KAB.GOLGE, 0.2).yerde(P[m.d], x + 0.08 * MX, y, b * 1.02);
@@ -777,12 +866,12 @@ export class Nisan {
   _isaretler() {
     const { alt, ust, P } = this, g = this.g, kat = Math.max(1, this.buy * 0.92), sik = 1 - 0.14 * (this.tut ? this.atis : 0), varis = this.id === 'breach' && this.gor;
     for (const m of this.M) {
-      if (!m.live || m.tip === DOST || !this._ic(m.x, m.y, 300)) continue;
-      const k = cik(m.k), a = g * kis(m.k * 1.6);
-      const isi = (0.55 + 0.45 * m.g + 0.9 * Math.max(0, 1 - m.t / 0.35)) * (1 + 0.8 * this.gece) * (1 + this.atis);
+      if (!m.live || m.tip === DOST || !m.ic) continue;
+      const k = cik(m.k), kesin = yum(OLASI, 0.8, m.g), a = g * kis(m.k * 1.6) * (0.62 + 0.38 * kesin);      // yalnız menzilde olan düşmanın mührü sönük, soğuk ve küçüktür: vurulacak olan ondan ayrılır
+      const isi = (0.12 + 0.88 * kesin) * (0.55 + 0.45 * m.g + 0.9 * Math.max(0, 1 - m.t / 0.35)) * (1 + 0.8 * this.gece) * (1 + this.atis);
       if (m.tip === YAPI) { this._asili(m, k, a, isi); continue; }
       const yakin = varis ? 1 - yum(1.2, 2.3, uzun((m.x - this.ux) / MX, (m.y - this.uy) / MY)) : 0; m.kg += (1 - 0.36 * yakin - m.kg) * Math.min(1, this.dt * 14);       // varış madalyonunun üstündekiler küçülür
-      const iri = m.g > 1.9, r = m.r * kat * m.kg * sik * (m.g < 0.7 ? 0.86 : 1), s = r / 0.92 * (1 + 0.75 * (1 - k));
+      const iri = m.g > 1.9, r = m.r * kat * m.kg * sik * (0.76 + 0.24 * kesin), s = r / 0.92 * (1 + 0.75 * (1 - k));
       alt.renk(0x050201, 0.6 * a).tur(KAB.LEKE, 0, 0, 0.3).elips(m.x, m.y, r * 1.32);
       alt.renk(0xffffff, a).tur(KOR, isi, 0, 0, 1).yerde(P.muhur, m.x, m.y, s, Math.PI);             // kabzalar gövdenin arkasında, namlular önde görünür
       if (this.gece > 0.05 && !iri) ust.renk(0xff6a24, 0.20 * a * this.gece).tur(KAB.LEKE, 2, 0, 0).elips(m.x, m.y, r * 1.25);
@@ -797,10 +886,10 @@ export class Nisan {
     }
   }
 
-  /** Asılı kızgın damga, ucu hedefi gösterir; yukarıdan iner, ağır ağır salınır. Yapıda çatının ve seviye rozetinin, askerde can çubuğunun üstünde durur. Borunun hedefi yapıysa yer de korla sarılır */
+  /** Asılı kızgın damga, ucu hedefi gösterir; yukarıdan iner, ağır ağır salınır. Yapıda çatının ve seviye rozetinin, askerde can çubuğunun üstünde durur. Borunun hedefi yapıysa çevresinde kaya dişleri ve kor yükselir */
   _asili(m, k, a, isi) {
     const { ust, P } = this, birim = m.tip !== YAPI, tek = m.g > 1.9, b0 = birim ? ASILI_B : tek ? 1.15 : Math.min(1, 0.52 + m.r * 0.24), b = b0 * Math.max(1, this.buy * 0.95) * (1 + 0.5 * (1 - k)), sal = calm?.matches ? 0 : Math.sin(this.t * 3.2 + m.x * 0.01) * 0.07 * MY;
-    if (tek && !birim) this._halka('sinir_kor', m.x, m.y, m.r * 1.12 * MX, m.r * 1.12 * MY, 1.05 * Math.max(1, this.buy * 0.92), a, KOR, isi * 0.62);
+    if (tek && !birim) this._disler(m.x, m.y, m.r * 1.26, 0.70, 1.55, a, isi * 0.72, 0);
     const yk = m.y - m.h - (birim ? 24 : 0) - 1.04 * MX * b - (1 - k) * 1.6 * MY + sal, v = this.v, z = this.z;
     const ek = v.y + (this.ipucu ? 0 : (this.bos.ust - 30) / z * yum(280, 230, Math.abs(m.x - v.centerX) * z)), it = Math.max(0, ek + 0.8 * MX * b - yk) * kis((m.y - ek) * z / 40), y = yk + it, x = m.x + kis(it / 24) * (30 + 0.75 * MX * b);      // ekranın üstüne ya da nişan şeridinin altına girecekse hedefin yanına iner
     ust.renk(0x000000, 0.45 * a).tur(KAB.GOLGE, 0.7).dik(P.asili, x + 5, y + 8, b * 1.05);
@@ -823,9 +912,33 @@ export class Nisan {
   /** Künyenin yarı eni ve yarı boyu, dünya pikseli */
   _kunyeB() { return (IS_MOBILE ? 0.60 : 0.66) / this.z; }
 
+  /** Süren etkilerin kayışları düğmelerin yanından haritaya uzanır (takim.css → .hb-kayis). Yeri yalnız kayış çıkınca ve ekran boyu değişince ölçülür */
+  _kayislar() {
+    const K = this.K, en = this.scene.scale.width, yeni = en !== this.en; this.en = en; this.sol = this.bos.sol;
+    for (let i = 0; i < K.length; i++) {
+      const k = K[i], on = k.e.on;
+      if (on && (!k.on || yeni)) {
+        const b = (k.el = k.el || document.querySelector(`#heroBar [data-ability="${k.id}"]`)), r = b?.getBoundingClientRect(), y = r ? r.top + r.height / 2 : 0;
+        k.x = r ? r.left + r.width / 2 + (b.querySelector('.hb-kayis')?.offsetWidth || 0) : 0; k.y0 = y - 23; k.y1 = y + 23;
+      }
+      k.on = on;
+    }
+  }
+
+  /** Künye açık bir kayışın altındaysa: pay kayışın ucuna büyür ve yer yeniden seçilir (true). Yana yer yoksa künye kayışın üstüne ya da altına kayar */
+  _kayistan(g, X1, Y0, Y1) {
+    const K = this.K, v = this.v, z = this.z, B = this.bos; if (this.sol !== B.sol) return false;
+    const x = (this.kx - g - v.x) * z, y = (this.ky - v.y) * z; let sag = 0, y0 = y, y1 = y;
+    for (let i = 0; i < K.length; i++) { const k = K[i]; if (k.on && x < k.x + 6 && y > k.y0 - 26 && y < k.y1 + 26) { sag = Math.max(sag, k.x + 10); y0 = Math.min(y0, k.y0 - 26); y1 = Math.max(y1, k.y1 + 26); } }
+    if (!sag) return false;
+    if (v.x + sag / z + g <= X1) { this.sol = sag; return true; }
+    for (let tur = 0; tur < K.length; tur++) for (let i = 0; i < K.length; i++) { const k = K[i]; if (!k.on) continue; if (y0 > k.y0 - 26 && y0 < k.y1 + 26) y0 = k.y0 - 26; if (y1 > k.y0 - 26 && y1 < k.y1 + 26) y1 = k.y1 + 26; }      // bitişik kayışlar tek engeldir
+    const U = v.y + y0 / z, A = v.y + y1 / z; this.ky = U >= Y0 && (y - y0 <= y1 - y || A > Y1) ? U : Math.min(Y1, A); return false;
+  }
+
   /** Etki alanı olan yetenekte künye alanın dışındadır: askerlerin üstüne gelmez. Önce üst kenar; orada asılı damga varsa ya da ekran yetmezse yan, sonra alt. rx, ry: alanın yarıçapı (dünya pikseli) */
   _kunyeUst(rx, ry) {
-    const v = this.v, z = this.z, b = this.bos, g = 0.95 * MX * this._kunyeB(), X0 = v.x + b.sol / z + g, X1 = v.right - b.sag / z - g, Y0 = v.y + b.ust / z, Y1 = v.bottom - b.alt / z; let iyi = 1e9, yer = 0;
+    const v = this.v, z = this.z, b = this.bos, g = 0.95 * MX * this._kunyeB(), X0 = v.x + this.sol / z + g, X1 = v.right - b.sag / z - g, Y0 = v.y + b.ust / z, Y1 = v.bottom - b.alt / z; let iyi = 1e9, yer = 0;
     for (let i = 0; i < 4; i++) {                           // üst, sağ, sol, alt
       const x = this.x + (i === 1 ? rx + g + 14 / z : i === 2 ? -rx - g - 14 / z : 0), y = this.y + (i === 0 ? -ry - 46 / z : i === 3 ? ry + 46 / z : 0), X = Math.max(X0, Math.min(X1, x)), Y = Math.max(Y0, Math.min(Y1, y));
       let c = (Math.abs(X - x) + Math.abs(Y - y)) * z + (i ? 40 : 0) - (i === this.yer ? 30 : 0);
@@ -834,13 +947,14 @@ export class Nisan {
       if (c < iyi) { iyi = c; yer = i; this.kx = X; this.ky = Y; }
     }
     this.yer = yer;
+    if (this._kayistan(g, X1, Y0, Y1)) { this._kunyeUst(rx, ry); this.sol = b.sol; }
   }
 
   /** Künye ucun ötesinde durur: komutanı ve yolu örtmez, görüşten çıkmaz; yandaki düğmelerin ve üstteki nişan şeridinin altına girmez. yan: yol yataysa künyenin kalkacağı pay.
    *  Uç görüşün dışındaysa kenarda, yolun YANINDA bekler. r: ucun yarıçapı (m), boylu: uçta dikilen nesnenin boyu (dünya pikseli), en: yolun yarı eni (m) */
   _kunyeYer(x, y, r, boylu, en, yan = 0.4 * boylu) {
     const v = this.v, z = this.z, b = this._kunyeB(), g = 0.95 * MX * b, l = uzun(this.mx * MX, this.my * MY), dx = this.mx * MX / l, dy = this.my * MY / l;
-    const B = this.bos, X0 = v.x + B.sol / z + g, X1 = v.right - B.sag / z - g, Y0 = v.y + B.ust / z, Y1 = v.bottom - B.alt / z;
+    const B = this.bos, X0 = v.x + this.sol / z + g, X1 = v.right - B.sag / z - g, Y0 = v.y + B.ust / z, Y1 = v.bottom - B.alt / z;
     let X = x + dx * (r * MX + g + 8 / z), Y = y + dy * (r * MY + 30 / z) - boylu * Math.max(0, -dy) - (1 - Math.abs(dy)) * yan;
     const ax = this.x, ay = this.y, f = Math.min(1, X > X1 ? (X1 - ax) / (X - ax) : X < X0 ? (X0 - ax) / (X - ax) : 1, Y > Y1 ? (Y1 - ay) / (Y - ay) : Y < Y0 ? (Y0 - ay) / (Y - ay) : 1);
     if (f < 1 && f > 0) {
@@ -851,6 +965,7 @@ export class Nisan {
       }
     }
     this.kx = Math.max(X0, Math.min(X1, X)); this.ky = Math.max(Y0, Math.min(Y1, Y));
+    if (this._kayistan(g, X1, Y0, Y1)) { this._kunyeYer(x, y, r, boylu, en, yan); this.sol = B.sol; }
   }
 
   /** Künye: kaç kişiye değecek. Ekranda sabit boydadır, yerine yumuşak kayar */

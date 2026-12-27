@@ -10,7 +10,7 @@ import kabartma as K
 KOK = K.KOK
 if K.bpy is None:
     if __name__ == '__main__':
-        K.paketle('kus_yer', 1024, 85)
+        K.paketle('kus_yer', 1024, 83)
         F = os.path.join(KOK, 'client', 'assets', 'fx')
         for u in ('.webp', '_n.webp', '.json'): os.replace(os.path.join(F, 'kab_kus_yer' + u), os.path.join(F, 'kus_yer' + u))
         # Normal sayfası: boş yerler düz, kalite biraz düşük (gözle fark edilmez, dosya yarıya iner)
@@ -161,7 +161,7 @@ for no, (toh, r, kal, eg, z) in enumerate(((3, .62, .30, 44, .30), (8, .54, .34,
     K.pisir(ad, L + D + [YER], 1.72, 1.55, dik=True, ppm=72, capa=(.86, 1.02), kare=5, hazirla=yonlu(ug, eg, .06, z))
 
 # ── 2. Kaya dişleri: sipsivri kırık taş demeti, dibinde kor damarları ────────────────────────────────────────────────
-def dis_yap(tohum, adet, boy):
+def dis_yap(tohum, adet, boy, damar=.42, koyu=1.0):
     rn = random.Random(tohum); L = []
     for i in range(adet):
         h = boy * (1 if i == 0 else rn.uniform(.38, .74)); w = h * rn.uniform(.19, .26); ks = rn.choice((4, 5)); A = [(j + rn.uniform(-.25, .25)) / ks * math.tau for j in range(ks)]; k0 = Vector((tohum * 2.3 + i * 5, i, 0)); V, C, MK = [], [], []; sat = 26; sek = ks * 6
@@ -170,8 +170,8 @@ def dis_yap(tohum, adet, boy):
             for j in range(sek):
                 q = j / 6; a0, a1 = A[int(q)], A[(int(q) + 1) % ks] + (math.tau if int(q) == ks - 1 else 0); t = q % 1; p = Vector((math.cos(a0), math.sin(a0), 0)).lerp(Vector((math.cos(a1), math.sin(a1), 0)), t) * w * dar
                 p += Vector((.10 * f * f * h * math.sin(i * 2), .10 * f * f * h * math.cos(i * 2), 0)); p.z = f * h * (1 + .13 * math.cos(j / sek * math.tau + i) * (f > .8)) - .25; b = noise.fractal(Vector((p.x * 5, p.y * 5, p.z * 2.2)) + k0, .8, 2.1, 5); n_ = Vector((p.x, p.y, 0)); p += n_.normalized() * w * .16 * b if n_.length > 1e-5 else Vector()
-                kat = .5 + .5 * noise.noise(Vector((p.x * 3, p.y * 3, p.z * 7)) + k0); c = karis(TAS1 * np.array([.95, .88, .80]), TAS2 * np.array([1.05, .98, .88]), np.array([kat * .8 + .25 * b]))[0]; tz = p.z; c = c * (1 - .7 * float(st(.35, 0, tz))) + TOPRAK2 * .7 * float(st(.35, 0, tz)); v = 1 - abs(noise.noise(p * 5.0 + k0 * 3)) * 6
-                V.append(p); C.append(c); MK.append(.5 + .5 * min(1, max(0, v) * float(st(.42 * h, .02, tz)) * 1.2) if v > 0 and tz < h * .42 else 0)
+                kat = .5 + .5 * noise.noise(Vector((p.x * 3, p.y * 3, p.z * 7)) + k0); c = karis(TAS1 * np.array([.95, .88, .80]), TAS2 * np.array([1.05, .98, .88]), np.array([kat * .8 + .25 * b]))[0] * koyu; tz = p.z; c = c * (1 - .7 * float(st(.35, 0, tz))) + TOPRAK2 * .7 * float(st(.35, 0, tz)); v = 1 - abs(noise.noise(p * 5.0 + k0 * 3)) * 6
+                V.append(p); C.append(c); MK.append(.5 + .5 * min(1, max(0, v) * float(st(damar * h, .02, tz)) * (1.2 if damar < .5 else 1.9)) if v > 0 and tz < h * damar else 0)
         F = [(s * sek + j, s * sek + (j + 1) % sek, (s + 1) * sek + (j + 1) % sek, (s + 1) * sek + j) for s in range(sat) for j in range(sek)] + [tuple(sat * sek + j for j in range(sek))]
         o = ag('dis', V, F, np.array(C), MK, mal=B_KAYA, yumus=False); a = i * 2.4 + rn.uniform(-.4, .4); q = 0 if i == 0 else boy * rn.uniform(.13, .22); o.matrix_world = Matrix.Translation((math.cos(a) * q, math.sin(a) * q, 0)) @ Euler((rn.uniform(-.24, .24) - math.sin(a) * .3 * (i > 0), rn.uniform(-.24, .24) + math.cos(a) * .3 * (i > 0), rn.uniform(0, 6))).to_matrix().to_4x4(); L.append(o)
     ug = bpy.data.objects.new('dugum', None); sc.collection.objects.link(ug)
@@ -413,4 +413,48 @@ if istek('kazik'):
     L = [don_yap([(.075, -.2), (.070, .10), (.058, .30), (.052, .46), (.085, .52), (.125, .60), (.128, .64), (.10, .645), (.085, .61), (.002, .60)], tunc, 20)]
     for z in (.12, .34): L.append(don_yap([(.05, z - .03), (.088, z - .022), (.094, z), (.088, z + .022), (.05, z + .03)], altin, 20))
     k = tas_ag(.095, 5, 14, .2, 2); k.data.materials.clear(); k.data.materials.append(kor); k.location = (0, 0, .635); k.scale = (1, 1, .55); L.append(k); L += dagit(16, .20, 33, (.02, .055), .85, .3, .5); K.pisir('kazik', L + [YER], .52, .74, dik=True, ppm=78, capa=(.26, .58))
+
+# ── Tehlike uyarısı: kızgın kaya dişi, kor yatağı, kor yarığı, kor ok; dost sınırı: tunç zincir ───────────────────────
+# Kare boyları sayfadaki boş yerlere göre seçildi (oluk ve dis1 satırlarının sağı): sayfa 1024×2048'i aşmaz
+if istek('kordis'):                               # yanık kaya kırığı: damarları tepesine kadar kızgın
+    ug, L = dis_yap(23, 5, 1.32, .92, .50); D = dagit(46, .46, 171, (.03, .09), .8, .15, .8)
+    K.pisir('kordis', L + D + [YER], 1.28, 1.90, dik=True, ppm=62, capa=(.64, 1.54), kare=5, hazirla=yonlu(ug, 9, 0, 0))
+
+
+def kizgin(ad, E, B, uzak, zarf, tohum, gen=.15, dudak=.24, n=150, sar=0.0):
+    """Yarılmış, kavrulmuş toprak: uzak(xx, yy) yarığın ortasına uzaklık (m), zarf(xx, yy) 0..1 yarığın kalınlığı. Dibinde kor, dudağında kalkık kabuk parçaları"""
+    W, HH = round(E * 150), round(B * 150); X = (np.arange(W) + .5) / W * E - E / 2; Y = B / 2 - (np.arange(HH) + .5) / HH * B; xx, yy = np.meshgrid(X, Y); g1, g2, g3 = gur(HH, W, .16, tohum), gur(HH, W, .05, tohum + 1, 1.35), gur(HH, W, .34, tohum + 2)
+    q = np.random.default_rng(tohum).uniform((-E / 2, -B / 2), (E / 2, B / 2), (int(E * B * 15), 2)); q = np.concatenate([q, q + (E, 0), q - (E, 0)]) if sar else q
+    ds = np.full((3,) + xx.shape, 9.0)
+    for a, b in q: ds[2] = np.hypot(xx + .06 * g2 - a, yy + .06 * g1 - b); ds.sort(0)
+    ck = ds[1] - ds[0]; z = np.clip(zarf(xx, yy), 0, 1); d = np.abs(uzak(xx, yy) + (.045 * g1 + .022 * g2) * (.4 + z)); w = gen * z * (1 + .30 * g3) + 1e-3; ic = st(1.15, .55, d / w) * st(.04, .22, z)
+    kab = np.exp(-((d - w - .13) / .15) ** 2) * z; yakin_ = st(.62, .12, d) * st(.05, .4, z); yar = st(.060, .008, ck) * yakin_ * (1 - ic); H = dudak * kab * (.75 + .5 * st(.02, .10, ck) + .32 * g1) - .30 * ic - .10 * yar + .022 * g2 + .03 * g1
+    al = np.maximum(st(-.10, .22, (.44 * z ** .6 - d) * 1.1 + .13 * g1 + .07 * g2) * st(.02, .2, z), ic); al *= st(B / 2, B / 2 - .14, np.abs(yy))
+    if not sar: al *= st(E / 2, E / 2 - .14, np.abs(xx))
+    isi = np.clip(ic * (.30 + .52 * st(1.0, .05, d / w) + .15 * g1 + .10 * g2) + yar * st(.44, .05, d - w) * .55, 0, 1); rgb = karis(karis(TOPRAK2 * .8, TOPRAK3 * 1.35, .30 + .24 * g2 + H * 1.8), np.array([.019, .0078, .0045]), st(.42, .06, d - w)); L = []          # kavruk toprak kızıla çalar: karda griler karla örtülür (worldfx.js), bu koyu kalır
+    k = (lambda a: np.concatenate([a[:, -60:], a, a[:, :60]], 1)) if sar else (lambda a: a); L.append(arazi(ad, k(H), k(rgb), k(al), k(np.where(isi > .03, .5 + .5 * isi, 0)), E * (W + 120) / W if sar else E, B))
+    A = np.argwhere((kab > .35) & (al > .8)); rs = np.random.default_rng(tohum + 7)
+    def yer(rn): i, j = A[rs.integers(len(A))]; return xx[i, j] + rn.gauss(0, .05), yy[i, j] + rn.gauss(0, .07), max(0, H[i, j]) * .8, 1.2
+    serp(L, n, yer, (.022, .115), tohum + 3, .8, sar); K.pisir(ad, L, E, B, ppm=62)
+
+
+for no, toh in enumerate((41, 57)):               # sınır boyunca aralıklı dizilen kor yatağı
+    if istek(f'koryatak{no}'): kizgin(f'koryatak{no}', 2.6, 2.05, lambda x, y, t=toh: y - .13 * np.sin(x * 2.6 + t) - .05 * np.sin(x * 7 + t * 2), lambda x, y: (1 - np.abs(x / 1.24) ** 2.4), toh, .19, .27, 130)
+if istek('korhat'):                               # mızrak yolunun ortasındaki yarık: x boyunca sarar
+    kizgin('korhat', 3.2, 2.05, lambda x, y: y - .10 * np.sin(x / 3.2 * math.tau) - .06 * np.sin(x / 3.2 * math.tau * 3 + 1), lambda x, y: .80 + .20 * np.sin(x / 3.2 * math.tau * 2 + 2), 71, .15, .22, 150, 3.2)
+if istek('korok'):                                # yolun yönü: ucu +x'e bakan kırık; kolları yolun kenarına kadar açılır
+    def ok_uz(x, y): a, b = -.84, .86; t = np.clip(((x - .36) * a + np.abs(y) * b) / (a * a + b * b), 0, 1); return np.hypot(x - .36 - a * t, np.abs(y) - b * t)
+    kizgin('korok', 1.4, 2.1, ok_uz, lambda x, y: st(1.0, .50, np.abs(y)) * .95 + .05, 83, .15, .22, 90)
+if istek('zincir'):                               # sancak sınırı: kazıktan kazığa yerde yatan dövme zincir
+    L = []; n = 11
+    for i in range(n):
+        x = (i - (n - 1) / 2) * .212; V, F = [], []
+        for a in range(28):
+            t = a / 28 * math.tau; cx, cy = max(-.075, min(.075, .14 * math.cos(t))) + .068 * math.cos(t), .082 * math.sin(t)
+            for b in range(10): u = b / 10 * math.tau; V.append((cx + .034 * math.cos(u) * math.cos(t), cy + .034 * math.cos(u) * math.sin(t), .034 * math.sin(u)))
+        for a in range(28):
+            for b in range(10): F.append((a * 10 + b, (a + 1) % 28 * 10 + b, (a + 1) % 28 * 10 + (b + 1) % 10, a * 10 + (b + 1) % 10))
+        me = bpy.data.meshes.new('halka'); me.from_pydata(V, [], F); me.update(); me.polygons.foreach_set('use_smooth', [True] * len(F)); me.materials.append(tunc if i % 2 else altin); o = bpy.data.objects.new('halka', me); sc.collection.objects.link(o)
+        o.location = (x, .055 * math.sin(x * 3.1), .05); o.rotation_euler = ((.95 if i % 2 else -.42), 0, .17 * math.cos(x * 3.1)); L.append(o)
+    K.pisir('zincir', L, 2.4, .5, ppm=78)
 print('KUS_YER BITTI')

@@ -2292,8 +2292,10 @@ button.norse-rank:active { transform: scale(0.94); }
 #tacticalDock .td-roman-group,
 #tacticalDock .td-vsep { display: none !important; }
 
-/* ---- Oyun içi uyarı şeridi (#toast) — parşömen tomar ---- */
+/* ---- Oyun içi uyarı şeridi (#toast) — parşömen tomar ----
+   Üst ortadaki üç yazı üst üste binmez: nişan levhası (--lev: heroBar.js → ustYer), uyarı (--uy: main.js → showToast), haber */
 #toast {
+  width: max-content; text-wrap: balance; translate: 0 var(--lev, 0px); transition: opacity .18s, transform .18s, translate .18s;
   padding: 8px 20px 7px;
   border: 0;
   border-radius: 3px 5px 4px 5px / 5px 3px 5px 4px;
@@ -2927,10 +2929,10 @@ html[data-sade] #palette .cat.has::before, html[data-sade] #palette .cat.has .me
    ============================================================================ */
 #news {
   position: absolute; z-index: 49; left: 50%; top: calc(var(--st) + 52px); transform: translateX(-50%); pointer-events: none;
-  display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: calc(100% - 24px);
-  font: 700 clamp(11.5px, calc(6px + .72vh), 16px)/1 var(--font-ui); transition: transform .18s ease;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; width: max-content; max-width: var(--nw, calc(100% - 24px));
+  font: 700 clamp(11.5px, calc(6px + .72vh), 16px)/1 var(--font-ui); translate: var(--nx, 0px) var(--lev, 0px); transition: translate .18s ease;
 }
-#toast.on ~ #news { transform: translate(-50%, 44px); }
+#toast.on ~ #news { translate: var(--nx, 0px) calc(var(--lev, 0px) + var(--uy, 44px)); }
 #app:not(.mode-playing) #news { display: none; }
 #news div {
   --c: #e6dcc3; display: none; align-items: center; gap: .5em; max-width: 100%; height: 2em; padding: 0 .8em 0 .6em; white-space: nowrap;
@@ -2947,4 +2949,5 @@ html[data-sade] #palette .cat.has::before, html[data-sade] #palette .cat.has .me
 #app.mode-fp #news { top: calc(48px + 7.4vh); }
 @keyframes newsIn { from { opacity: 0; transform: translateY(-6px); } }
 @media (max-width: 780px) { #news { top: calc(var(--st) + 76px); } }
+@media (max-width: 640px) { #toast { max-width: 262px; } #news { max-width: 272px; } }          /* komutan çubuğu ile sağ şeridin arası */
 @media (prefers-reduced-motion: reduce) { #news .on { animation: none; } }
