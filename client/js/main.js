@@ -3,12 +3,14 @@ import { SERVER_URL } from './config.js';
 import { WORLD_SCALE } from './scene/base.js';
 import { receiveState } from './netState.js';
 import { store } from './store.js';
-import { isit, ilkBoya, phaserBetigi, kare, ilerle, perdeAc, perdeHata, portre } from './acilis.js';
+import { isit, ilkBoya, phaserBetigi, kare, ilerle, perdeAc, perdeHata } from './acilis.js';
 import { sfx, unlockAudio } from './sfx.js';
 import { LobbyUi } from './lobbyUi.js';
 import { openQualityDialog } from './ui/kalite.js';
 import { zoneTypeLimit, zoneLimitMessage } from './buildLimits.js';
 import { setupHeroBar, updateHeroBar, pressAbility, cancelAim } from './heroBar.js';
+import { etkiOlay } from './etki.js';
+import { takimAdres, takimZemin, yapiDinle } from './takim.js';
 import { RTS_KEYS as ABILITY_KEYS } from './fp/ability_contract.js';   // kuşbakışı; göz modunun tuşları fp/input.js
 import { setupTreasury, refreshTreasury } from './treasury.js';
 import { renderEndSummary } from './endSummary.js';
@@ -225,7 +227,7 @@ function setTool(t) {
       const pick = c.querySelector('.pick');
       if (pick) {
         const art = has ? cardArt(store.tool, 'blue') : { bg: '', wall: false };
-        pick.style.backgroundImage = art.bg;
+        pick.style.backgroundImage = takimZemin(art.bg);
         pick.classList.toggle('wall', has && art.wall);
       }
     }
@@ -257,6 +259,15 @@ function openTray(id) {
 store.closeTray = () => {
   if (openCat) openTray(openCat);
 };
+
+/** Yapı resmi krallık renginde durur: boyanana dek mavisi görünür, boyanınca (takim.js) hepsi birden yenilenir */
+function zeminKoy(el, bg) { el._zemin = bg; el.style.backgroundImage = takimZemin(bg); }
+yapiDinle(() => {
+  for (const el of document.querySelectorAll('#palette .art')) if (el._zemin) el.style.backgroundImage = takimZemin(el._zemin);
+  const p = document.querySelector('#palette .cat.has .pick');
+  if (p) p.style.backgroundImage = takimZemin(cardArt(store.tool, 'blue').bg);
+  if (store.selectedStructIds.size) refreshDemolishUi();
+});
 
 function buildPalette() {
   const pal = $('palette');
@@ -297,7 +308,7 @@ function buildPalette() {
         <div class="gem${tier === 17 ? ' food-gem' : ''}"><b>${tier === 17 ? (cost.food || 0) : (cost.gold || 0)}</b></div>
         <div class="wcost"><img src="assets/ui/ui_wood.webp" alt=""><span>${cost.wood}</span></div>
         <div class="lim"></div>`;
-      el.querySelector('.art').style.backgroundImage = art.bg;
+      zeminKoy(el.querySelector('.art'), art.bg);
       el._gemB = el.querySelector('.gem b');
       el._wcost = el.querySelector('.wcost span');
       el._limEl = el.querySelector('.lim');
@@ -335,7 +346,7 @@ function buildPalette() {
     const repTier = cat.id === 'def' ? 3 : cat.id === 'eco' ? 13 : 11;
     const art = cardArt(repTier, 'blue');
     b.innerHTML = `<div class="medal"><div class="art"></div><div class="pick"></div></div><div class="label">${cat.name}</div>`;
-    b.querySelector('.art').style.backgroundImage = art.bg;
+    zeminKoy(b.querySelector('.art'), art.bg);
     b.addEventListener('pointerdown', () => haptic('light'));
     b.addEventListener('click', () => {
       unlockAudio();
@@ -440,7 +451,6 @@ store.refreshCardStates = refreshCardStates;
 
 const wbTypeSlots = {};
 const wbSquadBtns = {};
-let wbIconsSynced = false;
 
 function buildWarbandRail() {
   const wrap = $('wbTypes');
@@ -452,7 +462,8 @@ function buildWarbandRail() {
     btn.type = 'button';
     btn.className = 'wb-item empty';
     btn.dataset.kind = kind;
-    btn.innerHTML = `<div class="wb-ico">${m.ico}</div><span class="wb-cnt">0</span><span class="wb-lbl">${m.label}</span>`;
+    // Asker portreleri tek sayfada yan yana, krallık renginde (assets/ui/gosterim/kadro.webp, js/takim.js); sıra UNIT_KIND_LIST ile aynı
+    btn.innerHTML = `${kind === 'all' ? `<div class="wb-ico">${m.ico}</div>` : `<i class="wb-yuz" style="--k:${UNIT_KIND_LIST.indexOf(kind) - 1}"></i>`}<span class="wb-cnt">0</span><span class="wb-lbl">${m.label}</span>`;
     btn.addEventListener('pointerdown', (e) => e.stopPropagation());
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -462,7 +473,7 @@ function buildWarbandRail() {
       toggleSelectByKind(kind);
     });
     wrap.appendChild(btn);
-    wbTypeSlots[kind] = { btn, ico: btn.querySelector('.wb-ico'), cnt: btn.querySelector('.wb-cnt') };
+    wbTypeSlots[kind] = { btn, cnt: btn.querySelector('.wb-cnt') };
   }
 
   const bindSquadPill = (btn, sq) => {
@@ -706,10 +717,8 @@ store.setRallyMode = setRallyMode;
 function setSelectMode(mode) {
   store.selectMode = mode === 'box' ? 'box' : 'pan';
   const btn = $('btnSelectMode');
-  const ico = $('selModeIco');
   const lbl = $('selModeLbl');
   if (btn) btn.classList.toggle('on', store.selectMode === 'box');
-  if (ico) ico.innerHTML = UI_SVGS.box;
   if (lbl) lbl.textContent = 'SEÇ';
 }
 store.setSelectMode = setSelectMode;
@@ -743,6 +752,12 @@ function getStructPreviewUrl(code, level = 1) {
     6: 'assets/sprites/b_catapult_blue.webp',
   };
   return tierMap[code] || '';
+}
+
+/** 'Ordu 18 → 24' → adı, eski değeri ve öne çıkan yeni değeri */
+function kazancHtml(d) {
+  const [, ad, deger] = d.match(/^(\D*?)\s*(\S*\d.*)$/) || [0, d, ''], [eski, yeni] = deger.split(' → ');
+  return `<span class="dm-evo-pill">${ad}${yeni ? ` <s>${eski}</s><i aria-hidden="true"></i>` : ' '}${deger ? `<b>${yeni || eski}</b>` : ''}</span>`;
 }
 
 function getStructDiffBadges(st) {
@@ -1009,29 +1024,18 @@ function refreshDemolishUi() {
     if (single && upg) {
       const isTierTower = single.code >= 1 && single.code <= 5;
       const curLv = Math.max(1, single.level || 1);
-      const curUrl = getStructPreviewUrl(single.code, curLv);
-      const nxtUrl = isTierTower ? getStructPreviewUrl(single.code + 1, 1) : getStructPreviewUrl(single.code, curLv + 1);
+      const curUrl = takimAdres(getStructPreviewUrl(single.code, curLv));
+      const nxtUrl = takimAdres(isTierTower ? getStructPreviewUrl(single.code + 1, 1) : getStructPreviewUrl(single.code, curLv + 1));
       const curTag = isTierTower ? (store.config?.tiers?.[single.code]?.label || '') : `Sv.${curLv}`;
       const nxtTag = isTierTower ? (store.config?.tiers?.[single.code + 1]?.label || '') : `Sv.${curLv + 1}`;
-      const me = store.players?.[myId];
-      const clanCol = me?.color || '#4ca4ff';
       const diffs = getStructDiffBadges(single);
-      evoEl.style.setProperty('--clan-color', clanCol);
       const evoHtml = `
         <div class="dm-evo-pair">
-          <div class="dm-evo-card cur">
-            <span class="dm-evo-flag"></span>
-            <img src="${curUrl}" alt="${curTag}" loading="lazy">
-            <span class="dm-evo-lvl">${curTag}</span>
-          </div>
-          <span class="dm-evo-arrow" aria-hidden="true">➔</span>
-          <div class="dm-evo-card next">
-            <span class="dm-evo-flag"></span>
-            <img src="${nxtUrl}" alt="${nxtTag}" loading="lazy">
-            <span class="dm-evo-lvl">${nxtTag}</span>
-          </div>
+          <div class="dm-evo-card"><img src="${curUrl}" alt=""><span class="dm-evo-lvl">${curTag}</span></div>
+          <i class="dm-evo-arrow" aria-hidden="true"></i>
+          <div class="dm-evo-card next"><img src="${nxtUrl}" alt=""><span class="dm-evo-lvl">${nxtTag}</span></div>
         </div>
-        ${diffs.length ? `<div class="dm-evo-stats">${diffs.map((d) => `<span class="dm-evo-pill">${d}</span>`).join('')}</div>` : ''}
+        ${diffs.length ? `<div class="dm-evo-stats">${diffs.map(kazancHtml).join('')}</div>` : ''}
       `;
       setHtmlIfChanged(evoEl, evoHtml);
       evoEl.classList.remove('hidden');
@@ -1202,21 +1206,7 @@ function selectSquad(sq) {
   refreshSelectionUi();
 }
 
-function syncWarbandPortraits() {
-  if (wbIconsSynced || !portre.size) return;
-  for (const kind of ['soldier', 'archer', 'knight', 'paladin', 'commander']) {
-    const sl = wbTypeSlots[kind];
-    if (!sl) continue;
-    const url = portre.get(`u_${kind}_blue`) || (kind === 'paladin' && portre.get('u_soldier_blue'));
-    if (!url) continue;
-    sl.ico.style.backgroundImage = `url(${url})`;
-    sl.ico.textContent = '';
-  }
-  wbIconsSynced = true;
-}
-
 function refreshSelectionUi() {
-  syncWarbandPortraits();
   const mine = myUnits();
   const aliveSet = new Set(mine.map((u) => u.id));
   for (const id of [...store.selectedUnitIds]) {
@@ -1278,7 +1268,7 @@ function refreshSelectionUi() {
         const meta = UNIT_KIND_META[k];
         const focused = presentKinds.length === 1;
         return `<button type="button" class="td-chip${focused ? ' focused' : ''}" data-filter-kind="${k}" title="${meta.label} sınıfını filtrele (tekrar tıkla: tüm ${meta.label} birimlerini seç)">`
-          + `${meta.ico}<span class="td-chip-lbl">${meta.label}</span><span class="td-chip-cnt">×${selByKind[k]}</span></button>`;
+          + `<i class="td-yuz" style="--k:${UNIT_KIND_LIST.indexOf(k) - 1}"></i><span class="td-chip-lbl">${meta.label}</span><span class="td-chip-cnt">${selByKind[k]}</span></button>`;
       }).join('');
     }
 
@@ -1426,7 +1416,7 @@ store.onArtProgress = (p) => {
   setText(el.lastElementChild, `%${Math.round(p * 100)}`);
   el.classList.toggle('hidden', p >= 1 || store.mode !== 'playing');
 };
-store.onArtReady = () => { $('sanatNotu')?.remove(); syncWarbandPortraits(); };
+store.onArtReady = () => { $('sanatNotu')?.remove(); };
 
 let socket = null;
 function connectServer() {
@@ -1485,6 +1475,7 @@ function connectServer() {
   socket.on('continent:state', (packet) => {
     const st = receiveState(packet, socket);
     if (!st) return;
+    etkiOlay(st.events);
     if (store.mode !== 'playing') updateLandingMeta();
     if (store.mode === 'playing' && isFpActive()) {
       // Birinci şahısta RTS arayüzü görünmez: pahalı paneller saniyede bir, saat her pakette
@@ -1647,7 +1638,7 @@ function syncAbilityButtons() {
   for (const b of document.querySelectorAll('#heroBar [data-ability]')) {
     const ab = defs?.[b.dataset.ability];
     b.classList.toggle('hidden', !ab);
-    if (ab?.desc) b.title = `${ab.label} [${b.querySelector('kbd')?.textContent}]: ${ab.desc}`;
+    if (ab?.desc) b.setAttribute('aria-label', `${ab.label} [${b.querySelector('kbd')?.textContent}]: ${ab.desc}`);       // görünen açıklama: görev kartı (heroBar.js)
   }
 }
 

@@ -2,12 +2,21 @@
 import { store, TUVAL } from '../store.js';
 import { UnitArt } from '../unitfx.js';
 import { TH2 } from '../iso.js';
-import { WORLD_SCALE, ISO_ELLIPSE, HERO_KINDS, isHeroKind, hexToInt, dirToFace, FX_UNIT, FX_HEAVY, FX_WILD, KIND_SCALE } from './base.js';
+import { WORLD_SCALE, HERO_KINDS, isHeroKind, hexToInt, dirToFace, FX_UNIT, FX_HEAVY, FX_WILD, KIND_SCALE } from './base.js';
 
 // Temas gölgesi dokusu: ayağın altında koyu çekirdek + pişmiş yapı gölgeleriyle aynı yöne (sağa, hafif yukarı) uzanan yumuşak iz
 const SH_W = 176, SH_H = 88, SH_X = 58, SH_Y = 52;
 
-const FREE_MAX = 160;           // bekleyen birim görseli tavanı (her biri 4 Phaser nesnesi)
+const FREE_MAX = 160;           // bekleyen birim görseli tavanı (her biri 2 Phaser nesnesi)
+
+/** Seçim ve önizleme halkasının durumu. Çizimi emir.js → _tabanlar yapar; burada yalnız açık mı kapalı mı tutulur (birim başına Phaser nesnesi yok) */
+class HalkaDurum {
+  constructor() { this.visible = false; }
+  setVisible(v) { this.visible = !!v; return this; }
+  setPosition() { return this; }
+  setAlpha() { return this; }
+  destroy() {}
+}
 
 /** Ara sıra oynayan bekleme klibi (otlama, esneme) bitti: birim olağan klibine döner */
 function altDone(anim) { const u = this._rec; if (u && anim.key === u.altKey) u.animKey = ''; }
@@ -120,8 +129,8 @@ export default {
     }
   },
 
-  _shadowTexture(ring = null) {
-    const key = ring ? `unit_shadow_${ring}` : 'unit_shadow';
+  _shadowTexture() {
+    const key = 'unit_shadow';
     if (this.textures.exists(key)) return key;
     const c = document.createElement('canvas'); c.width = SH_W; c.height = SH_H;
     const g = c.getContext('2d', TUVAL);
@@ -133,30 +142,7 @@ export default {
     };
     blob(SH_X + 40, SH_Y - 10, 70, 21, -0.2, 0.66);
     blob(SH_X, SH_Y, 42, 24, 0, 0.80);
-    // Hazineden takılan komutan halkası (yalnız görünüm)
-    if (ring) { g.strokeStyle = ring; g.lineWidth = 5; g.beginPath(); g.ellipse(SH_X, SH_Y, 50, 30, 0, 0, Math.PI * 2); g.stroke(); }
     this.textures.addCanvas(key, c);
-    return key;
-  },
-
-  /** Seçim ve önizleme halkası bir kez dokuya çizilir: birim başına iki Graphics her karede yeniden üçgenlenmesin */
-  _ringTexture(rw, preview) {
-    const key = `unit_ring_${preview ? 'p' : 's'}${rw}`;
-    if (this.textures.exists(key)) return key;
-    const S = 2, w = (rw + 14) * S, h = Math.ceil(rw * ISO_ELLIPSE + 14) * S, x = w / 2, y = h / 2, rh = rw * ISO_ELLIPSE;
-    const g = this.make.graphics({ x: 0, y: 0 }, false);
-    if (preview) {
-      const e = rw + 3;
-      g.fillStyle(0xe5c168, 0.10).fillEllipse(x, y, e * S, e * ISO_ELLIPSE * S);
-      g.lineStyle(2.2 * S, 0xf2d68a, 0.94).strokeEllipse(x, y, e * S, e * ISO_ELLIPSE * S, 48);
-    } else {
-      g.fillStyle(0xe5c168, 0.14).fillEllipse(x, y, rw * S, rh * S);
-      g.lineStyle(3.2 * S, 0x070d14, 0.56).strokeEllipse(x, y + 1.2 * S, (rw + 1.5) * S, (rh + 1) * S, 48);
-      g.lineStyle(2.0 * S, 0xe5c168, 0.96).strokeEllipse(x, y, rw * S, rh * S, 48);
-      g.lineStyle(1.0 * S, 0xfff3cf, 0.58).strokeEllipse(x, y, (rw - 7) * S, (rw - 7) * ISO_ELLIPSE * S, 48);
-    }
-    g.generateTexture(key, w, h);
-    g.destroy();
     return key;
   },
 
@@ -202,9 +188,7 @@ export default {
     const key = this._shadowTexture();
     const shadow = this.add.image(0, 0, key).setDepth(82);
     if (this.hasTeamShader) { shadow.setPipeline('TeamColor'); shadow.tintFill = FX_WILD; }
-    const selRing = this.add.image(0, 0, key).setScale(0.5).setDepth(84).setVisible(false);
-    const prevRing = this.add.image(0, 0, key).setScale(0.5).setDepth(85).setVisible(false);
-    selRing.type = prevRing.type = 'UnitRing';   // arayüz işareti: gece tonu (daynight → Image/Sprite) uygulanmaz
+    const selRing = new HalkaDurum(), prevRing = new HalkaDurum();
     const spr = this.add.sprite(0, 0, key);
     spr.on('animationcomplete', altDone, spr);
     spr._animT = 0; spr.preUpdate = animStep;
@@ -244,11 +228,8 @@ export default {
         const isBig = isHero || u.t === 'knight' || u.t === 'wolf' || u.t === 'wolf_alpha';
         const shadowW = isHero ? 66 : u.t === 'wolf_alpha' ? 54 : isBig ? 44 : u.t === 'paladin' ? 38 : 34;
         const cosRing = isHero && store.players?.[u.o]?.ring;
-        const rw = isHero ? 72 : isBig ? 52 : 38;
         const { spr, shadow, selRing, prevRing } = this._takeUnitSprites();
-        shadow.setTexture(this._shadowTexture(cosRing || null)).setOrigin(SH_X / SH_W, SH_Y / SH_H).setPosition(tx, ty + 4);
-        selRing.setTexture(this._ringTexture(rw, false)).setPosition(tx, ty + 2);
-        prevRing.setTexture(this._ringTexture(rw, true)).setPosition(tx, ty + 2);
+        shadow.setTexture(this._shadowTexture()).setOrigin(SH_X / SH_W, SH_Y / SH_H).setPosition(tx, ty + 4);
         spr.setTexture('u_' + uKey, UnitArt.firstFrame(uKey)).setFlipX(false).setOrigin(um.ax / um.fw, um.ay / um.fh)
           .setPosition(tx, ty).setDepth(1000 + (ty / TH2) * 10 + 3);
         spr._ox = undefined;                          // UnitArt.flip ilk çağrıda bu görselin orijinini öğrenir
@@ -267,7 +248,7 @@ export default {
           hp: u.hp, mhp: u.mhp, state: u.s || 'idle', squad: u.sq || 0,
           stance: u.st || 'a',
           winterSick: !!u.wk,
-          heroic: isHeroKind(u.t), cry: !!u.cr,
+          heroic: isHeroKind(u.t), cry: !!u.cr, wall: !!u.sw, ral: !!u.ral,
           vetLvl: u.vl || 1,
           hs: u.hs || 0,
           hpShown: u.hp,
@@ -277,6 +258,8 @@ export default {
           fx: u.fx || 0, fy: u.fy || 1,
           atkAt: 0, atkGap: 0, atkTs: 0, atkOn: false,  // son darbesi, vuruş aralığı (ms), klip hızı (combat.js → strike)
           spr, shadow, selRing, prevRing,
+          halkaRenk: cosRing ? hexToInt(cosRing) : 0,   // hazineden takılan komutan halkası (yalnız görünüm; emir.js çizer)
+          hal: 0, halV: false, halT: 0, halY: NaN, emir: null,   // tabanın açılması, süresi, yönü · bağlı olduğu emir
           animKey: idleKey || '', face: 'front', flip: false,
           idleAltT: 2.5 + Math.random() * 5.5,
           h: 0, baseH: (um.boy || um.fh * 0.56) * baseSc,
@@ -313,7 +296,7 @@ export default {
         rec.squad = u.sq || 0;
         rec.stance = u.st || 'a';
         rec.winterSick = !!u.wk;
-        rec.cry = !!u.cr;
+        rec.cry = !!u.cr; rec.wall = !!u.sw; rec.ral = !!u.ral;
         rec.vetLvl = u.vl || 1;
         rec.hs = u.hs || 0;
         const fx = u.fx || 0, fy = u.fy || 0;
@@ -344,7 +327,7 @@ export default {
     for (const h of this._armyMarkerHits) {
       if (filter === 'own' && h.ownerId !== store.myPlayerId) continue;
       if (filter === 'hostile' && !this._isHostileOwner(h.ownerId)) continue;
-      const d = Math.hypot(wx - h.cx, wy - h.cy);
+      const d = Math.hypot(wx - (h.cx + h.ox), wy - (h.cy - h.kalk));       // rozet, asker görünürken üstüne kalkar
       if (d <= h.hitR && d < bestD) {
         bestD = d;
         best = h;
@@ -353,7 +336,7 @@ export default {
     return best;
   },
 
-  /** Yakın duran aynı sahipli birlikler tek sancakta toplanır → this._armies (ilk n'i geçerli; kayıtlar yeniden kullanılır) */
+  /** Yakın duran aynı sahipli birlikler tek rozette toplanır → this._armies (ilk n'i geçerli; kayıtlar yeniden kullanılır) */
   _clusterArmies(dist2, time) {
     const A = this._armies || (this._armies = Object.assign([], { n: 0 }));
     A.n = 0;
@@ -372,6 +355,7 @@ export default {
         cl.recs.length = cl.unitIds.length = 0;
         cl.count = cl.sumX = cl.sumY = cl.sumFx = cl.sumFy = cl.hitR = 0;
         cl.anySelected = cl.inCombat = cl.moving = cl.hasAlpha = false;
+        cl.kalk = cl.ox = 0;
       }
       cl.recs.push(u); cl.unitIds.push(u.id);
       cl.count++;
@@ -382,51 +366,42 @@ export default {
       if (moving) { cl.moving = true; cl.sumFx += u.fx || 0; cl.sumFy += u.fy || 0; }
       if (u.kind === 'wolf_alpha') cl.hasAlpha = true;
     }
+    // Ortalar kaydıkça birbirine giren kümeler tek rozette birleşir (rozetler üst üste binmesin)
+    for (let i = 0; i < A.n; i++) for (let j = A.n - 1; j > i; j--) {
+      const a = A[i], b = A[j], dx = a.cx - b.cx, dy = a.cy - b.cy;
+      if (a.ownerId !== b.ownerId || dx * dx + dy * dy > dist2) continue;
+      for (let k = 0; k < b.recs.length; k++) { a.recs.push(b.recs[k]); a.unitIds.push(b.unitIds[k]); }
+      a.count += b.count; a.sumX += b.sumX; a.sumY += b.sumY; a.sumFx += b.sumFx; a.sumFy += b.sumFy; a.cx = a.sumX / a.count; a.cy = a.sumY / a.count;
+      a.anySelected ||= b.anySelected; a.inCombat ||= b.inCombat; a.moving ||= b.moving; a.hasAlpha ||= b.hasAlpha;
+      A.n--; A[j] = A[A.n]; A[A.n] = b;
+    }
     // Kendi ordularımız ve büyük düşman orduları her zaman öncelikli gösterilsin
     const pr = (o) => (o.ownerId === store.myPlayerId ? 2 : o.isWild ? 0 : 1), spare = A.splice(A.n);
     A.sort((a, b) => pr(b) - pr(a) || b.count - a.count);
     for (const o of spare) A.push(o);
   },
 
-  _sancakKur() {
-    const cont = this.add.container(0, 0).setDepth(9450).setVisible(false);
-    const bg = this.add.graphics();
-    const txt = this.add.text(0, 1, '', {
-      fontFamily: 'Manrope, -apple-system, sans-serif', fontSize: '12px', fontStyle: '800',
-      color: '#fff8e6', stroke: '#070d14', strokeThickness: 3, padding: { x: 1, y: 1 },
-    }).setOrigin(0.5, 0.5);
-    cont.add([bg, txt]);
-    const m = { cont, bg, txt, lastSig: '', key: null, tick: 0 };
-    this.armyMarkers.push(m);
-    return m;
-  },
-
-  /** Harita uzaklaştırıldığında (kıta görünümü) askerlerin kaybolmasını önleyen Stratejik Ordu Önizleme Sancakları */
+  /** Uzak bakışta (kıta görünümü) askerlerin yerini tutan ordu rozetleri: kümeler burada kurulur, çizimi emir.js → _rozetler yapar */
   _updateStrategicArmyMarkers(camZoom, time) {
-    this._armyMarkerHits.length = 0;
+    const R = this._rozet || (this._rozet = { n: 0, L: null, ac: 0, kalk: 0 });
+    this._armyMarkerHits.length = 0; R.n = 0; R.ac = 0;
     this._unitLod(camZoom);
-    if (!this.armyMarkers) return;
-    // Kalite kademesi düşükse askerler daha erken gizlenir (perf.js → birimZoom): sancak onların yerini tam opak alır
-    const birimZoom = this.power?.q?.birimZoom ?? 0.11, sinir = Math.max(0.175, birimZoom);
-    const goster = camZoom < sinir;
-    if (!goster) for (const m of this.armyMarkers) if (m.cont.visible) m.cont.setVisible(false);
-    // Sınıra yaklaşırken sancaklar görünmeden hazırlanır: askerler gizlendiği karede yerleri boş kalmaz
+    // Kalite kademesi düşükse askerler daha erken gizlenir (perf.js → birimZoom): rozet onların yerini tam opak alır
+    const birimZoom = this.power?.q?.birimZoom ?? 0.11, sinir = Math.max(0.175, birimZoom), goster = camZoom < sinir;
+    // Sınıra yaklaşırken kümeler görünmeden hazırlanır: askerler gizlendiği karede yerleri boş kalmaz
     if (store.mode !== 'playing' || camZoom >= sinir * 1.35) return;
 
-    const alpha = camZoom < birimZoom ? 1 : Phaser.Math.Clamp((0.175 - camZoom) / 0.045, 0, 1);
-    const clusterDist = Phaser.Math.Clamp(42 / Math.max(0.032, camZoom), 320, 940);
-    // Kümeler saniyede 5 kez kurulur; aradaki karelerde yalnız sancakların yeri üyelerle birlikte kayar
+    const clusterDist = Phaser.Math.Clamp(54 / Math.max(0.032, camZoom), 340, 940);
+    // Kümeler saniyede 5 kez kurulur; aradaki karelerde yalnız rozetlerin yeri üyelerle birlikte kayar
     if (time - (this._armyAt ?? -1e9) > 200 || time < this._armyAt || Math.abs(clusterDist - this._armyDist) > clusterDist * 0.05) {
       this._armyAt = time; this._armyDist = clusterDist;
       this._clusterArmies(clusterDist * clusterDist, time);
     }
+    if (!goster) return;
 
-    const mScale = Phaser.Math.Clamp(0.95 / Math.max(0.024, camZoom), 4.8, 30);
-    const pulse = 0.5 + 0.5 * Math.sin(time * 0.0065);
-    const clusters = this._armies, v = this.cameras.main.worldView, pay = 30 * mScale;
-    const tick = this._sancakTick = (this._sancakTick || 0) + 1, yerler = this._sancakYer || (this._sancakYer = new Map());
-
-    // Sancak yalnız ekrandaki kümelere verilir; küme önceki karedeki sancağını korur ki görünümü yeniden çizilmesin
+    const mScale = Phaser.Math.Clamp(0.95 / Math.max(0.024, camZoom), 4.8, 30), clusters = this._armies, v = this.cameras.main.worldView, pay = 34 * mScale;
+    R.L = clusters; R.n = clusters.n; R.ac = camZoom < birimZoom ? 1 : Phaser.Math.Clamp((0.175 - camZoom) / 0.014, 0, 1);
+    R.kalk = 14 + Phaser.Math.Clamp((camZoom - birimZoom) / 0.02, 0, 1) * 16;       // ekran pikseli: ucu ordunun üstünde durur, askerler görünürken başlarını da örtmez
     for (let i = 0; i < clusters.n; i++) {
       const cl = clusters[i];
       let sx = 0, sy = 0, live = 0;
@@ -437,129 +412,10 @@ export default {
       }
       if (live) { cl.cx = sx / live; cl.cy = sy / live; }
       cl.ekranda = live > 0 && cl.cx > v.x - pay && cl.cx < v.right + pay && cl.cy > v.y - pay && cl.cy < v.bottom + pay;
-      const m = cl.ekranda ? yerler.get(cl.unitIds[0]) : null;
-      if (m) m.tick = tick;
-    }
-
-    // Sayı yazmak pahalıdır (tuval + dokuya yükleme): karede en çok 3 yeni sancak ve 2 sayı değişimi, kendi orduların ve büyükler önce
-    let bos = 0, yeni = 0, yazi = 0;
-    for (let i = 0; i < clusters.n; i++) {
-      const cl = clusters[i];
       if (!cl.ekranda) continue;
-      const key = cl.unitIds[0], renk = cl.isWild ? (cl.hasAlpha ? '#fed7aa' : '#fde68a') : cl.ownerId === store.myPlayerId ? '#fff4d2' : '#f8fafc';
-      const adet = String(cl.count);
-      let slot = yerler.get(key);
-      if (!slot) {
-        // Küme bölündü ya da ilk üyesi değişti: üyelerinden birinin boşta kalan sancağı devralınır, yanıp sönmez
-        for (let j = 1; j < cl.unitIds.length && !slot; j++) {
-          const m = yerler.get(cl.unitIds[j]);
-          if (m && m.tick !== tick) slot = m;
-        }
-        if (!slot) {
-          if (yeni >= 3) continue;
-          yeni++;
-          while (bos < this.armyMarkers.length && this.armyMarkers[bos].tick === tick) bos++;
-          slot = this.armyMarkers[bos] || this._sancakKur();
-          slot.txt.style.color = '';                         // yeni sahip: sayı bütçe beklemeden yazılır
-        }
-        if (yerler.get(slot.key) === slot) yerler.delete(slot.key);
-        slot.key = key; slot.tick = tick; yerler.set(key, slot);
-      }
-      const t = slot.txt;
-      if (t.style.color !== renk || (t.text !== adet && yazi++ < 2)) {
-        t.style.color = renk;                                // tek çizim: rengi yazıyla birlikte işlenir
-        if (t.text !== adet) t.setText(adet); else t.updateText();
-      }
-      const isMe = cl.ownerId === store.myPlayerId;
-      const ownerP = !cl.isWild ? store.players?.[cl.ownerId] : null;
-      const col = cl.isWild ? (cl.hasAlpha ? 0xf97316 : 0xd97706) : this._ownerColorInt(cl.ownerId);
-      const pactInt = (!cl.isWild && ownerP?.allianceId && ownerP.allianceColor) ? hexToInt(ownerP.allianceColor) : 0;
-      const dirLen = Math.sqrt(cl.sumFx * cl.sumFx + cl.sumFy * cl.sumFy);
-      const dir = cl.moving && dirLen > 0.15 ? Math.round(Math.atan2(cl.sumFy, cl.sumFx) * 4) + 20 : 0;
-      const pulseStep = (cl.anySelected || cl.inCombat) ? Math.round(pulse * 5) : 0;
-      // Görünüm imzası tek sayı: her karede yazı birleştirilmez (sahip rengiyle temsil edilir)
-      let sig = Math.imul(cl.count * 2 + (cl.isWild ? 1 : 0), 16777619);
-      sig = Math.imul(sig ^ (dir * 64 + pulseStep * 8 + (cl.anySelected ? 1 : 0) + (cl.inCombat ? 2 : 0) + (isMe ? 4 : 0)), 16777619);
-      sig = Math.imul(sig ^ col, 16777619);
-      sig = Math.imul(sig ^ pactInt, 16777619);
-
-      if (slot.lastSig !== sig) {
-        slot.lastSig = sig;
-        const g = slot.bg;
-        g.clear();
-
-        if (cl.isWild) {
-          // Yabani kurt sürüsü: keskin kehribar/obsidyen elmas nişan
-          const r = cl.hasAlpha ? 12.5 : 10.5;
-          if (cl.inCombat) {
-            g.fillStyle(0xef4444, 0.24 + pulse * 0.22).fillCircle(0, 0, r + 5.5 + pulse * 2.5);
-          }
-          const dPts = [{ x: 0, y: -r }, { x: r, y: 0 }, { x: 0, y: r }, { x: -r, y: 0 }];
-          g.fillStyle(0x050a10, 0.58).fillPoints(dPts.map((pt) => ({ x: pt.x + 1.2, y: pt.y + 1.8 })), true);
-          g.fillStyle(0x1b1510, 0.94).fillPoints(dPts, true);
-          g.lineStyle(cl.hasAlpha ? 2.1 : 1.6, col, 0.96).strokePoints(dPts, true);
-          t.setScale(0.84).setPosition(0, 0.5);
-        } else {
-          // Krallık Taburu: Hanedan Kalkan Sancağı + adet + hareket/çatışma göstergesi
-          const w = cl.count >= 10 ? 15.5 : 13.5;
-          const hTop = -13.5, hBot = 14.5;
-          const shPts = [
-            { x: -w, y: hTop },
-            { x: w, y: hTop },
-            { x: w, y: 2.5 },
-            { x: 0, y: hBot },
-            { x: -w, y: 2.5 },
-          ];
-          if (cl.anySelected) {
-            const ar = 20 + pulse * 3.5;
-            g.fillStyle(0xf2cf78, 0.16 + pulse * 0.10).fillCircle(0, 0, ar);
-            g.lineStyle(2.1, 0xfde047, 0.72 + pulse * 0.26).strokeCircle(0, 0, ar);
-          } else if (cl.inCombat) {
-            const ar = 18.5 + pulse * 3.8;
-            g.fillStyle(0xef4444, 0.18 + pulse * 0.14).fillCircle(0, 0, ar);
-            g.lineStyle(2.0, 0xf87171, 0.70 + pulse * 0.28).strokeCircle(0, 0, ar);
-          }
-
-          // Yürüyüş yönü dış V-oku (chevron)
-          if (cl.moving && dirLen > 0.15) {
-            const ux = cl.sumFx / dirLen, uy = cl.sumFy / dirLen;
-            const rx = -uy, ry = ux;
-            const dist = 21;
-            const tx = ux * (dist + 5.5), ty = uy * (dist + 5.5);
-            const lx = ux * dist - rx * 5.2, ly = uy * dist - ry * 5.2;
-            const rxp = ux * dist + rx * 5.2, ryp = uy * dist + ry * 5.2;
-            g.lineStyle(3.2, 0x050a10, 0.65);
-            g.beginPath(); g.moveTo(lx, ly); g.lineTo(tx, ty); g.lineTo(rxp, ryp); g.strokePath();
-            g.lineStyle(2.0, isMe ? 0xf5d482 : col, 0.96);
-            g.beginPath(); g.moveTo(lx, ly); g.lineTo(tx, ty); g.lineTo(rxp, ryp); g.strokePath();
-          }
-
-          // Kalkan gölgesi + koyu kuzey arduvaz gövde
-          g.fillStyle(0x040910, 0.60).fillPoints(shPts.map((pt) => ({ x: pt.x + 1.5, y: pt.y + 2.2 })), true);
-          g.fillStyle(0x0d1622, 0.95).fillPoints(shPts, true);
-          // Üst hanedan renk bandı (kalkanın üst 6.5 px'i)
-          g.fillStyle(col, 0.96).fillRect(-w + 1.5, hTop + 1.5, (w - 1.5) * 2, 6.2);
-          // Dövme bronz / altın, ittifaktaysa parlak Pakt dış çerçevesi!
-          if (pactInt) {
-            g.lineStyle(3.4, pactInt, 0.34).strokePoints(shPts, true);
-          }
-          const rimCol = cl.anySelected ? 0xfde047 : pactInt ? pactInt : (isMe ? 0xe5c168 : col);
-          g.lineStyle(cl.anySelected ? 2.5 : (pactInt ? 2.2 : 1.9), rimCol, 0.98).strokePoints(shPts, true);
-          // Üst kılıç/mızrak tepesi süsü
-          g.fillStyle(pactInt ? pactInt : (isMe ? 0xfff0c2 : col), 0.96);
-          g.fillTriangle(0, hTop - 5.5, -3.2, hTop, 3.2, hTop);
-
-          t.setScale(1).setPosition(0, 2.5);
-        }
-      }
-
-      if (!goster) continue;
-      slot.cont.setPosition(cl.cx, cl.cy).setScale(mScale).setAlpha(alpha).setVisible(true);
-      cl.hitR = (cl.isWild ? 18 : 24) * mScale;
-      this._armyMarkerHits.push(cl);       // tıklama ve etiketler okur: { ownerId, cx, cy, hitR, unitIds }
+      cl.hitR = (cl.isWild ? 20 : 25) * mScale; cl.kalk = R.kalk / camZoom;
+      this._armyMarkerHits.push(cl);       // tıklama ve etiketler okur: { ownerId, cx, cy, hitR, kalk, ox, unitIds }
     }
-
-    for (const m of this.armyMarkers) if (m.tick !== tick && m.cont.visible) m.cont.setVisible(false);
     if (goster && (!this._lastStratLabelSync || time - this._lastStratLabelSync > 200)) {
       this._lastStratLabelSync = time;
       this._syncSlotLabels();

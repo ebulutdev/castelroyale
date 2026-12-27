@@ -1,4 +1,6 @@
-// Komutan gözü — yetenek gösterimlerinin yönetmeni (docs/YETENEK_SOZLESMESI.md §7-9). Tarifler vfx_data.js'te, çizim vfx_mat.js'te.
+// Komutan gözü — yetenek gösterimlerinin yönetmeni (docs/YETENEK_SOZLESMESI.md §7-9, docs/GOSTERIM_3.md). Tarifler vfx_data.js'te.
+// Çizim: vfx_mat.js (zemin izi, yıldırım, toz, alev) + vfx_esya.js (gerçek eşya: kalkan, mızrak, sancak, taş, levha). Uzun süren iki iş ayrıdır:
+//   vfx_kalkan.js  Kalkan Duvarı      vfx_isaret.js  nişan hattı, sınır, mühür ve kimin etkilendiği (nara, boru, sancak)
 //
 // 'strike' ve 'castCancel' olaylarının TEK yayıcısıdır:
 //   strike { id, x, z, fx, fz, r }: KENDİ vuruşumuz oynadı. An = max(basış + wind, sunucunun olayı); mızrakta bırakıştan önce olmaz.
@@ -7,21 +9,24 @@
 // Onay gecikirse el tepede bekler (APEX_HOLD), sonra hafif toz kalkar; vuruş ve çatlak ancak onay gelince oynar. Ret, iptal, ölüm
 // ve moddan çıkış hazırlığın görüntüsünü siler: hayalet çatlak kalmaz.
 //
-// Karede ve olayda nesne yaratılmaz: gösterimler (SHOWS) ve sınırlar (TELES) sabit yuvalardır, vfx_mat.js'e tek `o` nesnesi verilir.
+// Karede ve olayda nesne yaratılmaz: gösterimler (SHOWS) sabit yuvalardır, çizene tek `o` nesnesi verilir.
 // vfx_mat.js yoksa ya da kurulamadıysa görüntü çizilmez ama zamanlama ve olaylar aynen işler.
 import { fp, MODE, on, emit } from './state.js';
 import { LX, LY, lx2x, ly2z } from './coords.js';
 import { hypot, clamp01, scratch } from './mathpool.js';
+import * as kalkan from './vfx_kalkan.js';
+import * as isaret from './vfx_isaret.js';
+import { clothTone } from './units_mat.js';
 import { loadPack, loadTexture } from './pack.js';
 import { store } from '../store.js';
 import { HERO, IDS, APEX_HOLD, COLORS } from './ability_contract.js';
 import { compile, COLS, W, OPS, GROUND, AIR, SMOKE, PROP, LIFE } from './vfx_data.js';
-import { fxShake, fxRumble, fxKick, fxSlam, fxSparks, fxChips, fxMotes, fxBlades, fxEmbers } from './juice.js';
+import { fxStop, fxShake, fxRumble, fxKick, fxSlam, fxSparks, fxChips, fxBlades, fxEmbers } from './juice.js';
 
 const FAR = 90;                 // m: ötesindeki yetenek çizilmez (ulti 1,4 katı)
 const GIVE_UP = 2000;           // ms: vuruş anından bu kadar sonra da onay yoksa basış unutulur (geç gelen olay yine oynar)
 const STD_WAIT = 700;           // ms: sancak olayı bu sürede gelmezse `std` alanından sessizce kurulur
-const N_SHOW = 20, N_TELE = 16, N_SLOT = 28, N_ID = 24, N_STD = 8;
+const N_SHOW = 20, N_SLOT = 40, N_ID = 24, N_STD = 8;
 const DENS = { high: 1, balanced: 0.75, eco: 0.45 };
 const FOREVER = 1e9;
 const FIRE_NEAR = 1.9;          // m: gözden bu kadar yakına alev konmaz; iri dilde pay boyuyla artar
@@ -42,10 +47,10 @@ const cT = c('t'), cOP = c('op'), cN = c('n'), cR = c('r'), cBAND = c('band'), c
 const AIR0 = GROUND.length, SMOKE0 = AIR0 + AIR.length, PROP0 = SMOKE0 + SMOKE.length, EXTRA0 = PROP0 + PROP.length;
 const op = (n) => OPS.indexOf(n);
 const oROCK = op('rock'), oFIRE = op('fire'), oDUST = op('dust'), oSOIL = op('soil'), oSTREAK = op('streak'), oFLASH = op('flash'), oSHOCK = op('shock'), oSHAKE = op('shake'), oRUMBLE = op('rumble'), oKICK = op('kick'), oSPARKS = op('sparks'), oCHIPS = op('chips'),
-  oDARKEN = op('darken'), oGRASS = op('grass'), oGLINT = op('glint'), oWALL = op('wall'), oFLOW = op('flow'), oWAKE = op('wake'), oCRACKLE = op('crackle'), oTIP = op('tip'), oPLANT = op('plant'), oLIGHT = op('light'), oSLAM = op('slam'), oBLADES = op('blades'), oEMBERS = op('embers'), oTOUCH = op('touch'), oBREATH = op('breath'), oGLEAM = op('gleam');
+  oDARKEN = op('darken'), oGRASS = op('grass'), oGLINT = op('glint'), oWALL = op('wall'), oFLOW = op('flow'), oWAKE = op('wake'), oCRACKLE = op('crackle'), oTIP = op('tip'), oPLANT = op('plant'), oLIGHT = op('light'), oSLAM = op('slam'), oBLADES = op('blades'), oEMBERS = op('embers'), oTOUCH = op('touch'), oBREATH = op('breath'), oGLEAM = op('gleam'), oSLAB = op('slab'), oFLAG = op('flag'), oSTOP = op('stop'), oGOK = op('gok');
 
 let table = null, from = null, count = null;
-let ctx = null, mat = null, offs = [], textures = [];
+let ctx = null, mat = null, E = null, offs = [], textures = [];
 let calm = null, fresh = true;  // fresh: moda yeni girildi, ilk paket dikili sancakları hemen kurar
 
 // Vuruşların ve sınırların ortak, yeniden kullanılan nesneleri
@@ -72,16 +77,17 @@ const P = {
 const SHOWS = Array.from({ length: N_SHOW }, (_, n) => ({
   n, on: false, id: 0, feel: false, own: false, full: true, flashed: false, unitId: -1, ownerId: null, ti: -1,
   t0: 0.1, step: 0, end: 0, scale: 0.1, dur: 0.1, x: 0.1, y: 0.1, z: 0.1, fx: 0.1, fz: 0.1, tx: 0.1, ty: 0.1, tz: 0.1, r: 0.1, len: 0.1, rm: new Float64Array(3),
-  dark: 0.1, wallTill: 0.1, glintTill: 0.1, flowTill: 0.1, wakeTill: 0.1, touchR: 0.1, touchLife: 0.1, crackTill: 0.1, tipTill: 0.1, grassTill: 0.1, grassR: 0.1, grassLife: 0.1, next: 0.1,
+  dark: 0.1, glintTill: 0.1, flowTill: 0.1, wakeTill: 0.1, touchR: 0.1, touchLife: 0.1, crackTill: 0.1, tipTill: 0.1, grassTill: 0.1, grassR: 0.1, grassLife: 0.1, next: 0.1,
   color: 0, turn: 0,
   // Çizdiği uzun ömürlü parçalar: yuva, bitiş (ms), tablodaki satırı (birimi ya da hedefi izleyenler; -1 = durur), vuruşta kalkar mı
   nSlot: 0, slot: new Int32Array(N_SLOT), slotEnd: new Float64Array(N_SLOT), slotRow: new Int32Array(N_SLOT), slotHold: new Uint8Array(N_SLOT),
   // Etkilenen askerler (nara parıltısı, kalkanlar, boru izleri)
-  nId: 0, ids: new Int32Array(N_ID), key: new Float64Array(N_ID), shield: new Int32Array(N_ID).fill(-1), at: new Float32Array(N_ID * 2),
+  nId: 0, ids: new Int32Array(N_ID), key: new Float64Array(N_ID),
 }));
 
-// Tehlike sınırları
-const TELES = Array.from({ length: N_TELE }, () => ({ on: false, unitId: -1, id: 0, slot: -1, end: 0.1, lane: false, x: 0.1, z: 0.1, r: 0.1, len: 0.1, fx: 0.1, fz: 0.1 }));
+/** Tehlike sınırının ölçüleri (vfx_isaret.js'e verilir) */
+const TELE = { unitId: -1, x: 0.1, z: 0.1, r: 0.1, len: 0.1, fx: 0.1, fz: 0.1 };
+const kazik = new Int32Array(8);
 
 // Dikili sancaklar, sahibine göre
 const STDS = Array.from({ length: N_STD }, () => ({ owner: null, until: -1.5, seen: 0.1, at: 0.1, show: -1 }));
@@ -102,6 +108,17 @@ function teamColor(ownerId) {
   const n = typeof css === 'string' && css[0] === '#' && css.length === 7 ? parseInt(css.slice(1), 16) : NaN;
   return n >= 0 ? n : COLORS.gold;
 }
+
+/** Krallığın kumaş tonu (doğrusal), units_mat.js ile aynı */
+const S8 = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+function ton(ownerId, out) {
+  const n = teamColor(ownerId);
+  out.r = S8(n >> 16 & 255); out.g = S8(n >> 8 & 255); out.b = S8(n & 255);
+  return clothTone(out);
+}
+
+/** Kimliğin üçüncü sekizlisi eşyayı gösterir (vfx_esya.js), öteki vfx_mat.js yuvasıdır */
+const sondur = (slot) => { if ((slot >> 8 & 255) === 3) E?.kapat(slot); else mat?.kill(slot); };
 
 function isFoe(ownerId) {
   if (ownerId === store.myPlayerId) return false;
@@ -140,19 +157,10 @@ function release(S, all) {
   let k = 0;
   for (let j = 0; j < S.nSlot; j++) {
     if (fp.now >= S.slotEnd[j]) continue;                      // ömrü bitti: yuvası başkasının olmuş olabilir
-    if (all || S.slotHold[j]) { mat?.kill(S.slot[j]); continue; }
+    if (all || S.slotHold[j]) { sondur(S.slot[j]); continue; }
     S.slot[k] = S.slot[j]; S.slotEnd[k] = S.slotEnd[j]; S.slotRow[k] = S.slotRow[j]; S.slotHold[k++] = S.slotHold[j];
   }
   S.nSlot = k;
-}
-
-function dropShields(S, broken) {
-  for (let j = 0; j < S.nId; j++) if (S.shield[j] >= 0) {
-    mat?.kill(S.shield[j]);
-    S.shield[j] = -1;
-    const r = broken ? unit(S.ids[j]) : null;
-    if (r) shatter(r, S);
-  }
 }
 
 function endShow(n, all) {
@@ -160,7 +168,6 @@ function endShow(n, all) {
   const S = SHOWS[n];
   if (!S.on) return;
   release(S, all);
-  dropShields(S, false);
   S.on = false;
 }
 
@@ -190,7 +197,7 @@ function begin(i, info, feel, at, wind) {
   S.t0 = at; S.step = 0; S.end = at; S.scale = feel ? wind : 1; S.dur = feel ? wind : info.dur;
   S.x = info.x; S.z = info.z; S.y = height(S.x, S.z); S.fx = info.fx; S.fz = info.fz; S.tx = info.tx; S.tz = info.tz; S.ty = height(S.tx, S.tz);
   S.r = info.r; S.len = info.len; S.rm.set(info.rm);
-  S.dark = S.wallTill = S.glintTill = S.flowTill = S.wakeTill = S.crackTill = S.tipTill = S.grassTill = S.next = 0;
+  S.dark = S.glintTill = S.flowTill = S.wakeTill = S.crackTill = S.tipTill = S.grassTill = S.next = 0;
   S.touchR = S.touchLife = 0; S.nSlot = S.nId = 0; S.flashed = false; S.turn = 0; S.color = 0;
   S.full = own || Math.min(d, dT) < 45;
   if (i === DOOM && !feel) rankDoom(S);
@@ -249,12 +256,13 @@ function play(S, a) {
   if (no >= EXTRA0) return extra(S, a, no, target, life, cx, cz, R);
   if (!mat) return;
   const gy = height(cx, cz);
+  if (no === oSLAB) return slabs(S, a, cx, cz, R, life);
   if ((no >= SMOKE0 && no < PROP0) || no === oROCK) return cloud(S, a, no, cx, gy, cz, R, life);
   clearO();
   o.x = cx; o.y = gy + T[a + cH]; o.z = cz; o.r = R; o.len = T[a + cLEN] ? S.len * T[a + cLEN] : T[a + cSIZE]; o.fx = S.fx; o.fz = S.fz;
   o.size = T[a + cSIZE] || R; o.life = life; o.color = tone(T[a + cCOLOR]); o.heat = T[a + cHEAT]; o.glow = T[a + cGLOW]; o.k = T[a + cK];
   if (no === oSTREAK && S.own) fromHand(S);
-  const slot = no < AIR0 ? mat.ground(OPS[no], o) : no < SMOKE0 ? mat.air(OPS[no], o) : mat.prop(OPS[no], o);
+  const slot = no < AIR0 ? mat.ground(OPS[no], o) : no < SMOKE0 ? mat.air(OPS[no], o) : E ? E.mizrak(o) : -1;
   kept(S, slot, life, T[a + cFOL] || (target && S.ti >= 0) ? a : -1, T[a + cHOLD]);
 }
 
@@ -285,7 +293,21 @@ function cloud(S, a, no, cx, gy, cz, R, life) {
     o.vx = co * v - s * w; o.vz = s * v + co * w; o.vy = up * (0.5 + rnd());
     o.fx = co; o.fz = s;
     o.life = life * (0.75 + rnd() * 0.45); o.seed = rnd(); o.delay = foot ? rnd() * 0.09 : 0;      // diller aynı anda kalkmaz
-    if (prop) { mat.prop('rock', o); if (big > 0.8 || rnd() < 0.35) plume(); } else mat.smoke(OPS[no], o);
+    if (prop) { E?.tas(o); if (big > 0.8 || rnd() < 0.35) plume(); } else mat.smoke(OPS[no], o);
+  }
+}
+
+/** Yerden fırlayan kırık toprak levhaları: halka boyunca dışa bakar, korla parlar, sonra yerine çöker */
+function slabs(S, a, cx, cz, R, life) {
+  if (!E) return;
+  const T = table, n = Math.min(16, Math.max(5, many(S, T[a + cN], cx, cz))), ring = R * T[a + cSPREAD], turn = rnd() * 6.283, e = ctx.camera.position;
+  for (let i = 0; i < n; i++) {
+    clearO();
+    const g = turn + (i + (rnd() - 0.5) * 0.6) / n * 6.283, q = ring * (0.92 + rnd() * 0.16);
+    o.fx = Math.sin(g); o.fz = Math.cos(g); o.x = cx + o.fx * q; o.z = cz + o.fz * q; o.y = height(o.x, o.z);
+    if (hypot(o.x - e.x, o.z - e.z) < 1.5) continue;                       // göz dibinde levha görüşü kapatır
+    o.size = T[a + cSIZE] * (0.7 + rnd() * 0.6); o.life = life * (0.8 + rnd() * 0.4); o.heat = T[a + cHEAT]; o.len = 0.30 + rnd() * 0.45; o.delay = rnd() * 0.05; o.seed = rnd();
+    kept(S, E.levha(o), o.life, -1, 0);
   }
 }
 
@@ -341,14 +363,17 @@ function extra(S, a, no, target, life, cx, cz, R) {
     case oBREATH: breath(S, a, life); return;
     case oGLEAM: if (S.own) gleam(T[a + cSIZE], life, T[a + cCOLOR]); return;
     case oEMBERS: fxEmbers(cx, cz, R * T[a + cSPREAD], T[a + cUP], S.full ? T[a + cN] : 6); return;
-    case oDARKEN: S.dark = S.own ? k : Math.min(0.5, k) * clamp01(1.3 - distTo(S.x, S.z) / 40); return;     // başkasınınki kırmızı sınırı soldurmasın
+    case oDARKEN: S.dark = S.own ? k : Math.min(0.35, k) * clamp01(1.3 - distTo(S.x, S.z) / 40); return;     // başkasınınki kırmızı sınırı soldurmasın
     case oGRASS: S.grassR = R; S.grassLife = life * 1000; S.grassTill = till + GRASS_HOLD; if (S.grassTill > S.end) S.end = S.grassTill; return;
     case oGLINT: if (!S.nId) gather(S, N_ID, false); S.color = T[a + cCOLOR]; S.glintTill = till; break;
-    case oFLOW: gather(S, N_ID, true); S.color = T[a + cCOLOR]; S.flowTill = till; break;
+    case oFLOW: gather(S, N_ID, true); S.color = T[a + cCOLOR]; S.flowTill = till; isaret.boru(S.ownerId, S.tx, S.tz, S.dur); break;
+    case oFLAG: flag(S, life, R); break;
+    case oSTOP: if (S.own || closeness(S, target) > 0.5) fxStop(k); return;
     case oWAKE: S.color = T[a + cCOLOR]; S.wakeTill = till; break;
     case oCRACKLE: S.color = T[a + cCOLOR]; S.crackTill = till; break;
     case oTIP: S.color = T[a + cCOLOR]; S.tipTill = FOREVER * 1e3; return;       // vuruşa ya da vazgeçmeye kadar
-    case oWALL: raiseWall(S, a, life); S.wallTill = till; break;
+    case oGOK: gokten(S, life, T[a + cCOLOR]); return;
+    case oWALL: S.dur = life; if (E && mat) kalkan.kur(S); break;
     case oPLANT: plant(S, life); break;
   }
   if (till > S.end) S.end = till;
@@ -394,8 +419,7 @@ function weaponGlint(r, size, color) {
 /** Dalga askere değdi: ardında ılık ışık (gövdesi örter, kenarı parlar), silahında kıvılcım */
 function touched(r, S) {
   const e = ctx.camera.position, dx = r.x - e.x, dz = r.z - e.z, d = hypot(dx, dz) || 1;
-  fxSparks('spark', r.x, r.y + r.h * 0.6, r.z, S.fx * 0.3, 0.9, S.fz * 0.3, 7, 2.6);
-  fxMotes(r.x, r.y + r.h * 0.4, r.z, 0.35, 4);
+  fxSparks('spark', r.x, r.y + r.h * 0.6, r.z, S.fx * 0.3, 0.9, S.fz * 0.3, 9, 2.6);
   if (!mat) return;
   clearO();
   o.x = r.x + dx / d * 0.42; o.z = r.z + dz / d * 0.42; o.y = r.y - 0.05; o.r = o.size = r.h * 0.36; o.len = r.h * 1.3; o.life = 0.75; o.color = S.color; o.heat = 1.5;
@@ -419,17 +443,36 @@ function tickTouch(S) {
 }
 
 const WX = 0.865, WZ = 0.503;  // rüzgârın yönü (vfx_mat.js → uWind)
-/** Sancak ve takım renginde halkası */
+const TON = { r: 0.1, g: 0.1, b: 0.1 };
+const DIREK = { cx: 1e9, cz: 1e9, x: 0.1, z: 0.1, fx: 0.1, fz: 0.1 };      // son dikilen sancak: alanın ortası, direğin yeri ve yönü
+/** Sancak: ortada büyük direk, etki alanının çevresinde krallığın küçük flamaları. Halka çizilmez: sınırı kazıklar gösterir */
 function plant(S, life) {
-  if (!mat || !(life > 0)) return;
-  clearO();
-  o.x = S.x; o.z = S.z; o.y = S.y; o.r = S.r; o.fx = S.fx; o.fz = S.fz; o.life = life; o.color = teamColor(S.ownerId); o.glow = 1; o.heat = 0; o.size = 1; o.len = 1;
-  kept(S, mat.ground('standard', o), life, -1, 0);
-  if (S.step < FOREVER) {                                      // direk atın içinde değil, önünde ve yanda; kumaş (hep rüzgâra uçar) bakışın dışına açılır
-    const right = WX * -S.fz + WZ * S.fx, along = WX * S.fx + WZ * S.fz, side = right > 0 ? 1.35 : -1.35, fwd = 2.4 + Math.max(0, -along) * 0.9;
-    o.x += S.fx * fwd - S.fz * side; o.z += S.fz * fwd + S.fx * side; o.y = height(o.x, o.z);
-  }
-  kept(S, mat.prop('banner', o), life, -1, 0);
+  if (!E || !(life > 0)) return;
+  clearO(); ton(S.ownerId, TON);
+  o.x = S.x; o.z = S.z; o.y = S.y; o.fx = -S.fx; o.fz = -S.fz; o.life = life; o.heat = 0.55; o.size = 1;
+  // Direk atın içinde değil, önünde ve solda durur (sağ elde mızrak var): bez görüşü kapatmaz, arması bakana döner. Göze yeniden girilince aynı yerde bulunur
+  const e = ctx.camera.position, eski = S.step >= FOREVER;
+  if (eski && Math.abs(DIREK.cx - S.x) + Math.abs(DIREK.cz - S.z) < 0.6) { o.x = DIREK.x; o.z = DIREK.z; o.fx = DIREK.fx; o.fz = DIREK.fz; }
+  else if (!eski || distTo(S.x, S.z) < 5) {
+    const fx = eski ? -Math.sin(fp.p.yaw) : S.fx, fz = eski ? -Math.cos(fp.p.yaw) : S.fz;
+    o.x += fx * 4.3 + fz * 2.5; o.z += fz * 4.3 - fx * 2.5; o.fx = -fx; o.fz = -fz;
+    DIREK.cx = S.x; DIREK.cz = S.z; DIREK.x = o.x; DIREK.z = o.z; DIREK.fx = o.fx; DIREK.fz = o.fz;
+  } else { const dx = e.x - o.x, dz = e.z - o.z, l = hypot(dx, dz) || 1; o.fx = dx / l; o.fz = dz / l; }
+  o.y = height(o.x, o.z);
+  let id = E.sancak(o);
+  E.boyaId(id, TON); kept(S, id, life, -1, 0);
+  const n = isaret.kaziklar(S.x, S.z, S.r, TON, life, S.step >= FOREVER, kazik);
+  for (let i = 0; i < n; i++) kept(S, kazik[i], life, -1, 0);
+}
+
+/** Borunun gösterdiği yer: toprağa saplanan krallık sancağı, dibinde kor yarıklı levhalar */
+function flag(S, life, R) {
+  if (!E || S.ti >= 0) return;                                 // hedef bir birimse onu mühür gösterir
+  clearO(); ton(S.ownerId, TON);
+  const dx = S.x - S.tx, dz = S.z - S.tz, l = hypot(dx, dz) || 1, far = distTo(S.tx, S.tz);
+  o.x = S.tx; o.z = S.tz; o.y = S.ty; o.fx = dx / l; o.fz = dz / l; o.life = life; o.heat = 1; o.size = 0.95 + Math.min(0.55, far * 0.018);
+  const id = E.sancak(o);
+  E.boyaId(id, TON); kept(S, id, life, -1, 0);
 }
 
 /** Etki alanındaki askerler (sahibin takımı; mine: yalnız kendi askerleri) → S.ids */
@@ -441,98 +484,7 @@ function gather(S, max, mine) {
     const r = near[i], dx = r.x - S.x, dz = (r.z - S.z) * LY / LX;
     if (r.id === S.unitId || r.kind === 'wolf' || r.kind === 'wolf_alpha' || dx * dx + dz * dz > S.r * S.r) continue;
     if (mine || foe ? r.owner !== S.ownerId : r.rel === 2) continue;
-    S.ids[S.nId] = r.id; S.shield[S.nId++] = -1;
-  }
-}
-
-// ---------------------------------------------------------------- Kalkan Duvarı
-
-const SHIELD_H = 0.60;         // panel ayak bileğinden omuz altına kadar (boyun ~0,7'si): yüzü örtmez
-function shieldAt(S, r) {
-  o.x = r.x + S.fx * 0.5; o.z = r.z + S.fz * 0.5; o.y = r.y;      // panel yerden yükselir
-  o.fx = S.fx; o.fz = S.fz;
-}
-
-/** Komşu iki kalkanın inişi arasındaki süre, sn */
-const wallStep = (n) => Math.min(0.035, 0.24 / n);
-const LAND = 0.12;             // sn: kalkanın yere vuruşu (vfx_mat.js → AIR_V, kind 1)
-
-/** Kalkan yere vurdu: dibinde toz ve kıvılcım */
-function landed(S, r) {
-  const x = r.x + S.fx * 0.5, z = r.z + S.fz * 0.5;
-  fxSparks('steel', x, r.y + 0.12, z, S.fx * 0.5, 0.8, S.fz * 0.5, 10, 3.6);
-  if (!mat) return;
-  clearO();
-  o.x = x - S.fx * 0.12; o.z = z - S.fz * 0.12; o.y = r.y + r.h * 0.66; o.r = o.size = 0.62; o.len = 1; o.life = 0.36; o.color = 0xf4f8ff; o.heat = 1.2;      // üst kenarında çelik parıltısı
-  mat.air('glint', o);
-  clearO();
-  o.color = tone(1); o.heat = -0.55; o.k = 1.15; o.y = r.y + 0.12;
-  for (let i = 0; i < 3; i++) {
-    const w = (i - 1) * 0.32 + (rnd() - 0.5) * 0.2;
-    o.x = x - S.fz * w; o.z = z + S.fx * w; o.vx = S.fx * 0.8 - S.fz * w * 3; o.vz = S.fz * 0.8 + S.fx * w * 3; o.vy = 0.7 + rnd() * 0.5; o.size = o.r = 0.85 + rnd() * 0.35; o.life = 0.8 + rnd() * 0.5; o.seed = rnd();
-    mat.smoke('dust', o);
-  }
-}
-
-/** Askerlerin önüne soldan sağa sırayla inen kalkanlar */
-function raiseWall(S, a, life) {
-  gather(S, Math.round(8 + 8 * V.dens), false);
-  const T = table, n = S.nId;
-  for (let i = 0; i < n; i++) { const r = unit(S.ids[i]); S.key[i] = r ? (r.x - S.x) * -S.fz + (r.z - S.z) * S.fx : 0; }
-  for (let i = 1; i < n; i++) {                                // sağ vektörü (-fz, fx) boyunca sırala
-    const key = S.key[i], id = S.ids[i];
-    let j = i - 1;
-    for (; j >= 0 && S.key[j] > key; j--) { S.key[j + 1] = S.key[j]; S.ids[j + 1] = S.ids[j]; }
-    S.key[j + 1] = key; S.ids[j + 1] = id;
-  }
-  if (!mat) return;
-  for (let i = 0; i < n; i++) {
-    const r = unit(S.ids[i]);
-    if (!r) continue;
-    clearO();
-    shieldAt(S, r);
-    o.delay = i * wallStep(n); o.life = life - o.delay; o.size = o.r = T[a + cSIZE] * r.h * 0.5; o.len = r.h * SHIELD_H; o.color = T[a + cCOLOR]; o.heat = T[a + cHEAT]; o.glow = T[a + cGLOW];
-    const s = mat.air('shield', o);
-    S.shield[i] = s >= 0 ? s : -1; S.at[i * 2] = r.x; S.at[i * 2 + 1] = r.z;
-  }
-}
-
-function shatter(r, S) {
-  fxSparks('steel', r.x + S.fx * 0.5, r.y + r.h * 0.55, r.z + S.fz * 0.5, S.fx * 0.5, 0.4, S.fz * 0.5, 7, 3);
-}
-
-function tickWall(S) {
-  if (fp.now >= S.wallTill - 30) { dropShields(S, true); S.wallTill = 0; return; }
-  if (!mat) return;
-  const T = table, a = wallRow, P = S.at;
-  if (S.turn < S.nId) {
-    const down = Math.floor(((fp.now - S.t0) / 1000 - LAND) / wallStep(S.nId)) + 1;
-    while (S.turn < S.nId && S.turn < down) { const r = S.shield[S.turn] >= 0 ? unit(S.ids[S.turn]) : null; S.turn++; if (r) landed(S, r); }
-  }
-  for (let i = 0; i < S.nId; i++) {
-    if (S.shield[i] < 0) continue;
-    const r = unit(S.ids[i]);
-    if (!r) { mat.kill(S.shield[i]); S.shield[i] = -1; continue; }
-    if (Math.abs(r.x - P[i * 2]) < 0.012 && Math.abs(r.z - P[i * 2 + 1]) < 0.012) continue;      // yerinde duran askerin kalkanına dokunma
-    P[i * 2] = r.x; P[i * 2 + 1] = r.z;
-    shieldAt(S, r);
-    o.size = o.r = T[a + cSIZE] * r.h * 0.5; o.len = r.h * SHIELD_H; o.k = 1;
-    mat.move(S.shield[i], o);
-  }
-}
-let wallRow = 0;
-
-/** Ok bir kalkanda kaldı: o kalkan parlar, kıvılcım sıçrar */
-function onArrowBlock(ev) {
-  for (let j = 0; j < N_SHOW; j++) {
-    const S = SHOWS[j];
-    if (!S.on || S.wallTill <= fp.now) continue;
-    for (let i = 0; i < S.nId; i++) if (S.ids[i] === ev.unitId && S.shield[i] >= 0) {
-      const r = unit(ev.unitId);
-      mat.hit?.(S.shield[i], 1);
-      if (r) fxSparks('steel', r.x + S.fx * 0.5, r.y + r.h * 0.6, r.z + S.fz * 0.5, S.fx * 0.6, 0.35, S.fz * 0.6, 8, 4);
-      return;
-    }
+    S.ids[S.nId++] = r.id;
   }
 }
 
@@ -596,28 +548,18 @@ function due(S, ms) {
 
 function tickSustained(S) {
   const now = fp.now;
-  if (S.wallTill > 0) tickWall(S);
   if (S.touchLife > 0) tickTouch(S);
   if (S.grassTill > now) pressGrass(S);
   if (S.glintTill > now && S.nId && due(S, now - S.t0 < WAKE ? 18 : 120)) {      // silahlarda altın parıltı
     const r = unit(S.ids[S.turn++ % S.nId]);
     if (r) {
       fxSparks('spark', r.x - Math.sin(r.yaw) * 0.25, r.y + r.h * 0.95, r.z - Math.cos(r.yaw) * 0.25, 0, 1, 0, 2, 0.9);
-      fxMotes(r.x, r.y + r.h * 0.45, r.z, 0.32, now - S.t0 < WAKE ? 3 : 1);
     }
   }
-  if (S.flowTill > now && S.nId && mat && due(S, 45)) {        // askerin silahı parlar, oradan hedefe iz akar
-    const r = unit(S.ids[S.turn++ % S.nId]);
-    if (r) {
-      if (S.turn <= S.nId * 2) { weaponGlint(r, 0.42, 0xffe6ba); fxSparks('spark', r.x, r.y + r.h * 0.9, r.z, 0, 1, 0, 3, 1.2); }
-      const dx = S.tx - r.x, dz = S.tz - r.z, d = hypot(dx, dz);
-      if (d > 1.5) {
-        clearO();
-        o.x = r.x; o.z = r.z; o.y = r.y + 0.75; o.fx = dx / d; o.fz = dz / d; o.len = Math.min(5, d * 0.6); o.r = o.size = 0.05; o.life = 0.5; o.vx = o.fx * d * 0.9; o.vz = o.fz * d * 0.9;
-        o.color = S.color; o.heat = 0.8; o.glow = 1; o.k = 0.8;
-        mat.air('streak', o);
-      }
-    }
+  if (S.flowTill > now && S.nId && mat && due(S, 45)) {        // çağrılan askerin silahı parlar; kimin çağrıldığını sırtındaki flama söyler
+    const r = S.turn < S.nId ? unit(S.ids[S.turn]) : null;
+    S.turn++;
+    if (r) { weaponGlint(r, 0.42, 0xffe6ba); fxSparks('spark', r.x, r.y + r.h * 0.9, r.z, 0, 1, 0, 3, 1.2); }
   }
   if (S.wakeTill > 0) { if (!S.turn) ram(S); if (S.wakeTill > now) { if (due(S, 30)) wake(S); } else S.wakeTill = 0; }
   if (S.crackTill > now && due(S, 55)) {
@@ -631,6 +573,9 @@ function tickSustained(S) {
   if (S.tipTill > now && due(S, 85)) charge(S);
 }
 
+/** Başkasının yarması dibimizden geçerken tozu alçak, seyrek ve kısadır: önümüzdeki askerleri örtmez. 0 dipte, 1 on iki metre ötede */
+const tozPayi = (S, x, z) => (S.own ? 1 : clamp01((distTo(x, z) - 2) / 10));
+
 /** Yarma: nalların söktüğü toprak, iki yandan arkaya akan ot ve ardında kalın toz */
 function wake(S) {
   if (!mat) return;
@@ -643,6 +588,7 @@ function wake(S) {
     o.x = v1.x + px * q + S.fx * f; o.z = v1.z + pz * q + S.fz * f; o.y = height(o.x, o.z) + 0.15;
     o.vx = px * side * (1.8 + rnd() * 1.6) + S.fx * (side ? 2.2 : -1.2); o.vz = pz * side * (1.8 + rnd() * 1.6) + S.fz * (side ? 2.2 : -1.2); o.vy = 0.8 + rnd() * 0.9;
     o.size = o.r = ((side ? 1.0 : 1.1) + rnd() * 0.8) * PUFF; o.life = side && S.own ? 0.5 + rnd() * 0.35 : 0.8 + rnd() * 0.6; o.k = side ? 1.15 : 1.1; o.seed = rnd();
+    const u = tozPayi(S, o.x, o.z); o.k *= 0.40 + 0.60 * u; o.size = o.r *= 0.68 + 0.32 * u; o.vy *= 0.45 + 0.55 * u; o.life *= 0.62 + 0.38 * u;
     mat.smoke('dust', o);
   }
   for (let i = 0; i < 2; i++) {
@@ -666,7 +612,8 @@ function ram(S) {
   const p = hit ? 1 : 0.6, cx = v1.x + S.fx * 3.2, cz = v1.z + S.fz * 3.2, q = p * closeness(S, false);
   if (q > 0.02) { fxShake(0.42 * q); fxSlam(0.4 * q); fxRumble(0.45 * q, 0.35); }
   glow(cx, height(cx, cz) + 0.8, cz, 0.55 * p, 9, 0.28, 0xffd8a0, 0, 0, S.own);
-  fxSparks('steel', x, height(x, z) + 1, z, S.fx * 0.5, 0.7, S.fz * 0.5, hit ? 26 : 6, 6);
+  if (hit && S.own) fxStop(0.055);
+  fxSparks('spark', cx, height(cx, cz) + 0.9, cz, S.fx * 0.6, 0.6, S.fz * 0.6, hit ? 22 : 6, 4.6);
   fxBlades(cx, cz, 0.9, 5.5, 4.6, S.full ? Math.round(44 * p) : 6);
   if (!mat) return;
   const n = Math.max(3, Math.round(9 * p * V.dens)), m = Math.max(4, Math.round(13 * p * V.dens));
@@ -678,10 +625,11 @@ function ram(S) {
     mat.smoke('soil', o);
   }
   clearO();
-  o.color = tone(1); o.heat = -0.5; o.k = 1.2;
+  const u = tozPayi(S, cx, cz);
+  o.color = tone(1); o.heat = -0.5; o.k = 1.2 * (0.38 + 0.62 * u);
   for (let i = 0; i < m; i++) {
     const g = (i + rnd() * 0.7) / m * 6.283, co = Math.cos(g), si = Math.sin(g), v = 3 + rnd() * 3;
-    o.x = cx + co * 0.7; o.z = cz + si * 0.7; o.y = height(o.x, o.z) + 0.3; o.vx = co * v + S.fx * 2.5; o.vz = si * v + S.fz * 2.5; o.vy = 1 + rnd() * 1.6; o.size = o.r = (1.0 + rnd() * 0.7) * PUFF; o.life = 1 + rnd() * 0.6; o.seed = rnd();
+    o.x = cx + co * 0.7; o.z = cz + si * 0.7; o.y = height(o.x, o.z) + 0.3; o.vx = co * v + S.fx * 2.5; o.vz = si * v + S.fz * 2.5; o.vy = (1 + rnd() * 1.6) * (0.4 + 0.6 * u); o.size = o.r = (1.0 + rnd() * 0.7) * PUFF * (0.66 + 0.34 * u); o.life = (1 + rnd() * 0.6) * (0.55 + 0.45 * u); o.seed = rnd();
     mat.smoke('dust', o);
   }
 }
@@ -694,6 +642,24 @@ function charge(S) {
   clearO();
   o.x = v1.x; o.y = v1.y - 0.14; o.z = v1.z; o.r = 0.05; o.size = o.len = 0.36; o.life = 0.1; o.color = S.color; o.heat = 1; o.glow = 0.8; o.k = 0.7;
   kept(S, mat.air('bolt', o), 0.1, -1, 1);
+}
+
+/**
+ * Ulti toplanırken gök mızrağa iner: ince, dallı bir yıldırım kaldırılan mızrağın ucunda biter, ikincisi önde uzağa düşer; sapta kıvılcım gezer.
+ * Kendi ucumuz gözden bir iki metre ötededir: şimşek orada kalın bir direk gibi görünmesin diye uzaklıkla inceltilir.
+ */
+function gokten(S, life, color) {
+  tipOf(S);
+  if (S.own) { Z.till = Math.max(Z.till, fp.now + 420); Z.next = 0; Z.color = color; }
+  fxSparks('steel', v1.x, v1.y, v1.z, 0, 0.5, 0, 14, 3.2);
+  if (!mat) return;
+  const d = near3(v1, ctx.camera.position);
+  clearO();
+  o.x = v1.x; o.y = v1.y; o.z = v1.z; o.r = Math.min(0.34, 0.016 + d * 0.020); o.size = o.len = 15; o.life = life; o.color = color; o.heat = 1; o.glow = 1;
+  kept(S, mat.air('bolt', o), life, -1, 0);
+  if (!S.own) return;
+  o.x = S.x + S.fx * 13 - S.fz * 4.5; o.z = S.z + S.fz * 13 + S.fx * 4.5; o.y = height(o.x, o.z); o.r = 0.42; o.size = o.len = 19; o.delay = 0.05; o.seed = rnd();
+  kept(S, mat.air('bolt', o), life + 0.05, -1, 0);
 }
 
 // Gök Mızrağı deldiğinin çok ötesine saplanır: bize değdiğinde patlaması çoğu kez arkamızda kalır ve görülmezdi. Değdiği an
@@ -814,57 +780,18 @@ function pressGrass(S) {
 
 // ---------------------------------------------------------------- tehlike sınırı
 
-function dropTele(q) {
-  if (q.slot >= 0 && fp.now < q.end) mat?.kill(q.slot);
-  q.on = false; q.slot = -1;
-}
-
-/** Birimin sınırı kalkar; i < 0: hangi yetenek olursa olsun */
-function clearTele(unitId, i) {
-  for (let j = 0; j < N_TELE; j++) { const q = TELES[j]; if (q.on && q.unitId === unitId && (i < 0 || q.id === i)) dropTele(q); }
-}
-
-function teleO(q, foe) {
-  clearO();
-  o.x = q.x; o.z = q.z; o.y = height(q.x, q.z); o.r = q.r; o.size = q.r; o.len = q.len; o.fx = q.fx; o.fz = q.fz; o.color = foe ? COLORS.foe : COLORS.gold; o.glow = 1;
-}
+/** Birimin sınırı kalkar. vuruldu: vuruş oldu, mühürler parlayıp kırılır; değilse vazgeçildi */
+const clearTele = (unitId, vuruldu) => isaret.kapat(unitId, vuruldu);
 
 function addTele(ev, i) {
-  clearTele(ev.unitId, -1);
-  const x = lx2x(ev.x), z = ly2z(ev.y), life = Math.max(0.1, (ev.ms || 0) / 1000 + 0.05);     // sınır vuruş anında dolar
-  if (!mat || distTo(x, z) > FAR) return;
-  let q = null;
-  for (let j = 0; j < N_TELE; j++) if (!TELES[j].on) { q = TELES[j]; break; }
-  if (!q) { q = TELES[0]; for (let j = 1; j < N_TELE; j++) if (TELES[j].end < q.end) q = TELES[j]; dropTele(q); }
-  const foe = isFoe(ev.ownerId);
-  q.on = true; q.unitId = ev.unitId; q.id = i; q.end = fp.now + life * 1000; q.x = x; q.z = z; q.fx = 0; q.fz = -1;
+  if (i === BANNER) return;                                    // vurmaz: alanını dikilen flamalar gösterir
+  const x = lx2x(ev.x), z = ly2z(ev.y), q = TELE;
+  if (!mat || !E || distTo(x, z) > FAR) return;
+  q.unitId = ev.unitId; q.x = x; q.z = z; q.fx = 0; q.fz = -1;
   if (ev.fx || ev.fy) setDir(q, ev.fx, ev.fy);
-  q.lane = ev.lm > 0; q.len = q.lane ? ev.lm : 0;
-  q.r = q.lane ? (cfgOf(i)?.widthM || 0.9) : ev.rm || 4;
-  teleO(q, foe);
-  if (ev.unitId === fp.heroId) o.k = 0.6;                      // kendi sınırımızın dolgusu görüşü boyamasın
-  o.life = life;
-  q.slot = mat.ground(q.lane ? (foe ? 'laneFoe' : 'laneFriend') : foe ? 'teleFoe' : 'teleFriend', o) ?? -1;
+  q.len = ev.lm > 0 ? ev.lm : 0; q.r = ev.rm || 4;
+  isaret.sinir(q, i, isFoe(ev.ownerId), ev.ms || 0);
 }
-
-/** Hazırlıkta kayan komutanın sınırı onu izler; süresi dolan kalkar */
-function tickTeles() {
-  for (let j = 0; j < N_TELE; j++) {
-    const q = TELES[j];
-    if (!q.on) continue;
-    if (fp.now >= q.end) { q.on = false; q.slot = -1; continue; }
-    if (q.lane || q.slot < 0) continue;
-    const own = q.unitId === fp.heroId, r = own ? fp.p : unit(q.unitId);
-    if (!r) { if (!own) dropTele(q); continue; }               // öldü ya da görünmüyor
-    const dx = r.x - q.x, dz = r.z - q.z, l2 = dx * dx + dz * dz;
-    if (l2 < 0.0025 || l2 > 9) continue;
-    q.x = r.x; q.z = r.z;
-    teleO(q, isFoeTele(q));
-    if (own) o.k = 0.6;
-    mat.move(q.slot, o);
-  }
-}
-const isFoeTele = (q) => q.unitId !== fp.heroId && unit(q.unitId)?.rel === 2;
 
 // ---------------------------------------------------------------- olaylar
 
@@ -886,7 +813,7 @@ function onDenied(_, id) {
   const i = id ? IDX[id] : undefined;
   if (i === undefined || !P.on[i]) return;
   forget(i, true);
-  clearTele(fp.heroId, i);
+  clearTele(fp.heroId, false);
 }
 
 function onThrow(e) { const i = IDX[e.id]; if (i !== undefined) P.rel[i] = fp.now; }
@@ -895,14 +822,14 @@ function onThrow(e) { const i = IDX[e.id]; if (i !== undefined) P.rel[i] = fp.no
 function cancelOwn(i) {
   if (P.on[i] && P.have[i]) return;                            // vuruş sunucuda çoktan oldu: oynasın
   forget(i, true);
-  clearTele(fp.heroId, i);
+  clearTele(fp.heroId, false);
   cancelEv.id = IDS[i];
   emit('castCancel', cancelEv);
 }
 
 function onEvent(ev) {
   if (fp.mode === MODE.RTS) return;
-  if (ev.type === 'arrowBlock') { onArrowBlock(ev); return; }
+  if (ev.type === 'arrowBlock' || ev.type === 'proj' || ev.type === 'melee') { kalkan.olay(ev); return; }
   if (ev.type === 'death') { onDeath(ev); return; }
   if (ev.type === 'cast' || ev.type === 'castEnd') {
     const i = IDX[ev.ab], own = ev.unitId === fp.heroId;
@@ -914,7 +841,7 @@ function onEvent(ev) {
       dropFeel(ev.unitId, true);
       begin(i, tmp, true, fp.now, Math.max(0.05, (ev.ms || 0) / 1000));
     } else if (own) cancelOwn(i);
-    else { clearTele(ev.unitId, i); dropFeel(ev.unitId, true); }
+    else { clearTele(ev.unitId, false); dropFeel(ev.unitId, true); }
     return;
   }
   const i = IDX[ev.type];
@@ -926,7 +853,7 @@ function onEvent(ev) {
     return;
   }
   dropFeel(ev.unitId, false);
-  clearTele(ev.unitId, i);
+  clearTele(ev.unitId, true);
   readEvent(tmp, ev, i);
   strikeShow(i, tmp);
   if (i === SPEAR) jolt(tmp);
@@ -935,7 +862,7 @@ function onEvent(ev) {
 /** Ölenin hazırlığı ve sınırı kalkar; ultinin henüz yarılmamış halkaları çizilmez (sunucu da vurmaz) */
 function onDeath(ev) {
   if (ev.id === undefined || ev.id === fp.heroId) return;
-  for (let j = 0; j < N_TELE; j++) if (TELES[j].on && TELES[j].unitId === ev.id) dropTele(TELES[j]);
+  clearTele(ev.id, false);
   for (let j = 0; j < N_SHOW; j++) {
     const S = SHOWS[j];
     if (!S.on || S.unitId !== ev.id) continue;
@@ -1028,7 +955,7 @@ function strikeOwn(i) {
   const g = got[i], C = fp.c.cast;
   endShow(P.show[i], false);
   P.show[i] = -1; P.on[i] = P.have[i] = 0;
-  clearTele(fp.heroId, i);
+  clearTele(fp.heroId, true);
   if (i === WARCRY || i === SHIELD || i === RALLY || i === BREACH) { g.x = fp.p.x; g.z = fp.p.z; if (i === WARCRY || i === SHIELD) { g.tx = g.x; g.tz = g.z; } }
   if (C.id === IDS[i]) C.struck = true;
   strikeEv.id = IDS[i]; strikeEv.x = i === SPEAR ? g.tx : g.x; strikeEv.z = i === SPEAR ? g.tz : g.z; strikeEv.fx = g.fx; strikeEv.fz = g.fz; strikeEv.r = g.r;
@@ -1051,7 +978,7 @@ function tickOwn() {
       P.dust[i] = 1;
       lateDust();
     }
-    if (now > ready + GIVE_UP) { forget(i, true); clearTele(fp.heroId, i); }
+    if (now > ready + GIVE_UP) { forget(i, true); clearTele(fp.heroId, false); }
   }
 }
 
@@ -1098,6 +1025,7 @@ function followTarget(S) {
   const r = unit(S.ti);
   if (!r) { S.ti = -1; return; }
   S.tx = r.x; S.tz = r.z; S.ty = r.y;
+  if (S.id === RALLY && S.flowTill > 0) { isaret.damgala(S.ti, isFoe(S.ownerId)); isaret.boru(S.ownerId, r.x, r.z, Math.max(0, S.dur - (fp.now - S.t0) / 1000)); }
 }
 
 function tickScreen(dark) {
@@ -1127,8 +1055,8 @@ function tickScreen(dark) {
 }
 
 function reset() {
-  for (let n = 0; n < N_SHOW; n++) { const S = SHOWS[n]; S.on = false; S.nSlot = S.nId = 0; S.shield.fill(-1); S.wallTill = 0; }
-  for (let j = 0; j < N_TELE; j++) { TELES[j].on = false; TELES[j].slot = -1; }
+  for (let n = 0; n < N_SHOW; n++) { const S = SHOWS[n]; S.on = false; S.nSlot = S.nId = 0; }
+  kalkan.temizle(); isaret.temizle();
   for (let j = 0; j < N_STD; j++) { STDS[j].owner = null; STDS[j].show = -1; STDS[j].until = -1; }
   P.on.fill(0); P.have.fill(0); P.fresh.fill(0); P.show.fill(-1);
   for (let i = 0; i < N_GLOW; i++) if (GLOWS[i].on) dropGlow(GLOWS[i]);
@@ -1136,7 +1064,7 @@ function reset() {
   V.flash = V.flashEnd = V.fade = V.shock = 0; V.dirty = false; V.still = -1;
   Z.till = Z.next = 0;
   fresh = true;
-  mat?.killAll();
+  mat?.killAll(); E?.temizle();
   if (ctx?.post) { ctx.post.flash = ctx.post.fade = ctx.post.shock = ctx.post.shockR = 0; }
 }
 
@@ -1146,38 +1074,42 @@ export default {
   name: 'vfx',
   /** Geliştirme ve ölçüm için: süren gösterim ve sınır sayısı, düşman mızrağının yıldırımı, çizim çağrısı */
   get stats() {
-    let shows = 0, teles = 0;
+    let shows = 0;
     for (let n = 0; n < N_SHOW; n++) shows += SHOWS[n].on ? 1 : 0;
-    for (let n = 0; n < N_TELE; n++) teles += TELES[n].on ? 1 : 0;
-    return { shows, teles, jolt: Z.till > fp.now, calls: mat ? mat.calls : 0, mat: !!mat };
+    return { shows, ...isaret.durum(), kalkan: kalkan.durum(), esya: E ? E.say : -1, jolt: Z.till > fp.now, calls: (mat ? mat.calls : 0) + (E ? E.calls : 0), mat: !!mat };
   },
 
   async init(c) {
     ctx = c;
     calm = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-reduced-motion: reduce)') : null;
     ({ table, from, count } = compile());
-    for (let k = 0; k < count[SHIELD * 2 + 1]; k++) { const a = (from[SHIELD * 2 + 1] + k) * W; if (table[a + cOP] === oWALL) wallRow = a; }
-    const [atlas, crack, props] = await Promise.all([
-      quiet(loadTexture('assets/fp/vfx_atlas.webp')), quiet(loadTexture('assets/fp/vfx_crack.webp')), quiet(loadPack('assets/fp/vfx_props.kfp')),
+    const yol = 'assets/fp/vfx_esya', [atlas, crack, paket, base, nrm, orm, maske] = await Promise.all([
+      quiet(loadTexture('assets/fp/vfx_atlas.webp')), quiet(loadTexture('assets/fp/vfx_crack.webp')), quiet(loadPack(`${yol}.kfp`)),
+      quiet(loadTexture(`${yol}_base.webp`)), quiet(loadTexture(`${yol}_nrm.webp`)), quiet(loadTexture(`${yol}_orm.webp`)), quiet(loadTexture(`${yol}_maske.webp`)),
     ]);
     textures = [atlas, crack];
     try {
       const { createFx } = await import('./vfx_mat.js');
-      mat = await createFx(c, { atlas, crack, props });
+      mat = await createFx(c, { atlas, crack });
       if (mat.group && !mat.group.parent) c.root.add(mat.group);
     } catch (e) { mat = null; console.warn('[fp] vfx_mat kurulamadı, yetenekler görüntüsüz:', e?.stack || e); }
+    try {
+      const { createEsya } = await import('./vfx_esya.js');
+      E = paket && base && nrm && orm && maske ? await createEsya(c, { paket, base, nrm, orm, maske }) : null;
+    } catch (e) { E = null; console.warn('[fp] vfx_esya kurulamadı, yetenek eşyası çizilmez:', e?.stack || e); }
+    kalkan.baslat(c, mat, E, ton); isaret.baslat(c, mat, E, ton);
   },
 
   /** Her tür bir kez gizli çizilir: gölgelendiriciler ve dokular ilk yetenekten önce ekran kartında hazır olur (provada çizilir) */
-  async warm() { mat?.show(true); },
+  async warm() { mat?.show(true); E?.goster(true); },
 
   enter() {
-    mat?.show(false);
+    mat?.show(false); E?.goster(false);
     reset();
     offs = [on('ability', onAbility), on('abilityThrow', onThrow), on('denied', onDenied), on('event', onEvent)];
   },
 
-  onState(st) { if (fp.mode !== MODE.RTS && offs.length) syncStds(st); },
+  onState(st) { if (fp.mode !== MODE.RTS && offs.length) { syncStds(st); isaret.paket(st); kalkan.paket(st); } },
 
   update(c) {
     ctx = c;
@@ -1185,11 +1117,14 @@ export default {
       const q = c.quality;
       V.dens = q?.min ? 0.25 : DENS[q?.tier] || 1;
       tickOwn();
-      tickTeles();
       tickScreen(tickShows());
       tickJolt();
       tickGlows();
+      isaret.guncelle();
+      kalkan.guncelle();
+      E?.update();
     }
+    E?.gonder();
     mat?.update(c);
   },
 
@@ -1201,8 +1136,9 @@ export default {
 
   dispose() {
     reset();
-    mat?.dispose();
-    mat = null;
+    mat?.dispose(); E?.dispose();
+    mat = E = null;
+    kalkan.baslat(ctx, null, null, ton); isaret.baslat(ctx, null, null, ton);
     for (const t of textures) t?.dispose();
     textures = [];
   },

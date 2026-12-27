@@ -753,7 +753,6 @@ export default {
 
   _clearHold() {
     this.holdState = null;
-    this.holdRing?.clear().setVisible(false);
   },
 
   startEdit(p, tool = 0) {
@@ -1039,7 +1038,6 @@ export default {
     const w1 = cam.getWorldPoint(ex, ey);
     const x0 = Math.min(w0.x, w1.x), x1 = Math.max(w0.x, w1.x);
     const y0 = Math.min(w0.y, w1.y), y1 = Math.max(w0.y, w1.y);
-    const bw = x1 - x0, bh = y1 - y0;
 
     this.demolishPreviewIds.clear();
     let count = 0, rfG = 0, rfW = 0;
@@ -1056,27 +1054,7 @@ export default {
     }
     this.syncDemolishVisuals();
 
-    const g = this.selBoxGfx;
-    if (!g) return;
-    const invZ = 1 / Math.max(0.14, cam.zoom);
-    g.clear().setVisible(true);
-    g.fillStyle(count > 0 ? 0xef4444 : 0xf97316, count > 0 ? 0.14 : 0.08);
-    g.fillRect(x0, y0, bw, bh);
-    g.lineStyle(2.4 * invZ, 0x070d14, 0.48);
-    g.strokeRect(x0, y0, bw, bh);
-    g.lineStyle(1.6 * invZ, count > 0 ? 0xff7a66 : 0xfdba74, 0.94);
-    g.strokeRect(x0, y0, bw, bh);
-
-    const br = Math.min(14 * invZ, bw * 0.35, bh * 0.35);
-    g.lineStyle(2.8 * invZ, 0xffe4dc, 1);
-    const drawCorner = (cx, cy, dx, dy) => {
-      g.beginPath(); g.moveTo(cx, cy + dy * br); g.lineTo(cx, cy); g.lineTo(cx + dx * br, cy); g.strokePath();
-    };
-    drawCorner(x0, y0, 1, 1);
-    drawCorner(x1, y0, -1, 1);
-    drawCorner(x0, y1, 1, -1);
-    drawCorner(x1, y1, -1, -1);
-
+    // Kutuyu emir.js → _kutu çizer
     const html = count > 0
       ? `${BOX_SVG.recycle} ${count} Yapı <span class="sb-sep">·</span> <span class="sb-refund">+${rfG}A +${rfW}O</span>`
       : `${BOX_SVG.recycle} Yapıları kutu içine al`;

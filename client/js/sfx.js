@@ -20,22 +20,22 @@ const MIN_GAP_MS = {           // aynı efektin iki çalınışı arasındaki en
   click: 45, select: 60, deny: 220, coin: 900, bow: 120, sword: 110, wolfBite: 160,
   spawn: 350, death: 160, crumble: 300, order: 90, build: 150, upgrade: 200,
   clash: 150, shield: 170, grunt: 650, volley: 900, warcry: 2500,
-  spear: 250, banner: 400, doom: 500, doomCharge: 700,
+  spear: 250, banner: 400, doom: 500, doomCharge: 700, quake: 400, breach: 400, slam: 300, heavy: 420,
 };
-const MAX_PER = { bow: 2, volley: 1, clash: 2, shield: 2, grunt: 1, warcry: 1, spear: 2, banner: 1, doom: 2, doomCharge: 2 };
+const MAX_PER = { bow: 2, volley: 1, clash: 2, shield: 2, grunt: 1, warcry: 1, spear: 2, banner: 1, doom: 2, doomCharge: 2, quake: 2, breach: 2, slam: 1, heavy: 2 };
 const GAIN = {                 // efekt başına ince ayar (genel denge)
   click: 0.75, cardOpen: 0.8, select: 0.7, order: 0.8, build: 0.95, upgrade: 0.95, towerTap: 0.75,
   deny: 0.7, attack: 0.9, reveal: 0.85, coin: 0.5, bow: 0.55, sword: 0.5, wolfBite: 0.55,
   wolfHowl: 0.7, wolfPackHowl: 0.75, denCollapse: 0.85, spawn: 0.6, death: 0.5, crumble: 0.7,
   victory: 1.0, defeat: 1.0, season: 0.85,
   clash: 0.55, shield: 0.6, grunt: 0.45, volley: 0.7, warcry: 0.55,
-  spear: 0.5, banner: 0.55, doom: 0.75, doomCharge: 0.42,
+  spear: 0.5, banner: 0.55, doom: 0.75, doomCharge: 0.42, quake: 0.66, breach: 0.5, slam: 0.5, heavy: 0.34,
 };
 // Komutan gözündeyken (fp/audio.js) savaş sesleri üç boyutlu çalınır: 2B karşılıkları susar
 const FP_OWNS = new Set(['attack', 'bow', 'sword', 'clash', 'shield', 'grunt', 'volley', 'death', 'warcry', 'horn', 'crumble', 'spawn',
-  'wolfBite', 'wolfHowl', 'wolfPackHowl', 'denCollapse', 'spear', 'banner', 'doom', 'doomCharge']);
+  'wolfBite', 'wolfHowl', 'wolfPackHowl', 'denCollapse', 'spear', 'banner', 'doom', 'doomCharge', 'quake', 'breach', 'slam', 'heavy']);
 const FP_MUSIC = 0.65;         // birinci şahısta müzik geri çekilir
-const DUCK = { attack: 0.55, victory: 0.35, defeat: 0.35, denCollapse: 0.7, wolfPackHowl: 0.7, doom: 0.45 };
+const DUCK = { attack: 0.55, victory: 0.35, defeat: 0.35, denCollapse: 0.7, wolfPackHowl: 0.7, doom: 0.45, quake: 0.7 };
 
 let ctx = null;
 let master = null, sfxBus = null, musicBus = null;
@@ -155,6 +155,52 @@ function synthAbilities() {
         ix.sfx[name] = 1;
       }
     };
+  });
+}
+
+// ---------------------------------------------------------------- vuruş sesleri
+// Yer Sarsan Darbe, Yarma, kalkanın yere vuruşu, komutanın ağır vuruşu: kayıt yok, bir kez üretilir (~40 ms, boşta). Hepsi topraktır: tok
+// gövde + kopan toprak + düşen parça; çelik, ok, insan sesi yoktur. Vuruş kaydın ilk örneğindedir: görüntünün darbe karesiyle aynı anda duyulur.
+function vurusUret() {
+  const SR = 44100;
+  let n = 7919;
+  const r = () => { n = Math.imul(n ^ (n >>> 15), 0x2c1b3c6d) + 0x6d2b79f5 | 0; return ((n ^ (n >>> 14)) >>> 0) / 4294967296; };
+  /** Perdesi düşen tok gövde */
+  const govde = (o, at, f0, f1, tau, g) => {
+    let ph = 0;
+    for (let i = Math.round(at * SR), t = 0; i < o.length; i++, t += 1 / SR) { ph += (f1 + (f0 - f1) * Math.exp(-t / (tau * 0.28))) / SR; const e = Math.exp(-t / tau); if (e < 1e-3) break; o[i] += Math.sin(6.28318 * ph) * e * Math.min(1, t * 900) * g; }
+  };
+  /** Süzülmüş gürültü: lo-hi Hz arası, env(t) zarfıyla */
+  const hisirti = (o, at, sure, lo, hi, env, g) => {
+    const a = 1 - Math.exp(-6.28318 * hi / SR), b = 1 - Math.exp(-6.28318 * lo / SR);
+    let p = 0, p2 = 0, q = 0;
+    for (let i = Math.round(at * SR), s = Math.min(o.length, i + Math.round(sure * SR)), t = 0; i < s; i++, t += 1 / SR) { p += (r() * 2 - 1 - p) * a; p2 += (p - p2) * a; q += (p2 - q) * b; o[i] += (p2 - q) * env(t) * g; }
+  };
+  const son = (tau) => (t) => Math.min(1, t * 700) * Math.exp(-t / tau);
+  /** Yere düşen topaklar: seyrelen kısa tıkırtı */
+  const dokul = (o, at, sure, adet, g) => { for (let i = 0; i < adet; i++) { const u = Math.pow(r(), 0.7), f = 260 + 520 * r(); hisirti(o, at + u * sure, 0.05, f * 0.5, f * 2, son(0.008 + 0.012 * r()), g * (1 - 0.7 * u) * (0.4 + r())); govde(o, at + u * sure, f, f * 0.6, 0.012, g * 0.12 * (1 - u)); } };
+  const yap = (sure, is, tepe) => {
+    const o = new Float32Array(Math.round(sure * SR));
+    is(o);
+    let m = 0; for (let i = 0; i < o.length; i++) { o[i] = Math.tanh(o[i]); m = Math.max(m, Math.abs(o[i])); }
+    const k = tepe / m, w = Math.round(0.03 * SR); for (let i = 0; i < o.length; i++) o[i] *= k * Math.min(1, (o.length - i) / w);
+    return o;
+  };
+  return {
+    quake: yap(1.7, (o) => { govde(o, 0, 150, 34, 0.34, 1.5); govde(o, 0.004, 260, 90, 0.05, 0.8); hisirti(o, 0, 0.12, 500, 5200, son(0.02), 2.6); hisirti(o, 0, 1.1, 60, 900, son(0.2), 4.2); govde(o, 0.075, 96, 38, 0.2, 0.7); hisirti(o, 0.075, 0.6, 120, 1700, son(0.09), 2.6); dokul(o, 0.28, 1.1, 34, 2.4); }, 0.92),
+    // Yarma: yarım saniye boyunca açılan toprak, sonunda yığılma
+    breach: yap(1.5, (o) => { govde(o, 0, 120, 46, 0.12, 0.9); hisirti(o, 0, 0.62, 90, 1500, (t) => Math.min(1, t * 60) * (0.55 + 0.9 * t) * (0.7 + 0.3 * Math.sin(t * 78)) * Math.min(1, Math.max(0, (0.6 - t) * 12)), 3.4); hisirti(o, 0, 0.6, 1200, 5000, (t) => Math.min(1, t * 40) * 0.5 * Math.max(0, 1 - t / 0.6), 0.9); for (let k = 0; k < 6; k++) govde(o, 0.05 + k * 0.078, 92, 52, 0.045, 0.55 + 0.05 * k); govde(o, 0.5, 130, 38, 0.24, 1.3); hisirti(o, 0.5, 0.7, 70, 1200, son(0.13), 3.6); dokul(o, 0.62, 0.75, 20, 2.0); }, 0.88),
+    slam: yap(0.75, (o) => { govde(o, 0, 170, 52, 0.12, 1.4); hisirti(o, 0, 0.05, 700, 4200, son(0.01), 2.0); hisirti(o, 0, 0.4, 90, 1100, son(0.07), 3.0); dokul(o, 0.1, 0.45, 9, 1.4); }, 0.85),
+    heavy: yap(0.42, (o) => { govde(o, 0, 140, 58, 0.075, 1.3); hisirti(o, 0, 0.035, 500, 2600, son(0.007), 1.6); hisirti(o, 0, 0.25, 80, 800, son(0.045), 2.4); }, 0.8),
+  };
+}
+
+function vurusSesleri() {
+  if (buffers.has('quake_0') || !ctx) return;
+  loadIndex().then((ix) => {
+    const U = vurusUret();
+    ix.sfx ||= {};
+    for (const ad in U) { const b = ctx.createBuffer(1, U[ad].length, 44100); b.copyToChannel(U[ad], 0); buffers.set(ad + '_0', b); ix.sfx[ad] = 1; }
   });
 }
 
@@ -506,6 +552,7 @@ export function unlockAudio() {
     unlocked = true;
     setTimeout(preloadAll, 0);      // ilk tıklamanın karesi beklemesin
     setTimeout(synthAbilities, 2500);
+    setTimeout(() => (window.requestIdleCallback || setTimeout)(vurusSesleri), 3200);
   }
   startMusic();
 }
@@ -562,6 +609,10 @@ export const sfx = {
   banner: () => play('banner'),           // sancak dikildi
   doom: () => play('doom'),               // Kıyamet Darbesi: üç dalga tek kayıtta
   doomCharge: () => play('doomCharge'),   // ultinin 1,1 sn'lik hazırlığı
+  quake: () => play('quake', index?.sfx?.quake ? 'quake' : 'crumble'),       // Yer Sarsan Darbe: gövde, yarılan toprak, dökülen parça
+  breach: () => play('breach', index?.sfx?.breach ? 'breach' : 'attack'),    // Yarma: yarım saniye süren toprak, sonunda yığılma
+  slam: () => play('slam', index?.sfx?.slam ? 'slam' : 'shield'),            // komutanın kalkanı yere vurdu
+  heavy: () => play('heavy'),             // komutanın ağır vuruşu: kısık, tok
 };
 
 // Tarayıcılar sesi ancak bir kullanıcı hareketinden sonra açar. Yalnız belirli düğmelere bağlı kalmasın:

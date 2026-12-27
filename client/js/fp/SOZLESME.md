@@ -109,6 +109,7 @@ istemci aynı `config.heroControl` değerleriyle öngörür ve yumuşakça düze
 ## 8. Kontroller
 Fare: bakış · WASD/oklar: hareket · Shift: koşu (dayanıklılık) · Sol tık: 3 vuruşluk kombo · Sağ tık basılı: kalkan; darbeden hemen önce basılırsa savuşturma ·
 Kalkan açıkken sol tık: ağır saldırı · Q E R F G: yetenek (`fp.in.skill`, tek kare dolu; tablo `AGENTS_CONTRACT.md` §2) ·
+G basılı: hücum hattı, bırakınca hücum, sağ tık vazgeçer, kısa dokunuş hemen atar (`skills.js → nisan.yarma`, en çok 4 sn) · V basılı: mızrak nişanı, bırakınca fırlatır, sağ tık vazgeçer ·
 C ve 1–7: ordu emri (`fp.in.orderEdge`) · T: emri alacak sınıf · Tab: imleç (`fp.in.tactical`; bakış ve silah durur, yürüyüş sürer, düğmeler tıklanır) · `[` `]`: fare hızı · ESC: kuşbakışına dön (E artık çıkış değil). Komutanın silahı mızrak ve kalkandır (2B modeliyle aynı), atlıdır.
 
 ## 9. Dosya sahipliği (eski; geçerlisi `AGENTS_CONTRACT.md` §5)

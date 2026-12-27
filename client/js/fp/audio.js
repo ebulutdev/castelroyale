@@ -57,6 +57,7 @@ const MIX = {
   bow: [1.1, 2, 0.45], clash: [1.5, 3, 0.55], shield: [1.6, 2, 0.5], grunt: [1.3, 2, 0.45], death: [1.7, 2, 0.6], warcry: [2.2, 2, 0.95, 2.5], horn: [0.5, 1, 0.9, 4],
   // yetenekler (hornCall: boru kaydı, iki notası üst üste binebilsin diye ayrı ad)
   gasp: [0.5, 1, 0.8], roarWave: [0.95, 2, 1, 4], scrape: [0.55, 1, 0.8], wallClose: [0.95, 2, 1, 2.5], wallOpen: [0.5, 1, 0.6, 1.5], ping: [0.3, 2, 0.4],
+  kalkanVur: [0.95, 2, 1, 2.5], kalkanOk: [0.72, 3, 0.75, 1.2], kalkanDarbe: [0.85, 3, 0.9, 1.5], muhur: [0.5, 3, 0.7], gerilim: [0.5, 1, 0.8],
   hornCall: [0.85, 2, 1, 4], gallop: [0.75, 2, 0.95, 1.5], coneWind: [0.85, 2, 1, 2], quakeWind: [0.65, 2, 0.95, 2], quakeHit: [1.15, 2, 1, 4],
   spearCharge: [0.5, 2, 0.9, 2], spearThrow: [0.8, 2, 1, 2], spearHit: [1.1, 2, 1, 4], cloth: [0.55, 2, 0.8, 1.5], bannerPlant: [0.95, 2, 1, 2.5], flap: [0.32, 2, 0.25, 1.2],
   ultReady: [0.75, 1, 1], doomStorm: [0.95, 2, 1, 8], doomHit: [1.5, 2, 1, 8],
@@ -459,8 +460,8 @@ const WIND_SEC = { quake: 0.35, spear: 0.3, banner: 0.3, doom: 1.1 };      // ha
 let humAt = 0;                     // mızrak omuza alındı (fp.now); 0: uğultu yok
 let ultWas = -1;                   // göstergenin son hâli; -1: girişten sonra ilk okuma ses çıkarmaz
 let pingAt = 0;
-const flags = [], walls = [];      // dikili sancaklar ve bitecek duvarlar: sabit yuvalar
-for (let i = 0; i < 8; i++) { flags.push({ until: 0, next: 0, x: 0, y: 0, z: 0 }); walls.push({ at: 0, own: false, x: 0, y: 0, z: 0 }); }
+const flags = [];                  // dikili sancaklar: sabit yuvalar
+for (let i = 0; i < 8; i++) flags.push({ until: 0, next: 0, x: 0, y: 0, z: 0 });
 
 /** Hazırlık kaydı, vuruşa kalan süreye (sn) oturtulur */
 const fit = (id, left) => (left > 0 ? clamp(WIND_SEC[id] / left, 0.7, 1.6) : 1);
@@ -501,7 +502,7 @@ const OWN_HIT = {
   doom() { desk.unduck(0.012); desk.own('doomHit', 1); desk.own('grunt', 0.9, 0, 0.72); },
 };
 
-/** Süren izler: sancağın seyrek şaklaması, süresi dolan duvarın dağılması; gösterge ve uğultunun bekçiliği */
+/** Süren izler: sancağın seyrek şaklaması; gösterge ve uğultunun bekçiliği */
 function trails() {
   const now = fp.now, c = fp.c;
   if (ultWas >= 0 && ultWas < ULT_MAX && c.ult >= ULT_MAX) desk.own('ultReady', 1);
@@ -512,12 +513,11 @@ function trails() {
     else humOff();
   }
   for (let i = 0; i < flags.length; i++) {
-    const f = flags[i], w = walls[i];
+    const f = flags[i];
     if (f.until && now >= f.next) {
       if (now >= f.until) f.until = 0;
       else { f.next = now + 700 + Math.random() * 1300; desk.play('flap', f.x, f.y, f.z, 0.6 + Math.random() * 0.4, 0.9 + Math.random() * 0.2); }
     }
-    if (w.at && now >= w.at) { w.at = 0; if (w.own) desk.own('wallOpen', 1); else desk.play('wallOpen', w.x, w.y, w.z); }
   }
 }
 
@@ -610,6 +610,20 @@ const HANDLERS = {
     release();
     stir(fp.p.x, fp.p.z, 1);
   },
+  // Kalkan Duvarı'nın gerçek eşyası (vfx_kalkan.js): kalkan yere indiği, ok saplandığı karede
+  kalkan(k) {
+    const g = clamp(k.k || 1, 0.2, 1.3);
+    if (k.tur === 'vur') { if (k.own) desk.own('kalkanVur', g); else desk.play('kalkanVur', k.x, k.y, k.z, g); }
+    else if (k.tur === 'ok') desk.play('kalkanOk', k.x, k.y, k.z, g, 0.94 + Math.random() * 0.12);
+    else if (k.tur === 'darbe') desk.play('kalkanDarbe', k.x, k.y, k.z, g, 0.94 + Math.random() * 0.12);
+    else if (k.tur === 'sok') { if (k.own) desk.own('wallOpen', g); else desk.play('wallOpen', k.x, k.y, k.z, g); }
+  },
+  // Nişan ve mühür (vfx_isaret.js)
+  isaret(k) {
+    if (k.tur === 'nisan') desk.own('gerilim', 1, 0.12);
+    else if (k.tur === 'muhur') desk.play('muhur', k.x, k.y, k.z, clamp(k.k || 1, 0.2, 1.2), 0.95 + Math.random() * 0.1);
+    else if (k.tur === 'vazgec') desk.own('armor', 0.6, 0.1, 0.92);
+  },
   castCancel(a) { dropCast(a.id); },
   armyOrder(o) {
     if (o.order === 'charge') { desk.own('horn', 0.95, 0, 1.12); desk.own('warcry', 0.72, 0, 1.04, 0.08); }
@@ -699,13 +713,7 @@ const WORLD = {
   castEnd(e) { if (!mineIs(e.unitId)) desk.cut(e.ab, e.unitId, 0.09); },
   warcry(e) { if (!mineIs(e.unitId)) { at('warcry', e.x, e.y, 1.4, 1, 1); at('roarWave', e.x, e.y, 1.2, 1, 1); stir(lx2x(e.x), ly2z(e.y), 1.5); } },
   rally(e) { if (!mineIs(e.unitId)) { at('hornCall', e.x, e.y, 1.4, 0.9, 0.9); at('hornCall', e.x, e.y, 1.4, 1, 1.2, 0.38); stir(lx2x(e.x), ly2z(e.y), 1.5); } },
-  shieldwall(e) {
-    const own = mineIs(e.unitId), w = slot(walls, 'at');
-    if (!own) at('wallClose', e.x, e.y, 1.1, 1, 1);
-    if (!(e.dur > 0)) return;
-    w.at = fp.now + realMs(e.dur); w.own = own;
-    w.x = lx2x(e.x); w.z = ly2z(e.y); w.y = groundY(C, w.x, w.z) + 1;
-  },
+  shieldwall(e) { if (!mineIs(e.unitId)) at('wallClose', e.x, e.y, 1.1, 1, 1); },      // inişi, vuruşu ve sökülüşü kalkanın kendisi çalar (HANDLERS.kalkan)
   quake(e) { if (!mineIs(e.unitId)) { desk.cut('quake', e.unitId, 0.05); at('quakeHit', e.x, e.y, 0.3, 1, 1); stir(lx2x(e.x), ly2z(e.y), 1.5); } },
   breach(e) { if (!mineIs(e.unitId)) { at('gallop', e.x, e.y, 0.2, 1, 1); at('coneWind', e.x, e.y, 1, 1, 1); at('snort', e.x, e.y, 1.2, 1, 1.2); } },
   spear(e) { if (!mineIs(e.unitId)) { at('spearHit', e.tx, e.ty, 0.5, 1, 1); stir(lx2x(e.tx), ly2z(e.ty), 1.5); } },
@@ -714,7 +722,7 @@ const WORLD = {
     raiseFlag(e.x, e.y, realMs(e.dur || 10));
   },
   doom(e) { if (!mineIs(e.unitId)) { desk.cut('doom', e.unitId, 0.05); at('doomHit', e.x, e.y, 0.4, 1, 1); stir(lx2x(e.x), ly2z(e.y), 3); } },
-  arrowBlock(e) { if (fp.now >= pingAt) { pingAt = fp.now + 110; at('ping', e.x, e.y, 0.9, 0.8, 1); } },      // yaylımda seyreltilir
+  arrowBlock(e) { if (fp.now >= pingAt) { pingAt = fp.now + 160; at('ping', e.x, e.y, 0.9, 0.35, 1); } },      // çelik çınlaması; asıl saplanma sesi HANDLERS.kalkan'da
   structDestroyed(e) { at('boom', e.x, e.y, 0.6, 1, e.code === 99 ? 0.75 : 1); at('crumble', e.x, e.y, 0.6, 1, e.code === 99 ? 0.8 : 1, 0.05); stir(lx2x(e.x), ly2z(e.y), 2); },
   denDestroyed(e) { at('denCollapse', e.x, e.y, 0.6, 1, 1); },
   trapSnap(e) { at('snap', e.x, e.y, 0.1, 1, 1); at('wolfBite', e.x, e.y, 0.4, 1, 1.1, 0.06); },
@@ -841,7 +849,7 @@ export default {
     desk.open(0.25);
     tickAt = waterAt = breathAt = heartAt = armorAt = snortAt = crowdAt = pantUntil = humAt = pingAt = 0;
     ultWas = -1;
-    for (let i = 0; i < flags.length; i++) flags[i].until = walls[i].at = 0;
+    for (let i = 0; i < flags.length; i++) flags[i].until = 0;
     natureAt = performance.now() + 2500;
     A.heat = A.din = 0; A.hx = A.sx = A.wx = fp.p.x; A.hz = A.sz = A.wz = fp.p.z; lowHp = false; inhale = false; A.water = 0;
     for (const k in HANDLERS) offs.push(on(k, HANDLERS[k]));

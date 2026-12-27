@@ -56,6 +56,29 @@ Kamera oyununki gibi: yer 1 m yatayda 67,9, dikeyde 48 dünya pikseli (basıklı
 
 Doku ilk 15 dakikada bütün kliplerin kaba hâlini ve json'u koyar (Çizim beklemesin), sonra aynı adlarla iyileştirir.
 
+### 3.1 Işık alan parçalar: `kus_yer` (3. gösterim turu)
+`art/fx/kus_yer.py` Blender'da modeller ve pişirir; `client/assets/fx/kus_yer.webp` (renk + alfa), `kus_yer_n.webp` (RG normal; B 0..0,5 metal, 0,5..1 kor) ve `kus_yer.json` (`k`: parça → `x y w h ax ay ppm n cols fps`; `dik: 1` dikilen parça, yoksa yere yatan). Işık pişmez: güneş, gök, gece, kar oyunda hesaplanır. 1024×1976, iki dosya ~440 KB.
+
+| Parça | Kare | Ne |
+|---|---|---|
+| `levha0..2`, `dis0..1` | 5 yön | sökülen çimli toprak levhası; yerden fırlayan kaya dişi (yukarı → sağ → aşağı, sol yan ayna) |
+| `topak0..2` | 8 dönüş | savrulan toprak ve taş |
+| `krater`, `yigin`, `oluk` | 1, yatık | çukur, itilmiş toprak, döşenen saban izi |
+| `mizrak` (5 yön), `mizrak_u` | | saplı ve uçan mızrak |
+| `sancak` (16), `sancak_ac` (5), `sancak_direk`, `kaide`, `kazik`, `flama` (12), `flama_direk` | | sancak takımı ve borunun hedef flaması; kumaş gri, krallık rengi oyunda |
+
+`kus_madde` içindeki `toprak` ve `duman` parçacık benzetimidir (`art/fx/kus_fx.py`). Kullanılmayan eski klipler (`mizrak`, `kalkan`, `kumas`, `direk`) sayfadan çıktı.
+
+### 3.2 Katmanlar ve biçimler (`client/js/worldfx.js` → `FxGfx`)
+Dört katman, dört çizim çağrısı (`scene/yetenekfx.js`): `alt` 80,5 (yer izi, gölge) · `orta` komutanın hemen arkası · `on` komutanın önündeki dikili parça · `ust` 4890 (havadaki parça, alev, savuruş). Tek gölgelendirici; dörtgenin biçimi `FX`:
+- `KABART` ışık alan parça, `TAKIM` krallık renklisi, `CIK` yerden çıkan, `YER` yere yatan (`yerde()`, `yol()` kendisi seçer), `GOLGE`, `KARA`.
+- `DALGA` otu tarayan basınç; suda köpük halkasına döner. Rengi ot tonundadır: dalgayı parlaklık değil gölge ve cepheyle koşan toz anlatır. `KIVIL` kıvılcım. `SU` toz ve toprak kliplerinin su sıçraması hâli.
+- `KILIC` kılıç savuruşu ve kurt pençesi (`kilicB()`): vuruş başına tek dörtgen, `ust` katmanında; çağıran `scene/combat.js` → `savurmalar`. Uzakta iz kalınlaşır (`izGuc`), karda koyu çelik kenar alır; birkaç savuruşta bir yerden alçak toz kalkar (`yetenekfx.js` → `_ayakTozu`).
+
+**Su.** Yerdeki iz (yarık, krater, oluk, ezik ot, gölge, alev halkası) kıyıda piksel piksel kesilir: gölgelendirici su.js'in derinlik dokusunu okur (`uSuMap`, `uSuB`). Parçanın suda olup olmadığını `scene/kiyi.js` söyler (`Kiyi.su(x, y)`, aynı yükseklik ızgarası): suda levha, diş, topak, köz çıkmaz; `_fiskiye` ve `toz_puf` kendiliğinden su olur; yarma kıyıda biter. Donmuş göl karadır. Tehlike sınırı oyun bilgisidir, suyun üstünde de görünür.
+
+**Bellek.** V8 satır içine almadığı çağrının ondalık argümanlarını kutular. Döngü içindeki çizim sayıları çizim yazmacından (`YZ`) geçirir ve adı `B` ile biten eşini çağırır (`boya()`, `dikB()`, `klipB()`, `_levhaB()`…); rastgele sayı `RN[kok(tohum) + i & 1023]` dizisinden okunur. Yeni döngü de böyle yazılmalı. Ölçüm: `art/_tmp/gosteri/vurus_bellek.js`.
+
 ## 4. Kuşbakışı görünümü
 - Üslup "fiziksel epik": ışık darbeden doğar, büyü çemberi ve sembol yok. Gösterge çizgisi değil, yerde ve havada olan bir şey.
 - Tek renk, kalınlığı sabit elips kalmayacak. Alan yine okunur: sınır, yere kazınmış düzensiz iz + kor (`sinir`, `sinir_isik`), kendi yeteneğinde sönük, düşmanınkinde kırmızı ve belirgin. Rakibin tehlike sınırı oyun bilgisidir: gece, kar ve en uzak yakınlaştırmada seçilmeli; gerçek vuruş alanını göstermeli.

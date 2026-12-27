@@ -18,6 +18,8 @@
 //   touch  dalga (yarıçap × r, life sn'de açılır) askere değdiği anda ardında kenar ışığı, silahında kıvılcım     breath ağızdan / borudan çıkan soluk
 //   shock  kendi vuruşumuzda m: ekrandaki en büyük yarıçap (yazılmazsa 1,05), h: merkezin yüksekliği (yazılmazsa 0,4)
 //   wall   1: parçalar halkanın çevresine eşit ve sıkı dizilir (kor ve toz duvarı)     tan  teğet boyunca hız, m/sn
+//   slab   yerden fırlayan kırık toprak levhaları: n tane, halka = yarıçap × spread, heat kor, life sonunda çöker     flag  borunun gösterdiği yere sancak
+//   stop   vuruşta sahnenin donması: k saniye
 //   must   1: her kademede ve uzakta da oynar              hold   1: vuruşta kalkar                  fol   1: birimi izler
 import { COLORS as C, IDS } from './ability_contract.js';
 
@@ -34,13 +36,12 @@ export const RECIPES = {
       [0.2, 'rumble', { k: 0.12, life: 0.25 }],
     ],
     strike: [
-      [0, 'surge', { r: 1.04, len: 0, size: 1.5, life: 0.8, color: DUST, heat: 1.62, k: 1.1, must: 1 }],
-      [0.07, 'surge', { r: 0.96, len: 0, size: 1.2, life: 0.85, color: DUST, heat: 1.5, k: 1 }],
+      [0, 'surge', { r: 1.04, len: 0, size: 1.05, life: 0.8, color: DUST, heat: 1.62, k: 1.1, must: 1 }],
+      [0.07, 'surge', { r: 0.96, len: 0, size: 0.85, life: 0.85, color: DUST, heat: 1.5, k: 1 }],
       [0, 'shock', { k: 1.25, life: 0.62 }],
       [0, 'breath', { n: 6, size: 0.55, out: 8, life: 0.55, k: 0.5 }],
       [0, 'touch', { r: 1.04, life: 0.8, color: 0xffb45a, k: 1 }],
       [0, 'light', { fwd: 1.6, h: 0.7, k: 0.62, size: 11, life: 0.75, out: 13, color: 0xffc27a, must: 1 }],
-      [0.40, 'ring', { r: 0.98, life: 3, color: C.gold, heat: 0.7, glow: 1, k: 0.42, must: 1 }],
       [0, 'grass', { r: 1, life: 0.7 }],
       [0.5, 'glint', { dur: 1, color: 0xffe08a }],
       [0, 'rumble', { k: 0.45, life: 0.55 }],
@@ -60,17 +61,16 @@ export const RECIPES = {
       [0, 'dust', { n: 4, m: 0.7, spread: 0.7, out: 0.6, up: 0.25, size: 0.45, life: 0.8, k: 0.5 }],
     ],
     strike: [
-      [0, 'wall', { dur: 1, size: 0.96, color: 0xdbe3ee, heat: 1, glow: 1 }],
-      [0, 'ring', { r: 1, life: 0.55, color: 0xdfe6f0, heat: 0.65, glow: 1, k: 0.8, must: 1 }],
+      [0, 'wall', { dur: 1, must: 1 }],
+      [0.15, 'stop', { k: 0.045 }],
       [0, 'light', { fwd: 0.5, h: 2.7, k: 0.7, size: 7, life: 0.30, color: 0xe2ecff }],
-      [0, 'gleam', { size: 0.20, life: 0.30, color: 0xf2f6ff, k: 0.8 }],
       [0.12, 'light', { fwd: 5, h: 1.0, k: 1.7, size: 15, life: 0.45, color: 0xdce8ff }],
       [0, 'sparks', { n: 14, h: 1, fwd: 0.9, up: 0.7, size: 4, k: 1 }],
       [0, 'shake', { k: 0.30 }],
       [0.12, 'slam', { k: 0.35 }],
       [0, 'kick', { up: -0.12, out: 15 }],
       [0.02, 'dust', { n: 12, m: 1.6, spread: 0.7, out: 2.4, up: 0.4, size: 0.7, life: 1, h: 0.15, k: 0.5 }],
-      [0.02, 'dust', { n: 26, r: 0.8, wall: 1, spread: 0.5, out: 6, up: 0.55, size: 0.9, life: 1.1, h: 0.14, color: DUST, heat: -0.5, k: 1.0 }],
+      [0.15, 'dust', { n: 20, r: 0.8, wall: 1, spread: 0.45, out: 5, up: 0.4, size: 0.6, life: 0.7, h: 0.1, color: DUST, heat: -0.5, k: 0.8 }],
     ],
   },
 
@@ -91,6 +91,8 @@ export const RECIPES = {
       [0, 'rumble', { k: 0.55, life: 0.7 }],
       [0, 'kick', { up: -0.5, out: 34 }],
       [0, 'soil', { n: 16, r: 1, spread: 0.66, out: 1.2, size: 1.6, life: 0.9, heat: 0.7 }],
+      [0.02, 'slab', { n: 13, r: 1, spread: 0.86, size: 1.0, life: 1.9, heat: 1.5, must: 1 }],
+      [0.02, 'stop', { k: 0.07 }],
       [0, 'fire', { n: 22, r: 1, wall: 1, spread: 0.80, out: 0.7, size: 1.25, life: 0.95, heat: 1, must: 1 }],
       [0.02, 'fire', { n: 13, r: 1, spread: 0.60, out: 0.5, size: 0.8, life: 0.65, heat: 1 }],
       [0.05, 'fire', { n: 8, r: 1, spread: 0.90, out: 0.5, size: 1.9, life: 1.25, heat: 0.95 }],
@@ -110,8 +112,9 @@ export const RECIPES = {
     strike: [
       [0, 'shock', { m: 0.42, h: 0.50, k: 1.0, life: 0.42 }],
       [0, 'breath', { n: 7, size: 0.5, out: 9, life: 0.6, k: 0.6 }],
-      [0.03, 'pillar', { at: 1, m: 1.15, len: 0, size: 7.5, dur: 1, color: C.gold, heat: 1.9, glow: 1, must: 1 }],
-      [0, 'standard', { at: 1, m: 2.1, dur: 1, color: C.gold, k: 0.45, must: 1 }],
+      [0.03, 'flag', { at: 1, m: 1.2, dur: 1, must: 1 }],
+      [0.10, 'slab', { at: 1, n: 7, m: 1.15, spread: 1, size: 0.72, dur: 1, heat: 1.3, must: 1 }],
+      [0.10, 'crack', { at: 1, m: 1.7, dur: 1, color: C.ember, heat: 4, glow: 1.2, k: 0.9, must: 1 }],
       [0.03, 'light', { at: 1, h: 1.4, k: 1.5, size: 12, life: 1.0, color: 0xffb95e }],
       [0.05, 'ring', { at: 1, m: 3.2, life: 0.5, color: DUST, heat: 0.45, glow: 1, k: 0.6 }],
       [0.05, 'flow', { dur: 0.35, color: C.gold }],
@@ -134,7 +137,6 @@ export const RECIPES = {
       [0, 'dust', { n: 8, m: 1, spread: 0.8, out: 1.4, up: 0.5, size: 0.6, life: 0.9, k: 0.7 }],
     ],
     strike: [
-      [0, 'cone', { fol: 1, fwd: 2.4, h: 0.9, m: 0.95, size: 2.6, dur: 1, color: C.white, heat: 1, glow: 0.7, k: 0.8, must: 1 }],
       [0, 'trail', { len: 1, m: 0.65, life: scar, color: 0x4a3420, k: 1, must: 1 }],
       [0, 'wake', { dur: 1, color: C.white }],
       [0, 'shake', { k: 0.22 }],
@@ -161,6 +163,8 @@ export const RECIPES = {
       [0.03, 'bolt', { at: 1, m: 0.95, size: 14, life: 0.42, color: C.bolt, heat: 1.9, glow: 1, must: 1 }],
       [0.03, 'spear', { at: 1, size: 1.25, life: 5, heat: 1, color: C.bolt, must: 1 }],
       [0.03, 'crack', { at: 1, r: 1.1, life: scar, color: 0x9cc6ff, heat: bright, glow: 1.2, k: 1, must: 1 }],
+      [0.03, 'slab', { at: 1, n: 12, r: 1, spread: 0.92, size: 1.15, life: 3.2, heat: 1.6, must: 1 }],
+      [0.03, 'stop', { at: 1, k: 0.06 }],
       [0.03, 'arc', { at: 1, r: 1.55, h: 0.1, len: 0, size: 0.38, life: 0.48, color: C.bolt, heat: 1.5, must: 1 }],
       [0.03, 'light', { at: 1, h: 3.2, k: 7, size: 34, life: 0.18, color: 0xb4d0ff, must: 1 }],
       [0.03, 'light', { at: 1, h: 1.0, k: 2.2, size: 16, life: 0.6, color: 0x9cc4ff }],
@@ -190,7 +194,7 @@ export const RECIPES = {
     ],
     strike: [
       [0, 'plant', { dur: 1 }],
-      [0, 'ring', { r: 1, life: 0.6, color: C.gold, heat: 0.55, glow: 1, k: 0.8, must: 1 }],
+      [0.11, 'stop', { k: 0.04 }],
       [0, 'light', { fwd: 1.8, h: 0.9, k: 0.35, size: 8, life: 0.5, color: C.gold }],
       [0, 'shake', { k: 0.3 }],
       [0, 'slam', { k: 0.35 }],
@@ -205,12 +209,12 @@ export const RECIPES = {
 
   doom: {
     feel: [
-      [0, 'darken', { k: 0.8, hold: 1 }],
+      [0, 'darken', { k: 0.36, hold: 1 }],
       [0, 'rumble', { k: 0.3, life: 1.1 }],
       [0, 'dust', { n: 12, m: 1.8, spread: 0.9, out: -0.6, up: 0.9, size: 0.7, life: 1.2, k: 0.7 }],
       [0.35, 'tip', { hold: 1, dur: 1, color: C.bolt }],
       [0.45, 'dust', { n: 12, m: 3, spread: 1, out: -1.6, up: 0.8, size: 0.7, life: 1, k: 0.6 }],
-      [0.72, 'bolt', { fol: 1, fwd: 0.9, h: 1.9, m: 0.34, size: 16, life: 0.3, color: C.bolt, heat: 1, glow: 1, must: 1 }],
+      [0.72, 'gok', { life: 0.34, color: C.bolt, must: 1 }],
       [0.72, 'light', { fwd: 1.2, h: 2, k: 0.8, size: 16, life: 0.3, color: 0xb8d6ff }],
       [0.72, 'shake', { k: 0.25 }],
     ],
@@ -226,6 +230,7 @@ export const RECIPES = {
       [0, 'ring', { band: 1, r: 1, life: 0.5, color: WARM, heat: 0.7, glow: 1, k: 0.8, must: 1 }],
       [0, 'soil', { n: 9, band: 1, r: 1, spread: 0.7, out: 1.4, size: 1.6, life: 0.95, heat: 0.8 }],
       [0, 'fire', { n: 18, band: 1, r: 1, wall: 1, spread: 0.84, out: 0.7, size: 1.2, life: 0.95, heat: 0.95, must: 1 }],
+      [0.02, 'slab', { n: 11, band: 1, r: 1, spread: 0.94, size: 1.1, life: 1.9, heat: 1.6, must: 1 }],
       [0, 'rock', { n: 14, band: 1, r: 1, spread: 0.6, out: 3, up: 6.5, size: 0.23, life: 7, h: 0.1, heat: 0.8 }],
       [0.06, 'dust', { n: 18, band: 1, r: 1, wall: 1, spread: 0.76, out: 2.4, up: 0.9, size: 1.0, life: 1.5, h: 0.3, heat: 0.35 }],
       [0.17, 'crack', { band: 2, r: 1.06, life: doomScar, color: C.ember, heat: bright, glow: cool, must: 1 }],
@@ -233,6 +238,7 @@ export const RECIPES = {
       [0.17, 'soil', { n: 11, band: 2, r: 1, spread: 0.85, out: 1.2, size: 2.1, life: 1.05, heat: 0.8 }],
       [0.17, 'fire', { n: 30, band: 2, r: 1, wall: 1, spread: 0.88, out: 0.6, size: 1.75, life: 1.15, heat: 1, must: 1 }],
       [0.20, 'fire', { n: 14, band: 2, r: 1, spread: 0.74, out: 0.5, size: 1.1, life: 0.8, heat: 1 }],
+      [0.19, 'slab', { n: 14, band: 2, r: 1, spread: 0.94, size: 1.35, life: 2.0, heat: 1.6, must: 1 }],
       [0.17, 'rock', { n: 14, band: 2, r: 1, spread: 0.8, out: 2, up: 5.5, size: 0.21, life: 7, h: 0.1, heat: 0.7 }],
       [0.23, 'dust', { n: 24, band: 2, r: 1, wall: 1, spread: 0.82, out: 2.2, up: 1.0, size: 1.2, life: 1.7, h: 0.35, heat: 0.35 }],
       [0.17, 'shake', { k: 0.3 }],
@@ -241,6 +247,7 @@ export const RECIPES = {
       [0.34, 'soil', { n: 10, band: 3, r: 1, spread: 0.9, out: 1, size: 2.4, life: 1.1, heat: 0.8 }],
       [0.34, 'fire', { n: 40, band: 3, r: 1, wall: 1, spread: 0.92, out: 0.5, size: 2.1, life: 1.35, heat: 1, must: 1 }],
       [0.38, 'fire', { n: 12, band: 3, r: 1, spread: 0.96, out: 0.4, size: 3.0, life: 1.7, heat: 0.95 }],
+      [0.36, 'slab', { n: 16, band: 3, r: 1, spread: 0.95, size: 1.6, life: 2.2, heat: 1.6, must: 1 }],
       [0.34, 'rock', { n: 12, band: 3, r: 1, spread: 0.9, out: 1.6, up: 4.6, size: 0.2, life: 7, h: 0.1, heat: 0.5 }],
       [0.4, 'dust', { n: 32, band: 3, r: 1, wall: 1, spread: 0.88, out: 2.2, up: 1.2, size: 1.4, life: 1.9, h: 0.4, heat: 0.35 }],
       [0.34, 'shake', { k: 0.2 }],
@@ -256,12 +263,12 @@ export const RECIPES = {
 
 // ---------------------------------------------------------------- derleme
 
-/** Türler. İlk ikisi vfx_mat.js'in işlevlerine gider; EXTRA'yı vfx.js kendi oynatır. */
-export const GROUND = ['crack', 'ring', 'trail', 'standard'];
-export const AIR = ['sound', 'pillar', 'cone', 'bolt', 'streak', 'arc', 'surge'];
+/** Türler. İlk üçü vfx_mat.js'in, PROP vfx_esya.js'in işlevlerine gider; EXTRA'yı vfx.js kendi oynatır. */
+export const GROUND = ['crack', 'ring', 'trail'];
+export const AIR = ['sound', 'cone', 'bolt', 'streak', 'arc', 'surge'];
 export const SMOKE = ['smoke', 'fire', 'dust', 'soil'];
-export const PROP = ['rock', 'spear', 'banner'];
-export const EXTRA = ['flash', 'shock', 'shake', 'rumble', 'kick', 'sparks', 'chips', 'darken', 'grass', 'glint', 'wall', 'flow', 'wake', 'crackle', 'tip', 'plant', 'light', 'slam', 'blades', 'embers', 'touch', 'breath', 'gleam'];
+export const PROP = ['rock', 'spear', 'slab'];
+export const EXTRA = ['flash', 'shock', 'shake', 'rumble', 'kick', 'sparks', 'chips', 'darken', 'grass', 'glint', 'wall', 'flow', 'wake', 'crackle', 'tip', 'plant', 'light', 'slam', 'blades', 'embers', 'touch', 'breath', 'gleam', 'flag', 'stop', 'gok'];
 /** Tür numarası → ad. Aralıklar: GROUND | AIR | SMOKE | PROP | EXTRA */
 export const OPS = [...GROUND, ...AIR, ...SMOKE, ...PROP, ...EXTRA];
 export const COLS = ['t', 'op', 'n', 'r', 'band', 'm', 'len', 'size', 'life', 'dur', 'h', 'fwd', 'out', 'up', 'spread', 'wall', 'tan', 'at', 'color', 'heat', 'glow', 'k', 'must', 'hold', 'fol'];

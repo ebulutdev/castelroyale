@@ -1,7 +1,7 @@
 # Kuşbakışı yetenek dokuları: client/assets/fx/kus_madde.webp, kus_isik.webp, kus_fx.json (docs/KUSBAKISI_EFEKT.md §3)
 #
 #   python art/fx/kus_fx.py toz_halka alev ...   klibi üretir (ara dosya: art/_tmp/yetenek/v2_doku/<ad>.npz)
-#   blender -b -P art/fx/kus_blender.py -- tas   katı cisimler (tas kalkan kumas direk mizrak ezik)
+#   blender -b -P art/fx/kus_blender.py -- tas   katı cisimler (tas ezik sinir)
 #   python art/fx/kus_fx.py paket                bütün klipleri iki sayfaya dizer, json'u yazar
 #   python art/fx/kus_fx.py bak toz_halka        kare dizisini oyun zemininin üstünde gösterir
 #   python art/fx/kus_fx.py tablo                tanıtım tablosu
@@ -17,7 +17,7 @@ ZEMIN = os.path.join(KOK, 'art', '_tmp', 'yetenek', 't2', 'k3_once.jpg')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.makedirs(ARA, exist_ok=True)
 
-MADDE = ['toz_halka', 'toz_puf', 'duman', 'tas', 'yanik', 'ezik', 'kumas', 'direk', 'mizrak', 'kalkan', 'sinir']
+MADDE = ['toz_halka', 'toz_puf', 'duman', 'tas', 'toprak', 'yanik', 'ezik', 'sinir']          # sancak, mızrak, kalkan ışık alan sayfada (kus_yer.py, kab_koruma.py)
 ISIK = ['alev', 'alev_halka', 'simsek', 'simsek_yer', 'sok', 'kor', 'sinir_isik']
 KLIP = {}
 
@@ -207,14 +207,14 @@ def toz_puf(hiz=1):
 
 @klip
 def duman(hiz=1):
-    """Koyu duman sütunu: yerden kabarır, kıvrılarak yükselir, tepede dağılır"""
+    """İnce koyu duman sütunu: yerden kabarır, kıvrılarak yükselir, tepede dağılır. Hücresinin içinde kalır: yan kolu yoktur, kenarı geniş payla söner"""
     import torch
     from sivi import Sivi, Kamera, bant_gurultu, rotasyonel, hacim_ciz, tohumla
     tohumla(33)
-    N, FW, FH, PPM, fps = 16, 176, 240, 44.0, 10
-    AX, AY = FW / 2, 208
+    N, FW, FH, PPM, fps = 16, 144, 240, 40.0, 10
+    AX, AY = FW / 2, 212
     h = 0.032 if hiz == 1 else 0.06
-    sv = Sivi(4.4, 4.4, 7.0, h); kam = Kamera(FW, FH, PPM, AX, AY, 2)
+    sv = Sivi(5.0, 5.0, 8.0, h); kam = Kamera(FW, FH, PPM, AX, AY, 2)
     R2 = sv.X ** 2 + sv.Y ** 2
     calk = rotasyonel(bant_gurultu(sv.sekil, 1.2, h, 3, 1.6, 0.05), h)
     lek = bant_gurultu(sv.sekil, 0.9, h, 1, 1.0)[0]
@@ -225,15 +225,16 @@ def duman(hiz=1):
     def kaynak(t, dt):
         g = 1.0 if t < 0.45 else math.exp(-(t - 0.45) * 1.9)
         n = torch.roll(lek, int(t * 3.0 / h), 0)
-        k = torch.exp(-R2 / (0.26 + 0.14 * g) ** 2 - (sv.Z / 0.30) ** 2) * yumus(-0.8, 0.7, n)
+        k = torch.exp(-R2 / (0.19 + 0.10 * g) ** 2 - (sv.Z / 0.30) ** 2) * yumus(-0.8, 0.7, n)
         al['yog'][0] += k * dt * 40 * g
         al['isi'][0] = torch.maximum(al['isi'][0], k * 1.25 * g)
         T = al['isi'][0]
-        sv.u = (sv.u + dt * (sv.girdap(13.0) + calk * (T + 0.25 * al['yog'][0]).clamp(max=1) * 20.0)) * math.exp(-dt * 0.45)
+        sv.u = (sv.u + dt * (sv.girdap(9.0) + calk * (T + 0.25 * al['yog'][0]).clamp(max=1) * 9.0)) * math.exp(-dt * 0.45)
         sv.u[2] += dt * 19.0 * T
         it = k.clamp(0, 1) * min(1, 20 * dt) * g
         sv.u[2] = sv.u[2] + (6.0 * (1 + 0.5 * n) - sv.u[2]) * it
-        sv.u[0] += dt * 0.30 * (sv.Z / 3)                       # hafif rüzgâr
+        sv.u[0] += dt * 0.10 * (sv.Z / 3)                       # hafif rüzgâr
+        sv.u[:2] = sv.u[:2] - torch.stack([sv.X.expand(*sv.sekil), sv.Y.expand(*sv.sekil)]) * (R2 / 1.7 ** 2).clamp(max=1.6) * dt * 2.6 / 1.0          # uzaklaşan kol sütuna geri döner
         al['sis'] = T * 1.3 * math.exp(-t * 1.0)
         al['ko'] = al['ko'] + (K0 - torch.tensor([0, 0, 2.5 * t], device=T.device).view(3, 1, 1, 1) - al['ko']) * k.clamp(0, 1)
 
@@ -249,8 +250,100 @@ def duman(hiz=1):
         d = (d - 0.04 - 0.26 * max(0, u - 0.25) ** 1.3 * (1 + 0.6 * dn + 0.4 * dk).clamp(min=0.15)).clamp(min=0) + pus(al['yog'][0], 0.07 * (1 - 0.4 * u))
         C, A = hacim_ciz(sv, kam, d, (0.060, 0.057, 0.057), 9.0 * (1 - 0.5 * u), alt=1 if hiz != 1 else 2, gunes_k=5.4, gok_k=0.55)
         s = 1 - max(0, (u - 0.62) / 0.38) ** 1.4 * 0.80
-        return np.dstack([duz_renk(C * s, A * s), (A * s).cpu().numpy() * kenar(FH, FW)])
+        return np.dstack([duz_renk(C * s, A * s), (A * s).cpu().numpy() * kenar(FH, FW, 2, 30)])
     yaz('duman', _sutun(33, sv, kam, N, 7.5, {'tasi': tasi, 'al': al}, kaynak, ciz), fps, AX, AY, PPM)
+
+
+# ── Fışkıran toprak ──────────────────────────────────────────────────────────────────────────────────────────────────
+@klip
+def toprak(hiz=1):
+    """Darbede fışkıran toprak: her fıskiye dipten uca uzanan ince bir iplik demetidir; hızla kalkar, tepede açılıp dağılır, perde gibi dökülür.
+    Üç tür tanecik: ince toprak (hızı boyunca uzar), geride kalan toz (yumuşak), ayrı uçan kesek (ışık alan küçük kütle). Gölgesi kendi üstüne ve yere düşer"""
+    import torch
+    from sivi import tohumla
+    tohumla(23)
+    D = 'cuda' if torch.cuda.is_available() else 'cpu'; rn = np.random.default_rng(23)
+    N, FW, FH, PPM, fps, S2, KAT, KES_ = 14, 176, 216, 56.0, 20, 3, 28, math.sqrt(0.5)
+    AX, AY = FW / 2, 186; W, H = FW * S2, FH * S2; q = PPM * S2
+    G = torch.tensor([-0.607, -0.231, 0.760], device=D)
+    P, V, R, TUR, C, SU = [], [], [], [], [], []           # yer, hız, yarıçap, tür, renk, sürtünme
+    A, B, T1, T2 = [np.array(c) for c in ((0.022, 0.012, 0.006), (0.100, 0.061, 0.032), (0.105, 0.074, 0.045), (0.165, 0.118, 0.074))]
+    J = 40
+    for j in range(J):
+        f = ((j + rn.random()) / J) ** 0.80; a = j * 2.39996 + rn.uniform(-.6, .6); v0 = rn.uniform(5.6, 14.6) * (1 - 0.42 * f)
+        d = np.array([math.cos(a) * 0.52 * f, math.sin(a) * 0.52 * f, 1.0]); d /= np.linalg.norm(d); koy = rn.random()
+        n = int(rn.uniform(900, 2100) / hiz); h = 0.10 + 0.90 * rn.random(n) ** 0.70; sap = rn.normal(0, 1, (n, 3)) * (0.008 + (0.075 if rn.random() < .35 else 0.036) * rn.random(n) ** 2.4)[:, None]
+        P.append(np.array([math.cos(a), math.sin(a), 0]) * 0.15 * f + rn.normal(0, .022, (n, 3)) * [1, 1, .3]); V.append((d + sap) * (v0 * h)[:, None]); R.append(0.006 + 0.012 * rn.random(n) ** 3); TUR.append(np.zeros(n)); C.append(A + (B - A) * (np.clip(koy * .80 + .28 * rn.random(n) - .06, 0, 1)[:, None])); SU.append(0.5 + 1.3 * rn.random(n) ** 2)
+        n = int(rn.uniform(40, 80) / hiz); h = 0.10 + 0.75 * rn.random(n)                                                                        # toz
+        P.append(np.array([math.cos(a), math.sin(a), 0]) * 0.22 * f + rn.normal(0, .06, (n, 3)) * [1, 1, .3]); V.append((d + rn.normal(0, .05, (n, 3))) * (v0 * h)[:, None]); R.append(0.050 + 0.055 * rn.random(n)); TUR.append(np.ones(n)); C.append(T1 + (T2 - T1) * rn.random(n)[:, None]); SU.append(2.2 + 2.2 * rn.random(n))
+    n = 64; a = rn.random(n) * 2 * math.pi; e = 0.50 * rn.random(n) ** 0.8; d = np.c_[np.cos(a) * e, np.sin(a) * e, np.ones(n)]; d /= np.linalg.norm(d, axis=1)[:, None]                 # kesek
+    P.append(rn.normal(0, .08, (n, 3)) * [1, 1, .2]); V.append(d * (rn.uniform(5.0, 12.8, n) * (1 - .35 * e))[:, None]); R.append(0.022 + 0.050 * rn.random(n) ** 2.4); TUR.append(np.full(n, 2)); C.append(A * 1.3 + (B * 1.2 - A) * rn.random(n)[:, None]); SU.append(np.full(n, 0.25))
+    t_ = lambda L: torch.tensor(np.concatenate(L), dtype=torch.float32, device=D)
+    P, V, R, TUR, C, SU = map(t_, (P, V, R, TUR, C, SU)); n = len(R); dur = torch.zeros(n, dtype=torch.bool, device=D)
+    faz = torch.tensor(rn.random(n) * 6.28, dtype=torch.float32, device=D); savr = torch.tensor(rn.normal(0, 1, (n, 3)), dtype=torch.float32, device=D)
+    IZ = [4, 1, 1]; EL = 0.034                                # iz: açık kalma süresi (sn)
+    GN = 56; KU = 4.6 / GN                         # ışık için kaba yoğunluk ızgarası
+
+    def serp(hedef, x, y, k, r_px, mal, renk):               # yuvarlak, yumuşak kenarlı benek. hedef: [KAT, H, W, 4]
+        for boy in (2, 4, 8, 14):
+            m = (r_px <= boy) & (r_px > (0 if boy == 2 else boy / 2 if boy < 14 else 8))
+            if not m.any(): continue
+            xs, ys, ks, rs, ms, cs = x[m], y[m], k[m], r_px[m], mal[m], renk[m]; o = torch.arange(-boy, boy + 1, device=D)
+            for dy in o:
+                for dx in o:
+                    ix, iy = (xs + dx).floor(), (ys + dy).floor(); u2 = ((ix + .5 - xs) ** 2 + (iy + .5 - ys) ** 2) / rs ** 2; w = ms * (1 - u2).clamp(min=0) ** 1.3; g = (w > 0) & (ix >= 0) & (ix < W) & (iy >= 0) & (iy < H)
+                    if g.any(): hedef.index_put_((ks[g], iy[g].long(), ix[g].long()), torch.cat([cs[g] * w[g, None], w[g, None]], 1), accumulate=True)
+
+    def nokta(hedef, x, y, k, mal, renk):                    # yumuşak tanecik: tek noktaya yazılır, katman sonra bulanır
+        g = (x >= 0) & (x < W) & (y >= 0) & (y < H); hedef.index_put_((k[g], y[g].long(), x[g].long()), torch.cat([renk[g] * mal[g, None], mal[g, None]], 1), accumulate=True)
+
+    def bula(T, s_):
+        b = int(s_ * 3); o = torch.arange(-b, b + 1, device=D).float(); g = torch.exp(-o * o / 2 / s_ / s_); g = g / g.sum(); t = T.permute(3, 0, 1, 2).reshape(-1, 1, H, W)
+        t = torch.nn.functional.conv2d(torch.nn.functional.conv2d(t, g.view(1, 1, 1, -1), padding=(0, b)), g.view(1, 1, -1, 1), padding=(b, 0)); return t.view(4, -1, H, W).permute(1, 2, 3, 0)
+
+    def ciz(i):
+        u = i / (N - 1); yas = 1 - 0.75 * max(0, (u - .45) / .55) ** 1.3
+        gr = torch.zeros(GN, GN, GN, device=D); ix = ((P + torch.tensor([2.3, 2.3, 0.1], device=D)) / KU).long().clamp(0, GN - 1); gr.index_put_((ix[:, 0], ix[:, 1], ix[:, 2]), (R * R * torch.where(TUR == 1, 0.16, 1.0)) * (~dur), accumulate=True)
+        gr = torch.nn.functional.avg_pool3d(gr[None, None], 3, 1, 1)[0, 0]; yol = torch.zeros(n, device=D)
+        for s in range(1, 13):
+            ix = ((P + G * s * KU * 1.4 + torch.tensor([2.3, 2.3, 0.1], device=D)) / KU).long(); g = ((ix >= 0) & (ix < GN)).all(1); ix = ix.clamp(0, GN - 1); yol += gr[ix[:, 0], ix[:, 1], ix[:, 2]] * g
+        gun = torch.exp(-yol * 150)
+        yan = (P[:, 0] * -0.8 + P[:, 1] * -0.3) / (0.22 + 0.4 * P[:, 2].clamp(min=0))                                                            # demetin güneşe bakan yanı
+        isik = 0.40 + 2.5 * gun * (0.55 + 0.45 * yan.clamp(-1, 1)) + 0.30 * (P[:, 2] / 1.5).clamp(0, 1)
+        L = torch.zeros(KAT, H, W, 4, device=D); GO, TO = torch.zeros(1, H, W, 4, device=D), torch.zeros(KAT // 4, H, W, 4, device=D)
+        for tur in (0, 1, 2):
+            m = TUR == tur
+            for z in range(IZ[tur]):
+                p = P[m] - V[m] * EL * (z / IZ[tur]) * (~dur[m])[:, None]; hz = p[:, 2] > -0.01; p = p[hz]
+                x, y = p[:, 0] * q + AX * S2, AY * S2 - (p[:, 1] + p[:, 2]) * KES_ * q; k = ((-p[:, 1] + p[:, 2]) * KES_ / 3.6 * KAT + KAT * .32).long().clamp(0, KAT - 1); r_ = R[m][hz]; al = (~dur[m][hz]).float() * 0.75 + 0.25
+                r_px = (r_ * (1 + (1.9 * u if tur == 1 else 0))) * q; mal = {0: 1.35 * yas, 1: 0.050 * yas * (1 - .55 * u), 2: 2.4}[tur] * al * (1 if tur == 1 else torch.ones_like(r_)) * (1.0 if tur != 0 else (1.0 if z == 0 else 0.62))
+                c = C[m][hz] * isik[m][hz][:, None]
+                if tur == 2:                                  # kesek: dört benekten yamuk bir kütle, alt yanı karanlık
+                    f_ = faz[m][hz]
+                    for e in range(4):
+                        o_ = f_ + e * 1.9 + u * 5; kx, ky = torch.cos(o_) * r_px * .55, torch.sin(o_ * 1.3) * r_px * .42; r2 = (r_px * (.78 - .11 * e)).clamp(min=1.1)
+                        serp(L, x + kx + r_px * .22, y + ky + r_px * .34, k, r2, mal, c * .22); serp(L, x + kx - r_px * .14, y + ky - r_px * .20, (k + 1).clamp(max=KAT - 1), r2 * .80, mal * 1.5, c * 1.25)
+                elif tur == 1: nokta(TO, x, y, k // 4, mal * r_px ** 2, c)
+                else: serp(L, x, y, k, r_px.clamp(min=1.15), mal, c)
+                if z == 0:
+                    s_ = p - G * (p[:, 2] / G[2])[:, None]; nokta(GO, s_[:, 0] * q + AX * S2, AY * S2 - s_[:, 1] * KES_ * q, k * 0, (r_ * q) ** 2 * (0.5 if tur != 1 else 0.05) * torch.exp(-p[:, 2].clamp(min=0) * 0.9), c * 0)
+        ren, al = torch.zeros(H, W, 3, device=D), torch.zeros(H, W, 1, device=D)
+        GO, TO = bula(GO, 9.0), bula(TO, 9.0 + 9.0 * u)
+        for k in range(KAT // 4): L[k * 4 + 2] += TO[k]
+        a0 = (1 - torch.exp(-GO[0, ..., 3:] * 1.4)) * 0.55; ren, al = torch.tensor([0.006, 0.005, 0.004], device=D) * a0, a0
+        for k in range(KAT):
+            w = L[k, ..., 3:]; a = 1 - torch.exp(-w); c = L[k, ..., :3] / w.clamp(min=1e-5); ren, al = ren * (1 - a) + c * a, al * (1 - a) + a
+        o = torch.cat([ren, al], -1).view(FH, S2, FW, S2, 4).mean((1, 3)); a = o[..., 3:]; c = o[..., :3] / a.clamp(min=1e-4)
+        c = torch.where(c <= 0.0031308, c * 12.92, 1.055 * c.clamp(min=1e-6) ** (1 / 2.4) - 0.055); s = 1 - max(0, (u - .60) / .40) ** 1.5 * .95
+        return np.dstack([c.cpu().numpy(), a.cpu().numpy() * kenar(FH, FW, 2, 26)[..., None] ** .6 * s])
+
+    kareler, adim, dt = [], 10, 0.066 / 10
+    for i in range(N):
+        for _ in range(adim if i else 7):
+            V[:, 2] -= 13.5 * dt * torch.where(TUR == 1, 0.35, 1.0); V *= (1 - SU * dt)[:, None]; V += savr * dt * torch.where(TUR == 1, 1.6, 0.9)[:, None] * min(1, i / 5); P += V * dt * (~dur)[:, None]
+            yer = (P[:, 2] < 0.0) & (V[:, 2] < 0); dur |= yer; P[yer, 2] = 0.0
+        kareler.append(ciz(i))
+    yaz('toprak', np.stack(kareler), fps, AX, AY, PPM)
 
 
 # ── Alev ─────────────────────────────────────────────────────────────────────────────────────────────────────────────

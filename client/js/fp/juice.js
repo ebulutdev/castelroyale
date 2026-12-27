@@ -24,7 +24,7 @@ const spread = (a) => (rnd() - 0.5) * 2 * a;
 
 // ---- Doğrusal renkler ----
 const C = {
-  spark: [6.5, 3.4, 1.1], sparkEnd: [2.2, 0.35, 0.04], steel: [5, 5.4, 6.2], gold: [3.4, 2.1, 0.55], goldEnd: [1.1, 0.42, 0.05],
+  spark: [6.5, 3.4, 1.1], sparkEnd: [2.2, 0.35, 0.04], steel: [6.4, 4.2, 1.9], gold: [3.4, 2.1, 0.55], goldEnd: [1.1, 0.42, 0.05],
   flame: [2.7, 0.95, 0.13], flameEnd: [0.9, 0.09, 0.005], smoke: [0.085, 0.078, 0.072], smokeEnd: [0.2, 0.195, 0.19], wind: [1.5, 1.55, 1.65],
   frost: [0.55, 0.75, 0.95], stoneDust: [0.42, 0.38, 0.32], stone: [0.3, 0.285, 0.26], rock: [0.13, 0.13, 0.135], wood: [0.135, 0.082, 0.042],
   armor: [0.3, 0.32, 0.35], soil: [0.085, 0.056, 0.032], snow: [0.72, 0.77, 0.84],
@@ -298,6 +298,7 @@ const J = {
   heroX: 0, heroZ: 0,                       // komutanın sunucudaki yeri (m)
   hitAt: -1, hitN: 0,                       // son vuruşumuzun anı ve o savuruşta kaç kişiye değdiği
   trauma: 0, rum: 0, rumFall: 0, rumAmp: 0,  // kısa sarsıntı · gümbürtünün gücü, saniyede sönüşü, yumuşatılmış hali
+  blokN: 0, blokX: 0.1, blokZ: 0.1,         // kalkan duvarında kalacak ok (olay: arrowBlock, ardından proj)
   hurt: 0, fovRun: 0, fovDash: 0, dashUntil: 0, dashX: 0, dashZ: 0, dashAcc: 0, hoofAcc: 0, trailAcc: 0,
 };
 const sag = { x: 0, v: 0 }, kickP = { x: 0, v: 0 }, kickY = { x: 0, v: 0 }, kickR = { x: 0, v: 0 }, kickF = { x: 0, v: 0 };
@@ -415,6 +416,8 @@ function writeText(x, y, z, size, col, life, sway) {
 const live = () => parts && fp.mode !== MODE.RTS;
 
 /** Kısa, sert sarsıntı: 0..1, birikir (tavan 0,85) */
+/** Vuruşun ağırlığı: sahne kısa bir an donar (hareketi azalt açıkken donmaz) */
+export function fxStop(sec) { if (live() && !calm?.matches) stop(sec); }
 export function fxShake(k) { if (live()) shake(k); }
 
 /** Derin, yavaş gümbürtü: güç 0..1, sn boyunca söner. Süren daha güçlüyse ona dokunmaz. Yalnız kamerayı oynatır, nişan yerinde kalır */
@@ -647,7 +650,7 @@ function onEvent(ev) {
     case 'block': case 'parry':
       sparks(ev.type === 'parry' ? K.steel : K.spark, x, y + 0.9, z, spread(0.4), 0.5, spread(0.4), many(ev.type === 'parry' ? 18 : 9, d), 4);
       return;
-    case 'arrowBlock': sparks(K.spark, x, y + 1.1, z, spread(0.4), 0.5, spread(0.4), many(4, d), 3); return;      // ok kalkan duvarında kaldı
+    case 'arrowBlock': J.blokN = 1; J.blokX = x; J.blokZ = z; return;      // ok kalkan duvarında kaldı: hemen ardından gelen 'proj' oraya uçar (kıvılcımı vfx_kalkan.js)
     case 'trapSnap':
       sparks(K.spark, x, y + 0.2, z, 0, 0.8, 0, many(12, d), 3.5);
       chips(x, y + 0.1, z, 0, 0, many(6, d), C.soil, 0, 0.06, 1.6);
@@ -710,10 +713,14 @@ function launch(ev) {
   if (to?.code === 99) z1 = grid2z(to.gx, to.gy);            // kale çizilirken kaydırılmaz
   let y0 = height(x0, z0) + (from ? MUZZLE[from.code] || 1.5 : 0.75), y1 = height(x1, z1), on = 0;
   let dx = x1 - x0, dz = z1 - z0, dist = hypot(dx, dz) || 1;
+  const kalkanda = J.blokN > 0 && hypot(x1 - J.blokX, z1 - J.blokZ) < 2.2;      // 'arrowBlock' hemen önce geldi: ok gövdeye değil önündeki kalkana varır
+  if (kalkanda) J.blokN--;
   const dur = type === 2 ? clamp(dist / 11, 0.45, 1.25) : clamp(dist / 23, 0.16, 0.8);
   const p = fp.p;
   if (hypot(x1 - J.heroX, z1 - J.heroZ) < 0.2) {             // komutanımıza geliyor: ok kalkanın önüne varır
-    on = 3; x1 = p.x + p.vx * dur - dx / dist * 0.7; z1 = p.z + p.vz * dur - dz / dist * 0.7; y1 = p.y + p.eye - 0.3;
+    on = kalkanda ? 0 : 3; const pay = kalkanda ? 2.0 : 0.7; x1 = p.x + p.vx * dur - dx / dist * pay; z1 = p.z + p.vz * dur - dz / dist * pay; y1 = kalkanda ? height(x1, z1) + 0.55 : p.y + p.eye - 0.3;
+  } else if (kalkanda) {
+    x1 -= dx / dist * Math.min(0.5, dist * 0.4); z1 -= dz / dist * Math.min(0.5, dist * 0.4); y1 = height(x1, z1) + 0.5;
   } else if (to) {
     const body = SOLID[to.code], r = Math.min(body ? body[0] : (DIMS[to.code] || DIMS[3])[1] * (0.4 + rnd() * 0.5), dist * 0.6);
     on = body ? 1 : 2; x1 -= dx / dist * r; z1 -= dz / dist * r;       // açık gövdede ok yapının dibine, toprağa saplanır: havada asılı kalmasın

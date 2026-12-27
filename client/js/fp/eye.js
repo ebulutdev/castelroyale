@@ -1,14 +1,18 @@
 // Göz düğmesi (#fpEye, index.html): kendi komutanı seçiliyken başının üstünde durur, basınca komutanın gözüne girilir.
+// Savaş kızışınca (yakında düşman, can düşüyor, yetenek ya da nişan) küçülüp komutanın yanına iner: bağırış yazısını ve vuruşları örtmez.
 // Kuşbakışında her Phaser karesinde updateRts çalışır; düzen (layout) okumaz, yalnız transform yazar.
 import { store, IS_MOBILE } from '../store.js';
+import { LX, LY } from './coords.js';
+import { BAGIRIS, ETKI, SUREN } from '../etki.js';
 
 const CHECK_MS = 400;           // girilebilir mi / yükleme sürüyor mu: bu aralıkla bakılır
 const SIDE = 138;               // düğmenin ortası ekran kenarına en çok bu kadar yaklaşır (şerit + yarım etiket)
-const RING = 2 * Math.PI * 29;  // index.html'deki ilerleme halkasının çevresi
+const RING = 2 * Math.PI * 28.4;  // index.html'deki ilerleme halkasının çevresi
 
 let ctx, box, btn, label, ring;
 let shown = false, state = '', lastX = NaN, lastY = NaN, lastPct = -1;
-let checkAt = 0, allowed = false, job = null;
+const YAKIN = 9, SAKIN_MS = 2600;                       // düşman bu kadar metre yakındaysa savaş sayılır; bitince bu kadar bekleyip büyür
+let checkAt = 0, allowed = false, job = null, savasAt = -1e9, sonCan = 0, kucuk = false, sag = false;
 
 /** Sahadaki kendi komutanımın kimliği (seçiliyse), yoksa null */
 function selectedHero() {
@@ -57,6 +61,27 @@ function drawProgress() {
   if (state === 'waiting') label.textContent = `Hazırlanıyor %${pct}`;
 }
 
+/** Komutanın çevresinde savaş var mı (CHECK_MS'de bir): yakındaki düşman ya da düşen can */
+function savasBak(id, now) {
+  const L = store.units, me = store.myPlayerId, ekip = store.players?.[me]?.teamId;
+  let u = null;
+  for (let i = 0; i < L.length; i++) if (L[i].id === id) { u = L[i]; break; }
+  if (!u) return;
+  if (u.hp < sonCan) savasAt = now;
+  sonCan = u.hp;
+  for (let i = 0; i < L.length; i++) {
+    const o = L[i], dx = (o.x - u.x) / LX, dy = (o.y - u.y) / LY;
+    if (dx * dx + dy * dy < YAKIN * YAKIN && o.o !== me && !(ekip && store.players[o.o]?.teamId === ekip)) { savasAt = now; return; }
+  }
+}
+function kenaraCekil(now, x) {
+  let v = now - savasAt < SAKIN_MS || now - BAGIRIS.at < SAKIN_MS || !!store.abilityAim || !!store.abilityHint;
+  for (let i = 0; !v && i < SUREN.length; i++) v = ETKI[SUREN[i]].on;
+  if (v !== kucuk) { kucuk = v; box.classList.toggle('kucuk', v); }
+  const s = x < 330;                                  // solda komutan çubuğu ve kayışlar var
+  if (s !== sag) { sag = s; box.classList.toggle('sag', s); }
+}
+
 function press(e) {
   e.stopPropagation();
   btn.blur();                   // sonraki Boşluk/Enter düğmeye gitmesin
@@ -95,6 +120,7 @@ export default {
       checkAt = now + CHECK_MS;
       allowed = ctx.canEnterFp();
       if (allowed) follow();
+      savasBak(id, now);
     }
     const s = allowed ? store.scene?.unitScreenPos?.(id) : null;
     if (!s?.visible) { show(false); return; }
@@ -104,10 +130,14 @@ export default {
       lastX = x; lastY = y;
       box.style.transform = `translate3d(${x}px,${y}px,0)`;
     }
+    kenaraCekil(now, x);
     drawProgress();
     show(true);
   },
 
-  enter() { if (box) show(false); },
+  enter() {
+    store.cancelAbilityAim?.();            // kuşbakışında açık kalan nişan, dönüşte ilk tıklamayı mızrağa çevirmesin
+    if (box) show(false);
+  },
   exit() { checkAt = 0; },
 };
