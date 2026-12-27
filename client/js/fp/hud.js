@@ -626,6 +626,7 @@ function closeTips() {
 
 function onMode(m) {
   root.classList.toggle('on', m === MODE.FPS);
+  if (m === MODE.FPS) drawEffects();        // girişte zaten süren etki ipucunu kapatmasın: yalnız sonradan başlayan kapatır
   if (m === MODE.FPS) { tipsAt = performance.now(); tipsUntil = tipsAt + (seen ? 3800 : 10000); }
 }
 
@@ -871,7 +872,7 @@ function drawEffects() {
   let var_ = false;
   for (let i = 0; i < E.sur.length; i++) {
     const k = E.sur[i], e = ETKI[k.id];
-    if (k.on !== e.on) { k.on = e.on; k.el.classList.toggle('on', e.on); slotOf(k.id)?.el.classList.toggle('hot', e.on); k.q = k.s = k.n = -1; }
+    if (k.on !== e.on) { if (e.on) closeTips(); k.on = e.on; k.el.classList.toggle('on', e.on); slotOf(k.id)?.el.classList.toggle('hot', e.on); k.q = k.s = k.n = -1; }
     if (!e.on) continue;
     var_ = true;
     const left = kalan(e), q = Math.round(Math.min(1, left / e.sure) * 60), s = Math.ceil(left);
@@ -879,7 +880,6 @@ function drawEffects() {
     if (k.s !== s) { k.s = s; k.sn.textContent = `${s} sn`; }
     if (k.n !== e.say) { k.n = e.say; k.say.textContent = `${e.say} ${SAYAC[k.id].length > sozEn ? SAYAC_KISA[k.id] : SAYAC[k.id]}`; }
   }
-  if (var_) closeTips();
   cls('etkili', root, 'etkili', var_);
 }
 

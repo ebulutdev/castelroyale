@@ -1,4 +1,4 @@
-// Vuruş hissi: donma, beyaz parlama, geri tepme (eğilme, sıçrama), yönlü kamera itmesi, vuranın vuruş karesinde durması.
+// Vuruş hissi: donma, sıcak parıltı, geri tepme (eğilme, sıçrama), yönlü kamera itmesi, vuranın vuruş karesinde durması.
 //   • heavyHit – ağır vuruş (hücum, komutan): vuran öne yüklenir, vurulan geri yatar, aralarından kıvılcım ve toprak çıkar. Kimin vurduğu yönden bellidir.
 //   • tepki    – yetenek çarpması ya da geçen dalga: birimin görseli kısa süre eğilir / sıçrar. Yalnız çizim konumu oynar, oyun konumuna dokunmaz.
 //   • kameraVur – yönü olan, hızla sönen itme; piksel cinsinden, her yakınlıkta aynı. Zamanın işlevidir: kare hızından bağımsız.
@@ -6,7 +6,7 @@
 import { SlotPool } from './worldfx.js';
 
 const FREEZE_MS = 70;
-const FLASH_MS = 50;
+const FLASH_MS = 80;
 const MAX_PER_SEC = 8;
 const KNOCK_PX = 34;
 const KNOCK_SEC = 0.28;
@@ -19,7 +19,7 @@ const tepkiler = new SlotPool(72, () => ({ u: null, spr: null, gec: 0, t: 0, dur
 
 /**
  * u: birim kaydı · gec: kaç sn sonra başlar · dur: sn · egim: en büyük yatma (radyan, artı = sağa) · kx, ky: itilme (piksel) · zip: sıçrama (piksel)
- * don: başlarken donma (ms) · parla: beyaz parlama (ms). Aynı birimin eski tepkisi bırakılır.
+ * don: başlarken donma (ms) · parla: sıcak parıltı (ms). Aynı birimin eski tepkisi bırakılır.
  */
 export function tepki(u, gec, dur, egim, kx, ky, zip, don = 0, parla = 0) {
   if (sakin?.matches || !u.spr.visible) return;
@@ -31,10 +31,27 @@ export function tepki(u, gec, dur, egim, kx, ky, zip, don = 0, parla = 0) {
 
 function birakTepki(s) { s.spr.rotation = 0; s.u = s.spr = null; tepkiler.drop(s); }
 
+/**
+ * Vuruş parıltısı: birim bir kez kendi renginde, bir kez de üstüne yarı saydam sıcak ışıkla çizilir; zırhı ve kumaşı altından okunur.
+ * Aynı doku ve hatta gider: ek çizim çağrısı açmaz. Süresi sprite'tadır; görsel başka birime geçse de kendiliğinden biter.
+ */
+const PARLA = 0xffe2b4, PARLA_PAY = 0.62;
 function parlat(u, now, ms) {
-  if (!u.spr.visible) return;
-  u.flashUntil = now + ms;
-  u.spr.setTintFill(0xfff0da);
+  const s = u.spr;
+  if (!s.visible) return;
+  if (s.renderWebGL !== parlakCiz) { s._asilCiz = s.renderWebGL; s.renderWebGL = parlakCiz; }
+  s._parlaSon = now + ms; s._parlaSur = ms;
+}
+
+function parlakCiz(R, s, cam, ust) {
+  s._asilCiz(R, s, cam, ust);
+  const k = (s._parlaSon - s.scene.time.now) / s._parlaSur;
+  if (!(k > 0)) { s.renderWebGL = s._asilCiz; return; }
+  const f = s.tintFill, a = s.tintTopLeft, b = s.tintTopRight, c = s.tintBottomLeft, d = s.tintBottomRight, A = s._alphaTL, B = s._alphaTR, C = s._alphaBL, D = s._alphaBR, g = PARLA_PAY * (0.45 + 0.55 * Math.min(1, k));
+  s.tintFill = 1; s.tintTopLeft = s.tintTopRight = s.tintBottomLeft = s.tintBottomRight = PARLA;
+  s._alphaTL = A * g; s._alphaTR = B * g; s._alphaBL = C * g; s._alphaBR = D * g;
+  s._asilCiz(R, s, cam, ust);
+  s.tintFill = f; s.tintTopLeft = a; s.tintTopRight = b; s.tintBottomLeft = c; s.tintBottomRight = d; s._alphaTL = A; s._alphaTR = B; s._alphaBL = C; s._alphaBR = D;
 }
 
 function tepkiTik(now, dt) {
@@ -142,15 +159,8 @@ export function heavyHit(scene, ev) {
   if (hero && now - shakeAt > 450) { shakeAt = now; kameraVur(scene, 2.6, dx, dy, 0.2); scene._playSfxThrottled('heavy', 450); }
 }
 
-/** Her karede birim başına: parlamayı bitirir; true = birim bu karede donuk */
-export function tickUnitFeel(scene, u, now) {
-  if (u.flashUntil && now >= u.flashUntil) {
-    u.flashUntil = 0;
-    u.spr.clearTint();
-    if (u.ownerId !== 'wild') scene._applyTeamShader(u.spr, u.ownerId);
-  }
-  return now < (u.freezeUntil || 0);
-}
+/** Her karede birim başına: true = birim bu karede donuk */
+export function tickUnitFeel(scene, u, now) { return now < (u.freezeUntil || 0); }
 
 export function knockCorpse(cp, ev) {
   if (sakin?.matches || !(ev.kx || ev.ky)) { cp.kx = cp.ky = 0; return; }     // beden havuzdan gelir: eskisinin savrulması kalmasın

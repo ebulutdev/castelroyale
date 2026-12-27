@@ -110,25 +110,32 @@ export default {
   _showSelBoxHud(sx, sy, ex, ey, html, isDemolish = false) {
     const el = this.selBoxHudEl || (this.selBoxHudEl = document.getElementById('selBoxHud'));
     if (!el) return;
-    el.innerHTML = html;
-    el.classList.toggle('demolish', !!isDemolish);
-    el.classList.remove('hidden');
-
+    // Kutu her imleç oynayışında çağrılır: metin değişmediyse belgeye dokunulmaz, etiketin boyu da yeniden ölçülmez
+    const son = this._selBoxSon || (this._selBoxSon = { el: null, html: '', yik: null, vw: 0, w: 0, h: 0, x: NaN, y: NaN });
     const vw = Math.max(320, this.scale.width);
     const vh = Math.max(400, this.scale.height);
+    isDemolish = !!isDemolish;
+    if (son.el !== el || son.html !== html || son.yik !== isDemolish || son.vw !== vw) {
+      if (son.el !== el || son.html !== html) el.innerHTML = html;
+      if (son.el !== el || son.yik !== isDemolish) el.classList.toggle('demolish', isDemolish);
+      son.el = el; son.html = html; son.yik = isDemolish; son.vw = vw; son.w = 0;
+    }
+    if (el.classList.contains('hidden')) el.classList.remove('hidden');
+    if (!son.w) { son.w = el.offsetWidth; son.h = el.offsetHeight; }
     const railSafe = 54;
     const minX = Math.min(sx, ex);
     const minY = Math.min(sy, ey);
     const maxY = Math.max(sy, ey);
-    const ew = Math.min(el.offsetWidth || 160, vw - railSafe - 14);
-    const eh = el.offsetHeight || 24;
+    const ew = Math.min(son.w || 160, vw - railSafe - 14);
+    const eh = son.h || 24;
 
     const left = Phaser.Math.Clamp(minX, 8, Math.max(8, vw - railSafe - ew));
     let top = minY - eh - 8;
     if (top < 44) top = Math.min(vh - 108, maxY + 8);
     top = Phaser.Math.Clamp(top, 44, vh - 104);
-    el.style.left = `${Math.round(left)}px`;
-    el.style.top = `${Math.round(top)}px`;
+    const x = Math.round(left), y = Math.round(top);
+    if (son.x !== x) el.style.left = `${son.x = x}px`;
+    if (son.y !== y) el.style.top = `${son.y = y}px`;
   },
 
   _hideSelBoxHud() {

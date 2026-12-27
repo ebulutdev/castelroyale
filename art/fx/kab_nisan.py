@@ -500,7 +500,7 @@ if istek('s_ordu'):                                          # miğfer
     P += [cubuk([(0, .25, .15), (0, .0, .175), (0, -.31, .15)], .030, ALTIN), cubuk([(-.215, .075, .13), (0, .055, .165), (.215, .075, .13)], .022, ALTIN)] + [kure(s * x, y, .155, .017, KOYU, .6) for s in (1, -1) for x, y in ((.07, -.12), (.13, -.12), (.07, -.19), (.13, -.19))]
     P += [levha([(-.02, .26), (-.12, .33), (-.02, .385), (.14, .37), (.24, .27), (.13, .29), (.03, .27)], .03, .02, KUMAS, .05)]; K.pisir('s_ordu', P, .74, .80, ppm=84)
 
-# ================================================================ dosta ne olacağını söyleyen damga: nara (kılıç ve iki çatal), duvar (kalkan), şifa (haç), boru (flama)
+# ================================================================ dosta ne olacağını söyleyen damga: nara (kılıç ve iki çatal), duvar (kalkan), şifa (haç), boru (boynuz)
 def damga(ad, ic):
     d, i = cevre(.36, .46, 72, .002); P = [levha(cokgen(56, .43), .02, .02, KOYU, .0), levha(d, .035, .032, TUNC, .04, delik=[i])]
     P += [kure(.41 * math.cos(a), .41 * math.sin(a), .115, .028, ALTIN, .6) for a in np.arange(8) / 8 * TAU]; K.pisir(ad, P + ic, 1.04, 1.04, ppm=92)
@@ -508,7 +508,11 @@ def damga(ad, ic):
 
 if istek('d_duvar'): damga('d_duvar', [levha([(-.22, .22), (0, .26), (.22, .22), (.21, -.02), (.12, -.20), (0, -.29), (-.12, -.20), (-.21, -.02)], .04, .030, ALTIN, .06), levha([(-.17, .17), (0, .205), (.17, .17), (.16, -.02), (.09, -.16), (0, -.23), (-.09, -.16), (-.16, -.02)], .02, .012, KUMAS, .115), cubuk([(0, .18, .145), (0, -.20, .145)], .024, KESKIN), cubuk([(-.15, .05, .145), (.15, .05, .145)], .024, KESKIN), kure(0, .05, .15, .062, ALTIN, .7)])
 if istek('d_nara'): damga('d_nara', [donmus(o, math.pi / 2, y=.02, z=.10, b=.44) for o in kilic(KESKIN, ALTIN)] + [levha([(s * .10, y), (s * .29, y - .13), (s * .29, y - .03), (s * .10, y + .10)][::s], .03, .018, ALTIN, .08) for s in (1, -1) for y in (.09, -.09)])
-if istek('d_boru'):                                          # savaş borusu: ağzı açılan kıvrık boynuz, tunç bilezikli
-    t = np.linspace(0, 1, 30); q_ = math.pi + .10 + t * (math.pi - .02); N = [(.215 * math.cos(q) - .030, .235 * math.sin(q) + .085 + .05 * tt, .15) for q, tt in zip(q_, t)]; R_ = .34 + .80 * t ** 1.3 + .62 * ss(.84, 1.0, t)
-    P = [cubuk(N, .078, FILDISI, yaricap=R_, res=6), kure(*N[0], .045, ALTIN)] + [cubuk([N[i], N[i + 2]], .078 * R_[i + 1] * 1.20, TUNC, res=6) for i in (2, 10, 18, 27)] + [kure(N[-1][0] + .003, N[-1][1] + .012, .165, .070, KOYU, .7)]; damga('d_boru', P)
+if istek('d_boru'):                                          # savaş borusu: tek parça tunç boynuz tablanın iki yanından taşar, biçimi kenarından okunur; gövdesi alttan dolanır (üst yarıyı asker örter)
+    BORU = K.malz('boru', (.88, .44, .070), metal=.30, leke=.30, olcek=5, pas=.006, pas_olcek=12, renk2=(.58, .235, .028)); ZEMIN = K.malz('zemin', (.205, .100, .050), leke=.35, pas=.012, pas_olcek=30); KENAR = K.malz('kenar', (.150, .070, .018), metal=.8, leke=.5, olcek=7, pas=.016, pas_olcek=12)
+    t = np.linspace(0, 1, 48); B_ = np.array([(-.60, .20), (-.56, -.34), (-.02, -.52), (.40, -.02)]); N = sum(k[:, None] * q for k, q in zip(((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3), B_)); R_ = .034 + .082 * t + .120 * ss(.66, 1.0, t) ** 1.4
+    yon = N[-1] - N[-3]; yon = yon / np.hypot(*yon); u_ = Vector((-yon[1], yon[0], 0)); v_ = Vector((yon[0] * -.70, yon[1] * -.70, .71)); C = Vector((*(N[-1] + yon * .105), .27)); r_ = R_[-1] * 1.04      # ağzın çemberi: yukarı bakar, içi görünür
+    agiz = [C + (u_ * math.cos(a) + v_ * math.sin(a)) * r_ for a in np.linspace(0, TAU, 48, endpoint=False)]
+    P = [cubuk([(x, y, .10) for x, y in N], 1, KOYU, yaricap=R_ + .026, res=6), cubuk([(x, y, .20) for x, y in N], 1, BORU, yaricap=R_, res=8), ag([C - Vector((*yon, 0)) * .03] + agiz, [(0, i + 1, (i + 1) % 48 + 1) for i in range(48)], KOYU, False), cubuk(agiz, .034, ALTIN, True), cubuk([a + Vector((0, 0, -.06)) for a in agiz], .058, KOYU, True), kure(N[0][0], N[0][1], .22, .062, ALTIN)]
+    d, i = cevre(.375, .41, 72, .002); P += [donmus(o, y=-.03) for o in (levha(cokgen(56, .39), .02, .02, ZEMIN, .0), levha(d, .03, .022, KENAR, .03, delik=[i]))]; K.pisir('d_boru', P, 1.40, 1.02, ppm=88, capa=(.69, .50))
 if istek('d_sifa'): damga('d_sifa', [levha([(-.075, .27), (.075, .27), (.055, .055), (.27, .075), (.27, -.075), (.055, -.055), (.075, -.27), (-.075, -.27), (-.055, -.055), (-.27, -.075), (-.27, .075), (-.055, .055)], .045, .028, ALTIN, .07), kure(0, 0, .12, .075, KESKIN, .7)])

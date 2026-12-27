@@ -754,6 +754,12 @@ function getStructPreviewUrl(code, level = 1) {
   return tierMap[code] || '';
 }
 
+/** 'Ordu 18 → 24' → adı, eski değeri ve öne çıkan yeni değeri */
+function kazancHtml(d) {
+  const [, ad, deger] = d.match(/^(\D*?)\s*(\S*\d.*)$/) || [0, d, ''], [eski, yeni] = deger.split(' → ');
+  return `<span class="dm-evo-pill">${ad}${yeni ? ` <s>${eski}</s><i aria-hidden="true"></i>` : ' '}${deger ? `<b>${yeni || eski}</b>` : ''}</span>`;
+}
+
 function getStructDiffBadges(st) {
   if (!st) return [];
   const econ = store.config?.economy;
@@ -1022,25 +1028,14 @@ function refreshDemolishUi() {
       const nxtUrl = takimAdres(isTierTower ? getStructPreviewUrl(single.code + 1, 1) : getStructPreviewUrl(single.code, curLv + 1));
       const curTag = isTierTower ? (store.config?.tiers?.[single.code]?.label || '') : `Sv.${curLv}`;
       const nxtTag = isTierTower ? (store.config?.tiers?.[single.code + 1]?.label || '') : `Sv.${curLv + 1}`;
-      const me = store.players?.[myId];
-      const clanCol = me?.color || '#4ca4ff';
       const diffs = getStructDiffBadges(single);
-      evoEl.style.setProperty('--clan-color', clanCol);
       const evoHtml = `
         <div class="dm-evo-pair">
-          <div class="dm-evo-card cur">
-            <span class="dm-evo-flag"></span>
-            <img src="${curUrl}" alt="${curTag}" loading="lazy">
-            <span class="dm-evo-lvl">${curTag}</span>
-          </div>
-          <span class="dm-evo-arrow" aria-hidden="true">➔</span>
-          <div class="dm-evo-card next">
-            <span class="dm-evo-flag"></span>
-            <img src="${nxtUrl}" alt="${nxtTag}" loading="lazy">
-            <span class="dm-evo-lvl">${nxtTag}</span>
-          </div>
+          <div class="dm-evo-card"><img src="${curUrl}" alt=""><span class="dm-evo-lvl">${curTag}</span></div>
+          <i class="dm-evo-arrow" aria-hidden="true"></i>
+          <div class="dm-evo-card next"><img src="${nxtUrl}" alt=""><span class="dm-evo-lvl">${nxtTag}</span></div>
         </div>
-        ${diffs.length ? `<div class="dm-evo-stats">${diffs.map((d) => `<span class="dm-evo-pill">${d}</span>`).join('')}</div>` : ''}
+        ${diffs.length ? `<div class="dm-evo-stats">${diffs.map(kazancHtml).join('')}</div>` : ''}
       `;
       setHtmlIfChanged(evoEl, evoHtml);
       evoEl.classList.remove('hidden');
@@ -1273,7 +1268,7 @@ function refreshSelectionUi() {
         const meta = UNIT_KIND_META[k];
         const focused = presentKinds.length === 1;
         return `<button type="button" class="td-chip${focused ? ' focused' : ''}" data-filter-kind="${k}" title="${meta.label} sınıfını filtrele (tekrar tıkla: tüm ${meta.label} birimlerini seç)">`
-          + `${meta.ico}<span class="td-chip-lbl">${meta.label}</span><span class="td-chip-cnt">×${selByKind[k]}</span></button>`;
+          + `<i class="td-yuz" style="--k:${UNIT_KIND_LIST.indexOf(k) - 1}"></i><span class="td-chip-lbl">${meta.label}</span><span class="td-chip-cnt">${selByKind[k]}</span></button>`;
       }).join('');
     }
 

@@ -25,9 +25,11 @@ const BOY = 0.84, BOY_ARMA = 0.92;      // oyundaki ölçek: askerin göğsüne 
 const ARD_BOY = 0.90, ARD_KAL = 0.34;   // arkaya kaldırılan kalkan: ölçek çarpanı, yerden yüksekliği (m). Miğferin iki yanından ve üstünden okunur
 const DALGA = 0.20;                     // duvarın içten dışa yayılması (sn)
 const KALDIR = 0.085, VUR = 0.15;       // kalkan havaya kalkar, yere vurur (sn)
+const CEV = 0.13, CEV_ARA = 0.85;        // yüz değişimi: kalkan kenarına döner, dar anda yüz değişir, açılır (sn); sonraki değişime en az bu kadar var
+const CEV_ARD = 2.30, CEV_ON = 1.60;    // ön yüzden arkaya, arkadan öne geçiş (güneyden sapma, radyan): arası geniş, sınırda gidip gelmez
 const SOK = 0.30;                       // sökülüp toplanması (sn)
 const OK_EN_COK = 4, OKB = 5;           // kalkanda kalan ok; alanları: u, v, cins, yaş, tüyünün rengi
-const MAKS_BIRIM = 512, MAKS_PARCA = 160, MAKS_YAPI = 256, DILIM = 6, DILIM_ASKER = 3;      // yalnız asker sırası için en çok DILIM_ASKER; gerisi komutana ve araya yapı ya da ağaç girince
+const MAKS_BIRIM = 512, MAKS_PARCA = 160, MAKS_YAPI = 256, DILIM = 6, DILIM_ASKER = 3, DILIM_COK = 3;      // yalnız asker sırası için en çok DILIM_ASKER; gerisi komutana ve araya yapı ya da ağaç girince. DILIM_COK'tan çoğu birleştirilmeye çalışılır (_birlestir)
 const KALKAN = 8, SOLUK = 9, SIFA = 10;           // kendi gölgelendirici biçimlerimiz
 
 const cl = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -44,13 +46,13 @@ const EK = { ad: 'Koruma', glsl: `if (bicim < 8.5) {      // kalkan. ek.x kalan 
     float maden = max(clamp(doy * 1.6, 0.0, 1.0), metal), derz = 4.0 * maden * (1.0 - maden) * (1.0 - doy * 0.5);       // boya ile maden arasındaki ara piksel ikisinin karışımıdır, sınır ince bir gölge derzi olur
     vec3 b = mix(vRenk.rgb * (1.12 + 0.12 * uzak), vec3(1.0), maden);
     float y = (vEk.z - 0.18) / 0.62, sv = vEk.x, dolu = (1.0 - smoothstep(sv - 0.07, sv + 0.03, y)) * step(0.004, sv);
-    vec3 s = isikla(r * b, n.xyz, metal * (1.0 - 0.35 * sic)) + r * b * (0.05 + 0.40 * max(0.0, n.y)) * (1.0 - 0.80 * metal) * (1.0 - arka) * uOrtam.rgb;       // bize bakan yüz gölgede kalmasın: krallık rengi okunur
+    vec3 s = isikla(r * b, n.xyz, metal * (1.0 - 0.35 * sic)) + r * b * (0.05 + 0.40 * max(0.0, n.y)) * (1.0 - 0.80 * metal) * (1.0 - arka * maden) * (1.0 + arka * (0.25 + 0.35 * uzak)) * uOrtam.rgb;       // bize bakan yüz gölgede kalmasın: krallık rengi okunur (arkada yalnız boyalı deri açılır, tahta koyu kalır)
     s *= (1.0 - 0.42 * derz * (1.0 - uzak)) * mix(0.62, 1.06, smoothstep(0.12, 0.92, vEk.z)) * (1.0 + 0.85 * gece);            // dibe doğru kendi gölgesi; gece örtüsü üstüne bindiğinden kalkan ay ışığını yener
     s *= mix(1.0, mix(0.55, 1.0, dolu), sic * (1.0 - 0.4 * foe));
     float d = gurultu(vYer.xy * 0.13 + vec2(0.0, zaman * 1.3)), kenar = exp(-pow(abs(y - sv) * 11.0, 2.0)) * step(0.02, sv) * step(sv, 0.985), oluk = sic * sic;
     vec3 kor = mix(mix(vec3(1.0, 0.27, 0.03), vec3(1.0, 0.50, 0.12), d), mix(vec3(0.95, 0.10, 0.02), vec3(1.0, 0.36, 0.10), d), foe);
     float hale = max(0.0, texture2D(uMainSampler[1], vUv, 2.6).b * 2.0 - 1.06);
-    s += kor * (oluk * dolu * (0.85 + 0.35 * d) + (oluk + sic * 0.5) * kenar * 0.7 + (sic * (0.30 + 0.75 * uzak + 1.5 * gece) + hale * (0.55 + 0.50 * gece)) * dolu) * isi * (1.0 + 0.25 * gece);
+    s += kor * (oluk * dolu * (0.85 + 0.35 * d) + (oluk + sic * 0.5) * kenar * 0.7 + (sic * (0.30 + 0.75 * uzak + 1.5 * gece) + hale * (0.55 + 0.50 * gece + 0.60 * arka * uzak)) * dolu) * isi * (1.0 + 0.25 * gece);
     float bant = pow(max(0.0, sin(vYer.x * 0.0062 + vYer.y * 0.0044 - zaman * 1.4)), 160.0);       // duvarın üstünden geçen güneş parıltısı
     s += (metal * 0.30 + 0.02) * bant * uGun.x * vec3(1.0, 0.96, 0.86) * uOrtam.rgb;
     s += vec3(1.0, 0.72, 0.40) * vAyar.w * (0.55 * oluk + 0.30 * sic + 0.42 * metal * max(0.0, n.y) * max(0.0, 1.0 - doy * 1.8) + 0.03);        // vuruş: oluk ve çelik göbek parlar, krallık rengi ve arma okunur kalır
@@ -102,7 +104,7 @@ class Dilim extends Phaser.GameObjects.Graphics {
 const yuva = () => ({
   u: null, no: 0, gor: 0, x: 0.5, y: 0.5, h: 84, boy: 1.5, pay: 0.5, bey: false, ekip: null, foe: false,
   k: 0, t: 0.5, cik: 0.5, q: 0.5, kalan: 0.5, sure: 5.5, ob: null, seri: 0, vurdu: false,
-  yon: 0.5, hyon: 0.5, arka: false, hx: 0.5, hy: 0.5, hb: 1.5, kx: 0.5, ky: 0.5, kb: 1.5,      // yön ve hedefi; komşuya hizalanma (m), en çarpanı
+  yon: 0.5, hyon: 0.5, tyon: 0.5, hed: null, arka: false, cev: 0, yuz: 0.5, cevT: 0.5, hx: 0.5, hy: 0.5, hb: 1.5, kx: 0.5, ky: 0.5, kb: 1.5,      // yön ve hedefi, süzülmüş tehdit yönü ve o düşman; yüz: 0 ön … 1 arka, cev: dönüyor; komşuya hizalanma (m), en çarpanı
   on: false, onde: false, bek: 0.5, ard: 0.5, ort: 0.5, sik: 0.5,                                  // önünde dost var; kalkan arkaya kaldırılacak mı, kaç yoklamadır, ne kadar kalktı 0..1; önde dursa örteceği dost payı
   tasi: 0.5, geri: 0.5, vgeri: 0.5, sal: 0.5, vsal: 0.5, parla: 0.5, vur: 0.5, isi: 1.5,                // taşınma 0..1; geri itilme ve yana sallanma yayı; vuruş parlaması; ısı
   dus: 12.5, pk: 0.5, okSay: 0, okBas: 0, ok: new Float32Array(OK_EN_COK * OKB), okYon: 0.5, okT: 9.5,               // saplı oklar · son okun geldiği yön
@@ -129,12 +131,12 @@ export class Koruma {
     this.iz = new SlotPool(IS_MOBILE ? 70 : 150, () => ({ pence: false, no: 0, x: 0.5, y: 0.5, yon: 0.5, r: 0.5, t: 0.5, son: 0.5, sahip: null, seri: 0 }));     // yer izi; son ≥ 0: sönüyor
     this.bek = new Int32Array(64); this.bekN = 0;          // bu pakette kalkanda kalan okların hedefleri; okun kendisi hemen ardından gelir
     // Görünen birimler (derinlik ve tehdit hesabı)
-    this.ux = new Float32Array(MAKS_BIRIM); this.uy = new Float32Array(MAKS_BIRIM); this.uh = new Float32Array(MAKS_BIRIM); this.uw = new Float32Array(MAKS_BIRIM); this.ue = new Array(MAKS_BIRIM).fill(null); this.un = 0;
+    this.ux = new Float32Array(MAKS_BIRIM); this.uy = new Float32Array(MAKS_BIRIM); this.uh = new Float32Array(MAKS_BIRIM); this.uw = new Float32Array(MAKS_BIRIM); this.ue = new Array(MAKS_BIRIM).fill(null); this.uu = new Array(MAKS_BIRIM).fill(null); this.un = 0;
     // Görünen yapılar ve ağaçlar (saniyede on kez): kutusu ve derinliği. Kalkan önündekinin arkasında kalır
     this.yx0 = new Float32Array(MAKS_YAPI); this.yx1 = new Float32Array(MAKS_YAPI); this.yy0 = new Float32Array(MAKS_YAPI); this.yy1 = new Float32Array(MAKS_YAPI); this.yd = new Float32Array(MAKS_YAPI); this.yn = 0;
     // Çizilecek parçalar: cins (0 kalkan, 1 arma, 2 flama), sahibi, yeri, karesi…
     const f = () => new Float32Array(MAKS_PARCA), b = () => new Uint8Array(MAKS_PARCA), h = () => new Int16Array(MAKS_PARCA);
-    this.P = { cins: b(), s: new Array(MAKS_PARCA).fill(null), x: f(), y: f(), kal: f(), boy: f(), kare: b(), ay: b(), a: f(), sy: f(), ge: f(), eg: f(), lo: f(), hi: f(), sira: f(), dil: b(), yap: b(), n: 0 };
+    this.P = { cins: b(), s: new Array(MAKS_PARCA).fill(null), x: f(), y: f(), kal: f(), boy: f(), kare: b(), ay: b(), a: f(), sy: f(), ge: f(), eg: f(), lo: f(), hi: f(), ylo: f(), yhi: f(), sira: f(), dil: b(), yap: b(), n: 0 };
     this.sHi = h(); this.sY = h(); this.nokta = f();
     this.sx = new Float32Array(8); this.sy = new Float32Array(8); this.srx = new Float32Array(8); this.sry = new Float32Array(8); this.se = new Array(8).fill(null); this.sn = 0;      // dikili sancaklar
     this.kare = 0; this.now = 0; this.uz = 1; this.zoom = 1; this.ts = 1; this.say = 0; this.kom = 0; this.kart = 1; this.dilSay = 0;
@@ -185,9 +187,9 @@ export class Koruma {
   }
 
   _dik(s, t) {
-    s.k = 1; s.t = t; s.vurdu = t > VUR; s.okSay = s.okBas = 0; s.geri = s.vgeri = s.sal = s.vsal = s.parla = s.vur = s.kx = s.ky = s.tasi = s.ard = s.ort = s.bek = s.sik = 0; s.onde = true; s.kb = 1; s.okT = 9; s.pk = -1;
-    s.yon = s.hyon = s.ob ? s.ob.yon : Math.atan2(s.u.fy / MY, s.u.fx / MX); s.arka = Math.abs(sar(s.yon - Math.PI / 2)) > 2.0;
-    this._tehdit(s); s.yon = s.hyon;
+    s.k = 1; s.t = t; s.vurdu = t > VUR; s.okSay = s.okBas = 0; s.geri = s.vgeri = s.sal = s.vsal = s.parla = s.vur = s.kx = s.ky = s.tasi = s.ard = s.ort = s.bek = s.sik = s.yuz = s.cevT = 0; s.cev = 0; s.hed = null; s.onde = true; s.kb = 1; s.okT = 9; s.pk = -1;
+    s.yon = s.hyon = s.ob ? s.ob.yon : Math.atan2(s.u.fy / MY, s.u.fx / MX);
+    this._tehdit(s, true); s.yon = s.hyon; s.arka = Math.abs(sar(s.yon - Math.PI / 2)) > 2.0; s.yuz = s.arka ? 1 : 0;
   }
 
   /** Askerin yuvası; yoksa açılır */
@@ -272,7 +274,7 @@ export class Koruma {
   /** Her birim: görünenler listeye, etki altındakiler yuvaya */
   _bak(u) {
     const vis = u.spr.visible, i = this.un;
-    if (vis && i < MAKS_BIRIM) { this.un++; this.ux[i] = u.curX; this.uy[i] = u.curY; this.uh[i] = u.h || 84; this.uw[i] = u.heroic ? 40 : u.kind === 'knight' ? 34 : 17; this.ue[i] = u.ownerId === 'wild' ? 'wild' : this._dost(u.ownerId); }
+    if (vis && i < MAKS_BIRIM) { this.un++; this.ux[i] = u.curX; this.uy[i] = u.curY; this.uh[i] = u.h || 84; this.uw[i] = u.heroic ? 40 : u.kind === 'knight' ? 34 : 17; this.ue[i] = u.ownerId === 'wild' ? 'wild' : this._dost(u.ownerId); this.uu[i] = u; }
     let s = u.kor;
     if (s && (!s.live || s.u !== u)) s = null;
     if (!s) {
@@ -309,18 +311,25 @@ export class Koruma {
     o.var = true;
   }
 
-  /** Askerin tehdit yönü: dibindeki düşman, üstüne yağan ok, duvarın ortak yönü */
-  _tehdit(s) {
-    let dx0 = 0, dy0 = 0, en = 12;
+  /**
+   * Askerin tehdit yönü: dibindeki düşman, üstüne yağan ok, duvarın ortak yönü. Baktığı düşmandan, bir başkası belirgin biçimde yaklaşmadıkça ayrılmaz; küçük
+   * kıpırtılar yönü değiştirmez. ilk: yön hemen yerleşir
+   */
+  _tehdit(s, ilk) {
+    let ex = 0, ey = 0, en = 12, eu = null, hx = 0, hy = 0, hd = 99;
     for (let i = 0; i < this.un; i++) {
       if (this.ue[i] === s.ekip) continue;
       const dx = (this.ux[i] - s.x) / MX, dy = (this.uy[i] - s.y) / MY, d = Math.sqrt(dx * dx + dy * dy);
-      if (d < en) { en = d; dx0 = dx / (d || 1); dy0 = dy / (d || 1); }
+      if (this.uu[i] === s.hed) { hd = d; hx = dx; hy = dy; }
+      if (d < en) { en = d; ex = dx; ey = dy; eu = this.uu[i]; }
     }
     s.dus = en;
-    const o = s.ob, w = en < 12 ? 1.6 / (1 + en * 0.45) : 0, g = o && o.live ? 0.75 : 0, k = s.okT < 1.6 && en > 2.4 ? 1.1 : 0;
-    const X = dx0 * w + (g ? Math.cos(o.yon) * g : 0) + (k ? Math.cos(s.okYon) * k : 0), Y = dy0 * w + (g ? Math.sin(o.yon) * g : 0) + (k ? Math.sin(s.okYon) * k : 0);
-    if (Math.abs(X) + Math.abs(Y) > 0.02) s.hyon = Math.atan2(Y, X);
+    if (hd < 12 && en > hd * 0.72 - 0.2) { ex = hx; ey = hy; } else { s.hed = eu; hd = en; }
+    const o = s.ob, w = hd < 12 ? 1.6 / (1 + hd * 0.45) / Math.max(0.35, hd) : 0, g = o && o.live ? 0.75 : 0, k = s.okT < 1.6 && en > 2.4 ? 1.1 : 0;      // iç içe girmiş düşmanın yönü belirsizdir: payı azalır
+    const X = ex * w + (g ? Math.cos(o.yon) * g : 0) + (k ? Math.cos(s.okYon) * k : 0), Y = ey * w + (g ? Math.sin(o.yon) * g : 0) + (k ? Math.sin(s.okYon) * k : 0);
+    if (ilk) s.tyon = s.hyon;
+    if (Math.abs(X) + Math.abs(Y) > 0.02) { const f = sar(Math.atan2(Y, X) - s.tyon); if (ilk) s.tyon += f; else if (Math.abs(f) > 0.16) s.tyon = sar(s.tyon + f * 0.34); }
+    s.hyon = s.tyon;
   }
 
   /** Yapılar, surlar, ağaçlar, değirmen: görünenlerin kutusu. Resimlerin kenarı boştur, kutu biraz daralır */
@@ -432,11 +441,30 @@ export class Koruma {
     if (s.ral > 0) this._flamaAdim(s);
   }
 
+  /**
+   * Yönü ve bakan yüzü. Hedefe aynı yüzle varılabiliyorsa o yandan döner (öne bakan güneyden, arkası dönük olan kuzeyden dolaşır); yüz değişecekse kalkan CEV sürede
+   * kenarına daralır, dar anda öbür yüzüyle açılır. Bekleme dolmadan yön, o yüzün sınırında durur
+   */
+  _don(s, dt, hiz) {
+    const GN = Math.PI / 2, f = sar(s.yon - GN), hf = sar(s.hyon - GN), g = sar(s.yon + GN), hg = sar(s.hyon + GN);
+    let d = !s.arka && Math.abs(hf) < CEV_ARD ? hf - f : s.arka && Math.abs(hg) < Math.PI - CEV_ON ? hg - g : sar(hf - f);
+    let y = sar(f + d * hiz), m = Math.abs(y); const i = y < 0 ? -1 : 1;
+    if (!s.arka && m > CEV_ARD + 0.08) m = CEV_ARD + 0.08; else if (s.arka && m < CEV_ON - 0.08) m = CEV_ON - 0.08;
+    s.yon = sar(GN + i * m); s.cevT -= dt;
+    if (!s.cev && s.cevT <= 0 && (s.arka ? m < CEV_ON : m > CEV_ARD)) { s.cev = s.arka ? -1 : 1; s.cevT = CEV + CEV_ARA; }
+    if (s.cev) { s.yuz += s.cev * dt / CEV; s.arka = s.yuz > 0.5; if (s.yuz <= 0 || s.yuz >= 1) { s.yuz = cl(s.yuz); s.cev = 0; } }
+  }
+
+  /** Komutanın yan kalkanı (i: −1, 1): yana, öne kayması (m) ve yönü. Yana bakışta üçü alt alta kenar kenara gelir; kuzeydeki atın ardında, güneydeki armanın dibinde durur */
+  _kol(s, i) {
+    const c = Math.cos(s.yon), k = Math.max(0, (Math.abs(c) - 0.45) / 0.55), gun = i * c > 0;
+    this.kY = i * (1.30 + (gun ? 0.10 : -0.06) * k); this.kP = -0.16 * (1 - k); this.kA = i * 0.30 * (1 - 0.7 * k); this.kS = k;
+  }
+
   _kalkanAdim(s, dt, hiz, var_) {
     const u = s.u;
-    // yön: hedefe doğru yumuşak döner; ön/arka yüz arasında gidip gelmesin
-    s.yon = sar(s.yon + sar(s.hyon - s.yon) * hiz);
-    const f = Math.abs(sar(s.yon - Math.PI / 2)); if (s.arka ? f < 1.85 : f > 2.15) s.arka = !s.arka;
+    // yön: hedefe doğru yumuşak döner
+    this._don(s, dt, hiz);
     s.kx += (s.hx - s.kx) * hiz; s.ky += (s.hy - s.ky) * hiz; s.kb += (s.hb - s.kb) * hiz;
     if (s.k === 1) { const h = s.onde ? 0 : 1; if (s.ard !== h) { const e = s.ard; s.ard = h ? Math.min(1, e + dt / 0.20) : Math.max(0, e - dt / 0.16); if (s.vurdu) { if (e === 0) s.seri++; if (!s.ard) { s.isi = Math.max(s.isi, 1.4); this._izVur(s, 0.6); } } } }      // sıraya girer ya da öne diker
     // yürürken yerden kalkar, durunca yeniden vurur
@@ -460,12 +488,11 @@ export class Koruma {
     }
     if (s.k === 2 && s.cik > 0) { const p = s.cik / SOK; if (p < 0.3) { kal = 0.30 * Math.sin(p / 0.3 * Math.PI / 2); } else { const q = yumusak((p - 0.3) / 0.7); kal = 0.30 + 0.35 * q; boy = 1 - 0.62 * q; yak = q * 0.92; a = 1 - cl((q - 0.55) / 0.45); } if (!var_) { kal *= 0.3; yak = 0; } }
     if (s.tasi) kal += yumusak(s.tasi) * (0.15 + (calm?.matches ? 0 : 0.045 * Math.sin(this.now * 11 + s.no)));
-    const ar = yumusak(s.ard), uz = this.uz, b = s.boy * boy * uz * (1 - (1 - ARD_BOY / (1 + (uz - 1) * 0.35)) * ar), g = Math.min(1.5, 0.5 + uz * 0.5) * (s.arka ? 0.74 : 1);
+    const ar = yumusak(s.ard), uz = this.uz, b = s.boy * boy * uz * (1 - (1 - ARD_BOY / (1 + (uz - 1) * 0.35)) * ar), g = Math.min(1.5, 0.5 + uz * 0.5) * (1 - 0.26 * s.yuz);
+    if (s.cev) kal += 0.12 * Math.sin(s.yuz * Math.PI);        // dönerken yerden kalkar
     if (ar) kal += (ARD_KAL * uz + (calm?.matches ? 0 : 0.018 * Math.sin(this.now * 2.6 + s.no * 1.7))) * ar + 0.22 * Math.sin(ar * Math.PI) * (ar < 1 ? 1 : 0);
     if (s.bey) {
-      // Yana bakarken yandaki kalkanlar geriye açılır, güneydeki küçülür: arma her yönde en önde ve açıktadır
-      const c = Math.abs(Math.cos(s.yon)), k = Math.max(0, (c - 0.45) / 0.55);
-      for (let i = -1; i < 2; i += 2) { const gun = i * Math.cos(s.yon) > 0 ? k : 0; this._parca(s, 0, s.yon + i * 0.30, (s.pk - 0.16 - 0.52 * k) * g, i * (1.30 + 0.10 * k) * b, b * (1 - 0.16 * gun), kal, a, sy, yak); }
+      for (let i = -1; i < 2; i += 2) { this._kol(s, i); this._parca(s, 0, s.yon + this.kA, (s.pk + this.kP) * g, this.kY * b, b, kal, a, sy, yak, this.kS); }
       this._parca(s, 1, s.yon, s.pk * g, 0, b / (BOY * 1.12) * BOY_ARMA, kal, a, sy, yak);
     } else this._parca(s, 0, s.yon, s.pk * g * (1 - ar), 0, b, kal, a, sy, yak);
   }
@@ -473,26 +500,31 @@ export class Koruma {
   _izVur(s, guc) {
     s.seri++; const g = Math.min(1.5, 0.5 + this.uz * 0.5);
     for (let i = s.bey ? -1 : 0; i < (s.bey ? 2 : 1); i++) {
-      const yon = s.yon + i * 0.30, q = Math.max(0, (Math.abs(Math.cos(s.yon)) - 0.45) / 0.55), l = i * (1.30 + 0.10 * q) * s.boy * this.uz, p = (s.pk - (i ? 0.16 + 0.52 * q : 0)) * g;
+      if (i) this._kol(s, i); else this.kY = this.kP = this.kA = this.kS = 0;
+      const yon = s.yon + this.kA, l = this.kY * s.boy * this.uz, p = (s.pk + this.kP) * g;
       const m = Math.cos(s.yon), k = Math.sin(s.yon);
-      this._yereVur(s, s.x + (m * p - k * l + s.kx) * MX, this._yy(s, s.y + (k * p + m * l + s.ky) * MY), yon, (s.bey && !i ? 1.45 : s.boy) * Math.min(1.4, this.uz), i ? guc * 0.6 : guc);
+      this._yereVur(s, s.x + (m * p - k * l * (1 - 0.7 * this.kS) + s.kx) * MX, this._yy(s, s.y + (k * p + m * l + s.ky) * MY, this.kS), yon, (s.bey && !i ? 1.45 : s.boy) * Math.min(1.4, this.uz), i ? guc * 0.6 : guc);
     }
   }
 
   /** Kalkanın dibi: ön yüz askerin önünde, arka yüz arkasında kalır. Yana bakan kalkan aynı hizada duranın (sıradaki dost, karşısındaki düşman) arkasında kalır, onu örtmez */
-  _yy(s, y) { if (s.arka || s.ard > 0.5) return Math.min(y, s.y - 3); const c = Math.abs(Math.cos(s.yon)); return Math.max(y, s.y + 4) - (c > 0.80 ? 7 + 6 * (c - 0.80) : 0); }
+  _yy(s, y, yan = 0) {
+    const ard = Math.min(y, s.y - 3); if (s.ard > 0.5) return ard;
+    const c = Math.abs(Math.cos(s.yon)), on = Math.max(y, s.y + 4) - (c > 0.80 ? 7 + 6 * (c - 0.80) : 0), z = on + (ard - on) * yumusak(s.yuz);
+    return z + (y - z) * yan;                    // yan: komutanın yan kalkanı kendi yerinde durur, atın önüne çekilmez
+  }
 
-  _parca(s, cins, yon, pay, yan, boy, kal, a, sy, yak) {
+  _parca(s, cins, yon, pay, yan, boy, kal, a, sy, yak, yk = 0) {
     const P = this.P, n = P.n; if (n >= MAKS_PARCA) return;
     const c = Math.cos(s.yon), k = Math.sin(s.yon), p = (pay + s.geri) * (1 - yak), l = yan * (1 - yak);
-    const x = s.x + (c * p - k * l + s.kx * (1 - yak)) * MX, y = this._yy(s, s.y + (k * p + c * l + s.ky * (1 - yak)) * MY);
+    const x = s.x + (c * p - k * l * (1 - 0.7 * yk) + s.kx * (1 - yak)) * MX, y = this._yy(s, s.y + (k * p + c * l + s.ky * (1 - yak)) * MY, yk);
     // Kare: güneyden sapma. Kenardan bakışta (doğu, batı) yüzü okunur kalsın diye en çok 45° döner
     let f = sar(yon - Math.PI / 2), ay = f > 0 ? 1 : 0; f = Math.abs(f);
     let e = 0; if (s.arka) { e = ON; for (let i = ON + 1; i < AC.length; i++) if (Math.abs(AC[i] - f) < Math.abs(AC[e] - f)) e = i; } else e = Math.min(ON - 1, Math.round(f / AC[1]));
     P.cins[n] = cins; P.s[n] = s; P.x[n] = x; P.y[n] = y; P.kal[n] = kal; P.boy[n] = boy; P.kare[n] = e; P.ay[n] = ay; P.a[n] = a; P.sy[n] = sy; P.ge[n] = cins || s.bey ? 1 : 1 + (s.kb - 1) * (1 - yak) * (1 - s.ard); P.sira[n] = cins ? 1e7 : y; P.eg[n] = s.sal * 9; P.n = n + 1;
     // Derinlik aralığı. Önde duran kalkan: kendi askerinin ve arkasındakilerin üstünde, önündekilerin altında. Askerin ardındaki kalkan: bütün dostların altında
     const ard = s.arka || s.ard > 0.5, w = (cins ? 0.78 : EN * 0.5) * boy * P.ge[n] * MX * Math.max(0.55, Math.abs(Math.cos(AC[e]))), alt = y - kal * MY, t = alt - (cins ? 2.05 : YUK) * boy * MY;
-    const geride = !cins && s.bey && pay < 0.45;                   // düşman burnunun dibinde: yan kalkan atın gövdesine denk gelir, komutanı örtmesin diye ardına geçer; arma önde kalır
+    const geride = !cins && s.bey && (pay < 0.45 || y < s.y - 6);                   // düşman burnunun dibinde: yan kalkan atın gövdesine denk gelir, komutanı örtmesin diye ardına geçer; arma önde kalır. Yana bakışta kuzeydeki de atın ardındadır
     let lo = ard || geride ? -UST : s.y, hi = ard || geride ? s.y - 0.5 : UST;
     for (let i = 0; i < this.un; i++) {
       const X = this.ux[i], Y = this.uy[i], W = this.uw[i], h = this.uh[i], dost = this.ue[i] === s.ekip;
@@ -500,15 +532,19 @@ export class Koruma {
       if (Y <= y) { if (Y > lo && !(dost && Y - t < h * 0.32)) lo = Y; } else if (Y < hi && (Y > s.y || (dost && !s.bey)) && alt - (Y - h) > h * 0.22) hi = Y;      // yalnız ayağı ya da tepesi değen sırayı bölmez; aynı hizadaki düşman kalkanı kendi sahibinin (atın boynunun) arkasına itmez
     }
     this._yapiArasi(n, s, lo < -1e7 ? lo : derinlik(lo), hi > 1e7 ? hi : derinlik(hi), x - w, x + w, t, alt);
+    if (s.cev) P.ge[n] *= Math.max(0.10, Math.abs(Math.cos(s.yuz * Math.PI)));
   }
 
   /** Yapı ve ağaç: askeri önündeyse kalkan da önünde, arkasındaysa kalkan da arkasında. Asker sırasından önce gelir */
   _yapiArasi(n, s, lo, hi, x0, x1, y0, y1) {
     const z = derinlik(s.y), P = this.P, lo0 = lo, hi0 = hi;
+    const px = (x1 - x0) * 0.15, py = (y1 - y0) * 0.12; let ylo = -UST, yhi = UST;            // kutuların köşesi boştur: ucu değen yapı sayılmaz
     for (let i = 0; i < this.yn; i++) {
-      if (this.yx1[i] < x0 || this.yx0[i] > x1 || this.yy1[i] < y0 || this.yy0[i] > y1) continue;
-      const d = this.yd[i]; if (d > z) { if (d < hi) hi = d; } else if (d > lo) lo = d;
+      if (this.yx1[i] < x0 + px || this.yx0[i] > x1 - px || this.yy1[i] < y0 + py || this.yy0[i] > y1 - py) continue;
+      const d = this.yd[i]; if (d > z) { if (d < yhi) yhi = d; } else if (d > ylo) ylo = d;
     }
+    if (yhi < hi) hi = yhi; if (ylo > lo) lo = ylo;
+    P.ylo[n] = ylo; P.yhi[n] = lo0 < -1e7 ? Math.min(yhi, z) : yhi;        // çiğnenmeyen sınırlar: yapılar ve (kalkan arkadaysa) askerin kendisi
     P.yap[n] = s.bey || lo > lo0 || hi < hi0 ? 1 : 0; if (lo > hi - 0.3) lo = hi - 0.3;
     P.lo[n] = lo; P.hi[n] = hi;
   }
@@ -550,6 +586,29 @@ export class Koruma {
     }
     // Altında yalnız üst sınırı olanlar (askerin ardındakiler): sınırın hemen altı
     for (let i = n - 1; i >= 0; i--) { const e = H[i], d = P.dil[e]; if (N[d] < -1e7) N[d] = P.hi[e] > 1e7 ? derinlik(P.y[e]) : P.hi[e] - 0.3; else if (N[d] >= P.hi[e]) N[d] = P.hi[e] - 0.3; }
+    return k > DILIM_COK ? this._birlestir(k) : k;
+  }
+
+  /** e parçası N derinliğinde çizilirse bozulan sıra: yapıyla ya da arkasında durduğu askerle 1000; kendi askeriyle 3 (arma 40), başka askerle 1 */
+  _bedel(e, N) {
+    const P = this.P, s = P.s[e]; if (N <= P.ylo[e] || N >= P.yhi[e]) return 1000;
+    return N >= P.hi[e] ? (P.cins[e] === 1 ? 6 : 1.5) : N > P.lo[e] ? 0 : P.lo[e] > -1e7 && N < derinlik(s.y) ? (P.cins[e] === 1 ? 40 : 3) : 1;
+  }
+
+  /** Araya yapı girince dilim çoğalır: aynı yapının önünde ya da ardında kalan komşu iki dilim, sıra en az bozulacak biçimde birleşir. Yapının yanlış yüzüne geçecekse birleşmez */
+  _birlestir(k) {
+    const P = this.P, N = this.nokta, n = P.n;
+    while (k > DILIM_COK) {
+      let en = 1000, yer = -1, Z = 0;
+      for (let d = 0; d < k - 1; d++) for (let q = 0; q < 2; q++) {
+        const z = N[d + q]; let b = 0;
+        for (let e = 0; e < n && b < en; e++) if (P.dil[e] === d || P.dil[e] === d + 1) b += this._bedel(e, z);
+        if (b < en) { en = b; yer = d; Z = z; }
+      }
+      if (yer < 0) break;
+      for (let e = 0; e < n; e++) if (P.dil[e] > yer) P.dil[e]--;
+      N[yer] = Z; k--; for (let d = yer + 1; d < k; d++) N[d] = N[d + 1];
+    }
     return k;
   }
 
@@ -581,7 +640,7 @@ export class Koruma {
     }
     const k = c ? K.arma : K.kalkan, yer = this.yer, sv = s.k === 2 ? 0 : s.t < VUR ? 0 : Math.min(cl((s.t - VUR) / 0.22), s.kalan / s.sure), Yk = y - kal * MY, gb = c ? 1.35 : 1;
     // gölge: yerde kalır, kalkan yükseldikçe kayar ve incelir
-    if (this.zoom > 0.16) yer.ek().tur(KAB.GOLGE).renk(0x000000, 0.62 * a / (1 + kal)).golge(k, x + kal * GOLGE_X * MX, y + kal * GOLGE_Y * MY, b, f, ay);
+    if (this.zoom > 0.16) yer.ek().tur(KAB.GOLGE).renk(0x000000, 0.62 * a * Math.min(1, 0.25 + ge) / (1 + kal)).golge(k, x + kal * GOLGE_X * MX, y + kal * GOLGE_Y * MY, b, f, ay);
     yer.tur(KAB.LEKE, 0, 0, 0.35).renk(0x0a0703, 0.62 * a * (1 - cl(kal * 1.4))).elips(x + 5, y - 1, 0.62 * b * ge * gb, 0, 0.30 * b * gb);
     g.tur(KALKAN, s.isi * (calm?.matches ? 0.9 : s.kalan < 1.1 && s.k === 1 ? 0.75 + 0.25 * Math.sin(this.now * 17) : 0.9), 0, (s.foe ? 0.5 : 0) + (f < ON ? 0 : 0.25), s.parla * 0.85).renk(s.u.ownerColor, a).ek(sv).dik(k, x, Yk, b * ge, f, ay, P.sy[e] / ge);
     this._uc(g, P.eg[e] * b);
@@ -634,11 +693,11 @@ export class Koruma {
     for (let i = 0; i < L.cap; i++) {
       const m = L.items[i]; if (!m.live) continue;
       m.t += dt; const s = m.sahip;
-      if (m.son < 0 && !(s.live && (m.pence ? s.cseri === m.seri && s.u.cry : s.seri === m.seri))) m.son = 0;
-      const sure = m.pence ? 0.55 : 1.6; if (m.son >= 0) { m.son += dt; if (m.son > sure) { L.drop(m); continue; } }
+      if (m.son < 0 && !(s.live && (m.pence ? s.cseri === m.seri && s.u.cry && Math.abs(s.x - m.x) < 0.8 * MX && Math.abs(s.y - m.y) < 1.0 * MY : s.seri === m.seri))) m.son = 0;      // sahibi üstünden çekilince iz hemen söner
+      const sure = m.pence ? 0.38 : 1.6; if (m.son >= 0) { m.son += dt; if (m.son > sure) { L.drop(m); continue; } }
       if (m.x < v.x - 120 || m.x > v.right + 120 || m.y < v.y - 90 || m.y > v.bottom + 90 || this.zoom < 0.16) continue;
       const q = m.son < 0 ? 0 : m.son / sure, gir = Math.min(1, m.t / 0.09), r = m.r * (0.72 + 0.28 * gir);
-      if (m.pence) g.ek().tur(KAB.ESYA, (0.30 + 0.10 * Math.sin(this.now * 5 + i) + 0.45 * Math.exp(-s.cryT * 2.2) + gece) * (1 - q) * (1 - q), q * 0.95).renk(0xb09a86, gir * (1 - q)).yerde(m.no ? K.pence1 : K.pence0, m.x, m.y, r, m.yon);
+      if (m.pence) g.ek().tur(KAB.ESYA, (1.15 + 0.25 * Math.sin(this.now * 5 + i) + 0.55 * Math.exp(-s.cryT * 2.2) + gece) * (1 - q) * (1 - q)).renk(0xb09a86, gir * (1 - q)).yerde(m.no ? K.pence1 : K.pence0, m.x, m.y, r, m.yon);
       else g.ek().tur(KAB.ESYA).renk(0xc8b096, gir * (1 - q * q)).yerde(m.no ? K.ezik1 : K.ezik0, m.x, m.y, r, m.yon);
     }
   }

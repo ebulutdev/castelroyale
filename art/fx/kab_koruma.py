@@ -29,6 +29,8 @@ KARA = K.malz('kara', (.05, .035, .02), leke=.3)
 TOPRAK = K.malz('toprak', (.20, .125, .065), leke=.6, olcek=7, pas=.05, pas_olcek=9, renk2=(.075, .045, .022))
 TOPRAK2 = K.malz('toprak2', (.25, .155, .08), leke=.6, olcek=9, pas=.05, pas_olcek=12, renk2=(.13, .08, .04))
 KOR = K.malz('kor', (1.0, .42, .08), isi=1, leke=.5, olcek=9, renk2=(.75, .13, .02))
+KOR_DIP = K.malz('kor_dip', (1.0, .30, .04), isi=1, leke=1.0, olcek=11, renk2=(.10, .022, .010))
+YANIK = K.malz('yanik', (.055, .034, .020), leke=.6, olcek=12, pas=.05, pas_olcek=14, renk2=(.022, .013, .009))
 KUMAS = K.malz('kumas', (.72, .72, .72), pas=.012, pas_olcek=70, leke=.18, olcek=5)
 TUY = K.malz('tuy', (.93, .90, .84), leke=.2, olcek=20)
 SAP = K.malz('sap', (.55, .38, .20), leke=.4, olcek=12, renk2=(.34, .21, .10))
@@ -148,17 +150,23 @@ class Kalkan:
         return lambda i: setattr(e, 'rotation_euler', (0, 0, math.radians(hz[i])))
 
 
-def arka_yuz(k):
-    """Dikine kalaslar, iki demir kuşak, deri kol kayışı, kenarda krallık renginde deri şerit"""
-    pay = k.W / 6
+def arka_yuz(k, arma=False):
+    """Dikine kalaslar, çelik kuşaklar, geniş krallık rengi deri; tepede kalın tunç sırt ve içinde iri kor oluğu: uzakta da kenarı ve kalan süresi okunur.
+    Askerde kuşakların arasında renk bandı ve kol kayışı, komutanda ortada arma"""
+    pay = k.W / 6; b = k.W / 1.12
     k.tahta('arka', TAHTA, -.062, 120, 60, None, lambda p: .016 * max(0, 1 - abs(((p.x + k.W / 2) / pay + .5) % 1 - .5) * pay / .014))
-    k.cizgi(k.ic(.125), .19, .014, BOYA_K, 'arka_serit', True, True); k.cizgi(k.ic(.045), .055, .026, OLUK, 'arka_oluk', True, True)
-    for z in (k.omuz + .02, k.ust - (k.ust - k.omuz) * .22):
-        w = k.yari(z) - .05; k.cizgi([(-w + 2 * w * i / 20, z) for i in range(21)], .13, .024, KAYIS, 'kusak', False, True)
+    k.cizgi(k.ic(.195 * b), .20 * b, .014, BOYA_K, 'arka_serit', True, True)
+    k.cizgi(k.ic(.030), .11 * b, .022, TUNC, 'arka_kenar', True, True); k.cizgi(k.ic(.078 * b), .066 * b, .034, OLUK, 'arka_oluk', True, True)
+    sirt = lambda d, pay: [(x, k.tepe(x) - d) for x in [(-1 + 2 * i / 30) * (k.W / 2 - pay) for i in range(31)]]
+    k.cizgi(sirt(.085 * b, .02), .195 * b, .040, TUNC, 'sirt', False, True); k.cizgi(sirt(.100 * b, .075), .125 * b, .058, OLUK, 'sirt_oluk', False, True)
+    zu, za = k.ust - (k.ust - k.omuz) * .30, k.omuz + .02; zc = (zu + za) / 2
+    if not arma: w = k.yari(zc) - .10; k.cizgi([(-w + 2 * w * i / 20, zc) for i in range(21)], .30, .012, BOYA_K, 'bant', False, True)
+    for z in (zu,) if arma else (za, zu):
+        w = k.yari(z) - .10; k.cizgi([(-w + 2 * w * i / 20, z) for i in range(21)], .115, .026, KAYIS, 'kusak', False, True)
         for i in range(5): k.percin(-w * .85 + w * 1.7 * i / 4, z, .030, TUNC_SOGUK, True)
-    zc = (k.omuz + k.ust) / 2 - .02
+    if arma: kule_arma(k, 0, k.uc + .60, .98, True); return
     for x in (-.17, .17):
-        P = [(x, k.y(x, zc) + .06 + .13 * math.sin(i / 14 * math.pi), zc - .24 + .48 * i / 14) for i in range(15)]; k.N.append(boru('kayis', P, .032, DERI))
+        P = [(x, k.y(x, zc) + .06 + .13 * math.sin(i / 14 * math.pi), zc - .22 + .44 * i / 14) for i in range(15)]; k.N.append(boru('kayis', P, .032, DERI))
     k.N.append(boru('tutamak', [(-.2, .19 - k.kavis, zc), (.2, .19 - k.kavis, zc)], .036, DERI))
 
 
@@ -195,15 +203,15 @@ def kalkan():
     return k
 
 
-def kule_arma(k, x0, z0, b):
+def kule_arma(k, x0, z0, b, arka=False):
     """Krallığın arması: burçlu kule (askerlerin sprite'ındaki armanın aynısı), altın kabartma"""
     P = [(-.34, 0), (.34, 0), (.34, .11), (.25, .15), (.225, .60), (.35, .72), (.35, 1.0), (.215, 1.0), (.215, .86), (.075, .86), (.075, 1.0), (-.075, 1.0), (-.075, .86), (-.215, .86), (-.215, 1.0), (-.35, 1.0), (-.35, .72), (-.225, .60), (-.25, .15), (-.34, .11)]
     def levha(ad, P, kalin, pah, M, y):
         c = bpy.data.curves.new(ad, 'CURVE'); c.dimensions, c.fill_mode, c.extrude, c.bevel_depth, c.bevel_resolution = '2D', 'BOTH', kalin, pah, 3
         s = c.splines.new('POLY'); s.points.add(len(P) - 1); s.use_cyclic_u = True
         for q, (x, z) in zip(s.points, P): q.co = (x0 + x * b, z0 + z * b, 0, 1)
-        o = bpy.data.objects.new(ad, c); o.rotation_euler = (math.pi / 2, 0, 0); o.location.y = y; o.data.materials.append(M); col.objects.link(o); k.N.append(o)
-    y = k.y(0, z0 + .5 * b); levha('kule', P, .035, .022, ALTIN, y - .035)
+        o = bpy.data.objects.new(ad, c); o.rotation_euler = (math.pi / 2, 0, math.pi if arka else 0); o.location.y = 2 * y0 + .19 - y if arka else y; o.data.materials.append(M); col.objects.link(o); k.N.append(o)
+    y0 = y = k.y(0, z0 + .5 * b); levha('kule', P, .035, .022, ALTIN, y - .035)
     kemer = [(-.095, .02), (.095, .02), (.095, .24)] + [(.095 * math.cos(a), .24 + .11 * math.sin(a)) for a in [i / 8 * math.pi for i in range(1, 8)]] + [(-.095, .24)]
     levha('kapi', kemer, .012, .004, KARA, y - .088); levha('pencere', [(-.045, .50), (.045, .50), (.045, .66), (0, .71), (-.045, .66)], .012, .004, KARA, y - .088)
     for z in (.36, .46): levha('derz', [(-.21, z), (.21, z), (.21, z + .018), (-.21, z + .018)], .010, .003, TUNC_SOGUK, y - .088)
@@ -213,7 +221,7 @@ def arma():
     k = Kalkan(1.56, 2.02, -.12, .84, .26, .10, .0)
     k.tahta('tarla', [BOYA_A, BOYA_B], .004, 150, 110, secim=lambda x, z: 0 if x < 0 else 1, fark=kalas(k.W, 8, .020, .016))
     k.tahta('govde', TAHTA, -.03)
-    arka_yuz(k)
+    arka_yuz(k, True)
     k.N.append(boru('kenar', [p + Vector((0, .014, 0)) for p in k.kenar(34)], .066, TUNC, True))
     k.cizgi(k.ic(.088), .072, .020, OLUK, 'oluk', True); ic = k.ic(.158); k.cizgi(ic, .076, .040, CELIK, 'bilezik', True); k.cizgi(k.ic(.212), .036, .036, ALTIN, 'altin_cizgi', True)
     for i in range(0, len(ic), 4): k.percin(*ic[i], .032, TUNC_SOGUK)
@@ -285,22 +293,24 @@ def yigin(t):
 
 
 def pence(t):
-    """Aslan pençesi: yerde üç yarık, içi kor"""
-    N = []; random.seed(t + 9)
+    """Aslan pençesi: toprağı yarıp açmış üç tırnak yolu. Duvarları dik ve yanık, dibi derinde; kor yalnız en dipte, kesik kesik. Tırnak derin girer, sığlaşarak çıkar"""
+    N = []; random.seed(t + 9); S = 1 if t else -1
     for k in range(3):
-        L, O = [], []; kx = (k - 1) * .285; boy = (.92, 1.14, .88)[k]; n = 48
+        L = []; kx = (k - 1) * .30; boy = (.98, 1.20, .92)[k]; n = 90
         for i in range(n + 1):
-            u = i / n * .93; y = (u - .5) * boy + (.0, .07, .0)[k]; x = kx + .13 * math.sin(u * 2.7 + .2) * (1 if t else -1) + (u - .5) * (k - 1) * .13; w = .092 * min(1, u / .20 + .06) ** .7 * max(0, 1 - (u / .93) ** 1.8) ** .9      # iki ucu da sivri: tırnak girer, derinleşir, sıyrılıp çıkar
-            w = max(.004, w + .018 * min(1, w / .06) * noise.noise(Vector((u * 9, k * 3, t)))); L.append((x, y, w))
-        # Kesit: dıştan içe — kenar, kabaran dudak, iç yamaç, dip
-        prof = [(2.05, .0, 0), (1.50, .050, 0), (1.05, .055, 0), (.70, -.02, 0), (.40, -.07, 1), (0, -.08, 1)]; prof = [(-a, h, m) for a, h, m in prof] + [(a, h, m) for a, h, m in prof[-2::-1]]
+            u = i / n; y = (u - .5) * boy + (.0, .06, -.02)[k]; x = kx + S * .10 * (u - .5) ** 2 + (u - .5) * (k - 1) * .16 + .016 * noise.noise(Vector((u * 7, k * 3.3, t * 5)))
+            w = .078 * min(1, u / .10) ** .6 * max(0, 1 - u ** 2.4) ** .8; w = max(.003, w * (1 + .55 * noise.noise(Vector((u * 13, k * 3, t * 2.1))))); L.append((x, y, w))
+        # Kesit: dıştan içe — dağılan toprak, alçak kırık dudak, sarp yanık duvar, dar kor dip
+        prof = [(2.3, .0, 0), (1.55, .022, 0), (1.08, .034, 0), (.96, .0, 1), (.62, -.12, 1), (.30, -.20, 1), (.24, -.21, 2), (0, -.215, 2)]; prof = [(-a, h, m) for a, h, m in prof] + [(a, h, m) for a, h, m in prof[-2::-1]]
         V, F, mi = [], [], []; m = len(prof)
         for i, (x, y, w) in enumerate(L):
-            for a, h, _ in prof: g = noise.noise(Vector((x * 14 + a, y * 14, t * 2))); V.append((x + a * w * (1 + (.30 * g if abs(a) > 1 else 0)), y, h * min(1, w / .05) + (.018 * g if abs(a) > .6 else 0)))
+            for a, h, _ in prof:
+                g = noise.noise(Vector((x * 16 + a * 2, y * 16, t * 2))); dis = abs(a) > .9
+                V.append((x + a * w * (1 + (.55 * g if abs(a) > 1.3 else .26 * g if dis else .20 * g)), y, h * min(1, w / .055) + (.022 * g if dis else .030 * g)))
         for i in range(n):
-            for j in range(m - 1): a = i * m + j; F.append((a, a + 1, a + m + 1, a + m)); mi.append(1 if prof[j][2] and prof[j + 1][2] else 0)
-        N.append(ag(f'yarik{k}', V, F, [TOPRAK, KOR], mi))
-        for i in range(7): q = L[random.randrange(4, n - 4)]; s = random.choice((-1, 1)); N.append(tas((q[0] + s * q[2] * (1.5 + random.random()), q[1], .02), .022 + random.random() * .03, i + k * 4 + t, TOPRAK2))
+            for j in range(m - 1): a = i * m + j; F.append((a, a + 1, a + m + 1, a + m)); mi.append(min(prof[j][2], prof[j + 1][2]))
+        N.append(ag(f'yarik{k}', V, F, [TOPRAK, YANIK, KOR_DIP], mi, False))
+        for i in range(9): q = L[random.randrange(8, n - 6)]; s = random.choice((-1, 1)); N.append(tas((q[0] + s * q[2] * (1.35 + random.random()), q[1], .015), .018 + random.random() * .026, i + k * 4 + t, (TOPRAK, TOPRAK2)[i % 2]))
     return N
 
 

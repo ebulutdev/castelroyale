@@ -20,6 +20,7 @@ const AZALT = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-m
 const KUMAS = 8, BOYALI = 9, KIZGIN = 10;           // kendi gölgelendirici dallarımız: dalgalanan kumaş · tek renge boyanmış maden (hazine halkası) · soğuktan kora ısınan demir (p: ısı, q: ak kor)
 const UZAK = 0.33, UZAK_GERI = 0.36;                // bu yakınlığın altında düzen sınıf damgalarıyla anlatılır; geri dönüş eşiği ayrıdır (eşikte titremesin)
 const DUSUS = 0.115, YUK = 2.7;                     // sancağın düşüş süresi (sn) ve yüksekliği (m)
+const KALK = 34;                                    // saldırı mührü kalabalıkta en çok bu kadar yükselir (ekran pikseli)
 const SOKUS = 0.17, RET = 0.62;                     // toplanma sancağı: elden bırakılınca havalanıp saplanması · dikilemeyecek yere basınca reddin süresi (sn)
 const SIM = ['sim_kilic', 'sim_kalkan', 'sim_yay', 'sim_at', 'sim_tac'], DAMGA = [0.90, 0.98, 0.90, 1.12, 1.42];
 const KOD = { soldier: 0, paladin: 1, archer: 2, knight: 3 };
@@ -41,13 +42,16 @@ const parcaYon = (P, j) => Math.atan2((P[j * 2 + 1] - P[j * 2 - 1]) / MY, (P[j *
 const yaklas = (v, hedef, dt, hiz) => hedef + (v - hedef) * Math.exp(-dt * hiz);
 const renkSayi = new Map(), renk = (c) => { let v = renkSayi.get(c); if (v === undefined) renkSayi.set(c, (v = parseInt(c.slice(1), 16) || 0xffffff)); return v; };
 
+/** Altının üstünde kaybolduğu açık krallık rengi mi (sarı, beyaz); kumaş gölgelendiricisindeki eşikle aynı */
+const acikRenk = (c) => (c >> 16 & 255) * 0.30 + (c >> 8 & 255) * 0.59 + (c & 255) * 0.11 > 184;
+
 /** Kumaş: krallık rengini alır; kıvrımın eğimi köşelerden gelir (vEk.xy), yatık yerler gölgede kalır (vEk.z) */
 const GLSL = `if (bicim < 8.5) {
     vec4 t = doku(vUv), n = nrm(vUv); vec3 r = t.rgb / max(t.a, 0.004);
     float mx = max(r.r, max(r.g, r.b)), mn = min(r.r, min(r.g, r.b));
-    vec3 b = r * mix(vRenk.rgb, vec3(1.0), smoothstep(0.10, 0.26, (mx - mn) / max(mx, 0.02)));
+    float m = smoothstep(0.10, 0.26, (mx - mn) / max(mx, 0.02)), acik = smoothstep(0.66, 0.78, dot(vRenk.rgb, vec3(0.30, 0.59, 0.11)));      // m: altın işleme · acik: sarı, beyaz krallık (altın orada kaybolur)
+    vec3 b = mix(r * vRenk.rgb * mix(0.94, 1.22, acik), mix(r, dot(r, vec3(0.40, 0.45, 0.15)) * vec3(0.40, 0.21, 0.10), acik), m);      // boyanan kumaş koyu kalır, altın işleme öne çıkar; açık renkte kumaş parlar, işleme koyu deridir
     vec3 N = normalize(vec3(n.x + (vEk.x * 2.0 - 1.0) * 1.5, n.y + (vEk.y * 2.0 - 1.0) * 1.5, n.z));
-    b *= mix(0.94, 1.0, smoothstep(0.10, 0.26, (mx - mn) / max(mx, 0.02)));      // boyanan kumaş koyu kalır, altın işleme öne çıkar
     vec3 s = isikla(b, N, 0.25) * mix(0.56, 1.06, vEk.z) + b * b * uOrtam.rgb * 0.14;
     c = vec4(min(s + b * isi, vec3(1.0)) * t.a, t.a) * a;
   } else if (bicim < 9.5) {
@@ -87,6 +91,7 @@ export class Emir {
     this.rota = new Rota(scene);
     this.nis = { kaynak: null, n: 0, t: 0, tb: 0, q: 0, kapan: 0, devir: false, yk: YUK, wx: 0, wy: 0, fx: 0, fy: 1, aimed: false, id: new Int32Array(AZ), sk: new Uint8Array(AZ), lat: new Float32Array(AZ), dep: new Float32Array(AZ), X: new Float32Array(AZ), Y: new Float32Array(AZ), hx: new Float32Array(AZ), hy: new Float32Array(AZ), on: 0, yari: 0, yon: 0, sx: 0, sy: 0, U: yeniSinif(), yol: yeniEmir() };
     this.dolu = new Uint8Array(AZ); this.gx = new Float32Array(AZ); this.gy = new Float32Array(AZ);      // yerleşim hesabının geçici dizileri
+    this.kX = new Float32Array(6); this.kY = new Float32Array(6); this.kU = new Float32Array(6); this.kV = new Float32Array(6); this.kB = new Float32Array(5);      // _onYari ve _kalkis'in geçici dizileri
     this.bek = { q: 0, tur: 0, x: 0, y: 0, yk: YUK, t: 0, p: 0 };                                              // basılı tutma: 1 düzen, 2 kutu, 3 yapı
     this.sancak = Array.from({ length: SANCAK }, () => ({ x: NaN, y: NaN, t: 9, vurdu: true, el: false }));
     this.rz = Array.from({ length: ROZET }, () => ({ id: 0, canli: false, x: 0, y: 0, n: 0, t: 0, pop: 1, gor: 0, son: 0, col: 0, pakt: 0, kurt: false, alfa: false, sec: false, sav: false, yon: 9, yuru: 0, ox: 0, c: null }));
@@ -325,7 +330,7 @@ export class Emir {
     if (o.gor <= 0) return;
     const a = o.gor * this.soluk * (1 - o.bit);
     if (!o.tip && o.pay !== o.payH) o.pay = Math.abs(o.pay - o.payH) < 0.02 ? o.payH : yaklas(o.pay, o.payH, dt, 12);
-    if (bn) this._yol(o, bx / bn, by / bn, hiz / bn, a, dt);
+    if (bn) this._yol(o, bx / bn, by / bn, hiz / bn, a, dt, o.U);
     if (o.tip) { if (!o.ortak) this._muhur(o, a, dt); return; }
 
     // Mevziler: ortadan dışa damgalanır, varan askerinki korlaşıp dağılır
@@ -398,7 +403,7 @@ export class Emir {
   }
 
   /** Yol: ordunun önünden hedefe akan oklar; ordu ilerledikçe arkadan kısalır */
-  _yol(o, bx, by, hiz, a, dt) {
+  _yol(o, bx, by, hiz, a, dt, U = null) {
     if (!o.hazir || o.boy < 1.5) return;
     const P = o.P, L = o.L, g = this.yer, K = this.sayfa.k, sal = o.tip > 0, z = this.zoom; let en = 1e9, il = o.il;
     // Ordunun yoldaki yeri: bulunduğu yerin biraz gerisinden 14 m ilerisine bakılır, geri gitmez
@@ -408,27 +413,36 @@ export class Emir {
       if (d < en) { en = d; il = L[i - 1] + l * q; }
     }
     o.il = Math.max(o.il, il); o.yolT += dt;
-    const kz = kis(0.56 / z, 1, 5.6), son = o.boy - o.pay, bas = o.il + 1.1, uzun = son - bas; if (uzun < 0.4) return;
+    const uz = o.tip ? 0 : this.uzak, kz = kis(0.56 / z, 1, 5.6), son = o.boy - o.pay - (0.4 * kz - o.pay) * uz, bas = o.il + 1.1, uzun = son - bas; if (uzun < 0.4) return;
     const ar = Math.max(1.02 * kz, uzun / (IS_MOBILE ? 44 : 80)), b = 0.88 * kz, tur0 = this.zaman * (o.hizli ? 5.2 : 2.5) * Math.sqrt(kz) / ar, sira = Math.floor(tur0) % 3, akis = tur0 % 1, ucu = bas + o.yolT * Math.max(48, uzun * 4.5);
-    const g0 = Math.min(ar * 1.3, uzun * 0.28), g1 = Math.min(ar * 0.7, uzun * 0.18), k = sal ? K.ok_kor : K.ok, tur = sal ? KAB.ESYA : KAB.TAKIM, rgb = sal ? BEYAZ : this.krallik, v = this.v, m = 60 * kz;
+    const g0 = Math.min(ar * 1.3, uzun * 0.28), g1 = Math.min(ar * (0.7 - 0.4 * uz), uzun * 0.18), k = sal ? K.ok_kor : K.ok, tur = sal ? KAB.ESYA : KAB.TAKIM, rgb = sal ? BEYAZ : this.krallik, v = this.v, m = 60 * kz;
     // Ezilmiş toprak şerit: yerinde durur, sona bağlıdır
-    if (z > 0.30) { let i = o.pn - 1; for (let d = son + 0.35; d > bas - 0.2; d -= 1.22) { while (i > 1 && L[i - 1] > d) i--; if (d > ucu) continue; const q = (d - L[i - 1]) / (L[i] - L[i - 1] || 1), x = P[i * 2 - 2] + (P[i * 2] - P[i * 2 - 2]) * q, y = P[i * 2 - 1] + (P[i * 2 + 1] - P[i * 2 - 1]) * q; if (x < v.x - m || x > v.right + m || y < v.y - m || y > v.bottom + m) continue; g.renk(BEYAZ, a * 0.80 * kis((d - bas + 0.4) / 1.6) * kis((ucu - d) * 0.6)).tur(KAB.ESYA).yerde(K.iz, x, y, 0.92, Math.atan2((P[i * 2 + 1] - P[i * 2 - 1]) / MY, (P[i * 2] - P[i * 2 - 2]) / MX), 0.86); } }
+    const ki = z > 0.30 ? 1 : kis(0.40 / z, 1, 3); if (z > 0.11) { let i = o.pn - 1; for (let d = son + 0.35; d > bas - 0.2; d -= 1.22 * ki) { while (i > 1 && L[i - 1] > d) i--; if (d > ucu) continue; const q = (d - L[i - 1]) / (L[i] - L[i - 1] || 1), x = P[i * 2 - 2] + (P[i * 2] - P[i * 2 - 2]) * q, y = P[i * 2 - 1] + (P[i * 2 + 1] - P[i * 2 - 1]) * q; if (x < v.x - m || x > v.right + m || y < v.y - m || y > v.bottom + m) continue; g.renk(BEYAZ, a * 0.80 * kis((d - bas + 0.4) / 1.6) * kis((ucu - d) * 0.6)).tur(KAB.ESYA).yerde(K.iz, x, y, 0.92 * ki, Math.atan2((P[i * 2 + 1] - P[i * 2 - 1]) / MY, (P[i * 2] - P[i * 2 - 2]) / MX), 0.86 * ki); } }
     for (let gec = 0; gec < 2; gec++) {
       let i = o.pn - 1, say = 0;
       for (let d = son - (1 - akis) * ar; d > bas; d -= ar, say++) {
         if (o.hizli && (say + sira) % 3 === 2) continue;                           // acil yürüyüş: çift çift koşan oklar (sıra akışla kayar, desen sıçramaz)
         while (i > 1 && L[i - 1] > d) i--;
-        const uc = kis((d - bas) / g0) * kis((son - d) / g1) * kis((ucu - d) * 0.5); if (uc < 0.02) continue;
+        let uc = kis((d - bas) / g0) * kis((son - d) / g1) * kis((ucu - d) * 0.5); if (uc < 0.02) continue;
         const q = (d - L[i - 1]) / (L[i] - L[i - 1] || 1), x = P[i * 2 - 2] + (P[i * 2] - P[i * 2 - 2]) * q, y = P[i * 2 - 1] + (P[i * 2 + 1] - P[i * 2 - 1]) * q;
         if (x < v.x - m || x > v.right + m || y < v.y - m || y > v.bottom + m) continue;
+        if (uz > 0 && U && (uc *= 1 - uz * this._damgada(U, x, y)) < 0.02) continue;
         const yn = this._yolYon(o, i, d), nabiz = 0.5 + 0.5 * Math.cos((d - this.zaman * 9) * 0.62), s = b * (0.94 + 0.10 * nabiz * nabiz);
         if (gec) {
           g.renk(rgb, a * uc).tur(tur, sal ? 0.55 + 0.75 * nabiz * nabiz : 0).yerde(k, x, y - 1.5 * kz, s, yn);
-          if (!sal && nabiz > 0.3) g.renk(ALTIN, a * uc).tur(KAB.ISIK, 0.95 * nabiz ** 3 * (1 - 0.35 * this.gece)).yerde(k, x, y - 1.5 * kz, s, yn);      // hedefe koşan parıltı
+          const par = 0.95 * nabiz ** 3 * (1 - 0.35 * this.gece) * (1 - uz) + (0.42 + 0.70 * nabiz * nabiz) * uz;      // uzakta oklar hiç sönmez: gece ve karda da yol okunur
+          if (!sal && par > 0.03) g.renk(ALTIN, a * uc).tur(KAB.ISIK, par).yerde(k, x, y - 1.5 * kz, s, yn);      // hedefe koşan parıltı
         }
-        else g.renk(0, a * uc * 0.62).tur(KAB.GOLGE, 0.05).yerde(k, x + 6 * kz, y + 2.4 * kz, s * 1.03, yn);
+        else { if (uz > 0) g.renk(0x140b05, a * uc * 0.50 * uz).tur(KAB.LEKE, 0, 0, 0.3).elips(x, y, 0.74 * s, yn); g.renk(0, a * uc * 0.62).tur(KAB.GOLGE, 0.05).yerde(k, x + 6 * kz, y + 2.4 * kz, s * 1.03, yn); }
       }
     }
+  }
+
+  /** Uzak düzende bu nokta bir sınıf damgasının üstünde mi (0..1): yol düzenin içine dek sürer, okları damgalara binmez */
+  _damgada(U, x, y) {
+    const z = this.zoom; let en = 0;
+    for (let j = 0; j < U.n; j++) { const d = Math.hypot((U.X[j] - x) * z, (U.Y[j] - y) * z * 1.35), b = U.k[j] === 4 ? 36 : 32; en = Math.max(en, kis((b + 8 - d) / 8) * (1 - U.v[j])); }
+    return en;
   }
 
   /** Yol yönü: köşede iki parçanın arasında yumuşakça döner */
@@ -457,7 +471,7 @@ export class Emir {
     if (!this._gorunur(o.x, o.y, o.r + 4)) return;
     const u = o.tip === 1 ? this.scene.unitSprites.get(o.hedef) : null, t = o.t, D = 0.12, q = t / D, c = o.bit, ust = u ? u.h + 16 : o.ust;
     if (q >= 1 && !o.vurdu) { o.vurdu = true; this._darbe(o.x, o.y, 0.8, KORLU); this.scene.spawnBurst(o.x, o.y - o.ust * 0.5, 0xffa04a, 8); }
-    if (o.tip === 1 && (o.bak -= dt) <= 0) { o.bak = 0.18; o.kalkH = this._kalkis(o.hedef, o.x, o.y, this.zoom); }
+    if (o.tip === 1 && (o.bak -= dt) <= 0) { o.bak = 0.18; o.kalkH = this._kalkis(o.hedef, o.x, o.y, this.zoom, o.kalkH); }
     o.kalk = yaklas(o.kalk, o.kalkH, dt, o.kalkH > o.kalk ? 11 : 3); o.uzer = kis(o.uzer + (o.uzerH ? dt : -dt) / 0.12); o.uzerH = 0;
     // Boy: gökten 1,55 → 1; soğuk ya da eski mühürden önce kalkar (1,3), sonra vurur
     const s = q >= 1 ? 1 - 0.10 * Math.exp((D - t) * 15) * Math.cos((t - D) * 38) : o.bas ? 0.86 + (o.bas > 1 ? 0.14 : 0) + 0.42 * Math.sin(Math.min(1, q / 0.6) * 1.5708) - (q > 0.6 ? 0.36 * ((q - 0.6) / 0.4) ** 2 : 0) : 1.6 - 0.6 * q * q;
@@ -474,37 +488,63 @@ export class Emir {
    * kor: 0 soğuk demir … 1 kızgın; sic: vuruşun sıcaklığı; c: dağılma; yn: halkanın dönüşü
    */
   _muhurCiz(x, y, r, ust, tip, kalk, sr, sb, al, kor, sic, c, yn, t) {
-    const g = this.yer, h = this.hava, K = this.sayfa.k, z = this.zoom, px = 1 / z, nb = 0.5 + 0.5 * Math.sin(t * 5.2), kr = Math.max(1, (tip === 1 ? 56 : 84) / (2 * r * MX * z)), b = r * 1.02 * kr * sr * (1 + 0.10 * c), isi = (0.55 + 0.75 * nb) * kor + 1.1 * sic, ak = kis(sic * sic * sic * 0.55), kg = Math.max(1, 0.42 / z);
+    const g = this.yer, h = this.hava, K = this.sayfa.k, z = this.zoom, px = 1 / z, nb = 0.5 + 0.5 * Math.sin(t * 5.2), kr = Math.max(1, (tip === 1 ? 66 : 84) / (2 * r * MX * z)), b = r * 1.02 * kr * sr * (1 + 0.10 * c), isi = (0.55 + 0.75 * nb) * kor + 1.1 * sic, ak = kis(sic * sic * sic * 0.55), kg = Math.max(1, 0.42 / z);
     g.renk(0x0c0402, al * 0.42).tur(KAB.LEKE, 0, 0, 0.45).elips(x, y + 2, 1.02 * b);
     if (kor > 0) g.renk(KORLU, al * kor * (0.24 + 0.10 * nb + 0.34 * sic)).tur(KAB.LEKE, 2, 0, 0).elips(x, y, 1.35 * b);
     g.renk(0, al * 0.6 * (1 - c)).tur(KAB.GOLGE, 0.05).yerde(K.muhur, x + 7 * kg, y + 3 * kg, b, yn);
     g.renk(BEYAZ, al).tur(KIZGIN, isi, c, kor, ak).yerde(K.muhur, x, y, b, yn);
+    // Askerde halkanın ön yarısı üst katmanda yinelenir: kalabalığın içinde de hedefin ayağını çevreler (yapıda ve inde kaya, duvar öndedir: yalnız yerde)
+    if (tip === 1) {
+      if (kor > 0) h.renk(KORLU, al * kor * (1 - c)).tur(KAB.OYUK, 1.35 + 0.45 * nb + 0.2 * sic, 0, 0.60, 0.84).elips(x, y, 1.20 * b, 1.5708);      // demirin altındaki kor yatağı: önde en parlak, yanlara doğru söner
+      h.renk(0, al * 0.45 * (1 - c)).tur(KAB.GOLGE, 0.05); this._onYari(h, K.muhur, x + 3 * kg, y + 3 * kg, b, yn);
+      h.renk(BEYAZ, al).tur(KIZGIN, Math.min(2, isi + 0.55 * kor), c, kor, Math.max(ak, 0.20 * kor)); this._onYari(h, K.muhur, x, y, b, yn);
+    }
     const k = K.capraz; if (k.bos) return;
     // Mührün ucu hedefin can çubuğunun üstüne değer; kalabalıkta yukarı kalkar, aradaki boşlukta kor oklar hedefe akar
     const B = this._muhurBoy(tip) * sb, dip = y - ust - 6 * px - kalk - c * 14 * px - (AZALT ? 0 : (1 + Math.sin(t * 3.1)) * 1.8 * px * kis(t * 2)), my = dip - (k.h - k.ay) * B;
-    if (kalk > 13 * px && kor > 0.3) {
-      const ok = K.ok_kor, bo = 17 * px / ok.w, ara = 12 * px, n = Math.min(3, Math.floor((kalk + 4 * px) / ara)), f = AZALT ? 0.5 : (t * 1.7) % 1;
-      for (let i = 0; i < n; i++) { const p = (i + f) / n, Y = dip + p * (kalk + 2 * px), e = al * kor * Math.min(1, p * 4, (1 - p) * 4); h.renk(0, e * 0.6).tur(KAB.GOLGE, 0.1); this._cevrik(h, ok, x + 1.5 * px, Y + 2 * px, bo * 1.06, 0, 1); h.renk(BEYAZ, e).tur(KIZGIN, 1.3, 0, 1, 0); this._cevrik(h, ok, x, Y, bo, 0, 1); }
+    if (kalk > 9 * px && kor > 0.3) {
+      const ok = K.ok_kor, bo = 34 * px / ok.w, yol = kalk + 9 * px, n = kalk > 22 * px ? 2 : 1, f = AZALT ? 0.5 : (t * 1.5) % 1;
+      for (let i = 0; i < n; i++) {
+        const p = (i + f) / n, Y = dip + p * yol, e = al * kor * Math.min(1, p * 5, (1 - p) * 5);
+        h.renk(KORLU, e * 0.55).tur(KAB.LEKE, 2, 0, 0).elips(x, Y, 26 * px / MX, 0, 19 * px / MY);
+        h.renk(0, e * 0.8).tur(KAB.GOLGE, 0.1); this._cevrik(h, ok, x + 2 * px, Y + 2.5 * px, bo * 1.08, 0, 1);
+        h.renk(BEYAZ, e).tur(KIZGIN, 2, 0, 1, 0.38); this._cevrik(h, ok, x, Y, bo, 0, 1);
+      }
     }
     if (kor > 0) h.renk(KORLU, al * kor * (0.20 + 0.05 * nb + 0.45 * sic)).tur(KAB.LEKE, 2, 0, 0).elips(x, my, k.w * 0.66 * B / MX, 0, k.w * 0.66 * B / MY);
     h.renk(0, al * 0.66 * (1 - c)).tur(KAB.GOLGE, 0.3).dik(k, x + 3.5 * px, my + 4.5 * px, B * 1.03);
     h.renk(BEYAZ, al).tur(KIZGIN, isi * 0.95, c, kor, ak).dik(k, x, my, B);
   }
 
-  /** Mühür, arkasındaki askerlerin can çubuklarının üstüne kalksın: gereken yükseklik (px; ekranda en çok 60 piksel, hedeften kopmasın) */
-  _kalkis(id, x, y, z) {
-    const k = this.sayfa.k.capraz; if (k.bos || z < 0.2) return 0;
-    this.zoom = z; const h = this.scene.unitSprites.get(id), B = this._muhurBoy(1), en = k.w * B * 0.44 + 14 * kis(1 / z, 0.85, 2.15), boy = k.h * B, dip = y - (h ? h.h : 60) - 16 - 6 / z, tavan = Math.min(125, 60 / z); let kalk = 0;
-    for (let gec = 0; gec < 4; gec++) {
-      let yeni = kalk;
-      for (const u of this.scene.unitSprites.values()) {
-        if (u.id === id || !u.spr.visible || Math.abs(u.curX - x) > en) continue;
-        const c = u.curY - u.h - 13; if (c < dip - yeni + 2 && c > dip - yeni - boy) yeni = dip - c + 5 / z;      // çubuk mührün içine düşüyor
-      }
-      if (yeni === kalk) break; kalk = yeni;
-      if (kalk > tavan) return tavan;
+  /** Yere yatan halkanın ekranda öne (aşağı) bakan yarısı: çapasından geçen yatay çizgiyle kesilir */
+  _onYari(g, k, x, y, b, yon) {
+    if (k.bos) return;
+    const c = Math.cos(yon), s = Math.sin(yon), U = k.uv, l = -k.ax * b, r = l + k.w * b, t = -k.ay * b, d = t + k.h * b, X = this.kX, Y = this.kY, A = this.kU, B = this.kV; let n = 0;
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) & 3, ax = i === 1 || i === 2 ? r : l, ay = i > 1 ? d : t, bx = j === 1 || j === 2 ? r : l, by = j > 1 ? d : t, p = s * ax + c * ay, q = s * bx + c * by, au = ax === l ? U[0] : U[2], av = ay === t ? U[1] : U[3];
+      if (p >= 0) { X[n] = c * ax - s * ay; Y[n] = p; A[n] = au; B[n++] = av; }
+      if (p >= 0 !== q >= 0) { const e = p / (p - q), mx = ax + (bx - ax) * e, my = ay + (by - ay) * e; X[n] = c * mx - s * my; Y[n] = 0; A[n] = au + ((bx === l ? U[0] : U[2]) - au) * e; B[n++] = av + ((by === t ? U[1] : U[3]) - av) * e; }
     }
-    return kalk;
+    if (n < 3) return; if (g.n + 9 > g.cap) g.alloc(g.cap * 2);
+    g._eks(c, s, false); const m = MY / MX;
+    for (let i = 1; i < n - 1; i++) { g._k(x + X[0], y + Y[0] * m, A[0], B[0], 0); g._k(x + X[i], y + Y[i] * m, A[i], B[i], 0); g._k(x + X[i + 1], y + Y[i + 1] * m, A[i + 1], B[i + 1], 0); }
+  }
+
+  /**
+   * Mühür, arkasındaki askerlerin can çubuklarından en azına binecek kadar kalksın (dünya pikseli; ekranda en çok KALK piksel: hedefinden kopmaz).
+   * simdi: bugünkü yükseklik; azıcık daha iyi bir yer için inip kalkmasın
+   */
+  _kalkis(id, x, y, z, simdi = -1) {
+    const k = this.sayfa.k.capraz; if (k.bos || z < 0.2) return 0;
+    this.zoom = z; const M = this.kB, h = this.scene.unitSprites.get(id), B = this._muhurBoy(1), en = k.w * B * 0.44 + 14 * kis(1 / z, 0.85, 2.15), boy = k.h * B, dip = y - (h ? h.h : 60) - 16 - 6 / z, ad = KALK / 4 / z;
+    for (let i = 0; i < 5; i++) M[i] = i * 0.35 - (simdi >= 0 && Math.abs(simdi - i * ad) < ad * 0.5 ? 0.8 : 0);
+    for (const u of this.scene.unitSprites.values()) {
+      if (u.id === id || !u.spr.visible || Math.abs(u.curX - x) > en) continue;
+      const c = dip - (u.curY - u.h - 13);                                       // çubuğun mühür ucundan yüksekliği
+      if (c > -2 - KALK / z && c < boy + KALK / z) for (let i = 0; i < 5; i++) if (c > i * ad - 2 && c < i * ad + boy) M[i]++;
+    }
+    let e = 0; for (let i = 1; i < 5; i++) if (M[i] < M[e]) e = i;
+    return e * ad;
   }
 
   /** İmleç düşmanın üstündeyken aynı mühür soğuk durur: "buna saldırılır". Emir zaten verilmişse yenisi çizilmez, süren mühür canlanır. Seçili ordu yoksa görünmez */
@@ -520,7 +560,7 @@ export class Emir {
         else {
           for (const q of this.imlec) if (q.q > 0 && q.id === A.id && q.tip === A.tip) I = q;
           if (!I) { I = this.imlec[0].q <= this.imlec[1].q ? this.imlec[0] : this.imlec[1]; I.q = 0; I.id = A.id; I.tip = A.tip; this.imlecBak = 0; }      // öbürü yerinde söner
-          if (this.imlecBak <= 0) { this.imlecBak = 0.18; I.kalkH = A.tip === 1 ? this._kalkis(A.id, A.x, A.y, this.zoom) : 0; if (!I.q) I.kalk = I.kalkH; }
+          if (this.imlecBak <= 0) { this.imlecBak = 0.18; I.kalkH = A.tip === 1 ? this._kalkis(A.id, A.x, A.y, this.zoom, I.q ? I.kalkH : -1) : 0; if (!I.q) I.kalk = I.kalkH; }
           I.x = A.x; I.y = A.y; I.r = A.r; I.ust = A.ust;
         }
       }
@@ -583,7 +623,7 @@ export class Emir {
         if (uz < 1) this._mevziUz(N.U, N.X[i], N.Y[i], yon, N.sk[i], DAMGA[N.sk[i] & 15] * kz, N.t - Math.min(0.14, Math.hypot(N.lat[i], N.dep[i]) / MX * 0.02), a, 0, 0);
       }
       if (o.pn) this._payi(o, N.wx, N.wy, N.X, N.Y, N.n, dt);
-      if (o.hazir) this._yol(o, o.bx, o.by, 0, a, dt);
+      if (o.hazir) this._yol(o, o.bx, o.by, 0, a, dt, N.U);
       if (N.n > 2 && uz < 1) this._cephe(N.wx, N.wy, fx, fy, N.on, N.yari, kz, N.t, a * (1 - uz), 0);
       if (uz > 0) this._duzenUzak(N.U, N.wx, N.wy, fx, fy, N.on, yon, N.t, a, 0, N.n > 2 ? 1 : 0);
       if (uz > 0) this._bayrakYeri(N.U, N.wx, N.wy); const hx = N.wx + this.nx * uz, hy = N.wy + this.ny * uz; if (N.sx !== N.sx) { N.sx = hx; N.sy = hy; } else { N.sx = yaklas(N.sx, hx, dt, 14); N.sy = yaklas(N.sy, hy, dt, 14); }
@@ -894,7 +934,7 @@ export class Emir {
     if (r.yuru > 0) { const c = Math.cos(r.yon), s = Math.sin(r.yon), u = (r.sec ? 0.98 : 0.80) * Y + 2.5 * px * Math.sin(this.zaman * 6), q = b * 0.92; h.renk(0, al * 0.5 * r.yuru).tur(KAB.GOLGE); this._cevrik(h, K.rozet_ok, x + c * u + 2 * px, y + s * u + 2.5 * px, q, c, s); h.renk(BEYAZ, al * r.yuru).tur(KAB.ESYA); this._cevrik(h, K.rozet_ok, x + c * u, y + s * u, q, c, s); }
     if (r.pakt) { h.renk(0, al * 0.5).tur(KAB.GOLGE).dik(K.rozet_ser, x + 0.05 * Y, y + 0.47 * Y, b * 0.86); h.renk(r.pakt, al).tur(KAB.TAKIM).dik(K.rozet_ser, x, y + 0.42 * Y, b * 0.86); }
     h.renk(0, al * 0.70).tur(KAB.GOLGE, 0.5).dik(k, x + 0.07 * Y, y + 0.10 * Y, b * 1.03);
-    if (r.kurt) h.renk(r.alfa ? 0xffc9a0 : BEYAZ, al).tur(KAB.ESYA, r.sav ? 1.1 + 0.6 * nb : 0.5).dik(k, x, y, b); else h.renk(r.col, al).tur(KAB.TAKIM).dik(k, x, y, b);
+    if (r.kurt) h.renk(r.alfa ? 0xffc9a0 : BEYAZ, al).tur(KAB.ESYA, r.sav ? 1.1 + 0.6 * nb : 0.5).dik(k, x, y, b); else { h.renk(r.col, al).tur(KAB.TAKIM).dik(k, x, y, b); if (acikRenk(r.col)) h.renk(r.col, al).tur(KAB.ISIK, 0.5).dik(k, x, y, b); }      // sarı ve beyaz krallıkta kalkanın yüzü aydınlanır
     this._sayi(h, r.n, x, y + (r.kurt ? 0.62 : 0.115) * Y, b * (r.kurt ? 0.62 : r.n > 99 ? 0.66 : 0.82) * (1 + 0.38 * Math.sin(Math.min(1, r.pop) * Math.PI) * (1 - r.pop)), al);
     // Savaşta: kalkanın ucunda saldırı mührünün küçüğü; sayının altında durur
     if (r.sav) { const q = b * (0.50 + 0.04 * nb), Yy = y + 0.93 * Y; h.renk(0, al * 0.65).tur(KAB.GOLGE, 0.3).dik(K.capraz, x + 0.05 * Y, Yy + 0.07 * Y, q * 1.05); h.renk(BEYAZ, al).tur(KIZGIN, 0.6 + 0.9 * nb, 0, 1, 0).dik(K.capraz, x, Yy, q); }

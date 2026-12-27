@@ -540,11 +540,12 @@ void main() {
     vec2 q = vUv.zw;
     float d = length(q), kenar = 1.0 - smoothstep(0.92, 1.0, d);
     float acik = smoothstep(vAyar.x + 0.03, vAyar.x - 0.05, mix(t.g, d, 0.45)) * kenar;
-    float yarik = clamp((t.r - 0.12) / 0.5, 0.0, 1.0), oz = clamp((t.r - 0.3) / 0.55, 0.0, 1.0);
+    float uz = clamp((vYer.z - 1.7) / 2.3, 0.0, 1.0);        // uzakta doku küçülür, ince kol kaybolur: eşik iner, yarık kalınlaşır, kor güçlenir
+    float yarik = clamp((t.r - mix(0.12, 0.07, uz)) / mix(0.5, 0.24, uz), 0.0, 1.0), oz = clamp((t.r - mix(0.3, 0.13, uz)) / mix(0.55, 0.27, uz), 0.0, 1.0);
     float titre = 0.82 + 0.18 * sin(uIsik.y * 6.0 + q.x * 11.0 + q.y * 7.0);
     float h = clamp(isi, 0.0, 1.0) * titre;
     // Erimiş taşın üstünde soğuyan kabuk yüzer: kor yarığın dibinde, parça parça parlar; kenarı koyu kalır
-    float kabuk = smoothstep(0.30, 0.68, gurultu(vYer.xy * 0.075 + 5.0) * 0.55 + gurultu(vYer.xy * 0.21) * 0.45), dip = oz * oz * (0.34 + 0.80 * kabuk);
+    float kabuk = smoothstep(0.30, 0.68, gurultu(vYer.xy * 0.075 + 5.0) * 0.55 + gurultu(vYer.xy * 0.21) * 0.45), dip = oz * mix(oz, 1.0, 0.6 * uz) * (0.34 + 0.30 * uz + 0.80 * kabuk) * (1.0 - 0.30 * uz);        // uzakta kalınlaşır ama sararıp ağarmaz
     vec3 kor = kizil(h * (0.28 + 0.72 * min(1.0, dip))) * vRenk.rgb * (min(1.0, dip * 1.25) * smoothstep(0.0, 0.25, h) + 0.16 * yarik * h) * acik * (isi > 1.0 ? isi : 1.0);
     if (bicim > 3.5) c = vec4(kor, 0.0) * a;
     else {
@@ -632,7 +633,7 @@ void main() {
     tepe *= ac; cukur *= ac; on *= ac;
     // Yatan otun sırtı güneşe döner, arkası gölgede kalır; cephenin önünde dar gölge
     float gun = 0.84 + 0.30 * dot(u, vec2(-0.93, 0.36)) * uGun.x; if (!tam) gun = max(gun, 1.0); float ic = tam ? smoothstep(0.35, 1.3, d * vUv.z) : smoothstep(0.10, 0.55, d * vUv.z), par = tepe * (0.30 + 0.70 * s) * (0.45 + 0.85 * orta) * gun * ic;
-    float kara = (cukur * (0.22 + 0.40 * (1.0 - s)) + on * 0.42) * (0.6 + 0.6 * orta) * ic * (tam ? 1.0 : 1.45);
+    float kara = (cukur * (0.30 + 0.44 * (1.0 - s)) + on * 0.62) * (0.6 + 0.6 * orta) * ic * 1.4 * (1.0 - 0.55 * uOrtam.w);          // dalgayı parlaklığı değil gölgesi anlatır
     vec3 sirt = vRenk.rgb * uOrtam.rgb * (0.55 + 0.45 * uGun.x); sirt += gece * vec3(0.30, 0.37, 0.50) * (0.5 + 0.5 * vRenk.rgb);          // gece sırtı ay ışığı çizer
     float suda = su();
     if (suda > 0.003) {                // suda ot yatmaz: ince köpük sırtı koşar
@@ -645,12 +646,14 @@ void main() {
     if (vUv.w < 0.5) {
       // Namlunun ucu yay çizer: iki ucu da sivrilen, ortası dolgun çelik iz. Dış kenar bilenmiş ağız, içi namlunun süpürdüğü ince teller; başında kısa bir çakış
       float r = length(q), aci = atan(q.y, q.x), bas = mix(-1.55, 1.30, p), geri = bas - aci, boy = mix(0.45, 2.15, smoothstep(0.0, 0.6, p)), g = geri / boy, ic = step(0.0, g) * step(g, 1.0);
-      g = clamp(g, 0.0, 1.0); float karn = sin(3.14159 * pow(g, 0.62)), en = 0.012 + 0.34 * karn * mix(0.45, 1.0, son), dis = 0.94 - 0.03 * g, e = (dis - r) / en;
-      float tel = gurultu(vec2(r * 38.0 + toh, aci * 1.1)) * 0.6 + gurultu(vec2(r * 95.0, aci * 1.8 + toh)) * 0.4, govde = smoothstep(-0.04, 0.06, e) * smoothstep(1.0, 0.0, e) * ic;
-      float ort = clamp(govde * (0.28 + 0.85 * tel) * mix(1.0, 0.35, g) * 0.92, 0.0, 1.0), agiz = exp(-pow((e - 0.09) * 9.0, 2.0)) * ic * karn * pow(1.0 - g, 0.9) * (0.55 + 0.45 * tel);
+      g = clamp(g, 0.0, 1.0); float karn = sin(3.14159 * pow(g, 0.62)), uz = clamp((vYer.z - 1.5) / 2.2, 0.0, 1.0), en = 0.012 + (0.34 + 0.13 * uz) * karn * mix(0.45, 1.0, son), dis = 0.94 - 0.03 * g, e = (dis - r) / en;       // uzakta iz kalınlaşır
+      float tel = gurultu(vec2(r * 38.0 + toh, aci * 1.1)) * 0.6 + gurultu(vec2(r * 95.0, aci * 1.8 + toh)) * 0.4; tel = mix(tel, 0.62, 0.5 * uz); float govde = smoothstep(-0.04, 0.06, e) * smoothstep(1.0, 0.0, e) * ic;
+      float ort = clamp(govde * (0.34 + 0.50 * uz + 0.85 * tel) * mix(1.0, 0.35 + 0.3 * uz, g) * 0.92, 0.0, 1.0), agiz = exp(-pow((e - 0.09) * 9.0, 2.0)) * ic * karn * pow(1.0 - g, 0.9) * (0.55 + 0.45 * tel);
       vec3 celik = mix(vec3(0.25, 0.30, 0.37), vec3(0.74, 0.81, 0.90), smoothstep(0.32, 0.80, tel) * (1.0 - 0.6 * g)) * pay;
       vec2 u = q - 0.92 * vec2(cos(bas), sin(bas)); float cakis = exp(-dot(u, u) * 90.0) * smoothstep(1.0, 0.75, p), isil = clamp(agiz * 0.85 + cakis * 0.7, 0.0, 1.0);
-      c = vec4(min(vec3(1.0), celik * ort + vec3(1.0, 0.97, 0.90) * isil * mix(1.0, pay, 0.7)), max(ort, isil * 0.7)) * a * son;
+      // Koyu çelik kenar: açık zeminde (kar) izi yerden ayırır, otta yalnız ince bir gölgedir
+      float koyu = smoothstep(-0.34, -0.12, e) * max(smoothstep(0.22, 0.02, e), 0.42 * smoothstep(1.2, 0.5, e)) * ic * smoothstep(0.0, 0.45, karn) * (1.0 - 0.75 * g) * mix(0.26, 0.86, uOrtam.w); celik *= 1.0 - 0.20 * uOrtam.w * (1.0 - agiz);
+      float ol = max(ort, isil * 0.7); c = vec4(min(vec3(1.0), celik * ort + vec3(1.0, 0.97, 0.90) * isil * mix(1.0, pay, 0.7)) + vec3(0.075, 0.095, 0.14) * koyu * (1.0 - ol), ol + koyu * (1.0 - ol)) * a * son;
     } else {                         // üç pençe: soldan sağa yırtılır; dibi koyu, kenarı taze kan
       float ort = 0.0, dip = 0.0, uc = 0.0, pu = 0.0;
       for (int i = 0; i < 3; i++) {
@@ -780,7 +783,7 @@ export class FxGfx extends Base {
     this.doku = doku; this.n = 0; this.V = null;
     this.ortam = new Float32Array([1, 1, 1, 0]); this.isik = new Float32Array([0.3, 0]); this.gun = new Float32Array([0.85, 0.55]);
     this.suB = new Float32Array([0, 0, 0]);   // su: derinlik geldi mi, donmuş göl, katman yerde mi (suyun üstündeki iz kesilir)
-    this.kah = new Float32Array(16); this.kahSil();
+    this.kah = new Float32Array(16); this.kahSil(); this.izGuc = 1;
     this.C = new Uint32Array(3);              // renk, ikinci uç rengi, ayar
     this.D = new Float64Array(16);            // sıradaki dörtgen (_yaz)
     if (scene.renderer.gl) { this.hat = efektHatti(scene); this.alloc(1536); }
@@ -971,7 +974,7 @@ export class FxGfx extends Base {
    * · YZ[6], YZ[7] vuruş yönündeki yarı eksen, YZ[8], YZ[9] savuruş yönündeki yarı eksen (piksel). tohum: tam sayı, teller her vuruşta başka
    */
   kilicB(pence, tohum) {
-    YZ[1] = 0; this.boya(0xffffff, FX.KILIC);
+    YZ[0] *= this.izGuc; YZ[1] = 0; this.boya(0xffffff, FX.KILIC);        // izGuc: uzakta iz koyulaşır (yetenekfx.js → ciz)
     const x = YZ[4], y = YZ[5], a = YZ[6], b = YZ[7], c = YZ[8], d = YZ[9], D = this.D;
     D[0] = x - a - c; D[1] = y - b - d; D[2] = x + a - c; D[3] = y + b - d; D[4] = x + a + c; D[5] = y + b + d; D[6] = x - a + c; D[7] = y - b + d;
     D[8] = -1; D[9] = -1; D[10] = 1; D[11] = 1; D[12] = D[14] = tohum; D[13] = D[15] = pence ? 1 : 0;

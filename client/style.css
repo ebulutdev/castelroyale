@@ -736,30 +736,25 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 /* 1. Sol Grup: Sınıf Kompozisyon Çipleri */
 .td-chips { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .td-chip {
-  height: 32px; padding: 0 9px 0 7px;
-  border-radius: 6px;
-  display: inline-flex; align-items: center; gap: 5px;
-  background: linear-gradient(180deg, #5c3417 0%, #35190a 100%);
-  border: 1.5px solid #a5702a;
-  box-shadow: 0 2px 0 #170b04, inset 0 1px 0 rgba(255, 214, 140, 0.3);
-  color: #f5e6c2;
-  font-family: var(--font-ui); font-size: 12px; font-weight: 800; line-height: 1.1;
-  cursor: pointer;
+  position: relative; height: 36px; padding: 0 0 0 36px;
+  border: solid transparent; border-width: 9px 11px 9px 8px; border-image: url('assets/ui/gosterim/dugme.webp') 20 27 fill stretch; background: none;
+  display: inline-flex; align-items: center; gap: 6px;
+  color: #ffedc4; text-shadow: 0 1px 2px #000, 0 0 2px rgba(0, 0, 0, .8);
+  font-family: var(--font-ui); font-size: 12.5px; font-weight: 800; line-height: 1;
+  cursor: pointer; transition: transform .1s ease-out;
 }
-.td-chip:hover { border-color: var(--norse-brass-hi); }
-.td-chip.focused {
-  background: linear-gradient(180deg, #6e5221 0%, #443112 100%);
-  border-color: #f3cf76;
-  color: #fff6da;
+.td-chip:hover { color: #fff; filter: brightness(1.18); }
+.td-chip:active { transform: translateY(2px); filter: brightness(.9); }
+.td-chip.focused { border-image-source: url('assets/ui/gosterim/plaka.webp'); color: #fff3cb; }
+/* Askerin kendisi düğmenin üst kenarından taşar (sağ şeritteki resmin aynısı) */
+.td-yuz {
+  position: absolute; left: -6px; bottom: -4px; width: 40px; height: 40px; pointer-events: none;
+  background: var(--kadro, url('assets/ui/gosterim/kadro.webp')) calc(var(--k) * 25%) 0 / 500% 100% no-repeat; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, .75));
 }
-.td-chip .ui-svg-fill { width: 15px; height: 15px; color: #f2d58b; }
-.td-chip img { width: 17px; height: 17px; object-fit: contain; }
-.td-chip-lbl { color: #f4e8ca; }
 .td-chip-cnt {
-  padding: 1px 5px; border-radius: 4px;
-  background: #1f0f06; border: 1px solid rgba(213, 160, 76, 0.55);
-  color: #ffe399; font-size: 11px; font-weight: 800;
-  font-variant-numeric: tabular-nums;
+  min-width: 26px; margin-right: -3px; box-sizing: border-box; text-align: center;
+  border: solid transparent; border-width: 5px 7px; border-image: url('assets/ui/gosterim/rozet.webp') 17 22 fill / 8px 10px stretch;
+  color: #fff1c2; font-size: 11.5px; line-height: 9px; font-weight: 800; font-variant-numeric: tabular-nums; text-shadow: 0 1px 1px #000;
 }
 .td-struct-pill {
   height: 32px; padding: 0;
@@ -911,7 +906,7 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 }
 /* Komut düğmeleri: deri (olağan), kızıl deri (yıkım), dövme tunç (asıl iş). Resim: art/ui/gosterim.py → l_dugme, l_plaka */
 .uc-tab-switch, .uc-btn {
-  border: solid transparent; border-width: 9px 12px;
+  --ky: 9px; --kx: 12px; border: solid transparent; border-width: var(--ky) var(--kx);
   border-image: url('assets/ui/gosterim/dugme.webp') 20 27 fill stretch;
   background: none; color: #ffedc4; text-shadow: 0 1px 2px #000, 0 0 2px rgba(0, 0, 0, .8);
   font-family: var(--font-ui); font-weight: 800; line-height: 1; cursor: pointer; white-space: nowrap;
@@ -933,8 +928,11 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 .uc-btn:not(:disabled):active, .uc-tab-switch:active { transform: translateY(2px); filter: brightness(.88); }
 .uc-btn:focus-visible { outline: 2px solid #ffd98a; outline-offset: 1px; }
 .uc-btn.gold, .uc-btn.brass.on { border-image-source: url('assets/ui/gosterim/plaka.webp'); color: #fff3cb; }
-.uc-btn:disabled { filter: brightness(.62) saturate(.55); cursor: default; }
-.uc-btn.gold.poor { filter: brightness(.74) saturate(.6); }
+/* Kapalı düğme: levhanın üstüne karartı iner, yazısı onun üstünde açık kalır */
+.uc-btn:disabled { color: #e9d9b8; cursor: default; }
+.uc-btn:disabled::before { content: ''; position: absolute; inset: calc(var(--ky) * -1) calc(var(--kx) * -1); border-radius: 8px; background: rgba(28, 19, 13, .62); pointer-events: none; }
+.uc-btn:disabled > * { position: relative; }
+.uc-btn.gold.poor { filter: brightness(.84) saturate(.55); }
 .uc-cost-row { display: inline-flex; align-items: center; gap: 3px; margin-left: 3px; font-weight: 800; color: #ffe8a6; }
 .uc-res-ico { width: 13px; height: 13px; object-fit: contain; }
 .uc-dur { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; padding-left: 6px; border-left: 1px solid rgba(255, 232, 166, 0.35); font-weight: 800; color: #fff0cf; }
@@ -1109,7 +1107,7 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   .uc-actions .uc-btn {
     min-height: 38px;
     padding: 0;
-    border-width: 9px 8px;
+    --kx: 8px;
     gap: 4px;
     font-size: 11px;
     flex: 1 1 auto;
@@ -1117,10 +1115,6 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   .uc-actions #btnDmUpgrade {
     flex: 1 1 100%;
   }
-  .dm-evo { padding: 5px 8px; gap: 7px; flex-wrap: wrap; }
-  .dm-evo-card { width: 52px; height: 46px; }
-  .dm-evo-stats { flex: 1 1 auto; justify-content: flex-end; }
-  .dm-evo-pill { font-size: 9.8px; padding: 2px 6px; }
 
   /* Mobil Dikey (#tacticalDock): sınıf çipleri üstte, duruş + hizala/bölük/kapat altta temiz 2 satır */
   #tacticalDock {
@@ -1133,7 +1127,8 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   #tacticalDock .td-inner { gap: 5px; justify-content: space-between; flex-wrap: nowrap; }
   #tacticalDock .td-left { flex: 1 1 auto; min-width: 0; justify-content: center; }      /* kapatma düğmesi çiplerin yanında kalır */
   #tacticalDock .td-chips { justify-content: center; }
-  #tacticalDock .td-chip { height: 28px; padding: 0 7px 0 6px; font-size: 11px; }
+  #tacticalDock .td-chip { height: 32px; padding-left: 28px; border-width: 8px 8px 8px 6px; font-size: 11px; gap: 4px; }
+  #tacticalDock .td-yuz { width: 33px; height: 33px; }
   #tacticalDock .td-stance-seg { grid-template-columns: repeat(3, minmax(56px, 1fr)); }
   #tacticalDock .td-stance { height: 28px; padding: 0 5px; font-size: 10.5px; gap: 3px; }
   #tacticalDock .td-img-ico { width: 15px; height: 15px; }
@@ -1214,16 +1209,16 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
   #demolishBar .uc-hint { font-size: 10.2px; }
   #demolishBar .uc-actions { gap: 3px; flex-wrap: wrap; }
   #demolishBar .uc-actions #btnDmUpgrade { flex: 1 1 auto; }
-  #demolishBar .uc-btn { min-height: 30px; height: 30px; border-width: 7px 8px; gap: 4px; font-size: 10.8px; flex: 1 1 auto; }
+  #demolishBar .uc-btn { min-height: 30px; height: 30px; --ky: 7px; --kx: 8px; gap: 4px; font-size: 10.8px; flex: 1 1 auto; }
   #demolishBar .uc-btn .uc-res-ico { width: 13px; height: 13px; }
   #demolishBar .uc-btn.close { flex: 0 0 27px; width: 27px; min-height: 0; height: 27px; border-width: 0; }
   #demolishBar .uc-btn.close .close-img { width: 26px; height: 26px; }
   #tacticalDock .td-inner { gap: 5px; flex-wrap: nowrap; }
   #tacticalDock .td-group { gap: 4px; }
   #tacticalDock .td-chips { gap: 3px; flex-wrap: nowrap; }
-  #tacticalDock .td-chip { height: 28px; padding: 0 6px 0 5px; font-size: 10.5px; gap: 3.5px; }
+  #tacticalDock .td-chip { height: 30px; padding-left: 28px; border-width: 7px 8px 7px 6px; }
+  #tacticalDock .td-yuz { width: 32px; height: 32px; }
   #tacticalDock .td-chip .td-chip-lbl { display: none; }
-  #tacticalDock .td-chip-cnt { font-size: 10px; padding: 1px 4px; }
   #tacticalDock .td-stance-seg { grid-template-columns: repeat(3, minmax(68px, 1fr)); }
   #tacticalDock .td-stance { height: 26px; padding: 0 5px; font-size: 10.5px; gap: 3px; }
   #tacticalDock .td-img-ico { width: 15px; height: 15px; }
@@ -1247,108 +1242,55 @@ button, button:focus, button:focus-visible, *:focus, *:focus-visible {
 }
 
 /* ============================================================================
-   #demolishBar — 3B Evrim Önizleme Kartı ([Mevcut 3B] ➔ [Sonraki 3B])
+   #demolishBar — yükseltme önizlemesi: solda iki sergi çerçevesi (şimdiki → gelecek), sağında başlığın altında kazançlar
+   Çerçeveler: art/ui/gosterim.py → l_sergi. .dm-evo kutu çizmez, parçaları panelin ızgarasına oturur
    ============================================================================ */
-.dm-evo {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin: 5px 0 6px;
-  padding: 6px 10px;
-  border-radius: 7px;
-  background: linear-gradient(180deg, rgba(24, 18, 12, 0.92), rgba(14, 11, 8, 0.96));
-  border: 1px solid #1b0d05;
-  box-shadow: inset 0 3px 9px #000, inset 0 0 0 1px rgba(138, 90, 34, 0.55), 0 1px 0 rgba(255, 206, 122, 0.4);      /* deriye oyulmuş yuva */
-}
+#demolishBar { display: grid; grid-template: "es bas" auto "es kaz" 1fr "is is" auto / auto minmax(0, 1fr); }
+#demolishBar .uc-head { grid-area: bas; }
+#demolishBar .uc-actions { grid-area: is; }
+.dm-evo { display: contents; --sw: 124px; }
 .dm-evo.hidden { display: none; }
-.dm-evo-pair {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-.dm-evo-card {
-  position: relative;
-  width: 64px;
-  height: 56px;
-  border-radius: 6px;
-  background: radial-gradient(circle at 50% 60%, rgba(56, 44, 28, 0.92), rgba(20, 16, 12, 0.98));
-  border: 1.5px solid rgba(164, 126, 62, 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-}
-.dm-evo-card.next {
-  border-color: rgba(246, 200, 92, 0.88);
-  box-shadow: 0 0 10px rgba(245, 188, 66, 0.28), inset 0 0 8px rgba(255, 214, 110, 0.16);
-}
-.dm-evo-card img {
-  max-width: 92%;
-  max-height: 88%;
-  object-fit: contain;
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.65));
-}
-.dm-evo-flag {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 11px;
-  height: 11px;
-  background: var(--clan-color, #4ca4ff);
-  clip-path: polygon(0 0, 100% 0, 0 100%);
-  opacity: 0.95;
-}
+.dm-evo-pair { grid-area: es; display: flex; align-items: center; margin: 1px 15px 9px 0; }
+.dm-evo-card { position: relative; width: var(--sw); height: calc(var(--sw) * .852); background: url('assets/ui/gosterim/sergi.webp') center / 100% 100% no-repeat; }
+.dm-evo-card.next { background-image: url('assets/ui/gosterim/sergi_s.webp'); }
+.dm-evo-card.next::before { content: ''; position: absolute; z-index: -1; inset: 3px; border-radius: 12px; box-shadow: 0 0 13px 4px rgba(255, 160, 56, .5); }
+/* Yapı taş eşiğe oturur, çatısı çerçevenin üst kenarına biner */
+.dm-evo-card img { position: absolute; left: 6%; top: 1%; width: 91%; height: 86%; object-fit: contain; object-position: 50% 100%; filter: drop-shadow(0 2px 2px rgba(20, 9, 2, .6)); }
+.dm-evo-card:not(.next) img { filter: drop-shadow(0 2px 2px rgba(20, 9, 2, .6)) saturate(.8) brightness(.9); }
 .dm-evo-lvl {
-  position: absolute;
-  right: 2px;
-  bottom: 1px;
-  padding: 0 4px;
-  border-radius: 3px;
-  background: rgba(12, 9, 6, 0.86);
-  border: 1px solid rgba(214, 170, 82, 0.45);
-  color: #f6e2b3;
-  font-family: var(--font-ui);
-  font-size: 9.5px;
-  font-weight: 800;
-  line-height: 1.25;
-  letter-spacing: 0.02em;
+  position: absolute; left: 50%; bottom: -4px; transform: translateX(-50%); min-width: 30px; text-align: center; white-space: nowrap;
+  border: solid transparent; border-width: 5px 11px; border-image: url('assets/ui/gosterim/etiket.webp') 15 32 fill stretch;
+  font: 800 11px/10px var(--font-ui); color: #ffedc4; text-shadow: 0 1px 1px #000;
 }
-.dm-evo-card.next .dm-evo-lvl {
-  color: #ffe28a;
-  border-color: rgba(248, 204, 96, 0.8);
-}
-.dm-evo-arrow {
-  color: #f2be4c;
-  font-size: 16px;
-  font-weight: 800;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
-}
-.dm-evo-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  justify-content: flex-end;
-  min-width: 0;
-}
+.dm-evo-card.next .dm-evo-lvl { border-image-source: url('assets/ui/gosterim/etiket_s.webp'); color: #fff6de; }
+.dm-evo-arrow { position: relative; z-index: 1; flex: none; width: 34px; height: 27px; margin: 0 1px; background: url('assets/ui/gosterim/ok.webp') center / contain no-repeat; transform: rotate(-90deg); filter: drop-shadow(-2px 0 2px rgba(0, 0, 0, .8)); }
+.dm-evo-stats { grid-area: kaz; display: flex; flex-wrap: wrap; align-content: center; gap: 4px 6px; min-width: 0; margin-bottom: 9px; }
 .dm-evo-pill {
-  padding: 2px 7px;
-  border-radius: 4px;
-  background: rgba(44, 34, 20, 0.9);
-  border: 1px solid rgba(196, 152, 74, 0.36);
-  color: #b7f5b0;
-  font-family: var(--font-ui);
-  font-size: 10.5px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  flex: 1 1 auto; max-width: 230px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
+  border: solid transparent; border-width: 8px 15px; border-image: url('assets/ui/gosterim/etiket.webp') 15 32 fill stretch;
+  font: 700 12.5px/14px var(--font-ui); font-variant-numeric: tabular-nums; color: #ecd6a8; text-shadow: 0 1px 2px #000;
 }
+.dm-evo-pill s { text-decoration: none; color: #c9ab78; }
+.dm-evo-pill i { width: 11px; height: 9px; background: url('assets/ui/gosterim/ok.webp') center / contain no-repeat; transform: rotate(-90deg); }
+.dm-evo-pill b { font-weight: 800; font-size: 14px; color: #ffcf62; }
+@media (max-width: 640px) {
+  #demolishBar { grid-template: "bas bas" auto "es kaz" auto "is is" auto / auto minmax(0, 1fr); }
+  .dm-evo { --sw: 84px; }
+  .dm-evo-pair { margin: 0 8px 7px 0; }
+  .dm-evo-arrow { width: 26px; height: 21px; }
+  .dm-evo-stats { flex-direction: column; flex-wrap: nowrap; justify-content: center; align-items: stretch; gap: 3px; margin-bottom: 7px; }
+  .dm-evo-pill { flex: none; border-width: 5px 9px; font-size: 11px; line-height: 12px; gap: 4px; } .dm-evo-pill b { font-size: 12px; }
+}
+/* Yatay telefon: önizleme başlıkla aynı satırda, panel süren etkilerin kayışına değmeyecek kadar alçak */
 @media (max-height: 460px) {
-  .dm-evo { padding: 4px 7px; margin: 3px 0 4px; gap: 6px; }
-  .dm-evo-card { width: 46px; height: 40px; }
-  .dm-evo-arrow { font-size: 13px; }
-  .dm-evo-pill { font-size: 9.5px; padding: 1px 5px; }
+  #demolishBar { grid-template: "es kaz bas" auto "is is is" auto / auto auto minmax(0, 1fr); }
+  .dm-evo { --sw: 58px; }
+  .dm-evo-pair { margin: -3px 8px 4px 0; }
+  .dm-evo-card.next::before { border-radius: 6px; }
+  .dm-evo-lvl { bottom: -3px; border-width: 3px 7px; font-size: 9px; line-height: 8px; min-width: 22px; }
+  .dm-evo-arrow { width: 20px; height: 16px; margin: 0 -3px; }
+  .dm-evo-stats { flex-direction: column; flex-wrap: nowrap; justify-content: center; align-items: stretch; gap: 1px; margin: -2px 10px 4px 0; }
+  .dm-evo-pill { flex: none; border-width: 3px 9px; font-size: 10px; line-height: 10px; gap: 4px; } .dm-evo-pill b { font-size: 11px; }
 }
 
 /* ============================================================================

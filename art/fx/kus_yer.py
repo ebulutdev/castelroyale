@@ -268,47 +268,78 @@ def namlu(P, kalin, mal, z0=0.0):
     me = bpy.data.meshes.new('namlu'); me.from_pydata(V, [], F); me.update(); me.materials.append(mal); o = bpy.data.objects.new('namlu', me); sc.collection.objects.link(o); return o
 
 
-BAY = -.9                                         # flamanın sapa göre yönü (radyan): aşağı sarkar
+mz_altin = K.malz('mz_altin', (.50, .29, .065), metal=.55, leke=.35, pas=.008, olcek=12); mz_celik = K.malz('mz_celik', (.13, .14, .16), metal=.5, leke=.35, pas=.010, olcek=14)
+
+
+def yaprak(P, kalin):
+    """Dövme yaprak uç: P = [(yarı en, z)…]. Orta sırt iki yüzü ayırır (sol koyu, sağ açık), ağzı bilenmiş parlak bir pahtır, yüzlerde birer kan oluğu"""
+    KS = (-1, -.80, -.46, -.32, -.07, .07, .32, .46, .80, 1); YK = (0, .26, .56, .60, 1, 1, .60, .56, .26, 0)
+    KY, AC, AG = np.array([.040, .046, .058]), np.array([.17, .185, .21]), np.array([.50, .53, .57])
+    RK = (AG * .62, KY, KY * .42, KY * 1.25, AG * .80, AC, AC * .40, AC * .92, AG)
+    zz = np.interp(np.linspace(0, 1, 46), np.linspace(0, 1, len(P)), [z for _, z in P]); ww = np.interp(zz, [z for _, z in P], [w for w, _ in P]); V, F, C = [], [], []; r = random.Random(9)
+    for yz in (1, -1):
+        for j in range(len(zz) - 1):
+            for k in range(9):
+                d = 1 + .30 * noise.noise((k * 3.1, zz[j] * 17, yz)) + r.uniform(-.07, .07); n = len(V)
+                for w, z, u, q in ((ww[j], zz[j], KS[k], YK[k]), (ww[j + 1], zz[j + 1], KS[k], YK[k]), (ww[j + 1], zz[j + 1], KS[k + 1], YK[k + 1]), (ww[j], zz[j], KS[k + 1], YK[k + 1])): V.append((u * w * yz, yz * kalin * q * min(1, w / .10 + .1), z)); C.append(RK[k] * d)
+                F.append((n + 3, n + 2, n + 1, n))
+    return ag('yaprak', V, F, np.array(C), np.full(len(V), .22), mal=B_KUMAS, yumus=False)
+
+
+FLA = (104, 66); fu, fq = np.meshgrid(np.linspace(0, 1, FLA[0]), np.linspace(-1, 1, FLA[1])); FLB = 1.02 * (1 - .30 * (1 - np.abs(fq)))      # flama: saptan uzaklık payı, sap boyunca yeri; kırlangıç kuyruk
+def flama_renk():
+    """Altın kenar ve burç arması; gerisi gri (oyunda krallık rengi), kıvrımın çukuru koyu"""
+    X, Q = fu * FLB, fq * .345; kn = np.minimum(np.minimum(X + .02, .345 - np.abs(Q)), (FLB - X) * .82); A = st(.012, .022, kn) * st(.082, .072, kn); x, y = X - .37, Q                      # arma sapa dik durur: burcun tepesi sapa bakar
+    g = (np.abs(y) < .130) & (x > -.03) & (x < .20); d = (np.abs(y) < .185) & (x > -.14) & (x < -.02) & ~((np.abs(np.abs(y) - .074) < .030) & (x < -.080)); k = (np.abs(y) < .185) & (x > .155) & (x < .205); kapi = (np.abs(y) < .042) & (x > .08) & (x < .21); A = np.maximum(A, np.where((g | d | k) & ~kapi, 1., 0.))
+    gr = gur(FLA[1], FLA[0], .1, 5, 1.2); kat = .80 + .34 * np.cos(fu * 10.5 + fq * 1.1 - .5) * np.minimum(1, fu * 3); rgb = ((.40 + .03 * gr) * kat)[..., None] * np.ones(3) * (1 - A[..., None]) + np.array([.60, .36, .080]) * (.70 + .30 * kat)[..., None] * A[..., None]
+    return rgb.reshape(-1, 3), (A * .30).ravel()
+
+
+def flama_yaz(o, M, yon, kal):
+    """Sapın iki bağı arasından yon'e (dünya) sarkan bez; kal: dalganın boyu (m)"""
+    a, b = M @ Vector((0, 0, 2.20)), M @ Vector((0, 0, 2.96)); s = np.array(a - b); y = np.array(Vector(yon).normalized()); n = np.cross(s / np.linalg.norm(s), y); n /= np.linalg.norm(n); X = fu * FLB; bz = np.minimum(1, fu * 2.2) ** .8
+    P = np.array((a + b) / 2) + (fq * .5 * (1 - .10 * np.sin(fu * 3.0)))[..., None] * s + (X * (1 - .06 * bz))[..., None] * y + (bz * kal * (np.sin(fu * 10.5 + fq * 1.1) + .35 * np.sin(fu * 19 - fq * 2)))[..., None] * n + (.10 * fu ** 2 * np.abs(fq))[..., None] * np.array([0, 0, -1.])
+    o.data.vertices.foreach_set('co', P.reshape(-1, 3).astype(np.float32).ravel()); o.data.update()
+
+
 def mizrak_yap():
-    """Ucu z = 0'da aşağı bakan ağır mızrak; boyu 3,1 m"""
-    L = [don_yap([(.002, .74), (.040, .76), (.040, 1.2), (.044, 1.8), (.040, 2.5), (.034, 3.04), (.002, 3.05)], K.malz('disbudak', (.43, .30, .17), leke=.4, pas=.012, pas_olcek=30, olcek=12))]
-    L.append(namlu([(.004, -.04), (.046, .05), (.104, .18), (.150, .32), (.162, .42), (.142, .53), (.092, .63), (.050, .70), (.040, .76)], .052, celik)); L[-1]['yuz'] = 1; L.append(don_yap([(.036, .58), (.058, .62), (.062, .70), (.050, .80), (.060, .84), (.060, .90), (.044, .94)], celik))
-    L.append(namlu([(.004, -.02), (.15, .0), (.17, .03), (.12, .085), (.05, .11)], .026, tunc, .74)); L[-1]['yuz'] = 1      # yan kanatlar
-    for z, m, r in ((.96, altin, .056), (1.02, altin, .052), (1.62, altin, .054), (2.16, altin, .054), (2.96, altin, .050)): L.append(don_yap([(.03, z - .028), (r, z - .018), (r + .006, z), (r, z + .018), (.03, z + .028)], m))
-    L.append(don_yap([(.045 + .006 * (j % 2), 1.65 + j * .022) for j in range(23)], deri)); L.append(don_yap([(.036, 3.0), (.052, 3.05), (.040, 3.12), (.012, 3.2), (.002, 3.21)], altin))
-    # Dibine bağlı kırlangıç kuyruklu flama: atanın rengi uzaktan ve kalabalıkta da okunur
-    V, F = [], []
-    for j in range(25):
-        t = j / 24
-        for k in range(9):
-            q = k / 8 * 2 - 1; bo = t * (1 - .36 * (1 - abs(q)) * t); a, b = .05 + 1.02 * bo, .10 * math.sin(bo * 7.5 + .5 * q) * bo ** .7; V.append((a * math.cos(BAY) - b * math.sin(BAY), a * math.sin(BAY) + b * math.cos(BAY), 2.60 + q * .33 * (1 - .30 * t) - .22 * bo * bo + .03 * math.sin(bo * 9)))
-    F = [(j * 9 + k, j * 9 + k + 1, (j + 1) * 9 + k + 1, (j + 1) * 9 + k) for j in range(24) for k in range(8)]; me = bpy.data.meshes.new('kurdele'); me.from_pydata(V, [], F); me.update(); me.polygons.foreach_set('use_smooth', [True] * len(F)); me.materials.append(bez); o = bpy.data.objects.new('kurdele', me); sc.collection.objects.link(o); L.append(o)
-    # Boyuna bağlı krallık kurdelesi (gri: oyunda takım rengi)
+    """Ucu z = 0'da aşağı bakan ağır mızrak; boyu 3,2 m. Omuzu geniş, ucu sivri demir: saplı dururken de nereye baktığı okunur"""
+    L = [don_yap([(.002, .86), (.034, .88), (.036, 1.2), (.038, 1.8), (.035, 2.5), (.031, 3.04), (.002, 3.05)], K.malz('disbudak', (.20, .115, .055), leke=.5, pas=.014, pas_olcek=30, olcek=14))]
+    L.append(yaprak([(.004, -.05), (.030, .02), (.075, .16), (.120, .34), (.162, .52), (.188, .66), (.176, .73), (.100, .79), (.050, .86)], .085)); L[-1]['yuz'] = 1; L.append(don_yap([(.030, .74), (.044, .80), (.040, .90), (.044, .99), (.034, 1.03)], mz_celik))
+    L.append(namlu([(.004, -.02), (.15, .0), (.18, .03), (.12, .085), (.05, .11)], .030, mz_altin, .93)); L[-1]['yuz'] = 1      # yan kanatlar
+    for z, r in ((1.07, .050), (1.13, .046), (1.62, .046), (2.12, .046), (2.98, .044)): L.append(don_yap([(.03, z - .028), (r, z - .018), (r + .006, z), (r, z + .018), (.03, z + .028)], mz_altin))
+    L.append(don_yap([(.040 + .006 * (j % 2), 1.65 + j * .0205) for j in range(23)], deri)); L.append(don_yap([(.034, 3.0), (.050, 3.05), (.038, 3.12), (.012, 3.2), (.002, 3.21)], mz_altin))
+    # Boynuna bağlı krallık kurdelesi (gri: oyunda takım rengi)
     for s, (dx, f) in enumerate(((.115, 0), (.085, 1.7))):
         V, F = [], []
         for j in range(27):
-            t = j / 26; x = .04 + dx * 3.0 * t; y = .07 * math.sin(t * 8 + f) * t; z = 1.26 + s * .05 - .20 * t * t - .05 * math.sin(t * 10 + f); w = .052 * (1 - .35 * t); V += [(x, y, z - w), (x, y + .008, z + w)]
+            t = j / 26; x = .04 + dx * 3.0 * t; y = .07 * math.sin(t * 8 + f) * t; z = 1.30 + s * .05 - .20 * t * t - .05 * math.sin(t * 10 + f); w = .052 * (1 - .35 * t); V += [(x, y, z - w), (x, y + .008, z + w)]
         F = [(j * 2, j * 2 + 2, j * 2 + 3, j * 2 + 1) for j in range(26)]; me = bpy.data.meshes.new('kurdele'); me.from_pydata(V, [], F); me.update(); me.polygons.foreach_set('use_smooth', [True] * 26); me.materials.append(bez); o = bpy.data.objects.new('kurdele', me); sc.collection.objects.link(o); L.append(o)
-    for o in L[:2] + L[2:]:                        # uzaktan da okunan kalın sap
-        if o.type == 'MESH' and o.name.startswith('don'):
+    for o in L:                                    # uzaktan da okunan kalın sap
+        if o.name.startswith('don'):
             for v in o.data.vertices: v.co.x *= 1.62; v.co.y *= 1.62
     ug = bpy.data.objects.new('dugum', None); sc.collection.objects.link(ug)
     for o in L: o.parent = ug
-    return ug, L
+    # Dibine bağlı flama dünyada yaşar: sapın eğimi ne olursa olsun aşağı sarkar, atanın rengi uzaktan ve kalabalıkta okunur
+    rgb, mk = flama_renk(); nu, nv = FLA; fl = ag('flamacik', np.zeros((nu * nv, 3)), [(j * nu + i, j * nu + i + 1, (j + 1) * nu + i + 1, (j + 1) * nu + i) for j in range(nv - 1) for i in range(nu - 1)], rgb, mk, mal=B_KUMAS)
+    m = fl.modifiers.new('k', 'SOLIDIFY'); m.thickness = .014; m.offset = 0
+    return ug, L, fl
 
 if istek('mizrak') or istek('mizrak_u'):
-    ug, L = mizrak_yap()
+    ug, L, fl = mizrak_yap()
     SAP = ((-.36, -.06, .93), (-.60, -.14, .79), (-.70, .02, .71), (-.52, .36, .78), (-.20, .46, .87))      # sapın gökteki ucu: atana yatar, kameraya dik bakmaz
+    SARK = ((-.80, -.25, -.45), (-.55, -.25, -.75), (-.22, -.20, -.95), (-.55, -.25, -.75), (-.85, -.35, -.40))      # flamanın sarktığı yön: sapa dike yakın
     def sapla(i):
-        d = Vector(SAP[i]).normalized(); D = d.to_track_quat('Z', 'Y').to_matrix().to_4x4() @ Matrix.Rotation((0, .5, .9, 1.2, 1.5)[i], 4, 'Z'); ug.matrix_world = Matrix.Translation(d * -.13) @ D @ Matrix.Scale(.86, 4)
+        d = Vector(SAP[i]).normalized(); D = d.to_track_quat('Z', 'Y').to_matrix().to_4x4() @ Matrix.Rotation((0, .5, .9, 1.2, 1.5)[i], 4, 'Z'); ug.matrix_world = M = Matrix.Translation(d * -.10) @ D @ Matrix.Scale(.86, 4)
         k = D.to_3x3().inverted() @ Vector((0, -1, 1))          # bakanın namludan görünen yönü: ağzın yüzü hep ona döner, demirin ortası toprağın üstünde kalır
         for o in L:
             if o.get('yuz'): o.rotation_euler.z = math.atan2(k.y, k.x) - math.pi / 2
-    K.pisir('mizrak', L + [YER], 2.62, 2.80, dik=True, ppm=62, capa=(2.05, 2.56), kare=5, hazirla=sapla)
+        flama_yaz(fl, M, SARK[i], .075)
+    K.pisir('mizrak', L + [fl, YER], 2.62, 2.80, dik=True, ppm=74, capa=(2.05, 2.56), kare=5, hazirla=sapla)
     for o in L:
         if o.get('yuz'): o.rotation_euler.z = math.pi / 2
-    ug.matrix_world = Matrix.Translation((0, 0, .2)) @ Matrix.Rotation(math.radians(-90), 4, 'Y') @ Matrix.Rotation(math.radians(0), 4, 'Z')
-    bpy.context.view_layer.update(); K.pisir('mizrak_u', L, 3.5, 1.12, ppm=70, capa=(3.40, .31))
+    ug.matrix_world = M = Matrix.Translation((0, 0, .2)) @ Matrix.Rotation(math.radians(-90), 4, 'Y'); flama_yaz(fl, M, (-.62, -.78, 0), .06)
+    bpy.context.view_layer.update(); K.pisir('mizrak_u', L + [fl], 3.5, 1.12, ppm=70, capa=(3.40, .31))
 
 
 # ── Sancak ───────────────────────────────────────────────────────────────────────────────────────────────────────────

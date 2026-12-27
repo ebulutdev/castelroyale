@@ -72,8 +72,8 @@ Doku ilk 15 dakikada bütün kliplerin kaba hâlini ve json'u koyar (Çizim bekl
 ### 3.2 Katmanlar ve biçimler (`client/js/worldfx.js` → `FxGfx`)
 Dört katman, dört çizim çağrısı (`scene/yetenekfx.js`): `alt` 80,5 (yer izi, gölge) · `orta` komutanın hemen arkası · `on` komutanın önündeki dikili parça · `ust` 4890 (havadaki parça, alev, savuruş). Tek gölgelendirici; dörtgenin biçimi `FX`:
 - `KABART` ışık alan parça, `TAKIM` krallık renklisi, `CIK` yerden çıkan, `YER` yere yatan (`yerde()`, `yol()` kendisi seçer), `GOLGE`, `KARA`.
-- `DALGA` otu tarayan basınç; suda köpük halkasına döner. `KIVIL` kıvılcım. `SU` toz ve toprak kliplerinin su sıçraması hâli.
-- `KILIC` kılıç savuruşu ve kurt pençesi (`kilicB()`): vuruş başına tek dörtgen, `ust` katmanında; çağıran `scene/combat.js` → `savurmalar`.
+- `DALGA` otu tarayan basınç; suda köpük halkasına döner. Rengi ot tonundadır: dalgayı parlaklık değil gölge ve cepheyle koşan toz anlatır. `KIVIL` kıvılcım. `SU` toz ve toprak kliplerinin su sıçraması hâli.
+- `KILIC` kılıç savuruşu ve kurt pençesi (`kilicB()`): vuruş başına tek dörtgen, `ust` katmanında; çağıran `scene/combat.js` → `savurmalar`. Uzakta iz kalınlaşır (`izGuc`), karda koyu çelik kenar alır; birkaç savuruşta bir yerden alçak toz kalkar (`yetenekfx.js` → `_ayakTozu`).
 
 **Su.** Yerdeki iz (yarık, krater, oluk, ezik ot, gölge, alev halkası) kıyıda piksel piksel kesilir: gölgelendirici su.js'in derinlik dokusunu okur (`uSuMap`, `uSuB`). Parçanın suda olup olmadığını `scene/kiyi.js` söyler (`Kiyi.su(x, y)`, aynı yükseklik ızgarası): suda levha, diş, topak, köz çıkmaz; `_fiskiye` ve `toz_puf` kendiliğinden su olur; yarma kıyıda biter. Donmuş göl karadır. Tehlike sınırı oyun bilgisidir, suyun üstünde de görünür.
 
