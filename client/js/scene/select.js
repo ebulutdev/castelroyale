@@ -3,6 +3,7 @@ import { store, IS_MOBILE } from '../store.js';
 import { iso } from '../iso.js';
 import { sfx } from '../sfx.js';
 import { WORLD_SCALE, ISO_ELLIPSE, MIN_BUILD_ZOOM, BOX_SVG, isCamp, ckey } from './base.js';
+import { yapiR, hedefR } from './emir.js';
 
 export default {
   pickOwn(wx, wy) {
@@ -146,13 +147,13 @@ export default {
     }
   },
 
+  /** Kutunun içindekiler ve bilgi etiketi; kutunun kendisini emir.js → _kutu çizer */
   _updateSelBox(sx, sy, ex, ey) {
     const cam = this.cameras.main;
     const w0 = cam.getWorldPoint(sx, sy);
     const w1 = cam.getWorldPoint(ex, ey);
     const x0 = Math.min(w0.x, w1.x), x1 = Math.max(w0.x, w1.x);
     const y0 = Math.min(w0.y, w1.y), y1 = Math.max(w0.y, w1.y);
-    const bw = x1 - x0, bh = y1 - y0;
 
     // 1) Kutu içindeki kendi askerleri
     let uCount = 0;
@@ -180,28 +181,6 @@ export default {
       }
     }
     this.syncDemolishVisuals();
-
-    const anyHit = uCount > 0 || sCount > 0;
-    const g = this.selBoxGfx;
-    if (!g) return;
-    const invZ = 1 / Math.max(0.14, cam.zoom);
-    g.clear().setVisible(true);
-    g.fillStyle(anyHit ? 0xf2cf78 : 0x94b8d8, anyHit ? 0.11 : 0.07);
-    g.fillRect(x0, y0, bw, bh);
-    g.lineStyle(2.2 * invZ, 0x070d14, 0.42);
-    g.strokeRect(x0, y0, bw, bh);
-    g.lineStyle(1.5 * invZ, anyHit ? 0xf5d682 : 0xc2d8ee, 0.92);
-    g.strokeRect(x0, y0, bw, bh);
-
-    const br = Math.min(14 * invZ, bw * 0.35, bh * 0.35);
-    g.lineStyle(2.6 * invZ, 0xfff4d0, 0.98);
-    const drawCorner = (cx, cy, dx, dy) => {
-      g.beginPath(); g.moveTo(cx, cy + dy * br); g.lineTo(cx, cy); g.lineTo(cx + dx * br, cy); g.strokePath();
-    };
-    drawCorner(x0, y0, 1, 1);
-    drawCorner(x1, y0, -1, 1);
-    drawCorner(x0, y1, 1, -1);
-    drawCorner(x1, y1, -1, -1);
 
     const chips = [];
     if (byKind.paladin) chips.push(`<span class="sb-chip">${BOX_SVG.crown}${byKind.paladin}</span>`);
@@ -268,22 +247,22 @@ export default {
     return { fx: Math.cos(ang), fy: Math.sin(ang) };
   },
 
+  /** Toplanma sancağını diker. Olmayacak yerde sunucuya gidilmez (kabul edip sancağı ana meydana geri atardı): yerdeki işaret reddeder, yazı nedenini söyler */
+  _sancakDik(wx, wy) {
+    const n = this._fxTakim().emir.dik(wx, wy);
+    if (n) { sfx.deny?.(); store.onToast(['', 'Sancak yalnız kendi toprağına dikilir.', 'Dağa ya da suya sancak dikilmez.', 'Yapıya çok yakın; açık bir yer seç.', 'Burası dar: tabur sığmaz, daha açık bir yer seç.'][n]); return false; }
+    store.setRallyPoint(wx / WORLD_SCALE, wy / WORLD_SCALE); return true;
+  },
+
   _issueCommandAt(wx, wy, { forceMove = false, fx = null, fy = null } = {}) {
     if (store.selectedUnitIds.size === 0) return false;
     const unitIds = [...store.selectedUnitIds];
     const hasCustomFacing = fx !== null && fy !== null && Math.hypot(fx, fy) > 0.1;
 
     if (!hasCustomFacing) {
-      const camZoom = this.cameras.main?.zoom || 0.5;
+      const camZoom = this.cameras.main?.zoom || 0.5, emir = this._fxTakim().emir, sec = this._getSelectedUnitSprites();
       const fireUnitLock = (hostileU) => {
-        this.ghostSlots = [];
-        this.ghostArcs = [];
-        this.focusTargetFx = {
-          kind: 'unit', id: hostileU.id, wx: hostileU.curX, wy: hostileU.curY,
-          r: 26, topOff: (hostileU.h || 54) + 18, t: 0, dur: 1.45,
-        };
-        this.spawnRipple(hostileU.curX, hostileU.curY, 0xff4d42);
-        this.spawnBurst(hostileU.curX, hostileU.curY - 18, 0xff6b58, 7);
+        emir.saldir(sec, 1, hostileU.id, hostileU.curX, hostileU.curY, hedefR(hostileU), (hostileU.h || 54) + 16);
         store.commandUnits({ unitIds, targetUnitId: hostileU.id });
         store.haptic?.('medium');
         return true;
@@ -291,17 +270,17 @@ export default {
       const fireStructLock = (stHit) => {
         const rec = stHit.rec || stHit;
         const sp = stHit.sp || (isCamp(rec.code) ? iso(rec.gx + 0.5, rec.gy + 0.5) : iso(rec.gx, rec.gy));
-        const baseR = stHit.baseR || (rec.code === 99 ? 98 : isCamp(rec.code) ? 66 : 44);
-        const topOff = (stHit.visualH || (rec.code === 99 ? 175 : isCamp(rec.code) ? 105 : 122)) + 14;
-        this.ghostSlots = [];
-        this.ghostArcs = [];
-        this.focusTargetFx = {
-          kind: 'struct', id: rec.structId, wx: sp.x, wy: sp.y,
-          r: Math.min(92, baseR * 0.86), topOff, t: 0, dur: 1.55,
-        };
-        this.spawnRipple(sp.x, sp.y, 0xff4d42);
-        this.spawnBurst(sp.x, sp.y - topOff * 0.45, 0xff6b58, 8);
+        const topOff = (stHit.visualH || (rec.code === 99 ? 175 : isCamp(rec.code) ? 105 : 122)) + 8;
+        emir.saldir(sec, 2, rec.structId, sp.x, sp.y, yapiR(rec.code), topOff);
         store.commandUnits({ unitIds, targetStructId: rec.structId });
+        store.haptic?.('medium');
+        return true;
+      };
+      /** Uzak bakışta düşman ordusunun rozetine basıldı: ilk askeri hedef alınır */
+      const fireArmyLock = (hm) => {
+        const u = this.unitSprites.get(hm.unitIds[0]);
+        if (u) emir.saldir(sec, 1, u.id, u.curX, u.curY, hedefR(u), (u.h || 54) + 16);
+        store.commandUnits({ unitIds, targetUnitId: hm.unitIds[0] });
         store.haptic?.('medium');
         return true;
       };
@@ -309,15 +288,7 @@ export default {
       // İNCE DETAY #4: Taktik zoomda (camZoom >= 0.22) 3B kule/yapı vs birim skorlaması bölük rozetinden (_pickArmyMarkerAt) ÖNCE çalışır!
       if (camZoom < 0.22) {
         const hostileMarker = this._pickArmyMarkerAt(wx, wy, 'hostile');
-        if (hostileMarker && hostileMarker.unitIds.length > 0) {
-          this.ghostSlots = [];
-          this.ghostArcs = [];
-          this.focusTargetFx = { kind: 'point', id: 0, wx: hostileMarker.cx, wy: hostileMarker.cy, r: 44, topOff: 58, t: 0, dur: 1.4 };
-          this.spawnRipple(hostileMarker.cx, hostileMarker.cy, 0xff4d42);
-          store.commandUnits({ unitIds, targetUnitId: hostileMarker.unitIds[0] });
-          store.haptic?.('medium');
-          return true;
-        }
+        if (hostileMarker && hostileMarker.unitIds.length > 0) return fireArmyLock(hostileMarker);
       }
 
       const unitCand = this._scoreHostileUnitAt(wx, wy);
@@ -335,34 +306,20 @@ export default {
 
       if (camZoom >= 0.22) {
         const hostileMarker = this._pickArmyMarkerAt(wx, wy, 'hostile');
-        if (hostileMarker && hostileMarker.unitIds.length > 0) {
-          this.ghostSlots = [];
-          this.ghostArcs = [];
-          this.spawnRipple(hostileMarker.cx, hostileMarker.cy, 0xff4d42);
-          store.commandUnits({ unitIds, targetUnitId: hostileMarker.unitIds[0] });
-          store.haptic?.('medium');
-          return true;
-        }
+        if (hostileMarker && hostileMarker.unitIds.length > 0) return fireArmyLock(hostileMarker);
       }
 
       // 2.5) Aktif Kurt İnine tıklama -> İni Kuşat & Yık!
       const activeDen = this._pickWolfDenAt(wx, wy);
       if (activeDen) {
-        this.ghostSlots = [];
-        this.ghostArcs = [];
-        const dx = activeDen.wx * WORLD_SCALE, dy = activeDen.wy * WORLD_SCALE;
-        this.focusTargetFx = { kind: 'den', id: activeDen.z, wx: dx, wy: dy, r: 58, topOff: 96, t: 0, dur: 1.55 };
-        this.spawnRipple(dx, dy, 0xf97316);
-        this.spawnBurst(dx, dy - 22, 0xfdba74, 8);
+        emir.saldir(sec, 3, activeDen.z, activeDen.wx * WORLD_SCALE, activeDen.wy * WORLD_SCALE, 1.9, 100);
         store.commandUnits({ unitIds, targetDenZoneId: activeDen.z });
         store.haptic?.('medium');
         return true;
       }
     }
 
-    this.focusTargetFx = null;
-
-    // 3) Haritada bir noktaya tıklama / cephe sürükleme -> Yönlü V-Okları & Cephe Yayı (900 ms) + Yürüyüş!
+    // 3) Haritada bir noktaya tıklama / cephe sürükleme -> sancak, mevziler, yol + Yürüyüş!
     const zid = this.hitTestZone(wx, wy);
     if (zid < 0) return false;
     const now = this.time.now;
@@ -370,12 +327,7 @@ export default {
     this.lastGroundTap = { wx, wy, t: isDoubleGround ? 0 : now };
     const wantForce = !!forceMove || isDoubleGround;
 
-    const zOwner = store.zoneOwners[zid];
-    const isAllyZone = this._isAllyOwner(zOwner);
-    const isEnemyOrWild = zOwner !== store.myPlayerId && !isAllyZone;
-    const col = wantForce ? 0x67ccf2 : isAllyZone ? 0x34d399 : (isEnemyOrWild ? 0xe89b48 : 0xe5c168);
-    this.spawnRipple(wx, wy, col);
-    if (wantForce) this._spawnFloatText(wx, wy - 44, 'Acil Yürüyüş', '#93c5fd');
+    if (wantForce) this._spawnFloatText(wx, wy - 136 * Math.max(1, 0.5 / this.cameras.main.zoom), 'Acil Yürüyüş', '#ffe2ae');
 
     const selList = this._getSelectedUnitSprites();
     let useFx = fx, useFy = fy;
@@ -383,7 +335,7 @@ export default {
       const def = this._defaultFormationFacing(wx, wy, selList);
       useFx = def.fx; useFy = def.fy;
     }
-    this.spawnFormationPreview(wx, wy, useFx, useFy, { tight: false, dur: 0.90 });
+    this._fxTakim().emir.yuru(selList, wx, wy, useFx, useFy, { hizli: wantForce });
 
     const payload = { unitIds, wx: wx / WORLD_SCALE, wy: wy / WORLD_SCALE, forceMove: wantForce };
     if (hasCustomFacing) { payload.fx = useFx; payload.fy = useFy; }
@@ -448,7 +400,7 @@ export default {
 
         if (hit && hit.rec.code !== 99 && hit.rec.code !== 17 && store.selectedUnitIds.size === 0) {
           const holdMs = touch ? 280 : 300;
-          this.holdState = { id, ptr: p, t0: this.time.now, dur: holdMs, x: p.x, y: p.y };
+          this.holdState = { id, ptr: p, t0: this.time.now, dur: holdMs, x: p.x, y: p.y, tur: 3 };      // tur: emir.js → _bekle neyi göstersin (1 düzen, 2 kutu, 3 yapı)
           this.time.delayedCall(holdMs, () => {
             if (this.pressId !== id || !p.isDown || this.dragMoved || this.input.pointer2.isDown) { this._clearHold(); return; }
             if (Math.hypot(p.x - this.dragStart.x, p.y - this.dragStart.y) >= jitterTol) { this._clearHold(); return; }
@@ -463,7 +415,7 @@ export default {
           if (unitsActiveNow && !onUnitOrStruct && this.hitTestZone(wp.x, wp.y) >= 0) {
             // Birlik seçiliyken hedef zemine >185ms basılı tut + sürükle -> Canlı Cephe Açısı Döndürme!
             const holdMs = 185;
-            this.holdState = { id, ptr: p, t0: this.time.now, dur: holdMs, x: p.x, y: p.y };
+            this.holdState = { id, ptr: p, t0: this.time.now, dur: holdMs, x: p.x, y: p.y, tur: 1 };
             this.time.delayedCall(holdMs, () => {
               if (this.pressId !== id || !p.isDown || this.dragMoved || this.input.pointer2.isDown) { this._clearHold(); return; }
               if (Math.hypot(p.x - this.dragStart.x, p.y - this.dragStart.y) >= jitterTol) { this._clearHold(); return; }
@@ -477,7 +429,7 @@ export default {
           } else {
             // Harita kaydırma modunda: hızlı kaydır = harita kayar · ~230ms basılı tut + çek = asker+yapı seçim kutusu!
             const holdMs = touch ? 230 : 250;
-            this.holdState = { id, ptr: p, t0: this.time.now, dur: holdMs, x: p.x, y: p.y };
+            this.holdState = { id, ptr: p, t0: this.time.now, dur: holdMs, x: p.x, y: p.y, tur: 2 };
             this.time.delayedCall(holdMs, () => {
               if (this.pressId !== id || !p.isDown || this.dragMoved || this.input.pointer2.isDown) { this._clearHold(); return; }
               if (Math.hypot(p.x - this.dragStart.x, p.y - this.dragStart.y) >= jitterTol) { this._clearHold(); return; }
@@ -689,8 +641,7 @@ export default {
             const selId = [...store.selectedStructIds][0];
             const st = (store.structures || []).find((s) => s.id === selId && s.ownerId === store.myPlayerId);
             if (st && st.code === 99) {
-              this.spawnRipple(wp.x, wp.y, 0xe5c168);
-              store.setRallyPoint(wp.x / WORLD_SCALE, wp.y / WORLD_SCALE);
+              this._sancakDik(wp.x, wp.y);
             }
           }
         }
@@ -721,9 +672,7 @@ export default {
 
       // Ana Kale Toplanma Sancağı (Rally Pennant) yerleştirme modu aktifse zemine sancağı dik!
       if (store.rallyPlacementMode) {
-        this.spawnRipple(wp.x, wp.y, 0xe5c168);
-        store.setRallyPoint(wp.x / WORLD_SCALE, wp.y / WORLD_SCALE);
-        store.setRallyMode(false);
+        if (this._sancakDik(wp.x, wp.y)) store.setRallyMode(false);      // olmayacak yerse seçim sürer: oyuncu başka yer gösterir
         return;
       }
 

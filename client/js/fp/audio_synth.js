@@ -241,6 +241,33 @@ const SYNTH = {
     }
   }],
   dive: [1, 0.8, 1.15, (r, o) => { mix(o, filt(noise(r, 1.1, 60, 6000), 'bp', (u) => 180 + 1500 * u * u, 1.1)); mix(o, thump(0.3, 90, 45, 0.09), 0.8, 0.12); shape(o, swell(1.1, 0.74, 1.8)); }],
+  // Kalkan Duvarı'nın eşyası, nişan ve mühür (sonda: öncekilerin rastgele tohumu değişmesin)
+  kalkanVur: [3, 0.9, 0.62, (r, o, v) => {          // büyük kalkanın kenarı toprağa iner: tok ahşap, demir kuşak, ezilen toprak
+    const f = 148 + v * 17;
+    mix(o, thump(0.5, 142, 44, 0.11), 0, 1.35); mix(o, modes(r, 0.4, [[f, 0.9, 0.075], [f * 1.72, 0.6, 0.05], [f * 2.9, 0.34, 0.03], [905 + v * 90, 0.24, 0.10], [1490 + v * 120, 0.14, 0.075]]), 0, 0.85);
+    mix(o, noise(r, 0.05, 600, 4800, decay(0.008)), 0, 1.7); mix(o, noise(r, 0.24, 180, 1500, decay(0.045, 0.004)), 0.006, 1.5);
+    crackle(r, o, 7, 900, 3800, 0.004, (u) => 0.03 + 0.22 * u, 0.5);
+  }],
+  kalkanOk: [4, 0.75, 0.5, (r, o, v) => {           // ok kalkana saplanır: kuru tak, titreyen gövde
+    const f = 305 + v * 38, k = buf(0.34);
+    mix(o, modes(r, 0.2, [[f, 1, 0.028], [f * 2.15, 0.55, 0.018], [f * 4.3, 0.24, 0.010]]), 0, 1); mix(o, noise(r, 0.03, 900, 7000, decay(0.0035)), 0, 1.6); mix(o, thump(0.16, 185, 90, 0.03), 0, 0.7);
+    for (let i = 0, p = 0; i < k.length; i++) { const t = i / SR; p += (58 + v * 6) / SR; k[i] = Math.sin(6.283 * p) * Math.sin(6.283 * p * 3.02) * Math.exp(-t / 0.075); }
+    mix(o, k, 0.008, 0.42);
+  }],
+  kalkanDarbe: [3, 0.9, 0.7, (r, o, v) => {         // kılıç ya da mızrak kalkana: ağır çelik, gövdede uğultu
+    const f = 236 + v * 26, q = 1180 + v * 170;
+    mix(o, thump(0.3, 176, 62, 0.07), 0, 1.1); mix(o, modes(r, 0.62, [[f, 0.8, 0.08], [f * 1.63, 0.5, 0.06], [q, 0.42, 0.17], [q * 1.47, 0.28, 0.13], [q * 2.32, 0.15, 0.08]]), 0, 0.8);
+    mix(o, noise(r, 0.06, 1400, 8500, decay(0.009)), 0, 1.9); mix(o, noise(r, 0.12, 300, 1600, decay(0.03)), 0, 0.9);
+  }],
+  muhur: [3, 0.7, 0.5, (r, o, v) => {               // kızgın damga: kısa demir tıkı, ardından cızırtı
+    mix(o, modes(r, 0.2, [[410 + v * 45, 0.8, 0.035], [1130 + v * 130, 0.5, 0.05], [2240 + v * 190, 0.2, 0.03]]), 0, 0.8); mix(o, thump(0.12, 190, 95, 0.025), 0, 0.7);
+    mix(o, sizzle(r, 0.42, 2400, 8500, (t) => clamp01(t / 0.02) * Math.exp(-t / 0.12)), 0.012, 1.5);
+  }],
+  gerilim: [2, 0.65, 0.6, (r, o, v) => {            // nişan: sapı kavrayan deri, yere vuran demir uç
+    let g = 0;
+    mix(o, shape(filt(noise(r, 0.34, 250, 2600), 'bp', (u) => 520 + 420 * u + v * 60, 4), (t) => { g += (38 + 70 * t) / SR; return swell(0.34, 0.6, 1)(t) * (g % 1) ** 2; }), 0, 1.6);
+    mix(o, modes(r, 0.3, [[760 + v * 60, 0.5, 0.07], [1890, 0.26, 0.09], [3020, 0.12, 0.05]]), 0.24, 0.5); mix(o, thump(0.2, 130, 60, 0.05), 0.24, 0.8);
+  }],
 };
 for (const k in HOOF) SYNTH['hoof_' + k] = [4, 0.85, 0.28, HOOF[k]];
 

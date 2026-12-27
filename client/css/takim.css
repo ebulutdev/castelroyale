@@ -1,0 +1,186 @@
+/* SAVAŞ TAKIMI: dövme tunç, dikişli deri, kızgın demir. Komutan çubuğu, görev kartı, süren etkinin kayışı, nişan levhası.
+   Parçalar Blender'da pişer (art/ui/gosterim.py → assets/ui/gosterim); kumaş yerleri maç başında krallık rengine boyanır (js/takim.js → --takim).
+   Oynayan her şey transform/opacity. Bu çubukta filter YOK: her değişimi ekran kartında yeni yüzey açtırıyor, ilk ultilerde 128-231 ms donuyordu. */
+
+/* ---- Madalyon: 5 × 4 karelik takım resminden bir göz. Çember karenin %86'sıdır, gerisi gölge ve kor ışığı: kutudan %8,1 taşar ---- */
+.md {
+  position: absolute; inset: -8.1%; pointer-events: none;
+  background: var(--takim, url('../assets/ui/gosterim/takim.webp')) calc(var(--sx, 0) * 25%) calc(var(--sy, 0) * 33.3333%) / 500% 400% no-repeat;
+}
+.md.s { background-position-y: calc((var(--sy, 0) + 2) * 33.3333%); opacity: 0; transition: opacity .16s ease-out; }
+[data-ability="warcry"], [data-id="warcry"] { --sx: 0; --sy: 0; } [data-ability="shieldwall"], [data-id="shieldwall"] { --sx: 1; --sy: 0; }
+[data-ability="quake"], [data-id="quake"] { --sx: 2; --sy: 0; } [data-ability="rally"], [data-id="rally"] { --sx: 3; --sy: 0; }
+[data-ability="breach"], [data-id="breach"] { --sx: 4; --sy: 0; } [data-ability="spear"], [data-id="spear"] { --sx: 0; --sy: 1; }
+[data-ability="banner"], [data-id="banner"] { --sx: 1; --sy: 1; } [data-ability="doom"], [data-id="doom"] { --sx: 2; --sy: 1; }
+.hb-hero, .fh-face { --sx: 3; --sy: 1; } #fpEye { --sx: 4; --sy: 1; }
+
+/* ---- Tuş başlığı: tunç yuvada kemik ---- */
+.hb-btn kbd, #gorevKart kbd, #nisanLevha kbd {
+  display: inline-grid; place-items: center; border: solid transparent; border-width: 3px 4px 4px; border-image: url('../assets/ui/gosterim/tus.webp') 15 15 17 fill stretch;
+  font: 800 11px/1 var(--font-ui); color: #2a180a; text-shadow: 0 1px 0 rgba(255, 246, 220, .55);
+}
+
+/* ============================ KOMUTAN ÇUBUĞU ============================ */
+#heroBar {
+  position: absolute; left: max(8px, var(--sl)); top: calc(var(--st) + 52px); z-index: 22;
+  display: flex; flex-direction: column; gap: 6px; pointer-events: none;
+}
+/* 5 temel + 2 taktik + 1 ulti: kümeler aralıkla ayrılır, ulti büyüktür ve en alttadır */
+.hb-tac, #heroBar .hb-ult { margin-top: 8px; }
+#heroBar.hidden { display: none; }
+.hb-btn {
+  pointer-events: auto; position: relative; isolation: isolate; width: 54px; height: 54px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; color: #fff3cf;
+  -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; touch-action: manipulation;
+  transition: transform .13s cubic-bezier(.3, 1.5, .5, 1);
+}
+#heroBar .hb-ult { width: 72px; height: 72px; }
+.hb-btn:active { transform: translateY(2px) scale(.93); }
+.hb-btn:focus-visible { outline: 3px solid #ffd98a; outline-offset: 2px; }
+.hb-btn > kbd { position: absolute; z-index: 3; left: -5px; top: -4px; width: 19px; height: 18px; pointer-events: none; }
+@media (hover: none) { .hb-btn > kbd { display: none; } }
+/* İsim levhası */
+.hb-btn > span {
+  position: absolute; z-index: 3; left: 50%; bottom: -5px; transform: translateX(-50%); min-width: 34px; text-align: center; white-space: nowrap; pointer-events: none;
+  border: solid transparent; border-width: 4px 9px; border-image: url('../assets/ui/gosterim/etiket.webp') 15 32 fill stretch;
+  font: 800 9.5px/9px var(--font-ui); letter-spacing: .35px; color: #ffedc4; text-shadow: 0 1px 1px #000;
+}
+.hb-ult > span { font-size: 10.5px; }
+.hb-num {
+  position: absolute; z-index: 2; inset: 0; display: grid; place-items: center; font: 800 21px/1 var(--font-ui); font-variant-numeric: tabular-nums; pointer-events: none;
+  color: #fff6de; text-shadow: 0 0 2px #1a0c04, 0 1px 2px #1a0c04, 0 0 7px #1a0c04, 0 2px 5px #000;
+}
+/* Bekleme: madalyon kararır, soğuyan dilim saat gibi çekilir, ucunda kor çizgi */
+.hb-cd { position: absolute; z-index: 1; inset: 0; border-radius: 50%; pointer-events: none; display: none; }
+.hb-btn.cooling .hb-cd {
+  display: block;
+  background: conic-gradient(rgba(14, 8, 5, .80) calc(var(--cd, 0) * 360deg - 7deg), rgba(150, 52, 10, .92) calc(var(--cd, 0) * 360deg - 5deg), #ffb04a calc(var(--cd, 0) * 360deg - 1deg), rgba(14, 8, 5, .42) calc(var(--cd, 0) * 360deg + 1deg));
+}
+@media (hover: hover) { .hb-btn:hover:not(:active) { transform: scale(1.07); } .hb-btn:hover .md.s { opacity: .5; } .hb-btn.cooling:hover .md.s { opacity: 0; } }
+/* Nişan alınıyor: madalyon yuvasına çöker, arkasından kor taşar, levhası kızarır; öbür düğmeler söner. Tek parlak düğme budur */
+.hb-btn::before { content: ''; position: absolute; z-index: -1; inset: -14px; border-radius: 50%; pointer-events: none; opacity: 0; background: radial-gradient(closest-side, rgba(255, 178, 74, 1) 66%, rgba(255, 112, 26, .72) 79%, rgba(255, 80, 10, 0)); transition: opacity .12s linear; }
+.hb-btn::after { content: ''; position: absolute; z-index: 1; inset: 0; border-radius: 50%; pointer-events: none; opacity: 0; background: rgba(14, 8, 5, .52); transition: opacity .12s linear; }
+.hb-btn.aiming, .hb-btn.aiming:hover { transform: translateY(3px) scale(.9); }
+.hb-btn.aiming::before { opacity: 1; animation: korHale .5s ease-in-out infinite alternate; }
+.hb-btn.aiming::after { opacity: 1; background: none; box-shadow: inset 0 7px 9px -1px rgba(10, 4, 1, .92), inset 0 0 0 2px rgba(20, 8, 2, .7), inset 0 -5px 9px rgba(255, 150, 44, .75); }
+.hb-btn.aiming > span { border-image-source: url('../assets/ui/gosterim/etiket_s.webp'); color: #fff6de; }
+.nisanda .hb-btn:not(.aiming):not(.hb-hero)::after { opacity: 1; }
+.nisanda .hb-ult.full:not(.aiming)::before { opacity: 0; animation: none; } .nisanda .hb-ult.full:not(.aiming) .md.s { opacity: .25; animation: none; }
+.hb-btn.aiming .md.s, .hb-btn.suren .md.s { opacity: 1; animation: korNefes 1.15s ease-in-out infinite alternate; }
+.hb-btn.suren .hb-cd { background: none; } .hb-btn.suren.cooling > .hb-num { display: none; }
+@keyframes korNefes { from { opacity: 1; } to { opacity: .72; } }
+
+/* Can: çemberin oluğunda mine. Kasnak karanlık, dolan yay can */
+.hb-can {
+  position: absolute; inset: 0; border-radius: 50%; pointer-events: none; --c: #3c8f34; --k: #8ed96f;
+  background: conic-gradient(var(--c), var(--k) calc(var(--hp, 1) * 360deg - 6deg), var(--c) calc(var(--hp, 1) * 360deg), rgba(38, 8, 5, .94) 0);
+  -webkit-mask: radial-gradient(closest-side, transparent 79%, #000 81.5%, #000 91%, transparent 93.5%); mask: radial-gradient(closest-side, transparent 79%, #000 81.5%, #000 91%, transparent 93.5%);
+}
+.hb-hero.az .hb-can { --c: #d98d1f; --k: #ffd06a; } .hb-hero.son .hb-can { --c: #c92c16; --k: #ff8a5a; }
+.hb-hero.dead .hb-cd { display: block; background: rgba(14, 8, 5, .74); }
+
+/* Kıyamet: soğuk madalyon savaştıkça alttan kızarır; doluluk çizgisi erimiş metal. Dolunca bütünü yanar */
+.hb-ult .md.s { opacity: 1; -webkit-mask: linear-gradient(to top, #000 calc(var(--ult, 0) * 84% - 2%), transparent calc(var(--ult, 0) * 84% + 16%)); mask: linear-gradient(to top, #000 calc(var(--ult, 0) * 84% - 2%), transparent calc(var(--ult, 0) * 84% + 16%)); transition: none; }
+.hb-kor {
+  position: absolute; inset: 7%; border-radius: 50%; overflow: hidden; pointer-events: none;
+}
+.hb-kor::before {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 100%; transform: translateY(calc(100% - var(--ult, 0) * 100% - 12px)); transition: transform .35s ease-out;
+  background: radial-gradient(52% 11px at 50% 12px, rgba(255, 236, 178, .95), rgba(255, 146, 40, .72) 38%, rgba(255, 90, 12, 0) 100%) top / 100% 24px no-repeat;
+}
+/* Hazır: arkasında kor hâlesi, uzaktan da seçilir */
+.hb-ult::before { inset: -15px; }
+.hb-ult.full::before { opacity: 1; animation: korHale .95s ease-in-out infinite alternate; }
+@keyframes korHale { from { opacity: 1; transform: scale(1); } to { opacity: .55; transform: scale(.95); } }
+.hb-ult .hb-num { font-size: 18px; }
+.hb-ult.full .hb-kor { display: none; }
+.hb-ult.full .md.s { -webkit-mask: none; mask: none; animation: korNefes .95s ease-in-out infinite alternate; }
+.hb-ult.full.aiming .md.s { animation-duration: .22s; }
+
+/* ---- Süren etkinin kayışı: madalyonun ardından çıkan deri; oluğunda soğuyan demir ---- */
+.hb-kayis {
+  position: absolute; z-index: -1; left: 50%; top: 50%; width: 226px; height: 46px; margin-top: -23px; pointer-events: none; color: #ffedc4;
+  opacity: 0; transform: translateX(-46px); transition: transform .2s ease-in, opacity .16s ease-in; visibility: hidden;
+}
+.hb-btn.suren .hb-kayis { opacity: 1; transform: none; visibility: visible; transition: transform .22s cubic-bezier(.2, 1.25, .4, 1), opacity .1s linear; }
+.hb-kayis::before { content: ''; position: absolute; inset: 0; border: solid transparent; border-width: 0 40px 0 26px; border-image: url('../assets/ui/gosterim/kayis.webp') 0 70 0 45 fill / 0 40px 0 26px stretch; }
+.hb-kayis em, .hb-kayis b { position: absolute; top: 8px; font: 700 12.5px/1 var(--font-ui); font-style: normal; font-variant-numeric: tabular-nums; white-space: nowrap; text-shadow: 0 1px 2px #000, 0 0 2px #000; }
+.hb-kayis em { left: 34px; } .hb-kayis b { right: 37px; font-weight: 800; color: #ffd27a; }
+.hb-kayis > i { position: absolute; left: 28px; right: 32px; top: 27.6px; height: 5.6px; border-radius: 2px; overflow: hidden; }
+.hb-kayis > i::before { content: ''; position: absolute; inset: 0; background: url('../assets/ui/gosterim/kor.webp') right center / 100% 100% no-repeat; transform: translateX(calc((var(--kal, 1) - 1) * 100%)); transition: transform .12s linear; }
+/* İlk maç rehberi hiçbir şeyin altında kalmaz: görev kartı ve nişan levhası açıkken çekilir, bitince döner. Kayış çıkınca geniş ekranda
+   yana kayar; dar ya da alçak ekranda yana yer yoktur, o da çekilir */
+#guideCard { transition: transform .2s ease-out, opacity .12s linear, visibility 0s; }
+#heroBar.kayisli ~ #guideCard { transform: translateX(210px); }
+.kartli > #guideCard, .nisanda #guideCard { opacity: 0; visibility: hidden; transition: opacity .12s linear, visibility 0s .12s; }
+@media (max-width: 999px), (max-height: 560px) { #heroBar.kayisli ~ #guideCard { transform: none; opacity: 0; visibility: hidden; transition: opacity .12s linear, visibility 0s .12s; } }
+
+/* ============================ GÖREV KARTI ============================ */
+#gorevKart {
+  position: absolute; left: 0; top: 0; z-index: 46; width: 318px; pointer-events: none; color: #3a2210;
+  border: solid transparent; border-width: 17px; border-image: url('../assets/ui/gosterim/kart.webp') 34 fill stretch;
+  opacity: 0; visibility: hidden; transform: translateX(-12px) scale(.97); transform-origin: 0 30%; transition: opacity .1s ease-in, transform .1s ease-in, visibility 0s .1s;
+}
+#gorevKart::before { content: ''; position: absolute; z-index: -1; inset: -9px; border-radius: 8px; box-shadow: 0 10px 26px 4px rgba(6, 3, 1, .62); }
+#gorevKart.on { opacity: 1; visibility: visible; transform: none; transition: opacity .12s ease-out, transform .18s cubic-bezier(.2, 1.3, .4, 1); }
+#gorevKart canvas { display: block; width: 100%; height: auto; aspect-ratio: 560 / 236; border-radius: 3px 3px 0 0; background: #2a170b; box-shadow: 0 0 0 2px #1b0d05; }
+#gorevKart header {
+  position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 9px 6px 11px;
+  background: linear-gradient(#5a3217, #2f170a); box-shadow: inset 0 1px 0 rgba(255, 206, 122, .55), inset 0 -1px 0 #1b0d05, 0 -2px 0 #1b0d05;
+}
+#gorevKart header b { font: 800 19px/1 var(--font-display); letter-spacing: .3px; color: #ffe6ad; text-shadow: 0 1px 2px #000, 0 0 5px #1b0d05; }
+#gorevKart kbd { height: 23px; min-width: 24px; font-size: 13px; }
+@media (hover: none) { #gorevKart kbd { display: none; } }
+#gorevKart p, #gorevKart ul, #gorevKart footer { background: url('../assets/ui/parchment/parchment_tile.webp') center / 300px; }
+#gorevKart p { margin: 0; padding: 9px 11px 8px; font: 700 14px/1.28 var(--font-serif); color: #3a2210; box-shadow: inset 0 7px 8px -6px rgba(40, 18, 4, .55); }
+#gorevKart ul { display: flex; gap: 6px; margin: 0; padding: 0 9px 9px; list-style: none; }
+#gorevKart li {
+  flex: 1 1 auto; padding: 6px 6px 5px; text-align: center; white-space: nowrap; border-radius: 4px; color: #ffe9bb;
+  background: linear-gradient(#4b2813, #2f170a); box-shadow: inset 0 1px 0 rgba(255, 214, 140, .35), inset 0 0 0 1px #8a5a22, 0 0 0 1px #221005, 0 2px 3px rgba(40, 18, 4, .5);
+}
+#gorevKart li b { display: block; font: 800 16px/1 var(--font-ui); color: #ffcf73; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000; }
+#gorevKart li i { display: block; margin-top: 3px; font: 700 10.5px/1 var(--font-ui); color: #f0dcb4; }
+#gorevKart footer { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 12px; padding: 0 11px 9px; border-radius: 0 0 3px 3px; font: 700 12px/1.15 var(--font-ui); color: #57371a; }
+#gorevKart footer b { font-weight: 800; color: #331b0a; }
+#gorevKart footer em { margin-left: auto; font-style: normal; font-weight: 800; color: #7a1f0c; }
+#gorevKart footer em.dost { color: #275e22; }
+
+/* ============================ NİŞAN LEVHASI ============================ */
+#nisanLevha {
+  position: absolute; left: 50%; top: calc(var(--st) + 56px); z-index: 48; display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100% - 20px); padding: 1px 0 1px 56px; pointer-events: none;
+  border: solid transparent; border-width: 11px 20px; border-image: url('../assets/ui/gosterim/levha.webp') 28 56 fill stretch; color: #ffedc4;
+  opacity: 0; visibility: hidden; transform: translate(-50%, -14px); transition: opacity .1s ease-in, transform .1s ease-in, visibility 0s .1s;
+}
+#nisanLevha.on { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition: opacity .1s ease-out, transform .2s cubic-bezier(.2, 1.35, .4, 1); }
+#nisanLevha .md { inset: auto; left: -26px; top: 50%; width: 72px; height: 72px; margin-top: -36px; opacity: 1; }
+#nisanLevha p { margin: 0; white-space: nowrap; text-shadow: 0 1px 2px #000, 0 0 3px #000; }
+#nisanLevha p b { display: block; font: 800 13px/1 var(--font-display); letter-spacing: .5px; color: #ffbd5c; }
+#nisanLevha p span { display: block; margin-top: 3px; font: 800 17px/1.05 var(--font-ui); color: #fff4d8; }
+#nisanLevha button { pointer-events: auto; cursor: pointer; display: flex; align-items: center; gap: 6px; padding: 4px 2px 4px 12px; border: 0; background: none; border-left: 2px solid rgba(214, 150, 66, .5); font: 700 13px/1 var(--font-ui); color: #f0dcb4; }
+#nisanLevha kbd { height: 24px; min-width: 34px; font-size: 11.5px; }
+#app.nisanda #news { transform: translate(-50%, 58px); }
+@media (hover: none) { #nisanLevha kbd { display: none; } #nisanLevha button { min-height: 40px; padding-right: 6px; font-size: 14px; color: #ffcf73; } }
+
+@media (max-width: 780px) { #heroBar { top: calc(var(--st) + 74px); } }
+@media (max-width: 640px) {
+  .hb-btn { width: 48px; height: 48px; } #heroBar .hb-ult { width: 66px; height: 66px; }
+  .hb-num { font-size: 19px; }
+  #gorevKart { width: min(300px, calc(100vw - 82px)); }
+  /* Dar ekran: portre ile sağ şeridin arasında iki satır */
+  #nisanLevha { top: calc(var(--st) + 84px); gap: 8px; max-width: 282px; border-width: 10px 16px; padding-left: 46px; } #nisanLevha p span { font-size: 15px; white-space: normal; text-wrap: balance; } #nisanLevha kbd { display: none; }
+}
+@media (max-height: 680px) {
+  /* Alçak ekran: iki sütun, ulti altta ortada. Sol sütunun kayışı sağdaki madalyonun ardından geçer */
+  #heroBar { display: grid; grid-template-columns: auto auto; justify-items: center; gap: 5px 6px; }
+  .hb-tac { margin-top: 0; }
+  #heroBar .hb-ult { grid-column: 1 / -1; margin-top: 4px; }
+  [data-ability="shieldwall"] .hb-kayis, [data-ability="rally"] .hb-kayis { width: 286px; }
+  [data-ability="shieldwall"] .hb-kayis em, [data-ability="rally"] .hb-kayis em { left: 94px; } [data-ability="shieldwall"] .hb-kayis > i, [data-ability="rally"] .hb-kayis > i { left: 86px; }
+}
+@media (max-height: 460px) {
+  #heroBar { top: calc(var(--st) + 44px); }
+  #gorevKart canvas { aspect-ratio: 560 / 150; object-fit: cover; }
+  #nisanLevha { top: calc(var(--st) + 46px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hb-btn .md.s, .hb-btn::before { animation: none !important; } .hb-btn, .hb-kayis, #gorevKart, #nisanLevha { transition-duration: .01s !important; }
+}

@@ -204,7 +204,8 @@ export class KabSayfa {
 
 // ---------------------------------------------------------------- katman
 
-const Base = Phaser.GameObjects.Graphics;
+/** Phaser.GameObjects.Graphics. Bu dosya Phaser inmeden de okunur (heroBar.js → nisan.js): üst sınıfa ilk katman kurulurken bağlanır */
+function Base(scene) { const G = Phaser.GameObjects.Graphics; if (Object.getPrototypeOf(Base.prototype) !== G.prototype) Object.setPrototypeOf(Base.prototype, G.prototype); return Reflect.construct(G, [scene], new.target); }
 const b8 = (v) => (v < 0 ? 0 : v > 1 ? 255 : (v * 255) & 255);
 const tint = (rgb, a) => ((b8(a) << 24) | rgb) >>> 0;
 

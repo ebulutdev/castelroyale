@@ -8,9 +8,11 @@
 // Yaydığı olaylar: 'ability' { id } basıldığı karede, sunucuyu beklemeden (mızrakta nişan başlar) · 'abilityThrow' { id: 'spear' } bırakınca ·
 //   'denied' (neden, kimlik): kimlik, sunucu reddettiyse ya da mızraktan vazgeçildiyse (neden boş) doludur; o yeteneğin öngörülen
 //   hareketi geri alınır. Yerel ret (bekleme, sersemlik, kilit) yalnız nedeni verir.
+// Yarma: tuş basılı tutulursa hücum hattı görünür (nisan.yarma, çizen vfx_isaret.js), bırakınca hücum başlar; sağ tık ya da başka yetenek vazgeçirir.
+//   Kısa dokunuşta fark edilmez: bırakıldığı karede atılır. Düğmeye tıklanırsa ya da imleç serbestse beklemeden atılır.
 // Nişan: breach ve spear bakış yönüne; rally nişangâhın üstündeki düşman, yapı ya da ine, yoksa bakılan yere. Ötekiler nişansızdır.
 import { fp, MODE, on, emit } from './state.js';
-import { HERO, IDS, ULT, ULT_MAX } from './ability_contract.js';
+import { HERO, IDS, ULT, ULT_MAX, FP_KEYS } from './ability_contract.js';
 import { aimLost } from './input.js';
 import { LX, LY, lx2x, ly2z, grid2x, grid2z } from './coords.js';
 import { clamp, hypot } from './mathpool.js';
@@ -31,6 +33,10 @@ const cd = fp.c.cd ||= Object.fromEntries(IDS.map((id) => [id, 0]));
 const endAt = new Int32Array(IDS.length), shown = new Int32Array(IDS.length), clock = new Float64Array(1);   // bitiş, yazılan çeyrek saniye, oyun hızında akan saat (ms)
 const C = fp.c.cast;
 const abilityEv = { id: '' }, throwEv = { id: 'spear' };
+/** Yarma nişanı: tuş basılı (vfx_isaret.js ve audio.js okur) */
+export const nisan = { yarma: false };
+const YARMA_TUS = Object.keys(FP_KEYS).find((k) => FP_KEYS[k] === 'breach'), YARMA_EN = 4000;      // ms: bundan uzun basılı tutulan nişandan vazgeçilir
+let birakN = 0, birakGor = 0, nisanAt = 0;                   // tuşun bırakılış sayısı, bu karede görülen
 const aimAt = { x: 0, y: 0 };   // rally: mantıksal birim
 const near = [];
 let gen = 0;                    // girişte artar, eski yanıtlar yok sayılır
@@ -182,6 +188,15 @@ function aimStep(ctx) {
   else if (!fp.in.aimHeld) throwSpear(ctx);
 }
 
+const onUp = (e) => { if (e.code === YARMA_TUS) birakN++; };
+
+/** Yarma tuşu basılı: hat bakışı izler. Bırakınca hücum */
+function yarmaStep(ctx) {
+  const ab = def('breach'), no = ab ? refusal('breach', ab) : '?';
+  if (!fp.in.active || fp.in.blockEdge || fp.p.dead || no || fp.now - nisanAt > YARMA_EN || (fp.in.skill && fp.in.skill !== 'breach')) { nisan.yarma = false; if (no && no !== '?') emit('denied', no); return; }
+  if (birakN !== birakGor) { nisan.yarma = false; cast(ctx, 'breach', ab); }
+}
+
 /** Hazırlığımız sunucuda kesildi (ölüm, sersemletme): kısa bekleme paketle gelir */
 function onEvent(e) {
   if (e.type !== 'castEnd' || e.unitId !== fp.heroId || e.ab !== C.id) return;
@@ -219,6 +234,11 @@ function serve(ctx) {
     emit('denied', 'Yakında düşman yok, yine bas');
     return;
   }
+  if (id === 'breach' && fp.in.active && birakN === birakGor && fp.now - wantAt < 60) {      // tuş hâlâ basılı: önce hat
+    if (C.aiming) cancelAim(ctx);
+    nisan.yarma = true; nisanAt = fp.now;
+    return;
+  }
   cast(ctx, id, ab);
 }
 
@@ -229,7 +249,9 @@ export default {
     gen++;
     want = ''; holdUntil = 0; warnAt = -1e9;
     clearCast();
-    offs = [on('event', onEvent)];
+    nisan.yarma = false; birakGor = birakN;
+    window.addEventListener('keyup', onUp, true);
+    offs = [on('event', onEvent), () => window.removeEventListener('keyup', onUp, true)];
     sync(true);
   },
 
@@ -246,16 +268,18 @@ export default {
     }
     const left = lockLeft();
     if (C.id && !C.aiming && left <= 0 && (C.struck || left < -GRACE_MS)) clearCast();
-    if (fp.mode !== MODE.FPS) return;
+    if (fp.mode !== MODE.FPS) { nisan.yarma = false; birakGor = birakN; return; }
     if (C.aiming) aimStep(ctx);
+    if (nisan.yarma) yarmaStep(ctx);
     if (fp.in.skill) { want = fp.in.skill; wantAt = fp.now; }
-    if (want) serve(ctx);
+    if (want && !(nisan.yarma && want === 'breach')) serve(ctx); else if (nisan.yarma) want = '';
+    birakGor = birakN;
   },
 
   exit(ctx) {
     if (C.aiming) send(ctx, 'spear', { ability: 'spear', phase: 'cancel' });
     gen++;
-    want = '';
+    want = ''; nisan.yarma = false;
     clearCast();
     for (const off of offs) off();
     offs = [];

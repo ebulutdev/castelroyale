@@ -57,6 +57,7 @@
   <!-- Biçim dosyaları perdeden sonra: perde onları beklemeden çizilir, lobi biçimsiz görünmez -->
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="lobby.css">
+  <link rel="stylesheet" href="css/takim.css">
   <link rel="stylesheet" href="css/fp.css">
   <div id="game"></div>
   <div id="vignette" aria-hidden="true"></div>
@@ -199,19 +200,32 @@
       </div>
     </header>
 
-    <!-- SOL KENAR: BAŞ KOMUTAN VE YETENEKLERİ -->
+    <!-- SOL KENAR: BAŞ KOMUTAN VE YETENEKLERİ. Dövme tunç madalyonlar (css/takim.css, art/ui/gosterim.py); .md soğuk, .md.s kızgın hâl -->
     <aside id="heroBar" class="hidden" aria-label="Baş Komutan">
-      <button type="button" id="hbHero" class="hb-btn hb-hero" title="Baş Komutanı seç ve göster"><img src="assets/icons/helmet.png" alt="Baş Komutan"><b class="hb-num"></b></button>
-      <!-- Görünürlük: sunucunun yetenek ayarına göre (main.js → syncAbilityButtons) -->
-      <button type="button" class="hb-btn hidden" data-ability="warcry" title="Aslan Narası [F]: çevredeki askerlerin bir süre daha hızlı vurur"><img src="assets/ui/ab_warcry.webp" alt=""><b class="hb-num"></b><kbd>F</kbd><span>NARA</span></button>
-      <button type="button" class="hb-btn hidden" data-ability="shieldwall" title="Kalkan Duvarı [H]: yakındaki dostlarını korur"><img src="assets/ui/ab_shieldwall.webp" alt=""><b class="hb-num"></b><kbd>H</kbd><span>DUVAR</span></button>
-      <button type="button" class="hb-btn hidden" data-ability="quake" title="Yer Sarsan Darbe [T]: çevredeki düşmanları sarsar ve savurur"><img src="assets/ui/ab_quake.webp" alt=""><b class="hb-num"></b><kbd>T</kbd><span>DARBE</span></button>
-      <button type="button" class="hb-btn hidden" data-ability="rally" title="Hücum Borusu [Y]: yakındaki dostlarını hedefe sürer"><img src="assets/ui/ab_rally.webp" alt=""><b class="hb-num"></b><kbd>Y</kbd><span>BORU</span></button>
-      <button type="button" class="hb-btn hidden" data-ability="breach" title="Yarma Hücumu [G]: seçtiğin yöne dalar, düşmanları savurur"><img src="assets/ui/ab_breach.webp" alt=""><b class="hb-num"></b><kbd>G</kbd><span>YARMA</span></button>
-      <button type="button" class="hb-btn hb-tac hidden" data-ability="spear" title="Gök Mızrağı [J]: seçtiğin yöne yıldırımlı mızrak atar"><img src="assets/ui/ab_spear.webp" alt="" onerror="this.onerror=null;this.src='assets/ui/ab_breach.webp'"><b class="hb-num"></b><kbd>J</kbd><span>MIZRAK</span></button>
-      <button type="button" class="hb-btn hidden" data-ability="banner" title="Sancak [K]: diktiğin yerde dostların iyileşir ve az hasar alır"><img src="assets/ui/ab_banner.webp" alt="" onerror="this.onerror=null;this.src='assets/ui/ab_rally.webp'"><b class="hb-num"></b><kbd>K</kbd><span>SANCAK</span></button>
-      <button type="button" class="hb-btn hb-ult hidden" data-ability="doom" title="Kıyamet Darbesi [U]: savaştıkça dolar; çevreyi üç dalgayla sarsar"><i class="hb-fill"></i><img src="assets/ui/ab_doom.webp" alt="" onerror="this.onerror=null;this.src='assets/ui/ab_quake.webp'"><b class="hb-num"></b><kbd>U</kbd><span>KIYAMET</span></button>
+      <button type="button" id="hbHero" class="hb-btn hb-hero" title="Baş Komutanı seç ve göster" aria-label="Baş Komutan"><i class="md"></i><i class="hb-can"></i><b class="hb-num"></b></button>
+      <!-- Görünürlük: sunucunun yetenek ayarına göre (main.js → syncAbilityButtons). .hb-kayis: etkisi sürerken yandan çıkan kayış -->
+      <button type="button" class="hb-btn hidden" data-ability="warcry" aria-label="Aslan Narası"><i class="hb-kayis"><em></em><b></b><i></i></i><i class="md"></i><i class="md s"></i><i class="hb-cd"></i><b class="hb-num"></b><kbd>F</kbd><span>NARA</span></button>
+      <button type="button" class="hb-btn hidden" data-ability="shieldwall" aria-label="Kalkan Duvarı"><i class="hb-kayis"><em></em><b></b><i></i></i><i class="md"></i><i class="md s"></i><i class="hb-cd"></i><b class="hb-num"></b><kbd>H</kbd><span>DUVAR</span></button>
+      <button type="button" class="hb-btn hidden" data-ability="quake" aria-label="Yer Sarsan Darbe"><i class="md"></i><i class="md s"></i><i class="hb-cd"></i><b class="hb-num"></b><kbd>T</kbd><span>DARBE</span></button>
+      <button type="button" class="hb-btn hidden" data-ability="rally" aria-label="Hücum Borusu"><i class="hb-kayis"><em></em><b></b><i></i></i><i class="md"></i><i class="md s"></i><i class="hb-cd"></i><b class="hb-num"></b><kbd>Y</kbd><span>BORU</span></button>
+      <button type="button" class="hb-btn hidden" data-ability="breach" aria-label="Yarma Hücumu"><i class="md"></i><i class="md s"></i><i class="hb-cd"></i><b class="hb-num"></b><kbd>G</kbd><span>YARMA</span></button>
+      <button type="button" class="hb-btn hb-tac hidden" data-ability="spear" aria-label="Gök Mızrağı"><i class="md"></i><i class="md s"></i><i class="hb-cd"></i><b class="hb-num"></b><kbd>J</kbd><span>MIZRAK</span></button>
+      <button type="button" class="hb-btn hidden" data-ability="banner" aria-label="Sancak"><i class="hb-kayis"><em></em><b></b><i></i></i><i class="md"></i><i class="md s"></i><i class="hb-cd"></i><b class="hb-num"></b><kbd>K</kbd><span>SANCAK</span></button>
+      <button type="button" class="hb-btn hb-ult hidden" data-ability="doom" aria-label="Kıyamet Darbesi"><i class="md"></i><i class="md s"></i><i class="hb-kor"></i><i class="hb-cd"></i><b class="hb-num"></b><kbd>U</kbd><span>KIYAMET</span></button>
     </aside>
+    <!-- GÖREV KARTI: düğmenin üstüne gelince ya da uzun basınca (heroBar.js) -->
+    <div id="gorevKart" role="tooltip" aria-hidden="true">
+      <canvas width="560" height="236"></canvas>
+      <header><b></b><kbd></kbd></header>
+      <p></p>
+      <ul></ul>
+      <footer><span></span><span></span><em></em></footer>
+    </div>
+    <!-- NİŞAN LEVHASI: nişan alırken ne yapılacağı ve vazgeçme yolu -->
+    <div id="nisanLevha" role="status" aria-live="polite">
+      <i class="md s"></i><p><b></b><span></span></p>
+      <button type="button" aria-label="Vazgeç"><kbd>ESC</kbd><span>Vazgeç</span></button>
+    </div>
     <div id="finaleBanner" class="hidden" role="status"><b></b><span></span></div>
     <div id="guideCard" class="hidden" role="status">
       <em id="guideStep"></em><p id="guideText"></p>
@@ -222,7 +236,7 @@
     <aside id="warbandRail" aria-label="Birlik ve Yapı Seçimi">
       <button id="btnSelectMode" type="button" class="wb-mode" title="Kutu Seçimi [Boşluk]">
         <span class="wb-m-ico" id="selModeIco" aria-hidden="true">
-          <svg class="ui-svg-bold" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M3.5 7.5V3.5h4M12.5 3.5h4v4M16.5 12.5v4h-4M7.5 16.5h-4v-4"/><circle cx="10" cy="10" r="2" fill="currentColor" stroke="none"/></svg>
+          <img src="assets/ui/gosterim/sec.webp" alt="" class="wb-m-img">
         </span>
         <span class="wb-m-lbl" id="selModeLbl">SEÇ</span>
       </button>
@@ -336,32 +350,10 @@
   <div id="fpEye">
     <button type="button" tabindex="-1" aria-label="Komutanın Gözü: savaşa Baş Komutanın gözünden gir">
       <span class="fe-label">Komutanın Gözü</span>
-      <span class="fe-medal">
-        <i class="fe-breath" aria-hidden="true"></i>
-        <svg viewBox="0 0 64 64" aria-hidden="true">
-          <defs>
-            <linearGradient id="feBrass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f5d88c"/><stop offset=".55" stop-color="#c0913f"/><stop offset="1" stop-color="#7c5a24"/></linearGradient>
-            <linearGradient id="feSlate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#40566d"/><stop offset="1" stop-color="#1b2835"/></linearGradient>
-            <clipPath id="feLid"><path d="M11 32.5C17 23.5 24 19.5 32 19.5s15 4 21 13c-6 8-13 11.5-21 11.5s-15-3.5-21-11.5z"/></clipPath>
-          </defs>
-          <circle cx="32" cy="32" r="31" fill="#121c27"/>
-          <circle cx="32" cy="32" r="29" fill="none" stroke="#2f4256" stroke-width="3.6"/>
-          <circle class="fe-prog" cx="32" cy="32" r="29" fill="none" stroke="#ffd977" stroke-width="3.6" transform="rotate(-90 32 32)"/>
-          <circle cx="32" cy="32" r="25.5" fill="url(#feSlate)" stroke="url(#feBrass)" stroke-width="2.4"/>
-          <g clip-path="url(#feLid)">
-            <path d="M8 18h48v30H8z" fill="#f0e4c6"/>
-            <path d="M8 16h48v8.5C44 20 20 20 8 24.5z" fill="#8f7a55" opacity=".55"/>
-            <circle cx="32" cy="31.5" r="9.6" fill="#1f3c5c"/>
-            <circle cx="32" cy="31.5" r="7.6" fill="#3f7fb4"/>
-            <path d="M32 31.5m-7.6 0a7.6 7.6 0 0 0 15.2 0z" fill="#6fb2dd"/>
-            <circle cx="32" cy="31.5" r="4" fill="#0b141d"/>
-            <circle cx="35" cy="28.3" r="1.9" fill="#fff"/>
-          </g>
-          <path d="M11 32.5C17 23.5 24 19.5 32 19.5s15 4 21 13c-6 8-13 11.5-21 11.5s-15-3.5-21-11.5z" fill="none" stroke="url(#feBrass)" stroke-width="2.6" stroke-linejoin="round"/>
-          <path d="M14 24.5C19.5 18.5 25.5 15.8 32 15.8s12.5 2.7 18 8.7" fill="none" stroke="#e9c777" stroke-width="2" stroke-linecap="round"/>
-        </svg>
+      <span class="fe-medal"><i class="fe-breath" aria-hidden="true"></i><i class="md"></i><i class="md s"></i>
+        <svg viewBox="0 0 64 64" aria-hidden="true"><circle class="fe-iz" cx="32" cy="32" r="28.4"/><circle class="fe-prog" cx="32" cy="32" r="28.4" transform="rotate(-90 32 32)"/></svg>
       </span>
-      <i class="fe-stem" aria-hidden="true"></i>
+      <span class="fe-stem" aria-hidden="true"></span>
     </button>
   </div>
 

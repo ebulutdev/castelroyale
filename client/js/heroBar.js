@@ -2,20 +2,30 @@
 // Ulti beklemeyle değil savaştıkça dolar (players[].heroes.commander.ult). Telefonda her zaman, klavyede çevre boşsa ikinci basış ister.
 // Yetenek ayarı sunucudan gelir (config.heroAbilities). ab.aim olan yetenek nişan ister: düğmeyle basınca haritaya dokunulur,
 // tuşla basınca imlecin gösterdiği yer sayılır. Nişan sürerken önizlemeyi drawAim çizer (scene/combat.js → _drawAbilityAim çağırır).
+// Düğmenin üstüne gelince ya da uzun basınca görev kartı açılır ve store.abilityHint o yeteneğin adını taşır (haritadaki önizleme: scene/nisan.js).
+// Etkisi süren yetenek kendi düğmesinin yanından kayış çıkarır: kalan süre ve etkilenen sayısı (etki.js). Görünüş: css/takim.css
 import { store, IS_MOBILE } from './store.js';
 import { sfx, unlockAudio } from './sfx.js';
 import { ULT, ULT_MAX } from './fp/ability_contract.js';
 import { LX, LY } from './fp/coords.js';
 import { hostile } from './scene/nisan.js';
+import { takimBoya } from './takim.js';
+import { SAYAC, ETKI, kalan } from './etki.js';
+import { kartAc, kartKapa, kartCanli, kartta } from './gorevKart.js';
 
 const $ = (id) => document.getElementById(id);
 const KIND = 'commander';
-const AIM_HINT = { dir: 'Yönü göster: haritaya dokun', target: 'Hedefe dokun: düşman, yapı ya da gidilecek yer' };
+const BAS = IS_MOBILE ? 'dokun' : 'tıkla';
+const AIM_HINT = { dir: `Yönü göster: haritaya ${BAS}`, target: `Hedefe ${BAS}: düşman, yapı ya da yer` };
+const UST_MS = 130, UZUN_MS = 340;  // görev kartı: imleç bu kadar durunca, parmak bu kadar basınca
 const ARM_MS = 2600;                // ultinin ikinci basışı için süre
 let deps = null;
 let armedAt = -1e9;                 // ultiye ilk basış anı
 let warmed = null;                  // efektleri ısıtılmış sahne
 let btns = null;                    // yetenek düğmeleri ve son yazılan değerleri: DOM'a yalnız değişen yazılır
+let levha = null;                   // nişan levhasının parçaları
+let kartT = 0, uzunBasildi = false;
+let nisanda = null, kayisli = false, canQ = -1, canHal = '';
 const cfg = (id) => store.config?.heroAbilities?.[KIND]?.[id];
 const mine = () => store.players?.[store.myPlayerId]?.heroes?.[KIND];
 /** Sayacı yalnız değişince yaz: aynı yazıyı yeniden atamak da DOM'u kirletir */
@@ -31,12 +41,69 @@ export function setupHeroBar(d) {
     const b = e.target.closest('button');
     if (!b) return;
     e.stopPropagation(); b.blur?.();
+    if (uzunBasildi) { uzunBasildi = false; return; }        // uzun basış kartı okumak içindi
     if (b.dataset.ability) pressAbility(b.dataset.ability);
     else focusHero();
   });
-  btns = [...bar.querySelectorAll('[data-ability]')].map((el) => ({ el, id: el.dataset.ability, num: el.querySelector('.hb-num'), cooling: null, aiming: null, cd: null, text: null, ult: null }));
+  btns = [...bar.querySelectorAll('[data-ability]')].map((el) => {
+    const k = el.querySelector('.hb-kayis');
+    return { el, id: el.dataset.ability, num: el.querySelector('.hb-num'), kor: el.querySelector('.md.s'), kayis: k && { say: k.children[0], sn: k.children[1], cubuk: k.children[2], q: -1, s: -1, n: -1 }, suren: false, cooling: null, aiming: null, cd: null, text: null, ult: null };
+  });
+  kartBagla();
+  const l = $('nisanLevha');
+  if (l) {
+    levha = { el: l, ad: l.querySelector('b'), yazi: l.querySelector('p span') };
+    l.addEventListener('pointerdown', (e) => e.stopPropagation());
+    l.querySelector('button').addEventListener('click', (e) => { e.stopPropagation(); e.currentTarget.blur(); cancelAim(); });
+  }
   store.castAbility = cast;
   store.cancelAbilityAim = cancelAim;
+}
+
+// ---------------------------------------------------------------- görev kartı
+
+function kartBagla() {
+  for (const b of btns) {
+    b.el.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') bekle(b, UST_MS); });
+    b.el.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' || !uzunBasildi) kapat(); });
+    b.el.addEventListener('focus', () => { if (b.el.matches(':focus-visible')) bekle(b, 0); });
+    b.el.addEventListener('blur', kapat);
+    b.el.addEventListener('pointerdown', (e) => { uzunBasildi = false; if (e.pointerType !== 'mouse') bekle(b, UZUN_MS, true); });
+    for (const t of ['pointerup', 'pointercancel']) b.el.addEventListener(t, (e) => { if (e.pointerType !== 'mouse') kapat(); });
+    b.el.addEventListener('contextmenu', (e) => e.preventDefault());     // telefonda uzun basış menü açmasın
+  }
+}
+
+function bekle(b, ms, dokunma = false) {
+  clearTimeout(kartT);
+  // Kart zaten açıkken komşu düğmeye geçiş beklemez
+  kartT = setTimeout(() => {
+    if (store.abilityAim || !kartAc(b.id, { dugme: b.el, kenar: $('heroBar'), tus: b.el.querySelector('kbd').textContent })) return;
+    if (dokunma) { uzunBasildi = true; store.haptic?.('light'); }
+    store.abilityHint = b.id;
+    kartCanli(true);
+  }, kartta() ? 0 : ms);
+}
+
+function kapat() {
+  clearTimeout(kartT);
+  if (store.abilityHint) store.abilityHint = null;
+  kartKapa();
+}
+
+/** Nişan levhası, basılı düğme ve kart tek yerden: nişan başlayınca kart kapanır, levha iner */
+function nisanYaz() {
+  const id = store.abilityAim || null;
+  if (nisanda === id) return;
+  nisanda = id;
+  $('app')?.classList.toggle('nisanda', !!id);
+  if (!levha) return;
+  if (id) {
+    const ab = cfg(id);
+    kapat();
+    levha.el.dataset.ability = id; levha.ad.textContent = ab?.label || ''; levha.yazi.textContent = AIM_HINT[ab?.aim] || `Haritada bir yere ${BAS}`;
+  }
+  levha.el.classList.toggle('on', !!id);
 }
 
 function focusHero() {
@@ -56,14 +123,27 @@ export function cancelAim() {
   return true;
 }
 
+/** Basışın karşılığı aynı karede: madalyon çöker ve bir an kızarır. Sunucunun yanıtı beklenmez */
+function bas(id) {
+  const b = btns?.find((o) => o.id === id);
+  if (!b) return;
+  b.el.animate([{ transform: 'translateY(3px) scale(.84)' }, { transform: 'translateY(2px) scale(.88)', offset: 0.35 }, { transform: 'scale(1.05)', offset: 0.7 }, { transform: 'none' }], { duration: 260, easing: 'ease-out' });
+  if (id !== ULT) b.kor.animate([{ opacity: 1 }, { opacity: 1, offset: 0.4 }, { opacity: 0 }], { duration: 480, easing: 'ease-out' });
+}
+/** Basılamıyor: madalyon sarsılır */
+function olmaz(id) {
+  btns?.find((o) => o.id === id)?.el.animate([{ transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'translateX(-2px)' }, { transform: 'none' }], { duration: 220 });
+  sfx.deny?.();
+}
+
 /** quick: klavyeden basıldığında yön imlecin gösterdiği yerdir */
 export function pressAbility(id, { quick = false } = {}) {
   const ab = cfg(id), h = mine();
   if (!ab || !h) return;
   unlockAudio();
-  if (!h.alive) { sfx.deny?.(); return deps.toast(`Baş Komutan ${h.respawnLeft || 0} sn sonra dönecek`); }
+  if (!h.alive) { olmaz(id); return deps.toast(`Baş Komutan ${h.respawnLeft || 0} sn sonra dönecek`); }
   if (id === ULT && !ultReady(ab, h)) return;
-  if (h.ab?.[id] > 0) { sfx.deny?.(); return deps.toast(`${ab.label} ${h.ab[id]} sn sonra hazır`); }
+  if (h.ab?.[id] > 0) { olmaz(id); return deps.toast(`${ab.label} ${h.ab[id]} sn sonra hazır`); }
   if (!ab.aim) return cast(id);
   if (quick && store.scene) {
     const p = store.scene.input.activePointer;
@@ -74,14 +154,14 @@ export function pressAbility(id, { quick = false } = {}) {
   if (cancelAim() && same) return;                 // aynı düğmeye ikinci basış vazgeçer, başka düğme nişanı değiştirir
   deps.beforeAim();
   store.abilityAim = id;
+  sfx.select?.();
   updateHeroBar();
-  deps.toast(AIM_HINT[ab.aim] || 'Haritada bir yere dokun', { dur: 2600 });
 }
 
 /** Ulti dolu mu, bilerek mi basıldı? Değilse kısa bilgi verir */
 function ultReady(ab, h) {
   const full = ab.ult || ULT_MAX, pct = Math.floor((h.ult || 0) / full * 100);
-  if (pct < 100) { sfx.deny?.(); deps.toast(`${ab.label} %${pct} dolu`); return false; }
+  if (pct < 100) { olmaz(ULT); deps.toast(`${ab.label} %${pct} dolu`); return false; }
   const now = performance.now(), foe = foeNear(ab.radiiM?.[ab.radiiM.length - 1] || 10);
   if ((foe && !IS_MOBILE) || now - armedAt < ARM_MS) { armedAt = -1e9; return true; }
   armedAt = now;
@@ -108,8 +188,9 @@ function foeNear(m) {
 
 function cast(id, wx, wy) {
   store.abilityAim = null;
+  bas(id);
   deps.socket()?.emit('continent:heroAbility', { ability: id, wx, wy }, (res) => {
-    if (res?.error) { sfx.deny?.(); deps.toast(res.error); }
+    if (res?.error) { olmaz(id); deps.toast(res.error); }
     else if (res?.ok) {
       store.haptic('medium');
       const h = mine();
@@ -126,19 +207,28 @@ export function updateHeroBar() {
   const h = mine();
   const out = store.mode !== 'playing' || !h || store.players?.[store.myPlayerId]?.eliminated;
   bar.classList.toggle('hidden', !!out);
-  if (out) { store.abilityAim = null; warmed = null; return; }
+  if (out) { store.abilityAim = null; warmed = null; kapat(); nisanYaz(); return; }
+  takimBoya(store.players[store.myPlayerId].color);
   if (store.scene && warmed !== store.scene) { warmed = store.scene; warmed._warmAbilityFx?.(); }
   if (!h.alive && store.abilityAim) store.abilityAim = null;
+  nisanYaz();
   const u = heroUnit();
   const face = $('hbHero');
-  face.classList.toggle('dead', !h.alive);
-  face.style.setProperty('--hp', String(u ? Math.max(0, Math.min(1, u.hp / Math.max(1, u.mhp))) : 0));
+  const can = u ? Math.max(0, Math.min(1, u.hp / Math.max(1, u.mhp))) : 0, q = Math.round(can * 60), hal = !h.alive ? 'dead' : can < 0.28 ? 'son' : can < 0.55 ? 'az' : '';
+  if (canQ !== q) { canQ = q; face.style.setProperty('--hp', String(q / 60)); }
+  if (canHal !== hal) { if (canHal) face.classList.remove(canHal); if (hal) face.classList.add(hal); canHal = hal; }
   setNum(face, h.alive ? '' : String(h.respawnLeft ?? ''));
+  kartCanli();
+  let kayis = false;
   const armed = performance.now() - armedAt < ARM_MS;
   for (const b of btns) {
     const ab = cfg(b.id), left = h.ab?.[b.id] || 0, cooling = left > 0 || !h.alive, aiming = store.abilityAim === b.id || (armed && b.id === ULT);
     const cd = left > 0 && ab?.cd ? Math.min(1, left / ab.cd) : 0;
-    if (b.cooling !== cooling) { b.cooling = cooling; b.el.classList.toggle('cooling', cooling); }
+    if (b.cooling !== cooling) {
+      if (b.cooling && !cooling) hazir(b);
+      b.cooling = cooling; b.el.classList.toggle('cooling', cooling);
+    }
+    if (b.kayis) kayis = kayisYaz(b) || kayis;
     if (b.aiming !== aiming) { b.aiming = aiming; b.el.classList.toggle('aiming', aiming); }
     if (b.cd !== cd) { b.cd = cd; b.el.style.setProperty('--cd', String(cd)); }
     let text = left > 0 ? String(left) : '';
@@ -149,4 +239,23 @@ export function updateHeroBar() {
     }
     if (b.text !== text) { b.text = text; b.num.textContent = text; }
   }
+  if (kayisli !== kayis) { kayisli = kayis; bar.classList.toggle('kayisli', kayis); }
+}
+
+/** Bekleme bitti: madalyon bir kez kızarıp söner */
+function hazir(b) {
+  b.kor.animate([{ opacity: 1 }, { opacity: 1, offset: 0.25 }, { opacity: 0 }], { duration: 950, easing: 'ease-out' });
+  b.el.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.16)', offset: 0.3 }, { transform: 'scale(1)' }], { duration: 380, easing: 'ease-out' });
+}
+
+/** Süren etki: kayışın demiri kısalır, sayı değişince yazılır. → kayış dışarıda mı */
+function kayisYaz(b) {
+  const e = ETKI[b.id], k = b.kayis, on = e.on;
+  if (b.suren !== on) { b.suren = on; b.el.classList.toggle('suren', on); if (on) k.q = k.s = k.n = -1; }
+  if (!on) return false;
+  const left = kalan(e), q = Math.round(Math.min(1, left / e.sure) * 100), s = Math.ceil(left);
+  if (k.q !== q) { k.q = q; k.cubuk.style.setProperty('--kal', String(q / 100)); }
+  if (k.s !== s) { k.s = s; k.sn.textContent = `${s} sn`; }
+  if (k.n !== e.say) { k.n = e.say; k.say.textContent = `${e.say} ${SAYAC[b.id]}`; }
+  return true;
 }

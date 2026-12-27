@@ -3,8 +3,9 @@
 //                nesne üretir (yoğun savaşta ~9 MB/kare); bu, üçgenleri kendi dizisine bir kez yazar, çizerken yalnız kopyalar.
 //                clear() çağrılmadıkça içerik durur: duran çizimde (kıyı, sınır) karede hiç hesap yapılmaz.
 //                Ek olarak yazı, ok ve yumuşak ışık: text(), sprite(), glow(). Hepsi tek dokudan, tek çizim çağrısında.
-//   • FxGfx    – yetenek efektleri: iki doku sayfasındaki klipler (toz, duman, alev, şimşek…), iki kare arası yumuşak geçişle.
-//                Madde ve ışık aynı pakette gider: ışıkta alfa küçülür, (ONE, 1 − alfa) karışımı toplamaya döner. Katman başına tek çizim çağrısı.
+//   • FxGfx    – yetenek efektleri: klipler (toz, duman, alev, şimşek…; iki kare arası yumuşak geçişle) ve ışık alan parçalar (toprak levhası,
+//                kaya dişi, krater, mızrak, sancak; kus_yer.webp + normali), gölgeleriyle. Hepsi aynı pakette gider: ışıkta alfa küçülür,
+//                (ONE, 1 − alfa) karışımı toplamaya döner. Katman başına tek çizim çağrısı.
 //   • SlotPool – sabit sayıda kalıcı nesne; doluysa en eskisi geri kullanılır (birinci şahıstaki eşi: fp/mathpool.js → Pool).
 
 // ---------------------------------------------------------------- havuz
@@ -437,7 +438,14 @@ export class QuadGfx extends Base {
 // ---------------------------------------------------------------- dokulu efekt katmanı
 
 /** Dörtgenin boyanma biçimi (gölgelendiricideki dal) */
-export const FX = Object.freeze({ ESYA: 0, TOZ: 1, ISIK: 2, CATLAK: 3, KOR: 4, LEKE: 5, ALAN: 6, SINIR: 7, HAT: 8, DUZ: 9, ATES: 10 });
+export const FX = Object.freeze({ ESYA: 0, TOZ: 1, ISIK: 2, CATLAK: 3, KOR: 4, LEKE: 5, ALAN: 6, SINIR: 7, HAT: 8, DUZ: 9, ATES: 10,
+  KABART: 11,      // ışık alan parça (kus_yer): güneş, gök, gece, kar; isi = korun parlaklığı, asinma = ufalanma (1: komutanın önünde incelir)
+  TAKIM: 12,       // aynısı, gri yerleri krallık renginde; iki kare harmanlanır (sancak, flama, mızrak kurdelesi)
+  GOLGE: 13,       // parçanın yere düşen gölgesi
+  KARA: 14,        // yumuşak koyu elips: havadaki parçanın gölgesi, çukur. x: kenar sertliği
+  DALGA: 15,       // otu tarayan basınç dalgası (dalga())
+  KIVIL: 16,       // kızgın kıvılcım çizgisi (alan())
+  CIK: 17 });      // topraktan çıkan / toprağa batan kabartma (cik())
 
 const FX_STEP = 8;                            // köşe: x, y · u, v · u2, v2 · ayar (4 bayt) · renk (4 bayt)
 const FX_VS = `
@@ -465,7 +473,8 @@ precision highp float;
 #else
 precision mediump float;
 #endif
-uniform sampler2D uMainSampler[3];   // 0 madde, 1 ışık, 2 çatlak
+uniform sampler2D uMainSampler[5];   // 0 madde, 1 ışık, 2 çatlak, 3 kabartma (alfa çarpılmış), 4 kabartma normali (B: 0..0,5 metal, 0,5..1 kor)
+uniform vec2 uGun;                   // güneş ve gök payı
 uniform vec4 uOrtam;                 // gece ve hava çarpanı; w: kar
 uniform vec2 uIsik;                  // ışığın örtücülüğü (açık zeminde alev beyaza yanmasın), zaman
 varying vec4 vUv;                    // iki karenin yeri (LEKE, ALAN: −1..1)
@@ -476,11 +485,23 @@ uniform vec4 uKah0, uKah1, uKah2, uKah3;      // yetenek kullanan komutanların 
 float ac(vec4 k) { return 1.0 - k.w * (1.0 - smoothstep(0.55, 1.15, length((vYer.xy - k.xy) * k.z * vec2(1.0, 0.8)))); }
 float hs(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float gurultu(vec2 p) { vec2 i = floor(p), f = p - i; f *= f * (3.0 - 2.0 * f); return mix(mix(hs(i), hs(i + vec2(1.0, 0.0)), f.x), mix(hs(i + vec2(0.0, 1.0)), hs(i + 1.0), f.x), f.y); }
+const vec3 GUNES = vec3(-0.607, 0.231, 0.760);
+vec3 isikla(vec3 renk, vec3 n, float metal) {        // scene/kabartma.js ile aynı ışık
+  float d = max(0.0, dot(n, GUNES)), y = max(0.0, dot(n, normalize(GUNES + vec3(0.0, 0.707, 0.707))));
+  vec3 gok = mix(vec3(0.62, 0.58, 0.50), vec3(0.86, 0.94, 1.08), n.z * 0.5 + 0.5) * uGun.y;
+  vec3 r = renk * (gok + vec3(1.0, 0.95, 0.85) * d * uGun.x);
+  r += (0.03 + metal) * pow(y, mix(14.0, 44.0, metal)) * uGun.x * mix(vec3(0.7), renk * 1.6 + 0.25, metal) * 0.9;
+  return r * uOrtam.rgb;
+}
+// Normal dokusunun B'si: 0..0,5 metal, 0,5..1 kor. Sıkıştırma metalin 0,5'ini 0,45-0,58'e dağıtır: ikisinin arası geniş tutulur
+float maden(float b) { return min(1.0, b * 2.0) * (1.0 - smoothstep(0.60, 0.68, b)); }
+float korPayi(float b) { return max(0.0, b * 2.0 - 1.0) * smoothstep(0.58, 0.68, b); }
 vec3 kizil(float h) { return mix(mix(vec3(0.42, 0.045, 0.0), vec3(1.0, 0.34, 0.06), smoothstep(0.05, 0.55, h)), vec3(1.0, 0.82, 0.5), smoothstep(0.6, 1.0, h)); }
 void main() {
   float bicim = floor(vAyar.w * 255.0 + 0.5), isi = vAyar.y * 2.0, a = vRenk.a;
   vec4 c = vec4(0.0);
-  if (bicim > 0.5 || vAyar.z > 0.99) a *= ac(uKah0) * ac(uKah1) * ac(uKah2) * ac(uKah3);      // eşya (kalkan, sancak) incelmez, savrulan taş incelir (aşınma 1)
+  bool cikan = bicim > 16.5; if (cikan) bicim = 11.0;
+  if ((bicim > 0.5 && bicim < 10.5) || vAyar.z > 0.99) a *= ac(uKah0) * ac(uKah1) * ac(uKah2) * ac(uKah3);      // eşya (kalkan, sancak) incelmez, savrulan taş incelir (aşınma 1)
   if (bicim < 1.5) {                 // madde: eşya ya da toz
     c = mix(texture2D(uMainSampler[0], vUv.xy), texture2D(uMainSampler[0], vUv.zw), vAyar.x);
     float asin0 = bicim < 0.5 ? 0.0 : vAyar.z * 0.9;                // eşya aşınmaz
@@ -504,11 +525,16 @@ void main() {
     float yarik = clamp((t.r - 0.12) / 0.5, 0.0, 1.0), oz = clamp((t.r - 0.3) / 0.55, 0.0, 1.0);
     float titre = 0.82 + 0.18 * sin(uIsik.y * 6.0 + q.x * 11.0 + q.y * 7.0);
     float h = clamp(isi, 0.0, 1.0) * titre;
-    vec3 kor = kizil(h * (0.45 + 0.55 * oz)) * vRenk.rgb * (oz * smoothstep(0.0, 0.25, h) + 0.30 * yarik * h) * acik * (isi > 1.0 ? isi : 1.0);
+    // Erimiş taşın üstünde soğuyan kabuk yüzer: kor yarığın dibinde, parça parça parlar; kenarı koyu kalır
+    float kabuk = smoothstep(0.30, 0.68, gurultu(vYer.xy * 0.075 + 5.0) * 0.55 + gurultu(vYer.xy * 0.21) * 0.45), dip = oz * oz * (0.34 + 0.80 * kabuk);
+    vec3 kor = kizil(h * (0.28 + 0.72 * min(1.0, dip))) * vRenk.rgb * (min(1.0, dip * 1.25) * smoothstep(0.0, 0.25, h) + 0.16 * yarik * h) * acik * (isi > 1.0 ? isi : 1.0);
     if (bicim > 3.5) c = vec4(kor, 0.0) * a;
     else {
-      float ort = acik * (yarik * 0.93 + t.b * 0.55 * (1.0 - yarik));
-      vec3 toprak = mix(vec3(0.21, 0.145, 0.095), vec3(0.055, 0.035, 0.022), yarik) * uOrtam.rgb;
+      // Yarığın dudakları güneş alır: bir yanı aydınlık, öbür yanı gölgede
+      vec2 yan = vec2(-0.0042, 0.0022) * sign((vUv.xy - 0.5) * q + 1e-6);
+      float egim = texture2D(uMainSampler[2], vUv.xy + yan).r - t.r;
+      float ort = acik * max(yarik * 0.95 + t.b * 0.55 * (1.0 - yarik), min(0.85, abs(egim) * 2.4));
+      vec3 toprak = (mix(vec3(0.21, 0.145, 0.095), vec3(0.040, 0.025, 0.016), yarik) * (1.0 + 1.6 * min(0.0, egim)) + vec3(0.62, 0.47, 0.32) * max(0.0, egim) * uGun.x * 1.5) * uOrtam.rgb;
       c = vec4(toprak * ort * (1.0 - 0.7 * oz * h) + kor, max(ort, max(kor.r, kor.g) * uIsik.x)) * a;
     }
   } else if (bicim < 5.5) {          // yere düşen ışık lekesi
@@ -533,15 +559,67 @@ void main() {
     float f = (0.10 + 0.34 * y + dolu * 0.34) * (0.85 + 0.25 * n) * (1.0 - smoothstep(0.88, 1.0, y)) * smoothstep(0.0, 0.06, vUv.x) * a;
     c = vec4(vRenk.rgb * f, f * 0.94);
   } else if (bicim < 9.5) c = vec4(vRenk.rgb, 1.0) * a;
-  else {                             // ateş: sıcak çekirdek → turuncu → koyu kırmızı → is. isi: sıcaklık çarpanı (yaşlanan dil soğur)
+  else if (bicim < 10.5) {                             // ateş: sıcak çekirdek → turuncu → koyu kırmızı → is. isi: sıcaklık çarpanı (yaşlanan dil soğur)
     vec3 t = mix(texture2D(uMainSampler[1], vUv.xy).rgb, texture2D(uMainSampler[1], vUv.zw).rgb, vAyar.x);
     // Yükselen ince gürültü: büyütülen karede de alev küçük dillere bölünür, aralarından is görünür
     vec2 p = vec2(vYer.x, vYer.y + uIsik.y * 80.0) / max(1.0, 0.42 * vYer.z);
     float q = dot(t, vec3(0.42, 0.48, 0.10)), g = gurultu(p / vec2(17.0, 21.0)), n = g * 0.6 + gurultu(p / vec2(6.4, 8.0) + vec2(3.0 * g, 9.0)) * 0.4;
     float h = clamp(q * isi * (0.45 + 1.1 * n) - 0.16 * (1.0 - n) * (1.0 - q), 0.0, 1.1), ort = 1.0 - exp(-4.2 * max(0.0, q * (0.45 + 0.9 * n) - 0.02));
-    ort *= mix(0.5, 1.0, smoothstep(0.0, 0.28, h));          // soğuyan kenar kontur çizmez, dağılır
+    ort *= mix(0.16, 1.0, smoothstep(0.03, 0.36, h));        // soğuyan kenar kontur çizmez, dağılır
     vec3 r = min(vec3(1.0), vec3(1.55, 0.92, 0.55) * vec3(pow(h, 0.85), pow(h, 1.75), pow(h, 4.2))) * (1.0 - exp(-7.0 * h)) + vec3(0.05, 0.03, 0.025) * uOrtam.rgb * (1.0 - smoothstep(0.0, 0.3, h));
+    r.g = max(r.g, r.r * 0.30); r.b = max(r.b, r.r * 0.05);                                                             // sönen dil kan kırmızısına değil kora ve ise döner
     c = vec4(r * ort, ort) * a;
+  } else if (bicim < 12.5) {         // kabartma. KABART: vUv.zw parçanın dönüşü, x: ayna · TAKIM: vUv.zw ikinci kare, x: geçiş, asinma 0,5+: ayna
+    vec4 t = texture2D(uMainSampler[3], vUv.xy);
+    vec3 m = texture2D(uMainSampler[4], vUv.xy).rgb;
+    vec2 yon = cikan ? vec2(1.0, 0.0) : vUv.zw; float ayna = vAyar.x, coz = vAyar.z > 0.99 ? 0.0 : vAyar.z;
+    if (bicim > 11.5) {
+      t = mix(t, texture2D(uMainSampler[3], vUv.zw), vAyar.x); m = mix(m, texture2D(uMainSampler[4], vUv.zw).rgb, vAyar.x);
+      yon = vec2(1.0, 0.0); ayna = step(0.5, vAyar.z); coz = fract(vAyar.z * 1.996) ;
+    }
+    vec2 e = m.rg * 2.0 - 1.0; if (ayna > 0.5) e.x = -e.x;
+    vec3 n = vec3(yon.x * e.x - yon.y * e.y, yon.y * e.x + yon.x * e.y, sqrt(max(0.02, 1.0 - dot(e, e)))), r = t.rgb / max(t.a, 0.004);
+    float kor = korPayi(m.b), metal = maden(m.b), al = t.a, ot = 0.0;
+    if (bicim > 11.5) { metal = min(1.0, m.b * 2.0); float mx = max(r.r, max(r.g, r.b)), mn = min(r.r, min(r.g, r.b)); r *= mix(vRenk.rgb, vec3(1.0), max(smoothstep(0.10, 0.26, (mx - mn) / max(mx, 0.02)), smoothstep(0.12, 0.40, m.b * 2.0))); kor = 0.0; }        // çelik boyanmaz
+    else {
+      float yesil = r.g - r.r; ot = smoothstep(-0.01, 0.05, yesil); r *= mix(vec3(1.0), vRenk.rgb * 1.62, ot);                       // ot zeminin rengini alır
+      r = mix(r, vec3(0.74, 0.79, 0.88) * (0.66 + 0.9 * dot(r, vec3(0.4))), uOrtam.w * max(smoothstep(-0.035, 0.012, yesil) * 0.90, 0.45 * smoothstep(0.78, 0.98, n.z)));
+    }
+    if (cikan) {                       // yer çizgisi: gövdeyi saran yay (önü aşağıda), kenarı pürüzlü; dibine kopan toprak yapışır. vUv.zw: gövde yarı eni biriminde yan ve yükseklik
+      float g = gurultu(vYer.xy * 0.21) * 0.65 + gurultu(vYer.xy * 0.53) * 0.35, ust = vUv.w + 0.62 * sqrt(max(0.0, 1.0 - vUv.z * vUv.z)) + (g - 0.5) * 0.44;
+      al *= smoothstep(0.0, 0.16, ust);
+      float bulas = smoothstep(0.62, 0.10, ust + (g - 0.5) * 0.5); r = mix(r, mix(vec3(0.17, 0.115, 0.072), vec3(0.62, 0.66, 0.74), uOrtam.w * 0.7) * (0.55 + 0.9 * g), bulas * 0.88); metal *= 1.0 - bulas; kor *= 1.0 - bulas;
+    }
+    vec3 s = isikla(r, n, metal); float gece = smoothstep(0.72, 0.46, uGun.x);
+    if (bicim > 11.5) s += r * vec3(1.0, 0.80, 0.54) * isi * 0.62;                             // gece kumaşı kazıkların ateşi aydınlatır
+    else s += r * vec3(1.0, 0.42, 0.13) * isi * (0.55 + 1.25 * gece) * smoothstep(0.75, -0.35, n.y) * (1.0 - 0.5 * uGun.x)                // alttan vuran korun ışığı
+      + (r * 1.9 + 0.07) * vec3(0.46, 0.57, 0.80) * gece * smoothstep(0.985, 0.60, n.z) * (0.40 + 0.60 * smoothstep(0.3, -0.7, n.y));      // gece: kırık kenarı ay ışığı çizer, levha karanlıkta kaybolmaz
+    float h = kor * isi * (0.86 + 0.14 * sin(uIsik.y * 7.0 + vYer.x * 0.05 + vYer.y * 0.09));
+    s = s * (1.0 - 0.55 * min(1.0, h)) + kizil(min(1.0, h)) * min(1.6, h * 1.7);
+    if (coz > 0.004) {                 // ufalanır: kenarı benek benek dökülür
+      float g = gurultu(vYer.xy * 0.13) * 0.6 + gurultu(vYer.xy * 0.37) * 0.4, k = coz * 1.25;
+      al *= smoothstep(k - 0.12, k, g);
+    }
+    c = vec4(min(s, vec3(1.0)) * al, al) * a;
+  } else if (bicim < 13.5) { float t = texture2D(uMainSampler[3], vUv.xy, 1.3 + isi).a; c = vec4(vRenk.rgb * t, t) * a; }
+  else if (bicim < 14.5) { float f = 1.0 - smoothstep(vAyar.x * 0.9, 1.0, length(vUv.xy)); f = mix(f * f, f, vAyar.x) * a; c = vec4(vRenk.rgb * f, f); }
+  else if (bicim < 15.5) {           // basınç dalgası. vUv.xy: 1 = tam yarıçap, z: yarıçap (m), w: yönü (tam halkada yırtığı 0..1); x: cephe / 1,2, isi: enin 1/4'ü (m), asinma: yayın yarı açıklığı / π (1: tam halka)
+    float d = length(vUv.xy); vec2 u = vUv.xy / max(d, 1e-3), y = vYer.xy / vec2(67.88, 48.0);
+    float s = 0.0; for (int i = 0; i < 4; i++) s += gurultu((y + u * float(i) * 0.085) * vec2(12.0, 11.0)); s = clamp((s * 0.25 - 0.5) * 1.9 + 0.5, 0.0, 1.0);        // yatan ot: kısa, ince teller
+    float kaba = gurultu(y * 0.9 + 7.0), orta = gurultu(y * 2.7 + 3.0), en = isi * 4.0, e = (d * vUv.z - vAyar.x * 1.2 * vUv.z) / en + (s - 0.5) * 0.16 + (kaba - 0.5) * 0.62 + (orta - 0.5) * 0.34;
+    float tepe = smoothstep(0.20, 0.0, e) * smoothstep(-0.95, -0.05, e), cukur = smoothstep(-0.25, -0.85, e) * smoothstep(-2.6, -1.0, e), on = smoothstep(0.42, 0.16, e) * smoothstep(-0.02, 0.14, e);
+    bool tam = vAyar.z > 0.99; float ac = 1.0, gece = smoothstep(0.72, 0.46, uGun.x);
+    if (!tam) { ac = acos(clamp(dot(u, vec2(cos(vUv.w), sin(vUv.w))), -1.0, 1.0)) / 3.14159265; ac = 1.0 - smoothstep(vAyar.z * 0.66, vAyar.z, ac + (kaba - 0.5) * 0.1); }
+    else ac = smoothstep(vUv.w * 0.9 - 0.30, vUv.w * 0.9 + 0.02, gurultu(y * 0.62 + 11.0));                    // yırtık cephe: parça parça kalkar
+    tepe *= ac; cukur *= ac; on *= ac;
+    // Yatan otun sırtı güneşe döner, arkası gölgede kalır; cephenin önünde dar gölge
+    float gun = 0.84 + 0.30 * dot(u, vec2(-0.93, 0.36)) * uGun.x; if (!tam) gun = max(gun, 1.0); float ic = tam ? smoothstep(0.35, 1.3, d * vUv.z) : smoothstep(0.10, 0.55, d * vUv.z), par = tepe * (0.30 + 0.70 * s) * (0.45 + 0.85 * orta) * gun * ic;
+    float kara = (cukur * (0.22 + 0.40 * (1.0 - s)) + on * 0.42) * (0.6 + 0.6 * orta) * ic * (tam ? 1.0 : 1.45);
+    vec3 sirt = vRenk.rgb * uOrtam.rgb * (0.55 + 0.45 * uGun.x); sirt += gece * vec3(0.30, 0.37, 0.50) * (0.5 + 0.5 * vRenk.rgb);          // gece sırtı ay ışığı çizer
+    c = vec4(min(vec3(1.0), sirt * par), clamp(par * 0.62 + kara * 0.62, 0.0, 1.0)) * a;
+  } else {                           // kıvılcım: başı (vUv.x = 1) beyaza yakın, kuyruğu soğuk
+    float y = 1.0 - vUv.y * vUv.y, f = y * y * smoothstep(0.0, 0.85, vUv.x) * smoothstep(1.0, 0.93, vUv.x);
+    c = vec4(kizil(clamp(f * isi, 0.0, 1.0)) * f * 1.25, f * 0.7) * a;
   }
   if (c.a + c.r + c.g + c.b < 0.004) discard;
   gl_FragColor = c;
@@ -559,20 +637,23 @@ function efektHatti(scene) {
 }
 
 const FX_YOL = 'assets/fx/', SERIT = 256;
-const KLIPLER = ['toz_halka', 'toz_puf', 'duman', 'tas', 'yanik', 'ezik', 'kumas', 'direk', 'mizrak', 'kalkan', 'sinir', 'alev', 'alev_halka', 'simsek', 'simsek_yer', 'sok', 'kor', 'sinir_isik'];
+const KLIPLER = ['toz_halka', 'toz_puf', 'duman', 'tas', 'toprak', 'yanik', 'ezik', 'sinir', 'alev', 'alev_halka', 'simsek', 'simsek_yer', 'sok', 'kor', 'sinir_isik',
+  'levha0', 'levha1', 'levha2', 'dis0', 'dis1', 'topak0', 'topak1', 'topak2', 'krater', 'oluk', 'yigin', 'mizrak', 'mizrak_u', 'sancak', 'sancak_ac', 'sancak_direk', 'kaide', 'flama', 'flama_direk', 'kazik'];
+const DIKEY = 9.6 / 13.5765;                  // yerde dikey metre / yatay metre (fp/coords.js: LY / LX)
+const GOLGE_X = 0.80, GOLGE_Y = -0.30;        // 1 m yükseğin gölgesi yerde bu kadar kayar (m): güneş soldan ve önden
 const BOS_KLIP = { n: 1, uv: new Float32Array(4), fps: 1, fw: 1, fh: 1, ax: 0, ay: 0, k: 1e-3, r: 1, h: 1 };     // sayfada olmayan klip görünmez
 const kareBekle = () => new Promise((ok) => requestAnimationFrame(ok));
 const us2 = (n) => 2 ** Math.ceil(Math.log2(n));
 
 /**
- * Efekt sayfaları (kus_madde.webp, kus_isik.webp, kus_fx.json; docs/KUSBAKISI_EFEKT.md §3) ve göz modunun çatlak dokusu.
+ * Efekt sayfaları (kus_madde.webp, kus_isik.webp, kus_fx.json; docs/KUSBAKISI_EFEKT.md §3), ışık alan parçalar (kus_yer*, art/fx/kus_yer.py) ve göz modunun çatlak dokusu.
  * Arka planda iner, ekran kartına şerit şerit verilir. hazir olana kadar hiçbir şey çizilmez; gelmezse hata yok.
  * klip[ad]: { n, uv (kare başına 4 sayı), fw, fh, ax, ay, k (1 dokudaki pikselin dünya boyu), r, h (yatay yarıçap ve boy, m) }
  */
 export class FxDoku {
   constructor(scene, metre, yarim) {
     this.R = scene.renderer; this.metre = metre; this.yarim = yarim;
-    this.klip = null; this.tex = [null, null, null]; this.hazir = false; this.bitti = !this.R.gl;
+    this.klip = null; this.tex = [null, null, null, null, null]; this.hazir = false; this.bitti = !this.R.gl;
     if (this.bitti) return;
     this._geri = () => { this.hazir = false; this._yukle(); };             // ekran kartı bağlantısı geri geldi: dokular boş kuruldu
     this.R.on('restorewebgl', this._geri);
@@ -582,13 +663,13 @@ export class FxDoku {
   async _yukle() {
     try {
       const al = async (y) => { const r = await fetch(y); if (!r.ok) throw new Error(`${y}: ${r.status}`); return r; };
-      const bilgi = await (await al(FX_YOL + 'kus_fx.json')).json();
-      const [a, b] = await Promise.all([this._sayfa(0, await al(FX_YOL + 'kus_madde.webp'), true), this._sayfa(1, await al(FX_YOL + 'kus_isik.webp'), false),
-        this._sayfa(2, await al('assets/fp/vfx_crack.webp'), false)]);
+      const bilgi = await (await al(FX_YOL + 'kus_fx.json')).json(), yer = await (await al(FX_YOL + 'kus_yer.json')).json();
+      const [a, b, , d] = await Promise.all([this._sayfa(0, await al(FX_YOL + 'kus_madde.webp'), true), this._sayfa(1, await al(FX_YOL + 'kus_isik.webp'), false),
+        this._sayfa(2, await al('assets/fp/vfx_crack.webp'), false), this._sayfa(3, await al(FX_YOL + 'kus_yer.webp'), true), this._sayfa(4, await al(FX_YOL + 'kus_yer_n.webp'), false)]);
       if (this.bitti) return;
       this.klip = {};
       for (const ad of KLIPLER) this.klip[ad] = BOS_KLIP;
-      this._kes(bilgi.madde, a); this._kes(bilgi.isik, b);
+      this._kes(bilgi.madde.clips, a); this._kes(bilgi.isik.clips, b); this._kes(yer.k, d);
       this.hazir = true;
     } catch (e) { if (!this.bitti) console.warn('yetenek dokusu:', e.message); }
   }
@@ -597,7 +678,7 @@ export class FxDoku {
     const blob = await r.blob(), ayar = { premultiplyAlpha: carp ? 'premultiply' : 'none', colorSpaceConversion: 'none' };
     let b = await createImageBitmap(blob, ayar);
     const w = b.width, h = b.height;
-    if (this.yarim && no < 2) { const k = await createImageBitmap(b, { ...ayar, resizeWidth: w >> 1, resizeHeight: h >> 1, resizeQuality: 'medium' }).catch(() => null); if (k) { b.close(); b = k; } }
+    if (this.yarim && no !== 2) { const k = await createImageBitmap(b, { ...ayar, resizeWidth: w >> 1, resizeHeight: h >> 1, resizeQuality: 'medium' }).catch(() => null); if (k) { b.close(); b = k; } }
     const { gl } = this.R, W = us2(b.width), H = us2(b.height), oran = [w * W / b.width, h * H / b.height];   // sayfa pikseli → doku payı
     if (this.bitti) { b.close(); return oran; }
     this.tex[no] = this.tex[no] || this.R.createTexture2D(0, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR, gl.CLAMP_TO_EDGE, gl.CLAMP_TO_EDGE, gl.RGBA, null, W, H, false);
@@ -623,21 +704,21 @@ export class FxDoku {
     gl.bindTexture(gl.TEXTURE_2D, once);
   }
 
-  _kes(sayfa, [W, H]) {
-    for (const ad in sayfa?.clips) {
-      const c = sayfa.clips[ad], uv = new Float32Array(c.n * 4), pay = 0.5;
-      for (let i = 0; i < c.n; i++) {
-        const x = c.x + (i % c.cols) * c.fw, y = c.y + Math.floor(i / c.cols) * c.fh;
-        uv[i * 4] = (x + pay) / W; uv[i * 4 + 1] = (y + pay) / H; uv[i * 4 + 2] = (x + c.fw - pay) / W; uv[i * 4 + 3] = (y + c.fh - pay) / H;
+  _kes(parca, [W, H]) {
+    for (const ad in parca) {
+      const c = parca[ad], n = c.n || 1, sut = c.cols || 1, fw = c.fw || c.w, fh = c.fh || c.h, uv = new Float32Array(n * 4), pay = 0.5;
+      for (let i = 0; i < n; i++) {
+        const x = c.x + (i % sut) * fw, y = c.y + Math.floor(i / sut) * fh;
+        uv[i * 4] = (x + pay) / W; uv[i * 4 + 1] = (y + pay) / H; uv[i * 4 + 2] = (x + fw - pay) / W; uv[i * 4 + 3] = (y + fh - pay) / H;
       }
-      this.klip[ad] = { n: c.n, uv, fps: c.fps || 12, fw: c.fw, fh: c.fh, ax: c.ax, ay: c.ay, k: this.metre / c.ppm, r: c.r || Math.min(c.ax, c.fw - c.ax) / c.ppm * 0.9, h: c.ay / c.ppm };
+      this.klip[ad] = { n, uv, fps: c.fps || 12, fw, fh, ax: c.ax, ay: c.ay, k: this.metre / c.ppm, r: c.r || Math.min(c.ax, fw - c.ax) / c.ppm * 0.9, h: c.ay / c.ppm };
     }
   }
 
   birak() {
     this.bitti = true; this.hazir = false; this.klip = null;
     if (this._geri) this.R.off('restorewebgl', this._geri);
-    for (let i = 0; i < 3; i++) if (this.tex[i]) { this.R.deleteTexture(this.tex[i]); this.tex[i] = null; }
+    for (let i = 0; i < 5; i++) if (this.tex[i]) { this.R.deleteTexture(this.tex[i]); this.tex[i] = null; }
   }
 }
 
@@ -650,9 +731,10 @@ export class FxGfx extends Base {
   constructor(scene, depth, doku) {
     super(scene);
     this.doku = doku; this.n = 0; this.V = null;
-    this.ortam = new Float32Array([1, 1, 1, 0]); this.isik = new Float32Array([0.3, 0]);
+    this.ortam = new Float32Array([1, 1, 1, 0]); this.isik = new Float32Array([0.3, 0]); this.gun = new Float32Array([0.85, 0.55]);
     this.kah = new Float32Array(16); this.kahSil();
     this.C = new Uint32Array(3);              // renk, ikinci uç rengi, ayar
+    this.D = new Float64Array(16);            // sıradaki dörtgen (_yaz)
     if (scene.renderer.gl) { this.hat = efektHatti(scene); this.alloc(1536); }
     this.setDepth(depth);
     scene.add.existing(this);
@@ -680,18 +762,22 @@ export class FxGfx extends Base {
     return this;
   }
 
-  /** a-b-c-d çevre sırası: a, d birinci uç; b, c ikinci uç. İki kare yeri (u0 v0 u1 v1) */
-  _dort(ax, ay, bx, by, cx, cy, dx, dy, u0, v0, u1, v1, p0, q0, p1, q1) {
+  /**
+   * Köşeler ve doku yerleri D'den okunur (0..7: a b c d köşeleri, çevre sırasıyla; a ve d birinci uç · 8..11: u0 v0 u1 v1 · 12..15: ikinci kare).
+   * On altı ondalık sayı argüman olsaydı V8 her birini yığında kutulardı: kalabalık sahnede karede yüz kilobayt çöp.
+   */
+  _yaz() {
     if (this.n + 6 > this.cap) this.alloc(this.cap * 2);
     let o = this.n * FX_STEP;
-    const V = this.V, T = this.T, c0 = this.C[0], c1 = this.C[1], y = this.C[2];
+    const V = this.V, T = this.T, D = this.D, c0 = this.C[0], c1 = this.C[1], y = this.C[2];
     this.n += 6;
-    V[o] = ax; V[o + 1] = ay; V[o + 2] = u0; V[o + 3] = v0; V[o + 4] = p0; V[o + 5] = q0; T[o + 6] = y; T[o + 7] = c0; o += 8;
-    V[o] = bx; V[o + 1] = by; V[o + 2] = u1; V[o + 3] = v0; V[o + 4] = p1; V[o + 5] = q0; T[o + 6] = y; T[o + 7] = c1; o += 8;
-    V[o] = cx; V[o + 1] = cy; V[o + 2] = u1; V[o + 3] = v1; V[o + 4] = p1; V[o + 5] = q1; T[o + 6] = y; T[o + 7] = c1; o += 8;
-    V[o] = ax; V[o + 1] = ay; V[o + 2] = u0; V[o + 3] = v0; V[o + 4] = p0; V[o + 5] = q0; T[o + 6] = y; T[o + 7] = c0; o += 8;
-    V[o] = cx; V[o + 1] = cy; V[o + 2] = u1; V[o + 3] = v1; V[o + 4] = p1; V[o + 5] = q1; T[o + 6] = y; T[o + 7] = c1; o += 8;
-    V[o] = dx; V[o + 1] = dy; V[o + 2] = u0; V[o + 3] = v1; V[o + 4] = p0; V[o + 5] = q1; T[o + 6] = y; T[o + 7] = c0;
+    V[o] = D[0]; V[o + 1] = D[1]; V[o + 2] = D[8]; V[o + 3] = D[9]; V[o + 4] = D[12]; V[o + 5] = D[13]; T[o + 6] = y; T[o + 7] = c0; o += 8;
+    V[o] = D[2]; V[o + 1] = D[3]; V[o + 2] = D[10]; V[o + 3] = D[9]; V[o + 4] = D[14]; V[o + 5] = D[13]; T[o + 6] = y; T[o + 7] = c1; o += 8;
+    V[o] = D[4]; V[o + 1] = D[5]; V[o + 2] = D[10]; V[o + 3] = D[11]; V[o + 4] = D[14]; V[o + 5] = D[15]; T[o + 6] = y; T[o + 7] = c1; o += 8;
+    V[o] = D[0]; V[o + 1] = D[1]; V[o + 2] = D[8]; V[o + 3] = D[9]; V[o + 4] = D[12]; V[o + 5] = D[13]; T[o + 6] = y; T[o + 7] = c0; o += 8;
+    V[o] = D[4]; V[o + 1] = D[5]; V[o + 2] = D[10]; V[o + 3] = D[11]; V[o + 4] = D[14]; V[o + 5] = D[15]; T[o + 6] = y; T[o + 7] = c1; o += 8;
+    V[o] = D[6]; V[o + 1] = D[7]; V[o + 2] = D[8]; V[o + 3] = D[11]; V[o + 4] = D[12]; V[o + 5] = D[15]; T[o + 6] = y; T[o + 7] = c0;
+    return this;
   }
 
   /** Klibin f. karesi (ondalık: iki kare harmanlanır). (x, y) yerdeki merkez, s boy çarpanı, sy dikey ek çarpan, don: dönüş (radyan) */
@@ -701,35 +787,91 @@ export class FxGfx extends Base {
     this.C[2] = ((this.C[2] & 0xffffff00) | (m * 255)) >>> 0;
     const kx = c.k * s, ky = kx * sy, l = (ayna ? c.ax - c.fw : -c.ax) * kx, r = l + c.fw * kx, t = -c.ay * ky, b = t + c.fh * ky;
     const e = i * 4, g = j * 4, U = c.uv, u0 = ayna ? U[e + 2] : U[e], u1 = ayna ? U[e] : U[e + 2], p0 = ayna ? U[g + 2] : U[g], p1 = ayna ? U[g] : U[g + 2];
-    if (!don) { this._dort(x + l, y + t, x + r, y + t, x + r, y + b, x + l, y + b, u0, U[e + 1], u1, U[e + 3], p0, U[g + 1], p1, U[g + 3]); return this; }
+    if (!don) { const D = this.D; D[0] = x + l; D[1] = y + t; D[2] = x + r; D[3] = y + t; D[4] = x + r; D[5] = y + b; D[6] = x + l; D[7] = y + b; D[8] = u0; D[9] = U[e + 1]; D[10] = u1; D[11] = U[e + 3]; D[12] = p0; D[13] = U[g + 1]; D[14] = p1; D[15] = U[g + 3]; this._yaz(); return this; }
     const C = Math.cos(don), S = Math.sin(don);
-    this._dort(x + l * C - t * S, y + l * S + t * C, x + r * C - t * S, y + r * S + t * C, x + r * C - b * S, y + r * S + b * C, x + l * C - b * S, y + l * S + b * C,
-      u0, U[e + 1], u1, U[e + 3], p0, U[g + 1], p1, U[g + 3]);
+    const D = this.D; D[0] = x + l * C - t * S; D[1] = y + l * S + t * C; D[2] = x + r * C - t * S; D[3] = y + r * S + t * C; D[4] = x + r * C - b * S; D[5] = y + r * S + b * C; D[6] = x + l * C - b * S; D[7] = y + l * S + b * C; D[8] = u0; D[9] = U[e + 1]; D[10] = u1; D[11] = U[e + 3]; D[12] = p0; D[13] = U[g + 1]; D[14] = p1; D[15] = U[g + 3]; this._yaz();
     return this;
   }
 
   /** Dokusuz elips: LEKE ya da ALAN (−1..1) */
   elips(x, y, rx, ry, tohum = 0) {
-    this._dort(x - rx, y - ry, x + rx, y - ry, x + rx, y + ry, x - rx, y + ry, -1, -1, 1, 1, tohum, tohum, tohum, tohum);
+    const D = this.D; D[0] = x - rx; D[1] = y - ry; D[2] = x + rx; D[3] = y - ry; D[4] = x + rx; D[5] = y + ry; D[6] = x - rx; D[7] = y + ry; D[8] = -1; D[9] = -1; D[10] = 1; D[11] = 1; D[12] = tohum; D[13] = tohum; D[14] = tohum; D[15] = tohum; this._yaz();
     return this;
   }
 
   /** Yer yarığı (vfx_crack.webp); ax, ay: ayna (±1) */
   yarik(x, y, rx, ry, ax = 1, ay = 1) {
     const u0 = ax > 0 ? 0.002 : 0.998, u1 = 1 - u0, v0 = ay > 0 ? 0.002 : 0.998, v1 = 1 - v0;
-    this._dort(x - rx, y - ry, x + rx, y - ry, x + rx, y + ry, x - rx, y + ry, u0, v0, u1, v1, -1, -1, 1, 1);
+    const D = this.D; D[0] = x - rx; D[1] = y - ry; D[2] = x + rx; D[3] = y - ry; D[4] = x + rx; D[5] = y + ry; D[6] = x - rx; D[7] = y + ry; D[8] = u0; D[9] = v0; D[10] = u1; D[11] = v1; D[12] = -1; D[13] = -1; D[14] = 1; D[15] = 1; this._yaz();
     return this;
   }
 
   /** Şerit parçası: iki klibin (toprak izi, kor) u0..u1 aralığı; a ve d birinci uç */
   serit(c, d, u0, u1, ax, ay, bx, by, cx, cy, dx, dy) {
     const A = c.uv, B = d.uv, w = A[2] - A[0], z = B[2] - B[0];
-    this._dort(ax, ay, bx, by, cx, cy, dx, dy, A[0] + w * u0, A[1], A[0] + w * u1, A[3], B[0] + z * u0, B[1], B[0] + z * u1, B[3]);
+    const D = this.D; D[0] = ax; D[1] = ay; D[2] = bx; D[3] = by; D[4] = cx; D[5] = cy; D[6] = dx; D[7] = dy; D[8] = A[0] + w * u0; D[9] = A[1]; D[10] = A[0] + w * u1; D[11] = A[3]; D[12] = B[0] + z * u0; D[13] = B[1]; D[14] = B[0] + z * u1; D[15] = B[3]; this._yaz();
     return this;
   }
 
   /** Dört köşesi verilen düz ya da HAT dörtgeni: a-b birinci kenar boyunca (uv.x 0..1), a-d enine (uv.y −1..1) */
-  alan(ax, ay, bx, by, cx, cy, dx, dy) { this._dort(ax, ay, bx, by, cx, cy, dx, dy, 0, -1, 1, 1, 0, 0, 0, 0); return this; }
+  alan(ax, ay, bx, by, cx, cy, dx, dy) { const D = this.D; D[0] = ax; D[1] = ay; D[2] = bx; D[3] = by; D[4] = cx; D[5] = cy; D[6] = dx; D[7] = dy; D[8] = 0; D[9] = -1; D[10] = 1; D[11] = 1; D[12] = 0; D[13] = 0; D[14] = 0; D[15] = 0; this._yaz(); return this; }
+
+  // ---- Işık alan parçalar (kus_yer): ayar(FX.KABART | FX.TAKIM | FX.GOLGE, isi, asinma) çağrısından sonra ----
+
+  /** Yere yatan parça, çapası (x, y)'de, yon'e dönük (metre uzayında radyan; dokunun sağı yöne bakar). boy boyuna, en enine çarpan */
+  yerde(c, x, y, boy, yon = 0, en = boy, kare = 0) {
+    const C = Math.cos(yon), S = Math.sin(yon), kx = c.k * boy, ky = c.k * en, l = -c.ax * kx, r = l + c.fw * kx, t = -c.ay * ky, b = t + c.fh * ky, e = kare * 4, U = c.uv;
+    const D = this.D; D[0] = x + C * l - S * t; D[1] = y + (S * l + C * t) * DIKEY; D[2] = x + C * r - S * t; D[3] = y + (S * r + C * t) * DIKEY; D[4] = x + C * r - S * b; D[5] = y + (S * r + C * b) * DIKEY; D[6] = x + C * l - S * b; D[7] = y + (S * l + C * b) * DIKEY; D[8] = U[e]; D[9] = U[e + 1]; D[10] = U[e + 2]; D[11] = U[e + 3]; D[12] = C; D[13] = S; D[14] = C; D[15] = S; this._yaz();
+    return this;
+  }
+
+  /** Dikilen parçanın bir karesi, dibi (x, y)'de. s boy, sy dikey ek çarpan, don: dipten eğilme (radyan) */
+  dik(c, kare, x, y, s, sy = 1, ayna = false, don = 0) {
+    this.C[2] = ((this.C[2] & 0xffffff00) | (ayna ? 255 : 0)) >>> 0;
+    const kx = c.k * s, ky = kx * sy, l = (ayna ? c.ax - c.fw : -c.ax) * kx, r = l + c.fw * kx, t = -c.ay * ky, b = t + c.fh * ky, e = (kare < 0 ? 0 : kare >= c.n ? c.n - 1 : kare | 0) * 4, U = c.uv, u0 = ayna ? U[e + 2] : U[e], u1 = ayna ? U[e] : U[e + 2];
+    if (!don) { const D = this.D; D[0] = x + l; D[1] = y + t; D[2] = x + r; D[3] = y + t; D[4] = x + r; D[5] = y + b; D[6] = x + l; D[7] = y + b; D[8] = u0; D[9] = U[e + 1]; D[10] = u1; D[11] = U[e + 3]; D[12] = 1; D[13] = 0; D[14] = 1; D[15] = 0; this._yaz(); return this; }
+    const C = Math.cos(don), S = Math.sin(don);
+    const D = this.D; D[0] = x + l * C - t * S; D[1] = y + l * S + t * C; D[2] = x + r * C - t * S; D[3] = y + r * S + t * C; D[4] = x + r * C - b * S; D[5] = y + r * S + b * C; D[6] = x + l * C - b * S; D[7] = y + l * S + b * C; D[8] = u0; D[9] = U[e + 1]; D[10] = u1; D[11] = U[e + 3]; D[12] = C; D[13] = S; D[14] = C; D[15] = S; this._yaz();
+    return this;
+  }
+
+  /** Yerden çıkan / yere batan parça: p 0..1 kadarı görünür (tepesi önce). Yer çizgisini gölgelendirici çizer (CIK): düz değil, gövdeyi saran pürüzlü bir yay */
+  cik(c, kare, x, y, s, p, ayna = false) {
+    if (p <= 0) return this;
+    if (p >= 1) return this.dik(c, kare, x, y, s, 1, ayna);
+    this.C[2] = ((this.C[2] & 0x00ffff00) | (FX.CIK << 24) | (ayna ? 255 : 0)) >>> 0;
+    const k = c.k * s, w = 0.52 * c.ax * k, acik = p > 0.88 ? (p - 0.88) * 17 : 0, alt = Math.min(c.fh - c.ay, 0.75 * w / k + acik * w / k), gor = Math.min(c.fh, c.ay * p + alt), l = (ayna ? c.ax - c.fw : -c.ax) * k, r = l + c.fw * k, t = -c.ay * k * p, b = t + gor * k, e = kare * 4, U = c.uv, v1 = U[e + 1] + (U[e + 3] - U[e + 1]) * gor / c.fh, W = w * (0.55 + 0.45 * p);
+    const D = this.D; D[0] = x + l; D[1] = y + t; D[2] = x + r; D[3] = y + t; D[4] = x + r; D[5] = y + b; D[6] = x + l; D[7] = y + b; D[8] = ayna ? U[e + 2] : U[e]; D[9] = U[e + 1]; D[10] = ayna ? U[e] : U[e + 2]; D[11] = v1; D[12] = l / W; D[13] = -t / W + acik; D[14] = r / W; D[15] = -b / W + acik; this._yaz();
+    return this;
+  }
+
+  /** Dikilen parçanın yere düşen gölgesi (ayar(FX.GOLGE)); boy: yüksekliğin görünen payı; cik: parça batarken yalnız yer üstünde kalanı düşer */
+  golge(c, kare, x, y, s, boy = 1, ayna = false, cik = false) {
+    const k = c.k * s, l = (ayna ? c.ax - c.fw : -c.ax) * k, r = l + c.fw * k, h = c.ay * k * boy, a = (c.fh - c.ay) * k * 0.4 * (cik ? boy : 1), gx = GOLGE_X * h / DIKEY, gy = GOLGE_Y * h, e = (kare >= c.n ? c.n - 1 : kare | 0) * 4, U = c.uv, v1 = cik && boy < 1 ? U[e + 1] + (U[e + 3] - U[e + 1]) * (c.ay * boy + (c.fh - c.ay) * boy) / c.fh : U[e + 3];
+    const D = this.D; D[0] = x + l + gx; D[1] = y + gy; D[2] = x + r + gx; D[3] = y + gy; D[4] = x + r; D[5] = y + a; D[6] = x + l; D[7] = y + a; D[8] = ayna ? U[e + 2] : U[e]; D[9] = U[e + 1]; D[10] = ayna ? U[e] : U[e + 2]; D[11] = v1; D[12] = 1; D[13] = 0; D[14] = 1; D[15] = 0; this._yaz();
+    return this;
+  }
+
+  /** Yere döşenen şerit: a'dan b'ye, uçlarda ea ve eb metre enli; (C, S) bütün hattın yönü (parçaların kenarı birleşsin), u0..u1 dokunun payı */
+  yol(c, ax, ay, bx, by, ea, eb, u0, u1, C, S) {
+    const M = this.doku.metre * 0.5, nx = S * M, ny = -C * M * DIKEY, U = c.uv, w = U[2] - U[0];
+    const D = this.D; D[0] = ax + nx * ea; D[1] = ay + ny * ea; D[2] = bx + nx * eb; D[3] = by + ny * eb; D[4] = bx - nx * eb; D[5] = by - ny * eb; D[6] = ax - nx * ea; D[7] = ay - ny * ea; D[8] = U[0] + w * u0; D[9] = U[1]; D[10] = U[0] + w * u1; D[11] = U[3]; D[12] = C; D[13] = S; D[14] = C; D[15] = S; this._yaz();
+    return this;
+  }
+
+  /** Otu tarayan basınç dalgası: R metre yarıçap, p cephenin yeri (0..1), en dalganın eni (m); yay < 1: yon'e bakan yay (yarı açıklık / π); tam halkada yon: cephenin yırtığı (0..1) */
+  dalga(x, y, R, p, en, renk, a, yon = 0, yay = 1) {
+    if (a <= 0.004 || p <= 0) return this;
+    const rx = R * 1.2 * this.doku.metre, ry = rx * DIKEY;
+    this.renk(renk, a).ayar(FX.DALGA, en / 4, yay, p / 1.2); const D = this.D; D[0] = x - rx; D[1] = y - ry; D[2] = x + rx; D[3] = y - ry; D[4] = x + rx; D[5] = y + ry; D[6] = x - rx; D[7] = y + ry; D[8] = -1.2; D[9] = -1.2; D[10] = 1.2; D[11] = 1.2; D[12] = R; D[13] = yon; D[14] = R; D[15] = yon; this._yaz();
+    return this;
+  }
+
+  /** Kıvılcım: (x, y) başı, (dx, dy) kuyruğunun yönü ve boyu (piksel), w kalınlığı */
+  kivil(x, y, dx, dy, w) {
+    const l = Math.sqrt(dx * dx + dy * dy) || 1, nx = -dy / l * w * 0.5, ny = dx / l * w * 0.5;
+    return this.alan(x - dx + nx, y - dy + ny, x + nx, y + ny, x - nx, y - ny, x - dx - nx, y - dy - ny);
+  }
 
   renderCanvas() {}
 
@@ -739,7 +881,7 @@ export class FxGfx extends Base {
     const pipe = renderer.pipelines.set(src.hat, src);
     if (pipe.vertexCount) pipe.flush();       // öteki katmanın ışığı farklıdır
     const o = src.ortam;
-    pipe.set4f('uOrtam', o[0], o[1], o[2], o[3]); pipe.set2f('uIsik', src.isik[0], src.isik[1]);
+    pipe.set4f('uOrtam', o[0], o[1], o[2], o[3]); pipe.set2f('uIsik', src.isik[0], src.isik[1]); pipe.set2f('uGun', src.gun[0], src.gun[1]);
     const m = Phaser.GameObjects.GetCalcMatrix(src, camera, parentMatrix).calc.matrix;
     const a = m[0], b = m[1], c = m[2], d = m[3], e = m[4], f = m[5], V = src.V, T = src.T, end = src.n * FX_STEP, H = src.kah;
     pipe.set3f('uKam', e, f, 1 / a);
@@ -747,7 +889,7 @@ export class FxGfx extends Base {
     for (let i = 0; i < end;) {
       if (pipe.vertexCapacity - pipe.vertexCount < 6) pipe.flush();
       // Doku birimleri gölgelendiricide sabittir: her pakette aynı sırayla bağlanır
-      pipe.setTexture2D(D.tex[0]); pipe.setTexture2D(D.tex[1]); pipe.setTexture2D(D.tex[2]);
+      for (let t = 0; t < 5; t++) pipe.setTexture2D(D.tex[t]);
       const room = pipe.vertexCapacity - pipe.vertexCount, stop = Math.min(end, i + (room - room % 6) * FX_STEP), F = pipe.vertexViewF32, U = pipe.vertexViewU32;
       let q = pipe.vertexCount * FX_STEP;
       for (; i < stop; i += FX_STEP, q += FX_STEP) {

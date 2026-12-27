@@ -22,7 +22,17 @@ function readEnv() {
   env[0] = e.night; env[1] = e.snow; env[2] = e.rain; env[3] = Math.max(MUD[e.season] ?? 0.5, e.rain);
 }
 
+/** Yetenek altındaki birimlerin kendi ışıması. Yazan: vfx_isaret.js. v: birim başına (x, z, şiddet 0..1, tür × 2 + evre): tür 0 nara (omuz zırhı ve
+ *  silah kor gibi ısınır), 1 sancak (ayaktan omuza yükselen altın ışık). n = 0 iken köşe başına tek karşılaştırmadır; ek çizim çağrısı yoktur */
+export const SICAK_EN = 24, sicak = { n: { value: 0 }, t: { value: 0.1 }, v: { value: new Float32Array(SICAK_EN * 4) } };
+
 export const VERT_PARS = /* glsl */`
+uniform int uSicN; uniform vec4 uSic[${SICAK_EN}]; varying vec3 vSic;      // şiddet, tür × 2 + evre, binicinin parçası mı (at değil)
+vec2 sicakBu(vec2 w) {
+  vec2 s = vec2(0.0);
+  if (uSicN > 0) for (int i = 0; i < ${SICAK_EN}; i++) { if (i >= uSicN) break; vec2 d = uSic[i].xy - w; if (dot(d, d) < 0.03) s = uSic[i].zw; }
+  return s;
+}
 attribute vec4 aPos, aNrm, aCol, i0, i1, i2, i3;
 uniform float uArmB; uniform float uDon;                                        // atın donu; eksi: birimin tohumundan
 uniform sampler2D uBones; uniform float uExt;
@@ -163,12 +173,12 @@ vec3 uc = mix(pow((aCol.rgb + 0.055) / 1.055, vec3(2.4)), aCol.rgb / 12.92, vec3
   }
   vUCol = uc; vUMat = vec4(r, aCol.w, team, max(uSeed, 0.0));
   vUFx = vec4(uCast > 1.5 ? fract(uCast) / 0.99 : uCast, uRimV, uTall, team > 0.5 ? (uPid + 0.1 * uPk) * (float(uBone) < uArmB ? 1.0 : -1.0) : 0.0);
-  vULoc = aPos.xyz * uExt; vULn = aNrm.xyz;
+  vULoc = aPos.xyz * uExt; vULn = aNrm.xyz; vSic = vec3(sicakBu(i0.xz), float(uBone) < uArmB ? 1.0 : 0.0);
 }`;
 
 const FRAG_PARS = /* glsl */`
-varying vec3 vUCol, vULoc, vULn; varying vec4 vUFx, vUMat; varying float vCut;
-uniform vec4 uEnvU;                                        // gece, kar, ıslaklık, çamur
+varying vec3 vUCol, vULoc, vULn; varying vec4 vUFx, vUMat; varying float vCut; varying vec3 vSic;
+uniform vec4 uEnvU; uniform float uSicT;                                        // gece, kar, ıslaklık, çamur
 ${ARMS}
 float uTone(vec3 p, vec3 n, float w) { bool at = w < 0.0; w = abs(w); return w < 0.99 ? 1.0 : mix(1.0, fract(w) * 10.0, uArm(p, n, floor(w), at)); }      // w: desen + 0.1 × ikinci ton; eksi: at örtüsü
 float uHash(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
@@ -240,7 +250,7 @@ const VERT_SKIN = ARMS_VERT + /* glsl */`
 vec3 uPos, objectNormal; unitSkin(uPos, objectNormal);
 vUCol = i3.rgb; vUMat = vec4(0.0, aNrm.w, uDon < 0.0 ? fract(max(uSeed, 0.0) * 29.7) : uDon, max(uSeed, 0.0));
 vUFx = vec4(uCast > 1.5 ? fract(uCast) / 0.99 : uCast, uRimV, uTall, (uPid + 0.1 * uPk) * (aBnd.x < uArmB ? 1.0 : -1.0));
-vULoc = aPos.xyz * uExt; vULn = aNrm.xyz;`;
+vULoc = aPos.xyz * uExt; vULn = aNrm.xyz; vSic = vec3(sicakBu(i0.xz), aBnd.x < uArmB ? 1.0 : 0.0);`;
 const FRAG_SKIN = /* glsl */`
 vec3 uGn = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
 float uDist = length(vViewPosition), uTm = texture2D(uTeam, vMapUv).r;
@@ -297,6 +307,22 @@ export const FRAG_RIM = /* glsl */`
   totalEmissiveRadiance += diffuseColor.rgb * vUMat.z * (0.03 + 0.12 * night);        // sahip rengi gölgede ve gece de seçilir
   if (UIS(vUMat.x, 0.86)) totalEmissiveRadiance += diffuseColor.rgb * rim * rim * 0.10 * (1.0 - 0.7 * night);   // kumaş tüyü
   totalEmissiveRadiance += vec3(1.0, 0.8, 0.58) * vUFx.x * (0.16 + 0.6 * rim);
+  if (vSic.x > 0.004) {                                    // yetenek altında: dıştan boyanmaz, gövdenin kendisi ısınır
+    float h = vUFx.z, sif = step(2.0, vSic.y), ev = vSic.y - 2.0 * sif, r1 = rim * rim * (3.0 - 2.0 * rim); vec3 L = vULoc, isik;
+    if (sif < 0.5) {
+      // Nara: omuz zırhı ve silahın ağzı, ocaktan yeni çıkmış demir. Yer dinlenme duruşundan bulunur: kalkan kol, sallanan kılıç koru taşır
+      float tel = uNoise(vec3(L.x * 26.0, L.y * 26.0 - uSicT * 5.0, L.z * 26.0)) * 0.6 + uNoise(vec3(L.x * 58.0, L.y * 58.0 - uSicT * 13.0, L.z * 58.0)) * 0.4;
+      float omuz = smoothstep(0.69, 0.79, L.y) * smoothstep(0.94, 0.87, L.y) * smoothstep(0.055, 0.105, abs(L.x)) * smoothstep(0.13, 0.08, abs(L.z)), agiz = smoothstep(0.255, 0.285, L.x) * smoothstep(-0.09, -0.24, L.z) * smoothstep(0.25, 0.6, uMet);
+      float t = clamp(max(omuz * (0.50 + 0.30 * uMet) * smoothstep(0.26, 0.62, tel + 0.10 * r1), agiz * (0.62 + 0.45 * tel)) + 0.16 * uMet * r1 * smoothstep(0.45, 0.70, L.y), 0.0, 1.0) * vSic.z;
+      isik = t * (vec3(0.95, 0.105, 0.010) + t * (vec3(1.05, 0.40, 0.045) + t * vec3(0.30, 0.42, 0.16)));
+    } else {
+      // Sancak: ayaktan omuza geniş bir altın ışık kuşağı tırmanır, geçtiği yer ılık kalıp söner. Işık yerden vurur: alta bakan yüzey daha çok alır; yüz açık kalır
+      float c = ev * 1.75 - 0.30, d = h - c + (uNoise(vec3(L.x * 7.0, h * 5.0, L.z * 7.0)) - 0.5) * 0.30, on = smoothstep(0.17, -0.03, d), iz = on * exp(min(d, 0.0) * 2.6) * smoothstep(1.0, 0.86, ev), alt = 0.62 - 0.38 * dot(uGn, viewMatrix[1].xyz);
+      float kus = iz * (0.42 + 0.85 * r1) + 0.13 * (0.5 + r1), yuz = 1.0 - 0.72 * smoothstep(0.86, 0.92, L.y) * smoothstep(1.04, 0.98, L.y) * vSic.z;
+      isik = vec3(1.0, 0.49, 0.115) * kus * alt * yuz * (0.42 + 1.15 * diffuseColor.rgb + 0.30 * uMet);
+    }
+    totalEmissiveRadiance += isik * vSic.x;
+  }
 }`;
 
 const RIM_SKIN = FRAG_RIM.replace('vUMat.z * (0.03', 'uTm * (0.03').replace('UIS(vUMat.x, 0.86)', 'uTm > 0.3');
@@ -313,6 +339,7 @@ export function patch(mat, bones, ext, lit, skin = null) {
     s.uniforms.uNeck = { value: skin ? skin.neck : [0, 0, 0] };
     s.uniforms.uHeadAt = { value: skin ? skin.headAt : [0, 0, 0] };
     s.uniforms.uDon = { value: skin?.don ?? -1 };
+    s.uniforms.uSicN = sicak.n; s.uniforms.uSicT = sicak.t; s.uniforms.uSic = sicak.v;
     s.uniforms.uArmB = { value: skin?.arms ? skin.arms[0].w : 999 };
     const fur = near && skin.fur ? '#define UNIT_FUR\n' : '';
     s.vertexShader = (near ? '#define UNIT_SKIN\n' : '') + `#define UNIT_PART ${skin ? '0.0' : 'float(uBone)'}\n` + s.vertexShader.replace('#include <common>', VERT_PARS);

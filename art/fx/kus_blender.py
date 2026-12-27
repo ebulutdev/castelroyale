@@ -1,5 +1,5 @@
 # Kuşbakışı yetenek dokularının katı cisimleri (Cycles). kus_fx.py'nin ara dosyalarını üretir.
-#   blender -b -P art/fx/kus_blender.py -- [--hizli] tas kalkan kumas direk mizrak ezik sinir
+#   blender -b -P art/fx/kus_blender.py -- [--hizli] tas ezik sinir
 # Eksen: x ekran sağı, y içeri, z yukarı; metre. Kamera 45° ortografik, güneş kus_fx.py/sivi.py ile aynı.
 import bpy, bmesh, math, os, sys, json, random
 import numpy as np
