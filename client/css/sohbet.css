@@ -1,0 +1,144 @@
+/* Oda içi sohbet (#sohbet, js/chat.js). Kuşbakışında sol altta komutan çubuğunun madalyonu, komutan gözünde sol üstte "Kuşbakışı" düğmesinin
+   eşi, salonda parşömenin içinde. Panel tektir; renkleri değişkenlerden alır, salonda mürekkebe döner. */
+#sohbet {
+  position: absolute; z-index: 48; left: max(8px, var(--sl)); bottom: var(--sb); display: none; align-items: flex-end; gap: 12px;
+  pointer-events: none; font-family: var(--font-ui);
+}
+#app.mode-playing #sohbet.var, #app.in-deploy #sohbet.var { display: flex; }
+#sohbet.salonda { display: none !important; }
+#endModal:not(.hidden) ~ #sohbet { z-index: 76; }          /* maç sonu tomarının üstünde: oyun bitince de konuşulur */
+
+/* ---- düğme ---- */
+#sohbet .sh-dugme img { width: 35px; height: 35px; margin-top: -5px; }
+#sohbet .sh-dugme span { text-transform: uppercase; }
+#sohbet .sh-dugme kbd { padding: 0 4px; font-size: 9.5px; }
+#sohbet .sh-dugme:hover { filter: brightness(1.12); }
+#sohbet.acik .sh-dugme { display: none; }
+.sh-say {
+  position: absolute; z-index: 2; right: -5px; top: -5px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px; pointer-events: none;
+  font: 800 11.5px/19px var(--font-ui); text-align: center; color: #fff4dc; background: #a5281a; box-shadow: 0 0 0 1.5px #f0cf86, 0 2px 4px rgba(0, 0, 0, .5);
+}
+.sh-say:empty { display: none; }
+
+/* ---- panel ---- */
+.sh-panel {
+  --yazi: #f3ead2; --ad: #f5d88c; --soluk: #d9d0b8; --kutu: #0c141c; --cizgi: rgba(213, 174, 94, .5); --odak: #f5d88c;
+  display: none; flex-direction: column; pointer-events: auto; color: var(--yazi); font: 600 14px/1.35 var(--font-ui);
+}
+#sohbet .sh-panel {
+  width: min(330px, calc(100vw - 150px)); height: min(300px, calc(100dvh - 150px)); padding: 8px 10px 10px; border-radius: 6px;
+  background: rgba(14, 22, 31, .95); box-shadow: 0 0 0 1px #0a1119, inset 0 0 0 1px rgba(213, 174, 94, .7), 0 6px 18px rgba(0, 0, 0, .5);
+}
+#sohbet.acik .sh-panel { display: flex; }
+.sh-panel header { display: flex; align-items: center; justify-content: space-between; height: 26px; margin-bottom: 4px; }
+.sh-panel header b { font: 800 17px/1 var(--font-display); letter-spacing: .4px; color: var(--ad); }
+.sh-kapat { width: 32px; height: 30px; margin-right: -6px; border: 0; background: none; cursor: pointer; color: var(--soluk); font: 700 23px/1 var(--font-ui); }
+.sh-kapat:hover { color: var(--ad); }
+.sh-liste {
+  flex: 1; min-height: 0; margin: 0; padding: 4px 2px; list-style: none; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+  border-top: 1px solid var(--cizgi);
+}
+.sh-liste:empty::before { content: 'Henüz mesaj yok'; display: block; padding: 10px 0; color: var(--soluk); }
+.sh-liste li { padding: 3px 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.sh-liste i, .sh-akis i { display: inline-block; width: .68em; height: .68em; margin-right: .45em; border-radius: 50%; background: var(--kc, #b39a73); box-shadow: 0 0 0 1px rgba(255, 244, 214, .85); }
+.sh-liste b, .sh-akis b { margin-right: .5em; font-weight: 800; color: var(--ad); }
+.sh-panel form { display: flex; gap: 8px; margin-top: 6px; }
+.sh-panel input {
+  flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 0; border-radius: 5px; color: var(--yazi); background: var(--kutu);
+  box-shadow: inset 0 0 0 1px var(--cizgi); font: 600 14px/1 var(--font-ui); user-select: text; -webkit-user-select: text;
+}
+.sh-panel input::placeholder { color: var(--soluk); opacity: .75; }
+.sh-panel input:focus { box-shadow: inset 0 0 0 2px var(--odak); }
+.sh-yolla {
+  flex: none; height: 36px; padding: 0 14px; border: 0; border-radius: 5px; cursor: pointer; color: #fbeed0; font: 800 14.5px/1 var(--font-display);
+  background: linear-gradient(180deg, #9f3522, #6b1a14); box-shadow: inset 0 1px 0 rgba(255, 210, 150, .4), 0 2px 0 #2e0a04;
+}
+.sh-yolla:hover { filter: brightness(1.12); }
+
+/* ---- panel kapalıyken son mesajlar ---- */
+.sh-akis { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: min(360px, calc(100vw - 150px)); padding-bottom: 2px; }
+#sohbet.acik .sh-akis { display: none; }
+.sh-akis p {
+  display: none; max-width: 100%; padding: 4px 10px 5px; border-radius: 5px; overflow-wrap: anywhere; color: #f3ead2; font: 600 13.5px/1.35 var(--font-ui);
+  background: rgba(14, 22, 31, .84); box-shadow: inset 0 0 0 1px rgba(213, 174, 94, .38), 0 2px 6px rgba(0, 0, 0, .35);
+}
+.sh-akis b { color: #f5d88c; }
+.sh-akis .on { display: block; animation: shGel .2s ease-out, shGit .6s ease-in 8.4s forwards; }
+@keyframes shGel { from { opacity: 0; transform: translateX(-8px); } }
+@keyframes shGit { to { opacity: 0; } }
+
+/* ---- kuşbakışı: komutan çubuğu ekranın altına iniyorsa düğme onun sağına geçer (ölçüler: style.css → #heroBar) ---- */
+@media (max-height: 990px) { #sohbet.acik { left: calc(max(8px, var(--sl)) + 68px); } }
+@media (max-height: 705px) { #sohbet { left: calc(max(8px, var(--sl)) + 68px); } }
+@media (max-height: 680px) { #sohbet, #sohbet.acik { left: calc(max(8px, var(--sl)) + 126px); } }
+@media (max-height: 460px) {
+  #sohbet .sh-panel { width: min(340px, calc(100vw - 290px)); height: calc(100dvh - var(--st) - var(--sb) - 52px); padding: 6px 9px 8px; }
+  .sh-akis p { font-size: 12.5px; }
+}
+/* Dik telefon: alttaki madalyonların üstünde; panel ekranın altını kaplar */
+@media (max-width: 640px) {
+  #sohbet { left: max(8px, var(--sl)); bottom: calc(var(--sb) + 112px); gap: 8px; }
+  #sohbet .sh-dugme img { width: 31px; height: 31px; }
+  .sh-akis { max-width: calc(100vw - 84px); }
+  #sohbet.acik { left: max(8px, var(--sl)); right: max(8px, var(--sr)); bottom: max(var(--sb), calc(var(--klavye, 0px) + 6px)); }
+  #sohbet .sh-panel { width: 100%; height: min(330px, calc(100dvh - var(--klavye, 0px) - 130px)); }
+  #app.tray #sohbet:not(.acik), #app.selecting #sohbet:not(.acik) .sh-dugme, #app.demolishing #sohbet:not(.acik) .sh-dugme { display: none; }
+}
+[data-layout="phone"] .sh-panel input { height: 42px; font-size: 16px; }          /* 16 px altında iOS sayfayı büyütür */
+[data-layout="phone"] .sh-yolla { height: 42px; }
+[data-layout="phone"] .sh-kapat { width: 44px; height: 38px; }
+
+/* ---- komutan gözü: ölçüler .fh ile aynı yazı boyundan (css/fp.css) ---- */
+#app.mode-fp #sohbet {
+  left: 1.4em; right: auto; top: 6.2em; bottom: auto; flex-direction: column; align-items: flex-start; gap: .7em;
+  font-size: clamp(8px, min(calc(5px + .7vh), .8vw), 24px);
+}
+#app.mode-fp #sohbet .sh-dugme {
+  width: auto; height: 3.2em; padding: 0 .8em 0 1.1em; gap: .7em; border-radius: .5em; color: #fbeed0; background: #16212d;
+  box-shadow: 0 0 0 1px #0a1119, inset 0 0 0 1px rgba(213, 174, 94, .7), 0 .3em .8em rgba(0, 0, 0, .45);
+}
+#app.mode-fp #sohbet .sh-dugme:hover { filter: none; background: #263747; }
+#app.mode-fp #sohbet .sh-dugme img { display: none; }
+#app.mode-fp #sohbet .sh-dugme span { position: static; transform: none; padding: 0; background: none; box-shadow: none; font: 800 1.3em/1 var(--font-display); letter-spacing: .02em; text-transform: none; }
+#app.mode-fp #sohbet .sh-dugme kbd { position: static; display: inline-grid; place-items: center; height: 1.75em; padding: 0 .45em; border-radius: .3em; font: 800 1.1em/1 var(--font-ui); }
+#app.mode-fp #sohbet .sh-panel { width: 34em; height: 26em; padding: .8em 1em 1em; font-size: 1em; background: rgba(14, 22, 31, .9); }
+#app.mode-fp .sh-liste li { font-size: max(12px, 1.3em); }
+#app.mode-fp .sh-akis { max-width: 34em; }
+#app.mode-fp .sh-akis p { font-size: max(12px, 1.25em); }
+
+/* ---- salon: panel haritanın yerinde, mürekkep renkleriyle ---- */
+.lobby-foot { grid-template-columns: auto auto 1fr; }
+.sh-salon { position: relative; display: inline-flex; align-items: center; gap: 7px; }
+.sh-salon img { width: 26px; height: 26px; }
+.sh-salon[aria-pressed="true"] { background: rgba(92, 60, 26, .2); }
+.lobby-map { display: grid; min-height: 0; }
+.lobby-map > * { grid-area: 1 / 1; min-width: 0; min-height: 0; }
+.lobby-chat { display: none; }
+.sohbette .lobby-chat { display: flex; }
+.sohbette .lobby-map .map-frame { visibility: hidden; }          /* yeri durur: tomar açılıp kapanırken boy değiştirmez */
+.lobby-chat .sh-panel {
+  --yazi: #2b1d10; --ad: #6b1a14; --soluk: #5a4128; --kutu: rgba(255, 250, 235, .5); --cizgi: rgba(92, 60, 26, .45); --odak: #b07d22;
+  display: flex; flex: 1; min-width: 0; min-height: 0; padding: 10px 12px 12px; border-radius: 6px; font-size: calc(15px * var(--ui-scale));
+  background: rgba(255, 248, 225, .3); box-shadow: inset 1px 2px 5px rgba(70, 42, 12, .32), inset -1px -1px 0 rgba(255, 247, 222, .6);
+}
+.lobby-chat .sh-panel input { font-size: calc(15px * var(--ui-scale)); }
+.lobby-chat .sh-liste i { box-shadow: 0 0 0 1px rgba(255, 248, 228, .9), 0 0 0 2px rgba(60, 40, 16, .5); }
+.lobby-chat .sh-liste b { font-family: var(--font-display); }
+/* Telefonda ayarlar ve liste çekilir, konuşma tomarı doldurur; klavye açılınca onun üstünde biter */
+[data-layout="phone"] .sohbette .parch-body { flex: 1; overflow: hidden; }
+[data-layout="phone"] .sohbette .lobby-split { grid-template-rows: minmax(0, 1fr); }
+[data-layout="phone"] .sohbette .lobby-map { flex: 1; }
+[data-layout="phone"] .sohbette .lobby-map .map-frame { display: none; }
+[data-layout="phone"] .sohbette .lobby-settings, [data-layout="phone"] .sohbette .lobby-banner, [data-layout="phone"] .sohbette .lobby-right { display: none; }
+[data-layout="phone"] .lobby-foot { gap: 8px; }
+[data-layout="phone"] .parch-panel.sohbette { height: calc(var(--ph) - var(--klavye, 0px)); margin-bottom: var(--klavye, 0px); }
+.klavyeli .sohbette .parch-head, .klavyeli .sohbette .ink-rule, .klavyeli .sohbette .lobby-foot { display: none; }
+@media (max-height: 460px) {                                     /* yatay telefon: yer konuşmanın */
+  .lobby-chat .sh-panel { position: relative; padding: 6px 10px 8px; }
+  .lobby-chat .sh-panel header { position: absolute; right: 8px; top: 4px; margin: 0; }
+  .lobby-chat .sh-panel header b { display: none; }
+  .lobby-chat .sh-liste { border-top: 0; padding-right: 44px; }
+}
+[data-layout="phone"] .lobby-chat .sh-panel input { font-size: 16px; }
+
+@media (prefers-reduced-motion: reduce) { .sh-akis .on { animation: none; } }

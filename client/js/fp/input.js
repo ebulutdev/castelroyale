@@ -83,6 +83,7 @@ function unlock() { dropped = true; document.exitPointerLock(); }
 function setCursor(want) {
   if (!on || want === cursor || (want && fp.mode !== MODE.FPS)) return;
   cursor = fp.in.tactical = want;
+  if (!want) document.activeElement?.blur?.();              // sahaya dönüldü: sohbet yazısı biter
   dx = dy = 0;
   edgeA = edgeB = fp.in.attack = fp.in.block = false;
   dropAim();
@@ -251,6 +252,10 @@ function onKeyUp(e) {
 function onUnload(e) { if (ctrl) { e.preventDefault(); e.returnValue = ''; } }
 
 function eat(e) { e.preventDefault(); e.stopImmediatePropagation(); }
+/** Sohbet yazılırken (js/chat.js) fare serbest kalır, bitince savaşa dönülür. Tuşları sohbet kendisi tutar. Pencere değişince kutu odağını geri alır */
+function onFocus(e) { if (e.target.tagName === 'INPUT' && document.hasFocus()) setCursor(e.type === 'focusin'); }
+/** Tekerlek yalnız açık sohbet listesini kaydırır */
+function onWheel(e) { if (!cursor || !e.target.closest?.('.sh-liste')) eat(e); }
 function onHidden() { if (document.hidden) release(); }
 function onBlur(e) { if (e.target === window) release(); }     // yakalama evresi: düğmelerin odak kaybı da buraya uğrar
 
@@ -270,7 +275,7 @@ const LISTENERS = [
   [document, 'pointerlockchange', onLockChange], [document, 'pointerlockerror', onRefused], [document, 'visibilitychange', onHidden],
   [window, 'mousemove', onMove], [window, 'mousedown', onDown], [window, 'mouseup', onUp],
   [window, 'keydown', onKey], [window, 'keyup', onKeyUp], [window, 'blur', onBlur],
-  [window, 'contextmenu', eat], [window, 'wheel', eat], [window, 'beforeunload', onUnload],
+  [window, 'contextmenu', eat], [window, 'wheel', onWheel], [document, 'focusin', onFocus], [document, 'focusout', onFocus], [window, 'beforeunload', onUnload],
 ];
 const OPT = { capture: true, passive: false };
 

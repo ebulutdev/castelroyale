@@ -5,6 +5,7 @@ import { Router } from './ui/router.js';
 import { Intents, initIntents } from './ui/intents.js';
 import { initLayout } from './ui/layout.js';
 import { qualityPanel, bloodPanel } from './ui/kalite.js';
+import { initChat, setChatRoom, chatButton, dockChat, closeChat } from './chat.js';
 
 const DURATIONS = [
   { key: 'short', label: '8 dk', title: 'Kısa maç · hızlı ekonomi' },
@@ -295,14 +296,15 @@ const LobbyScreen = {
     const banner = h('div', { class: 'lobby-banner', role: 'status', 'aria-live': 'polite' });
     const mapImg = h('img', { alt: 'Kıta haritası', decoding: 'async' });
     const settingsBox = h('div', { class: 'lobby-settings' });
-    const left = h('div', { class: 'lobby-left' }, h('div', { class: 'map-frame big' }, mapImg), settingsBox, banner);
+    const chatSlot = h('div', { class: 'lobby-chat' });      // sohbet açılınca haritanın tam yerini alır
+    const left = h('div', { class: 'lobby-left' }, h('div', { class: 'lobby-map' }, h('div', { class: 'map-frame big' }, mapImg), chatSlot), settingsBox, banner);
     const roster = h('ol', { class: 'roster', 'aria-label': 'Oyuncular' });
     const readyBtn = inkBtn('HAZIRIM', { cls: 'ready-btn wide', hint: { pointer: 'F', gamepad: 'Ⓧ' }, onclick: () => toggleReady() });
     const leaveBtn = inkBtn('Ayrıl', { cls: 'ghost', onclick: () => confirmLeave() });
     const right = h('div', { class: 'lobby-right' },
       h('div', { class: 'roster-head' }, h('span', { class: 'roster-cnt' })),
       roster);
-    body.append(h('div', { class: 'lobby-split' }, left, right), h('footer', { class: 'lobby-foot' }, leaveBtn, readyBtn));
+    body.append(h('div', { class: 'lobby-split' }, left, right), h('footer', { class: 'lobby-foot' }, leaveBtn, chatButton(), readyBtn));
 
     let settingsSig = '';
     const me = () => cur.members.find((m) => m.isYou);
@@ -391,9 +393,9 @@ const LobbyScreen = {
       type: 'lobby', el,
       update(next) { cur = next; render(); },
       confirmBack: () => confirmLeave(),
-      show() { setOverlay(true); ctx.store.lobbyUiScreen = 'lobby'; document.getElementById('app')?.classList.add('in-lobby'); if (!el.isConnected) mount(el); el.hidden = false; render(); },
+      show() { setOverlay(true); ctx.store.lobbyUiScreen = 'lobby'; document.getElementById('app')?.classList.add('in-lobby'); if (!el.isConnected) mount(el); el.hidden = false; dockChat(chatSlot, el); render(); },
       hide() { el.hidden = true; },
-      destroy() { offReady(); unmount(el); },
+      destroy() { offReady(); dockChat(null); unmount(el); },
     };
   },
 };
@@ -506,6 +508,7 @@ function enterLobby(snap) {
 
 async function leaveLobby() {
   await emit('lobby:leave');
+  setChatRoom('');
   ctx.store.lobby = null;
   ctx.store.deployPicks = null;
   prevState = null;
@@ -519,7 +522,9 @@ function onLobbyState(snap) {
   if (ctx.store.lobby && ctx.store.lobby.id !== snap.id) prevState = null;
   clockOffset = (snap.serverNow || Date.now()) - Date.now();
   ctx.store.lobby = snap;
+  setChatRoom(snap.id);
   const next = snap.state;
+  if (next === 'ended' && prevState !== 'ended') closeChat();      // sonuç tomarı örtülmesin; yarım yazı durur
   if (next !== prevState) {
     if (next === 'lobby' || next === 'countdown') {
       // lobby ↔ countdown aynı ekranda kalır
@@ -588,10 +593,12 @@ export const LobbyUi = {
     addEventListener('pointerdown', markAct, { passive: true, capture: true });
     addEventListener('keydown', markAct, { capture: true });
 
+    initChat(ctx);
     const s = ctx.getSocket();
     s.on('lobby:state', onLobbyState);
     s.on('lobby:toast', (t) => t?.text && ctx.showToast(t.text, { dur: 3200 }));
     s.on('lobby:kicked', (ev) => {
+      setChatRoom('');
       ctx.store.lobby = null;
       prevState = null;
       Router.reset(HomeScreen);
@@ -630,6 +637,7 @@ export const LobbyUi = {
   onAuth(res) {
     if (res?.lobby) return enterLobby(res.lobby);
     if (ctx.store.lobby && !res?.reconnected) {
+      setChatRoom('');
       ctx.store.lobby = null;
       ctx.store.deployPicks = null;
       prevState = null;

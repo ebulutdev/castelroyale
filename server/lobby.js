@@ -32,6 +32,8 @@ const LOBBY_CFG = {
   deploySec: 10,               // yer seçme süresi her maçta sabit (arayüzde ayar yok)
   rateWindowMs: 5000,
   rateMax: 30,
+  chatKeep: 50, chatMax: 160,   // odanın sakladığı son mesaj · bir mesajın en çok harfi
+  chatBurst: 4, chatRefillMs: 1500, // üst üste en çok 4 mesaj, sonra 1,5 sn'de bir
 };
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPRSTUVYZ23456789';
@@ -43,6 +45,12 @@ const BOT_NAME_POOL = [
 ];
 const BOT_COLORS = ['#e11422', '#2f6cf0', '#f2d21b', '#19c8d8', '#8b3cf0', '#f58a1f', '#f063b8', '#ffffff'];
 const randCode = () => Array.from({ length: 5 }, () => CODE_CHARS[crypto.randomInt(CODE_CHARS.length)]).join('');
+/** Sohbet yazısı: denetim, görünmez ve yön çeviren karakterler ile üst üste yığılan işaretler atılır. HTML'e basılmaz (istemci textContent kullanır), o yüzden <3 ve tırnak kalır */
+const cleanChat = (s, max) => [...(typeof s === 'string' ? s.slice(0, 2000) : '')
+  .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ')
+  .replace(/[\u00ad\u061c\u115f\u1160\u180e\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0]/g, '')
+  .replace(/(\p{Mn}{2})\p{Mn}+/gu, '$1')
+  .replace(/\s+/g, ' ').trim()].slice(0, max).join('').trim();
 const cleanText = (s, max) => String(s ?? '').replace(/[\u0000-\u001f\u007f<>"`\\]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 class Lobby {
@@ -68,6 +76,34 @@ class Lobby {
     this._hostIdleSince = Date.now();
     this._afkSince = null;
     this._afkWarned = false;
+    this.chat = [];            // son mesajlar; maçlar arasında da sürer, oda kapanınca gider
+    this._chatNo = 0;
+  }
+
+  // ---------- sohbet
+  /** Odadaki herkese yazar. Kimlik ve renk sunucudan gelir; bot yazmaz, üye olmayan yazamaz */
+  say(token, raw) {
+    const m = this.members.get(token);
+    if (!m || m.isBot) return { error: 'Bu sunucuda değilsin.' };
+    const text = cleanChat(raw, LOBBY_CFG.chatMax);
+    if (!text) return { error: 'Mesaj boş.' };
+    const now = Date.now();
+    m.chatLeft = Math.min(LOBBY_CFG.chatBurst, (m.chatLeft ?? LOBBY_CFG.chatBurst) + (now - (m.chatAt || now)) / LOBBY_CFG.chatRefillMs);
+    m.chatAt = now;
+    if (m.chatLeft < 1) return { error: 'Çok hızlı yazıyorsun, biraz bekle.' };
+    m.chatLeft -= 1;
+    if (token === this.hostToken) this.touchHost();
+    const c = this.continent, p = c?.players.get(c.tokenToPlayerId.get(token));
+    const msg = { n: ++this._chatNo, id: m.memberId, nick: m.nickname, color: p?.color || m.color || null, text, at: now };
+    this.chat.push(msg);
+    if (this.chat.length > LOBBY_CFG.chatKeep) this.chat.shift();
+    for (const o of this.members.values()) if (o.socketId) this.manager.io.to(o.socketId).emit('lobby:chat', { lobbyId: this.id, ...msg });
+    return { ok: true, n: msg.n };
+  }
+
+  chatLog(token) {
+    const m = this.members.get(token);
+    return m ? { ok: true, lobbyId: this.id, you: m.memberId, log: this.chat } : { error: 'Bu sunucuda değilsin.' };
   }
 
   // ---------- ayarlar

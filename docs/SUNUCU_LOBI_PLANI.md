@@ -644,6 +644,8 @@ _finishMatch() { /* ...mevcut... */ this.manager?.onMatchEnded?.(this); }
 | `lobby:updateSettings` | ayar alanları | `{ ok }` |
 | `lobby:pickSlot` | `{ slotIndex, lock }` | `{ ok, slotIndex, locked }` / `{ error }` (R2) |
 | `lobby:leave` · `lobby:returnToLobby` · `lobby:activity` | — | — |
+| `lobby:say` | `{ text }` (en çok 160 harf) | `{ ok }` ya da `{ error }`; odaya `lobby:chat` `{ lobbyId, n, id, nick, color, text, at }` yayılır |
+| `lobby:chatLog` | — | `{ ok, lobbyId, you, log }` (son 50 mesaj) |
 
 | Olay (sunucu → istemci) | Anlamı |
 |---|---|
