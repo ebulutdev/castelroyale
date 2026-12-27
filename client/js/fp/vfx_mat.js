@@ -45,7 +45,8 @@ const TERRAIN = /* glsl */`
 uniform sampler2D uHeight; uniform vec4 uHK;
 float terr(vec2 w) { return texture2D(uHeight, (w - uHK.xy) * uHK.zw).r; }`;
 // Saat ve gece kısması tek dizide gider: sayı olarak yazılsa her karede kutulanırdı
-const CLOCK = `uniform vec2 uClock;
+// uClock: saat, gece kısması, ekran soldurması (post.fade)
+const CLOCK = `uniform vec3 uClock;
 #define uTime uClock.x
 #define uDim uClock.y`;
 const HASH = 'float h11(float x) { return fract(sin(x * 91.345) * 4753.5453); }';
@@ -205,6 +206,7 @@ void main() {
     e = ember(gr * scr, vec3(1.0, 0.20, 0.02)) * hot * ends * k;
   }
   a *= dry; e *= dry;
+  if (uClock.z > 0.0) { float l = dot(e, vec3(0.2126, 0.7152, 0.0722)); e = max(e - l * (0.8 + 1.7 * (1.0 - uDim)) * uClock.z, 0.0) * (1.0 + 1.1 * uClock.z) / (1.0 + 0.8 * uClock.z * l); }      // dünya solarken kor solmaz: alacağı doygunluk baştan verilir, en parlak yer beyaza kaçmasın diye bastırılır; gece gözü rengi ayrıca soldurur
   if (a < 0.004 && dot(e, e) < 1e-5) discard;
   gl_FragColor = put(c, a, e);
 }`;
@@ -657,7 +659,7 @@ export async function createFx(ctx, load) {
   const flat = new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType); flat.needsUpdate = true; own.push(flat);
 
   const U = {
-    uClock: { value: new Float32Array([0, 1]) }, uAmb: { value: new THREE.Color(0.35, 0.38, 0.42) }, uSunC: { value: new THREE.Color(1, 0.95, 0.85) },
+    uClock: { value: new Float32Array([0, 1, 0]) }, uAmb: { value: new THREE.Color(0.35, 0.38, 0.42) }, uSunC: { value: new THREE.Color(1, 0.95, 0.85) },
     uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunV: { value: new THREE.Vector3(0, 1, 0) },
     uHeight: { value: flat }, uHK: { value: new THREE.Vector4(0, 0, 1, 1) }, uWaterY: { value: -99 }, uIce: { value: 0 },
     uBr: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(1e6, 1e6, 1, 0)) }, uWind: { value: new THREE.Vector3(0.6, 0, 0.35) },
@@ -802,7 +804,7 @@ export async function createFx(ctx, load) {
     if (live) {
       if (!hemis.length || U.uHeight.value !== c.ground?.heightTex) bind();
       const s = c.sun, a = U.uAmb.value, env = fp.env;
-      U.uClock.value[1] = 1 - 0.42 * env.night; U.uIce.value = store.lakesFrozen ? 1 : 0;
+      U.uClock.value[1] = 1 - 0.42 * env.night; U.uClock.value[2] = c.post?.fade || 0; U.uIce.value = store.lakesFrozen ? 1 : 0;
       const w = 0.25 + 1.1 * env.wind; U.uWind.value.x = 0.86 * w; U.uWind.value.z = 0.5 * w;
       const sc = U.uSunC.value, si = s.intensity / Math.PI; sc.r = s.color.r * si; sc.g = s.color.g * si; sc.b = s.color.b * si; U.uSunDir.value.copy(c.sunDir);
       U.uSunV.value.copy(c.sunDir).transformDirection(c.camera.matrixWorldInverse);

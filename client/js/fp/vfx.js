@@ -363,7 +363,7 @@ function extra(S, a, no, target, life, cx, cz, R) {
     case oBREATH: breath(S, a, life); return;
     case oGLEAM: if (S.own) gleam(T[a + cSIZE], life, T[a + cCOLOR]); return;
     case oEMBERS: fxEmbers(cx, cz, R * T[a + cSPREAD], T[a + cUP], S.full ? T[a + cN] : 6); return;
-    case oDARKEN: S.dark = S.own ? k : Math.min(0.5, k) * clamp01(1.3 - distTo(S.x, S.z) / 40); return;     // başkasınınki kırmızı sınırı soldurmasın
+    case oDARKEN: S.dark = S.own ? k : Math.min(0.35, k) * clamp01(1.3 - distTo(S.x, S.z) / 40); return;     // başkasınınki kırmızı sınırı soldurmasın
     case oGRASS: S.grassR = R; S.grassLife = life * 1000; S.grassTill = till + GRASS_HOLD; if (S.grassTill > S.end) S.end = S.grassTill; return;
     case oGLINT: if (!S.nId) gather(S, N_ID, false); S.color = T[a + cCOLOR]; S.glintTill = till; break;
     case oFLOW: gather(S, N_ID, true); S.color = T[a + cCOLOR]; S.flowTill = till; isaret.boru(S.ownerId, S.tx, S.tz, S.dur); break;
@@ -573,6 +573,9 @@ function tickSustained(S) {
   if (S.tipTill > now && due(S, 85)) charge(S);
 }
 
+/** Başkasının yarması dibimizden geçerken tozu alçak, seyrek ve kısadır: önümüzdeki askerleri örtmez. 0 dipte, 1 on iki metre ötede */
+const tozPayi = (S, x, z) => (S.own ? 1 : clamp01((distTo(x, z) - 2) / 10));
+
 /** Yarma: nalların söktüğü toprak, iki yandan arkaya akan ot ve ardında kalın toz */
 function wake(S) {
   if (!mat) return;
@@ -585,6 +588,7 @@ function wake(S) {
     o.x = v1.x + px * q + S.fx * f; o.z = v1.z + pz * q + S.fz * f; o.y = height(o.x, o.z) + 0.15;
     o.vx = px * side * (1.8 + rnd() * 1.6) + S.fx * (side ? 2.2 : -1.2); o.vz = pz * side * (1.8 + rnd() * 1.6) + S.fz * (side ? 2.2 : -1.2); o.vy = 0.8 + rnd() * 0.9;
     o.size = o.r = ((side ? 1.0 : 1.1) + rnd() * 0.8) * PUFF; o.life = side && S.own ? 0.5 + rnd() * 0.35 : 0.8 + rnd() * 0.6; o.k = side ? 1.15 : 1.1; o.seed = rnd();
+    const u = tozPayi(S, o.x, o.z); o.k *= 0.40 + 0.60 * u; o.size = o.r *= 0.68 + 0.32 * u; o.vy *= 0.45 + 0.55 * u; o.life *= 0.62 + 0.38 * u;
     mat.smoke('dust', o);
   }
   for (let i = 0; i < 2; i++) {
@@ -621,10 +625,11 @@ function ram(S) {
     mat.smoke('soil', o);
   }
   clearO();
-  o.color = tone(1); o.heat = -0.5; o.k = 1.2;
+  const u = tozPayi(S, cx, cz);
+  o.color = tone(1); o.heat = -0.5; o.k = 1.2 * (0.38 + 0.62 * u);
   for (let i = 0; i < m; i++) {
     const g = (i + rnd() * 0.7) / m * 6.283, co = Math.cos(g), si = Math.sin(g), v = 3 + rnd() * 3;
-    o.x = cx + co * 0.7; o.z = cz + si * 0.7; o.y = height(o.x, o.z) + 0.3; o.vx = co * v + S.fx * 2.5; o.vz = si * v + S.fz * 2.5; o.vy = 1 + rnd() * 1.6; o.size = o.r = (1.0 + rnd() * 0.7) * PUFF; o.life = 1 + rnd() * 0.6; o.seed = rnd();
+    o.x = cx + co * 0.7; o.z = cz + si * 0.7; o.y = height(o.x, o.z) + 0.3; o.vx = co * v + S.fx * 2.5; o.vz = si * v + S.fz * 2.5; o.vy = (1 + rnd() * 1.6) * (0.4 + 0.6 * u); o.size = o.r = (1.0 + rnd() * 0.7) * PUFF * (0.66 + 0.34 * u); o.life = (1 + rnd() * 0.6) * (0.55 + 0.45 * u); o.seed = rnd();
     mat.smoke('dust', o);
   }
 }

@@ -22,7 +22,8 @@ export class Rota {
       if (B[i] && !(B[i - 1] && B[i + 1] && B[i - C] && B[i + C] && B[i - C - 1] && B[i - C + 1] && B[i + C - 1] && B[i + C + 1])) B[i] = 2;
     }
     if (this.tg !== tg) { this.g = new Float32Array(n); this.once = new Int32Array(n); this.gor = new Uint32Array(n); this.bitti = new Uint32Array(n); this.bolge = new Int16Array(n).fill(-2); this.yk = new Int32Array(n * 3); this.yf = new Float32Array(n * 3); this.sira = 0; }
-    this.tg = tg; this.don = !!store.lakesFrozen; this.bedel = B; this.sahip = null;
+    this.tg = tg; this.don = !!store.lakesFrozen; this.bedel = B;
+    if (this.sahip) { this.sahip.bekler = true; this.sahip = null; }                   // süren arama yeni araziyle baştan başlar (emir.js → _yolSira)
     return true;
   }
 

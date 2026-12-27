@@ -9,12 +9,14 @@
 // Çağıran: scene/combat.js (kit). Dokular maç başladıktan sonra arka planda iner; gelene kadar yalnız tehlike sınırı düz çizgiyle görünür.
 // Etkilenen askerlerin üstündeki işaretler (kalkan, nara, boru, şifa) koruma.js'tedir.
 import { store, IS_MOBILE } from '../store.js';
-import { SlotPool, FxGfx, FxDoku, FX } from '../worldfx.js';
+import { SlotPool, FxGfx, FxDoku, FX, YZ } from '../worldfx.js';
 import { tepki, kameraVur, vurusTut, hisTik, hisSil } from '../battlefeel.js';
 import { TH2 } from '../iso.js';
 import { LX, LY } from '../fp/coords.js';
 import { COLORS, DOOM_STEP } from '../fp/ability_contract.js';
 import { WORLD_SCALE } from './base.js';
+import { Kiyi } from './kiyi.js';
+import { suAl } from '../su.js';
 
 const MX = LX * WORLD_SCALE, MY = LY * WORLD_SCALE;      // yerde 1 m = MX yatay, MY dikey piksel; havada 1 m yukarı = MY
 const TAU = Math.PI * 2, PI = Math.PI;
@@ -35,13 +37,17 @@ const DALGA = [
   { n: 3, ara: 0.20, hiz: 0.66, en: 1.75, yirt: 0, don: 0xf2d894 },        // boru: hedefe açılan kalın ses yayları
   { n: 2, ara: 0.34, hiz: 0.92, en: 1.25, yirt: 0, don: 0 },               // sancak: ağır, düzgün, krallık rengine çalan halka
   { n: 2, ara: 0.19, hiz: 0.62, en: 1.55, yirt: 0.10, don: 0xffd98c },     // fetih
-  { n: 1, ara: 0, hiz: 0.30, en: 1.15, yirt: 0.62, don: 0xcfa878 }];       // kalkan: yere inen darbenin kısa, topraklı sarsıntısı
+  { n: 1, ara: 0, hiz: 0.30, en: 1.15, yirt: 0.50, don: 0x6f6a3c }];       // kalkan: yere inen darbenin kısa, topraklı sarsıntısı; ezilen otun kendi rengi
 const TOPRAKLI = 0xd9b27e, KORLU = 0xffc486;              // yer sarsanın ve kıyametin dalgası: savrulan toprak, korun aydınlattığı ot
 
 const abCfg = (id) => store.config?.heroAbilities?.commander?.[id];
 // Saplı mızrağın sapının ekrandaki yönü, kare kare (art/fx/kus_yer.py → SAP)
 const SAP_X = Object.freeze([-0.36, -0.60, -0.70, -0.52, -0.20]), SAP_Y = Object.freeze([0.87, 0.65, 0.73, 1.14, 1.33]);
 const rnd = (seed, i) => { const v = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453; return v - Math.floor(v); };
+// Sıcak döngülerin rastgelesi: çağrı yok, dizi okuması (dönen ondalık sayı yığında kutulanmaz). RN[kok(tohum) + i & 1023]
+const RN = new Float64Array(1024);
+for (let i = 0; i < 1024; i++) RN[i] = rnd(3.17, i);
+const kok = (sd) => (sd * 613.7 & 1023);
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const ease = (p) => 1 - (1 - p) * (1 - p);
 const yumusak = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -90,11 +96,12 @@ export class YetenekFx {
     this.kahramanlar = new SlotPool(4, () => ({ id: 0, x: 0, y: 0, t: 0, dur: 0 }));      // yetenek kullanan komutanlar
     this.casts = new SlotPool(12, () => ({ unitId: 0, ab: '', foe: false, x: 0, y: 0, mx: 0, my: 0, r: 0, l: 0, w: 0, seed: 0, t: 0, dur: 0, out: 0 }));   // hazırlık; out > 0: sönüyor
     this.darbeler = new SlotPool(8, () => ({ x: 0, y: 0, r0: 0, r1: 0, r2: 0, n: 0, wave: 0, seed: 0, g: 0, t: 0, dur: 0, k: 1, don: 0 }));    // yer darbesi: n dalga; g gerçek süre, t vuruş saati; k: üstüne yenisi binen iz soluklaşır
-    this.hatlar = new SlotPool(8, () => ({ spear: false, x: 0, y: 0, tx: 0, ty: 0, r: 0, w: 0, renk: 0, id: 0, vurdu: false, seed: 0, g: 0, t: 0, dur: 0 }));        // mızrak ya da yarma
+    this.hatlar = new SlotPool(8, () => ({ spear: false, x: 0, y: 0, tx: 0, ty: 0, r: 0, w: 0, renk: 0, id: 0, vurdu: false, seed: 0, g: 0, t: 0, dur: 0, sur: 0 }));        // mızrak ya da yarma; sur: yarmanın sonuna varışı (sn)
     this.nefesler = new SlotPool(12, () => ({ tur: 0, x: 0, y: 0, r: 0, yon: 0, yay: 1, renk: 0, seed: 0, t: 0, dur: 0 }));                      // otu tarayan ses: 0 nara, 1 boru, 2 sancak, 3 fetih, 4 kalkan
     this.isaretler = new SlotPool(6, () => ({ x: 0, y: 0, renk: 0, seed: 0, t: 0, dur: 0 }));                                   // borunun hedefi
     this.carpmalar = new SlotPool(12, () => ({ x: 0, y: 0, dx: 0, dy: 0, buyuk: false, seed: 0, t: 0 }));                       // ağır vuruşun kıvılcımı
     this.sancaklar = new SlotPool(8, () => ({ id: '', x: 0, y: 0, r: 0, dur: 0, renk: 0, foe: false, t: 0, son: -1, kalan: 1, gordu: false }));      // dikili sancaklar; son ≥ 0: kapanıyor
+    this.kiyi = new Kiyi();                               // suyun yeri
     this.view = null; this.bol = 1; this.yakin = 1; this.kucuk = true; this.ot = BEYAZ; this.sirt = OTISIK; this.gece = 0; this.kar = 0; this.now = 0; this.cizgi = 1;
     this.L = [null, null, null]; this.T = [null, null, null, null, null]; this.D = [null, null];      // levha, topak, kaya dişi (dokular gelince)
   }
@@ -164,7 +171,9 @@ export class YetenekFx {
       }
       case 'breach': {
         const c = abCfg('breach'), d = metreDir(ev.fx, ev.fy), l = c?.rangeM || 13, w = (c?.width || 22) * WORLD_SCALE / MX;
-        this._hat(false, x, y, x + d.x * l * MX, y + d.y * l * MY, 0, w, 3.9, renk, ev.unitId);
+        let k = l;                                           // at suya girmez: yarık kıyıda biter
+        for (let m = 0.5; m < l; m += 0.25) if (this.kiyi.su(x + d.x * m * MX, y + d.y * m * MY)) { k = Math.max(0.8, m - 0.45); break; }
+        this._hat(false, x, y, x + d.x * k * MX, y + d.y * k * MY, 0, w, 3.9, renk, ev.unitId).sur = KOS * k / l;
         this._biclet(ev.ownerId, x, y, d.x, d.y, l + 1, w, KOS / l, 0.62, DONMA.breach * 1000);
         kameraVur(scene, ITME.breach, d.x, d.y, 0.4);
         scene._playSfxThrottled('breach', 350);
@@ -258,7 +267,8 @@ export class YetenekFx {
 
   _hat(spear, x, y, tx, ty, r, w, dur, renk, id) {
     const s = this.hatlar.take();
-    s.spear = spear; s.x = x; s.y = y; s.tx = tx; s.ty = ty; s.r = r; s.w = w; s.renk = renk; s.id = id; s.vurdu = false; s.seed = (x * 0.17 + ty * 0.31) % 89; s.g = 0; s.t = 0; s.dur = dur;
+    s.spear = spear; s.x = x; s.y = y; s.tx = tx; s.ty = ty; s.r = r; s.w = w; s.renk = renk; s.id = id; s.vurdu = false; s.seed = (x * 0.17 + ty * 0.31) % 89; s.g = 0; s.t = 0; s.dur = dur; s.sur = KOS;
+    return s;
   }
 
   /** tur: 0 nara, 1 boru, 2 sancak, 3 fetih, 4 kalkan; r metre; yon ve yay: borunun baktığı yön ve açıklığı (yarı açı / π) */
@@ -321,7 +331,7 @@ export class YetenekFx {
     this.kucuk = cam.zoom >= (IS_MOBILE ? 0.2 : 0.14);
     this.yakin = Math.min(2.4, Math.max(1, 0.42 / cam.zoom));                                                                // uzakta alev, sancak ve taş ekranda en az okunur boyda kalır
     this.cizgi = Math.max(1, 0.5 / cam.zoom);                                                                                // sınır şeridinin kalınlık çarpanı
-    this._isikAl(cam);
+    this._isikAl(cam); this._suAl();
     this._yogunluk();
     this._komutanlar(dt);
     const x0 = v.x - 90, x1 = v.right + 90, y0 = v.y - 90, y1 = v.bottom + 90, tum = D.hazir;
@@ -392,6 +402,16 @@ export class YetenekFx {
     this._isikYaz(this.alt, ort, z, gun, gok); this._isikYaz(this.orta, ort, z, gun, gok); this._isikYaz(this.on, ort, z, gun, gok); this._isikYaz(this.ust, ort, z, gun, gok);
   }
 
+  /** Suyun derinlik dokusu (su.js) gelince yerdeki izler kıyı çizgisinde kesilir */
+  _suAl() {
+    this.kiyi.al(store.mapId);
+    const D = this.doku, S = suAl(this.scene.renderer), var_ = S?.hazir ? 1 : 0, buz = store.lakesFrozen ? 1 : 0;
+    if (var_) { D.su.webGLTexture = S.der; D.suMap[0] = S.map[0]; D.suMap[1] = S.map[1]; D.suMap[2] = S.map[2]; D.suMap[3] = S.map[3]; }
+    this._suYaz(this.alt, var_, buz, 1); this._suYaz(this.orta, var_, buz, 0); this._suYaz(this.on, var_, buz, 0); this._suYaz(this.ust, var_, buz, 0);
+  }
+
+  _suYaz(g, v, buz, yer) { g.suB[0] = v; g.suB[1] = buz; g.suB[2] = yer; }
+
   _isikYaz(g, ort, z, gun, gok) { g.isik[0] = ort; g.isik[1] = z; g.gun[0] = gun; g.gun[1] = gok; }
 
   /** Parça sayısı: güç kademesi ve aynı anda süren darbe sayısı azaltır */
@@ -415,34 +435,64 @@ export class YetenekFx {
     g.renk(renk, a).ayar(bicim, isi, asinma).klip(c, p * (c.n - 1), x, y, s, sy, ayna);
   }
 
+  // Adı B ile biten: sayılar çizim yazmacından (worldfx.js → YZ). Ortak yerler: 0 saydamlık, 1 ısı, 2 aşınma, 4 x, 5 y, 6 boy, 7 dikey, 8 dönüş, 9 süre
+
   /** Klibin f0..f1 karesi arası: başta açılır, sonda söner. don: eğim (radyan) */
   _ara(g, c, t, dur, f0, f1, x, y, s, a, bicim, isi, ayna, sy, don) {
     if (t < 0 || t >= dur) return;
-    const p = t / dur;
-    a *= Math.min(1, p * 9) * Math.min(1, (1 - p) * (bicim === FX.ATES ? 2.1 : 3.4));
-    if (a > 0.004) g.renk(BEYAZ, a).ayar(bicim, bicim === FX.ATES ? isi * (1.16 - 0.68 * p) : isi, bicim === FX.TOZ ? 0.05 + 0.22 * p * p : 0).klip(c, f0 + (f1 - f0) * p, x, y, s, sy, ayna, don);
+    YZ[0] = a; YZ[1] = isi; YZ[4] = x; YZ[5] = y; YZ[6] = s; YZ[7] = sy; YZ[8] = don; YZ[9] = t; YZ[10] = dur; YZ[11] = f0; YZ[12] = f1;
+    this._araB(g, c, bicim, ayna);
   }
 
-  /** Fışkıran koyu toprak; don: yattığı yön (radyan). Karda karla karışıktır */
+  /** _ara(); YZ[9] t, [10] dur, [11] f0, [12] f1 */
+  _araB(g, c, bicim, ayna) {
+    const p = YZ[9] / YZ[10];
+    if (p < 0 || p >= 1) return;
+    let a = YZ[0] * Math.min(1, p * 9) * Math.min(1, (1 - p) * (bicim === FX.ATES ? 2.1 : 3.4));
+    if (a <= 0.004) return;
+    if (bicim === FX.ATES) { YZ[1] *= 1.16 - 0.68 * p; YZ[2] = 0; }
+    else { YZ[2] = bicim === FX.TOZ ? 0.05 + 0.22 * p * p : 0; if (c === this.doku.klip.toz_puf && this.kiyi.suB()) { bicim = FX.SU; a *= 0.7; } }        // suda toz kalkmaz: su serpintisi
+    YZ[0] = a; YZ[3] = YZ[11] + (YZ[12] - YZ[11]) * p;
+    g.boya(BEYAZ, bicim).klipB(c, ayna, false);
+  }
+
+  /** Fışkıran koyu toprak; don: yattığı yön (radyan). Karda karla karışıktır, suda su sıçrar */
   _fiskiye(g, t, x, y, s, don = 0, isi = 0, ayna = false, a = 1, sy = 1) {
-    const c = this.doku.klip.toprak;
     if (t < 0 || t >= 0.74) return;
-    g.renk(BEYAZ, a * clamp01((0.74 - t) / 0.24)).ayar(FX.TOZ, isi, 0.75 * t * t).klip(c, 1.2 + t / 0.74 * (c.n - 2.2), x, y, s, sy, ayna, don);
+    YZ[0] = a; YZ[1] = isi; YZ[4] = x; YZ[5] = y; YZ[6] = s; YZ[7] = sy; YZ[8] = don; YZ[9] = t;
+    this._fiskiyeB(g, ayna);
+  }
+
+  _fiskiyeB(g, ayna) {
+    const c = this.doku.klip.toprak, t = YZ[9];
+    if (t < 0 || t >= 0.74) return;
+    const su = this.kiyi.suB();
+    YZ[0] *= Math.min(1, (0.74 - t) / 0.24); YZ[2] = 0.75 * t * t; YZ[3] = 1.2 + t / 0.74 * (c.n - 2.2);
+    if (su) YZ[1] = 0;
+    g.boya(BEYAZ, su ? FX.SU : FX.TOZ).klipB(c, ayna, false);
   }
 
   /** Yere düşen yumuşak ışık (r metre) */
-  _leke(g, x, y, r, renk, a) { if (a > 0.004) g.renk(renk, a).ayar(FX.LEKE).elips(x, y, r * MX, r * MY); }
+  _leke(g, x, y, r, renk, a) { YZ[0] = a; YZ[4] = x; YZ[5] = y; YZ[6] = r; this._lekeB(g, renk); }
+
+  _lekeB(g, renk) { if (YZ[0] <= 0.004) return; YZ[1] = YZ[2] = YZ[3] = YZ[8] = 0; YZ[7] = YZ[6] * MY; YZ[6] *= MX; g.boya(renk, FX.LEKE).elipsB(); }
 
   /** Yerde koyu yumuşak gölge (r metre) */
-  _kara(x, y, r, a, sert = 0.15) { if (a > 0.004) this.alt.renk(KOYU, a).ayar(FX.KARA, 0, 0, sert).elips(x, y, r * MX, r * MY); }
+  _kara(x, y, r, a, sert = 0.15) { YZ[0] = a; YZ[3] = sert; YZ[4] = x; YZ[5] = y; YZ[6] = r; this._karaB(); }
+
+  _karaB() { if (YZ[0] <= 0.004) return; YZ[1] = YZ[2] = YZ[8] = 0; YZ[7] = YZ[6] * MY; YZ[6] *= MX; this.alt.boya(KOYU, FX.KARA).elipsB(); }
 
   /** Sökülmüş levha ya da kaya dişi ve gölgesi. b: baktığı yön, kalk 0..: dikliği, coz 0..1: ufalanma */
-  _levha(g, c, x, y, b, s, kalk, isi, coz) {
-    if (kalk < 0.03) return;
-    const ayna = Math.cos(b) < -1e-3, kare = yonKare(b);
-    this._kara(x, y + 2, 0.66 * s, 0.55 * Math.min(1, kalk) * (1 - coz));
-    this.alt.renk(KOYU, 0.50 * (1 - 0.6 * this.gece) * (1 - coz)).ayar(FX.GOLGE).golge(c, kare, x, y, s, Math.min(1.1, kalk), ayna);
-    g.renk(this.ot, 1).ayar(FX.KABART, isi, coz * 0.98).dik(c, kare, x, y, s, kalk, ayna);
+  _levha(g, c, x, y, b, s, kalk, isi, coz) { YZ[1] = isi; YZ[2] = coz; YZ[4] = x; YZ[5] = y; YZ[6] = s; YZ[7] = kalk; YZ[8] = b; this._levhaB(g, c); }
+
+  /** _levha(); YZ[7] kalk, [8] yön. Suda levha sökülmez */
+  _levhaB(g, c) {
+    const kalk = YZ[7];
+    if (kalk < 0.03 || this.kiyi.suB()) return;
+    const isi = YZ[1], coz = YZ[2], x = YZ[4], y = YZ[5], s = YZ[6], b = YZ[8], ayna = Math.cos(b) < -1e-3, kare = Math.round((Math.atan2(Math.sin(b), Math.abs(Math.cos(b))) / PI * 180 + 90) / 45);
+    YZ[0] = 0.55 * Math.min(1, kalk) * (1 - coz); YZ[3] = 0.15; YZ[5] = y + 2; YZ[6] = 0.66 * s; this._karaB();
+    YZ[0] = 0.50 * (1 - 0.6 * this.gece) * (1 - coz); YZ[1] = YZ[2] = YZ[3] = 0; YZ[4] = x; YZ[5] = y; YZ[6] = s; YZ[7] = Math.min(1.1, kalk); this.alt.boya(KOYU, FX.GOLGE).golgeB(c, kare, ayna, false);
+    YZ[0] = 1; YZ[1] = isi; YZ[2] = coz * 0.98; YZ[6] = s; YZ[7] = kalk; YZ[8] = 0; g.boya(this.ot, FX.KABART).dikB(c, kare, ayna);
   }
 
   /**
@@ -451,32 +501,36 @@ export class YetenekFx {
    */
   _levhalar(X, Y, R, n, t, sd, boy, isi, omur, ters = 0, son = 0.9) {
     if (t < 0) return;
-    const y = Math.min(1.5, this.yakin);
+    const y = Math.min(1.5, this.yakin), K = kok(sd), kor = isi * (1 - 0.45 * this.gece * Math.min(1, t * 2)) * Math.exp(-t * Math.max(son, 0.6 * this.gece));
     for (let i = 0; i < n; i++) {
-      const b = sirali(i, n) + (rnd(sd, i) - 0.5) * 2.6 / n, m = R * (0.92 + 0.16 * rnd(sd, i + 40)), q = t - 0.035 * rnd(sd, i + 60);
+      const j = K + i * 9, b = -PI / 2 + (i & 1 ? 1 : -1) * ((i + 1) >> 1) / n * TAU + (RN[j & 1023] - 0.5) * 2.6 / n, m = R * (0.92 + 0.16 * RN[j + 1 & 1023]), q = t - 0.035 * RN[j + 2 & 1023];
       if (q <= 0) continue;
-      const bas = omur + 0.7 * rnd(sd, i + 80), bat = yumusak(bas, bas + 0.55, q);
+      const bas = omur + 0.7 * RN[j + 3 & 1023], bat = yumusak(bas, bas + 0.55, q);
       if (bat >= 0.995) continue;
-      const s = boy * (0.72 + 0.56 * rnd(sd, i + 20)) * y, kalk = tasma(clamp01(q / KALK)) * (1 - 0.8 * bat), sar = q < 0.5 ? Math.sin(q * 70 + i) * 1.6 * (1 - q * 2) : 0;
-      this._levha(Math.sin(b) < 0.05 ? this.orta : this.on, this.L[(i * 5 + (sd | 0)) % 3], X + Math.cos(b) * m * MX + sar, Y + Math.sin(b) * m * MY, rnd(sd, i + 90) < ters ? b + PI : b, s, kalk, isi * (1 - 0.45 * this.gece * Math.min(1, q * 2)) * Math.exp(-q * Math.max(son, 0.6 * this.gece)), bat);
+      const S = Math.sin(b), sar = q < 0.5 ? Math.sin(q * 70 + i) * 1.6 * (1 - q * 2) : 0;
+      YZ[1] = kor; YZ[2] = bat; YZ[4] = X + Math.cos(b) * m * MX + sar; YZ[5] = Y + S * m * MY; YZ[6] = boy * (0.72 + 0.56 * RN[j + 4 & 1023]) * y; YZ[7] = tasma(q >= KALK ? 1 : q / KALK) * (1 - 0.8 * bat); YZ[8] = RN[j + 5 & 1023] < ters ? b + PI : b;
+      this._levhaB(S < 0.05 ? this.orta : this.on, this.L[(i * 5 + (sd | 0)) % 3]);
     }
   }
 
   /** Halka boyunca yerden fırlayan kaya dişleri (kıyametin son dalgası) */
   _disler(X, Y, R, n, t, sd, boy, isi, omur) {
     if (t < 0) return;
-    const y = Math.min(1.45, this.yakin);
+    const y = Math.min(1.45, this.yakin), K = kok(sd), kor = isi * Math.exp(-t * 0.7), kr = this.doku.klip.krater;
     for (let i = 0; i < n; i++) {
-      const b = sirali(i, n) + (rnd(sd, i) - 0.5) * 2.4 / n, m = R * (0.94 + 0.10 * rnd(sd, i + 40)), q = t - 0.05 * rnd(sd, i + 60), c = this.D[i & 1];
+      const j = K + i * 9, b = -PI / 2 + (i & 1 ? 1 : -1) * ((i + 1) >> 1) / n * TAU + (RN[j & 1023] - 0.5) * 2.4 / n, m = R * (0.94 + 0.10 * RN[j + 1 & 1023]), q = t - 0.05 * RN[j + 2 & 1023], c = this.D[i & 1];
       if (q <= 0) continue;
-      const bas = omur + 0.9 * rnd(sd, i + 80), bat = yumusak(bas, bas + 0.7, q), p = tasma(clamp01(q / 0.13)) * (1 - bat), titre = q < 0.5 ? 1.8 * (1 - q * 2) : bat > 0 ? 0.9 * Math.sin(Math.min(1, bat) * PI) : 0;
+      const bas = omur + 0.9 * RN[j + 3 & 1023], bat = yumusak(bas, bas + 0.7, q), p = tasma(q >= 0.13 ? 1 : q / 0.13) * (1 - bat), titre = q < 0.5 ? 1.8 * (1 - q * 2) : bat > 0 ? 0.9 * Math.sin(Math.min(1, bat) * PI) : 0;
       if (p < 0.02) continue;
-      const s = boy * (0.78 + 0.44 * rnd(sd, i + 20)) * y, ayna = Math.cos(b) < -1e-3, kare = yonKare(b), x = X + Math.cos(b) * m * MX + Math.sin(q * 74 + i) * titre, z = Y + Math.sin(b) * m * MY, g = Math.sin(b) < 0.05 ? this.orta : this.on;
+      const S = Math.sin(b), C = Math.cos(b), s = boy * (0.78 + 0.44 * RN[j + 4 & 1023]) * y, ayna = C < -1e-3, kare = Math.round((Math.atan2(S, Math.abs(C)) / PI * 180 + 90) / 45), x = X + C * m * MX + Math.sin(q * 74 + i) * titre, z = Y + S * m * MY, g = S < 0.05 ? this.orta : this.on;
+      YZ[4] = x; YZ[5] = z;
+      if (this.kiyi.suB()) continue;                       // suda diş çıkmaz: o yanda yalnız su fışkırır (_fiskiye)
       // Dibinde yarılıp kabaran toprak: diş batınca çukuru kalır, sonra o da dolar
-      this.alt.renk(this.ot, clamp01(q / 0.06) * (1 - yumusak(0.30, 0.95, bat))).ayar(FX.KABART, 0.5 * isi * Math.exp(-q * 0.9)).yerde(this.doku.klip.krater, x, z + 2, (0.25 + 0.09 * rnd(sd, i + 95)) * s, sd + i * 1.7, (0.24 + 0.09 * rnd(sd, i + 96)) * s);
-      this._kara(x, z + 2, (0.45 + 0.40 * p) * s, 0.6 * Math.min(1, p));
-      this.alt.renk(KOYU, 0.5 * (1 - 0.6 * this.gece)).ayar(FX.GOLGE).golge(c, kare, x, z, s, Math.min(1, p), ayna, true);
-      g.renk(this.ot, 1).ayar(FX.KABART, isi * Math.exp(-q * 0.7)).cik(c, kare, x, z, s * Math.max(1, p), p, ayna);
+      YZ[0] = Math.min(1, q / 0.06) * (1 - yumusak(0.30, 0.95, bat)); YZ[1] = 0.5 * kor; YZ[2] = YZ[3] = 0; YZ[5] = z + 2; YZ[6] = (0.25 + 0.09 * RN[j + 5 & 1023]) * s; YZ[7] = (0.24 + 0.09 * RN[j + 6 & 1023]) * s; YZ[8] = sd + i * 1.7;
+      this.alt.boya(this.ot, FX.YER).yerdeB(kr, 0);
+      YZ[0] = 0.6 * Math.min(1, p); YZ[3] = 0.15; YZ[6] = (0.45 + 0.40 * p) * s; this._karaB();
+      YZ[0] = 0.5 * (1 - 0.6 * this.gece); YZ[1] = YZ[2] = YZ[3] = 0; YZ[5] = z; YZ[6] = s; YZ[7] = Math.min(1, p); this.alt.boya(KOYU, FX.GOLGE).golgeB(c, kare, ayna, true);
+      YZ[0] = 1; YZ[1] = kor; YZ[6] = s * Math.max(1, p); YZ[7] = p; g.boya(this.ot, FX.KABART).cikB(c, kare, ayna);
     }
   }
 
@@ -486,37 +540,52 @@ export class YetenekFx {
    */
   _topaklar(X, Y, n, t, sd, r0, hiz, yuk, boy, isi, omur, yon = 0, yay = 1) {
     if (t < 0 || t > omur + 0.4) return;
-    const { alt, ust, T } = this, y = Math.min(1.8, this.yakin), son = clamp01((omur + 0.4 - t) / 0.4);
+    const { alt, ust, T, ot, kiyi } = this, K = kok(sd), y = Math.min(1.8, this.yakin), son = Math.min(1, (omur + 0.4 - t) / 0.4), kor = isi * Math.exp(-t * 1.6), T0 = sd | 0;
     for (let i = 0; i < n; i++) {
-      const b = yay >= 1 ? (i + rnd(sd, i + 300)) / n * TAU : yon + (rnd(sd, i + 300) - 0.5) * 2 * yay * PI, v = hiz * (0.35 + 0.95 * rnd(sd, i + 310)), w = yuk * (0.55 + 0.65 * rnd(sd, i + 320)), tf = 2 * w / 11, s = boy * (0.45 + 0.95 * rnd(sd, i + 330) * rnd(sd, i + 331)) * y;
+      const j = K + i * 9, b = yay >= 1 ? (i + RN[j & 1023]) / n * TAU : yon + (RN[j & 1023] - 0.5) * 2 * yay * PI, C = Math.cos(b), S = Math.sin(b), v = hiz * (0.35 + 0.95 * RN[j + 1 & 1023]), w = yuk * (0.55 + 0.65 * RN[j + 2 & 1023]), tf = 2 * w / 11, s = boy * (0.45 + 0.95 * RN[j + 3 & 1023] * RN[j + 4 & 1023]) * y;
+      YZ[4] = X + C * r0 * MX; YZ[5] = Y + S * r0 * MY;
+      if (kiyi.suB()) continue;                            // sudan toprak kopmaz
       let m = r0 + v * Math.min(t, tf), z = 0, don = t;
       if (t < tf) z = w * t - 5.5 * t * t;
-      else { const w2 = w * 0.30, t2 = 2 * w2 / 11, q = Math.min(t - tf, t2); m += v * 0.4 * q; z = Math.max(0, w2 * q - 5.5 * q * q); don = tf + 0.5 * q; }
-      const x = X + Math.cos(b) * m * MX, yy = Y + Math.sin(b) * m * MY, kare = Math.floor(don * (9 + 9 * rnd(sd, i + 340)) + i * 3) & 7, hava = z > 0.12;
-      this._kara(x + z * 0.8 * MX, yy - z * 0.3 * MY, (0.16 + 0.03 * z) * s, 0.55 * son / (1 + 0.5 * z), 0.3);
-      (hava ? ust : alt).renk(this.ot, son).ayar(FX.KABART, isi * Math.exp(-t * 1.6), hava ? 1 : 0).dik(T[(i + (sd | 0)) % 5], kare, x, yy - z * MY - 3 * s * son, s * (0.5 + 0.5 * son), 1, (i & 1) > 0);
+      else {
+        YZ[4] = X + C * m * MX; YZ[5] = Y + S * m * MY;
+        if (kiyi.suB()) {                                  // suya düşen topak batar: düştüğü yerde küçük bir sıçrama
+          YZ[0] = 0.85; YZ[6] = 0.17 * s + 0.07; YZ[7] = 0.85; YZ[8] = 0; YZ[9] = (t - tf) * 1.5; this._fiskiyeB(ust, (i & 1) > 0);
+          continue;
+        }
+        const w2 = w * 0.30, t2 = 2 * w2 / 11, q = Math.min(t - tf, t2); m += v * 0.4 * q; z = Math.max(0, w2 * q - 5.5 * q * q); don = tf + 0.5 * q;
+      }
+      const x = X + C * m * MX, yy = Y + S * m * MY, kare = Math.floor(don * (9 + 9 * RN[j + 5 & 1023]) + i * 3) & 7, hava = z > 0.12;
+      YZ[0] = 0.55 * son / (1 + 0.5 * z); YZ[3] = 0.3; YZ[4] = x + z * 0.8 * MX; YZ[5] = yy - z * 0.3 * MY; YZ[6] = (0.16 + 0.03 * z) * s; this._karaB();
+      YZ[0] = son; YZ[1] = kor; YZ[2] = hava ? 1 : 0; YZ[3] = 0; YZ[4] = x; YZ[5] = yy - z * MY - 3 * s * son; YZ[6] = s * (0.5 + 0.5 * son); YZ[7] = 1; YZ[8] = 0;
+      (hava ? ust : alt).boya(ot, FX.KABART).dikB(T[(i + T0) % 5], kare, (i & 1) > 0);
     }
   }
 
   /** Işınsal kıvılcımlar: r0'dan dışa fırlar, kuyruğu kısalarak söner. yon, yay: yönlü saçılma */
   _kivilcim(g, X, Y, n, t, dur, sd, r0, hiz, boy, a, yon = 0, yay = 1) {
     if (t < 0 || t >= dur) return;
-    const w = 5.5 * this.cizgi;
+    const w = 5.5 * this.cizgi, K = kok(sd);
     for (let i = 0; i < n; i++) {
-      const b = yay >= 1 ? (i + rnd(sd, i + 400)) / n * TAU : yon + (rnd(sd, i + 400) - 0.5) * 2 * yay * PI, d = dur * (0.45 + 0.55 * rnd(sd, i + 410)), p = t / d;
+      const j = K + i * 7, b = yay >= 1 ? (i + RN[j & 1023]) / n * TAU : yon + (RN[j & 1023] - 0.5) * 2 * yay * PI, d = dur * (0.45 + 0.55 * RN[j + 1 & 1023]), p = t / d;
       if (p >= 1) continue;
-      const v = hiz * (0.5 + 0.8 * rnd(sd, i + 420)), m = r0 + v * t * (1 - 0.35 * p), z = (1.2 + 2.6 * rnd(sd, i + 430)) * t - 4.5 * t * t, l = boy * (0.6 + 0.8 * rnd(sd, i + 440)) * (1 - p * 0.75), C = Math.cos(b), S = Math.sin(b);
-      g.renk(BEYAZ, a * (1 - p * p)).ayar(FX.KIVIL, 1.7 - 1.1 * p).kivil(X + C * m * MX, Y + S * m * MY - z * MY, C * l * MX, S * l * MY - (1.4 - 9 * t) * l * 6, w);
+      const v = hiz * (0.5 + 0.8 * RN[j + 2 & 1023]), m = r0 + v * t * (1 - 0.35 * p), z = (1.2 + 2.6 * RN[j + 3 & 1023]) * t - 4.5 * t * t, l = boy * (0.6 + 0.8 * RN[j + 4 & 1023]) * (1 - p * 0.75), C = Math.cos(b), S = Math.sin(b);
+      YZ[0] = a * (1 - p * p); YZ[1] = 1.7 - 1.1 * p; YZ[2] = YZ[3] = 0; YZ[4] = X + C * m * MX; YZ[5] = Y + S * m * MY - z * MY; YZ[6] = C * l * MX; YZ[7] = S * l * MY - (1.4 - 9 * t) * l * 6; YZ[8] = w;
+      g.boya(BEYAZ, FX.KIVIL).kivilB();
     }
   }
 
   /** Yarıktan yükselen közler: R metre içinde doğar, salınarak söner. boy: ne kadar yükselirler (m) */
   _kozler(g, X, Y, R, n, t, sd, boy, a) {
     if (a <= 0.02) return;
-    const w = 4.6 * this.cizgi;
+    const w = 4.6 * this.cizgi, K = kok(sd);
     for (let i = 0; i < n; i++) {
-      const d = 0.8 + 0.7 * rnd(sd, i + 600), f = t / d + rnd(sd, i + 610), tur = Math.floor(f), p = f - tur, s2 = sd + tur * 3.7, b = rnd(s2, i + 620) * TAU, m = R * Math.sqrt(rnd(s2, i + 630)), sal = Math.sin(p * 6 + i * 2.1), l = 7 + 9 * rnd(s2, i + 640);
-      g.renk(BEYAZ, a * Math.min(1, p * 7) * (1 - p * p)).ayar(FX.KIVIL, 1.5 - 0.95 * p).kivil(X + (Math.cos(b) * m + 0.16 * sal) * MX, Y + Math.sin(b) * m * MY - boy * (0.1 + p * (0.6 + 0.5 * rnd(s2, i + 650))) * MY, Math.cos(p * 6 + i * 2.1) * 3, -l, w * (0.7 + 0.6 * rnd(s2, i + 660)));
+      const j = K + i * 7, d = 0.8 + 0.7 * RN[j & 1023], f = t / d + RN[j + 1 & 1023], tur = Math.floor(f), p = f - tur, e = j + tur * 37, b = RN[e + 2 & 1023] * TAU, m = R * Math.sqrt(RN[e + 3 & 1023]), faz = p * 6 + i * 2.1, S = Math.sin(b) * m * MY, C = Math.cos(b) * m * MX;
+      YZ[4] = X + C; YZ[5] = Y + S;
+      if (this.kiyi.suB()) continue;
+      YZ[0] = a * Math.min(1, p * 7) * (1 - p * p); YZ[1] = 1.5 - 0.95 * p; YZ[2] = YZ[3] = 0; YZ[4] = X + C + 0.16 * Math.sin(faz) * MX; YZ[5] = Y + S - boy * (0.1 + p * (0.6 + 0.5 * RN[e + 4 & 1023])) * MY;
+      YZ[6] = Math.cos(faz) * 3; YZ[7] = -7 - 9 * RN[e + 5 & 1023]; YZ[8] = w * (0.7 + 0.6 * RN[e + 6 & 1023]);
+      g.boya(BEYAZ, FX.KIVIL).kivilB();
     }
   }
 
@@ -582,11 +651,12 @@ export class YetenekFx {
 
   /** Çevre boyunca toz bulutları; yay: dalga cephesinin yeri (m) */
   _tozlar(g, x, y, yay, n, t, dur, boy, a, seed, isi = 0) {
-    const c = this.doku.klip.toz_puf;
+    const c = this.doku.klip.toz_puf, K = kok(seed);
     if (t < 0 || t >= dur) return;
     for (let i = 0; i < n; i++) {
-      const b = sirali(i, n) + (rnd(seed, i) - 0.5) * 0.5, m = yay * (0.9 + 0.16 * rnd(seed, i + 20)), g0 = rnd(seed, i + 50) * dur * 0.22;
-      this._ara(g, c, t - g0, dur - g0, 3 * rnd(seed, i + 81), 10.5, x + Math.cos(b) * m * MX, y + Math.sin(b) * m * MY, boy * (0.6 + 0.8 * rnd(seed, i + 70)), a, FX.TOZ, isi, (i & 2) > 0, 1, (rnd(seed, i + 91) - 0.5) * 1.3);
+      const j = K + i * 7, b = -PI / 2 + (i & 1 ? 1 : -1) * ((i + 1) >> 1) / n * TAU + (RN[j & 1023] - 0.5) * 0.5, m = yay * (0.9 + 0.16 * RN[j + 1 & 1023]), g0 = RN[j + 2 & 1023] * dur * 0.22;
+      YZ[0] = a; YZ[1] = isi; YZ[4] = x + Math.cos(b) * m * MX; YZ[5] = y + Math.sin(b) * m * MY; YZ[6] = boy * (0.6 + 0.8 * RN[j + 3 & 1023]); YZ[7] = 1; YZ[8] = (RN[j + 4 & 1023] - 0.5) * 1.3; YZ[9] = t - g0; YZ[10] = dur - g0; YZ[11] = 3 * RN[j + 5 & 1023]; YZ[12] = 10.5;
+      this._araB(g, c, FX.TOZ, (i & 2) > 0);
     }
   }
 
@@ -663,13 +733,16 @@ export class YetenekFx {
 
   /** Yerden kesilip asılı titreyen topaklar; h 0..1: kalkışın ilerlemesi */
   _yukselen(s, n, yuk, R, h, a, boy) {
-    const y = Math.min(1.8, this.yakin);
+    const y = Math.min(1.8, this.yakin), K = kok(s.seed), X = s.x, Y = s.y;
     for (let i = 0; i < n; i++) {
-      const b = i * 2.39996 + rnd(s.seed, i) * 0.8, m = R * (0.22 + 0.78 * rnd(s.seed, i + 8)), z = yuk * h * (0.35 + 0.65 * rnd(s.seed, i + 16)) + 0.03 * h * Math.sin(this.now * 38 + i * 1.7), sz = boy * (0.4 + 0.75 * rnd(s.seed, i + 24)) * y * Math.min(1, h * 6);
+      const j = K + i * 7, b = i * 2.39996 + RN[j & 1023] * 0.8, m = R * (0.22 + 0.78 * RN[j + 1 & 1023]), z = yuk * h * (0.35 + 0.65 * RN[j + 2 & 1023]) + 0.03 * h * Math.sin(this.now * 38 + i * 1.7), sz = boy * (0.4 + 0.75 * RN[j + 3 & 1023]) * y * Math.min(1, h * 6);
       if (sz < 0.05) continue;
-      const x = s.x + Math.cos(b) * m * MX, yy = s.y + Math.sin(b) * m * MY;
-      this._kara(x + z * 0.8 * MX, yy - z * 0.3 * MY, 0.17 * sz, 0.5 * a, 0.3);
-      this.ust.renk(this.ot, a).ayar(FX.KABART, 1.2 * h, 1).dik(this.T[i % 5], Math.floor(this.now * (3 + 3 * rnd(s.seed, i + 32)) + i * 3) & 7, x, yy - z * MY, sz, 1, (i & 1) > 0);
+      const x = X + Math.cos(b) * m * MX, yy = Y + Math.sin(b) * m * MY;
+      YZ[4] = x; YZ[5] = yy;
+      if (this.kiyi.suB()) continue;
+      YZ[0] = 0.5 * a; YZ[3] = 0.3; YZ[4] = x + z * 0.8 * MX; YZ[5] = yy - z * 0.3 * MY; YZ[6] = 0.17 * sz; this._karaB();
+      YZ[0] = a; YZ[1] = 1.2 * h; YZ[2] = 1; YZ[3] = 0; YZ[4] = x; YZ[5] = yy - z * MY; YZ[6] = sz; YZ[7] = 1; YZ[8] = 0;
+      this.ust.boya(this.ot, FX.KABART).dikB(this.T[i % 5], Math.floor(this.now * (3 + 3 * RN[j + 4 & 1023]) + i * 3) & 7, (i & 1) > 0);
     }
   }
 
@@ -756,7 +829,7 @@ export class YetenekFx {
 
   /** Üç dalganın her biri başka bir şeydir: 1 yumruk (beyaz çakış, sökülen levha), 2 ateş duvarı, 3 yerden fırlayan kaya tacı */
   _kiyametCiz(s) {
-    const { alt, orta, on, ust, scene } = this, K = this.doku.klip, X = s.x, Y = s.y, t = s.t, k = s.k, seed = s.seed, son = s.r2, y = Math.min(1.5, this.yakin), az = calm?.matches ? 0.45 : 1, bol = this.bol;
+    const { alt, scene } = this, K = this.doku.klip, X = s.x, Y = s.y, t = s.t, k = s.k, seed = s.seed, son = s.r2, y = Math.min(1.5, this.yakin), az = calm?.matches ? 0.45 : 1;
     const bitis = 1 - clamp01((t - s.dur + 1.8) / 1.8), sic = clamp01(1 - t / 6.4), isi = t < 0.35 ? 2 - t * 2 : 1.3 * Math.pow(sic, 1.15), kk = 0.35 + 0.65 * k;
     let ac = 0;
     for (let i = 0; i < 3; i++) {
@@ -771,8 +844,17 @@ export class YetenekFx {
       const b = (i + rnd(seed, i)) / 5 * TAU, m = son * (0.52 + 0.22 * rnd(seed, i + 6));
       alt.renk(BEYAZ, 0.55 * bitis * k * clamp01((t - m / son * 0.4) * 8)).ayar(FX.ESYA).klip(K.yanik, i & 1, X + Math.cos(b) * m * MX, Y + Math.sin(b) * m * MY, (1.6 + 1.2 * rnd(seed, i + 12)) / K.yanik.r, 1, (i & 2) > 0);
     }
-    const t1 = t - DOOM_STEP, t2 = t - 2 * DOOM_STEP;
-    // ---- 1: yumruk
+    this._kiyamet1(s, son, kk, y, az);
+    if (t > DOOM_STEP) this._kiyamet2(s, kk, y, az);
+    if (t > 2 * DOOM_STEP) this._kiyamet3(s, son, kk, y, az);
+    this._kiyametSonrasi(s, X, Y, son, k, sic, y);
+  }
+
+  // Her dalga ayrı işlev: V8 küçük işlevin içindeki çağrıları satır içine alır, sayılar yığında kutulanmaz
+
+  /** 1: yumruk */
+  _kiyamet1(s, son, kk, y, az) {
+    const { alt, orta, on, ust } = this, X = s.x, Y = s.y, t = s.t, k = s.k, seed = s.seed, sic = clamp01(1 - t / 6.4);
     if (t < 0.2) { const q = 1 - t / 0.2; this._leke(orta, X, Y - 0.3 * MY, 5.4, 0xfff0d8, q * az); this._leke(ust, X, Y, s.r0 * 1.5, 0xffd9a0, 0.6 * q * az); }
     this._leke(ust, X, Y, son * 0.95, COLORS.ember, (0.08 + 0.26 * Math.exp(-t * 2)) * sic * k * az);
     alt.dalga(X, Y, son * 1.25, ease(clamp01(t / 0.62)), 2.2 * y, this._dalgaRenk(KORLU), 0.9 * clamp01((0.9 - t) / 0.4), 0.30);
@@ -781,55 +863,70 @@ export class YetenekFx {
     for (let i = 0; i < 2; i++) { const o = i ? 1 : -1; this._fiskiye(orta, t - 0.015, X + o * 2.0 * MX, Y - 0.2 * MY, 1.7 * y, o * 0.45, 1.3 * Math.exp(-t * 6), i > 0, kk); this._fiskiye(on, t - 0.03, X + o * 1.6 * MX, Y + 1.35 * MY, 1.05 * y, o * 0.55, Math.exp(-t * 6), i < 1, kk); }
     this._topaklar(X, Y, this._adet(16), t, seed, 1.4, 6.2, 8.2, 1.35, 2, 3.2);
     this._kivilcim(ust, X, Y, this._adet(20), t, 0.5, seed, 1.4, 13, 1.1, az);
-    // ---- 2: ateş duvarı
-    if (t1 > 0) {
-      const r = s.r1, alevD = 0.62;
-      this._kl(ust, K.alev_halka, t1, alevD, X, Y, r * 0.98 / K.alev_halka.r, 0.95 * kk, FX.ATES, 1.2 - 0.75 * clamp01(t1 / alevD), BEYAZ, false, 1.08);
-      this._kl(ust, K.alev_halka, t1 - 0.05, alevD * 0.9, X, Y, r * 0.84 / K.alev_halka.r, 0.6 * kk, FX.ATES, 0.95 - 0.7 * clamp01(t1 / alevD), BEYAZ, true, 1.14);
-      const n = Math.max(8, Math.round(22 * bol));
+  }
+
+  /** 2: ateş duvarı */
+  _kiyamet2(s, kk, y, az) {
+    const { ust } = this, K = this.doku.klip, X = s.x, Y = s.y, t1 = s.t - DOOM_STEP, seed = s.seed, r = s.r1, alevD = 0.62;
+    if (t1 < alevD) {
+      this._kl(ust, K.alev_halka, t1, alevD, X, Y, r * 0.98 / K.alev_halka.r, 0.95 * kk, FX.ATES, 1.2 - 0.75 * clamp01(t1 / alevD), BEYAZ, false, 1.08, 0.5);      // aşınma 0,5: suyun üstünde yanmaz
+      this._kl(ust, K.alev_halka, t1 - 0.05, alevD * 0.9, X, Y, r * 0.84 / K.alev_halka.r, 0.6 * kk, FX.ATES, 0.95 - 0.7 * clamp01(t1 / alevD), BEYAZ, true, 1.14, 0.5);
+    }
+    if (t1 < 0.95) {
+      const n = Math.max(8, Math.round(22 * this.bol)), T = kok(seed);
       for (let j = 0; j < n; j++) {                        // cephede yalayan diller: boyları karışık, dışa yatık
-        const b = sirali(j, n) + (rnd(seed, j) - 0.5) * 9 / n, m = r * (0.74 + 0.2 * rnd(seed, j + 30)), q = t1 - 0.05 * (m / r) - 0.07 * rnd(seed, j + 60), al = 0.44 + 0.34 * rnd(seed, j + 90);
+        const e = T + j * 9, b = -PI / 2 + (j & 1 ? 1 : -1) * ((j + 1) >> 1) / n * TAU + (RN[e & 1023] - 0.5) * 9 / n, m = r * (0.74 + 0.2 * RN[e + 1 & 1023]), q = t1 - 0.05 * (m / r) - 0.07 * RN[e + 2 & 1023], al = 0.44 + 0.34 * RN[e + 3 & 1023];
         if (q < 0 || q >= al) continue;
-        const kb = rnd(seed, j + 120), mm = m * (0.70 + 0.30 * ease(clamp01(q / 0.16))), C = Math.cos(b);
-        this._ara(ust, K.alev, q, al, 4 + 3 * rnd(seed, j + 41), 13.5, X + C * mm * MX, Y + Math.sin(b) * mm * MY, 1.15 * y * (0.5 + 1.0 * kb * kb), kk, FX.ATES, 1.08, (j & 2) > 0, 1.12, C * 0.5 + (rnd(seed, j + 63) - 0.5) * 0.7);
+        const kb = RN[e + 4 & 1023], u = q < 0.16 ? q / 0.16 : 1, mm = m * (0.70 + 0.30 * (1 - (1 - u) * (1 - u))), C = Math.cos(b);
+        YZ[4] = X + C * mm * MX; YZ[5] = Y + Math.sin(b) * mm * MY;
+        if (this.kiyi.suB()) continue;
+        YZ[0] = kk; YZ[1] = 1.08; YZ[6] = 1.15 * y * (0.5 + 1.0 * kb * kb); YZ[7] = 1.12; YZ[8] = C * 0.5 + (RN[e + 5 & 1023] - 0.5) * 0.7; YZ[9] = q; YZ[10] = al; YZ[11] = 4 + 3 * RN[e + 6 & 1023]; YZ[12] = 13.5;
+        this._araB(ust, K.alev, FX.ATES, (j & 2) > 0);
       }
-      this._levhalar(X, Y, 5.6, Math.max(9, this._adet(15)), t1 - 0.02, seed + 31, 1.26, 1.8, 2.9, 0.8);
-      this._topaklar(X, Y, this._adet(14), t1, seed + 17, 4.4, 4.4, 6.0, 1.1, 1.6, 2.8);
-      this._leke(ust, X, Y, r * 1.1, SICAK, 0.34 * Math.exp(-t1 * 5) * az);
     }
-    // ---- 3: kaya tacı
-    if (t2 > 0) {
-      // Dişin arkasından tek hamlede yükselen toprak; keseği ayrı uçar, dişi örtmez
-      const n = Math.max(5, this._adet(8));
-      for (let j = 0; j < n; j++) { const b = sirali(j, n) + (rnd(seed, j + 501) - 0.5) * 0.7, C = Math.cos(b), S = Math.sin(b), h = rnd(seed, j + 509); this._fiskiye(S < 0.05 ? orta : on, (t2 - 0.09 * rnd(seed, j + 505)) * (1.15 + 0.35 * (1 - h)), X + C * son * 0.96 * MX, Y + (S * son * 0.96 - 0.25) * MY, (0.80 + 0.85 * h) * y, C * 0.20, 0.7 * Math.exp(-t2 * 6), (j & 1) > 0, kk, 1.15); }
-      this._disler(X, Y, son * 0.90, Math.max(10, this._adet(18)), t2, seed + 53, 1.62, 1.9, 2.3);
-      this._topaklar(X, Y, this._adet(22), t2, seed + 71, son * 0.82, 2.6, 8.8, 1.15, 1.2, 2.6);
-      if (this.kucuk) this._tozlar(ust, X, Y, son * (0.86 + 0.18 * ease(clamp01(t2 / 0.4))), this._adet(14), t2 - 0.04, 0.95, 1.25 * y, 0.5 * kk, seed + 5, 0.3 * Math.exp(-t2 * 4));
-      this._leke(ust, X, Y, son * 1.05, COLORS.ember, 0.26 * Math.exp(-t2 * 6) * az);
+    this._levhalar(X, Y, 5.6, Math.max(9, this._adet(15)), t1 - 0.02, seed + 31, 1.26, 1.8, 2.9, 0.8);
+    this._topaklar(X, Y, this._adet(14), t1, seed + 17, 4.4, 4.4, 6.0, 1.1, 1.6, 2.8);
+    this._leke(ust, X, Y, r * 1.1, SICAK, 0.34 * Math.exp(-t1 * 5) * az);
+  }
+
+  /** 3: kaya tacı. Dişin arkasından tek hamlede yükselen toprak; keseği ayrı uçar, dişi örtmez. Suya taşan yanda su fışkırır */
+  _kiyamet3(s, son, kk, y, az) {
+    const { orta, on, ust } = this, X = s.x, Y = s.y, t2 = s.t - 2 * DOOM_STEP, seed = s.seed, n = Math.max(5, this._adet(8)), T = kok(seed + 3), kor = 0.7 * Math.exp(-t2 * 6);
+    if (t2 < 0.85) for (let j = 0; j < n; j++) {
+      const e = T + j * 7, b = -PI / 2 + (j & 1 ? 1 : -1) * ((j + 1) >> 1) / n * TAU + (RN[e & 1023] - 0.5) * 0.7, C = Math.cos(b), S = Math.sin(b), h = RN[e + 1 & 1023];
+      YZ[0] = kk; YZ[1] = kor; YZ[4] = X + C * son * 0.96 * MX; YZ[5] = Y + (S * son * 0.96 - 0.25) * MY; YZ[6] = (0.80 + 0.85 * h) * y; YZ[7] = 1.15; YZ[8] = C * 0.20; YZ[9] = (t2 - 0.09 * RN[e + 2 & 1023]) * (1.15 + 0.35 * (1 - h));
+      this._fiskiyeB(S < 0.05 ? orta : on, (j & 1) > 0);
     }
-    this._kiyametSonrasi(s, X, Y, son, k, sic, y);
+    this._disler(X, Y, son * 0.90, Math.max(10, this._adet(18)), t2, seed + 53, 1.62, 1.9, 2.3);
+    this._topaklar(X, Y, this._adet(22), t2, seed + 71, son * 0.82, 2.6, 8.8, 1.15, 1.2, 2.6);
+    if (this.kucuk) this._tozlar(ust, X, Y, son * (0.86 + 0.18 * ease(clamp01(t2 / 0.4))), this._adet(14), t2 - 0.04, 0.95, 1.25 * y, 0.5 * kk, seed + 5, 0.3 * Math.exp(-t2 * 4));
+    this._leke(ust, X, Y, son * 1.05, COLORS.ember, 0.26 * Math.exp(-t2 * 6) * az);
   }
 
   /** Ateş sütunu, incelen duman, yarık boyunca kısa alevler ve kor */
   _kiyametSonrasi(s, X, Y, son, k, sic, y) {
-    const { orta, ust } = this, K = this.doku.klip, seed = s.seed, t = s.t;
+    const { orta, ust } = this, K = this.doku.klip, seed = s.seed, t = s.t, T = kok(seed + 7), y2 = this.yakin * this.yakin;
     const n = Math.max(4, Math.round(13 * this.bol));
     if (t > 0.6 && sic > 0.12) for (let j = 0; j < n; j++) {
-      const d = 0.9 + 0.5 * rnd(seed, j), f = t * 0.9 + rnd(seed, j + 5) * d, tur = Math.floor(f / d), q = f - tur * d;
-      const b = sirali(j, n) + rnd(seed, j + tur * 13) * 0.7, m = son * (0.18 + 0.55 * rnd(seed, j * 3 + tur * 7));
-      this._ara(ust, K.alev, q, d, 8, 14.5, X + Math.cos(b) * m * MX, Y + Math.sin(b) * m * MY, (0.42 + 0.72 * Math.pow(rnd(seed, j + tur), 1.6)) * this.yakin * this.yakin, k * Math.min(1, sic * 1.8), FX.ATES, 1.25, (j & 1) > 0, 1.2, (rnd(seed, j + tur * 3) - 0.5) * 0.5);
+      const i = T + j * 9, d = 0.9 + 0.5 * RN[i & 1023], f = t * 0.9 + RN[i + 1 & 1023] * d, tur = Math.floor(f / d), e = i + tur * 41, b = -PI / 2 + (j & 1 ? 1 : -1) * ((j + 1) >> 1) / n * TAU + RN[e + 2 & 1023] * 0.7, m = son * (0.18 + 0.55 * RN[e + 3 & 1023]);
+      YZ[4] = X + Math.cos(b) * m * MX; YZ[5] = Y + Math.sin(b) * m * MY;
+      if (this.kiyi.suB()) continue;
+      YZ[0] = k * Math.min(1, sic * 1.8); YZ[1] = 1.25; YZ[6] = (0.42 + 0.72 * Math.pow(RN[e + 4 & 1023], 1.6)) * y2; YZ[7] = 1.2; YZ[8] = (RN[e + 5 & 1023] - 0.5) * 0.5; YZ[9] = f - tur * d; YZ[10] = d; YZ[11] = 8; YZ[12] = 14.5;
+      this._araB(ust, K.alev, FX.ATES, (j & 1) > 0);
     }
     // Duman: ince, yarı saydam üç dört sütun; arkadaki askerler ve can çubukları okunur kalır
     const dn = Math.max(2, Math.round(4 * this.bol));
-    for (let j = 0; j < dn; j++) {
-      const q = t - 0.25 - j * 0.22, d = 1.6 + 0.6 * rnd(seed, j + 31), yan = ((j + 0.5) / dn - 0.5) * 3.4 + (rnd(seed, j) - 0.5) * 0.7;
-      this._ara(orta, K.duman, q, d, 2 + 2 * rnd(seed, j + 8), 14, X + yan * MX, Y - (0.7 + 0.8 * rnd(seed, j + 3)) * MY, (0.95 + 0.45 * rnd(seed, j + 14)) * y, 0.40 * k, FX.TOZ, 0.8 * Math.exp(-q * 2.4), (j & 1) > 0, 1.15, yan * 0.06);
+    if (t < 3.2) for (let j = 0; j < dn; j++) {
+      const i = T + 200 + j * 7, q = t - 0.25 - j * 0.22, yan = ((j + 0.5) / dn - 0.5) * 3.4 + (RN[i & 1023] - 0.5) * 0.7;
+      YZ[0] = 0.40 * k; YZ[1] = 0.8 * Math.exp(-q * 2.4); YZ[4] = X + yan * MX; YZ[5] = Y - (0.7 + 0.8 * RN[i + 1 & 1023]) * MY; YZ[6] = (0.95 + 0.45 * RN[i + 2 & 1023]) * y; YZ[7] = 1.15; YZ[8] = yan * 0.06; YZ[9] = q; YZ[10] = 1.6 + 0.6 * RN[i + 3 & 1023]; YZ[11] = 2 + 2 * RN[i + 4 & 1023]; YZ[12] = 14;
+      this._araB(orta, K.duman, FX.TOZ, (j & 1) > 0);
     }
     if (t < 1.05) {
       for (let j = 0; j < 13; j++) {
-        const h = j / 12, q = t - 0.01 - h * 0.17, d = 0.5 + 0.34 * rnd(seed, j + 47), yan = (rnd(seed, j + 44) - 0.5) * 3.2 * (1 - 0.6 * h);
+        const i = T + 300 + j * 7, h = j / 12, q = t - 0.01 - h * 0.17, d = 0.5 + 0.34 * RN[i & 1023], yan = (RN[i + 1 & 1023] - 0.5) * 3.2 * (1 - 0.6 * h), u = q / d;
         if (q < 0 || q >= d) continue;
-        this._ara(orta, K.alev, q, d, 3 + 2 * rnd(seed, j + 48), 12.5, X + yan * MX, Y - (0.45 + h * 2.4 + 0.8 * ease(q / d)) * MY * y, (1.8 - 0.6 * h + 0.5 * rnd(seed, j + 49)) * y, 1, FX.ATES, 1.04, (j & 1) > 0, 1.1, yan * 0.14 + (rnd(seed, j + 50) - 0.5) * 0.4);
+        YZ[0] = 1; YZ[1] = 1.04; YZ[4] = X + yan * MX; YZ[5] = Y - (0.45 + h * 2.4 + 0.8 * (1 - (1 - u) * (1 - u))) * MY * y; YZ[6] = (1.8 - 0.6 * h + 0.5 * RN[i + 2 & 1023]) * y; YZ[7] = 1.1; YZ[8] = yan * 0.14 + (RN[i + 3 & 1023] - 0.5) * 0.4; YZ[9] = q; YZ[10] = d; YZ[11] = 3 + 2 * RN[i + 4 & 1023]; YZ[12] = 12.5;
+        this._araB(orta, K.alev, FX.ATES, (j & 1) > 0);
       }
       if (this.gece > 0.05) this._leke(ust, X, Y - 2 * MY * y, 2.8 * y, SICAK, 0.5 * this.gece * (1 - t / 1.05));        // orta katmanı gece perdesi karartır
     }
@@ -939,32 +1036,32 @@ export class YetenekFx {
   // ================================================================ Yarma
 
   _yarmaCiz(s) {
-    const { alt, ust } = this, K = this.doku.klip, dx = s.tx - s.x, dy = s.ty - s.y, t = s.t, bas = clamp01(t / KOS), seed = s.seed, sol = clamp01((s.dur - t) / 1.1), y = Math.min(1.5, this.yakin);
+    const { alt, ust } = this, K = this.doku.klip, dx = s.tx - s.x, dy = s.ty - s.y, t = s.t, sur = s.sur, bas = clamp01(t / sur), seed = s.seed, sol = clamp01((s.dur - t) / 1.1), y = Math.min(1.5, this.yakin);
     const l = Math.sqrt(dx * dx / MX / MX + dy * dy / MY / MY) || 1, ux = dx / MX / l, uy = dy / MY / l, ox = -uy * MX, oy = ux * MY, hx = s.x + dx * bas, hy = s.y + dy * bas, yon = Math.atan2(uy, ux), W = 0.95;
     this._iz(s.x, s.y, dx, dy, l, 0, bas, 1.12 * Math.min(1.35, y), sol, sol, 0.3);
-    if (!s.vurdu && t >= KOS) { s.vurdu = true; if (this._gorunur(s.tx, s.ty)) kameraVur(this.scene, ITME.breach * 1.2, ux, uy, 0.26); }
+    if (!s.vurdu && t >= sur) { s.vurdu = true; if (this._gorunur(s.tx, s.ty)) kameraVur(this.scene, ITME.breach * 1.2, ux, uy, 0.26); }
     // İki yana devrilen levhalar ve savrulan toprak: atın geçtiği an sökülür
     const n = this._adet(13);
     for (let i = 0; i < n; i++) {
-      const p = (i + 0.4 + 0.4 * rnd(seed, i)) / n, q = t - p * KOS, o = i & 1 ? 1 : -1, x = s.x + dx * p + ox * W * o, z = s.y + dy * p + oy * W * o, b = Math.atan2(ux * o, -uy * o) + (rnd(seed, i + 3) - 0.5) * 0.7;
+      const p = (i + 0.4 + 0.4 * rnd(seed, i)) / n, q = t - p * sur, o = i & 1 ? 1 : -1, x = s.x + dx * p + ox * W * o, z = s.y + dy * p + oy * W * o, b = Math.atan2(ux * o, -uy * o) + (rnd(seed, i + 3) - 0.5) * 0.7;
       if (q < 0) break;
       const bat = yumusak(1.5 + 0.8 * rnd(seed, i + 6), 2.2 + 0.8 * rnd(seed, i + 6), q);
       if (bat < 0.99) this._levha(alt, this.L[i % 3], x + ox * 0.3 * o, z + oy * 0.3 * o, b, (0.62 + 0.3 * rnd(seed, i + 9)) * y, tasma(clamp01(q / 0.11)) * (1 - 0.8 * bat), 0, bat);
       this._fiskiye(ust, q * 1.35, x, z, (0.52 + 0.34 * rnd(seed, i + 12)) * y, -uy * o * 0.85 + ux * 0.3, 0, (i & 2) > 0, 0.9, 0.9);
       this._topaklar(x, z, 3, q, seed + i * 7, 0.2, 4.6, 5.0, 1.15, 0, 2.4, b - o * 0.35, 0.2);
     }
-    if (t < KOS + 0.12) {                                   // atın göğsünde kabaran toprak dalgası
-      const a = clamp01(t / 0.06) * clamp01((KOS + 0.12 - t) / 0.12), f = 4.6 + (t * 14 % 2.4), c = K.toprak;
+    if (t < sur + 0.12) {                                   // atın göğsünde kabaran toprak dalgası
+      const a = clamp01(t / 0.06) * clamp01((sur + 0.12 - t) / 0.12), f = 4.6 + (t * 14 % 2.4), c = K.toprak;
       for (let o = -1; o <= 1; o += 2) ust.renk(BEYAZ, a).ayar(FX.TOZ).klip(c, f, hx + ux * 0.55 * MX + ox * 0.62 * o, hy + uy * 0.55 * MY + oy * 0.62 * o, 0.74 * y, 0.85, o > 0, -uy * o * 0.75 + ux * 0.45);
       alt.dalga(hx, hy, 3.4, 0.74, 1.3 * y, this.sirt, 0.85 * a, yon, 0.34);
       this._kivilcim(ust, hx, hy, 6, (t * 3.1) % 0.3, 0.3, seed + Math.floor(t * 3.1 / 0.3), 0.5, 7, 0.6, 0.7 * a, yon + PI, 0.4);
     }
     if (this.kucuk) for (let i = 0; i < this._adet(8); i++) {      // alçak, çabuk dağılan ince toz
-      const p = (i + 0.5) / 8, q = t - p * KOS - 0.04, o = i & 1 ? 1 : -1;
+      const p = (i + 0.5) / 8, q = t - p * sur - 0.04, o = i & 1 ? 1 : -1;
       this._ara(ust, K.toz_puf, q, 0.8, 3, 10.5, s.x + dx * p + ox * (0.5 + 0.8 * ease(clamp01(q / 0.7))) * o, s.y + dy * p + oy * (0.5 + 0.8 * ease(clamp01(q / 0.7))) * o, (0.7 + 0.4 * rnd(seed, i + 19)) * y, 0.24, FX.TOZ, 0, (i & 2) > 0, 0.8, (rnd(seed, i + 39) - 0.5));
     }
     // Hattın sonu: önüne yığdığı toprak ve kırılan yer
-    const q = t - KOS + 0.05;
+    const q = t - sur + 0.05;
     if (q > 0) {
       const g = tasma(clamp01(q / 0.12));
       alt.renk(this.ot, Math.min(1, q / 0.05) * sol).ayar(FX.KABART).yerde(K.yigin, s.tx + ux * 0.5 * MX, s.ty + uy * 0.5 * MY, 1.0 * g * y, yon, 1.08 * g * y);
@@ -1016,7 +1113,8 @@ export class YetenekFx {
     }
     if (this.kucuk && t < 1.1 && !yonlu && tur !== 2) {     // cephede ince, alçak toz; karda savrulan kar
       const p = ease(clamp01(t / (hiz * 1.35)));
-      this._tozlar(ust, X, Y, R * (0.1 + 0.95 * p), this._adet(10), t, 0.8, 0.8 * y, (0.26 + 0.34 * kar) * (tur === 4 ? 1.3 : 1), seed);
+      if (tur === 4) this._tozlar(ust, X, Y, R * (0.12 + 0.98 * p), this._adet(22), t, 0.78, 0.74 * y, 0.46, seed);         // darbenin kaldırdığı toz cepheyle koşar
+      else this._tozlar(ust, X, Y, R * (0.1 + 0.95 * p), this._adet(10), t, 0.8, 0.8 * y, 0.26 + 0.34 * kar, seed);
     }
     if (tur === 4) { this._kalkanDarbe(s, X, Y, t, seed, az); return; }
     if (tur < 2 && t < 0.3) this._leke(ust, X + C * 0.5 * MX, Y - 46 + S * 0.3 * MY, 1.5, 0xffe2b0, 0.4 * (1 - t / 0.3) * az);                       // sesin çıktığı an
@@ -1130,10 +1228,10 @@ export class YetenekFx {
       const j = (i * 5) % n, b = (j + 0.5) / n * TAU - PI / 2, q = t - 0.16 - 0.03 * j, p = tasma(clamp01(q / 0.14)) * (1 - yumusak(0.2, 0.8, kap));
       if (q <= 0 || p < 0.03) continue;
       const px = x + Math.cos(b) * rx, py = y + Math.sin(b) * ry, yanar = clamp01((s.kalan - (j + 0.5) / n) * n + 0.5) * (1 - kap);
-      this._kara(px, py + 1, 0.34 * k, 0.5 * p);
-      alt.renk(KOYU, 0.45).ayar(FX.GOLGE).golge(K.kazik, 0, px, py, k, p);
-      alt.renk(BEYAZ, 1).ayar(FX.KABART, 1.7 * yanar * (0.9 + 0.1 * Math.sin(this.now * 9 + j * 2))).cik(K.kazik, 0, px, py, k, p);
-      if (yanar > 0.02) { this._leke(ust, px, py - 0.62 * k * MY, 0.55 * k, foe ? KIZGIN : SICAK, (0.42 + 0.3 * this.gece) * yanar); this._leke(alt, px, py, 0.9 * k, foe ? KIZGIN : SICAK, 0.26 * yanar); }
+      YZ[0] = 0.5 * p; YZ[3] = 0.15; YZ[4] = px; YZ[5] = py + 1; YZ[6] = 0.34 * k; this._karaB();
+      YZ[0] = 0.45; YZ[1] = YZ[2] = YZ[3] = 0; YZ[5] = py; YZ[6] = k; YZ[7] = p; alt.boya(KOYU, FX.GOLGE).golgeB(K.kazik, 0, false, false);
+      YZ[0] = 1; YZ[1] = 1.7 * yanar * (0.9 + 0.1 * Math.sin(this.now * 9 + j * 2)); YZ[6] = k; YZ[7] = p; alt.boya(BEYAZ, FX.KABART).cikB(K.kazik, 0, false);
+      if (yanar > 0.02) { YZ[0] = (0.42 + 0.3 * this.gece) * yanar; YZ[4] = px; YZ[5] = py - 0.62 * k * MY; YZ[6] = 0.55 * k; this._lekeB(ust, foe ? KIZGIN : SICAK); YZ[0] = 0.26 * yanar; YZ[5] = py; YZ[6] = 0.9 * k; this._lekeB(alt, foe ? KIZGIN : SICAK); }
     }
     if (this.kucuk) this._kozler(ust, x, y, r * 0.85, 7, this.now, seed, 1.7, 0.6 * a * ac);        // iyileştiren sıcaklık: ağır ağır yükselen tek tük köz
     // Direk: saplanır, titrer, kumaşı açılır; süre bitince devrilmeden ağır ağır iner

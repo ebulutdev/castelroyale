@@ -13,6 +13,7 @@ import { store } from '../store.js';
 import { compute, nextFrame } from './jobs.js';
 import { pressSkill } from './input.js';
 import { HERO, BASIC, TACTIC, ULT, ULT_MAX, FP_CAPS, FP_MOUSE } from './ability_contract.js';
+import { nisan } from './skills.js';
 import { ETKI, SUREN, SAYAC, SAYAC_KISA, kalan } from '../etki.js';
 import { kartAc, kartKapa, kartCanli } from '../gorevKart.js';
 
@@ -29,7 +30,7 @@ const SEASON_PATHS = {
 };
 const STRUCTS = { 1: 'Ahşap duvar', 2: 'Taş duvar', 3: 'Okçu kulesi', 4: 'Ateş kulesi', 5: 'Çift kule', 6: 'Mancınık', 11: 'Atlı kampı', 12: 'Okçu kampı', 13: 'Maden', 14: 'Aşevi', 15: 'Gözcü kulesi', 16: 'Oduncu', 17: 'Karakol', 99: 'Kale' };
 // Üçüncü alan 1: kısa listede de görünür. Yeteneklerin ve ordu emirlerinin tuşu kendi düğmesinde yazar
-const TIPS = [['WASD', 'Yürü'], ['Shift', 'Koş'], ['Sol tık', 'Saldır'], ['Sağ tık', 'Kalkan', 1], ['Sağ + Sol', 'Ağır vuruş', 1], ['V basılı', 'Mızrak nişanı', 1], ['M', 'Harita', 1], ['[ ]', 'Fare hızı'], ['ESC', 'Kuşbakışı', 1]];
+const TIPS = [['WASD', 'Yürü'], ['Shift', 'Koş'], ['Sol tık', 'Saldır'], ['Sağ tık', 'Kalkan', 1], ['Sağ + Sol', 'Ağır vuruş', 1], ['G · V basılı', 'Nişan', 1], ['M', 'Harita', 1], ['[ ]', 'Fare hızı'], ['ESC', 'Kuşbakışı', 1]];
 const TIPS_KEY = 'kule_fp_tips';      // kaç kez girildi: ilkinde tam liste, sonra kısası
 // Yetenek çubuğu: 5 temel · 2 taktik · ulti mührü (ability_contract.js). Sunucunun tanımadığı yeteneğin yuvası gizlidir
 const NAMES = { warcry: 'Nara', shieldwall: 'Duvar', quake: 'Darbe', rally: 'Boru', breach: 'Yarma', spear: 'Mızrak', banner: 'Sancak', doom: 'Kıyamet' };
@@ -112,6 +113,8 @@ const legend = ([id, d, name, box]) => `<span class="${id}">${box ? `<svg viewBo
 const svgIcon = (d) => `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 const two = (d) => `<path class="o" d="${d}"/><path class="l" d="${d}"/>`;
 const label = (id) => `<p><kbd>${FP_CAPS[id]}</kbd><span>${NAMES[id]}</span></p>`;
+/** Basılı tutularak nişan alınanlar: tuş bırakılınca ne olur. Yarmanın hattı en çok NISAN_MS açık kalır (skills.js → YARMA_EN) */
+const BIRAK = { spear: 'bırak: fırlat', breach: 'bırak: hücum' }, NISAN_MS = 4000;
 /** Yan fare tuşu ipucu: farenin sol yanındaki iki düğmeden hangisi (1 arkadaki, 2 öndeki) */
 const sideKey = (id) => {
   const n = Object.keys(FP_MOUSE).findIndex((k) => FP_MOUSE[k] === id);
@@ -165,7 +168,7 @@ const HTML = `
 </div>
 <div class="fh-loss"><b></b><b></b><b></b></div>
 <div class="fh-etki">${SUREN.map(strap).join('')}</div>
-<div class="fh-vaz" data-id="spear"><i class="md s"></i><kbd>${FP_CAPS.spear}</kbd><span>bırak: fırlat</span><kbd>Sağ tık</kbd><span>vazgeç</span></div>
+<div class="fh-vaz" data-id="spear"><i class="md s"></i><kbd>${FP_CAPS.spear}</kbd><span>${BIRAK.spear}</span><kbd>Sağ tık</kbd><span>vazgeç</span><i class="dmr"><i></i></i></div>
 <div class="fh-why"><span></span></div>
 <div class="fh-abs">${BASIC.map(skill).join('')}<i class="ara"></i>${TACTIC.map(skill).join('')}<i class="ara"></i>${seal(ULT)}</div>
 <div class="fh-army">
@@ -194,7 +197,7 @@ function anim(el, frames, duration, easing = 'ease-out') {
   const a = el.animate(frames, { duration, easing });
   a.cancel();
   anims.push(a);
-  return { play() { a.cancel(); a.play(); }, stop() { a.cancel(); } };
+  return { play() { a.cancel(); a.play(); }, stop() { a.cancel(); }, sure(ms) { a.effect.updateTiming({ duration: ms }); } };
 }
 
 /** Radyan → hazır dönüş yazısı (yarım derece adım), değişince */
@@ -613,7 +616,7 @@ function word(msg) {
   E.wordAnim.play();
 }
 
-/** İlk yetenekte ya da ilk saldırıda ipuçları kapanır; 3 sn'den az göründüyse görülmüş sayılmaz */
+/** Dövüş (saldırı, kalkan, yara), nişan ya da yetenek başlayınca ipuçları kapanır; 3 sn'den az göründüyse görülmüş sayılmaz */
 function closeTips() {
   const now = performance.now();
   if (now >= tipsUntil) return;
@@ -787,11 +790,26 @@ function onResize() {
 
 // ---------------------------------------------------------------- kare
 
-/** Mızrak omuzdayken: 2 = hatta düşman var */
-function laneState() {
-  const ab = store.config?.heroAbilities?.[HERO]?.spear;
+/** Hangi yeteneğin nişanı açık: 'spear', 'breach' ya da '' */
+const nisanli = () => (fp.c.cast.aiming ? 'spear' : nisan.yarma ? 'breach' : '');
+
+/** Nişan başladı: levha o yeteneğin sözünü ve süresini gösterir. Açılıp kapanırken bir kez yazılır */
+function nisanYaz(id) {
+  if (last.nisan === id) return;
+  last.nisan = id;
+  E.ret.classList.toggle('mizrak', !!id); E.vaz.classList.toggle('on', !!id); root.classList.toggle('nisanda', !!id);
+  if (!id) return;
+  closeTips();
+  E.vaz.dataset.id = id; E.vazTus.textContent = FP_CAPS[id]; E.vazSoz.textContent = BIRAK[id];
+  E.vazSure.sure(id === 'spear' ? (store.config?.heroAbilities?.[HERO]?.spear?.holdMax || 4) * 1000 / (store.timeScale || 1) : NISAN_MS);
+  E.vazSure.play();
+}
+
+/** Nişan açıkken: 2 = hatta düşman var */
+function laneState(id) {
+  const ab = store.config?.heroAbilities?.[HERO]?.[id];
   if (!ab) return 0;
-  const fx = -Math.sin(fp.p.yaw), fz = -Math.cos(fp.p.yaw), w = ab.widthM || 0.9;
+  const fx = -Math.sin(fp.p.yaw), fz = -Math.cos(fp.p.yaw), w = id === 'breach' ? (ab.width || 22) / LX : ab.widthM || 0.9;
   for (let i = 0; i < foeN; i++) {
     const dx = foeX[i] - fp.p.x, dz = foeZ[i] - fp.p.z, along = dx * fx + dz * fz;
     if (along > 0 && along - foeR[i] < ab.rangeM && Math.abs(dx * fz - dz * fx) < w + foeR[i]) return 2;
@@ -832,7 +850,7 @@ function updateUlt(a) {
 
 function updateSkill(a, dt) {
   if (!a.on) return;
-  const busy = fp.c.cast.aiming && a.id === fp.c.cast.id;
+  const busy = a.id === last.nisan;
   if (a.busy !== busy) { a.busy = busy; a.el.classList.toggle('elde', busy); }
   if (fp.c.cd) a.left = fp.c.cd[a.id] || 0;
   else if (a.left > 0) a.left = Math.max(0, a.left - dt);
@@ -861,6 +879,7 @@ function drawEffects() {
     if (k.s !== s) { k.s = s; k.sn.textContent = `${s} sn`; }
     if (k.n !== e.say) { k.n = e.say; k.say.textContent = `${e.say} ${SAYAC[k.id].length > sozEn ? SAYAC_KISA[k.id] : SAYAC[k.id]}`; }
   }
+  if (var_) closeTips();
   cls('etkili', root, 'etkili', var_);
 }
 
@@ -901,7 +920,7 @@ export default {
       bigCv: $('.fh-all canvas'), all: $('.fh-all'), me: $('.fh-me'), meArrow: $('.fh-me svg'), bigLoc: $('.fh-big header span'),
       hp: $('.fh-hp'), hpFill: $('.fh-hp .fill'), hpGhost: $('.fh-hp .ghost'), hpText: $('.fh-hp span'),
       stm: $('.fh-stm'), stmFill: $('.fh-stm .fill'), tips: $('.fh-tips'), lock: $('.fh-lock'), life: $('.fh-life'),
-      range: $('.fh-range'), vaz: $('.fh-vaz'), threat: $('.fh-threat'), wedge: all('.fh-threat path'), bar: $('.fh-abs'), why: $('.fh-why span'), army: $('.fh-army'),
+      range: $('.fh-range'), vaz: $('.fh-vaz'), vazTus: $('.fh-vaz kbd'), vazSoz: $('.fh-vaz span'), threat: $('.fh-threat'), wedge: all('.fh-threat path'), bar: $('.fh-abs'), why: $('.fh-why span'), army: $('.fh-army'),
     };
     comp.cv = document.createElement('canvas');
     comp.g = comp.cv.getContext('2d');
@@ -916,6 +935,7 @@ export default {
     E.xAnim = anim(E.x, [{ opacity: 1, transform: 'scale(1.35)' }, { opacity: 1, transform: 'scale(.95)', offset: 0.25 }, { opacity: 1, transform: 'scale(1)', offset: 0.6 }, { opacity: 0, transform: 'scale(1)' }], 420);
     E.parAnim = anim($('.fh-par'), [{ opacity: 1, transform: 'scale(.55)' }, { opacity: 1, transform: 'scale(1.1)', offset: 0.35 }, { opacity: 0, transform: 'scale(1.5)' }], 520);
     E.wordAnim = anim(E.word, [{ opacity: 0, transform: 'translateY(.4em)' }, { opacity: 1, transform: 'none', offset: 0.12 }, { opacity: 1, transform: 'none', offset: 0.7 }, { opacity: 0, transform: 'none' }], 1100, 'linear');
+    E.vazSure = anim($('.fh-vaz .dmr i'), [{ transform: 'none' }, { transform: 'translateX(-100%)' }], NISAN_MS, 'linear');
     E.nopeAnim = anim($('.fh-stm .nope'), [{ opacity: 1 }, { opacity: 0 }, { opacity: 0.8 }, { opacity: 0 }], 500, 'linear');
     E.shAnim = anim($('.fh-ret .sh'), [{ opacity: 1, transform: 'scale(1.3)' }, { opacity: 1, transform: 'none' }], 200);
     E.whyAnim = anim($('.fh-why'), [{ opacity: 1 }, { opacity: 1, offset: 0.75 }, { opacity: 0 }], 1700, 'linear');
@@ -1003,6 +1023,7 @@ export default {
     wD.fill(1e9); drawThreat();
     for (const q of dangers) { q.until = -1; q.unit = null; if (q.on) { q.on = false; q.el.classList.remove('on'); } }
     E.ult.u = -1; E.ult.el.classList.remove('dolu');
+    nisanYaz('');
     cls('kisa', E.tips, 'kisa', seen > 0);
     for (const r of rows) { r.at = r.slot = -1; r.el.style.opacity = '0'; }
     cls('tips', E.tips, 'on', false);
@@ -1012,7 +1033,7 @@ export default {
       on('block', () => E.shAnim.play()),
       on('parry', () => { E.parAnim.play(); word('Savuşturma!'); }),
       on('exhausted', () => { E.nopeAnim.play(); word('Nefesin tükendi'); }),
-      on('denied', onDenied), on('event', onEvent), on('ability', closeTips), on('swing', closeTips),
+      on('denied', onDenied), on('event', onEvent), on('ability', closeTips), on('swing', closeTips), on('hurt', closeTips),
     ];
   },
 
@@ -1105,10 +1126,9 @@ export default {
     if (wedges) turn('threat', E.threat, p.yaw);
 
     // Nişan: hedef var, menzil dışı, kalkan açık, sersem
-    const spear = c.cast.aiming, aim = spear ? laneState() : aimState();
-    cls('mizrak', E.ret, 'mizrak', spear);
-    cls('vaz', E.vaz, 'on', spear);
-    cls('nisan', root, 'nisanda', spear);
+    const nis = nisanli(), aim = nis ? laneState(nis) : aimState();
+    nisanYaz(nis);
+    if (c.block) closeTips();
     cls('guard', E.ret, 'guard', c.block);
     cls('foe', E.ret, 'foe', aim === 2);
     cls('far', E.ret, 'far', aim === 1);

@@ -209,7 +209,7 @@ export const RECIPES = {
 
   doom: {
     feel: [
-      [0, 'darken', { k: 0.8, hold: 1 }],
+      [0, 'darken', { k: 0.36, hold: 1 }],
       [0, 'rumble', { k: 0.3, life: 1.1 }],
       [0, 'dust', { n: 12, m: 1.8, spread: 0.9, out: -0.6, up: 0.9, size: 0.7, life: 1.2, k: 0.7 }],
       [0.35, 'tip', { hold: 1, dur: 1, color: C.bolt }],

@@ -41,10 +41,12 @@ if (ek.x > 0.0) {                                          // kumaş: direkten u
   transformed.y += ek.x * uRuz.y * 0.05 * sin(uRuz.x * 3.1 + f);
 }`;
 const FRAG_BAS = /* glsl */`#include <common>
-uniform vec4 uEnvP, uRuz; uniform sampler2D uMaske; varying vec3 vWp; varying vec4 vEk; vec4 eM;
+uniform vec4 uEnvP, uRuz;                                  // uEnvP: gece, kar, ıslak, ekran soldurması
+ uniform sampler2D uMaske; varying vec3 vWp; varying vec4 vEk; vec4 eM;
 float pH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float pN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(pH(i), pH(i + vec2(1, 0)), f.x), mix(pH(i + vec2(0, 1)), pH(i + vec2(1)), f.x), f.y); }
-vec3 kor(float h) { h = max(h, 0.0); return h * (vec3(1.10, 0.150, 0.012) + h * (vec3(1.0, 0.40, 0.045) + h * vec3(0.35, 0.42, 0.22))); }`;
+vec3 kor(float h) { h = max(h, 0.0); return h * (vec3(1.10, 0.150, 0.012) + h * (vec3(1.0, 0.40, 0.045) + h * vec3(0.35, 0.42, 0.22))); }
+vec3 diri(vec3 e) { return max(e * (1.0 + 1.2 * uEnvP.w) - dot(e, vec3(0.2126, 0.7152, 0.0722)) * 1.4 * uEnvP.w, 0.0); }      // dünya solarken (post.fade) kor solmaz`;
 const FRAG_ISI = /* glsl */`#include <emissivemap_fragment>
 {
   float a = abs(vColor.a), ns = pN(vWp.xz * 7.0 + vec2(vWp.y * 5.0, -uRuz.x * 1.6)), gece = uEnvP.x;
@@ -57,7 +59,7 @@ const FRAG_ISI = /* glsl */`#include <emissivemap_fragment>
     totalEmissiveRadiance += (vec3(1.0, 0.74, 0.42) * (0.10 + 0.55 * eM.g) + vec3(0.30, 0.26, 0.20) * metalnessFactor) * vur * vur;
     totalEmissiveRadiance += diffuseColor.rgb * (0.05 * eM.r + 0.085 * (1.0 - 0.7 * gece)) * vec3(1.0, 0.93, 0.80);      // güneşe sırtını veren yüz de okunur (yerden seken ışık)
   } else {
-    totalEmissiveRadiance += kor(eM.g * a * (0.72 + 0.56 * ns)) * mix(1.0, 0.70, gece);
+    totalEmissiveRadiance += diri(kor(eM.g * a * (0.72 + 0.56 * ns))) * mix(1.0, 0.70, gece);
     totalEmissiveRadiance += diffuseColor.rgb * eM.r * (0.06 + 0.10 * gece);
   }
   totalEmissiveRadiance *= mix(vec3(1.0), vec3(1.0, 0.74, 0.50), gece);                              // gece gözü rengi soldurur: kor doygun kalsın
@@ -298,7 +300,7 @@ export async function createEsya(ctx, load) {
   }
   function update() {
     if (canli) oynat(Math.min(0.05, fp.dt));
-    if (say) { const e = fp.env; U.uEnvP.value.set(e.night, e.snow, e.wet ?? e.rain, 0); U.uRuz.value.x = (fp.now / 1000) % 3600; U.uRuz.value.y = 0.55 + 0.75 * e.wind; }
+    if (say) { const e = fp.env; U.uEnvP.value.set(e.night, e.snow, e.wet ?? e.rain, ctx.post?.fade || 0); U.uRuz.value.x = (fp.now / 1000) % 3600; U.uRuz.value.y = 0.55 + 0.75 * e.wind; }
   }
   function temizle() { for (let k = 0; k < ACT; k++) bitir(k); for (let i = 0; i < CAP; i++) birak(i); gonder(); }
   /** Isıtma: her parçadan bir tane, kameranın önünde nokta kadar */

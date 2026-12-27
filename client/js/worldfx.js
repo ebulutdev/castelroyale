@@ -437,6 +437,12 @@ export class QuadGfx extends Base {
 
 // ---------------------------------------------------------------- dokulu efekt katmanı
 
+/**
+ * Çizim yazmacı: sıcak döngüler sayıları argüman yerine buradan geçirir. V8 satır içine almadığı her çağrıda her ondalık argümanı ve dönen değeri
+ * yığında kutular: aynı anda sekiz kıyamette karede 65 KB çöp. YZ[0..3] boya(): saydamlık, ısı, aşınma, x · YZ[4..8] dikB(), klipB(), golgeB()…: x, y, boy, dikey, dönüş
+ */
+export const YZ = new Float64Array(16);
+
 /** Dörtgenin boyanma biçimi (gölgelendiricideki dal) */
 export const FX = Object.freeze({ ESYA: 0, TOZ: 1, ISIK: 2, CATLAK: 3, KOR: 4, LEKE: 5, ALAN: 6, SINIR: 7, HAT: 8, DUZ: 9, ATES: 10,
   KABART: 11,      // ışık alan parça (kus_yer): güneş, gök, gece, kar; isi = korun parlaklığı, asinma = ufalanma (1: komutanın önünde incelir)
@@ -445,7 +451,10 @@ export const FX = Object.freeze({ ESYA: 0, TOZ: 1, ISIK: 2, CATLAK: 3, KOR: 4, L
   KARA: 14,        // yumuşak koyu elips: havadaki parçanın gölgesi, çukur. x: kenar sertliği
   DALGA: 15,       // otu tarayan basınç dalgası (dalga())
   KIVIL: 16,       // kızgın kıvılcım çizgisi (alan())
-  CIK: 17 });      // topraktan çıkan / toprağa batan kabartma (cik())
+  CIK: 17,         // topraktan çıkan / toprağa batan kabartma (cik())
+  YER: 18,         // yere yatan kabartma (yerde(), yol() kendisi seçer): suyun üstünde kesilir
+  SU: 19,          // toz ve fışkıran toprak klipleri, su sıçraması olarak
+  KILIC: 20 });    // kılıç savuruşu ve pençe izi (kilic())
 
 const FX_STEP = 8;                            // köşe: x, y · u, v · u2, v2 · ayar (4 bayt) · renk (4 bayt)
 const FX_VS = `
@@ -473,7 +482,7 @@ precision highp float;
 #else
 precision mediump float;
 #endif
-uniform sampler2D uMainSampler[5];   // 0 madde, 1 ışık, 2 çatlak, 3 kabartma (alfa çarpılmış), 4 kabartma normali (B: 0..0,5 metal, 0,5..1 kor)
+uniform sampler2D uMainSampler[6];   // 0 madde, 1 ışık, 2 çatlak, 3 kabartma (alfa çarpılmış), 4 kabartma normali (B: 0..0,5 metal, 0,5..1 kor), 5 su derinliği (su.js)
 uniform vec2 uGun;                   // güneş ve gök payı
 uniform vec4 uOrtam;                 // gece ve hava çarpanı; w: kar
 uniform vec2 uIsik;                  // ışığın örtücülüğü (açık zeminde alev beyaza yanmasın), zaman
@@ -481,8 +490,14 @@ varying vec4 vUv;                    // iki karenin yeri (LEKE, ALAN: −1..1)
 varying vec4 vAyar;                  // kareler arası geçiş, ısı (0..2), aşınma, biçim
 varying vec4 vRenk;
 varying vec3 vYer;                   // dünyadaki yeri; z: 1/yakınlık
+uniform vec4 uSuMap; uniform vec3 uSuB;       // haritanın yeri · x: derinlik geldi mi, y: donmuş göl, z: katman yerde mi
 uniform vec4 uKah0, uKah1, uKah2, uKah3;      // yetenek kullanan komutanların gövdesi: merkez, 1/yarı en, açıklık. Işık ve toz orada incelir, silueti okunur
 float ac(vec4 k) { return 1.0 - k.w * (1.0 - smoothstep(0.55, 1.15, length((vYer.xy - k.xy) * k.z * vec2(1.0, 0.8)))); }
+float su() {                                  // 0 kara, 1 su: kıyı çizgisi karodaki suyla aynı dokudan
+  if (uSuB.x < 0.5) return 0.0;
+  vec4 g = texture2D(uMainSampler[5], (vYer.xy / vec2(67.88, 48.0) - vec2(0.0, 0.85) - uSuMap.xy) * uSuMap.zw);
+  return smoothstep(-0.12, 0.05, 1.55 - g.r * 2.2) * (1.0 - uSuB.y * (1.0 - g.g));
+}
 float hs(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float gurultu(vec2 p) { vec2 i = floor(p), f = p - i; f *= f * (3.0 - 2.0 * f); return mix(mix(hs(i), hs(i + vec2(1.0, 0.0)), f.x), mix(hs(i + vec2(0.0, 1.0)), hs(i + 1.0), f.x), f.y); }
 const vec3 GUNES = vec3(-0.607, 0.231, 0.760);
@@ -500,8 +515,10 @@ vec3 kizil(float h) { return mix(mix(vec3(0.42, 0.045, 0.0), vec3(1.0, 0.34, 0.0
 void main() {
   float bicim = floor(vAyar.w * 255.0 + 0.5), isi = vAyar.y * 2.0, a = vRenk.a;
   vec4 c = vec4(0.0);
-  bool cikan = bicim > 16.5; if (cikan) bicim = 11.0;
-  if ((bicim > 0.5 && bicim < 10.5) || vAyar.z > 0.99) a *= ac(uKah0) * ac(uKah1) * ac(uKah2) * ac(uKah3);      // eşya (kalkan, sancak) incelmez, savrulan taş incelir (aşınma 1)
+  // Yerdeki iz (yarık, krater, oluk, ezik ot, gölge) kıyıda biter; tehlike sınırı ve ışık suyun üstünde de görünür
+  bool yerde = (bicim > 2.5 && bicim < 4.5) || (bicim > 17.5 && bicim < 18.5) || (bicim > 9.5 && bicim < 10.5 && abs(vAyar.z - 0.5) < 0.05) || (uSuB.z > 0.5 && (bicim < 0.5 || (bicim > 12.5 && bicim < 14.5)));
+  bool cikan = bicim > 16.5 && bicim < 17.5, islak = bicim > 18.5 && bicim < 19.5; if (cikan || (bicim > 17.5 && bicim < 18.5)) bicim = 11.0; else if (islak) bicim = 1.0;
+  if ((bicim > 0.5 && bicim < 10.5) || (vAyar.z > 0.99 && bicim < 19.5)) a *= ac(uKah0) * ac(uKah1) * ac(uKah2) * ac(uKah3);      // eşya (kalkan, sancak) incelmez, savrulan taş incelir (aşınma 1)
   if (bicim < 1.5) {                 // madde: eşya ya da toz
     c = mix(texture2D(uMainSampler[0], vUv.xy), texture2D(uMainSampler[0], vUv.zw), vAyar.x);
     float asin0 = bicim < 0.5 ? 0.0 : vAyar.z * 0.9;                // eşya aşınmaz
@@ -510,6 +527,7 @@ void main() {
     vec3 r = c.rgb * vRenk.rgb;
     if (bicim < 0.5) r *= 1.18;
     else r = mix(r, min(vec3(c.a), l * vec3(1.42, 1.5, 1.6)), uOrtam.w * 0.72);          // karda kalkan toz kardır
+    if (islak) { float ic = smoothstep(0.10, 0.62, l / max(c.a, 0.02)); c.a *= 0.86; r = mix(vec3(0.42, 0.60, 0.66), vec3(0.95, 1.0, 1.02), ic) * c.a; }                 // savrulan su: içi köpük beyazı, kenarı deniz rengi
     c = vec4(min(vec3(c.a) * 1.15, r * uOrtam.rgb + isi * vec3(1.0, 0.40, 0.09) * (0.12 * c.a + 0.95 * l)), c.a) * a;   // alevin yakınındaki toz alttan ısınır
   } else if (bicim < 2.5) {          // ışık. isi 2: alev — üst üste binince toplanıp beyaza yanmaz, öndeki dil arkadakini örter, koyu kenarı kalır
     vec3 r = mix(texture2D(uMainSampler[1], vUv.xy).rgb, texture2D(uMainSampler[1], vUv.zw).rgb, vAyar.x) * vRenk.rgb;
@@ -616,11 +634,39 @@ void main() {
     float gun = 0.84 + 0.30 * dot(u, vec2(-0.93, 0.36)) * uGun.x; if (!tam) gun = max(gun, 1.0); float ic = tam ? smoothstep(0.35, 1.3, d * vUv.z) : smoothstep(0.10, 0.55, d * vUv.z), par = tepe * (0.30 + 0.70 * s) * (0.45 + 0.85 * orta) * gun * ic;
     float kara = (cukur * (0.22 + 0.40 * (1.0 - s)) + on * 0.42) * (0.6 + 0.6 * orta) * ic * (tam ? 1.0 : 1.45);
     vec3 sirt = vRenk.rgb * uOrtam.rgb * (0.55 + 0.45 * uGun.x); sirt += gece * vec3(0.30, 0.37, 0.50) * (0.5 + 0.5 * vRenk.rgb);          // gece sırtı ay ışığı çizer
+    float suda = su();
+    if (suda > 0.003) {                // suda ot yatmaz: ince köpük sırtı koşar
+      float tel = smoothstep(0.34, 0.70, gurultu(y * vec2(5.0, 7.0) + u * 3.0) * 0.6 + gurultu(y * 13.0) * 0.4), k = smoothstep(0.10, -0.06, e) * smoothstep(-0.62, -0.10, e) * ac * ic;
+      par = mix(par, k * tel * 0.62, suda); kara *= 1.0 - 0.75 * suda; sirt = mix(sirt, vec3(0.88, 0.96, 0.98) * uOrtam.rgb, suda);
+    }
     c = vec4(min(vec3(1.0), sirt * par), clamp(par * 0.62 + kara * 0.62, 0.0, 1.0)) * a;
+  } else if (bicim > 19.5) {         // kılıç ve pençe. vUv.xy: savuruş düzlemi (−1..1), z: tür (0 kılıç, 1 pençe) + tohum; x: savuruşun yeri, asinma: sönüş
+    vec2 q = vUv.xy; float p = vAyar.x, son = 1.0 - vAyar.z, toh = floor(vUv.z), pay = uOrtam.g * 0.55 + 0.45;
+    if (vUv.w < 0.5) {
+      // Namlunun ucu yay çizer: iki ucu da sivrilen, ortası dolgun çelik iz. Dış kenar bilenmiş ağız, içi namlunun süpürdüğü ince teller; başında kısa bir çakış
+      float r = length(q), aci = atan(q.y, q.x), bas = mix(-1.55, 1.30, p), geri = bas - aci, boy = mix(0.45, 2.15, smoothstep(0.0, 0.6, p)), g = geri / boy, ic = step(0.0, g) * step(g, 1.0);
+      g = clamp(g, 0.0, 1.0); float karn = sin(3.14159 * pow(g, 0.62)), en = 0.012 + 0.34 * karn * mix(0.45, 1.0, son), dis = 0.94 - 0.03 * g, e = (dis - r) / en;
+      float tel = gurultu(vec2(r * 38.0 + toh, aci * 1.1)) * 0.6 + gurultu(vec2(r * 95.0, aci * 1.8 + toh)) * 0.4, govde = smoothstep(-0.04, 0.06, e) * smoothstep(1.0, 0.0, e) * ic;
+      float ort = clamp(govde * (0.28 + 0.85 * tel) * mix(1.0, 0.35, g) * 0.92, 0.0, 1.0), agiz = exp(-pow((e - 0.09) * 9.0, 2.0)) * ic * karn * pow(1.0 - g, 0.9) * (0.55 + 0.45 * tel);
+      vec3 celik = mix(vec3(0.25, 0.30, 0.37), vec3(0.74, 0.81, 0.90), smoothstep(0.32, 0.80, tel) * (1.0 - 0.6 * g)) * pay;
+      vec2 u = q - 0.92 * vec2(cos(bas), sin(bas)); float cakis = exp(-dot(u, u) * 90.0) * smoothstep(1.0, 0.75, p), isil = clamp(agiz * 0.85 + cakis * 0.7, 0.0, 1.0);
+      c = vec4(min(vec3(1.0), celik * ort + vec3(1.0, 0.97, 0.90) * isil * mix(1.0, pay, 0.7)), max(ort, isil * 0.7)) * a * son;
+    } else {                         // üç pençe: soldan sağa yırtılır; dibi koyu, kenarı taze kan
+      float ort = 0.0, dip = 0.0, uc = 0.0, pu = 0.0;
+      for (int i = 0; i < 3; i++) {
+        float f = float(i) - 1.0, by = f * 0.36 + 0.20 * (1.0 - q.x * q.x) - 0.10 + 0.03 * sin(q.x * 7.0 + f * 2.0 + toh), u = (q.x + 0.92 - abs(f) * 0.10) / 1.76, bas = p * 1.12 - 0.05 * f - 0.05;
+        float v = smoothstep(0.0, 0.30, u) * smoothstep(1.0, 0.62, u), w = (0.085 - 0.018 * abs(f)) * v * (0.85 + 0.3 * gurultu(vec2(q.x * 9.0, f + toh))) + 0.001, d = abs(q.y - by) / w, acik = smoothstep(0.02, -0.05, u - bas) * step(0.0, u) * step(u, 1.0);
+        ort = max(ort, smoothstep(1.0, 0.72, d) * acik * v); dip = max(dip, smoothstep(0.62, 0.15, d) * acik * v);
+        pu = max(pu, exp(-pow((d - 0.86) * 4.0, 2.0)) * step(q.y, by) * acik * v); uc = max(uc, exp(-pow((u - bas + 0.05) * 11.0, 2.0)) * smoothstep(1.2, 0.2, d) * v * acik);
+      }
+      vec3 r = mix(vec3(0.50, 0.045, 0.030), vec3(0.085, 0.012, 0.010), dip) * pay + vec3(0.85, 0.36, 0.26) * pu * 0.55 * son + vec3(1.0, 0.94, 0.84) * uc * smoothstep(1.0, 0.8, p);
+      float al = max(ort, uc * 0.9); c = vec4(min(vec3(1.0), r) * al, al) * a * min(1.0, son * 1.7);
+    }
   } else {                           // kıvılcım: başı (vUv.x = 1) beyaza yakın, kuyruğu soğuk
     float y = 1.0 - vUv.y * vUv.y, f = y * y * smoothstep(0.0, 0.85, vUv.x) * smoothstep(1.0, 0.93, vUv.x);
     c = vec4(kizil(clamp(f * isi, 0.0, 1.0)) * f * 1.25, f * 0.7) * a;
   }
+  if (yerde && c.a + c.r > 0.002) c *= 1.0 - su();
   if (c.a + c.r + c.g + c.b < 0.004) discard;
   gl_FragColor = c;
 }`;
@@ -654,6 +700,7 @@ export class FxDoku {
   constructor(scene, metre, yarim) {
     this.R = scene.renderer; this.metre = metre; this.yarim = yarim;
     this.klip = null; this.tex = [null, null, null, null, null]; this.hazir = false; this.bitti = !this.R.gl;
+    this.su = { webGLTexture: null }; this.suMap = new Float32Array([0, 0, 1e-6, 1e-6]);      // su derinliği: dokusu su.js'in, burada yalnız ödünç
     if (this.bitti) return;
     this._geri = () => { this.hazir = false; this._yukle(); };             // ekran kartı bağlantısı geri geldi: dokular boş kuruldu
     this.R.on('restorewebgl', this._geri);
@@ -732,6 +779,7 @@ export class FxGfx extends Base {
     super(scene);
     this.doku = doku; this.n = 0; this.V = null;
     this.ortam = new Float32Array([1, 1, 1, 0]); this.isik = new Float32Array([0.3, 0]); this.gun = new Float32Array([0.85, 0.55]);
+    this.suB = new Float32Array([0, 0, 0]);   // su: derinlik geldi mi, donmuş göl, katman yerde mi (suyun üstündeki iz kesilir)
     this.kah = new Float32Array(16); this.kahSil();
     this.C = new Uint32Array(3);              // renk, ikinci uç rengi, ayar
     this.D = new Float64Array(16);            // sıradaki dörtgen (_yaz)
@@ -755,6 +803,14 @@ export class FxGfx extends Base {
 
   /** Renk ve saydamlık; a1 verilirse dörtgenin ikinci ucu (serit) farklı saydamlıktadır */
   renk(rgb, a, a1 = a) { this.C[0] = tint(rgb, a); this.C[1] = tint(rgb, a1); return this; }
+
+  /** renk() + ayar(), sayılar yazmaçtan: YZ[0] saydamlık, YZ[1] ısı, YZ[2] aşınma, YZ[3] x */
+  boya(rgb, bicim) {
+    const C = this.C, a = YZ[0], b = YZ[1], c = YZ[2], d = YZ[3];
+    C[0] = C[1] = ((a <= 0 ? 0 : a >= 1 ? 255 : a * 255 | 0) << 24) | rgb;
+    C[2] = (bicim << 24) | ((c <= 0 ? 0 : c >= 1 ? 255 : c * 255 | 0) << 16) | ((b <= 0 ? 0 : b >= 2 ? 255 : b * 127.5 | 0) << 8) | (d <= 0 ? 0 : d >= 1 ? 255 : d * 255 | 0);
+    return this;
+  }
 
   /** Biçim, ısı (0..2), aşınma (0..1), kareler arası geçiş ya da biçimin kendi değeri (0..1) */
   ayar(bicim, isi = 0, asinma = 0, x = 0) {
@@ -781,22 +837,37 @@ export class FxGfx extends Base {
   }
 
   /** Klibin f. karesi (ondalık: iki kare harmanlanır). (x, y) yerdeki merkez, s boy çarpanı, sy dikey ek çarpan, don: dönüş (radyan) */
-  klip(c, f, x, y, s, sy = 1, ayna = false, don = 0, dongu = false) {
+  klip(c, f, x, y, s, sy = 1, ayna = false, don = 0, dongu = false) { const Y = YZ; Y[3] = f; Y[4] = x; Y[5] = y; Y[6] = s; Y[7] = sy; Y[8] = don; return this.klipB(c, ayna, dongu); }
+
+  /** klip(), sayılar yazmaçtan: YZ[3] kare, YZ[4..8] x, y, s, sy, don */
+  klipB(c, ayna, dongu) {
+    const f = YZ[3], s = YZ[6], sy = YZ[7], don = YZ[8];
     let i = Math.floor(f), m = f - i, j = i + 1;
     if (dongu) { i = ((i % c.n) + c.n) % c.n; j = (i + 1) % c.n; } else { if (i >= c.n - 1) { i = c.n - 1; m = 0; } else if (i < 0) { i = 0; m = 0; } j = Math.min(c.n - 1, i + 1); }
     this.C[2] = ((this.C[2] & 0xffffff00) | (m * 255)) >>> 0;
-    const kx = c.k * s, ky = kx * sy, l = (ayna ? c.ax - c.fw : -c.ax) * kx, r = l + c.fw * kx, t = -c.ay * ky, b = t + c.fh * ky;
-    const e = i * 4, g = j * 4, U = c.uv, u0 = ayna ? U[e + 2] : U[e], u1 = ayna ? U[e] : U[e + 2], p0 = ayna ? U[g + 2] : U[g], p1 = ayna ? U[g] : U[g + 2];
-    if (!don) { const D = this.D; D[0] = x + l; D[1] = y + t; D[2] = x + r; D[3] = y + t; D[4] = x + r; D[5] = y + b; D[6] = x + l; D[7] = y + b; D[8] = u0; D[9] = U[e + 1]; D[10] = u1; D[11] = U[e + 3]; D[12] = p0; D[13] = U[g + 1]; D[14] = p1; D[15] = U[g + 3]; this._yaz(); return this; }
+    const kx = c.k * s, ky = kx * sy, l = (ayna ? c.ax - c.fw : -c.ax) * kx, t = -c.ay * ky, e = i * 4, g = j * 4, U = c.uv, D = this.D;
+    D[8] = ayna ? U[e + 2] : U[e]; D[9] = U[e + 1]; D[10] = ayna ? U[e] : U[e + 2]; D[11] = U[e + 3];
+    D[12] = ayna ? U[g + 2] : U[g]; D[13] = U[g + 1]; D[14] = ayna ? U[g] : U[g + 2]; D[15] = U[g + 3];
+    this._kose(l, l + c.fw * kx, t, t + c.fh * ky, don);
+    return this._yaz();
+  }
+
+  /** Dönen dikdörtgenin köşeleri: dibi YZ[4], YZ[5]'te */
+  _kose(l, r, t, b, don) {
+    const D = this.D, x = YZ[4], y = YZ[5];
+    if (!don) { D[0] = D[6] = x + l; D[1] = D[3] = y + t; D[2] = D[4] = x + r; D[5] = D[7] = y + b; return; }
     const C = Math.cos(don), S = Math.sin(don);
-    const D = this.D; D[0] = x + l * C - t * S; D[1] = y + l * S + t * C; D[2] = x + r * C - t * S; D[3] = y + r * S + t * C; D[4] = x + r * C - b * S; D[5] = y + r * S + b * C; D[6] = x + l * C - b * S; D[7] = y + l * S + b * C; D[8] = u0; D[9] = U[e + 1]; D[10] = u1; D[11] = U[e + 3]; D[12] = p0; D[13] = U[g + 1]; D[14] = p1; D[15] = U[g + 3]; this._yaz();
-    return this;
+    D[0] = x + l * C - t * S; D[1] = y + l * S + t * C; D[2] = x + r * C - t * S; D[3] = y + r * S + t * C; D[4] = x + r * C - b * S; D[5] = y + r * S + b * C; D[6] = x + l * C - b * S; D[7] = y + l * S + b * C;
   }
 
   /** Dokusuz elips: LEKE ya da ALAN (−1..1) */
-  elips(x, y, rx, ry, tohum = 0) {
-    const D = this.D; D[0] = x - rx; D[1] = y - ry; D[2] = x + rx; D[3] = y - ry; D[4] = x + rx; D[5] = y + ry; D[6] = x - rx; D[7] = y + ry; D[8] = -1; D[9] = -1; D[10] = 1; D[11] = 1; D[12] = tohum; D[13] = tohum; D[14] = tohum; D[15] = tohum; this._yaz();
-    return this;
+  elips(x, y, rx, ry, tohum = 0) { const Y = YZ; Y[4] = x; Y[5] = y; Y[6] = rx; Y[7] = ry; Y[8] = tohum; return this.elipsB(); }
+
+  /** elips(), sayılar yazmaçtan: YZ[4..8] x, y, rx, ry, tohum */
+  elipsB() {
+    const D = this.D, x = YZ[4], y = YZ[5], rx = YZ[6], ry = YZ[7];
+    D[0] = D[6] = x - rx; D[1] = D[3] = y - ry; D[2] = D[4] = x + rx; D[5] = D[7] = y + ry; D[8] = D[9] = -1; D[10] = D[11] = 1; D[12] = D[13] = D[14] = D[15] = YZ[8];
+    return this._yaz();
   }
 
   /** Yer yarığı (vfx_crack.webp); ax, ay: ayna (±1) */
@@ -819,26 +890,38 @@ export class FxGfx extends Base {
   // ---- Işık alan parçalar (kus_yer): ayar(FX.KABART | FX.TAKIM | FX.GOLGE, isi, asinma) çağrısından sonra ----
 
   /** Yere yatan parça, çapası (x, y)'de, yon'e dönük (metre uzayında radyan; dokunun sağı yöne bakar). boy boyuna, en enine çarpan */
-  yerde(c, x, y, boy, yon = 0, en = boy, kare = 0) {
+  yerde(c, x, y, boy, yon = 0, en = boy, kare = 0) { const Y = YZ; Y[4] = x; Y[5] = y; Y[6] = boy; Y[7] = en; Y[8] = yon; return this.yerdeB(c, kare); }
+
+  /** yerde(), sayılar yazmaçtan: YZ[4..8] x, y, boy, en, yon */
+  yerdeB(c, kare) {
+    const x = YZ[4], y = YZ[5], boy = YZ[6], en = YZ[7], yon = YZ[8];
+    this.C[2] = ((this.C[2] & 0x00ffff00) | (FX.YER << 24)) >>> 0;
     const C = Math.cos(yon), S = Math.sin(yon), kx = c.k * boy, ky = c.k * en, l = -c.ax * kx, r = l + c.fw * kx, t = -c.ay * ky, b = t + c.fh * ky, e = kare * 4, U = c.uv;
     const D = this.D; D[0] = x + C * l - S * t; D[1] = y + (S * l + C * t) * DIKEY; D[2] = x + C * r - S * t; D[3] = y + (S * r + C * t) * DIKEY; D[4] = x + C * r - S * b; D[5] = y + (S * r + C * b) * DIKEY; D[6] = x + C * l - S * b; D[7] = y + (S * l + C * b) * DIKEY; D[8] = U[e]; D[9] = U[e + 1]; D[10] = U[e + 2]; D[11] = U[e + 3]; D[12] = C; D[13] = S; D[14] = C; D[15] = S; this._yaz();
     return this;
   }
 
   /** Dikilen parçanın bir karesi, dibi (x, y)'de. s boy, sy dikey ek çarpan, don: dipten eğilme (radyan) */
-  dik(c, kare, x, y, s, sy = 1, ayna = false, don = 0) {
+  dik(c, kare, x, y, s, sy = 1, ayna = false, don = 0) { const Y = YZ; Y[4] = x; Y[5] = y; Y[6] = s; Y[7] = sy; Y[8] = don; return this.dikB(c, kare, ayna); }
+
+  /** dik(), sayılar yazmaçtan: YZ[4..8] x, y, s, sy, don */
+  dikB(c, kare, ayna) {
     this.C[2] = ((this.C[2] & 0xffffff00) | (ayna ? 255 : 0)) >>> 0;
-    const kx = c.k * s, ky = kx * sy, l = (ayna ? c.ax - c.fw : -c.ax) * kx, r = l + c.fw * kx, t = -c.ay * ky, b = t + c.fh * ky, e = (kare < 0 ? 0 : kare >= c.n ? c.n - 1 : kare | 0) * 4, U = c.uv, u0 = ayna ? U[e + 2] : U[e], u1 = ayna ? U[e] : U[e + 2];
-    if (!don) { const D = this.D; D[0] = x + l; D[1] = y + t; D[2] = x + r; D[3] = y + t; D[4] = x + r; D[5] = y + b; D[6] = x + l; D[7] = y + b; D[8] = u0; D[9] = U[e + 1]; D[10] = u1; D[11] = U[e + 3]; D[12] = 1; D[13] = 0; D[14] = 1; D[15] = 0; this._yaz(); return this; }
-    const C = Math.cos(don), S = Math.sin(don);
-    const D = this.D; D[0] = x + l * C - t * S; D[1] = y + l * S + t * C; D[2] = x + r * C - t * S; D[3] = y + r * S + t * C; D[4] = x + r * C - b * S; D[5] = y + r * S + b * C; D[6] = x + l * C - b * S; D[7] = y + l * S + b * C; D[8] = u0; D[9] = U[e + 1]; D[10] = u1; D[11] = U[e + 3]; D[12] = C; D[13] = S; D[14] = C; D[15] = S; this._yaz();
-    return this;
+    const don = YZ[8], kx = c.k * YZ[6], ky = kx * YZ[7], l = (ayna ? c.ax - c.fw : -c.ax) * kx, t = -c.ay * ky, e = (kare < 0 ? 0 : kare >= c.n ? c.n - 1 : kare | 0) * 4, U = c.uv, D = this.D;
+    D[8] = ayna ? U[e + 2] : U[e]; D[9] = U[e + 1]; D[10] = ayna ? U[e] : U[e + 2]; D[11] = U[e + 3];
+    D[12] = D[14] = don ? Math.cos(don) : 1; D[13] = D[15] = don ? Math.sin(don) : 0;
+    this._kose(l, l + c.fw * kx, t, t + c.fh * ky, don);
+    return this._yaz();
   }
 
   /** Yerden çıkan / yere batan parça: p 0..1 kadarı görünür (tepesi önce). Yer çizgisini gölgelendirici çizer (CIK): düz değil, gövdeyi saran pürüzlü bir yay */
-  cik(c, kare, x, y, s, p, ayna = false) {
+  cik(c, kare, x, y, s, p, ayna = false) { const Y = YZ; Y[4] = x; Y[5] = y; Y[6] = s; Y[7] = p; return this.cikB(c, kare, ayna); }
+
+  /** cik(), sayılar yazmaçtan: YZ[4..7] x, y, s, p */
+  cikB(c, kare, ayna) {
+    const x = YZ[4], y = YZ[5], s = YZ[6], p = YZ[7];
     if (p <= 0) return this;
-    if (p >= 1) return this.dik(c, kare, x, y, s, 1, ayna);
+    if (p >= 1) { YZ[7] = 1; YZ[8] = 0; return this.dikB(c, kare, ayna); }
     this.C[2] = ((this.C[2] & 0x00ffff00) | (FX.CIK << 24) | (ayna ? 255 : 0)) >>> 0;
     const k = c.k * s, w = 0.52 * c.ax * k, acik = p > 0.88 ? (p - 0.88) * 17 : 0, alt = Math.min(c.fh - c.ay, 0.75 * w / k + acik * w / k), gor = Math.min(c.fh, c.ay * p + alt), l = (ayna ? c.ax - c.fw : -c.ax) * k, r = l + c.fw * k, t = -c.ay * k * p, b = t + gor * k, e = kare * 4, U = c.uv, v1 = U[e + 1] + (U[e + 3] - U[e + 1]) * gor / c.fh, W = w * (0.55 + 0.45 * p);
     const D = this.D; D[0] = x + l; D[1] = y + t; D[2] = x + r; D[3] = y + t; D[4] = x + r; D[5] = y + b; D[6] = x + l; D[7] = y + b; D[8] = ayna ? U[e + 2] : U[e]; D[9] = U[e + 1]; D[10] = ayna ? U[e] : U[e + 2]; D[11] = v1; D[12] = l / W; D[13] = -t / W + acik; D[14] = r / W; D[15] = -b / W + acik; this._yaz();
@@ -846,14 +929,19 @@ export class FxGfx extends Base {
   }
 
   /** Dikilen parçanın yere düşen gölgesi (ayar(FX.GOLGE)); boy: yüksekliğin görünen payı; cik: parça batarken yalnız yer üstünde kalanı düşer */
-  golge(c, kare, x, y, s, boy = 1, ayna = false, cik = false) {
-    const k = c.k * s, l = (ayna ? c.ax - c.fw : -c.ax) * k, r = l + c.fw * k, h = c.ay * k * boy, a = (c.fh - c.ay) * k * 0.4 * (cik ? boy : 1), gx = GOLGE_X * h / DIKEY, gy = GOLGE_Y * h, e = (kare >= c.n ? c.n - 1 : kare | 0) * 4, U = c.uv, v1 = cik && boy < 1 ? U[e + 1] + (U[e + 3] - U[e + 1]) * (c.ay * boy + (c.fh - c.ay) * boy) / c.fh : U[e + 3];
-    const D = this.D; D[0] = x + l + gx; D[1] = y + gy; D[2] = x + r + gx; D[3] = y + gy; D[4] = x + r; D[5] = y + a; D[6] = x + l; D[7] = y + a; D[8] = ayna ? U[e + 2] : U[e]; D[9] = U[e + 1]; D[10] = ayna ? U[e] : U[e + 2]; D[11] = v1; D[12] = 1; D[13] = 0; D[14] = 1; D[15] = 0; this._yaz();
-    return this;
+  golge(c, kare, x, y, s, boy = 1, ayna = false, cik = false) { const Y = YZ; Y[4] = x; Y[5] = y; Y[6] = s; Y[7] = boy; return this.golgeB(c, kare, ayna, cik); }
+
+  /** golge(), sayılar yazmaçtan: YZ[4..7] x, y, s, boy */
+  golgeB(c, kare, ayna, cik) {
+    const x = YZ[4], y = YZ[5], boy = YZ[7], k = c.k * YZ[6], l = (ayna ? c.ax - c.fw : -c.ax) * k, r = l + c.fw * k, h = c.ay * k * boy, a = (c.fh - c.ay) * k * 0.4 * (cik ? boy : 1), gx = GOLGE_X * h / DIKEY, gy = GOLGE_Y * h, e = (kare >= c.n ? c.n - 1 : kare | 0) * 4, U = c.uv;
+    const D = this.D; D[0] = x + l + gx; D[1] = y + gy; D[2] = x + r + gx; D[3] = y + gy; D[4] = x + r; D[5] = y + a; D[6] = x + l; D[7] = y + a; D[8] = ayna ? U[e + 2] : U[e]; D[9] = U[e + 1]; D[10] = ayna ? U[e] : U[e + 2];
+    D[11] = cik && boy < 1 ? U[e + 1] + (U[e + 3] - U[e + 1]) * boy : U[e + 3]; D[12] = 1; D[13] = 0; D[14] = 1; D[15] = 0;
+    return this._yaz();
   }
 
   /** Yere döşenen şerit: a'dan b'ye, uçlarda ea ve eb metre enli; (C, S) bütün hattın yönü (parçaların kenarı birleşsin), u0..u1 dokunun payı */
   yol(c, ax, ay, bx, by, ea, eb, u0, u1, C, S) {
+    this.C[2] = ((this.C[2] & 0x00ffff00) | (FX.YER << 24)) >>> 0;
     const M = this.doku.metre * 0.5, nx = S * M, ny = -C * M * DIKEY, U = c.uv, w = U[2] - U[0];
     const D = this.D; D[0] = ax + nx * ea; D[1] = ay + ny * ea; D[2] = bx + nx * eb; D[3] = by + ny * eb; D[4] = bx - nx * eb; D[5] = by - ny * eb; D[6] = ax - nx * ea; D[7] = ay - ny * ea; D[8] = U[0] + w * u0; D[9] = U[1]; D[10] = U[0] + w * u1; D[11] = U[3]; D[12] = C; D[13] = S; D[14] = C; D[15] = S; this._yaz();
     return this;
@@ -868,9 +956,26 @@ export class FxGfx extends Base {
   }
 
   /** Kıvılcım: (x, y) başı, (dx, dy) kuyruğunun yönü ve boyu (piksel), w kalınlığı */
-  kivil(x, y, dx, dy, w) {
-    const l = Math.sqrt(dx * dx + dy * dy) || 1, nx = -dy / l * w * 0.5, ny = dx / l * w * 0.5;
-    return this.alan(x - dx + nx, y - dy + ny, x + nx, y + ny, x - nx, y - ny, x - dx - nx, y - dy - ny);
+  kivil(x, y, dx, dy, w) { const Y = YZ; Y[4] = x; Y[5] = y; Y[6] = dx; Y[7] = dy; Y[8] = w; return this.kivilB(); }
+
+  /** kivil(), sayılar yazmaçtan: YZ[4..8] x, y, dx, dy, w */
+  kivilB() {
+    const x = YZ[4], y = YZ[5], dx = YZ[6], dy = YZ[7], q = YZ[8] * 0.5 / (Math.sqrt(dx * dx + dy * dy) || 1), nx = -dy * q, ny = dx * q, D = this.D;
+    D[0] = x - dx + nx; D[1] = y - dy + ny; D[2] = x + nx; D[3] = y + ny; D[4] = x - nx; D[5] = y - ny; D[6] = x - dx - nx; D[7] = y - dy - ny;
+    D[8] = 0; D[9] = -1; D[10] = 1; D[11] = 1; D[12] = D[13] = D[14] = D[15] = 0;
+    return this._yaz();
+  }
+
+  /**
+   * Kılıç savuruşu (pence: üç pençe izi): tek dörtgen. YZ[0] saydamlık, YZ[2] sönüş, YZ[3] savuruşun yeri 0..1 · YZ[4], YZ[5] merkez
+   * · YZ[6], YZ[7] vuruş yönündeki yarı eksen, YZ[8], YZ[9] savuruş yönündeki yarı eksen (piksel). tohum: tam sayı, teller her vuruşta başka
+   */
+  kilicB(pence, tohum) {
+    YZ[1] = 0; this.boya(0xffffff, FX.KILIC);
+    const x = YZ[4], y = YZ[5], a = YZ[6], b = YZ[7], c = YZ[8], d = YZ[9], D = this.D;
+    D[0] = x - a - c; D[1] = y - b - d; D[2] = x + a - c; D[3] = y + b - d; D[4] = x + a + c; D[5] = y + b + d; D[6] = x - a + c; D[7] = y - b + d;
+    D[8] = -1; D[9] = -1; D[10] = 1; D[11] = 1; D[12] = D[14] = tohum; D[13] = D[15] = pence ? 1 : 0;
+    return this._yaz();
   }
 
   renderCanvas() {}
@@ -882,6 +987,7 @@ export class FxGfx extends Base {
     if (pipe.vertexCount) pipe.flush();       // öteki katmanın ışığı farklıdır
     const o = src.ortam;
     pipe.set4f('uOrtam', o[0], o[1], o[2], o[3]); pipe.set2f('uIsik', src.isik[0], src.isik[1]); pipe.set2f('uGun', src.gun[0], src.gun[1]);
+    const B = src.suB, W = D.suMap; pipe.set3f('uSuB', B[0], B[1], B[2]); pipe.set4f('uSuMap', W[0], W[1], W[2], W[3]);
     const m = Phaser.GameObjects.GetCalcMatrix(src, camera, parentMatrix).calc.matrix;
     const a = m[0], b = m[1], c = m[2], d = m[3], e = m[4], f = m[5], V = src.V, T = src.T, end = src.n * FX_STEP, H = src.kah;
     pipe.set3f('uKam', e, f, 1 / a);
@@ -890,6 +996,7 @@ export class FxGfx extends Base {
       if (pipe.vertexCapacity - pipe.vertexCount < 6) pipe.flush();
       // Doku birimleri gölgelendiricide sabittir: her pakette aynı sırayla bağlanır
       for (let t = 0; t < 5; t++) pipe.setTexture2D(D.tex[t]);
+      pipe.setTexture2D(D.su);
       const room = pipe.vertexCapacity - pipe.vertexCount, stop = Math.min(end, i + (room - room % 6) * FX_STEP), F = pipe.vertexViewF32, U = pipe.vertexViewU32;
       let q = pipe.vertexCount * FX_STEP;
       for (; i < stop; i += FX_STEP, q += FX_STEP) {

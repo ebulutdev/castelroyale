@@ -117,15 +117,13 @@ export function hisSil() {
 
 // ---------------------------------------------------------------- ağır vuruş
 
-/** ev: { a: saldıran, v: kurban } — ikisi de ekrandaki birim kayıtlarıysa uygulanır */
-/** Ağır vuruşun kıvılcımını `carpma` çizer: aynı anda doğan yuvarlak benekler ve düz hilal kalksın */
-function eskiIz(k) {
-  if (!k) return;
-  for (let i = 1; i <= 9; i++) { const s = k.sparks.items[(k.sparks._next - i + k.sparks.cap) % k.sparks.cap]; if (s.live && !s.t && (s.col === 0xffffff || s.col === 0xffe4a0)) k.sparks.drop(s); }
+/** Az önce doğan savuruş ağırdır: namlunun izi büyür, kıvılcımını `carpma` çizer */
+function agirSavur(k) {
   const h = k.slashes.items[(k.slashes._next - 1 + k.slashes.cap) % k.slashes.cap];
-  if (h.live && !h.t && !h.wolf) k.slashes.drop(h);
+  if (h.live && !h.t && !h.wolf) h.agir = true;
 }
 
+/** ev: { a: saldıran, v: kurban } — ikisi de ekrandaki birim kayıtlarıysa uygulanır */
 export function heavyHit(scene, ev) {
   if (scene.cameras.main.zoom < 0.2) return;
   const now = scene.time.now;
@@ -139,7 +137,7 @@ export function heavyHit(scene, ev) {
   if (vic) {
     vic.freezeUntil = now + don;
     tepki(vic, 0, 0.42, (Math.abs(dx) > 0.15 ? Math.sign(dx) : 1) * 0.24 * g, dx * 9 * g, dy * 6 * g, 5 * g, don, FLASH_MS);
-    if (vic.spr.visible && scene._fxKit) { eskiIz(scene._fxKit); scene._fxKit.yetenek.carpma(vic.curX, vic.curY, dx, dy, hero); }
+    if (vic.spr.visible && scene._fxKit) { agirSavur(scene._fxKit); scene._fxKit.yetenek.carpma(vic.curX, vic.curY, dx, dy, hero); }
   }
   if (hero && now - shakeAt > 450) { shakeAt = now; kameraVur(scene, 2.6, dx, dy, 0.2); scene._playSfxThrottled('heavy', 450); }
 }

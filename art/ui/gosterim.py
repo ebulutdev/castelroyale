@@ -622,7 +622,24 @@ def l_deste(sicak=0):
     dikis(dik(182, 220, 12, cy=22), 12, 7, 1.4, 6.5); kose(230, 306, 40, 12, ic=8); giy(plev('kas', [(-34, 158), (34, 158), (28, 134), (0, 126), (-28, 134)][::-1], 5, 2.6, 13), 'tunc', ALTIN, cekic=.5, pas=.35); pkure(0, 144, 18, 6.5, 'celik'); return 241, 320
 
 
-LEVHA = ['levha', 'cerceve', 'cerceve_s', 'kart', 'kayis', 'tus', 'cubuk', 'etiket', 'etiket_s', 'halka', 'ok', 'kor', 'deste', 'rozet', 'sec', 'muhur']
+def l_dugme(sicak=0):
+    """Komut düğmesi: tunç kasnakta kabarık deri (sıcak: kızıl deri, içinde kor çizgi), iki ucunda perçin"""
+    w, h, r = 216, 68, 13; zemin_demir(w + 2, h + 2, r + 1); pderi(w - 14, h - 14, 8, 3, (.135, .026, .010) if sicak else (.052, .021, .0085), dalga=.8, kir=.10, asinma=.35); cita(w, h, r, 6.5, 5, 11, ALTIN if sicak else TUNC)
+    if sicak: q = plev('kor', dik(w, h, r, pay=7), 3, .5, 6, [dik(w, h, r, pay=9.6)]); q.data.materials.append(isima('k', (1, .33, .02), .8))
+    else: dikis(dik(w, h, r, pay=12.5), 10, 6, 1.1, 7)
+    for s in (-1, 1): pkure(s * (w / 2 - 3.6), 0, 11, 4.4, 'celik')
+    return 224, 76
+
+
+def l_plaka(sicak=0):
+    """Asıl komut (yükselt): bütünü dövme tunç, kenarı parlak kordon, dört köşesi perçinli"""
+    w, h, r = 216, 68, 13; zemin_demir(w + 2, h + 2, r + 1); giy(plev('yuz', dik(w - 10, h - 10, 9), 9, 2.4, 2), 'tunc', (.30, .088, .018), cekic=1.0, pas=.45); cita(w, h, r, 6.5, 5, 11, ALTIN)
+    for sx in (-1, 1):
+        for sy in (-1, 1): pkure(sx * (w / 2 - 13), sy * (h / 2 - 13), 9, 3.4, 'celik')
+    return 224, 76
+
+
+LEVHA = ['levha', 'cerceve', 'cerceve_s', 'kart', 'kayis', 'tus', 'cubuk', 'etiket', 'etiket_s', 'halka', 'ok', 'kor', 'deste', 'rozet', 'sec', 'muhur', 'dugme', 'dugme_s', 'plaka']
 def levha_pisir(ad):
     k, _, h = ad.partition('_'); sahne(); MASKE.clear(); w, y = globals()['l_' + k](1 if h == 's' else 0); isiklar(0)
     for o in SC.objects:                              # madalyondan geniş parçada ışık yanda sönmesin: uzaktan ve büyük
@@ -841,7 +858,7 @@ def paketle(ne):
             yaz(Image.fromarray((a.clip(0, 1) * 255).astype(np.uint8)), 'r_' + ad, 82); maske_yaz(Image.open(os.path.join(ARA, f'r_{ad}_m.png')).convert('L').resize((560, 236), Image.LANCZOS), f'r_{ad}_m', yaz)
 
 
-LEVHA_AD = ['levha', 'cerceve', 'cerceve_s', 'kart', 'kayis', 'tus', 'cubuk', 'etiket', 'etiket_s', 'halka', 'ok', 'kor', 'deste', 'rozet', 'sec', 'muhur']
+LEVHA_AD = ['levha', 'cerceve', 'cerceve_s', 'kart', 'kayis', 'tus', 'cubuk', 'etiket', 'etiket_s', 'halka', 'ok', 'kor', 'deste', 'rozet', 'sec', 'muhur', 'dugme', 'dugme_s', 'plaka']
 def maske_yaz(L, ad, yaz):
     from PIL import Image
     o = Image.new('RGBA', L.size, (255, 255, 255, 0)); o.putalpha(L.point([round(255 * (v / 255) ** .6) for v in range(256)])); yaz(o, ad, 60, alpha_quality=70, exact=False)

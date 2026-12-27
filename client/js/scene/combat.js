@@ -4,7 +4,7 @@ import { UnitArt } from '../unitfx.js';
 import { TH2 } from '../iso.js';
 import { sfx, battleSound } from '../sfx.js';
 import { heavyHit, knockCorpse, tickCorpse } from '../battlefeel.js';
-import { QuadGfx, SlotPool } from '../worldfx.js';
+import { QuadGfx, SlotPool, FX, YZ } from '../worldfx.js';
 import { YetenekFx } from './yetenekfx.js';
 import { Nisan } from './nisan.js';
 import { Emir } from './emir.js';
@@ -36,7 +36,7 @@ function kit(scene) {
     g: new QuadGfx(scene, 8501),                 // ok, iz, kıvılcım
     words: new QuadGfx(scene, 8950),             // yüzen yazı: her şeyin üstünde
     arrows: new SlotPool(CAP.arrow, () => ({ kind: 0, x0: 0, y0: 0, x1: 0, y1: 0, arc: 0, t: 0, dur: 0 })),        // kind 0 ok, 1 ateşli ok, 2 kaya
-    slashes: new SlotPool(CAP.slash, () => ({ x: 0, y: 0, ang: 0, wolf: false, t: 0 })),
+    slashes: new SlotPool(CAP.slash, () => ({ x: 0, y: 0, l: 0, ang: 0, wolf: false, agir: false, toh: 0, t: 0 })),
     sparks: new SlotPool(CAP.spark, () => ({ x: 0, y: 0, vx: 0, vy: 0, col: 0, r: 0, t: 0, dur: 0 })),
     texts: new SlotPool(CAP.text, () => ({ x: 0, y: 0, str: '', col: 0, t: 0 })),
     corpses: new SlotPool(CAP.corpse, () => ({ spr: null, t: 0, kx: 0, ky: 0, x0: 0, y0: 0 })),
@@ -44,6 +44,7 @@ function kit(scene) {
     koruma: new Koruma(scene),                   // etki altındaki askerler: kalkan, nara, boru, şifa
     emir: new Emir(scene),                       // emir ve hamle gösterimi, toplanma sancağı
     nisan: new Nisan(scene),                     // yetenek nişanı
+    vurusNo: 0,                                  // savuruşun tohumu: her iz başka
     strikers: [],                                                                                                  // vuruş klibi darbeye kilitli birimler
   };
   const ev = scene.events, clear = () => { k.g.clear(); k.yetenek.silKare(); k.koruma.sil(); k.emir.sil(); k.nisan.sil(); }, tick = (_, delta) => { paceStrikes(k, scene.time.now); dropUnnamed(scene); drawFx(scene, k, Math.min(0.05, delta / 1000)); };
@@ -107,6 +108,42 @@ function paceStrikes(k, now) {
   }
 }
 
+/**
+ * Kılıç savuruşu ve kurt pençesi: vuruş başına tek dörtgen (worldfx.js → FX.KILIC), yetenek efektlerinin üst katmanında; ek çizim çağrısı yok.
+ * Olay darbe anında gelir: namlu ilk karede hedefin üstündedir, süpürüp geçer, izi incelerek söner. Savuruş hep yukarıdan iner, eğimi vuruştan vuruşa değişir.
+ * Kalabalıkta iz soluklaşır, kıvılcım seyrelir: ekran parlamasın. Sayılar yazmaçtan geçer (YZ).
+ */
+const SAVUR = 0.105, SAVUR_SON = 0.26;
+function savurmalar(k, zoom, small, dt, x0, x1, y0, y1) {
+  const g = k.yetenek.ust, L = k.slashes, hazir = k.yetenek.doku.hazir, n = L.count, sik = n > 12 ? Math.max(0.55, 1 - (n - 12) * 0.012) : 1, kiv = zoom < 0.3 ? 0 : n > 34 ? 1 : n > 14 ? 2 : 4, boy = Math.min(1.5, Math.max(1, 0.42 / zoom));
+  for (let i = 0; i < CAP.slash; i++) {
+    const s = L.items[i];
+    if (!s.live) continue;
+    s.t += dt;
+    if (s.t >= SAVUR_SON) { L.drop(s); continue; }
+    if (!small || !hazir || s.x < x0 || s.x > x1 || s.y < y0 || s.y > y1) continue;
+    const t = s.t, q = Math.min(1, t / SAVUR), p = 1 - (1 - q) * (1 - q), C = Math.cos(s.ang), S = Math.sin(s.ang), h = (s.toh * 0.618) % 1, ag = s.agir ? 1.28 : 1;
+    YZ[0] = sik; YZ[2] = Math.max(0, (t - 0.075) / (SAVUR_SON - 0.075));
+    if (s.wolf) {                                // pençe kurbanın gövdesinde açılır; vuruş yönüne çapraz
+      const R = 31 * boy, b = s.ang + (h > 0.5 ? 0.75 : -0.75), c = Math.cos(b), d = Math.sin(b);
+      YZ[3] = p; YZ[4] = s.x + C * s.l * 0.92; YZ[5] = s.y + S * s.l * 0.92; YZ[6] = c * R; YZ[7] = d * R; YZ[8] = -d * R * 0.86; YZ[9] = c * R * 0.86;
+      g.kilicB(true, s.toh);
+      continue;
+    }
+    const R = Math.min(56, Math.max(34, s.l * 0.55 + 18)) * boy * ag, yan = C < 0 ? -1 : 1, egim = 0.22 + 0.42 * h;
+    YZ[3] = 0.40 + 0.60 * p; YZ[4] = s.x + C * s.l * 0.14; YZ[5] = s.y + S * s.l * 0.14;
+    YZ[6] = C * R; YZ[7] = S * R; YZ[8] = -S * yan * R * 0.95; YZ[9] = (Math.abs(C) * 0.62 + egim) * R;
+    g.kilicB(false, s.toh);
+    if (s.agir || t > 0.2) continue;             // ağır vuruşun kıvılcımını yetenekfx.js → carpma çizer
+    const kx = s.x + C * s.l * 0.80, ky = s.y + S * s.l * 0.80, u = t / 0.2;
+    for (let j = 0; j < kiv; j++) {              // çeliğe değen namludan vuruş yönünde sıçrayan kıvılcım
+      const v = ((s.toh + j * 5) * 0.7548) % 1, w = ((s.toh * 3 + j) * 0.5698) % 1, b = s.ang + (v - 0.5) * 1.9, hz = 120 + 190 * w, X = Math.cos(b) * hz, Y = Math.sin(b) * hz * 0.75 - 70 * v;
+      YZ[0] = 0.95 * (1 - u * u); YZ[1] = 1.7 - 1.1 * u; YZ[2] = YZ[3] = 0; YZ[4] = kx + X * t; YZ[5] = ky + Y * t + 210 * t * t; YZ[6] = X * 0.055 * (1 - 0.6 * u); YZ[7] = (Y + 420 * t) * 0.055 * (1 - 0.6 * u); YZ[8] = 3.6 * boy;
+      g.boya(0xffffff, FX.KIVIL).kivilB();
+    }
+  }
+}
+
 function drawFx(scene, k, dt) {
   const cam = scene.cameras.main, v = cam.worldView, g = k.g, x0 = v.x - 160, x1 = v.right + 160, y0 = v.y - 160, y1 = v.bottom + 160;
   const small = cam.zoom >= (IS_MOBILE ? 0.24 : 0.18);      // çok uzakta piksel altı kalan küçük efektler çizilmez
@@ -137,28 +174,7 @@ function drawFx(scene, k, dt) {
     }
   }
 
-  if (k.slashes.count) for (let i = 0; i < CAP.slash; i++) {
-    const s = k.slashes.items[i];
-    if (!s.live) continue;
-    s.t += dt;
-    const p = s.t / 0.22, a = 1 - p, r = 18 + p * 20;
-    if (p >= 1) { k.slashes.drop(s); continue; }
-    if (!small || s.x < x0 || s.x > x1 || s.y < y0 || s.y > y1) continue;
-    if (s.wolf) {                                // üç pençe çizgisi
-      const c = Math.cos(s.ang), n = Math.sin(s.ang);
-      g.lineStyle(3.5 * a, 0xff453a, a * 0.92);
-      for (let o = -10; o <= 10; o += 10) g.lineBetween(s.x - n * o - c * r, s.y + c * o - n * r, s.x - n * o + c * r, s.y + c * o + n * r);
-    } else {                                     // uçları incelen hilal
-      g.fillStyle(0xfff4d6, a * 0.92);
-      let ax = 0, ay = 0, bx = 0, by = 0;
-      for (let j = 0; j <= 9; j++) {
-        const b = s.ang - 1 + j / 4.5, w = 2.3 * a * Math.sin(j / 9 * Math.PI) + 0.2, c = Math.cos(b), n = Math.sin(b);
-        const cx = s.x + c * (r + w), cy = s.y + n * (r + w), ex = s.x + c * (r - w), ey = s.y + n * (r - w);
-        if (j) { g.fillTriangle(ax, ay, cx, cy, ex, ey); g.fillTriangle(ax, ay, ex, ey, bx, by); }
-        ax = cx; ay = cy; bx = ex; by = ey;
-      }
-    }
-  }
+  if (k.slashes.count) savurmalar(k, cam.zoom, small, dt, x0, x1, y0, y1);
 
   if (k.sparks.count) for (let i = 0; i < CAP.spark; i++) {
     const s = k.sparks.items[i];
@@ -272,10 +288,10 @@ export default {
         const x0 = ev.x0 * WORLD_SCALE, y0 = ev.y0 * WORLD_SCALE - 24;
         const x1 = ev.x1 * WORLD_SCALE, y1 = ev.y1 * WORLD_SCALE - 24;
         const isWolf = ev.kind === 'wolf' || ev.kind === 'wolf_alpha', s = k.slashes.take();
-        s.x = (x0 + x1) * 0.5; s.y = (y0 + y1) * 0.5; s.ang = Math.atan2(y1 - y0, x1 - x0); s.wolf = isWolf; s.t = 0;
+        s.x = x0; s.y = y0; s.l = Math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)); s.ang = Math.atan2(y1 - y0, x1 - x0); s.wolf = isWolf; s.agir = false; s.toh = k.vurusNo = (k.vurusNo + 1) % 997; s.t = 0;
         strike(this, k, ev.a, ev.kind);
         if (inView(x1, y1)) {
-          this.spawnBurst(x1, y1, isWolf ? 0xd93838 : 0xffe4a0, isWolf ? 5 : 4);
+          if (isWolf) this.spawnBurst(x1, y1, 0x7c1610, 4);           // kılıcın kıvılcımı savuruşla birlikte çizilir (savurmalar)
           if (isWolf) this._playSfxThrottled('wolfBite', 180);
           else battleSound('melee', near(x1, y1));
           if (ev.hv) heavyHit(this, ev);

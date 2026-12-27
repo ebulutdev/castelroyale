@@ -270,7 +270,7 @@ export class Emir {
     const S = this.scene, g = this.yer, h = this.hava, cam = S.cameras.main, z = cam.zoom;
     g.clear(); h.clear();
     if (store.mode !== 'playing') { for (const o of this.emirler) o.canli = false; return; }
-    if (!this.rota.tg && store.terrainGrid) this.rota.kur();                       // maçın başında bir kez
+    this.rota.kur();                                                               // maçın başında ve göl donunca ya da çözülünce bir kez hesaplar
     const is = this.rota.sahip; if (is && this.rota.adim(2600)) this._yolBitti(is); if (!this.rota.sahip) this._yolSira();
     const uzakta = z < 0.175; if (uzakta !== this.uzakta) { this.uzakta = uzakta; h.setDepth(uzakta ? 9450 : 4891); }     // uzak bakışta rozetler sınırların üstünde
     this.v = cam.worldView; this.zoom = z; this.zaman = S.time.now * 0.001;

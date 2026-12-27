@@ -153,7 +153,8 @@ def kule(x, z, s=1.0):
 # ================================================================ kalkanlar
 def kalkan(es, W, H, BOM, SIRT, arma_z, arma_s, gobek_z, gobek_r, mazgal=0, tutamak=True):
     """Büyük duvar kalkanı: önü takım rengi boyalı, kabartma altın kuleli, dövme çelik bantlı ve perçinli; dış kenarı tunç boru (kalan süre ışığı);
-    arkası beş tahta, iki kuşak, demir payanda, deri kulp"""
+    arkası (oyuncu komutanın kalkanlarını hep buradan görür) beş tahta; üstünde takım rengi boyalı ve altın kuleli alınlık, kenarında takım rengi şerit,
+    demir köşebent, iki kuşak, dikişli kol yastığı, tokalı deri kayış, demir payanda"""
     w = lambda v: W * (.90 + .10 * v)
     def xz(u, v): x = (2 * u - 1) * w(v); q = abs(x) / W; z0, z1 = .055 * q ** 2.4, H - .070 * q ** 2.2; return x, z0 + (z1 - z0) * v
     def on(x): return -(BOM * (1 - (x / W) ** 2) + SIRT * math.exp(-(x / (W * .20)) ** 4))
@@ -183,6 +184,21 @@ def kalkan(es, W, H, BOM, SIRT, arma_z, arma_s, gobek_z, gobek_r, mazgal=0, tuta
             a = u * 4; q = a % 1; e = .10; k = int(a) % 4; r = (.5 - .5 * math.cos(q * pi)) if k in (1, 3) else q; X = [x0 + (x1 - x0) * q, x1, x1 - (x1 - x0) * q, x0][k]; Y = [0, r * .015, .015, .015 - r * .015][k]
             x = X * (.90 + .10 * v); qq = abs(x) / W; z0, z1 = .055 * qq ** 2.4 + .008, H - .070 * qq ** 2.2 - .008; return x, on(x) + ka + Y, z0 + (z1 - z0) * v
         S.append(giy(izgara(f'th{i}', tahta, 48, 90, (.26, H)), 'ahsap', (.21, .125, .064), asinma=.45, kir=.30, tohum=i))
+    # arka boya: üst kuşağın yukarısı alınlık, geri kalanda kenar şeridi. Tahta aralarında kesilir: boya tahtanın üstündedir
+    sirt_ = ka + .015; aln = .745 * H; e1, e2, e3 = .008, .062 * H, .071 * H
+    def ark(o_): return lambda u, v: (xz(1 - u, v)[0], on(xz(1 - u, v)[0]) + sirt_ + o_, xz(1 - u, v)[1])
+    def aralik(u, v): x = xz(1 - u, v)[0] / (.90 + .10 * v) / (W * .985); return min(abs(x - (i / n * 2 - 1)) for i in range(1, n)) * W < .0035
+    boyali = lambda u, v: kenar(u, v) > e1 and (kenar(u, v) < e2 or v * H > aln) and not aralik(u, v)
+    o = izgara('ark_b', ark(.0012), 230, 320, (2 * W, H), sil=lambda u, v: not boyali(u, v)); P = koseler(o[0]); C_ = np.full((len(P), 3), 1.0); C_[(np.abs(P[:, 0]) < W * .60) & (P[:, 2] > aln)] = .42; S.append(giy(o, 'boya', C_, takim=True, asinma=.42, kir=.24))
+    cizgi = lambda u, v: (e2 < kenar(u, v) < e3 and v * H < aln) or (aln - .009 * H < v * H < aln and kenar(u, v) > e1)
+    o = izgara('ark_a', ark(.0024), 260, 380, (2 * W, H), sil=lambda u, v: not cizgi(u, v)); S.append(giy(o, 'pirinc', ALTIN, asinma=.35, kir=.2))
+    s2 = .92 * H / 1.30; hy2, hx2 = .108 * s2, .066 * s2; z2 = .840 * H; g2 = lambda u, v: ((1 - 2 * u) * hx2, -hy2 + 2 * hy2 * v)
+    o = izgara('ark_k', lambda u, v: (g2(u, v)[0], on(g2(u, v)[0]) + sirt_ + .0085 + .0025 * abs(math.sin(g2(u, v)[1] * 108 / s2)) ** .4, z2 + g2(u, v)[1]), 150, 240, (2 * hx2, 2 * hy2), sil=lambda u, v: not kule(*g2(u, v), s2)[0]); m = o[0].modifiers.new('k', 'SOLIDIFY'); m.thickness = .010; m.offset = -1; PS._sec([o[0]], o[0]); bpy.ops.object.modifier_apply(modifier='k'); S.append(giy((o[0], np.zeros((len(o[0].data.vertices), 2))), 'pirinc', ALTIN, asinma=.45, kir=.2))
+    for i, sx in enumerate((-1, 1)):          # alt köşede dövme demir köşebent
+        kb = .20 * H; kf = lambda u, v, sx=sx: (lambda x, z: (x, on(x) + sirt_ + .0060, z))(sx * (W * .885 - kb * (u if sx > 0 else 1 - u)), .062 * H + kb * v)
+        kes = lambda u, v, sx=sx: (lambda a, b_: not (a < .30 or b_ < .30) or a + b_ > 1.02 - .06 * math.sin(a * 9))((u if sx > 0 else 1 - u), v)
+        o = izgara(f'kos{i}', kf, 90, 90, (kb, kb), sil=kes); m = o[0].modifiers.new('k', 'SOLIDIFY'); m.thickness = .006; m.offset = -1; PS._sec([o[0]], o[0]); bpy.ops.object.modifier_apply(modifier='k'); S.append(giy((o[0], np.zeros((len(o[0].data.vertices), 2))), 'celik', DEMIR, asinma=.6, kir=.3))
+        for j, (a, b_) in enumerate(((.15, .15), (.15, .70), (.70, .15))): x, _, zz = kf(a if sx > 0 else 1 - a, b_); S.append(giy(donel(f'kv{i}{j}', [(0, .0075), (.006, .006), (.010, 0)], 16, M4=Matrix.Translation((x, on(x) + sirt_ + .006, zz)) @ Matrix.Rotation(-pi / 2, 4, 'X'), yumusak=3), 'pirinc', ALTIN))
     kenar_s = lambda u, v, o_: (xz(u, v)[0], on(xz(u, v)[0]) + o_, xz(u, v)[1])
     # seyrek gövde: ön ızgara (sırt çıkıntısının iki yanında sütun) + arka ızgara
     US = [0, .13, .27, .365, .425, .5, .575, .635, .73, .87, 1]; VS = [0, .16, .5, .82, 1]
@@ -218,13 +234,25 @@ def kalkan(es, W, H, BOM, SIRT, arma_z, arma_s, gobek_z, gobek_r, mazgal=0, tuta
             o = izgara(f'kusak{i}', ku, *((64, 120) if sik else (4, 6)), ((hh + th) * 2, 2 * xs), sik=sik)
             if sik:
                 S.append(giy(o, 'celik', DEMIR, asinma=.6, kir=.34))
-                for j, x in enumerate(np.linspace(-xs * .88, xs * .88, 6)): S.append(giy(donel(f'kp{i}{j}', [(0, .008), (.006, .0066), (.0095, 0)], 16, M4=Matrix.Translation((x, on(x) + ka + .015 + th, z)) @ Matrix.Rotation(-pi / 2, 4, 'X'), yumusak=3), 'celik'))
+                for j, x in enumerate(np.linspace(-xs * .88, xs * .88, 6)): S.append(giy(donel(f'kp{i}{j}', [(0, .008), (.006, .0066), (.0095, 0)], 16, M4=Matrix.Translation((x, on(x) + ka + .015 + th, z)) @ Matrix.Rotation(-pi / 2, 4, 'X') @ Matrix.Scale(1.25, 4), yumusak=3), 'pirinc', ALTIN, asinma=.4))
             else: D.append(o)
         parca(es, S, D)
     if tutamak:
-        for i, z in enumerate((.42 * H, .55 * H)):          # deri kulplar
-            e_ = .13 * W / .3; a0 = on(e_) + ka + .015; L = [(-e_, a0 - .002, z), (-e_ * .84, a0 + .030, z), (0, ay + .046, z + .004), (e_ * .84, a0 + .030, z), (e_, a0 - .002, z)]
-            parca(es, [giy(boru(f'kulp{i}', L, .0095, 16, 6, bic=lambda a: 1.0 if abs(math.sin(a)) > .5 else 1.25), 'deri', (.10, .045, .020), asinma=.6, kir=.25)], boru('kulp_', L, .0105, 4, 1, sik=False))
+        e_ = .13 * W / .3; yz, yx, zm = .125 * H, e_ * .86, .485 * H          # kol yastığı: takım rengi, baklava dikişli
+        def yas(kab, kap):
+            def f(u, v):
+                x, z = (1 - 2 * u) * yx, (2 * v - 1) * yz; b_ = max(0, 1 - max(abs(x) / yx, abs(z) / yz) ** 6) ** .5; d = min(abs(math.sin((x + z) * 46 / H)), abs(math.sin((x - z) * 46 / H))) ** .55
+                return x, on(x) + sirt_ - .002 + kab * b_ * (.62 + .38 * d if kap else .92), zm + z
+            return f
+        o = izgara('yastik', yas(.030, True), 170, 170, (2 * yx, 2 * yz)); P = koseler(o[0]); q = np.maximum(np.abs(P[:, 0]) / yx, np.abs(P[:, 2] - zm) / yz); C_ = np.full((len(P), 3), .85); T_ = q < .86; C_[~T_] = (.10, .045, .020)
+        parca(es, [giy(o, 'boya', C_, takim=T_, asinma=.10, kir=.22)], izgara('yastik_', yas(.030, False), 4, 4, (2 * yx, 2 * yz), sik=False))
+        yassi = lambda a: 1 + 1.5 * math.cos(a) ** 2
+        for i, z in enumerate((.42 * H, .55 * H)):          # yassı deri kayış, tunç tokalı
+            a0 = on(e_) + ka + .015; L = [(-e_, a0 - .002, z), (-e_ * .84, a0 + .034, z), (0, ay + .052, z + .004), (e_ * .84, a0 + .034, z), (e_, a0 - .002, z)]; S = [giy(boru(f'kulp{i}', L, .0095, 24, 8, bic=yassi), 'deri', (.12, .050, .020), asinma=.6, kir=.2)]
+            for sx in (-1, 1):
+                x, y = sx * e_ * .70, a0 + .034 + (ay + .018 - a0) * .16 + .0105; tx, tz = .017, .028
+                S.append(giy(boru(f'tok{i}{sx}', [(x - tx, y, z - tz), (x + tx, y, z - tz), (x + tx, y, z + tz), (x - tx, y, z + tz)], .0042, 10, 5, kapali=True), 'pirinc', ALTIN, asinma=.5)); S.append(giy(donel(f'tp{i}{sx}', [(0, .006), (.005, .005), (.008, 0)], 14, M4=Matrix.Translation((sx * e_ * .97, a0 + .010, z)) @ Matrix.Rotation(-pi / 2, 4, 'X'), yumusak=3), 'pirinc', ALTIN))
+            parca(es, S, boru('kulp_', L, .0112, 6, 1, sik=False, bic=yassi))
     p0, p1 = Vector((0, ay + .012, .70 * H)), Vector((0, ay + .34 * H, .015)); L = [p0, p0.lerp(p1, .33), p0.lerp(p1, .66), p1]
     parca(es, [giy(boru('payanda', L, .0125, 18, 8, bic=lambda a: 1 + .10 * math.cos(4 * a)), 'celik', DEMIR, asinma=.5, kir=.40)], boru('pay_', [p0, p1], .0135, 4, 1, sik=False))
     if mazgal:          # üst kenarda çelik mazgal dişleri, tunç başlıklı

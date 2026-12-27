@@ -6,7 +6,7 @@
 //   etki    kimin etkilendiği dostun kendisinden okunur: nara kor gibi ısınan omuz ve silah, boru sırtta hedefe dönük flama,
 //           sancak ayaktan omuza tırmanan ve askerin ardında yükselen altın ışık (gövdenin ısısı units_mat.js → sicak, sütun ve toprak vfx_mat.js → 'sifa')
 //   sancak  alanın çevresinde krallık flamaları
-// Karede ve olayda bellek ayırmaz. 'isaret' { tur: 'nisan' | 'muhur' | 'birak' | 'vazgec', x, y, z, k } yayar (ses).
+// Karede ve olayda bellek ayırmaz. 'isaret' { tur: 'nisan' | 'muhur' | 'vazgec', x, y, z, k } yayar (ses).
 import { fp, MODE, emit } from './state.js';
 import { LX, LY, lx2x, ly2z, grid2x, grid2z } from './coords.js';
 import { store } from '../store.js';

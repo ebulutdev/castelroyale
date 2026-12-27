@@ -185,6 +185,12 @@
 .fh-ab.off { display: none; }
 .fh-ab .m { position: relative; height: 6.6em; }
 .fh-ab.elde .md.s, .fh-ab.hot .md.s { opacity: 1; }
+/* Nişan sürerken basılı düğme yuvasına çöker, arkasından kor taşar; öbürleri kararır */
+.fh-ab .m { transition: transform .1s ease-out; }
+.fh-ab .m::before { content: ''; position: absolute; inset: -1.1em; border-radius: 50%; opacity: 0; background: radial-gradient(closest-side, rgba(255, 178, 74, 1) 66%, rgba(255, 112, 26, .72) 79%, rgba(255, 80, 10, 0)); transition: opacity .12s linear; }
+.fh-ab .m::after { content: ''; position: absolute; z-index: 1; inset: 0; border-radius: 50%; opacity: 0; background: rgba(14, 8, 5, .52); transition: opacity .12s linear; }
+.fh-ab.elde .m { transform: translateY(.3em) scale(.92); } .fh-ab.elde .m::before { opacity: 1; }
+.fh.nisanda .fh-ab:not(.elde) .m::after { opacity: 1; }
 .fh-ab .cd { position: absolute; inset: 0; border-radius: 50%; contain: strict; background: conic-gradient(rgba(14, 8, 5, var(--koyu, .80)) calc(var(--cd, 0) * 360deg - 6deg), rgba(255, 168, 66, var(--uc, 0)) calc(var(--cd, 0) * 360deg - 2deg), rgba(14, 8, 5, var(--gec, 0)) calc(var(--cd, 0) * 360deg)); }
 .fh-ab.cool .cd { --uc: 1; --gec: .40; }
 .fh-ab.hot .cd { --koyu: .22; --gec: 0; }     /* opacity değil: saydam degradenin ilk boyaması ekran kartını ~100 ms tutuyor */
@@ -269,16 +275,20 @@
 .fh-ret.guard .sh { opacity: 1; transform: none; }
 .fh-ret.guard .t { opacity: 0; }
 .fh-ret.guard.foe .sh .l { stroke: #ffd9cd; }
-/* Mızrak omuzda: önde uzanan hat; hatta düşman varsa kızarır */
+/* Mızrak omuzda ya da hücum hattı açık: önde uzanan hat; hatta düşman varsa kızarır */
 .fh-ret .hat { opacity: 0; }
 .fh-ret.mizrak .hat { opacity: 1; }
 .fh-ret.mizrak .t, .fh-ret.mizrak .far { opacity: 0; }
 .fh-ret.mizrak .l { stroke: #ffe39a; } .fh-ret.mizrak.foe .l { stroke: #ff6a4d; }
-/* Mızrak nişanı: ne yapılacağı. Kayışların hizasında durur, kayış varken üstüne çıkar; görüşün ortasını kapatmaz */
+/* Mızrak ya da hücum nişanı: ne yapılacağı. Kayışların hizasında durur, kayış varken üstüne çıkar; görüşün ortasını kapatmaz */
 .fh-vaz { position: absolute; left: 50%; bottom: 13.1em; width: 28em; display: flex; justify-content: center; align-items: center; gap: .55em; padding: .15em 0 .15em 3.6em; border: solid transparent; border-width: .75em 1.4em; border-image: url('../assets/ui/gosterim/levha.webp') 28 56 fill stretch; opacity: 0; transform: translate(-50%, 1em); transition: opacity .1s linear, transform .16s cubic-bezier(.2, 1.3, .4, 1); }
 .fh-vaz .md { inset: auto; left: -1.8em; top: 50%; width: 5.4em; height: 5.4em; margin-top: -2.7em; opacity: 1; }
 .fh.etkili .fh-vaz { bottom: 18.7em; }
 .fh-vaz.on { opacity: 1; transform: translate(-50%, 0); }
+.fh-vaz[data-id="breach"].on { transition-delay: .13s; }        /* kısa dokunuşta hemen atılır: levha görünmez */
+/* Nişanın ömrü: soğuyan demir */
+.fh-vaz .dmr { position: absolute; left: 3.8em; right: 0; bottom: -.42em; height: .3em; border-radius: .15em; overflow: hidden; background: #1a0c04; }
+.fh-vaz .dmr i { position: absolute; inset: 0; transform: translateX(-100%); background: url('../assets/ui/gosterim/kor.webp') right center / 100% 100% no-repeat; }
 .fh.nisanda .fh-tips { opacity: 0; transition: none; }
 .fh-vaz span { font: 700 1.2em/1 var(--font-ui); color: #fff3cf; text-shadow: 0 1px 2px #000, 0 0 3px #000; } .fh-vaz span + kbd { margin-left: .7em; }
 .fh-x, .fh-par { opacity: 0; will-change: transform, opacity; }
@@ -304,11 +314,12 @@
 
 /* Kontrol ipuçları ve kilit uyarısı */
 .fh-tips.kisa .u { display: none; }
-.fh-tips { position: absolute; left: 50%; bottom: 18.6em; width: max-content; max-width: min(56em, calc(100% - 3em)); translate: -50% 0; display: flex; flex-wrap: wrap; justify-content: center; gap: .9em 1.8em; padding: .3em .6em; border: solid transparent; border-width: 1em 1.9em; border-image: url('../assets/ui/gosterim/levha.webp') 28 56 fill stretch; opacity: 0; transform: translateY(1em); transition: opacity .35s ease, transform .35s ease; }
-.fh-tips.on { opacity: 1; transform: none; }
+/* Tek ince şerit: yetenek düğmelerinin hemen üstünde. Dövüş, nişan ya da yetenek başlayınca kapanır (hud.js → closeTips) */
+.fh-tips { position: absolute; left: 50%; bottom: 12.9em; width: max-content; max-width: calc(100% - 37em); translate: -50% 0; display: flex; flex-wrap: wrap; justify-content: center; gap: .4em 1.25em; padding: 0 .2em; border: solid transparent; border-width: .7em 1.3em; border-image: url('../assets/ui/gosterim/levha.webp') 28 56 fill stretch; opacity: 0; transform: translateY(1em); transition: opacity .16s ease-in, transform .16s ease-in; }
+.fh-tips.on { opacity: 1; transform: none; transition-duration: .3s; }
 .fh.kartli .fh-tips { opacity: 0; }        /* görev kartı ipucunun üstüne açılır */
-.fh-tips span { display: inline-flex; align-items: center; gap: .55em; font-size: 1em; white-space: nowrap; }
-.fh-tips em { font: 700 1.25em/1 var(--font-ui); }
+.fh-tips span { display: inline-flex; align-items: center; gap: .4em; font-size: .92em; white-space: nowrap; }
+.fh-tips em { font: 700 1.08em/1 var(--font-ui); text-shadow: 0 1px 2px #000, 0 0 2px #000; }
 .fh-lock { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(12, 6, 3, .55); opacity: 0; visibility: hidden; }
 .fh-lock.on { opacity: 1; visibility: visible; transition: opacity .18s ease; }
 .fh-lock div { min-width: 34em; padding: 1.2em 1.4em 1.4em; text-align: center; }
@@ -328,7 +339,7 @@
 .fh.dar .fh-abs { gap: .6em; }
 .fh.dar .fh-etki { bottom: 22.4em; gap: .6em; }
 .fh.dar .fh-vaz { bottom: 22.1em; } .fh.dar.etkili .fh-vaz { bottom: 27.7em; }
-.fh.dar .fh-tips { bottom: 27.6em; max-width: calc(100% - 18em); }
+.fh.dar .fh-tips { bottom: 22.2em; max-width: min(47em, calc(100% - 18em)); } .fh.dar .fh-tips.kisa { max-width: calc(100% - 18em); }
 .fh.dar .fh-why { bottom: 27.4em; }
 .fh.dar .fh-lock div { min-width: 0; margin: 0 1.5em; }
 .fh.dar .fh-army { bottom: 22em; width: 6.4em; }

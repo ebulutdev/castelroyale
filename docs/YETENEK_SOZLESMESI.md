@@ -75,6 +75,8 @@ Olaylar (`_pushEvent(ev, true)`, konumlar mantıksal, bir ondalık; istemcide `o
 - `denied(neden, id)`: ret ya da vazgeçme; id doluysa o yeteneğin hissi geri alınır (bugünkü).
 - `strike({ id, x, z, fx, fz, r })`: KENDİ vuruşumuz oynadı (yayan yalnız vfx.js). An = `max(basış + wind, sunucu olayı)`. Nesne yeniden kullanılır. Dinleyen: viewmodel, juice, audio, hud, motion.
 - `castCancel({ id })`: kendi hazırlığımız kesildi (vfx.js, `castEnd` gelince).
+- `kalkan({ tur, x, y, z, k, own })`: Kalkan Duvarı'nın görünen anları (yayan vfx_kalkan.js; dinleyen audio.js). `tur`: `vur` kalkan yere indi · `ok` ok karşılandı · `darbe` yakın vuruş karşılandı · `sok` duvar söküldü (yer = duvarın ortası). `k` güç (1 olağan), `own` komutanın kendi kalkanı. Nesne yeniden kullanılır.
+- `isaret({ tur, x, y, z, k })`: nişan sesleri (yayan vfx_isaret.js; dinleyen audio.js). `tur`: `nisan` hat açıldı · `muhur` yeni bir düşman mühürlendi · `vazgec` nişan bırakıldı. Nesne yeniden kullanılır.
 - Başkasının yeteneğini herkes ham `event`'ten dinler; `ev.unitId === fp.heroId` olanı `strike`'a bırakır (yarma dalışı hariç).
 - `fp.c.cast` (yazan skills.js; `struck` vfx.js), `fp.c.ult`, `fp.in.aimHeld` → `state.js`'te kurulu.
 - El tepede en çok `APEX_HOLD` bekler; onay yoksa hafif tozla iner, çatlak onay gelince açılır. `castCancel` geldiyse çatlak çizilmez.
@@ -95,7 +97,8 @@ Yeni çizim çağrısı toplamı en çok 4: zemin (örneklenmiş ızgara, yükse
 Tehlike sınırı: dost düz altın, düşman kırmızı ve içe dönük dişli.
 **juice.js** adlandırılmış dışa açılanlar (Ajan 5): `fxShake(k)` kısa sert, `fxRumble(k, sn)` derin yavaş, `fxKick(pitch, fov)`, `fxSparks(kind, x, y, z, dx, dy, dz, n, power)`, `fxPuffs(kind, x, y, z, n, r, up, size)`, `fxChips(x, y, z, dx, dz, n, size, power)`; kind: 'spark' 'steel' 'dust' 'frost'. Hareketi azalt: sarsıntı 1/3.
 **renderer.js → ctx.post** (Ajan 5 ekler, vfx.js yazar): `flash` 0..1, `fade` 0..1 (renk solması ve kararma), `shock` 0..1 (0 = kapalı), `shockR` 0..1 (ekrandaki yarıçap), `shockX`, `shockY` (ekran merkezi 0..1). Yeni geçiş ve tampon yok; hepsi 0'ken maliyet yok; LITE'ta shock yok.
-**Varlıklar** (Ajan 7): `client/assets/fp/vfx_atlas.webp` 1024², 8×8 kare, R duman, G ateş, B toz · `vfx_crack.webp` 512², R çatlak derinliği, G merkezden açılma sırası (0 merkez, 1 uç), B yanık lekesi · `vfx_props.kfp` ağlar `rock0`, `rock1`, `rock2`, `spear`, `banner` (`pack.js → loadPack`; köşe düzeni için `art/fp/common.py`) · `client/assets/ui/ab_spear.webp`, `ab_banner.webp`, `ab_doom.webp` (var olan `ab_*.webp` ile aynı üslup ve boy). Dosya yoksa oyun yedekle çalışır, hata vermez.
+`post.fade` sürerken vfx_mat.js ve vfx_esya.js korun doygunluğunu artırır (dünya solar, kor kızıl kalır); `fade` en çok 0,36.
+**Varlıklar** (Ajan 7): `client/assets/fp/vfx_atlas.webp` 1024², 8×8 kare, R duman, G ateş, B toz · `vfx_crack.webp` 512², R çatlak derinliği, G merkezden açılma sırası (0 merkez, 1 uç), B yanık lekesi · `vfx_esya.kfp` + `vfx_esya_base.webp` (2048², takım rengi nötr gri), `_nrm` (2048²), `_orm` (1024², R kapanma, G pürüz, B metal), `_maske` (1024², R takım rengi, G kızaran yer): ağlar `kalkan`, `buyuk` (komutanınki; arkası da boyalı), `ok`, `uc`, `nal`, `muhur`, `levha0..2`, `obek`, `flama`, `sancak`, `mizrak`, `tas0..2`; tek BatchedMesh, kullanım `vfx_esya.js` başında, kaynak `art/fp/export_vfx_esya.py` (`pack.js → loadPack`). Eski `vfx_props.kfp` artık yüklenmez · `client/assets/ui/ab_spear.webp`, `ab_banner.webp`, `ab_doom.webp` (var olan `ab_*.webp` ile aynı üslup ve boy). Dosya yoksa oyun yedekle çalışır, hata vermez.
 **El klipleri** (Ajan 6): adlar `ability_contract.js → CLIPS`; `hit` anı = `wind`.
 
 ## 9. Bütçe
