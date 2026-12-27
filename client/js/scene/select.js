@@ -138,7 +138,6 @@ export default {
 
   _cancelSelBox() {
     this.selBox = null;
-    this.selBoxGfx?.clear().setVisible(false);
     this._hideSelBoxHud();
     for (const u of this.unitSprites.values()) { u.kutuda = false; u.prevRing.setVisible(false); }
     if (this.demolishPreviewIds.size > 0) {

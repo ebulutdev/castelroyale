@@ -103,6 +103,7 @@ export const store = {
   finale: false,
   abilityAim: null,          // nişan alınan komutan yeteneği (heroBar.js)
   castAbility: () => {},
+  abilityHint: null,               // üstüne gelinen yetenek düğmesi (heroBar.js yazar, scene/nisan.js gösterir)
   cancelAbilityAim: () => {},
   onToast: () => {},
   haptic: () => {},

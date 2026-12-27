@@ -606,7 +606,10 @@ export class YetenekFx {
     const { alt, orta, ust } = this, K = this.doku.klip, foe = s.foe, p = clamp01(s.t / s.dur), sol = s.out ? 1 - s.out / 0.16 : 1;
     const renk = foe ? KIZGIN : SICAK, w = (foe ? 1.3 : 1.1) * this.cizgi, a = sol * (foe ? Math.min(1, 0.5 + s.t / 0.1) : Math.min(1, 0.35 + s.t / 0.07));
     const nabiz = 0.85 + 0.15 * Math.sin(this.now * 14), isi = foe ? 1.5 * nabiz : 1.0 + 0.5 * p;
-    if (s.l) { this._castHat(s, p, a, w, renk, isi); return; }
+    if (s.l) {                                             // kendi mızrağımızın yolunu vuruşa kadar nişan tutar (nisan.js → tut)
+      if (!(this.scene._fxKit.nisan.tut && this.scene.unitSprites.get(s.unitId)?.ownerId === store.myPlayerId)) this._castHat(s, p, a, w, renk, isi);
+      return;
+    }
     if (s.ab === 'banner') { this._sancakIniyor(s, p); if (!foe) return; }
     const rx = s.r * MX, ry = s.r * MY, ax = s.seed % 2 < 1 ? 1 : -1, ay = s.seed % 4 < 2 ? 1 : -1;
     if (foe) {

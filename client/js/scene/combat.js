@@ -168,7 +168,7 @@ function drawFx(scene, k, dt) {
     s.x += s.vx * dt; s.y += s.vy * dt; s.vy += FALL * dt;
     if (!small || s.x < x0 || s.x > x1 || s.y < y0 || s.y > y1) continue;
     const a = 1 - s.t / s.dur;
-    g.fillStyle(s.col, a).fillCircle(s.x, s.y, s.r * a * 1.1);
+    g.lineStyle(s.r * 0.55 * a, s.col, a).lineBetween(s.x - s.vx * 0.05, s.y - s.vy * 0.05, s.x, s.y);      // uçan kıvılcım
   }
 
   if (k.corpses.count) for (let i = 0; i < CAP.corpse; i++) {
@@ -278,7 +278,7 @@ export default {
           this.spawnBurst(x1, y1, isWolf ? 0xd93838 : 0xffe4a0, isWolf ? 5 : 4);
           if (isWolf) this._playSfxThrottled('wolfBite', 180);
           else battleSound('melee', near(x1, y1));
-          if (ev.hv) { this.spawnBurst(x1, y1, 0xffffff, 5); heavyHit(this, ev); }
+          if (ev.hv) heavyHit(this, ev);
         }
       } else if (ev.type === 'death') {
         const wx = ev.x * WORLD_SCALE, wy = ev.y * WORLD_SCALE;
@@ -437,8 +437,7 @@ export default {
   /** Uçuşan geçici efektleri at: dönüşte eski savaşın kalıntısı oynamasın */
   _clearTransientFx() {
     if (this._fxKit) clearFx(this._fxKit);
-    this.raidAlerts.length = this.ghostSlots.length = this.ghostArcs.length = 0;
-    this.focusTargetFx = null;
+    this.raidAlerts.length = 0;
   },
 
   _clearDynamicSprites() {
@@ -465,9 +464,6 @@ export default {
     this.trapSprites.clear();
     this.raidAlerts = [];
     if (this._fxKit) clearFx(this._fxKit);
-    this.ghostSlots = [];
-    this.ghostArcs = [];
-    this.focusTargetFx = null;
     this.formAim = null;
     for (const am of this.armyMarkers || []) am.cont.setVisible(false);
     for (const ub of this.upgradeBadges || []) ub.cont.setVisible(false);

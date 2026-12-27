@@ -164,19 +164,3 @@ export function dokulariGeriYukle() {
     fetch(adres).then((r) => r.blob()).then((blob) => sor('coz', { blob, parca: PARCA })).then((g) => sirala(yazar(doku, g))).catch(() => {});
   }
 }
-
-// Atlasın ilk karesi arayüz resmi olur (birlik kartları). Atlasın kendisi yalnız ekran kartında durur.
-export const portre = new Map();
-export async function portreler(liste) {
-  const hepsi = await Promise.all(liste.map(async ({ ad, atlas, json }) => {
-    try {
-      const [blob, bilgi] = await Promise.all([fetch(atlas).then((r) => r.blob()), fetch(json).then((r) => r.json())]);
-      const f = bilgi.frames.f_0.frame, b = await createImageBitmap(blob, f.x, f.y, f.w, f.h), c = document.createElement('canvas');
-      c.width = f.w; c.height = f.h;
-      c.getContext('2d', TUVAL).drawImage(b, 0, 0);
-      b.close();
-      return [ad, c.toDataURL()];
-    } catch { return null; }
-  }));
-  for (const h of hepsi) if (h) portre.set(h[0], h[1]);
-}

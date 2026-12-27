@@ -91,7 +91,6 @@ export class Emir {
     this.sancak = Array.from({ length: SANCAK }, () => ({ x: NaN, y: NaN, t: 9, vurdu: true, el: false }));
     this.rz = Array.from({ length: ROZET }, () => ({ id: 0, canli: false, x: 0, y: 0, n: 0, t: 0, pop: 1, gor: 0, son: 0, col: 0, pakt: 0, kurt: false, alfa: false, sec: false, sav: false, yon: 9, yuru: 0, ox: 0, c: null }));
     this.rzTik = 0; this.geri = 0; this.imlec = [0, 1].map(() => ({ id: 0, tip: 0, q: 0, x: 0, y: 0, r: 1, ust: 0, kalk: 0, kalkH: 0 })); this.imlecBak = 0; this.uzak = 0; this.uzakta2 = false; this.ny = 0; this.nx = 0; this.aday = { id: 0, tip: 0, x: 0, y: 0, r: 0, ust: 0 }; this.hayalet = 0; this.hayR = 0; this.hayS = 0; this.hayX = 0; this.hayY = 0; this.hayKx = 0; this.hayKy = 0; this.hayV = false; this.dfx = 0; this.dfy = 1; this.yeni = { x: 0, y: 0, fx: 0, fy: 1, t: 0 }; this.giden = { x: 0, y: 0, t: 0 }; this.tohum = 1;
-    scene.holdRing?.destroy(); scene.holdRing = null;                                                    // basılı tutmayı artık _bekle anlatır
   }
 
   sil() { this.yer.clear(); this.hava.clear(); }
@@ -290,7 +289,6 @@ export class Emir {
     this._kesekler(dt);
     this._rozetler(dt);
     if (S.selBox) this._kutu(S.selBox);
-    if (S.selBoxGfx?.visible) S.selBoxGfx.clear().setVisible(false);              // build.js'in düz çizgili yıkım kutusu da halatla çizilir
   }
 
   _gorunur(x, y, m) { const v = this.v, p = m * MX; return x + p > v.x && x - p < v.right && y + p > v.y && y - p * 2.2 < v.bottom; }

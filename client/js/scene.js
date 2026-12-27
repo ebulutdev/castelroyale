@@ -16,7 +16,7 @@ import { Deniz } from './deniz.js';
 import { tickUnitFeel } from './battlefeel.js';
 import { QuadGfx } from './worldfx.js';
 import { hizlandir, pisir } from './scene/gpu.js';
-import { hizliGoruntu, dokulariGeriYukle, portreler, kare, ilerle } from './acilis.js';
+import { hizliGoruntu, dokulariGeriYukle, kare, ilerle } from './acilis.js';
 import {
   WORLD_SCALE, ISO_ELLIPSE, UNIT_PPU, createTeamColorPipeline, queueSpriteMips, HERO_KINDS, dirToFace, isCamp, CAMP_KIND,
 } from './scene/base.js';
@@ -74,7 +74,6 @@ export class BlitzScene extends Phaser.Scene {
     this.pulseGfx = null;
     this.gridGfx = null;
     this.tetherG = null;
-    this.holdRing = null;
 
     this.slotLabels = [];       // Hanedan Sancak Plakaları [{ container, bg, shield, txt, ... }]
 
@@ -97,7 +96,6 @@ export class BlitzScene extends Phaser.Scene {
     this.trapSprites = new Map();
     this.raidAlerts = [];
     this.unitUiGfx = null;
-    this.selBoxGfx = null;
     this.selBoxHudEl = null;
     this.selBox = null;
     this.demolishGfx = null;
@@ -106,9 +104,6 @@ export class BlitzScene extends Phaser.Scene {
     this.panBtn = 0; // 0=none, 1=left, 2=right/mid
     this.camKeys = { w: false, a: false, s: false, d: false, up: false, down: false, left: false, right: false };
 
-    this.ghostSlots = [];
-    this.ghostArcs = [];
-    this.focusTargetFx = null;
     this.formAim = null;
     this._lastSfxTs = {};
     this.lastGroundTap = { wx: 0, wy: 0, t: 0 };
@@ -199,7 +194,7 @@ export class BlitzScene extends Phaser.Scene {
     if (store.continent) this._populateLivingLandmarks(store.continent);
     this.syncState();
     this.sanatHazir = true;
-    portreler(Object.entries(M.units || {}).filter(([k]) => k.endsWith('_blue')).map(([k, u]) => ({ ad: 'u_' + k, atlas: u.atlas, json: u.json }))).then(() => store.onArtReady?.());
+    store.onArtReady?.();
     await kare();
     const id = store.mapId;
     if (this._ovMapId === id && this._queueSmallOverviews(store.continent3d, id) > 0) {
@@ -268,8 +263,6 @@ export class BlitzScene extends Phaser.Scene {
     this.unitUiGfx = new QuadGfx(this, 8550);
     this.demolishGfx = this.add.graphics().setDepth(4995);
     this.tetherG = this.add.graphics().setDepth(8600).setVisible(false);
-    this.holdRing = this.add.graphics().setDepth(8700).setVisible(false);
-    this.selBoxGfx = this.add.graphics().setDepth(9050).setVisible(false);
     this.selBoxHudEl = document.getElementById('selBoxHud');
 
     this.ghostCostText = this.add.text(0, 0, '', {
@@ -394,33 +387,6 @@ export class BlitzScene extends Phaser.Scene {
     this._kaydir(delta);      // tuşlar ve bırakılan sürükleme (scene/camera.js); deniz ve hava kameranın bu karedeki son yerini okur
     this._syncOceanAndAtmosphere(time, dtSec);
     this._cevreAdim();
-
-    if (this.holdState && this.holdRing) {
-      const hs = this.holdState;
-      const elapsed = this.time.now - hs.t0;
-      if (!hs.ptr.isDown || elapsed > hs.dur + 40) {
-        this._clearHold();
-      } else if (elapsed > 75) {
-        const cam = this.cameras.main;
-        const frac = Phaser.Math.Clamp((elapsed - 75) / Math.max(40, hs.dur - 75), 0, 1);
-        const wp = cam.getWorldPoint(hs.x, hs.y);
-        const r = 28 / cam.zoom;
-        const ry = r * ISO_ELLIPSE;
-        this.holdRing.clear().setVisible(true);
-        this.holdRing.lineStyle(3.8 / cam.zoom, 0x070d14, 0.58).strokeEllipse(wp.x, wp.y, r * 2, ry * 2);
-        this.holdRing.lineStyle(2.8 / cam.zoom, 0xe5c168, 0.96);
-        this.holdRing.beginPath();
-        const segs = Math.max(2, Math.ceil(frac * 24));
-        for (let s = 0; s <= segs; s++) {
-          const a = -Math.PI / 2 + (s / 24) * Math.min(1, frac) * (24 / segs) * Math.PI * 2;
-          const px = wp.x + Math.cos(a) * r;
-          const py = wp.y + Math.sin(a) * ry;
-          if (s === 0) this.holdRing.moveTo(px, py);
-          else this.holdRing.lineTo(px, py);
-        }
-        this.holdRing.strokePath();
-      }
-    }
 
     const t = time * 0.008;
     for (let i = 0; i < this.torchGlows.length; i++) {

@@ -428,7 +428,7 @@ export default {
         }
         for (let h = 0; hits && h < hits.length; h++) {
           const hm = hits[h];
-          if (Math.abs(cx - hm.cx) < 105 * scale && Math.abs(cy - hm.cy) < 32 * scale) cy = hm.cy + (cy < hm.cy ? -33 * scale : 33 * scale);
+          if (Math.abs(cx - hm.cx) < 105 * scale && Math.abs(cy - (hm.cy - (hm.kalk || 0))) < 44 * scale) cy = (hm.cy - (hm.kalk || 0)) + (cy < (hm.cy - (hm.kalk || 0)) ? -46 * scale : 46 * scale);
         }
       }
 
@@ -467,7 +467,7 @@ export default {
         for (let pass = 0; pass < 2 && emp; pass++) {
           for (let h = 0; hits && h < hits.length; h++) {
             const hm = hits[h];
-            if (Math.abs(x - hm.cx) < 105 * scale && Math.abs(y - hm.cy) < 31 * scale) y = hm.cy + 33 * scale;
+            if (Math.abs(x - hm.cx) < 105 * scale && Math.abs(y - (hm.cy - (hm.kalk || 0))) < 44 * scale) y = (hm.cy - (hm.kalk || 0)) + 46 * scale;
           }
         }
         this._levhaYaz(s);
