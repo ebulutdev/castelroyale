@@ -1,6 +1,6 @@
 # Yetenek nişanının parçaları (client/js/scene/nisan.js): dövme çelik mızrak ucu, kor yarık, ezilmiş toprak, dövme ok, mühür, sınır nesneleri (kalkan, kandil, toprak dilimi, kazık), tuğ, sancak, rakam.
 #   blender -b -P art/fx/kab_nisan.py -- [yalnız bu parçalar]     sonra     python art/fx/kab_nisan.py
-# Şerit parçalar (oluk, toprak, sinir_kor) x'te DÖNEMLİDİR: resim dönemden geniştir, kod yalnız ortadaki bir dönemi kullanır (nisan.js → SERIT).
+# Şerit parçalar (oluk, toprak) x'te DÖNEMLİDİR: resim dönemden geniştir, kod yalnız ortadaki bir dönemi kullanır (nisan.js → SERIT).
 import math, os, sys
 BURA = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, BURA)
 import kabartma as K
@@ -266,16 +266,57 @@ if istek('toprak'):
         A = 1 - ss(1.70, 1.90, w + (kesek - .5) * 1.05); return z, R, np.zeros_like(x), A
     K.pisir('toprak', [arazi(-.36, L + .36, -2.15, 2.15, .0135, fn)], L + .6, 4.2, ppm=60, capa=(.3, 2.1))
 
-# ================================================================ kızgın sınır: yarılmış toprak, içi kor; dışa savrulmuş levhalar (üst = dış)
-if istek('sinir_kor'):
-    L = 3.0; r = np.random.default_rng(23); xs = np.linspace(0, L, 16); ym = np.r_[0, r.normal(0, .045, 14), 0]; Q = [(np.stack([xs, ym], 1), .070, .070)]
-    for i in range(10): x = (i + r.uniform(-.3, .3)) * L / 10; u = r.uniform(.18, .46) * (1 if i % 3 else -.7); Q.append((gezgin((x, np.interp(x % L, xs, ym)), (x + r.uniform(-.22, .22), -u), 5, .025, r), .040, .005))
-    def fn(x, y):
-        n, n2 = fbm(x, y, 4, L, 5, 83), fbm(x, y, 12, L, 3, 89); d = cizgi(x + (n - .5) * .05, y + (n2 - .5) * .05, Q, L); kesek = fbm(x, y, 6, L, 3, 97)
-        dis = np.exp(-((y - .19) / .10) ** 2); ic = np.exp(-((y + .16) / .09) ** 2); z = dis * (.05 + .30 * kesek ** 1.5) + ic * (.02 + .14 * kesek) + (n - .5) * .05 + (n2 - .5) * .03; z = z - .28 * (1 - ss(.35, 1.2, d))
-        isi = np.clip(1.2 - d * .60, 0, 1) * (.80 + .4 * n2) * (1 - ss(.25, .5, np.abs(y)) * .5); R = toprak_rengi(n, z, .95); R = karis(R, YANIK, np.clip(1 - np.abs(y) * 2.2, 0, .85)); R = kor_boya(R, isi)
-        A = (1 - ss(.30, .50, y + (kesek - .5) * .34)) * (1 - ss(.28, .56, -y + (kesek - .5) * .36)); return z, R, np.where(isi > .03, .5 + .5 * isi, 0), A
-    K.pisir('sinir_kor', [arazi(-.27, L + .27, -.68, .68, .0095, fn)], L + .5, 1.3, ppm=92, capa=(.25, .65))
+# ================================================================ kıyametin sınırı: yerden fırlamış kaya dişleri (4 ayrı küme) ve aralarındaki kor yatağı (2 ayrı parça, +x dışarı). Halka bunlardan aralıklı kurulur
+def dis_kaya(x, y, r0, boy, yat, yon, r, sicak):
+    """Kırık kaya levhası: yassı, köşeli, tepesi eğri kopmuş; yon'e doğru yat kadar eğik. Yüzü katman ve çatlak taşır; kor yalnız dibinde ve çatlağın içindedir"""
+    n = 6; f0 = r.random() * TAU; ac = [f0 + (i + r.uniform(-.30, .30)) / n * TAU for i in range(n)]; gen = r.uniform(.74, 1.16, n); kop = r.random() * TAU; V, F = [], []; T = (0, .34, .70, 1.0); G = (1.10, .98 + r.uniform(-.06, .10), .70 + r.uniform(-.10, .12), .34 + r.uniform(-.08, .10))
+    for t, g in zip(T, G):
+        for i in range(n):
+            q = r0 * g * gen[i] * (1 + r.uniform(-.10, .10)); X, Yy = math.cos(ac[i]) * q * 1.18, math.sin(ac[i]) * q * .74; Z = -.10 + (boy + .10) * t; V.append((X, Yy, Z - (t == 1.0) * boy * .30 * (.5 - .5 * math.cos(ac[i] - kop)) - (0 < t < 1) * r.uniform(-.05, .05) * boy))
+    for j in range(len(T) - 1):
+        for i in range(n): a_, b_ = j * n + i, j * n + (i + 1) % n; F.append((a_, b_, b_ + n, a_ + n))
+    F.append(tuple((len(T) - 1) * n + i for i in range(n))); o = ag(V, F, YER, False); bpy.context.view_layer.objects.active = o
+    m = o.modifiers.new('p', 'BEVEL'); m.width, m.segments = r0 * .07, 1; m = o.modifiers.new('u', 'TRIANGULATE'); m = o.modifiers.new('s', 'SUBSURF'); m.subdivision_type = 'SIMPLE'; m.levels = m.render_levels = 4
+    dg = bpy.context.evaluated_depsgraph_get(); me = bpy.data.meshes.new_from_object(o.evaluated_get(dg)); o.modifiers.clear(); o.data = me; k = len(me.vertices); Q = np.empty(k * 3, 'f4'); me.vertices.foreach_get('co', Q); Q = Q.reshape(-1, 3).astype(float); N = np.empty(k * 3, 'f4'); me.vertices.foreach_get('normal', N); N = N.reshape(-1, 3)
+    tk = r.uniform(0, 40); e = Q[:, 0] + Q[:, 1] * .8 + tk + 3; h = Q[:, 2] + 5; n1, n2 = fbm(e, h, 4, 0, 4, 401), fbm(e, h, 14, 0, 3, 409); kat = np.abs(((h + (n1 - .5) * .16 + e * .22) * 5.5) % 1 - .5); cat = np.abs(fbm(e, h * .45, 3.2, 0, 3, 419) - .5)
+    Q += N * ((n1 - .5) * .10 + (n2 - .5) * .035 - .030 * (1 - ss(.02, .10, kat)) - .045 * (1 - ss(.006, .030, cat)))[:, None] * (r0 / .25); z = np.maximum(Q[:, 2], 0); t = np.clip(z / boy, 0, 1)
+    isi = np.clip((1 - z / (.15 * sicak)) * ss(.36, .66, n2 * .6 + n1 * .5), 0, 1) * .50; isi = np.maximum(isi, (1 - ss(.004, .024, cat)) * np.clip(1 - z / (.52 * boy * sicak), 0, 1) * .95)
+    R = karis((.030, .026, .025), (.135, .118, .100), np.clip(t * 1.1 + (n1 - .5) * .9, 0, 1)); R = karis(R, (.235, .205, .165), np.clip(ss(.45, 1, t) * ss(.42, .62, n2 + n1 * .3 - .1), 0, .8)); R = karis(R, (.018, .014, .012), np.clip((1 - ss(.02, .09, kat)) * .6 + (1 - ss(.010, .05, cat)) * .8, 0, .9)); R = kor_boya(R, isi)
+    kay = yat * boy * t ** 1.2; Q[:, 0] += x + math.cos(yon) * kay; Q[:, 1] += y + math.sin(yon) * kay; me.vertices.foreach_set('co', Q.astype('f4').ravel())
+    me.attributes.new('renk', 'FLOAT_COLOR', 'POINT').data.foreach_set('color', np.concatenate([np.clip(np.stack(R, -1), 0, 1), np.ones((k, 1))], -1).astype('f4').ravel()); me.attributes.new('maske', 'FLOAT', 'POINT').data.foreach_set('value', np.where(isi > .03, .5 + .5 * isi, 0).astype('f4'))
+    for q in me.polygons: q.use_smooth = False
+    me.update(); return o
+
+
+if istek('dis'):
+    KUME = []
+    for no, D in enumerate((((-.30, .10, .22, .74, -.5), (.06, .02, .27, 1.12, .2), (.36, -.08, .19, .60, .8), (-.10, -.26, .15, .34, -.4), (.24, -.30, .11, .24, .6)),
+                            ((-.18, .06, .28, .92, -.3), (.24, .10, .21, .70, .7), (-.44, -.12, .15, .40, -.9), (.10, -.24, .17, .42, .3)),
+                            ((-.36, .04, .18, .58, -.8), (-.05, .12, .22, .84, -.1), (.28, .02, .26, 1.00, .5), (.04, -.22, .16, .38, .0), (-.28, -.26, .11, .22, -.6), (.48, -.20, .11, .26, .9)),
+                            ((.02, .04, .25, .78, .3), (-.30, -.08, .17, .50, -.7), (.32, -.16, .15, .36, .8)))):
+        r = np.random.default_rng(60 + no); P = [dis_kaya(x, y, g, h, r.uniform(.14, .30), math.radians(90) - e * 1.1, r, r.uniform(.8, 1.25)) for x, y, g, h, e in D]
+        for i in range(12):                                 # dibinde kopmuş taşlar
+            a, q = r.random() * TAU, r.uniform(.34, .62); bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=r.uniform(.028, .070), location=(q * math.cos(a), q * .72 * math.sin(a) - .06, .015)); o = bpy.context.object; o.scale = (1.2, 1, .8); o.rotation_euler.z = a * 5; o.data.materials.append(TAS)
+            for v in o.data.vertices: v.co *= r.uniform(.75, 1.2)
+            P.append(o)
+        KUME.append(P)
+    def goster(i):
+        for j, P in enumerate(KUME):
+            for o in P: o.hide_render = j != i
+    K.pisir('dis', [o for P in KUME for o in P], 1.44, 1.42, dik=True, ppm=74, capa=(.72, 1.02), kare=4, hazirla=goster)
+if istek('yatak'):
+    YT = []
+    for no in range(2):
+        r = np.random.default_rng(71 + no); C = np.stack([r.uniform(-.75, .75, 46), r.uniform(-1.35, 1.35, 46)], 1); kalk = r.uniform(-.2, 1.0, 46); ex, ey = r.normal(0, .22, 46), r.normal(0, .22, 46); sac = r.random(46)
+        def fn(x, y, C=C, kalk=kalk, ex=ex, ey=ey, sac=sac, k=30 * no):
+            n, n2 = fbm(x + 7 + k, y + 9, 3, 0, 5, 301), fbm(x + 7 + k, y + 9, 12, 0, 3, 307); kesek = fbm(x + 3 + k, y + 5, 4, 0, 3, 311); d, i = parcali(x + (n - .5) * .20 + (n2 - .5) * .06, y + (n2 - .5) * .10 + (kesek - .5) * .16, C)
+            q = np.abs(y) / 1.12; e = x + .10 * q ** 2 + (n - .5) * .20; en = np.clip(1 - q ** 2.4, 0, 1); ic = np.exp(-((e + .08) / .26) ** 2) * en                                # kor yatağın ortasında toplanır, dışa ve uçlara doğru söner
+            z = (.05 + .13 * kalk[i]) * ss(.0, .10, d) + ex[i] * (x - C[i, 0]) * .6 + ey[i] * (y - C[i, 1]) * .6 - .16 * ic + .22 * np.exp(-((e - .34) / .12) ** 2) * np.clip(kesek - .30, 0, 1) * en * 2 + (n - .5) * .09 + (n2 - .5) * .05; z = z - .16 * (1 - ss(.01, .06, d))
+            catlak = np.clip(1.10 - d / (.030 + .034 * sac[i]), 0, 1); koz = ss(.62, .80, sac[i] + (n2 - .5) * .5) * ss(.45, .72, n2 + .10); isi = np.clip(catlak * (.35 + .75 * n) + koz * .46, 0, 1) * np.clip(ic * 1.5, 0, 1) * .84
+            R = toprak_rengi(n, z * .7 + .02, .95); R = karis(R, YANIK, np.clip(ic * 1.25 + .15, 0, .90) * (.70 + .5 * n)); R = karis(R, (.115, .100, .088), np.clip(ic * ss(.55, .75, kesek + n2 * .2), 0, .5) * (1 - koz)); R = karis(R, YANIK, (1 - ss(.01, .06, d)) * .7); R = kor_boya(R, isi)
+            A = ss(.04, .30, en - .06 + (kesek - .5) * .70) * (1 - ss(.42, .62, np.abs(e) + (kesek - .5) * .50)); return z, R, np.where(isi > .03, .5 + .5 * isi, 0), A
+        YT.append(arazi(-.80, .80, -1.35, 1.35, .0095, fn))
+    K.pisir('yatak', YT, 1.40, 2.50, ppm=74, capa=(.70, 1.25), kare=2, hazirla=lambda i: [setattr(o, 'hide_render', j != i) for j, o in enumerate(YT)])
 
 # ================================================================ naranın sınırı: komutandan dışa savrulan toprak dilimi (+x dışarı); içi sıcak
 if istek('dilim'):

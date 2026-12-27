@@ -9,7 +9,7 @@ import { LobbyUi } from './lobbyUi.js';
 import { openQualityDialog } from './ui/kalite.js';
 import { zoneTypeLimit, zoneLimitMessage } from './buildLimits.js';
 import { setupHeroBar, updateHeroBar, pressAbility, cancelAim } from './heroBar.js';
-import { etkiOlay } from './etki.js';
+import { etkiOlay, etkiKur } from './etki.js';
 import { takimAdres, takimZemin, yapiDinle } from './takim.js';
 import { RTS_KEYS as ABILITY_KEYS } from './fp/ability_contract.js';   // kuşbakışı; göz modunun tuşları fp/input.js
 import { setupTreasury, refreshTreasury } from './treasury.js';
@@ -149,6 +149,7 @@ function showToast(msg, { dur = 1800, onClick = null } = {}) {
   toastClickAction = onClick;
   el.onclick = onClick ? () => { const fn = toastClickAction; toastClickAction = null; el.classList.remove('on'); fn?.(); } : null;
   el.classList.add('on');
+  $('news')?.style.setProperty('--uy', `${el.offsetHeight + 11}px`);        // haber, kaç satır olursa olsun uyarının altına iner (style.css)
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     el.classList.remove('on');
@@ -215,8 +216,24 @@ function cardArt(tier, team = 'blue') {
   return { bg: tk && M.sprites?.[tk]?.file ? `url('${M.sprites[tk].file}')` : '', wall: false };
 }
 
+/**
+ * Haritaya dokunuşun anlamını değiştiren kipler: nişan, yapı aracı ('arac'), yıkım, kutu seçimi, toplanma sancağı. Aynı anda yalnız biri
+ * açıktır: her kip açılırken buradan geçer ve ötekileri kapatır. (Yıkımda kendi yapına dokunmak mızrak attırıyordu.)
+ */
+function kipAc(kip) {
+  if (kip !== 'nisan') cancelAim();
+  if (kip !== 'arac' && store.tool) setTool(0);
+  if (kip !== 'kutu' && store.selectMode === 'box') { setSelectMode('pan'); store.scene?._cancelSelBox?.(); }
+  if (kip !== 'sancak' && store.rallyPlacementMode) setRallyMode(false);
+  if (kip !== 'yikim' && store.demolishMode) {
+    if (kip === 'sancak') store.demolishMode = false;      // seçili kale elde kalır: sancak onundur
+    else setDemolishMode(false);
+  }
+}
+
 function setTool(t) {
   store.tool = Number(t) || 0;
+  if (store.tool) kipAc('arac');
   for (const el of cardEls) el.classList.toggle('sel', Number(el.dataset.tier) === store.tool);
   const pal = $('palette');
   if (pal) {
@@ -233,7 +250,6 @@ function setTool(t) {
     }
   }
   if (store.tool > 0) {
-    if (store.demolishMode) setDemolishMode(false);
     if (store.selectedUnitIds.size > 0) {
       store.selectedUnitIds.clear();
       store.onSelectionChanged();
@@ -546,11 +562,7 @@ function buildWarbandRail() {
     unlockAudio();
     modeBtn.blur?.();
     haptic('medium');
-    if (store.demolishMode) setDemolishMode(false);
-    if (store.rallyPlacementMode) setRallyMode(false);
-    if (store.tool) setTool(0);
-    const next = store.selectMode === 'box' ? 'pan' : 'box';
-    setSelectMode(next);
+    setSelectMode(store.selectMode === 'box' ? 'pan' : 'box');
   });
   setSelectMode(store.selectMode);
 
@@ -702,11 +714,10 @@ function filterSelectionByKind(kind) {
 
 function setRallyMode(on) {
   const next = !!on;
+  if (next) kipAc('sancak');
   store.rallyPlacementMode = next;
   $('btnDmRally')?.classList.toggle('on', next);
   if (next) {
-    if (store.tool) setTool(0);
-    if (store.selectMode === 'box') setSelectMode('pan');
     sfx.click?.();
     showToast('Toplanma yeri seç');
   }
@@ -715,6 +726,7 @@ function setRallyMode(on) {
 store.setRallyMode = setRallyMode;
 
 function setSelectMode(mode) {
+  if (mode === 'box') kipAc('kutu');
   store.selectMode = mode === 'box' ? 'box' : 'pan';
   const btn = $('btnSelectMode');
   const lbl = $('selModeLbl');
@@ -960,11 +972,9 @@ function syncBottomBars() {
 
 function setDemolishMode(on) {
   const next = !!on;
+  if (next) kipAc('yikim');
   store.demolishMode = next;
   if (next) {
-    if (store.rallyPlacementMode) store.rallyPlacementMode = false;
-    if (store.tool) setTool(0);
-    if (store.selectMode === 'box') setSelectMode('pan');
     store.closeTray?.();
     store.activeSelTab = 'structs';
     if (store.scene && store.scene.cameras.main.zoom < 0.10) {
@@ -1308,6 +1318,7 @@ store.onSelectionChanged = refreshSelectionUi;
 window.__handleMobileBack = () => {
   if (exitFp('geri')) return true;
   if (window.__handleAllianceBack?.()) return true;
+  if (cancelAim()) return true;
   if (openCat) { store.closeTray(); return true; }
   if (store.rallyPlacementMode) { setRallyMode(false); return true; }
   if (store.selectMode === 'box') { setSelectMode('pan'); return true; }
@@ -1599,6 +1610,7 @@ function applyContinentInit(data, isReconnect) {
   store.peaceLeft = Math.max(0, (data.peaceDur || 0) - store.elapsed); store.stormRing = data.stormRing || 0;
   store.lakesFrozen = !!data.lakesFrozen; store.leaderId = data.leaderId || null;
   resetMatchUi();
+  etkiKur();
   for (const id of keepSel) store.selectedUnitIds.add(id);
 
   if (store.profile) {
@@ -1808,7 +1820,7 @@ function setupUiHandlers() {
   setupGuide();
   setupHeroBar({
     socket: () => socket, toast: showToast, refreshSelection: refreshSelectionUi, worldScale: WORLD_SCALE,
-    beforeAim: () => { if (store.tool) setTool(0); if (store.selectMode === 'box') setSelectMode('pan'); if (store.demolishMode) setDemolishMode(false); if (store.rallyPlacementMode) setRallyMode(false); },
+    beforeAim: () => kipAc('nisan'),
   });
   const nickInput = $('nickInput');
   // Takma ad: yazıldıkça (kısa gecikmeyle), Enter'a basınca ve odaktan çıkınca sunucuya kaydedilir.
@@ -2186,9 +2198,10 @@ function setupUiHandlers() {
     if (k === 'escape') {
       const busy = !!store.abilityAim || isStandingsModalOpen() || isAllianceModalOpen() || store.rallyPlacementMode || store.selectMode === 'box' || store.demolishMode || store.selectedStructIds.size > 0 || store.tool || openCat || store.selectedUnitIds.size > 0;
       if (busy) store._escConsumedAt = performance.now();
-      if (cancelAim()) return;
+      // Önce en üstteki kapanır: pencere nişanın üstündedir
       if (isStandingsModalOpen()) closeStandingsModal();
       else if (isAllianceModalOpen()) closeAllianceModal();
+      else if (cancelAim()) return;
       else if (store.rallyPlacementMode) setRallyMode(false);
       else if (store.selectMode === 'box') { setSelectMode('pan'); store.scene?._cancelSelBox?.(); }
       else if (store.demolishMode || store.selectedStructIds.size > 0) setDemolishMode(false);
@@ -2218,9 +2231,6 @@ function setupUiHandlers() {
       }
     } else if (k === ' ') {
       e.preventDefault();
-      if (store.demolishMode) setDemolishMode(false);
-      if (store.rallyPlacementMode) setRallyMode(false);
-      if (store.tool) setTool(0);
       setSelectMode(store.selectMode === 'box' ? 'pan' : 'box');
     } else if (k === 'q' || (k === 'a' && (e.ctrlKey || e.metaKey))) {
       e.preventDefault();

@@ -56,6 +56,7 @@ export function setupHeroBar(d) {
     l.addEventListener('pointerdown', (e) => e.stopPropagation());
     l.querySelector('button').addEventListener('click', (e) => { e.stopPropagation(); e.currentTarget.blur(); cancelAim(); });
   }
+  addEventListener('resize', ustYer);
   store.castAbility = cast;
   store.cancelAbilityAim = cancelAim;
 }
@@ -82,13 +83,39 @@ function bekle(b, ms, dokunma = false) {
     if (dokunma) { uzunBasildi = true; store.haptic?.('light'); }
     store.abilityHint = b.id;
     kartCanli(true);
+    ustYer();
   }, kartta() ? 0 : ms);
 }
 
 function kapat() {
   clearTimeout(kartT);
   if (store.abilityHint) store.abilityHint = null;
+  if (!kartta()) return;
   kartKapa();
+  ustYer();
+}
+
+const HABER = 86;                   // haber şeridinin üç satırı (px)
+/** Üst ortadaki yazıların yeri: uyarı ve haber nişan levhasının altına iner, haber görev kartının yanındaki boşluğa kayar.
+ *  Yalnız levha, kart ya da ekran değişince ölçülür */
+function ustYer() {
+  const n = $('news'), t = $('toast');
+  if (!n || !t) return;
+  const lev = nisanda && levha ? Math.max(0, levha.el.offsetTop + levha.el.offsetHeight - t.offsetTop + 4) : 0;
+  t.style.setProperty('--lev', `${lev}px`); n.style.setProperty('--lev', `${lev}px`);
+  let nx = 0, nw = 0;
+  const k = kartta() && $('gorevKart'), ust = n.offsetTop;
+  if (k) {
+    const en = innerWidth, x0 = k.offsetLeft, x1 = x0 + k.offsetWidth, orta = en / 2;
+    if (k.offsetTop < ust + HABER && k.offsetTop + k.offsetHeight > ust && x0 < orta + 150 && x1 > orta - 150) {
+      const a = $('heroBar').getBoundingClientRect().right + 10, d = ($('warbandRail')?.getBoundingClientRect().left || en) - 10, sol = x0 - 14 - a, sag = d - x1 - 14;
+      nw = Math.max(sol, sag);
+      if (nw >= 200) nx = Math.round((sol > sag ? a + sol / 2 : d - sag / 2) - orta);
+      else { nw = 0; k.style.top = `${ust + HABER}px`; }              // dikey telefon: yanda yer yok, kart haberin altından başlar
+    }
+  }
+  n.style.setProperty('--nx', `${nx}px`);
+  if (nw) n.style.setProperty('--nw', `${Math.round(nw)}px`); else n.style.removeProperty('--nw');
 }
 
 /** Nişan levhası, basılı düğme ve kart tek yerden: nişan başlayınca kart kapanır, levha iner */
@@ -104,6 +131,7 @@ function nisanYaz() {
     levha.el.dataset.ability = id; levha.ad.textContent = ab?.label || ''; levha.yazi.textContent = AIM_HINT[ab?.aim] || `Haritada bir yere ${BAS}`;
   }
   levha.el.classList.toggle('on', !!id);
+  ustYer();
 }
 
 function focusHero() {

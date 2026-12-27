@@ -1,25 +1,45 @@
 // Yapıların çevresi (cevre.js'in seçtiği toprak, patika, eşya): kuşbakışı çizimi. BlitzScene'in parçası: buradaki "this" sahnedir.
 import { store } from '../store.js';
 import { iso, TW2, TH2 } from '../iso.js';
-import { serp, susler, yerlesim } from '../cevre.js';
+import { serp, susler, yerlesimAdim } from '../cevre.js';
 import { level } from '../fp/gore_level.js';
 import { FX_PLAIN, FX_YER, FX_ZEMIN, WORLD_SCALE, ckey } from './base.js';
 
 export const YER_DERIN = 8;            // zemin resminin (2) üstünde, sınır çizgilerinin (10, 14) altında
 const YAKIN = 0.13;                    // bu yakınlığın altında çizilmez; o basamağa gelmeden gölgelendirici söndürür (base.js uYer)
 const KANAT = 9;                       // değirmen: saniyede kare (12 kare = çeyrek dönüş)
-const BEKLE = 260;                     // ms: arka arkaya kurulan surlar için liste her seferinde yeniden çıkarılmaz
+const BEKLE = 60, EN_GEC = 120;        // ms: arka arkaya kurulan surlar için liste her seferinde yeniden çıkarılmaz; ardı kesilmese de en geç bu kadar beklenir
+const DILIM = 1;                       // ms: liste bir karede en çok bu kadar sürer, kalanı sonraki kareye kalır (300 yapıda 2-3 kare)
+const BELIR = 340;                     // ms: yeni eşya belirir, kalkan söner
+
+const NO = new Map();                  // görsel adı → numara
+/** Parçanın kimliği: adı ve santim hücreye yuvarlanmış yeri. Sayıdır: karede binlerce yazı üretilmez (haritanın yarısı < 1310 hücre) */
+function kimlik(ad, gx, gy) {
+  let n = NO.get(ad); if (n === undefined) NO.set(ad, n = NO.size);
+  return (n * 262144 + Math.round(gx * 100) + 131072) * 262144 + Math.round(gy * 100) + 131072;
+}
+
+/** Görüş penceresinde mi; bölge süsü uzaktan da görünür */
+const gorunur = (o, g) => (o._sus ? !g.ac || (o.x >= g.x0 - 260 && o.x <= g.x1 + 260 && o.y >= g.y0 - 260 && o.y <= g.y1 + 260) : g.ac && o.x >= g.x0 && o.x <= g.x1 && o.y >= g.y0 && o.y <= g.y1);
 
 export default {
-  /** Yapılar değişti: listeyi az sonra yenile */
-  _cevreIste() { this._cevreAn = performance.now() + (this._cevre?.size ? BEKLE : 0); },
+  /** Yapılar değişti: listeyi az sonra yenile. Süren iş varsa önce o biter: ardı kesilmeyen değişiklik listeyi yarım bırakmaz */
+  _cevreIste() {
+    const an = performance.now();
+    if (!this._cevreAn) this._cevreIlk = an;
+    this._cevreAn = this._cevre?.size ? Math.min(an + BEKLE, this._cevreIlk + EN_GEC) : an;
+  },
 
   /** Her karede: bekleyen yenileme ve yakınlığa göre görünürlük */
   _cevreAdim() {
     this._kaleSaydam(performance.now());
     const C = this._cevre || (this._cevre = new Map()), F = store.manifest?.cevre?.f;
     if (!F || !this.hasTeamShader || !this.textures.exists('cevre')) return;
-    if (this._cevreAn && performance.now() >= this._cevreAn) { this._cevreAn = 0; this._cevreKur(C, F); }
+    if (!this._cevreIsi && this._cevreAn && performance.now() >= this._cevreAn) { this._cevreAn = 0; this._cevreIsi = this._cevreKur(C, F, C.size === 0); this._cevreHemen = C.size === 0; }
+    if (this._cevreIsi) {          // harita yeni açıldıysa tek seferde, maç sürerken dilim dilim
+      const son = performance.now() + DILIM;
+      do if (this._cevreIsi.next().done) { this._cevreIsi = null; break; } while (this._cevreHemen || performance.now() < son);
+    }
     if (this._degirmen?.length) {
       const n = this.power?.tier === 'eco' || this.power?.tier === 'min' ? 0 : Math.floor(performance.now() * 0.001 * KANAT) % 12;
       if (n !== this._kanat) { this._kanat = n; for (const o of this._degirmen) if (o.visible) o.setFrame(`degirmen_${n}`, false, false); }
@@ -29,8 +49,7 @@ export default {
     const px = 160 + v.width * 0.08, py = 160 + v.height * 0.08;
     g.ac = ac; g.yeni = false; g.x0 = v.x - px; g.x1 = v.right + px; g.y0 = v.y - py; g.y1 = v.bottom + py;
     for (const o of C.values()) {
-      if (o._sus) { const s = !ac || (o.x >= g.x0 - 260 && o.x <= g.x1 + 260 && o.y >= g.y0 - 260 && o.y <= g.y1 + 260); if (o.visible !== s) o.setVisible(s); continue; }      // bölge süsü uzaktan da görünür
-      const gor = ac && o.x >= g.x0 && o.x <= g.x1 && o.y >= g.y0 && o.y <= g.y1; if (o.visible !== gor) o.setVisible(gor);
+      const gor = gorunur(o, g); if (o.visible !== gor) o.setVisible(gor);
     }
   },
 
@@ -57,67 +76,102 @@ export default {
     }
   },
 
-  _cevreKur(C, F) {
+  /** Haritaya bağlı, maç boyu değişmeyenler: süslerin yeri, in çevresinin engel ve bölge cevapları. Harita, bitki ya da kan ayarı değişince yenilenir */
+  _cevreSabit(hucre) {
+    const B = this._cevreB, kan = !!level(), sus = !!store.manifest?.sus && this.textures.exists('sus');
+    if (B && B.kita === store.continent && B.izgara === store.terrainGrid && B.bitki === store.bitki && B.kan === kan && B.susVar === sus) return B;
+    return this._cevreB = { kita: store.continent, izgara: store.terrainGrid, bitki: store.bitki, kan, susVar: sus, bellek: new Map(),
+      sus: sus ? susler(store.continent?.zones, (z) => hucre(z.cx, z.cy)).concat(kan ? store.bitki?.olu || [] : []) : [] };          // kan ayarı kapalıyken ölü ve asılı adam yok
+  },
+
+  /**
+   * Listeyi çıkarır, haritadakiyle farkını uygular. Adım adım yürür (_cevreAdim): her "yield"de kare bırakılabilir.
+   * Yalnız yapının seviyesi ya da canı değiştiyse çevre aynıdır: hiç başlamadan biter.
+   */
+  *_cevreKur(C, F, ilk) {
     const engel = (gx, gy) => { const p = iso(gx, gy); return this._isTerrainBlocked(p.x, p.y); };
-    const kal = new Set(), ilk = C.size === 0;
+    const bolge = (gx, gy) => { const p = iso(gx, gy); return this.hitTestZone(p.x, p.y); };
     const hucre = (lx, ly) => { const u = lx * WORLD_SCALE / TW2, v = ly * WORLD_SCALE / TH2; return [(u + v) / 2, (v - u) / 2]; };
     const inler = (store.wolfDens || []).map((d) => { const [gx, gy] = hucre(d.wx, d.wy); return { id: d.z, gx, gy }; });
-    const sus = store.manifest?.sus && this.textures.exists('sus') ? susler(store.continent?.zones, (z) => hucre(z.cx, z.cy)).concat(level() ? store.bitki?.olu || [] : []) : [];          // kan ayarı kapalıyken ölü ve asılı adam yok
+    const S = store.structures || [], B = this._cevreSabit(hucre), E = this._cevreSon;
+    if (!ilk && E && E.B === B && E.S.length === S.length && E.inler.length === inler.length
+      && E.inler.every((n, i) => n.id === inler[i].id && n.gx === inler[i].gx && n.gy === inler[i].gy)
+      && E.S.every((e, i) => e.code === S[i].code && e.gx === S[i].gx && e.gy === S[i].gy && e.ownerId === S[i].ownerId)) return;
+    const Y = S.map((s) => ({ code: s.code, gx: s.gx, gy: s.gy, ownerId: s.ownerId }));          // iş kareler sürer, store.structures yerinde değişir
+    this._cevreSon = null;
     // İnin üstüne kurulan yapı (karakol): structures.js harabeyi kaldırır
-    this._inUstu = new Set(inler.filter((n) => (store.structures || []).some((s) => Math.hypot(s.gx - n.gx, s.gy - n.gy) < 2.6)).map((n) => n.id));
-    const bolge = (gx, gy) => { const p = iso(gx, gy); return this.hitTestZone(p.x, p.y); };
-    for (const e of yerlesim(store.structures || [], engel, inler, bolge, sus, store.bitki)) {
-      if (e.sus) { this._susKoy(e, C, kal, ilk); continue; }
-      const key = `${e.ad}:${e.gx.toFixed(2)},${e.gy.toFixed(2)}`;
-      if (kal.has(key) || !F[e.ad]) continue;
-      kal.add(key);
-      if (C.has(key)) continue;
-      const p = iso(e.gx, e.gy), yer = e.ad[0] === 'y', o = this._cevreResim(e.ad, p.x, p.y, yer ? YER_DERIN : 1000 + (e.gx + e.gy) * 10 + 1.5, e.f).setVisible(false);
-      this._applyFx(o, yer ? null : e.ownerId, yer ? FX_ZEMIN : FX_YER);
+    this._inUstu = new Set(inler.filter((n) => Y.some((s) => Math.hypot(s.gx - n.gx, s.gy - n.gy) < 2.6)).map((n) => n.id));
+    const L = yield* yerlesimAdim(Y, engel, inler, bolge, B.sus, B.bitki, B.bellek), tur = this._cevreTur = (this._cevreTur || 0) + 1;          // tur: bu listede olan parçalar damgalanır, damgasızlar kalkar
+    for (let i = 0; i < L.length; i++) {
+      if (!(i & 31)) yield;
+      const e = L[i];
+      if (e.sus) { this._susKoy(e, C, tur, ilk); yield; continue; }
+      const key = kimlik(e.ad, e.gx, e.gy), var_ = C.get(key);
+      if (var_ ? var_._tur === tur : !F[e.ad]) continue;
+      const yer = e.ad[0] === 'y', sahip = yer ? null : e.ownerId;
+      if (var_) { var_._tur = tur; if (var_._sahip !== sahip) this._applyFx(var_, var_._sahip = sahip, FX_YER); continue; }          // bölge el değiştirdi: eşya yeni sahibinin renginde
+      const p = iso(e.gx, e.gy), o = this._cevreResim(e.ad, p.x, p.y, yer ? YER_DERIN : 1000 + (e.gx + e.gy) * 10 + 1.5, e.f);
+      this._applyFx(o, o._sahip = sahip, yer ? FX_ZEMIN : FX_YER);
+      o._tur = tur;
+      this._cevreGoster(o, ilk);
       C.set(key, o);
-      if (!ilk && !this._fpAsleep) { o.setAlpha(0); this.tweens.add({ targets: o, alpha: 1, duration: 500 }); }
+      yield;
     }
-    for (const [key, o] of C) {
-      if (kal.has(key)) continue;
-      C.delete(key);
-      if (!o.visible || this._fpAsleep) { this.tweens.killTweensOf(o); o.destroy(); continue; }
-      this.tweens.killTweensOf(o);
-      this.tweens.add({ targets: o, alpha: 0, duration: 500, onComplete: () => o.destroy() });
-    }
+    yield;
+    const git = [], gitSus = [], degirmen = [], ates = [];
+    for (const [key, o] of C) if (o._tur !== tur) (o._sus ? gitSus : git).push(key); else if (o._sus === 'degirmen') degirmen.push(o); else if (o._tg) ates.push(o._tg);
+    yield;
+    for (let i = 0; i < git.length; i++) { this._cevreKaldir(C, git[i]); if ((i & 7) === 7) yield; }          // oyuncu elenince yüzlercesi birden kalkar
+    // Buradan sonrası tek adımdır: kalkan ateş, titreşim listesinden aynı karede çıkar
+    for (const key of gitSus) this._cevreKaldir(C, key);
     if (this._cevreGor) this._cevreGor.yeni = true;
-    this._degirmen = [...C.values()].filter((o) => o._sus === 'degirmen'); this._kanat = -1;
-    this._susTorch = [...C.values()].filter((o) => o._tg).map((o) => o._tg);
-    this.torchGlows = this.torchGlows.filter((t) => !t.sus).concat(this._susTorch);
+    this._degirmen = degirmen; this._kanat = -1;
+    this._susTorch = ates;
+    this.torchGlows = this.torchGlows.filter((t) => !t.sus).concat(ates);
+    this._cevreSon = { B, S: Y, inler };
+  },
+
+  _cevreKaldir(C, key) {
+    const o = C.get(key);
+    C.delete(key);
+    this.tweens.killTweensOf(o);
+    if (!o.visible || this._fpAsleep) { o.destroy(); return; }
+    this.tweens.add({ targets: o, alpha: 0, duration: BELIR, onComplete: () => o.destroy() });
+  },
+
+  /** Yeni konan parça: görüş içindeyse hemen, yumuşakça belirir (iş bitmeden de) */
+  _cevreGoster(o, ilk) {
+    const g = this._cevreGor;
+    o.setVisible(!ilk && !!g && gorunur(o, g));
+    if (!ilk && !this._fpAsleep) { o.setAlpha(0); this.tweens.add({ targets: o, alpha: 1, duration: BELIR }); }
   },
 
   /** Bölge süsü: ayrı duran her parçası (taş, çadır, direk) kendi derinliğinde ayrı resim; asker aralarından doğru görünür */
-  _susKoy(e, C, kal, ilk) {
+  _susKoy(e, C, tur, ilk) {
     const F = store.manifest.sus.f, tex = this.textures.get('sus');
     if (!this._susParca) { this._susParca = new Map(); for (const k of Object.keys(F)) { const a = k.startsWith('degirmen') ? 'degirmen_0' : k.slice(0, k.lastIndexOf('_')), L = this._susParca.get(a); if (L) L.push(k); else this._susParca.set(a, [k]); if (!tex.has(k)) tex.add(k, 0, ...F[k].slice(0, 4)); } }
     const p = iso(e.gx, e.gy), deg = e.ad === 'degirmen_0';
     for (const k of deg ? ['degirmen_0'] : this._susParca.get(e.ad) || []) {
-      const key = `${k}:${e.gx.toFixed(2)},${e.gy.toFixed(2)}`, f = F[k], yer = f[6] === null;
-      kal.add(key);
-      if (C.has(key)) continue;
-      const o = this.add.image(p.x, p.y, 'sus', k).setOrigin(f[4] / f[2], f[5] / f[3]).setScale(1 / f[7]).setDepth(yer ? YER_DERIN + 0.6 : 1000 + (e.gx + e.gy + f[6]) * 10 + 1.5).setVisible(false);
+      const key = kimlik(k, e.gx, e.gy), f = F[k], yer = f[6] === null, eski = C.get(key);
+      if (eski) { eski._tur = tur; continue; }
+      const o = this.add.image(p.x, p.y, 'sus', k).setOrigin(f[4] / f[2], f[5] / f[3]).setScale(1 / f[7]).setDepth(yer ? YER_DERIN + 0.6 : 1000 + (e.gx + e.gy + f[6]) * 10 + 1.5);
       this._applyFx(o, null, yer ? FX_ZEMIN : FX_PLAIN + 0.25);
-      o._sus = deg ? 'degirmen' : 'sus';
+      o._sus = deg ? 'degirmen' : 'sus'; o._tur = tur;
+      this._cevreGoster(o, ilk);
       C.set(key, o);
-      if (!ilk && !this._fpAsleep) { o.setAlpha(0); this.tweens.add({ targets: o, alpha: 1, duration: 500 }); }
     }
     const ocak = e.ad.startsWith('goblin');
     if ((!ocak && !e.ad.startsWith('rune')) || !this.textures.exists('dn_torch') || !this.textures.exists('torch_glow')) return;
     // Çapulcu ocağının canlı ateşi, dikilitaşların mavi parıltısı: yapıların ateşiyle aynı liste titretir; ocak geceleri aynı ışık havuzunu açar
-    const kh = `hale:${e.gx.toFixed(2)},${e.gy.toFixed(2)}`, ka = `alev:${kh}`, d = 1000 + (e.gx + e.gy) * 10, boy = ocak ? 0.95 : 2.1;
-    kal.add(kh); if (ocak) kal.add(ka);
-    if (C.has(kh)) return;
+    const kh = kimlik('hale', e.gx, e.gy), ka = kimlik('alev', e.gx, e.gy), d = 1000 + (e.gx + e.gy) * 10, boy = ocak ? 0.95 : 2.1;
+    if (C.has(kh)) { C.get(kh)._tur = tur; if (ocak) C.get(ka)._tur = tur; return; }
     const hale = this.add.image(p.x, p.y - (ocak ? 28 : 34), 'torch_glow').setBlendMode(Phaser.BlendModes.ADD).setScale(boy).setAlpha(0.3).setDepth(d + (ocak ? 2.3 : 40)).setVisible(false);
     const alev = ocak ? this.add.image(p.x, p.y - 4, 'dn_torch', 'alev_0').setOrigin(0.5, 0.98).setScale(1.35).setDepth(d + 2.2).setVisible(false) : null;
     if (!ocak) hale.setTint(0x3f8cff);
-    hale._sus = 'ates';
+    hale._sus = 'ates'; hale._tur = tur;
     hale._tg = { spr: hale, torch: alev, baseScale: boy, phase: serp(Math.round(e.gx), Math.round(e.gy)) * 10, small: true, frame0: 0, pool: ocak ? { x: p.x, y: p.y + 6, r: 640 } : { x: p.x, y: p.y, r: 430, soguk: true }, top: null, sus: true };
     C.set(kh, hale);
-    if (alev) { alev._sus = 'ates'; C.set(ka, alev); }
+    if (alev) { alev._sus = 'ates'; alev._tur = tur; C.set(ka, alev); }
   },
 
   /** Çevre atlasından tek parça; dayandığı nokta (x, y) */
@@ -130,7 +184,8 @@ export default {
   _cevreTemizle() {
     for (const o of this._cevre?.values() || []) { this.tweens.killTweensOf(o); o.destroy(); }
     this._cevre?.clear();
-    this._degirmen = this._susTorch = null;
+    this._degirmen = this._susTorch = this._cevreIsi = this._cevreSon = null;
+    this._cevreAn = 0;
     this._cevreIste();          // bölge süsleri lobide de durur
   },
 };

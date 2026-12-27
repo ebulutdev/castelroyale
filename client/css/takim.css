@@ -157,7 +157,6 @@
 #nisanLevha p span { display: block; margin-top: 3px; font: 800 17px/1.05 var(--font-ui); color: #fff4d8; }
 #nisanLevha button { pointer-events: auto; cursor: pointer; display: flex; align-items: center; gap: 6px; padding: 4px 2px 4px 12px; border: 0; background: none; border-left: 2px solid rgba(214, 150, 66, .5); font: 700 13px/1 var(--font-ui); color: #f0dcb4; }
 #nisanLevha kbd { height: 24px; min-width: 34px; font-size: 11.5px; }
-#app.nisanda #news { transform: translate(-50%, 58px); }
 @media (hover: none) { #nisanLevha kbd { display: none; } #nisanLevha button { min-height: 40px; padding-right: 6px; font-size: 14px; color: #ffcf73; } }
 
 @media (max-width: 780px) { #heroBar { top: calc(var(--st) + 74px); } }

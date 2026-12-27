@@ -123,7 +123,7 @@
 .fh.harita .fh-big { opacity: 1; visibility: visible; transition: opacity .15s ease; }
 .fh.harita .fh-mid:not(.fh-arcs), .fh.harita .fh-tips, .fh.harita .fh-etki, .fh.harita .fh-vaz { visibility: hidden; }
 /* Haber levhası pencerenin başlığına binmez: soldaki boş sütuna iner (dar pencerede harita zaten haberin altında başlar) */
-#app.mode-fp.fp-harita #news { left: 14px; top: 20vh; transform: none; align-items: flex-start; max-width: 20vw; }
+#app.mode-fp.fp-harita #news { left: 14px; top: 20vh; transform: none; translate: none; align-items: flex-start; max-width: 20vw; }
 .fh-big > div { padding: 0 .4em; border: solid transparent; border-width: 1.6em; border-image: url('../assets/ui/gosterim/kart.webp') 34 fill stretch; }
 .fh-big header, .fh-big footer { display: flex; align-items: center; gap: .7em; height: 3.6em; }
 .fh-big header b { font: 800 1.8em/1 var(--font-display); color: #fff1cc; }

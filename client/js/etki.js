@@ -1,5 +1,6 @@
 // Yeteneklerin sayısı ve süresi, iki bakışta ortak: görev kartının satırları (sunucu ayarından) ve sürmekte olan etkinin takibi.
-// Takip olaylardan kurulur (main.js → etkiOlay, her paket); kare başına iş yoktur. Okuyanlar: heroBar.js (kayış), fp/hud.js (şerit), fp/eye.js.
+// Takip olaylardan kurulur (main.js → etkiOlay, her paket); kare başına iş yoktur. Sayfa yenilenince ya da bağlantı kopup gelince olay
+// kaçmıştır: süren etki askerin işaretinden (sw/ral/cr), yeteneğin beklemesinden ve sancağın bitişinden (std.until) geri kurulur (geriKur). Okuyanlar: heroBar.js (kayış), fp/hud.js (şerit), fp/eye.js.
 import { store } from './store.js';
 import { LX, LY } from './fp/coords.js';
 
@@ -54,7 +55,7 @@ export const bekleme = (id) => { const a = cfg(id); return !a ? '' : a.ult ? 'Do
 
 // ---------------------------------------------------------------- süren etkiler
 
-const YENI = () => ({ bas: 0, bit: 0, sure: 1, say: 0, x: 0, y: 0, on: false });
+const YENI = () => ({ bas: 0, bit: 0, sure: 1, say: 0, x: 0, y: 0, on: false, geri: false });
 export const ETKI = { warcry: YENI(), shieldwall: YENI(), rally: YENI(), banner: YENI() };
 export const SUREN = Object.keys(ETKI);
 /** Şeritteki sayının adı: tekil/çoğul gerekmez. Dar kayışta kısası */
@@ -62,15 +63,33 @@ export const SAYAC = { warcry: 'asker coştu', shieldwall: 'darbe tutuldu', rall
 export const SAYAC_KISA = { warcry: 'coştu', shieldwall: 'darbe', rally: 'hücumda', banner: 'iyileşiyor' };
 /** Komutanımın son bağırışı (performans saati): göz düğmesi yazıyı örtmesin */
 export const BAGIRIS = { at: -1e9 };
-let oyun = null, paket = 0;
+let oyun = null, paket = 0, kurulacak = 0;
+const ISARET = { warcry: 'cr', shieldwall: 'sw', rally: 'ral' };
 
 const dost = (o) => { const p = store.players, me = p?.[store.myPlayerId]; return o === store.myPlayerId || (!!me?.teamId && p[o]?.teamId === me.teamId); };
 export const kalan = (e) => (e.on ? Math.max(0, e.bit - (store.elapsed || 0)) : 0);
 
+/** Yeni bağlantı (main.js → applyContinentInit): bilinmeyen süren etkiler ilk paketlerden geri kurulur. Başka maçsa takip önce sıfırlanır */
+export function etkiKur() { if (oyun !== store.continentId) { oyun = store.continentId; for (const id of SUREN) ETKI[id].on = false; } kurulacak = 4; }
+
+/** Olayı görülmemiş ama süren etki. Yaşı beklemesinden: bekleme basınca başlar ve tam saniyeye yuvarlanıp gelir, ortası alınır */
+function geriKur(id, h, t) {
+  const s = ETKI[id], a = cfg(id);
+  if (!a) return;
+  if (id === 'banner') {
+    const S = h.std;
+    if (!S || S.until <= t) return;
+    s.sure = a.dur; s.bit = S.until; s.bas = S.until - a.dur; s.x = S.x; s.y = S.y; s.say = 0; s.geri = false; s.on = true;
+    return;
+  }
+  const n = isaretli(ISARET[id]), yas = a.cd - (h.ab?.[id] || 0) + 0.5;
+  if (!n || yas > (a.durMax || a.dur) + 0.5) return;            // işaret var, bekleme eski: müttefikin duvarı ya da narası
+  s.sure = a.dur; s.bas = t - yas; s.bit = Math.max(t + 0.3, s.bas + a.dur); s.say = id === 'shieldwall' ? 0 : n; s.geri = true; s.on = true;
+}
+
 /** main.js her pakette çağırır (iki bakışta da) */
 export function etkiOlay(events) {
   const ben = store.myPlayerId, t = store.elapsed || 0;
-  if (oyun !== store.continentId) { oyun = store.continentId; for (const id of SUREN) ETKI[id].on = false; }
   const duvar = ETKI.shieldwall;
   for (let i = 0; events && i < events.length; i++) {
     const e = events[i];
@@ -81,8 +100,9 @@ export function etkiOlay(events) {
     const s = ETKI[e.type];
     if (!s || !e.unitId) continue;
     BAGIRIS.at = performance.now();
-    s.sure = e.dur || cfg(e.type)?.dur || 5; s.bas = t; s.bit = t + s.sure; s.say = e.count || 0; s.x = e.x; s.y = e.y; s.on = true;
+    s.sure = e.dur || cfg(e.type)?.dur || 5; s.bas = t; s.bit = t + s.sure; s.say = e.count || 0; s.x = e.x; s.y = e.y; s.geri = false; s.on = true;
   }
+  if (kurulacak) { kurulacak--; const h = store.players?.[ben]?.heroes?.[KIND]; if (h) for (const id of SUREN) if (!ETKI[id].on) geriKur(id, h, t); }
   const say = ++paket % 3 === 0;                 // asker sayısı üç pakette bir: çubuk her pakette kısalır, sayı bu kadar sık değişmez
   for (const id of SUREN) {
     const s = ETKI[id];
@@ -91,6 +111,10 @@ export function etkiOlay(events) {
       if (id === 'warcry') { s.say = isaretli('cr'); if (s.say && t >= s.bit - 0.15 && t < s.bas + (cfg(id)?.durMax || s.sure)) s.bit = Math.min(s.bas + (cfg(id)?.durMax || s.sure), t + 0.5); }     // düşman devirdikçe uzar
       else if (id === 'rally') s.say = isaretli('ral') || s.say;
       else if (id === 'banner') s.say = yaninda(s.x, s.y, cfg(id)?.radiusM || 5);
+    }
+    if (s.geri) {                                // yarım saniyelik pay işaretle kapanır: işaret sönünce biter, sönmeden bitmez
+      if (!isaretli(ISARET[id])) { s.on = false; continue; }
+      if (t >= s.bit - 0.15 && id !== 'warcry') s.bit = t + 0.3;
     }
     if (t >= s.bit || (id === 'warcry' && t > s.bas + 0.6 && say && !s.say)) s.on = false;
   }
