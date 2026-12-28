@@ -260,6 +260,15 @@ export default {
     store.setRallyPoint(wx / WORLD_SCALE, wy / WORLD_SCALE); return true;
   },
 
+  /** Sunucu emri, yolu kesen karakola çevirdi: yerdeki işaret de oraya geçer */
+  karakolaCevir(unitIds, structId) {
+    const st = store.structures?.find((s) => s.id === structId), sec = (unitIds || []).map((id) => this.unitSprites.get(id)).filter(Boolean);
+    if (!st || !sec.length) return;
+    const p = iso(st.gx, st.gy);
+    for (const u of sec) if (u.emir?.canli && !u.emir.bit && u.emir.t < 1.5) u.emir.bit = 0.001;      // az önce konan işaret hemen kalkar
+    this._fxTakim().emir.saldir(sec, 2, structId, p.x, p.y, yapiR(st.code), 130);
+  },
+
   _issueCommandAt(wx, wy, { forceMove = false, fx = null, fy = null } = {}) {
     if (store.selectedUnitIds.size === 0) return false;
     const unitIds = [...store.selectedUnitIds];
@@ -341,7 +350,7 @@ export default {
       const def = this._defaultFormationFacing(wx, wy, selList);
       useFx = def.fx; useFy = def.fy;
     }
-    this._fxTakim().emir.yuru(selList, wx, wy, useFx, useFy, { hizli: wantForce });
+    this._fxTakim().emir.yuru(selList, wx, wy, useFx, useFy, { hizli: wantForce, duzen: hasCustomFacing });
 
     const payload = { unitIds, wx: wx / WORLD_SCALE, wy: wy / WORLD_SCALE, forceMove: wantForce };
     if (hasCustomFacing) { payload.fx = useFx; payload.fy = useFy; }

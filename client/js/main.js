@@ -49,7 +49,7 @@ const CARD_META = {
   12: { name: 'Okçu Kampı',  role: 'Okçu · Sv.1-5', r: 'r' },
   16: { name: 'Oduncu',      role: '+Odun',         r: 'c' },
   13: { name: 'Maden',       role: '+Altın',        r: 'c' },
-  14: { name: 'Aşçı',        role: '+Yemek · Ocak', r: 'c' },
+  14: { name: 'Aşçı',        role: '12 asker', r: 'c' },
   15: { name: 'İzci',        role: 'Görüş',         r: 'r' },
   17: { name: 'Karakol',     role: 'Bölge al',      r: 'l' },
   18: { name: 'Şifa Sancağı', role: '+Can Alanı',   r: 'r' },
@@ -790,7 +790,7 @@ function getStructDiffBadges(st) {
     if (st.code === 14) {
       const h0 = econ?.ECON_BUILDINGS?.cookHearth?.[lv];
       const h1 = econ?.ECON_BUILDINGS?.cookHearth?.[lv + 1];
-      if (h0 && h1) badges.push(`Ocak ${h0} → ${h1}`);
+      if (h0 && h1) badges.push(`${h0} → ${h1} asker doyurur`);
     }
     badges.push(`Can +${Math.round((st.maxHp || 240) * 0.25)}`);
   } else if (st.code === 17 && lv < 5) {
@@ -1596,7 +1596,7 @@ function applyContinentInit(data, isReconnect) {
   store.continent = data.continent; store.config = data.config;
   store.unitStats = data.config?.unitStats || null;
   store.slots = data.slots || new Array(data.continent?.spawnZoneIds?.length || 8).fill(null);
-  store.zoneOwners = data.zoneOwners || []; store.contestedZones = data.contestedZones || [];
+  store.zoneOwners = data.zoneOwners || []; store.contestedZones = data.contestedZones || []; store.gates = null;
   store.players = data.players || {}; store.season = data.season || 'spring';
   store.units = data.units || []; store.wolfDens = data.wolfDens || [];
   store.alliances = data.alliances || [];
@@ -1963,6 +1963,7 @@ function setupUiHandlers() {
     unlockAudio();
     socket?.emit('continent:commandUnits', payload, (res) => {
       if (res?.error) return showToast(res.error);
+      if (res?.blockedBy) { store.scene?.karakolaCevir?.(payload.unitIds, res.blockedBy.structId); showToast('Karakol düşmeden arkasına geçilmez · ordu önce karakola yürüyor', { dur: 3200 }); }
       if (res?.mode === 'attackDen') store.guideAttacked = true;
       if (res?.mode === 'attackUnit' || res?.mode === 'attackStruct' || res?.mode === 'attackDen') sfx.attack?.();
       else sfx.order?.();

@@ -8,7 +8,7 @@
 //   Girdi: S.formAim (select.js: basılı tutup çevirme), S.selBox, S._rozet (units.js), store.rallyPlacementMode
 import { store, IS_MOBILE } from '../store.js';
 import { sfx } from '../sfx.js';
-import { computeTacticalSlots } from '../tactics.js';
+import { computeTacticalSlots, computeMarchSlots } from '../tactics.js';
 import { SlotPool } from '../worldfx.js';
 import { WORLD_SCALE, FORM_ISO_Y, HERO_KINDS, isCamp } from './base.js';
 import { LX, LY } from '../fp/coords.js';
@@ -116,11 +116,11 @@ export class Emir {
   /** Olay ve seçim işareti: yerde açılıp kapanan kabartma oluk. r: yarıçap (m) */
   halka(x, y, col, r = 1.15) { const s = this.halkalar.take(); s.x = x; s.y = y; s.r = r; s.col = col; s.t = 0; s.dur = 0.46; }
 
-  /** Yürüyüş emri. sec: seçili birimlerin kayıtları (scene._getSelectedUnitSprites) */
-  yuru(sec, wx, wy, fx, fy, { tight = false, hizli = false } = {}) {
+  /** Yürüyüş emri. sec: seçili birimlerin kayıtları (scene._getSelectedUnitSprites) · duzen: saf kurulur; değilse ordu şu anki duruşuyla gider */
+  yuru(sec, wx, wy, fx, fy, { tight = false, hizli = false, duzen = true } = {}) {
     if (!sec.length) return;
-    const S = this.scene, slots = computeTacticalSlots(sec, wx, wy, fx, fy, { tight, scale: WORLD_SCALE }), o = this._al(), a = slots.arcInfo, N = this.nis, B = this.bek, X = this.gx, Y = this.gy;
-    const cevrildi = N.kaynak && !S.formAim && N.n === slots.length && N.q > 0 && Math.hypot(N.wx - wx, N.wy - wy) < 2;       // çevirme önizlemesinden geliyor: her şey kaldığı yerden sürer
+    const S = this.scene, slots = duzen ? computeTacticalSlots(sec, wx, wy, fx, fy, { tight, scale: WORLD_SCALE }) : computeMarchSlots(sec, wx, wy, fx, fy, { scale: WORLD_SCALE }), o = this._al(), a = slots.arcInfo, N = this.nis, B = this.bek, X = this.gx, Y = this.gy;
+    const cevrildi = duzen && N.kaynak && !S.formAim && N.n === slots.length && N.q > 0 && Math.hypot(N.wx - wx, N.wy - wy) < 2;       // çevirme önizlemesinden geliyor: her şey kaldığı yerden sürer
     const inen = !cevrildi && B.q > 0 && B.tur === 1 && Math.hypot(B.x - wx, B.y - wy) < 8 / this.scene.cameras.main.zoom;   // basılı tutarken inmeye başlamış sancak
     o.tip = 0; o.hizli = hizli; o.x = wx; o.y = wy; o.fx = a.fx; o.fy = a.fy; o.yon = Math.atan2(a.fy * FORM_ISO_Y / MY, a.fx / MX);
     o.once = cevrildi ? N.t : 0; o.tam = cevrildi || inen; o.yk = cevrildi ? N.yk : inen ? B.yk : YUK; o.dus = DUSUS * kis(o.yk / YUK, 0.5, 1); o.on = a.frontDep; o.yari = a.halfW; o.n = Math.min(AZ, slots.length); o.var = 0;

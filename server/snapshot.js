@@ -256,7 +256,7 @@ function install(proto, K) {
         finale: this.finaleActive ? 1 : 0,
         season: this.season, seasonProgress: Number(this.seasonProgress.toFixed(3)),
         lakesFrozen: this.lakesFrozen, stormRing: this.stormRing, leaderId: this.leaderId,
-        slots: this.slots, zoneOwners: this.zoneOwners, contestedZones: [...this.contestedZones],
+        slots: this.slots, zoneOwners: this.zoneOwners, contestedZones: [...this.contestedZones], gates: this._gateList(),
         alliances: this._serializeAlliances(),
         allianceProposals: this._serializeAllianceProposals(),
       };

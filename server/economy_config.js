@@ -43,9 +43,10 @@ const ECON_BUILDINGS = {
   rates: {
     13: [0, 2.16, 3.72, 5.64, 8.04, 11.04], // Maden Ocağı (Altın/sn · ×2.4)
     16: [0, 2.16, 3.72, 5.64, 8.04, 11.04], // Oduncu Kampı (Odun/sn · ×2.4)
-    14: [0, 2.52, 4.32, 6.48, 9.12, 12.36], // Aşçı Kampı (Yemek/sn · ×2.4)
+    14: [0, 2.52, 5.04, 7.56, 10.08, 12.60], // Aşçı Kampı (Yemek/sn): seviyeyle tam orantılı
   },
-  cookHearth: [0, 6, 10, 15, 21, 28],
+  // Aşçı Kampı seviye başına 12 asker doyurur: 10 × Sv.1 = 5 × Sv.2 = 2 × Sv.5 = 120 asker (üretimi de o ordunun iaşesine kışın bile yeter)
+  cookHearth: [0, 12, 24, 36, 48, 60],
   cookTrainBonusPerBuilding: 0.08,
   cookTrainBonusCap: 0.32,
   sameZoneSecondMult: 0.65,
@@ -209,7 +210,7 @@ function computeHearthCap(p, zoneOwners = null) {
     if (s.hp > 0 && s.code === 14) {
       cookCount++;
       const lv = Math.max(1, Math.min(MAX_BUILDING_LEVEL, s.level || 1));
-      cookHearth += ECON_BUILDINGS.cookHearth[lv] || 6;
+      cookHearth += ECON_BUILDINGS.cookHearth[lv];
     }
   }
   return { cookCount, hearthCap: base + cookHearth };
@@ -312,7 +313,7 @@ function getStructureUpgradeSpec(st, castleLvl) {
       nextLv, gold: c.gold, wood: c.wood, food: 0, dur: UPGRADE_DUR.econ[nextLv],
       lockedByCastle: nextLv > capLv,
       reqCastle: Math.max(1, nextLv - 1),
-      gainText: `+${curR.toFixed(2)}→+${nextR.toFixed(2)}/sn`,
+      gainText: st.code === 14 ? `${ECON_BUILDINGS.cookHearth[curLv]}→${ECON_BUILDINGS.cookHearth[nextLv]} asker` : `+${curR.toFixed(2)}→+${nextR.toFixed(2)}/sn`,
     };
   }
   if (st.code === 17) {

@@ -522,7 +522,7 @@ function tickCast(c, u, _st, dt) {
   if (J.v && t < brake) {
     c._stepUnit(u, J.fx, J.fy, J.v * (1 - Math.max(0, t) / brake) * dt, false);
     const z = c._zoneAt(u.wx, u.wy, u.zoneId);
-    if (z >= 0) u.zoneId = z;
+    c._setZone(u, z);
   }
   return true;
 }
@@ -593,7 +593,7 @@ function tickDash(c, u, st, ab, dt) {
   u.fx = D.dx; u.fy = D.dy;
   u.state = 'run';
   const z = c._zoneAt(u.wx, u.wy, u.zoneId);
-  if (z >= 0) u.zoneId = z;
+  c._setZone(u, z);
   if (stopped || D.left <= 0.01) end();
   c.hasBurst = true;
   return true;

@@ -1,14 +1,15 @@
 // Emir gösteriminin yolu: ordunun hedefe hangi geçitten, hangi köprüden gideceği. Yalnız görüntü içindir; gerçek yolu sunucu çizer (server/navgrid.js).
-// Izgara store.terrainGrid'den gelir (sunucunun son engel katmanı); bedeller onunkiyle aynıdır: engel kenarı 2,2 · sahipsiz bölge +0,6 · düşman bölgesi +6.
+// Izgara store.terrainGrid'den gelir (sunucunun son engel katmanı); bedeller onunkiyle aynıdır: engel kenarı 2,2 · sahipsiz bölge +0,6 · düşman bölgesi +20 (çıkılan ve varılan düşman bölgesi +2). Karakol kilidi de uygulanır (gates.js).
 // Arama kareye bölünür: baslat() ile kurulur, adim(n) en çok n hücre açar. Diziler harita başına bir kez ayrılır.
 import { store } from '../store.js';
 import { WORLD_SCALE } from './base.js';
+import { gateTable } from '../gates.js';
 
 const DX = [1, -1, 0, 0, 1, 1, -1, -1], DY = [0, 0, 1, -1, 1, -1, 1, -1], DU = [1, 1, 1, 1, 1.4142, 1.4142, 1.4142, 1.4142];
 export const YOL_NOKTA = 48;
 
 export class Rota {
-  constructor(scene) { this.scene = scene; this.tg = null; this.don = false; this.sira = 0; this.sahip = null; this.yigin = 0; this.ham = new Float32Array(YOL_NOKTA * 2); this.ara = new Float32Array(YOL_NOKTA * 2); }
+  constructor(scene) { this.scene = scene; this.tg = null; this.don = false; this.sira = 0; this.sahip = null; this.yigin = 0; this.ham = new Float32Array(YOL_NOKTA * 2); this.ara = new Float32Array(YOL_NOKTA * 2); this.gecen = new Set(); }
 
   /** Izgarayı hazırlar (maç başında ve göller donunca). Döner: kullanılabilir mi */
   kur() {
@@ -40,6 +41,17 @@ export class Rota {
     return true;
   }
 
+  /** Düz hat düşman toprağına (yolun zaten geçtiği bölgeler dışında) ve kilitli geçişe girmiyor mu */
+  _temiz(x0, y0, x1, y1) {
+    const h = this.tg.cell * WORLD_SCALE, n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / h), G = gateTable(), N = store.continent?.zones?.length || 0, ZO = store.zoneOwners || []; let o = -1;
+    for (let i = 0; i <= n; i++) {
+      const k = this.hucre(x0 + (x1 - x0) * i / (n || 1), y0 + (y1 - y0) * i / (n || 1)), z = k < 0 ? -1 : this._bolge(k); if (z < 0 || z === o) continue;
+      if ((G && o >= 0 && G[o * N + z]) || (!this.gecen.has(z) && this.scene._isHostileOwner(ZO[z]))) return false;
+      o = z;
+    }
+    return true;
+  }
+
   /** Yakındaki yürünür hücre (dağa tıklanınca etek) */
   _yakin(i) {
     if (i < 0) return -1; const C = this.tg.cols, R = this.tg.rows, X = i % C, Y = (i / C) | 0;
@@ -51,11 +63,13 @@ export class Rota {
   /** is: { P, pn } dolduracak kayıt. Döner: true: yol hemen hazır (düz) */
   baslat(is, x0, y0, x1, y1) {
     is.P[0] = x0; is.P[1] = y0; is.P[2] = x1; is.P[3] = y1; is.pn = 2;
-    if (!this.kur() || this.acik(x0, y0, x1, y1)) return true;
+    if (!this.kur()) return true;
+    this.zA = this._bolge(Math.max(0, this.hucre(x0, y0))); this.zB = this._bolge(Math.max(0, this.hucre(x1, y1))); this.gecen.clear(); this.gecen.add(this.zA).add(this.zB);
+    if (this.acik(x0, y0, x1, y1) && this._temiz(x0, y0, x1, y1)) return true;
     const a = this._yakin(this.hucre(x0, y0)), b = this._yakin(this.hucre(x1, y1));
     if (a < 0 || b < 0 || a === b) return true;
     this.sahip = is; this.a = a; this.b = b; this.bx = b % this.tg.cols; this.by = (b / this.tg.cols) | 0; this.yigin = 0; this.acilan = 0; this.sira++;
-    this.zA = this._bolge(a); this.zB = this._bolge(b);
+    this.zA = this._bolge(a); this.zB = this._bolge(b); this.kilit = gateTable(); this.zn = store.continent?.zones?.length || 0;
     this.g[a] = 0; this.once[a] = -1; this.gor[a] = this.sira; this._it(a, 0);
     return false;
   }
@@ -73,18 +87,19 @@ export class Rota {
   /** En çok n hücre açar; yol bitince (ya da bulunamayınca) işin P'sini yazar. Döner: süren arama yok */
   adim(n) {
     const is = this.sahip; if (!is) return true;
-    const { g, once, gor, bitti, bedel, sira } = this, C = this.tg.cols, R = this.tg.rows, ZO = store.zoneOwners || [];
+    const { g, once, gor, bitti, bedel, sira, kilit, zn } = this, ucuz = this.zA === this.zB ? 0 : 2, C = this.tg.cols, R = this.tg.rows, ZO = store.zoneOwners || [];
     while (n-- > 0 && this.yigin) {
       const i = this._cek();
       if (bitti[i] === sira) continue;
       bitti[i] = sira;
       if (i === this.b) { this._yaz(is); this.sahip = null; return true; }
       if (++this.acilan > 60000) break;
-      const x = i % C, y = (i / C) | 0;
+      const x = i % C, y = (i / C) | 0, zi = kilit ? this._bolge(i) : -1;
       for (let d = 0; d < 8; d++) {
         const nx = x + DX[d], ny = y + DY[d], j = ny * C + nx;
         if (nx < 0 || ny < 0 || nx >= C || ny >= R || bitti[j] === sira || !bedel[j] || (d > 3 && (!bedel[y * C + nx] || !bedel[ny * C + x]))) continue;
-        const z = this._bolge(j), o = z >= 0 && z !== this.zA && z !== this.zB ? ZO[z] : store.myPlayerId, ek = o === store.myPlayerId ? 0 : !o ? .6 : this.scene._isHostileOwner(o) ? 6 : 0;
+        const z = this._bolge(j); if (kilit && zi >= 0 && z >= 0 && z !== zi && kilit[zi * zn + z]) continue;
+        const o = z < 0 ? store.myPlayerId : ZO[z], uc = z === this.zA || z === this.zB, ek = !o ? (uc ? 0 : .6) : this.scene._isHostileOwner(o) ? (uc ? ucuz : 20) : 0;
         const t = g[i] + DU[d] * ((bedel[j] > 1 ? 2.2 : 1) + ek);
         if (gor[j] === sira && t >= g[j]) continue;
         gor[j] = sira; g[j] = t; once[j] = i;
@@ -100,8 +115,10 @@ export class Rota {
   _yaz(is) {
     const h = this.tg.cell * WORLD_SCALE, C = this.tg.cols, H = this.ham, P = is.P, sx = P[0], sy = P[1], ex = P[2], ey = P[3]; let n = 0;
     const X = (i) => (i % C + .5) * h, Y = (i) => (((i / C) | 0) + .5) * h;
+    for (let i = this.once[this.b]; i >= 0; i = this.once[i]) this.gecen.add(this._bolge(i));
+    const gorur = (a, b, i, pay) => this.acik(a, b, X(i), Y(i), pay) && this._temiz(X(i), Y(i), a, b);
     H[0] = ex; H[1] = ey; n = 1;                         // sondan başa: çapadan görülen en uzak hücreye kadar atla
-    for (let i = this.once[this.b], son = this.b, cx = ex, cy = ey; i >= 0 && n < 22; i = this.once[i]) { if (!this.acik(cx, cy, X(i), Y(i), true) && !(son === this.b && this.acik(cx, cy, X(i), Y(i)))) { cx = H[n * 2] = X(son); cy = H[n * 2 + 1] = Y(son); n++; } son = i; }
+    for (let i = this.once[this.b], son = this.b, cx = ex, cy = ey; i >= 0 && n < 22; i = this.once[i]) { if (!gorur(cx, cy, i, true) && !(son === this.b && gorur(cx, cy, i, false))) { cx = H[n * 2] = X(son); cy = H[n * 2 + 1] = Y(son); n++; } son = i; }
     H[n * 2] = sx; H[n * 2 + 1] = sy; n++;
     for (let i = 0; i < n; i++) { P[i * 2] = H[(n - 1 - i) * 2]; P[i * 2 + 1] = H[(n - 1 - i) * 2 + 1]; }
     for (let tur = 0; tur < 2 && n * 2 <= YOL_NOKTA && n > 2; tur++) {      // Chaikin

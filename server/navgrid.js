@@ -33,6 +33,8 @@ const DIR_X = Int8Array.from(DIRS, (d) => d[0]), DIR_Y = Int8Array.from(DIRS, (d
 
 const FIELDS = 4;              // aynı anda saklanan yol alanı
 const FIELD_FROM = 1500;       // bu kadar hücre açtıran hedef sonraki askerler için ortak alana alınır
+// Bölge cezası (hücre başına): 1 düşman, 2 sahipsiz, 3 çıkılan ya da varılan düşman bölgesi (en kısa yerinden geçilsin)
+const AVOID_COST = [0, 20, 0.6, 2];
 const sameMask = (a, b) => { if (!a || !b) return !a && !b; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
 
 // Blender engel dosyaları: 8 kişilik harita (seed 254052) mevcut adıyla `terrain_obstacles_254052.json`;
@@ -114,6 +116,8 @@ class NavGrid {
     this.teamIds = new Map();
     this.nextTeamIdx = 1;
     this.structDirty = true;
+    this.zoneN = (continent.zones || []).length;
+    this._links = [null, null];  // zoneLinks: yazın ve göller donmuşken
 
     // A* tekrar kullanılabilir tip dizileri (sıfır çöp toplama!)
     this._gScore = new Float32Array(this.size);
@@ -770,15 +774,20 @@ class NavGrid {
   /**
    * İki hücre arasında %100 engelsiz (duvarsız, dağsız, gölsüz, binasız ve cezalı bölgeden geçmeyen) düz görüş hattı var mı?
    * freeZone: cezalı olsa da hattın geçebildiği tek bölge (zaten içinde yürünen bölge)
+   * gates: kapalı bölge geçişleri (blitz.js → _turfOf); hat böyle bir sınırı aşıyorsa görüş yok sayılır
    */
-  hasClearLine(cx0, cy0, cx1, cy1, myTeamIdx, lakesFrozen, avoidZones = null, freeZone = -1) {
-    let x0 = cx0, y0 = cy0;
+  hasClearLine(cx0, cy0, cx1, cy1, myTeamIdx, lakesFrozen, avoidZones = null, freeZone = -1, gates = null) {
+    let x0 = cx0, y0 = cy0, pz = -1;
     const dx = Math.abs(cx1 - x0), dy = Math.abs(cy1 - y0);
     const sx = x0 < cx1 ? 1 : -1, sy = y0 < cy1 ? 1 : -1;
     let err = dx - dy;
     let steps = 0;
     const maxSteps = dx + dy + 4;
     while (steps++ < maxSteps) {
+      if (gates) {
+        const z = this.cellZone[y0 * this.cols + x0];
+        if (z !== pz && z >= 0) { if (pz >= 0 && gates[pz * this.zoneN + z]) return false; pz = z; }
+      }
       if (!(x0 === cx0 && y0 === cy0) && !(x0 === cx1 && y0 === cy1)) {
         const idx = y0 * this.cols + x0;
         const tf = this.terrain[idx];
@@ -820,10 +829,10 @@ class NavGrid {
   }
 
   /** Yarıçap duyarlı geniş görüş hattı: merkez ışın + ±radius*0.8 dik iki omuz ışını kontrolü! */
-  hasWideClearLine(x0, y0, x1, y1, radius = 7, myTeamIdx = 0, lakesFrozen = false, avoidZones = null, freeZone = -1) {
+  hasWideClearLine(x0, y0, x1, y1, radius = 7, myTeamIdx = 0, lakesFrozen = false, avoidZones = null, freeZone = -1, gates = null) {
     const c0 = this.toCell(x0, y0);
     const c1 = this.toCell(x1, y1);
-    if (!this.hasClearLine(c0.cx, c0.cy, c1.cx, c1.cy, myTeamIdx, lakesFrozen, avoidZones, freeZone)) return false;
+    if (!this.hasClearLine(c0.cx, c0.cy, c1.cx, c1.cy, myTeamIdx, lakesFrozen, avoidZones, freeZone, gates)) return false;
     const dx = x1 - x0, dy = y1 - y0;
     const d = Math.hypot(dx, dy);
     if (d < 4 || radius <= 0) return true;
@@ -836,11 +845,11 @@ class NavGrid {
   }
 
   /** Bu hedefin yol alanı; yoksa ve add ise en uzun süredir kullanılmayan alan ona verilir */
-  _field(goal, cost, avoid, add) {
+  _field(goal, cost, avoid, gates, add) {
     const L = this._fields;
     let old = null;
     for (const f of L) {
-      if (f.goal === goal && f.cost === cost && f.ver === this.dynVersion && sameMask(f.avoid, avoid)) { f.used = ++this._fieldUse; return f; }
+      if (f.goal === goal && f.cost === cost && f.ver === this.dynVersion && sameMask(f.avoid, avoid) && sameMask(f.gates, gates)) { f.used = ++this._fieldUse; return f; }
       if (!old || f.used < old.used) old = f;
     }
     if (!add) return null;
@@ -849,7 +858,7 @@ class NavGrid {
       old = { dist: new Float32Array(n), next: new Int32Array(n), seen: new Uint32Array(n), done: new Uint32Array(n), nodes: new Int32Array(n * 4), f: new Float32Array(n * 4), stamp: 0 };
       L.push(old);
     }
-    old.goal = goal; old.cost = cost; old.ver = this.dynVersion; old.avoid = avoid ? avoid.slice() : null;
+    old.goal = goal; old.cost = cost; old.ver = this.dynVersion; old.avoid = avoid ? avoid.slice() : null; old.gates = gates ? gates.slice() : null;
     old.used = ++this._fieldUse;
     old.alt = -1;                // hedefe yol yoksa ona en yakın ulaşılan hücre
     if (++old.stamp >= 0x7ffffff0) { old.seen.fill(0); old.done.fill(0); old.stamp = 1; }
@@ -863,8 +872,8 @@ class NavGrid {
    * kalabalıkta haritayı asker başına yeniden taramak yerine herkes aynı alanı okur. Dönen: başlangıçtan hedefe yol var mı?
    */
   _growField(f, start) {
-    const { dist, next, seen, done, nodes, f: key, stamp, cost, avoid, goal } = f;
-    const cols = this.cols, rows = this.rows, cellZone = this.cellZone;
+    const { dist, next, seen, done, nodes, f: key, stamp, cost, avoid, gates, goal } = f;
+    const cols = this.cols, rows = this.rows, cellZone = this.cellZone, zoneN = this.zoneN;
     let n = f.heap, opened = 0;
     while (n > 0 && done[start] !== stamp) {
       const cur = nodes[0];
@@ -886,7 +895,8 @@ class NavGrid {
       opened++;
       // Adımın bedeli girilen hücrenindir (findPath ile aynı); geriye giderken girilen hücre cur'dur
       let enter = cur === goal ? 1 : cost[cur];
-      if (avoid) { const z = cellZone[cur]; if (z >= 0 && avoid[z]) enter += avoid[z] === 2 ? 0.6 : 6; }
+      const cz = cellZone[cur];
+      if (avoid && cz >= 0) enter += AVOID_COST[avoid[cz]];
       const cx = cur % cols, cy = (cur - cx) / cols, g = dist[cur];
       for (let d = 0; d < 8; d++) {
         const ox = DIR_X[d], oy = DIR_Y[d], nx = cx + ox, ny = cy + oy;
@@ -894,6 +904,7 @@ class NavGrid {
         const j = ny * cols + nx;
         if (done[j] === stamp || cost[j] <= 0) continue;
         if (ox !== 0 && oy !== 0 && (cost[cy * cols + nx] <= 0 || cost[ny * cols + cx] <= 0)) continue;
+        if (gates && cz >= 0) { const z = cellZone[j]; if (z !== cz && z >= 0 && gates[z * zoneN + cz]) continue; }
         const t = Math.fround(g + DIR_LEN[d] * enter);
         if (seen[j] === stamp && t >= dist[j]) continue;
         seen[j] = stamp; dist[j] = t; next[j] = cur;
@@ -913,7 +924,7 @@ class NavGrid {
   }
 
   /** A* arama (Binary Min-Heap, sıfır GC!): yolu out'a yazar; dönen: hedefe varıldı mı (varılmadıysa yol en yakın hücreye gider) */
-  _search(sc, gc, cost, avoidZones, lakesFrozen, maxExpansions, out) {
+  _search(sc, gc, cost, avoidZones, gates, lakesFrozen, maxExpansions, out) {
     if (++this._stamp >= 0x7ffffff0) {
       this._closed.fill(0);
       this._visited.fill(0);
@@ -927,7 +938,7 @@ class NavGrid {
     const visited = this._visited;
     const hNodes = this._heapNodes;
     const hF = this._heapF;
-    const cellZone = this.cellZone;
+    const cellZone = this.cellZone, zoneN = this.zoneN;
     // Başlangıç ve hedef hücresi (bina/duvar içinde olsa da) geçilir sayılır; arama bitince ızgara eski hâline döner
     const scIdx = sc.idx, gcIdx = gc.idx, scCost = cost[scIdx], gcCost = cost[gcIdx];
     cost[scIdx] = this._isStaticBlockedIdx(scIdx, lakesFrozen) ? 0 : 1;
@@ -970,7 +981,7 @@ class NavGrid {
 
       const cx = cur % cols;
       const cy = (cur - cx) / cols;
-      const curG = gScore[cur];
+      const curG = gScore[cur], cz = cellZone[cur];
 
       hx = Math.abs(cx - goalCx); hy = Math.abs(cy - goalCy);
       const ch = hx > hy ? hx + (SQRT2 - 1) * hy : hy + (SQRT2 - 1) * hx;
@@ -986,9 +997,10 @@ class NavGrid {
         let cCost = cost[nIdx];
         if (cCost <= 0) continue;
         // Düşman bölgesinden kestirme geçip ölmeyi önle: kendi güvenli karasından dolanmayı tercih et!
-        if (avoidZones) {
-          const nz = cellZone[nIdx];
-          if (nz >= 0 && avoidZones[nz]) cCost += avoidZones[nz] === 2 ? 0.6 : 6;
+        const nz = cellZone[nIdx];
+        if (nz >= 0) {
+          if (avoidZones) cCost += AVOID_COST[avoidZones[nz]];
+          if (gates && nz !== cz && cz >= 0 && gates[cz * zoneN + nz]) continue; // karakolu ayakta duran bölgeden içeriye geçilmez
         }
 
         // Çapraz köşe kesmeyi önle (duvar/dağ köşesinden sızma sıfır!)
@@ -1018,7 +1030,7 @@ class NavGrid {
 
     // Pahalıya mal olan hedef işaretlenir: sıradaki asker haritayı yeniden taramaz (_field)
     if (expanded > FIELD_FROM && !this._isStaticBlockedIdx(gcIdx, lakesFrozen)) {
-      const f = this._field(gcIdx, cost, avoidZones, true);
+      const f = this._field(gcIdx, cost, avoidZones, gates, true);
       if (!found && heapSize === 0) f.alt = bestNode;
     }
 
@@ -1036,6 +1048,45 @@ class NavGrid {
     return found;
   }
 
+  /** Kara bağlantısı: links[a * zoneN + b] = 1 → a bölgesinden b'ye yürünerek geçilir (arada sıradağ, deniz ya da açık su yok) */
+  zoneLinks(lakesFrozen = false) {
+    const k = lakesFrozen ? 1 : 0;
+    if (this._links[k]) return this._links[k];
+    const n = this.zoneN, L = new Uint8Array(n * n), cols = this.cols;
+    const join = (i, j) => {
+      const a = this.cellZone[i], b = this.cellZone[j];
+      if (a !== b && a >= 0 && b >= 0 && !this._isStaticBlockedIdx(j, lakesFrozen)) L[a * n + b] = L[b * n + a] = 1;
+    };
+    for (let i = 0; i < this.size; i++) {
+      if (this._isStaticBlockedIdx(i, lakesFrozen)) continue;
+      if (i % cols < cols - 1) join(i, i + 1);
+      if (i + cols < this.size) join(i, i + cols);
+    }
+    return (this._links[k] = L);
+  }
+
+  /** Kapalı geçişlere (gates) uyarak başlangıç hücresinden hedef hücreye yürünebiliyor mu? */
+  canReach(start, goal, cost, gates = null) {
+    if (start === goal) return true;
+    if (++this._stamp >= 0x7ffffff0) { this._closed.fill(0); this._visited.fill(0); this._stamp = 1; }
+    const s = this._stamp, seen = this._visited, q = this._heapNodes, cols = this.cols, rows = this.rows, cellZone = this.cellZone, n = this.zoneN;
+    let h = 0, t = 0;
+    q[t++] = start; seen[start] = s;
+    while (h < t) {
+      const i = q[h++], x = i % cols, y = (i - x) / cols, z = cellZone[i];
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DIR_X[d], ny = y + DIR_Y[d], j = ny * cols + nx;
+        if (nx < 0 || ny < 0 || nx >= cols || ny >= rows || seen[j] === s) continue;
+        if (j !== goal && cost[j] <= 0) continue;
+        const w = cellZone[j];
+        if (gates && w !== z && w >= 0 && z >= 0 && gates[z * n + w]) continue;
+        if (j === goal) return true;
+        seen[j] = s; q[t++] = j;
+      }
+    }
+    return false;
+  }
+
   /** A* En Kısa Yol + String-Pulling Yumuşatma. Döndürdüğü dizi: [{ wx, wy }, ...] */
   findPath(startWx, startWy, goalWx, goalWy, {
     teamId = null,
@@ -1044,6 +1095,7 @@ class NavGrid {
     isWild = false,
     maxExpansions = 16000,
     avoidZones = null,
+    gates = null,
   } = {}) {
     const myTeamIdx = this._teamIdx(teamId);
     const sc = this.toCell(startWx, startWy);
@@ -1060,7 +1112,7 @@ class NavGrid {
     if (sc.idx === gc.idx) return [{ wx: goalWx, wy: goalWy }];
 
     // O(D) Hızlı Geniş Düz Hat Kontrolü: omuz payıyla arada engel ve düşman bölgesi yoksa doğrudan git!
-    if (this.hasWideClearLine(startWx, startWy, goalWx, goalWy, 5.8, myTeamIdx, lakesFrozen, avoidZones)) {
+    if (this.hasWideClearLine(startWx, startWy, goalWx, goalWy, 5.8, myTeamIdx, lakesFrozen, avoidZones, -1, gates)) {
       return [{ wx: goalWx, wy: goalWy }];
     }
 
@@ -1070,16 +1122,16 @@ class NavGrid {
     let found = false;
 
     // Bu hedef az önce pahalıya mal olduysa ortak alandan okunur (başlangıcı bina içinde kalan birim kendi aramasını yapar)
-    let field = this._fields.length && cost[sc.idx] > 0 ? this._field(gc.idx, cost, avoidZones, false) : null;
+    let field = this._fields.length && cost[sc.idx] > 0 ? this._field(gc.idx, cost, avoidZones, gates, false) : null;
     if (field) {
       found = this._growField(field, sc.idx);
       if (!found && field.alt >= 0) {            // hedef kapalı: herkes ona en yakın ulaşılan yere gider
-        field = this._field(field.alt, cost, avoidZones, true);
+        field = this._field(field.alt, cost, avoidZones, gates, true);
         if (!this._growField(field, sc.idx)) field = null;
       } else if (!found) field = null;
       if (field) for (let c = sc.idx, guard = 0; c >= 0 && guard++ < 1500; c = field.next[c]) rawCells.push({ cx: c % cols, cy: (c / cols) | 0, idx: c });
     }
-    if (!field) found = this._search(sc, gc, cost, avoidZones, lakesFrozen, maxExpansions, rawCells);
+    if (!field) found = this._search(sc, gc, cost, avoidZones, gates, lakesFrozen, maxExpansions, rawCells);
     if (rawCells.length <= 1) return [{ wx: goalWx, wy: goalWy }];
 
     // Line-of-Sight String Pulling (Omuz paylı geniş görüş kontrolü: kapı ve sur köşelerine sürtünmez!)
@@ -1095,12 +1147,12 @@ class NavGrid {
       const az = avoidZones ? this.cellZone[rawCells[anchor].idx] : -1;
       const pen = az >= 0 ? avoidZones[az] : 0;
       let runEnd = far;
-      if (pen === 1) { runEnd = anchor; while (runEnd < far && this.cellZone[rawCells[runEnd + 1].idx] === az) runEnd++; }
+      if (pen === 1 || pen === 3) { runEnd = anchor; while (runEnd < far && this.cellZone[rawCells[runEnd + 1].idx] === az) runEnd++; }
       while (far > anchor + 1) {
         const fPt = (far === rawCells.length - 1 && found)
           ? { wx: goalWx, wy: goalWy }
           : this.cellCenter(rawCells[far].cx, rawCells[far].cy);
-        if (this.hasWideClearLine(aPt.wx, aPt.wy, fPt.wx, fPt.wy, 5.8, myTeamIdx, lakesFrozen, avoidZones, pen && far <= runEnd ? az : -1)) {
+        if (this.hasWideClearLine(aPt.wx, aPt.wy, fPt.wx, fPt.wy, 5.8, myTeamIdx, lakesFrozen, avoidZones, pen && far <= runEnd ? az : -1, gates)) {
           break;
         }
         far--;

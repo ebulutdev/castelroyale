@@ -137,7 +137,7 @@ export function receiveState(st, socket = line) {
   store.status = S.status; store.elapsed = S.elapsed; store.timeLeft = S.timeLeft; store.peaceLeft = S.peaceLeft;
   store.season = S.season; store.seasonProgress = S.seasonProgress; store.lakesFrozen = S.lakesFrozen;
   store.stormRing = S.stormRing; store.leaderId = S.leaderId; store.slots = S.slots;
-  store.zoneOwners = S.zoneOwners; store.contestedZones = S.contestedZones;
+  store.zoneOwners = S.zoneOwners; store.contestedZones = S.contestedZones; store.gates = S.gates;
   store.players = S.players; store.structures = S.structures;
   store.units = S.units; store.wolfDens = S.wolfDens;
   store.alliances = S.alliances;

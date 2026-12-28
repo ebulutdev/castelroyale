@@ -3,6 +3,27 @@
 const FORM_ISO_Y = 0.82;
 const BASE_KINDS = new Set(['archer', 'knight', 'soldier', 'paladin']);
 
+/**
+ * Yürüyüş yuvaları (server/blitz.js → computeMarchSlots ile aynı hesap): ordu şu anki duruşuyla hedefe kaydırılır. Birim yeri curX, curY.
+ * Dönen dizinin biçimi computeTacticalSlots'unkiyle aynıdır.
+ */
+export function computeMarchSlots(units, cx, cy, fwdX, fwdY, { scale = 1 } = {}) {
+  const l = Math.hypot(fwdX, fwdY) || 1, fx = fwdX / l, fy = fwdY / l, n = units.length, R = (60 + 14 * Math.sqrt(n)) * scale, out = [];
+  let mx = 0, my = 0, core = null, best = Infinity;
+  for (const u of units) { mx += u.curX / n; my += u.curY / n; }
+  for (const u of units) { const d = Math.hypot(u.curX - mx, (u.curY - my) / FORM_ISO_Y); if (d < best) { best = d; core = u; } }
+  let bx = 0, by = 0, k = 0, lat = 0, dep = 0;
+  for (const u of units) if (Math.hypot(u.curX - core.curX, (u.curY - core.curY) / FORM_ISO_Y) <= 2 * R) { bx += u.curX; by += u.curY; k++; }
+  bx /= k; by /= k;
+  for (const u of units) {
+    const dx = u.curX - bx, dy = u.curY - by, d = Math.hypot(dx, dy / FORM_ISO_Y), f = d > R ? (R / d) * (1 - 0.4 * ((u.id * 0.618) % 1)) : 1;
+    out.push({ id: u.id, kind: u.kind, role: '', fx, fy, wx: cx + dx * f, wy: cy + dy * f });
+    lat = Math.max(lat, Math.abs(dy * f / FORM_ISO_Y * fx - dx * f * fy)); dep = Math.max(dep, dx * f * fx + dy * f / FORM_ISO_Y * fy);
+  }
+  out.arcInfo = { cx, cy, fx, fy, frontDep: dep + 12 * scale, halfW: Math.max(38, lat + 18) };
+  return out;
+}
+
 /** Yuva dizisi döner: { id, kind, role, wx, wy, fx, fy }; dizinin arcInfo alanı ön cephe yayı içindir. */
 export function computeTacticalSlots(units, cx, cy, fwdX, fwdY, { tight = false, scale = 1 } = {}) {
   const fLen = Math.hypot(fwdX, fwdY) || 1;

@@ -529,19 +529,21 @@ function executeHeroOrder(c, p, hero, payload = {}) {
     const pt = dispatchCustomFormation(c, p, list, slots, hx, hy, fx, fy, { forceRally: true, stance: 'aggressive', heroZoneId: heroZid });
     res = { ok: true, order, filter, count: list.length, label: ORDER_LABELS.surround, x: Number(pt.centerX.toFixed(1)), y: Number(pt.centerY.toFixed(1)) };
   } else if (order === 'charge') {
+    // Yol ayaktaki bir karakolla kapalıysa ordu önce ona yürür (blitz.js → _orderGate)
+    const post = (r) => r.blockedBy && { ok: true, order, filter, count: list.length, mode: 'attackStruct', targetId: r.blockedBy.structId, label: 'Önce Karakol Düşmeli!', x: r.blockedBy.wx, y: r.blockedBy.wy };
     const aimed = findAimedTarget(c, p, hx, hy, fx, fy, 26);
     if (aimed?.mode === 'unit') {
       const r = c.handleCommandUnits(p.id, { unitIds, targetUnitId: aimed.id });
       if (r?.error) return r;
-      res = { ok: true, order, filter, count: list.length, mode: 'attackUnit', targetId: aimed.id, label: 'Hedefe Hücum!', x: Number(aimed.wx.toFixed(1)), y: Number(aimed.wy.toFixed(1)) };
+      res = post(r) || { ok: true, order, filter, count: list.length, mode: 'attackUnit', targetId: aimed.id, label: 'Hedefe Hücum!', x: Number(aimed.wx.toFixed(1)), y: Number(aimed.wy.toFixed(1)) };
     } else if (aimed?.mode === 'struct') {
       const r = c.handleCommandUnits(p.id, { unitIds, targetStructId: aimed.id });
       if (r?.error) return r;
-      res = { ok: true, order, filter, count: list.length, mode: 'attackStruct', targetId: aimed.id, label: 'Yapıyı Kuşat!', x: Number(aimed.wx.toFixed(1)), y: Number(aimed.wy.toFixed(1)) };
+      res = post(r) || { ok: true, order, filter, count: list.length, mode: 'attackStruct', targetId: aimed.id, label: 'Yapıyı Kuşat!', x: Number(aimed.wx.toFixed(1)), y: Number(aimed.wy.toFixed(1)) };
     } else if (aimed?.mode === 'den') {
       const r = c.handleCommandUnits(p.id, { unitIds, targetDenZoneId: aimed.zoneId });
       if (r?.error) return r;
-      res = { ok: true, order, filter, count: list.length, mode: 'attackDen', targetDenZoneId: aimed.zoneId, label: 'Kurt İnini Yık!', x: Number(aimed.wx.toFixed(1)), y: Number(aimed.wy.toFixed(1)) };
+      res = post(r) || { ok: true, order, filter, count: list.length, mode: 'attackDen', targetDenZoneId: aimed.zoneId, label: 'Kurt İnini Yık!', x: Number(aimed.wx.toFixed(1)), y: Number(aimed.wy.toFixed(1)) };
     } else {
       const marchDist = 185;
       let tx = Math.max(80, Math.min(c.continent.worldW - 80, hx + fx * marchDist));
@@ -553,7 +555,7 @@ function executeHeroOrder(c, p, hero, payload = {}) {
       const r = c.handleCommandUnits(p.id, { unitIds, wx: tx, wy: ty, fx, fy, forceMove: false });
       if (r?.error) return r;
       c.handleSetStance(p.id, { unitIds, stance: 'aggressive' });
-      res = { ok: true, order, filter, count: list.length, mode: 'attackMove', label: ORDER_LABELS.charge, x: Number(r.targetWx.toFixed(1)), y: Number(r.targetWy.toFixed(1)) };
+      res = post(r) || { ok: true, order, filter, count: list.length, mode: 'attackMove', label: ORDER_LABELS.charge, x: Number(r.targetWx.toFixed(1)), y: Number(r.targetWy.toFixed(1)) };
     }
   }
 

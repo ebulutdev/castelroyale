@@ -303,7 +303,7 @@ function tickControl(c, u, st, dt) {
   if (still) J.room = Math.max(0, J.room - ground(u.wx - x0, u.wy - y0));
   if (k.at >= P.length) clearPath(k);
   const z = c._zoneAt(u.wx, u.wy, u.zoneId);
-  if (z >= 0) { u.zoneId = z; u.assignedZoneId = z; }
+  if (z >= 0) { c._setZone(u, z); u.assignedZoneId = z; }
   u.targetWx = u.anchorWx = u.wx; u.targetWy = u.anchorWy = u.wy;
 
   const v = Math.hypot(u.wx - x0, u.wy - y0) / dt;

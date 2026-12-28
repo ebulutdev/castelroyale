@@ -20,6 +20,7 @@ import { kalkti } from './yerlesim.js';
 import { loadPack } from './pack.js';
 import { compute } from './jobs.js';
 import { store } from '../store.js';
+import { gateTable, zoneLocked } from '../gates.js';
 import structures from './structures.js';
 import { hypot, clamp, clamp01, damp, lerp } from './mathpool.js';
 
@@ -75,6 +76,7 @@ let pushX = 0, pushZ = 0, drag = 0, yaw0 = 0, foot = 0, stagger = false, buried 
 let stoodUntil = 0;                 // dalışı istemcinin engeli (kaya) kesti: o ana dek sunucunun dalış yönündeki düzeltmesi uygulanmaz
 let dashOn = false, plant = 0, still = false, aimSpeed = 1;     // dashOn: dalış adımı atıldı, bitişi işlenecek; plant: hazırlık freninin ivmesi (m/sn²); still: yerinde hazırlık sürüyor; aimSpeed: mızrak omuzdayken yürüyüş çarpanı
 let leaveX = NaN, leaveZ = NaN, inX = 0, inZ = 0;        // engelin içinden çıkılan yer; içeride kalınan yer
+let okX = 1e9, okZ = 1e9, zone = -1, zoneFrom = -1, zoneOpen = -1, gateSaid = 0;      // karakol kilidi (border): son izinli yer, bölgeler, uyarının sırası
 let srvX = 0, srvZ = 0, buriedAt = 0;   // sunucunun son bildirdiği yer (m); engelin içinde kalınan an
 
 // ---------------------------------------------------------------- çarpışma
@@ -525,6 +527,35 @@ function planted() {
   return !!f && fp.now < K.at + K[f] * 1000;
 }
 
+/**
+ * Karakol kilidi: ayaktaki düşman karakolunun arkasındaki bölgeye geçilmez (sunucu da orada durdurur; burada da durmazsa komutan geri
+ * çekilirdi). At sınır boyunca kayar. Geldiği bölgeye ve son açık bölgesine dönüş serbesttir (server/blitz.js → _gated).
+ */
+function border(ctx) {
+  const G = gateTable(), sc = store.scene;
+  if (!sc?.hitTestZone) return;
+  const at = (x, z) => sc.hitTestZone(x * LX * 5, z * LY * 5);
+  if (!G || hypot(cur.x - okX, cur.z - okZ) > 6) {               // kilit yok ya da yeni giriş / ışınlanma
+    if (G) { zone = at(cur.x, cur.z); zoneFrom = -1; if (zone >= 0 && !zoneLocked(zone)) zoneOpen = zone; } else zone = -1;
+    okX = cur.x; okZ = cur.z;
+    return;
+  }
+  const n = store.continent.zones.length, shut = (z) => z >= 0 && zone >= 0 && z !== zone && z !== zoneFrom && z !== zoneOpen && G[zone * n + z] === 1;
+  let z = at(cur.x, cur.z);
+  if (shut(z)) {
+    const nx = cur.x, nz = cur.z;
+    if (!shut(at(nx, okZ))) cur.z = okZ; else if (!shut(at(okX, nz))) cur.x = okX; else { cur.x = okX; cur.z = okZ; }
+    prev.x = cur.x; prev.z = cur.z; fix.x = fix.z = 0; dashM = 0;
+    if (cur.x !== nx) fp.p.vx = 0;
+    if (cur.z !== nz) fp.p.vz = 0;
+    if (fp.now > gateSaid) { gateSaid = fp.now + 6000; ctx.toast?.('Karakol düşmeden arkasına geçilmez', { dur: 2600 }); }
+    z = at(cur.x, cur.z);
+  }
+  if (z >= 0 && z !== zone) { zoneFrom = zone; zone = z; }
+  if (zone >= 0 && !zoneLocked(zone)) zoneOpen = zone;
+  okX = cur.x; okZ = cur.z;
+}
+
 // ---------------------------------------------------------------- modül
 
 const motion = {
@@ -554,7 +585,7 @@ const motion = {
     tired = fp.p.stamina < (fp.cfg?.stamina.recover ?? 22) && fp.p.stamina <= 0;
     lastStamina = fp.p.stamina;
     yaw0 = fp.p.yaw;
-    wallX = wallZ = 1e9;
+    wallX = wallZ = okX = okZ = 1e9; zoneOpen = -1;
     foot = 0;
     motion.stride = motion.gait = motion.accel = motion.lean = motion.slope = 0;
     offs.push(on('ability', onAbility), on('denied', (_, id) => { if (id === 'breach') dashM = 0; }));
@@ -600,6 +631,7 @@ const motion = {
     motion.guide = helping ? (sideways ? 2 : 1) : 0;
     const v0 = p.speed;
     for (acc += dt; acc >= H; acc -= H) { prev.x = cur.x; prev.z = cur.z; advance(C, ts); }
+    border(ctx);
     const a = acc / H;
     p.x = wroteX = lerp(prev.x, cur.x, a);
     p.z = wroteZ = lerp(prev.z, cur.z, a);
