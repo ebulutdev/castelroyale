@@ -112,6 +112,7 @@ export function* yerlesimAdim(structs, engel, inler = [], bolge = null, sus = []
   const kapali = (x, y) => (bitki?.(x, y) ?? false) || susta(x, y);
   yield;
   const esya = new Set();
+  for (const u of uc) if (kale(u.s.code)) for (const [x, y] of [[-1, 2], [0, 2], [1, 2], [0, 3]]) yolda.add(ak(u.s.gx + x, u.s.gy + y));          // kale kapısının önü: komşu yapının eşyası da buraya konmaz
   const koy = (ad, x, y, t, ownerId, kad = 1) => {
     const k = ak(x, y);
     if (dolu.has(k) || esya.has(k) || yolda.has(k) || engel(x, y) || kapali(x, y)) return false;

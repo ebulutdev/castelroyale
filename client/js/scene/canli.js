@@ -279,7 +279,7 @@ export class Canli {
     const cam = s.cameras.main, z = cam.zoom, v = cam.worldView;
     if (time - this.secAn > 240) { this.secAn = time; this._bacaSec(z, v); }
     this._duman(time, dt);
-    const mev = store.season || 'spring', p = Number(store.seasonProgress) || 0, sakin = (s.dayNight?.night || 0) < 0.3 && rainAt(mev, p) < 0.06 && !s._winterFactorVisual;
+    const mev = store.season || 'spring', p = Number(store.seasonProgress) || 0, sakin = (s.dayNight?.night || 0) < 0.3 && rainAt(mev, p) < 0.06 && !(s._winterFactorVisual > 0.02);          // kış payı üstel söner, tam sıfıra inmez
     this._kelebekler(time, dt, z, v, sakin && (mev === 'spring' || mev === 'summer'), tier);
     this._kuslar(time, dt, z, v, sakin && mev !== 'winter' && mev !== 'frost');
   }

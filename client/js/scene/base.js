@@ -148,7 +148,9 @@ export const TEAM_COLOR_FS = [
   // Gece pencere ve ocak ışığı sönmez: resimdeki en parlak sıcak noktalar ay ışığına inmez
   '  float lamba = (fx > 6.5 && fx < 9.5) || fx > 12.5 ? uNight * (1.0 - mask) * smoothstep(0.80, 0.96, src.r) * smoothstep(0.16, 0.36, src.r - src.b) : 0.0;',
   '  float runik = fx > 12.5 ? uNight * smoothstep(0.42, 0.80, src.b) * smoothstep(0.16, 0.40, src.b - src.r) : 0.0;',
-  '  vec3 finalRgb = col * (1.0 - edge * uRimDark) * mix(mix(uNightMul, vec3(2.1, 1.55, 0.95), lamba), vec3(1.5, 1.8, 2.2), runik) + uRimLight * edge;',
+  // Karın gecesi aydınlıktır (gece karosu parlak): yerdeki taş ve çalı yapı kadar koyulursa karda kara leke gibi durur
+  '  vec3 gece = fx == 3.0 ? mix(uNightMul, vec3(1.0), uMevsim.y * (seed > 0.25 ? 0.8 : 0.5)) : uNightMul;',
+  '  vec3 finalRgb = col * (1.0 - edge * uRimDark) * mix(mix(gece, vec3(2.1, 1.55, 0.95), lamba), vec3(1.5, 1.8, 2.2), runik) + uRimLight * edge;',
   '  float outA = min(a, 1.0) * outTint.a;',
   '  gl_FragColor = vec4(finalRgb * outA, outA);',
   '}',
