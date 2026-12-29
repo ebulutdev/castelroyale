@@ -1,7 +1,7 @@
 // Yapıların çizimi: kale, kule, kamp, duvar, kurt ini, tuzak ve yükseltme rozetleri. BlitzScene'in parçası: buradaki "this" sahnedir (scene.js birleştirir).
 import { store, TUVAL } from '../store.js';
 import { UnitArt } from '../unitfx.js';
-import { iso, TH2 } from '../iso.js';
+import { iso, TW2, TH2 } from '../iso.js';
 import {
   WORLD_SCALE, ISO_ELLIPSE, ARMS, TIER_KIND, CAMP_KIND, isCamp, campCells, ckey, NEUTRAL_OWNER,
   hexToInt, FX_UNIT, FX_STRUCT, FX_ABANDONED, FX_PLAIN, FX_WILD, FX_YER, FX_ZEMIN,
@@ -17,20 +17,32 @@ const ISCI_YER = { 13: [0.24, 0.74], 14: [0.54, 0.34], 16: [-0.46, 0.50] };
 const ALEV0 = 'alev_0';
 const SLICE_MS = 3;             // yapı görsellerini kurmaya bir karede ayrılan süre
 const FALL_MS = 460, FALL_MAX = 40;
-const cellSig = (c) => `${c.code}:${c.team}:${c.ownerId}:${c.level}:${c.structId}:${c.color || ''}:${c.neutral ? 'n' : ''}`;
+const cellSig = (c) => `${c.code}:${c.team}:${c.ownerId}:${c.level}:${c.structId}:${c.color || ''}:${c.neutral ? 'n' : ''}${c.gate ? 'k' : ''}`;
 /** k ('gx,gy') hücresi görüş alanında mı (camera.js'teki payla aynı) */
 function seen(v, k) {
   const i = k.indexOf(','), p = iso(+k.slice(0, i), +k.slice(i + 1));
   return p.x >= v.x - 360 && p.x <= v.right + 360 && p.y >= v.y - 360 && p.y <= v.bottom + 520;
 }
 
+/** Kareli levha (kapılar, art/gorsel/kapi_paket.py): kareler ilk kullanımda dokuya tanıtılır */
+function kareAc(doku, s) {
+  if (doku.has('0')) return;
+  for (let i = 0; i < s.kare; i++) doku.add(i, 0, (i % s.sutun) * s.w, Math.floor(i / s.sutun) * s.h, s.w, s.h);
+}
+
+// Otomatik kapı: açılma/kapanma süresi (sn), askerin uzaklığı (hücre), son asker geçince açık kalma (ms), yakınlık denetimi (ms)
+const KAPI_AC = 0.42, KAPI_KAPAT = 0.75, KAPI_R = 1.5, KAPI_TUT = 450, KAPI_BAK = 110;
+// Meşale ışığının mevsimi: yazın kehribar, güzün kızıl, karda soluk altın (kar ışığı geri verir, daha parlak)
+const KAPI_ISIK = { spring: [0xffe9cf, 0.85], summer: [0xffe2bd, 0.92], autumn: [0xffcf9e, 1.0], winter: [0xfff0dc, 1.0] };
+const yumusak = (t) => t * t * (3 - 2 * t);
+
 export default {
   /**
    * Yapı görselinin ölçüleri, dünya pikseli (manifest.bina, art/gorsel/kus.py yazar): tepe ve gövde yüksekliği, ateş ve baca yerleri.
    * Kendi modeli olmayan yapıda (sur) sabit değer.
    */
-  _yapiOlcu(code, level) {
-    const lv = Math.min(5, Math.max(1, level || 1)), b = store.manifest?.bina?.[code === 99 ? `tower_blue_${lv}` : isCamp(code) ? kampResim(code, lv) : KULE_RESIM[code]];
+  _yapiOlcu(code, level, kapi = 0) {
+    const lv = Math.min(5, Math.max(1, level || 1)), b = store.manifest?.bina?.[code === 99 ? `tower_blue_${lv}` : isCamp(code) ? kampResim(code, lv) : kapi && code <= 2 ? `b_${code === 1 ? 'wood' : 'stone'}_kapi_gy` : KULE_RESIM[code]];
     if (b) return { tepe: -b.tepe[1], govde: -b.govde[1], ates: b.ates || [], baca: b.baca || null };
     return { tepe: isCamp(code) ? 104 : 62, govde: isCamp(code) ? 70 : 48, ates: [], baca: null };
   },
@@ -199,7 +211,8 @@ export default {
   _placeSprite(name, x, y, depth, alpha = 1, tint = null) {
     const s = store.manifest?.sprites?.[name];
     if (!s || !this.textures.exists(name)) return null;
-    const img = this.add.image(x, y, name)
+    if (s.kare) kareAc(this.textures.get(name), s);
+    const img = this.add.image(x, y, name, s.kare ? 0 : undefined)
       .setOrigin(s.ax / s.w, s.ay / s.h)
       .setScale(1 / (s.k || 2))
       .setDepth(depth)
@@ -219,6 +232,7 @@ export default {
     const B = store.manifest?.barriers;
     const objs = [];
     const hits = [];
+    let kapiK = null;
 
     for (const k of onlyKeys || cellsMap.keys()) {
       const c = cellsMap.get(k);
@@ -262,11 +276,15 @@ export default {
       const mat = c.code === 1 ? 'wood' : 'stone';
       const wallDef = B?.walls?.[mat];
       let kol = '';                 // komşuya uzanan sur kolları
+      const bagli = (dx, dy) => { const nb = cellsMap.get(ckey(gx + dx, gy + dy)); return !!nb && nb.ownerId === c.ownerId && nb.code >= 1 && nb.code <= 6; };
+      // Otomatik kapı (sunucu gt=1): hat hangi yöndeyse kapı ona dik bakar; duvarda kapı bölümü o yöndeki kolların yerini tutar
+      let kapi = '';
+      if (c.gate) { const x = bagli(1, 0) + bagli(-1, 0), y = bagli(0, 1) + bagli(0, -1); kapi = y > x ? 'gx' : 'gy'; }
       if (wallDef) {
         for (const [arm, [dx, dy, dd]] of Object.entries(ARMS)) {
-          const nb = cellsMap.get(ckey(gx + dx, gy + dy));
-          if (nb && nb.ownerId === c.ownerId && nb.code >= 1 && nb.code <= 6) {
+          if (bagli(dx, dy)) {
             kol += arm;
+            if (kapi && c.code <= 2 && (kapi === 'gy') === (dx !== 0)) continue;
             const armImg = this._placeIsoSprite(wallDef.arms[arm], gx, gy, d + dd * 10, alpha, tint);
             if (armImg) { if (useTeamColor) this._applyStructFx(armImg, null, FX_PLAIN, c.structId); objs.push(armImg); }
           }
@@ -274,9 +292,10 @@ export default {
       }
       if (c.code <= 2 && wallDef) {
         // Taş sur ayağı: düz gidişte sade payanda, uçta çatılı ayak, köşe ve kavşakta burç (çatılar sahibinin renginde)
-        const duz = kol === 'pxnx' || kol === 'pyny', ad = mat === 'wood' || kol.length === 2 ? wallDef.post : duz ? 'b_stone_ara' : kol ? 'b_stone_burc' : wallDef.post;
-        const post = this._placeIsoSprite(ad, gx, gy, d, alpha, tint) || this._placeIsoSprite(wallDef.post, gx, gy, d, alpha, tint);
-        if (post) { if (useTeamColor) this._applyStructFx(post, mat === 'wood' || duz ? null : shadeOwner, mat === 'wood' || duz ? FX_PLAIN : fxBase, c.structId); objs.push(post); if (collectHits) hits.push({ img: post, gx, gy, structId: c.structId }); }
+        const duz = kol === 'pxnx' || kol === 'pyny', ad = kapi ? `b_${mat}_kapi_${kapi}` : mat === 'wood' || kol.length === 2 ? wallDef.post : duz ? 'b_stone_ara' : kol ? 'b_stone_burc' : wallDef.post;
+        const post = this._placeIsoSprite(ad, gx, gy, kapi ? d + 2.6 : d, alpha, tint) ||          // kapıda ön yüz askerin önünde kalır: asker kemerin içinden çıkar
+          this._placeIsoSprite(wallDef.post, gx, gy, d, alpha, tint);
+        if (post) { if (useTeamColor) { const sade = !kapi && (mat === 'wood' || duz); this._applyStructFx(post, sade ? null : shadeOwner, sade ? FX_PLAIN : fxBase, c.structId); } objs.push(post); if (collectHits) hits.push({ img: post, gx, gy, structId: c.structId }); if (kapi && useTeamColor) kapiK = this._kapiKur(c, post, ad, gx, gy, kapi, d + 2.6, objs); }
       } else {
         const tDef = B?.towers?.[TIER_KIND[c.code]];
         const tk = tDef?.[c.team];
@@ -288,11 +307,13 @@ export default {
             const yer = this._placeYer(tk + '_yer', gx, gy, depthBase, alpha, tint);
             if (yer) objs.push(yer);
             if (collectHits) hits.push({ img, gx, gy, structId: c.structId });
+            const gAd = `b_kule${c.code === 5 ? 5 : ''}_kapi_${kapi}`, giris = kapi && this._placeIsoSprite(gAd, gx, gy, d + 4, alpha, tint);          // 5: balkonlu kulede giriş balkonun altında kalır
+            if (giris) { if (useTeamColor) this._applyStructFx(giris, shadeOwner, fxBase, c.structId); objs.push(giris); if (useTeamColor) kapiK = this._kapiKur(c, giris, gAd, gx, gy, kapi, d + 4, objs); }
           }
         }
       }
     }
-    return { objs, hits };
+    return { objs, hits, kapi: kapiK };
   },
 
   /**
@@ -316,7 +337,7 @@ export default {
     let sig = structs.length;
     for (const s of structs) {
       sig = Math.imul(sig ^ s.id, 16777619);
-      sig = Math.imul(sig ^ (s.code * 16 + (s.level || 0) + (isNeutral(s) ? 8 : 0)), 16777619);
+      sig = Math.imul(sig ^ (s.code * 16 + (s.level || 0) + (isNeutral(s) ? 8 : 0) + ((s.gt & 1) << 12)), 16777619);
       sig = Math.imul(sig ^ (s.gx * 4096 + s.gy), 16777619);
       sig = Math.imul(sig ^ this._ownerColorInt(s.ownerId), 16777619);
     }
@@ -361,7 +382,7 @@ export default {
         const k = ckey(st.gx, st.gy);
         this.allOcc.set(k, rec);
         if (isMe) this.ownOcc.set(k, rec);
-        cellsMap.set(k, { code: st.code, team, ownerId: st.ownerId, level: st.level, structId: st.id, color: owner?.color, neutral });
+        cellsMap.set(k, { code: st.code, team, ownerId: st.ownerId, level: st.level, structId: st.id, color: owner?.color, neutral, gate: st.gt & 1 });
       }
 
       // Yapıya bağlı ek görseller (meşale, işçi, seviye rozeti): yalnız bu yapının imzası değişirse yeniden kur
@@ -427,9 +448,12 @@ export default {
         if (prev) { for (const o of prev.objs) o.destroy(); this._cellObjs.delete(k); }
         if (c) {
           const res = this._composeStructures(Q.cells, { onlyKeys: [k], depthBase: 1000, alpha: 1, collectHits: true });
-          this._cellObjs.set(k, { sig: cellSig(c), objs: res.objs, hits: res.hits });
+          const K = res.kapi, eski = prev?.kapi;
+          if (K && eski && eski.ad === K.ad) { K.acik = eski.acik; K.son = eski.son; }       // komşusu değişti: kapı kaldığı yerden sürer
+          this._cellObjs.set(k, { sig: cellSig(c), objs: res.objs, hits: res.hits, kapi: K });
           if (!seen(v, k)) for (const o of res.objs) o.setVisible(false);
           if (!prev && !Q.first && !whole) this._riseStructure(res.objs);
+          else if (K && prev && !eski && !Q.first && !whole) this._riseStructure([K.img]);      // hat kapandı, kapı kuruldu
         }
         if (performance.now() > end) { left = false; break; }
       }
@@ -441,7 +465,7 @@ export default {
       }
     }
     // Düz listeler (görünürlük ayıklaması, isabet testi, meşale titreşimi) kayıtlardan yeniden toplanır
-    const objs = [], badges = [], workers = [], torch = [], hits = [];
+    const objs = [], badges = [], workers = [], torch = [], hits = [], kapilar = [];
     for (const ex of this._structRec.values()) {
       for (const o of ex.objs) objs.push(o);
       for (const b of ex.badges) badges.push(b);
@@ -452,14 +476,79 @@ export default {
     for (const ce of this._cellObjs.values()) {
       for (const o of ce.objs) objs.push(o);
       for (const h of ce.hits) hits.push(h);
+      if (ce.kapi) { kapilar.push(ce.kapi); for (const t of ce.kapi.torch) torch.push(t); }
     }
     this.structObjs = objs;
     this.structBadges = badges;
     this.structWorkers = workers;
     if (this._susTorch) torch.push(...this._susTorch);          // çapulcu ocakları (yerlesim.js)
     this.torchGlows = torch;
+    this._kapilar = kapilar;
     this.allHits = hits;
     this.ownHits = hits.filter((h) => !!this.ownOcc.get(ckey(h.gx, h.gy)));
+  },
+
+  /**
+   * Otomatik kapının canlı parçaları: gece meşale ışığı ve şafak ışığı katmanı (resmin üstüne eklenir), iki meşalenin alevi, önündeki ışık havuzu.
+   * Sahipsiz yapıda ateş yanmaz.
+   */
+  _kapiKur(c, img, ad, gx, gy, yon, der, objs) {
+    const p = iso(gx, gy), K = { ad, gx, gy, x: p.x, y: p.y, owner: c.ownerId, img, isik: null, safak: null, acik: 0, kare: 0, son: -1e9, torch: [], faz: Math.random() * 10, guc: c.code > 2 ? 0.74 : 0.92 };      // kulede kapı gölgede: ışık daha yakından vurur
+    if (c.neutral) return K;
+    for (const e of ['isik', 'safak']) {
+      const o = this._placeIsoSprite(`${ad}_${e}`, gx, gy, der + 0.1, 0);
+      if (o) { o.setBlendMode(Phaser.BlendModes.ADD); K[e] = o; objs.push(o); }
+    }
+    const ates = store.manifest?.bina?.[ad]?.ates;
+    if (ates && this.textures.exists('dn_torch') && this.textures.exists('torch_glow')) {
+      const on = yon === 'gx' ? iso(gx + 1, gy) : iso(gx, gy + 1);
+      ates.forEach(([tx, ty], i) => {
+        const alev = this.add.image(p.x + tx, p.y + ty + 2, 'dn_torch', ALEV0).setOrigin(0.5, 0.98).setScale(0.36).setDepth(der + 0.2);
+        const hale = this.add.image(p.x + tx, p.y + ty - 6, 'torch_glow').setBlendMode(Phaser.BlendModes.ADD).setScale(0.24).setAlpha(0.3).setDepth(der + 0.3);
+        alev._ince = hale._ince = true; objs.push(alev, hale);
+        K.torch.push({ spr: hale, torch: alev, baseScale: 0.24, phase: K.faz + i * 2.3, small: true, frame0: i * 3, pool: i ? null : { x: on.x, y: on.y, r: 470 }, top: { x: p.x + tx, y: p.y + ty } });
+      });
+    }
+    return K;
+  },
+
+  /** Kapılar: sahibinin tarafından yürüyen asker yaklaşınca kanatlar açılır, geçince kapanır; ışık katmanları gece ve mevsimle solar */
+  _kapiAdim(time, dtSec) {
+    const L = this._kapilar;
+    if (!L?.length || this._fpAsleep) return;
+    if (time - (this._kapiBakti || 0) > KAPI_BAK) {
+      this._kapiBakti = time;
+      const P = store.players, takim = (id) => P?.[id]?.teamId ?? id;
+      for (const u of this.unitSprites.values()) {
+        const mx = u.curX - (u._kpx ?? u.curX), my = u.curY - (u._kpy ?? u.curY);
+        u._kpx = u.curX; u._kpy = u.curY;
+        if (u.hp <= 0 || mx * mx + my * my < 4) continue;             // duran asker kapıyı açık tutmaz
+        for (let i = 0; i < L.length; i++) {
+          const K = L[i], a = (u.curX - K.x) / TW2, b = (u.curY - K.y) / TH2;         // hücre köşegeni
+          if (a * a + b * b < 2 * KAPI_R * KAPI_R && takim(u.ownerId) === takim(K.owner)) K.son = time;
+        }
+      }
+    }
+    // Yağmurlu ve kapalı havada da meşale ışığı duvara düşer
+    const dn = this.dayNight, gece = Math.max(this._torchNightBoost || 0, 0.45 * Math.min(1, dn?.gloom || 0), 0.38 * Math.min(1, dn?.over || 0)), mev = store.season || 'spring', p = Number(store.seasonProgress) || 0, [ton, guc] = KAPI_ISIK[mev] || KAPI_ISIK.spring;
+    const safak = Math.max(0.40 * (dn?.dusk || 0), mev === 'spring' ? 0.42 * (1 - yumusak(Math.min(1, p / 0.22))) : 0);       // baharın ilk ışığı + gecenin iki ucu
+    for (let i = 0; i < L.length; i++) {
+      const K = L[i];
+      if (!K.img.scene) continue;
+      const ac = time - K.son < KAPI_TUT;
+      K.acik = Phaser.Math.Clamp(K.acik + (ac ? dtSec / KAPI_AC : -dtSec / KAPI_KAPAT), 0, 1);
+      const son = (store.manifest.sprites[K.ad]?.kare || 1) - 1, kare = Math.round(yumusak(K.acik) * son);
+      if (kare !== K.kare || K.img.frame.name === '__BASE') {
+        K.kare = kare;
+        K.img.setFrame(kare, false, false); K.isik?.setFrame(kare, false, false); K.safak?.setFrame(kare, false, false);
+      }
+      if (K.isik) {
+        const a = gece > 0.004 ? gece * guc * (1 - 0.28 * (dn?.dusk || 0)) * K.guc * (0.90 + 0.07 * Math.sin(time * 0.0083 + K.faz) + 0.05 * Math.sin(time * 0.021 + K.faz * 3)) : 0;
+        if (a || K.isik.alpha) K.isik.setAlpha(a);
+        if (a && K.ton !== ton) { K.ton = ton; K.isik.setTint(ton); }
+      }
+      if (K.safak && (safak > 0.004 || K.safak.alpha)) K.safak.setAlpha(safak > 0.004 ? safak : 0);
+    }
   },
 
   /** Yeni yapı kurulurken kısaca yükselir (yalnız ekranda görünen, taktik yakınlıkta) */

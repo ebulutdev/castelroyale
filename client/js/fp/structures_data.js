@@ -243,12 +243,12 @@ async function smallTexels(url) {
   return { tw, data: g.getImageData(0, 0, tw, tw).data };
 }
 
-const THIN = /^([pky]_|totem|trap|wall_wood)/;       // ince parçalı eşya: kaba ızgarada dallar ve kazıklar parçalanır
+const THIN = /^([pky]_|totem|trap|wall_wood|wall_kanat)/;       // ince parçalı eşya: kaba ızgarada dallar ve kazıklar parçalanır
 async function prepare(dir, name, sheets) {
-  const pack = await loadPack(`${dir}${name}.kfp`), { top, rad, doku, ates, baca } = pack.meta, sheet = doku || name;
+  const pack = await loadPack(`${dir}${name}.kfp`), { top, rad, doku, ates, baca, kanat } = pack.meta, sheet = doku || name;
   if (!sheets.has(sheet)) sheets.set(sheet, smallTexels(`${dir}${sheet}.webp`));
   const { tw, data } = await sheets.get(sheet), A = readArrays(pack, name);
-  return { hi: A, lo: decimate(A, Math.max(top, rad * 2), data, tw, THIN.test(name) ? Math.max(0.022, Math.max(top, rad) / 60) : undefined), burn: burnSpots(A, top), foot: footprint(A, rad + 0.5), top, rad, sheet, fires: ates, chimney: baca };
+  return { hi: A, lo: decimate(A, Math.max(top, rad * 2), data, tw, THIN.test(name) ? Math.max(0.022, Math.max(top, rad) / 60) : undefined), burn: burnSpots(A, top), foot: footprint(A, rad + 0.5), top, rad, sheet, fires: ates, chimney: baca, kanat };
 }
 
 /** { dir, names } → { ad: { hi, lo, burn, foot, top, rad, sheet, fires, chimney } ya da { fail } } · { detail: adres } → { data, size, layers } */

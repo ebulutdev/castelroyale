@@ -366,6 +366,92 @@ def wall_wood_post(Y): direk(Y, (0, 0, -.1), (0, 0, 1.30), .066, .060, 1, 14, si
 
 
 # ================================================================ çevre: bina yere oturmuş dursun
+# Otomatik kapılar (server/auto_gate.js): hat model X'i boyunca, kapı −Y'ye bakar. Adın sonu kapının oyunda baktığı yön: _gy ekranda sola-aşağı, _gx sağa-aşağı
+# Kanatlar gövdeden ayrı parçadır (kanat_*): menteşe başlangıç noktasında, kapalıyken +X'e uzanır, dışa (−Y'ye) açılır. Yerleri KANAT'ta: kuşbakışı kareleri (kus.py) ve komutan gözü (fp_yapi.py) aynı sayıları okur
+KG = {'stone': (.285, 1.46), 'wood': (.325, 1.46), 'tower': (.250, 1.20)}          # geçidin yarı eni, tepe yüksekliği
+KY = {'stone': .262, 'wood': .150, 'tower': .600}                                  # kanat düzleminin merkeze uzaklığı
+
+
+def _gecit(Y, f, d, derin, kapak=False):
+    """Kemerli geçidin iç yüzü; kapak: dibi ve arkası kapalı (kuşbakışında kulenin karanlık içi)"""
+    P = np.array(Q._yol(d, 18), float); mal = 'moloz' if Q.SADE else 'harc'; m = len(P); k = 7
+    if Q.SADE: P[:, 0] = d.u + (P[:, 0] - d.u) * (1 - .010 / d.g); P[:, 1] -= np.where(P[:, 1] > d.v1 - d.g, .008, 0)          # komutan gözü: örgü taşlarının uçları yüzeye karışıp leke yapmasın
+    W = np.repeat(np.linspace(-.02, -derin, k), m); U, V = np.tile(P[:, 0], k), np.tile(P[:, 1], k); i = np.arange(m * (k - 1)).reshape(k - 1, m)[:, :-1].ravel(); F = np.stack([i, i + 1, i + m + 1, i + m], 1)
+    if Q.SADE:          # yüzler geçidin içine baksın: dışa bakan yüz sadeleştirmede ya silinir ya ters kalır
+        S = f(U, W, V); o = S[F].mean(1); n = np.cross(S[F[:, 1]] - S[F[:, 0]], S[F[:, 2]] - S[F[:, 0]]); e = f(np.full(len(F), float(d.u)), W[F].mean(1), np.minimum(V[F].mean(1), d.v1 - d.g))
+        if np.einsum('ij,ij->i', n, e - o).sum() < 0: F = F[:, ::-1]
+    Y.ekle(mal, f(U, W, V), F, np.stack([W, U, V], 1) if Q.SADE else np.stack([U, W, V], 1), dus=False); Y.dus('harc', f(U, W, V), F, 'deri')
+    if kapak:
+        a, b = d.u - d.g, d.u + d.g
+        for q in ([(a, -.0, .012), (b, -.0, .012), (b, -derin, .012), (a, -derin, .012)], [(a, -derin, 0), (b, -derin, 0), (b, -derin, d.v1), (a, -derin, d.v1)]): q = np.array(q, float); Y.ekle('moloz', f(q[:, 0], q[:, 1], q[:, 2]), np.array([[0, 1, 2, 3]]), q, dus=False)
+
+
+def kanat(Y, tip, sol=True):
+    """Tek kanat: kalın kalaslar, sivri uçlu demir menteşe kuşakları, iri perçinler, halka; arkasında çapraz kuşak. sol: +X'e uzanır, sağ: −X'e"""
+    g, v1 = KG[tip]; vs = v1 - g; tam = g; g -= .006; kem = tip != 'wood'; f = eksen((0 if sol else -g, 0, 0), (1, 0, 0), (0, -1, 0), (0, 0, 1)); m = lambda u: u if sol else g - u; boy = lambda u: vs + math.sqrt(max(0, tam * tam - (tam - u) ** 2)) - .012 if kem else v1 - .012
+    n = 6 if kem else 4; e = g / n; P = lambda u, w, v: f(np.array(float(m(u))), np.array(float(w)), np.array(float(v))); on = P(0, 1, 0) - P(0, 0, 0)
+    for i in range(n): u = (i + .5) * e; kiris(Y, P(u, 0, .025), P(u, 0, max(.2, boy(u + e * .30))), e - .0035, .034, ust=on, tur=(1, 2, 1, 0)[i % 4])
+    for t in (.13, .47, .74):
+        v = v1 * t; u1 = g * .86; blok(Y, 'demir', [(m(u1 * .5), .0225, v), (m(u1 * .97), .0225, v)], [(u1 * .5, .0055, .019), (.018, .0055, .030)], f, .003, (4, 1, 1), arka=True, puruz=.0012, oyna=0)
+        civi(Y, f(m(np.linspace(.025, u1 * .90, 5)), np.full(5, .029), np.full(5, v)), on, .0085); boru(Y, 'demir', [P(-.002, .012, v - .034), P(-.002, .012, v), P(-.002, .012, v + .034)], .0125, 8)
+    t = np.linspace(0, 2 * math.pi, 17)[:-1]; c = f(m(g * .80) + .034 * np.cos(t), 0 * t + .034, v1 * .42 + .034 * np.sin(t) - .02); boru(Y, 'altin', np.vstack([c, c[:2]]), .0060, 6); blok(Y, 'demir', [(m(g * .80), .021, v1 * .42 + .012)], [(.020, .006, .020)], f, .004, (1, 1, 1), arka=True, puruz=0, oyna=0)
+    for v in (v1 * .13, v1 * .62): kiris(Y, P(.012, -.026, v), P(g - .012, -.026, v), .060, .022, ust=on, tur=1)
+    kiris(Y, P(.03, -.026, v1 * .13 + .03), P(g - .03, -.026, v1 * .62 - .03), .050, .020, ust=on, tur=1); Y.tepe = v1
+
+
+def KANAT(ad):
+    """→ [(kanadın modeli, menteşe x, y, kapalıyken dönüşü°, açılış yönü)]; ad: wall_<tip>_gate_*"""
+    tip = ad.split('_')[1]; iki = tip == 'tower2'; tip = 'tower' if iki or tip.startswith('tower') else tip; g, y = KG[tip][0], KY[tip]
+    on = [(f'kanat_{tip}_l', -g, -y, 0.0, -1), (f'kanat_{tip}_r', g, -y, 0.0, 1)]; return on + ([(f'kanat_{tip}_l', g, y, 180.0, -1), (f'kanat_{tip}_r', -g, y, 180.0, 1)] if iki else [])
+
+
+def AD_KUS(ad):
+    """Model adı → kuşbakışı resmi: wall_tower_gate_gy5 → b_kule5_kapi_gy"""
+    cift = ad.endswith('5'); p = ad.rstrip('5').split('_'); return f"b_{({'tower': 'kule5' if cift else 'kule'}).get(p[1], p[1])}_kapi_{p[-1]}"
+
+
+def _kapi_kulesi(Y, x, y, R, z, H, faz, bayrak):
+    """Kapının köşesindeki ince kule: yuvarlak taş gövde, silme, takım renginde sivri külah"""
+    burc(Y, x, y, R, -.10, z, 0, talus(.035, .32), pen=[(270 if y < 0 else 90, z - .42, z - .24, .016)], akis=[(z, .6, .5)]); f = yuvarlak((x, y), R); [sira_blok(Y, f, f.L, v, .040, .014, .06, en=(.09, .14)) for v in (1.02, z)]
+    return kulah(Y, (x, y), z + .038, R + .012, H, .045, adim=.050, bayrak=dict(faz=faz, boy=.27, en=.115, direk_boy=.30, yon=(1, -.25)) if bayrak else None)
+
+
+def wall_stone_gate(Y):
+    """Taş sur kapısı: dört ince kuleli, mazgallı, iki yüzü kemerli geçit"""
+    g, v1 = KG['stone']; hx, hy, z = .47, .235, 1.74; d = Delik(hx, 0, v1, g, cerceve=.06, isik=None); F = kare(Y, 0, 0, hx, hy, -.10, z, ([d], (), [d], ()), akis=[(z, .6, .5)], sira=(.085, .115), en=(.10, .20)); R = .125
+    for i in (0, 2): kemer(Y, F[i], d, kal=.068, derin=.11, dis=.022); kalkancik(Y, F[i], hx, v1 + .165, .078, .020)
+    _gecit(Y, F[0], d, 2 * hy); [sira_blok(Y, f, f.L, z, .042, .016, .14, en=(.14, .2)) for f in yuzler(0, 0, hx, hy)]; [mazgal(Y, F[i], 2 * hx - .20, z + .042, .115, .115, .080, .012, .085, .060, u0=.10) for i in (0, 2)]
+    for i, (x, y) in enumerate(((-.475, -.200), (.475, -.200), (-.475, .200), (.475, .200))): _kapi_kulesi(Y, x, y, R, 1.90, .46, i * 1.7, i < 2)
+    kalaslar(Y, eksen((-hx + .03, -hy + .02, z + .05), (1, 0, 0), (0, 0, 1), (0, 1, 0)), 0, 2 * hx - .06, 0, 2 * hy - .04, 0, .085, .024); on = duz((-hx, -.325), (1, 0), 2 * hx); [mesale(Y, on, u, 1.10, .085) for u in (-.005, 2 * hx + .005)]; ar = duz((hx, .325), (-1, 0), 2 * hx); [mesale(Y, ar, u, 1.10, .085) for u in (-.005, 2 * hx + .005)] if Y.iki else None; Y.tepe = 2.62; Y.govde = z
+
+
+def wall_wood_gate(Y):
+    """Ahşap çit kapısı: dört kalın direk, takım renginde kiremit çatı, çapraz destekler, asılı kalkanlar"""
+    g, v1 = KG['wood']; z = 1.60
+    for x in (-.415, .415):
+        for y in (-.155, .155):
+            direk(Y, (x, y, -.1), (x, y, z + .06), .078, .070, 1, 14); [boru(Y, 'halat', np.stack([x + .081 * np.cos(t), y + .081 * np.sin(t), v + t / t[-1] * .06], 1), .009, 6) for v in (.22, 1.22) for t in [np.linspace(0, 6.283 * 4, 60)]]; q = 1 if y > 0 else -1
+            kiris(Y, (x * .92, y + q * .062, v1 - .24), (x * .48, y + q * .062, v1 + .05), .052, .040, tur=1)
+        for v in (.30, .95, 1.50): kiris(Y, (x, -.20, v), (x, .20, v), .060, .050, tur=1)
+        for i in range(4): y = -.105 + .07 * i; direk(Y, (x, y, -.05), (x, y, 1.50), .030, .028, i % 3, 9)
+    for y in (-1, 1):
+        kiris(Y, (-.56, y * .165, v1 + .075), (.56, y * .165, v1 + .075), .105, .080, tur=1); kiris(Y, (-.60, y * .165, z + .06), (.60, y * .165, z + .06), .070, .090, tur=1); f = duz((-.5 * -y if y > 0 else -.5, y * .205), (-y if y > 0 else 1, 0), 1.0)
+        kalkancik(Y, f, .5, v1 + .085, .100, .020); [kalkancik(Y, f, u, v1 + .085, .062, .018) for u in (.24, .76)]
+    kirma(Y, 0, 0, .50, .20, z + .10, .36, .10, adim=.052); flama(Y, (-.30, 0, z + .42), boy=.27, en=.115, direk_boy=.28, yon=(1, -.25), faz=.4); flama(Y, (.30, 0, z + .42), boy=.27, en=.115, direk_boy=.28, yon=(1, -.25), faz=2.1)
+    on = duz((-.5, -.225), (1, 0), 1.0); [mesale(Y, on, u, 1.02, .085) for u in (.085, .915)]; ar = duz((.5, .225), (-1, 0), 1.0); [mesale(Y, ar, u, 1.02, .085) for u in (.085, .915)] if Y.iki else None; Y.tepe = 2.42; Y.govde = z
+
+
+def wall_tower_gate(Y, iki=False):
+    """Kulenin dibindeki kapı: gövdeden taşan kemerli giriş (iki: arkada da var ve kuleyi boydan boya geçen tünel; komutan gözü için)"""
+    g, v1 = KG['tower']
+    for s in ((1, -1) if iki else (1,)):
+        hx, hy, z, y = .365, .13, 1.33, -s * .455; d = Delik(hx, 0, v1, g, cerceve=.05, isik=None); F = kare(Y, 0, y, hx, hy, -.10, z, ([d], (), (), ()) if s > 0 else ((), (), [d], ()), talus(.028, .30), akis=[(z, .5, .4)], sira=(.075, .105), en=(.09, .17), atla=(1 + s,) if iki else ()); f = F[0 if s > 0 else 2]          # iki: girişin kuleye bakan duvarı yok, tünel oradan sürer
+        kemer(Y, f, d, kal=.056, derin=.10, dis=.020); _gecit(Y, f, d, .592 if iki else .27, kapak=not iki); [sira_blok(Y, q, q.L, z, .036, .014, .10, en=(.13, .19)) for q in yuzler(0, y, hx, hy)]; kirma(Y, 0, y, hx + .005, hy + .01, z + .036, .15, .05, adim=.045)
+        for x in (-1, 1): direk(Y, (x * .330, y - s * .150, -.05), (x * .330, y - s * .150, z + .02), .030, .027, 1, 10)
+        mf = duz((-hx, y - s * .172), (1, 0), 2 * hx) if s > 0 else duz((hx, y - s * .172), (-1, 0), 2 * hx); [mesale(Y, mf, u, .84, .075) for u in (hx - .330, hx + .330)]
+    Y.tepe = 1.62; Y.govde = 1.33
+
+
 def _olcu(ad): return T if ad.startswith('tower') else .46
 
 
@@ -385,7 +471,7 @@ def cevre_yer(Y, ad):
 def cevre_esya(Y, ad):
     """Dik duran eşya: fıçı, sandık, odun, meşale, mızraklık, kazık. Savunma kulesinde yalnız köşelerde: sur kolları ortadan geçer"""
     g = Y.r
-    if ad.startswith('wall'):
+    if ad.startswith(('wall', 'kanat')):
         k = YON.get(ad[-2:]); a = math.radians(k or 0); c, s = math.cos(a), math.sin(a)
         for _ in range(3 if k is not None else 0): u, w = g.uniform(.08, .46), g.choice([-1, 1]) * g.uniform(.17, .24); ot(Y, u * c - w * s, u * s + w * c, 16, g.uniform(.05, .10), .03)
         if k is not None: u, w = g.uniform(.1, .4), g.choice([-1, 1]) * .20; kaya(Y, u * c - w * s, u * s + w * c, g.uniform(.025, .045))
@@ -424,12 +510,15 @@ def _mizraklik(Y, x, y, don):
 # ================================================================ kurucu
 BEZ = {'mavi': (.040, .135, .520), 'kirmizi': (.520, .050, .035), 'yesil': (.060, .280, .055), 'sari': (.560, .330, .040)}
 YAP = {'tower_1': sv1, 'tower_2': sv2, 'tower_3': sv3, 'tower_4': sv4, 'tower_5': sv5, 'def_archer': def_archer, 'def_fire': def_fire, 'def_double': def_double, 'def_catapult': def_catapult, 'wall_stone_post': wall_stone_post, 'wall_stone_burc': wall_stone_burc, 'wall_stone_ara': wall_stone_ara, 'wall_wood_post': wall_wood_post,
-       **{f'wall_{m}_{y}': (lambda Y, f=f, y=y: f(Y, y)) for m, f in (('stone', wall_stone_arm), ('wood', wall_wood_arm)) for y in YON}}
+       **{f'wall_{m}_{y}': (lambda Y, f=f, y=y: f(Y, y)) for m, f in (('stone', wall_stone_arm), ('wood', wall_wood_arm)) for y in YON},
+       **{f'wall_{m}_gate_{y}': f for m, f in (('stone', wall_stone_gate), ('wood', wall_wood_gate), ('tower', wall_tower_gate), ('tower2', lambda Y: wall_tower_gate(Y, True))) for y in ('gx', 'gy')},
+       **{f'kanat_{t}_{y}': (lambda Y, t=t, y=y: kanat(Y, t, y == 'l')) for t in KG for y in 'lr'}}
+KAPI_DON = {'_gx': 180.0, '_gy': 90.0}
 DORT = ('tas', 'tas2', 'moloz')
 
 
 def kur(ad, kol, takim='mavi', hasar=0, kay=(0, 0, 0), don=0.0, tohum=3, cevreli=True, zemin=True, govde=True):
-    Y = Yapi(ad, tohum + sum(map(ord, ad)), np.array(BEZ[takim])); Y.kay = np.array(kay, float); Y.don = don; Y.cati = f'cati_{takim}'
+    Y = Yapi(ad, tohum + sum(map(ord, ad)), np.array(BEZ[takim])); Y.kay = np.array(kay, float); Y.don = don; Y.cati = f'cati_{takim}'; Y.iki = Q.SADE          # komutan gözü: kapının iki yüzü de donanır
     if govde: YAP[ad](Y)
     if cevreli and govde: cevre_esya(Y, ad)
     if zemin and not ad.startswith('wall'): cevre_yer(Y, ad)

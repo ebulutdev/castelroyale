@@ -33,6 +33,9 @@ const ARMS = [['px', 1, 0], ['nx', -1, 0], ['py', 0, 1], ['ny', 0, -1]];
 const NEUTRAL = '#8c8a82';           // sahipsiz bölgede kalan yapı (scene.js _ownerColorInt ile aynı)
 const DYING = 2.1;                   // sn, yıkılma
 const GATE_R = 0.56, GATE_SEC = 0.5, GATE_HOLD = 900;       // m: gövdenin duvara en az yolu · sn: kapı kaç sn'lik yol önden açılır · ms: geçtikten sonra açık kalma
+// Otomatik kapı: kanadın açıldığı açı (rad), açılma/kapanma hızı (1/sn), askerin uzaklığı (m), geçidin tepesi (m; art/gorsel/kale.py KG)
+const KANAT_ACI = 1.50, KANAT_AC = 2.7, KANAT_KAPAT = 1.35, KANAT_R = 1.5, GECIT = { wall: 1.46, tower: 1.20 };
+const yakin = [];                      // kapı başındaki askerler (units.near)
 const FX_CAP = 512, BAR_CAP = 24, FOOT_CAP = 256, FOOT_LAYERS = 104, PILES = 24;
 const TAN0 = Math.tan(36 * Math.PI / 180);   // 72° görüş: uzaklık eşikleri buna göredir, dar açıda ölçeklenir
 
@@ -103,14 +106,14 @@ attribute vec3 aCol; varying vec3 vBase;
 varying vec3 vGrid, vGN; varying vec4 vMat;
 #endif
 ${MOVE_PARS}
-varying vec4 vExt, vTeam, vFx; varying vec3 vObj; varying float vUp, vLow;`;
+varying vec4 vExt, vTeam, vFx; varying vec3 vObj; varying float vUp, vLow; varying vec2 vRot;`;
 const VERT_MAIN = /* glsl */`
 ${MOVE}
 vExt = aExt; vTeam = aTeam; vFx = vec4(aFx.w > 0.0 ? 0.0 : aFx.x, aFx.yzw);
 #ifdef RUBBLE
 vFx = vec4(0.0);
 #endif
- vObj = position; vUp = normal.y; vLow = sLow;
+ vObj = position; vUp = normal.y; vLow = sLow; vRot = normalize(instanceMatrix[0].xz);      // kapı kanadı menteşesinde döner: pişmiş normal de onunla
 #ifdef LOW
 vBase = aCol;
 #endif
@@ -133,7 +136,8 @@ uniform sampler2DArray uDet; uniform float uDetFar; varying vec3 vGrid, vGN; var
 #ifdef RELIEF
 uniform sampler2D uNrm; vec3 rN;
 #endif
-uniform float uGlow, uSnow, uNight; varying vec4 vExt, vTeam, vFx; varying vec3 vObj; varying float vUp, vLow;
+uniform float uGlow, uSnow, uNight; varying vec4 vExt, vTeam, vFx; varying vec3 vObj; varying float vUp, vLow; varying vec2 vRot;
+vec3 don(vec3 v) { return vec3(vRot.x * v.x - vRot.y * v.z, v.y, vRot.y * v.x + vRot.x * v.z); }
 float sGlow, sTeam, dRough = 0.0; vec3 dN = vec3(0.0);
 float h3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float n3(vec3 x) {
@@ -153,6 +157,11 @@ vec4 tri(float layer, vec3 P, vec3 px, vec3 py, vec3 w, float grain, inout vec3 
 #endif`;
 // Takım rengi: maske + mavi doku → parlaklığı korunup sahibin rengine çevrilir
 const FRAG_MAIN = /* glsl */`
+float gecit = floor(vTeam.w * 0.5 + 0.01);          // kapı kulesi: gövdede boydan boya geçit açılır (1: gx yönünde, 2: gy)
+if (gecit > 0.5 && vObj.y < 1.2) {
+  float en = abs(gecit < 1.5 ? vObj.z - vObj.x : vObj.x + vObj.z) * 0.70711, h = max(vObj.y - 0.95, 0.0);
+  if (en * en + h * h < 0.0625) discard;
+}
 #ifdef LOW
 diffuseColor.rgb = pow(max(vBase, 0.0), vec3(2.2));
 #else
@@ -170,7 +179,7 @@ diffuseColor.rgb = pow(max(vBase, 0.0), vec3(2.2));
   vec3 c = diffuseColor.rgb;
   float blue = vExt.z * smoothstep(1.15, 1.6, c.b / max(max(c.r, c.g), 0.002));
   float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  c = mix(mix(vec3(lum), c, vTeam.w), mix(vTeam.rgb, vec3(dot(vTeam.rgb, vec3(0.2126, 0.7152, 0.0722))), 0.22) * min(lum / 0.165, 2.0), blue);
+  c = mix(mix(vec3(lum), c, vTeam.w - gecit * 2.0), mix(vTeam.rgb, vec3(dot(vTeam.rgb, vec3(0.2126, 0.7152, 0.0722))), 0.22) * min(lum / 0.165, 2.0), blue);
   sGlow = step(vExt.x, 0.3) * (1.0 - blue) * smoothstep(0.4, 0.65, c.r) * smoothstep(0.34, 0.24, c.b / max(c.r, 0.001)) * smoothstep(0.72, 0.6, c.g / max(c.r, 0.001));
   #ifdef DETAIL
   {
@@ -234,9 +243,9 @@ function patchShader(sh) {
     .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vExt.x * 0.45;')
     .replace('#include <normal_fragment_maps>', `
 #ifdef RELIEF
-normal = mat3(viewMatrix) * rN;
+normal = mat3(viewMatrix) * don(rN);
 #endif
-normal = normalize(normal + mat3(viewMatrix) * vec3((dN.x - dN.z) * 0.70711, dN.y, (dN.x + dN.z) * 0.70711));`)
+normal = normalize(normal + mat3(viewMatrix) * don(vec3((dN.x - dN.z) * 0.70711, dN.y, (dN.x + dN.z) * 0.70711)));`)
     .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = diffuseColor.rgb * (sGlow * uGlow * vec3(1.0, 0.80, 0.55) + vec3(sTeam * mix(0.22, 0.04, uNight))) + vec3(1.0, 0.62, 0.34) * vFx.x * 0.4;');
 }
 function patchDepth(sh) {
@@ -304,7 +313,7 @@ const sheets = new Map();            // doku adı -> { map, nrm }: surlar ve eş
 
 /** Yapının dokusu (renk, kabartma); ekran kartına geçince ana bellekteki kopyası bırakılır */
 async function loadSheet(name) {
-  const { quality, renderer } = ctx, tier = quality.tier, size = tier === 'eco' ? 512 : tier === 'balanced' && /^(tower|esya|sur)/.test(name) ? 1024 : 0, id = life;
+  const { quality, renderer } = ctx, tier = quality.tier, size = tier === 'eco' ? 512 : tier === 'balanced' && /^(tower|esya|sur|kapi)/.test(name) ? 1024 : 0, id = life;
   const one = async (file, srgb) => {
     const get = () => loadBitmap(`${DIR}${file}.webp`, { imageOrientation: 'flipY', ...(size ? { resizeWidth: size, resizeHeight: size, resizeQuality: 'medium' } : {}) }), bmp = await get().catch(get);
     if (id !== life) { bmp.close(); return null; }
@@ -333,7 +342,7 @@ async function loadModels(names) {
     if (id !== life) return;
     if (!S) { sheets.delete(D.sheet); console.warn(`[fp] yapı modeli yüklenemedi: ${name}`, D.fail || 'doku'); continue; }
     const m = model(name), cap = /^(wall|def)/.test(name) ? 384 : /^[pky]_/.test(name) ? 128 : 64, wall = name.startsWith('wall');
-    m.top = D.top; m.rad = D.rad; m.burn = D.burn; m.fires = D.fires; m.chimney = D.chimney;
+    m.top = D.top; m.rad = D.rad; m.burn = D.burn; m.fires = D.fires; m.chimney = D.chimney; m.kanat = D.kanat;
     m.hi = makeMesh(toGeometry(D.hi), makeMaterial(S.map, wall ? 1 : 0, ['DETAIL'], S.nrm), cap, true, wall ? depthWall : depthMat);
     m.lo = makeMesh(toGeometry(D.lo), wall ? lowWall : lowMat, cap, false, depthMat);
     if (ready.length < FOOT_LAYERS) {                       // ayak izi: temas gölgesinin katmanı
@@ -487,7 +496,8 @@ function newRec(id) {
     x: 0, y: 0, z: 0, k: 1, r: 1, top: 1, seed: hash(typeof id === 'number' ? id : 7), hp: 1, mhp: 1, shown: 1,
     hitAt: -1e9, hitPow: 0, flashAt: -1e9, popAt: -1e9, dieAt: 0, damage: 0, stage: 0, burstAt: -1e9, team: new Float32Array([0.5, 0.5, 0.5, 1]), push: 0, parts: [], dist: 1e9, enemy: false,
     esya: 0,                                            // çevre eşyası: listenin hangi sürümünde vardı
-    arms: 0, gate: 0, gateAt: -1e9, gateOn: -1e9,       // komşu kolları (bit), kapı açıklığı 0..1, açılmaya başladığı an, en son gerektiği an
+    kapi: null, kapiYon: '', yol: 0,                    // otomatik kapının modeli (kanatların menteşeleri onda), baktığı yön, kulede gövdeye açılan geçit
+    gt: 0, arms: 0, gate: 0, gateAt: -1e9, gateOn: -1e9,       // komşu kolları (bit), kapı açıklığı 0..1, açılmaya başladığı an, en son gerektiği an
   };
   recs.set(id, r); all.push(r); placed = false;
   return r;
@@ -545,9 +555,11 @@ function onState(st) {
     const color = neutral ? NEUTRAL : players?.[s.ownerId]?.color || (s.ownerId === me ? '#2e86de' : '#e03c3c');
     if (r.color !== color || r.owner !== s.ownerId) { if (r.owner !== s.ownerId) walls = true; r.owner = s.ownerId; r.color = color; r.neutral = neutral; setTeam(r, color, neutral ? 0.45 : 1); }
     const enemy = (players?.[s.ownerId]?.teamId ?? s.ownerId) !== myTeam;
-    if (enemy !== r.enemy) { r.enemy = enemy; if (s.code <= 2) moved = true; }      // dost duvarı engel değildir: el değiştirince liste yenilenir
+    if (enemy !== r.enemy) { r.enemy = enemy; if (s.code <= 6) moved = true; }      // dost duvarı engel değildir: el değiştirince liste yenilenir
+    if ((s.gt | 0) !== r.gt) { r.gt = s.gt | 0; moved = walls = true; }             // otomatik kapı açıldı / kapandı
     setHp(r, s.hp, s.maxHp, now);
   }
+  if (push?.narrow) narrow = push.narrow;
 
   const C = cevre(ctx, st);
   if (C.v !== cevreV || fresh) syncItems(C, players);
@@ -651,14 +663,20 @@ function linkWalls() {
   }
   for (const r of cells.values()) {
     const mat = r.code === 1 ? 'wood' : 'stone';
-    let n = 1;
+    let n = 1, x = 0, y = 0;
     r.arms = 0;
     for (let i = 0; i < ARMS.length; i++) {
       const A = ARMS[i], nb = cells.get(cellKey(r.gx + A[1], r.gy + A[2]));
-      if (nb && nb.owner === r.owner) { setPart(r, n++, `wall_${mat}_${A[0]}`); r.arms |= 1 << i; }
+      if (nb && nb.owner === r.owner) { r.arms |= 1 << i; if (A[1]) x++; else y++; }
     }
-    if (r.code === 2) {                          // taş ayak: düz gidişte payanda, uçta çatılı ayak, köşe ve kavşakta burç (2B ile aynı)
-      const duz = r.arms === 3 || r.arms === 12, ad = duz ? 'wall_stone_ara' : r.arms & (r.arms - 1) ? 'wall_stone_burc' : 'wall_stone_post';
+    const kapi = r.gt & 1 ? (y > x ? 'gx' : 'gy') : '', eskiYon = r.kapiYon;      // otomatik kapı hatta dik bakar (2B ile aynı); duvarda o yöndeki kolların yerini tutar
+    for (let i = 0; i < ARMS.length; i++) if (r.arms & (1 << i) && !(kapi && isWall(r) && (kapi === 'gy') === (ARMS[i][1] !== 0))) setPart(r, n++, `wall_${mat}_${ARMS[i][0]}`);
+    if (kapi && !isWall(r)) setPart(r, n++, `wall_tower2_gate_${kapi}`);
+    r.kapi = kapi ? want(`wall_${isWall(r) ? mat : 'tower2'}_gate_${kapi}`) : null; r.kapiYon = kapi; r.yol = kapi && !isWall(r) ? (kapi === 'gx' ? 1 : 2) : 0;
+    if (kapi) for (const k of 'lr') want(`wall_kanat_${isWall(r) ? mat : 'tower'}_${k}`);
+    if (!kapi !== !eskiYon) r.gate = 0;                    // kapı ile alçalan duvar aynı sayıyı kullanır
+    if (isWall(r)) {                          // taş ayak: düz gidişte payanda, uçta çatılı ayak, köşe ve kavşakta burç (2B ile aynı)
+      const duz = r.arms === 3 || r.arms === 12, ad = kapi ? `wall_${mat}_gate_${kapi}` : r.code === 1 ? 'wall_wood_post' : duz ? 'wall_stone_ara' : r.arms & (r.arms - 1) ? 'wall_stone_burc' : 'wall_stone_post';
       if (r.parts[0].name !== ad) { const m = want(ad); if (m.ready || !r.parts[0].ready) { r.parts[0] = m; r.name = ad; r.r = m.rad; r.top = m.top; placed = false; } else later = true; }
     }
     if (r.parts.length !== n) r.parts.length = n;
@@ -668,7 +686,9 @@ function linkWalls() {
 
 const SLACK = 0.15;                  // mantıksal birim: bildirilen konum yuvarlanınca (0,1) sunucunun dairesine girmesin
 const isWall = (r) => r.code === 1 || r.code === 2;
-const solid = (r) => r.push > 0 && !r.dieAt && (r.enemy || !isWall(r));
+let narrow = 7;                      // kapının ve tek hücrelik geçidin yanındaki kule dar davranır (sunucu: auto_gate.js)
+const solid = (r) => r.push > 0 && !r.dieAt && (r.enemy || !(isWall(r) || (r.gt & 1)));
+const pushOf = (r) => (r.code >= 3 && r.code <= 6 && !(r.gt & 1) && ((r.gt & 4) || (!r.enemy && (r.gt & 2))) ? narrow : r.push);
 
 function writeColliders() {
   let n = 0;
@@ -679,7 +699,8 @@ function writeColliders() {
   for (let k = 0; k < all.length; k++) {
     const r = all[k];
     if (!solid(r)) continue;
-    d[n] = r.x; d[n + 1] = r.z; d[n + 2] = (r.push + SLACK) / LX; d[n + 3] = (r.push + SLACK) / LY;
+    const R = pushOf(r) + SLACK;
+    d[n] = r.x; d[n + 1] = r.z; d[n + 2] = R / LX; d[n + 3] = R / LY;
     n += 4;
   }
   colliders.count = n / 4;
@@ -847,7 +868,8 @@ function buildFx(now) {
       if (C) for (let i = 0; i < 6; i++) addFx(1, r.x + C[0] * r.k, r.y + C[1] * r.k, r.z + C[2] * r.k, 0.42, r.seed + i / 6, 1.9, 0.32);
     }
     if (now - r.burstAt < 1900) for (let i = 0; i < 7; i++) addFx(3, r.x, r.y + r.top * 0.3, r.z, clamp(r.r * 0.55, 0.3, 1.1), hash(i * 17 + r.idx), r.burstAt / 1000 % 3600, 0.5);
-    if (now - r.gateAt < 1500) for (let i = 0; i < 4; i++) addFx(3, r.x + (hash(r.idx + i * 5) - 0.5) * 0.7, r.y + 0.04, r.z + (hash(r.idx * 3 + i) - 0.5) * 0.7, 0.3, hash(i * 11 + r.idx), r.gateAt / 1000 % 3600, 0.4);
+    if (r.kapi?.ready && r.kapi !== m && d < far && !r.neutral) for (const f of r.kapi.fires || []) yanan(r.x + f[0], r.y + f[1], r.z + f[2], f[3], r.seed + f[0], night, px, pz);      // kule girişinin meşaleleri
+    if (!r.kapi && now - r.gateAt < 1500) for (let i = 0; i < 4; i++) addFx(3, r.x + (hash(r.idx + i * 5) - 0.5) * 0.7, r.y + 0.04, r.z + (hash(r.idx * 3 + i) - 0.5) * 0.7, 0.3, hash(i * 11 + r.idx), r.gateAt / 1000 % 3600, 0.4);
     if (r.stage > 1 && r.code > 2) {                           // %50: ince duman · %75: kara duman ve alev
       const hot = r.stage > 2, n = hot ? 8 : 4, h = r.code === 17 ? 0.9 : r.top * 0.68, B = m.burn;
       for (let i = 0; i < n; i++) addFx(1, r.x + (hash(r.idx + i) - 0.5) * r.r * 0.8, r.y + h, r.z + (hash(r.idx * 3 + i) - 0.5) * r.r * 0.8, hot ? 0.75 : 0.55, r.seed + i / n, hot ? 3.2 : 2.4, hot ? 1.0 : 0.4);
@@ -964,13 +986,70 @@ function moveGate(r, now, dt) {
       const a = ARMS[i], ex = r.x + (a[1] - a[2]) * 0.35355, ez = r.z + (a[1] + a[2]) * 0.35355;
       d = Math.min(d, segSeg(path[0], path[1], path[2], path[3], r.x, r.z, ex, ez));
     }
-    if (d < GATE_R * GATE_R) r.gateOn = now;
+    if (d < (kapida ? 0.06 : GATE_R * GATE_R)) r.gateOn = now;
   }
   const want = now - r.gateOn < GATE_HOLD ? 1 : 0;
   if (r.gate === want) return;
   if (want && r.gate === 0) r.gateAt = now;
   r.gate = clamp01(r.gate + dt * (want ? Math.max(3.6, path[4] * 0.45) : -1.7));
   touch(r);
+}
+
+let kapida = false;                     // komutan bir kapının geçidinde: yanındaki sur alçalmaz
+
+/** Otomatik kapı: komutan ya da sahibinin yürüyen askeri yaklaşınca kanatlar menteşesinde açılır, geçince kapanır */
+function swingGate(r, now, dt) {
+  const near = r.dist < 45;
+  if (near && !r.enemy) {
+    const reach = KANAT_R + path[4] * GATE_SEC;
+    if (hypot(r.x - path[0], r.z - path[1]) < reach && pointSeg(r.x, r.z, path[0], path[1], path[2], path[3]) < 1.1) r.gateOn = now;
+  }
+  if (near && (fp.frame + r.idx) % 6 === 0 && ctx.units?.near) {
+    const n = ctx.units.near(r.x, r.z, KANAT_R, yakin);
+    for (let i = 0; i < n; i++) { const u = yakin[i]; if (u.speed > 0.25 && (u.owner === r.owner || (!r.enemy && u.rel < 2))) { r.gateOn = now; break; } }
+  }
+  const want = now - r.gateOn < GATE_HOLD * 0.6 ? 1 : 0;
+  if (r.gate === want) return;
+  r.gate = clamp01(r.gate + dt * (want ? Math.max(KANAT_AC, path[4] * 0.42) : -KANAT_KAPAT));
+  touch(r);
+}
+
+/** Kanatlar: menteşe noktasında dikey eksende dönen örnekler */
+function drawLeaves(r, hi, id, x, y, z, s, sy, flash, age) {
+  const K = r.kapi.kanat, t = smoothstep(0, 1, r.gate), aci = KANAT_ACI * t * (1 + 0.05 * Math.sin(t * Math.PI));
+  if (K) for (let i = 0; i < K.length; i++) {
+    const k = K[i], m = models.get(k[0]), v = id < 0 ? id : id * 8 + i;
+    if (!m?.ready) continue;
+    const L = hi ? m.hi : m.lo;
+    if (L.n >= L.cap) continue;
+    if (L.ids[L.n] === v) { L.n++; continue; }
+    const o = L.n * 16, a = k[3] + k[4] * aci, c = Math.cos(a), n = Math.sin(a), M = L.mat;
+    writeInstance(L, r, v, x + k[1] * s, y, z + k[2] * s, s, sy, 0, flash, age);
+    M[o] = s * c; M[o + 2] = -s * n; M[o + 8] = s * n; M[o + 10] = s * c;
+  }
+}
+
+/** Atlı komutan kemerin altından eğilerek ve geçidin ortasından geçer (yalnız kamera) */
+function duck(p, dt) {
+  let en = 0, kx = 0, kz = 0;
+  kapida = false;
+  for (let k = 0; k < all.length; k++) {
+    const r = all[k];
+    if (!r.kapi || r.dieAt || r.enemy || r.dist > 6) continue;
+    const dx = p.x - r.x, dz = p.z - r.z, gx = r.kapiYon === 'gx', boy = Math.abs(gx ? dx + dz : dz - dx) * 0.70711, sap = (gx ? dz - dx : dx + dz) * 0.70711, yan = Math.abs(sap);
+    if (yan < 0.55 && boy < 2) {
+      kapida = true;
+      const k = -sap * (1 - smoothstep(0.75, 1.7, boy)) * (1 - smoothstep(0.45, 0.55, yan)) * 0.70711;
+      kx = gx ? -k : k; kz = k;
+    }
+    if (yan < 0.8) en = Math.max(en, (p.eye + 0.25 - GECIT[isWall(r) ? 'wall' : 'tower']) * (1 - smoothstep(0.55, 1.5, boy)));
+  }
+  const c = fp.cam;
+  c.egil += (en - c.egil) * (1 - Math.exp(-dt * 11));
+  if (c.egil < 0.002 && !en) c.egil = 0;
+  const h = 1 - Math.exp(-dt * 14);
+  c.kayX += (kx - c.kayX) * h; c.kayZ += (kz - c.kayZ) * h;
+  if (!kapida && Math.abs(c.kayX) + Math.abs(c.kayZ) < 0.002) c.kayX = c.kayZ = 0;
 }
 
 /** Bir parçayı ağın sıradaki yuvasına yaz */
@@ -985,9 +1064,11 @@ function writeInstance(L, r, id, x, y, z, s, sy, tilt, flash, age) {
   m[o + 4] = 0; m[o + 5] = sy * c; m[o + 6] = sy * n; m[o + 7] = 0;
   m[o + 8] = 0; m[o + 9] = -s * n; m[o + 10] = s * c; m[o + 11] = 0;
   m[o + 12] = x; m[o + 13] = y; m[o + 14] = z; m[o + 15] = 1;
-  L.team[q] = r.team[0]; L.team[q + 1] = r.team[1]; L.team[q + 2] = r.team[2]; L.team[q + 3] = r.team[3];
+  L.team[q] = r.team[0]; L.team[q + 1] = r.team[1]; L.team[q + 2] = r.team[2]; L.team[q + 3] = r.team[3] + (yolEk ? r.yol * 2 : 0);
   L.fx[q] = flash; L.fx[q + 1] = r.damage; L.fx[q + 2] = r.seed; L.fx[q + 3] = age;
 }
+
+let yolEk = false;                       // yazılan parça kapı kulesinin gövdesi ya da sur kolu: geçit ondan oyulur
 
 function flush(L, shadow) {
   if (L.n !== L.last || L.dirty) {
@@ -1031,7 +1112,7 @@ function draw(r) {
     s = sy = r.k * (0.82 + 0.18 * t + Math.sin(t * Math.PI) * 0.09);
     id = -(++uid);
   }
-  if (r.dieAt && r.gate > 0.5) return;                    // toprağa alçalmışken yıkıldı: yalnız molozu kalır
+  if (r.dieAt && r.gate > 0.5 && !r.kapi) return;                    // toprağa alçalmışken yıkıldı: yalnız molozu kalır
   if (r.dieAt) {                                          // çökme: sarsılır, dayanağını yitirip hızlanarak gömülür; küçük parçaları gölgelendirici düşürür
     age = Math.max(0.001, (now - r.dieAt) / 1000);
     const t = clamp01((age - 0.15) / (DYING - 0.6)), e = t * t, q = (1 - t) * Math.min(1, age * 5);
@@ -1043,9 +1124,12 @@ function draw(r) {
   for (let i = 0; i < r.parts.length; i++) {
     const m = r.parts[i], L = hi ? m.hi : m.lo, v = id < 0 ? id : id * 8 + i;
     if (!m.ready || L.n >= L.cap) continue;
-    if (r.gate > 0 && !r.dieAt) age = -(r.top + 0.12) * smoothstep(0, 1, r.gate * 1.25 - (i ? 0 : 0.25));       // önce kollar, ardından direk
+    if (r.gate > 0 && !r.dieAt && !r.kapi) age = -(r.top + 0.12) * smoothstep(0, 1, r.gate * 1.25 - (i ? 0 : 0.25));       // önce kollar, ardından direk
+    yolEk = r.yol > 0 && m !== r.kapi;
     if (L.ids[L.n] === v) L.n++; else writeInstance(L, r, v, x, y, z, s, sy, tilt, flash, age);      // yuvada zaten bu varsa dokunma
   }
+  yolEk = false;
+  if (r.kapi?.ready) drawLeaves(r, hi, id, x, y, z, s, sy, flash, age);
   if (r.stage > 1 && !r.dieAt && r.dist < 45) {          // dökülen parçaların molozu
     const L = rubble[woody(r)], v = r.uid * 8 + 7, f = footOf(r);
     if (L.n < L.cap) { if (L.ids[L.n] === v) L.n++; else writeInstance(L, r, v, r.x, r.y, r.z, f, f, 0, 0, 0); }
@@ -1084,10 +1168,11 @@ function update() {
   for (let k = 0; k < all.length; k++) {
     const r = all[k];
     r.dist = dist[k] * zoom;
-    if ((r.code === 1 || r.code === 2) && !r.dieAt && (r.gate > 0 || !r.enemy)) moveGate(r, now, fp.dt);
+    if (r.kapi) { if (!r.dieAt) swingGate(r, now, fp.dt); } else if (isWall(r) && !r.dieAt && (r.gate > 0 || !r.enemy)) moveGate(r, now, fp.dt);
     if (vis[k] && (!r.dieAt || now - r.dieAt < DYING * 1000)) draw(r);
   }
   for (let k = all.length - 1; k >= 0; k--) if (all[k].dieAt && now - all[k].dieAt > 3000) drop(k);      // tozu dağılana kadar kayıt durur
+  duck(p, fp.dt);
   drawPiles();
   for (let i = 0; i < ready.length; i++) { const m = ready[i]; flush(m.hi, quality.shadows); flush(m.lo, false); }
   flush(rubble[0], false); flush(rubble[1], false);

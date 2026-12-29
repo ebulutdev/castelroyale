@@ -10,7 +10,7 @@ from kfp import Kfp
 
 # model adı → oyundaki resim adı. Ön yüz ekranda sola-aşağı bakar (oyunun +gy yüzü): modelde −Y, burada 90° döner
 AD = {**{f'tower_{i}': f'tower_blue_{i}' for i in range(1, 6)}, 'def_archer': 'b_archer_blue', 'def_fire': 'b_fire_blue', 'def_double': 'b_double_blue', 'def_catapult': 'b_catapult_blue', 'wall_stone_post': 'b_stone_post', 'wall_wood_post': 'b_wood_post', 'wall_stone_burc': 'b_stone_burc', 'wall_stone_ara': 'b_stone_ara',
-      **{f'wall_{m}_{k}': f'b_{m}_{y}' for m in ('stone', 'wood') for k, y in (('px', 'py'), ('nx', 'ny'), ('py', 'px'), ('ny', 'nx'))}}
+      **{f'wall_{m}_{k}': f'b_{m}_{y}' for m in ('stone', 'wood') for k, y in (('px', 'py'), ('nx', 'ny'), ('py', 'px'), ('ny', 'nx'))}, **{f'wall_{m}_gate_{y}': f'b_{n}_kapi_{y}' for m, n in (('stone', 'stone'), ('wood', 'wood'), ('tower', 'kule')) for y in ('gx', 'gy')}}
 YON = 90.0
 AD.update({a: a.replace('_' + a[-1], f'_blue_{a[-1]}') for a in kamp.ADLAR})
 AD.update(k_in='kurt_in', k_in_yikik='kurt_in_yikik', k_kapan='kurt_kapan', k_kapan_kapali='kurt_kapan_kapali')
@@ -42,7 +42,7 @@ def kar_mal():
 
 def ciz_kus(ad, klasor, yer=False, **q):
     """Bir binayı oyundaki ölçüde çizer; bağlantı noktalarını (ateş, baca, tepe) ekran kaydırması olarak döndürür"""
-    col = new_coll('kus_' + ad); don = 0.0 if ad.startswith('wall') and ad[-2:] in kale.YON else YON
+    col = new_coll('kus_' + ad); don = 0.0 if ad.startswith('wall') and ad[-2:] in kale.YON else kale.KAPI_DON.get(ad[-3:], YON)
     parca = ad in CV.PARCA; don = (KURT_YON if ad in ('k_totem', 'k_les', 'k_kemik') else 0.0) if parca else KURT_YON if ad in kurt_ini.BUYUK else don; Y = kamp.kur(ad, col, 'mavi', don=don) if ad.startswith('kamp') else CV.kur(ad, col, don=don) if parca else (kurt_ini if ad in kurt_ini.BUYUK else kale).kur(ad, col, 'mavi', don=don, zemin=yer, govde=not yer, **q); yol = os.path.join(klasor, AD.get(ad, ad) + ('_yer' if yer else '') + '.png')
     if not yer: isiklar(Y, col, don); nobetciler(ad, col, don)
     nokta = AR.get('nokta') == '1'          # resim çizilmez, yalnız bağlantı noktaları yenilenir
@@ -100,7 +100,51 @@ def ciz_degirmen(klasor, k=1.6):
     return out
 
 
-if AR.get('sus'):
+KAPI_KARE = 8
+def _tek_isik(yol, col, kutu, k, gunes=None):
+    """Yalnız meşalelerin (ya da verilen alçak güneşin) ışığı: gece / şafak katmanı, oyunda gündüz resminin üstüne eklenir (art/gorsel/kapi_paket.py)"""
+    L = [(o, o.hide_render) for o in bpy.data.objects if o.type == 'LIGHT']; dunya = sc.world; b = bpy.data.worlds.get('kapkara') or bpy.data.worlds.new('kapkara'); b.use_nodes = True; b.node_tree.nodes['Background'].inputs[1].default_value = 0.0; sc.world = b
+    for o, _ in L: o.hide_render = (gunes is not None) or not o.name.startswith('alev')
+    E = [(o.data, o.data.energy) for o, _ in L if o.name.startswith('alev') and o.name[:7] != 'alev_ic']; [setattr(q, 'energy', e * 4.2) for q, e in E]
+    if gunes is not None: gunes.hide_render = False
+    render_view(yol, [col], (0.0, 0.0, 0.0), k=k, pad=14, bbox=kutu, shadow=False); sc.world = dunya
+    for o, h in L: o.hide_render = h
+    for q, e in E: q.energy = e
+
+
+def ciz_kapi(ad, klasor, k=2.0, kareler=None):
+    """Otomatik kapı: kapalıdan açığa KAPI_KARE kare. Her karede gündüz, kar, meşale ve şafak ışığı ayrı çizilir; gölgeler kanatla birlikte döner. ad sonunda '5': çift okçu kulesi (balkon girişin önünde kalır)"""
+    cift = ad.endswith('5'); model = ad[:-1] if cift else ad; don = kale.KAPI_DON[model[-3:]]; col = new_coll('kapi'); Y = kale.kur(model, col, 'mavi', don=don, zemin=False); isiklar(Y, col, don); [setattr(o.data, 'energy', o.data.energy * .4) for o in col.objects if o.type == 'LIGHT']; a = math.radians(don); c, s = math.cos(a), math.sin(a); KN = []
+    for no, (kad, x, y, bas, yon) in enumerate(kale.KANAT(model)):
+        K_ = kale.kur(kad, col, 'mavi', cevreli=False, zemin=False)
+        for o in K_.nesne: o.location = (x * c - y * s, x * s + y * c, 0); KN.append((o, don + bas, yon))
+    def don_(t):
+        for o, b, y in KN: o.rotation_euler.z = math.radians(b + y * t)
+        bpy.context.view_layer.update()
+    if cift:
+        T_ = kale.kur('def_double', col, 'mavi', don=YON, zemin=False)
+        for o in T_.nesne: o.is_holdout = True; o.visible_shadow = False
+    govde_ = [o for o in col.all_objects if o.type == 'MESH' and not o.is_holdout]; kutu = None
+    for t in (0.0, 42.0, 84.0):
+        don_(t); q, b = proj_bbox(govde_, (0, 0, 0), True), proj_bbox(govde_, (0, 0, 0), False); g = shadow_spill(b); q = [min(q[0], b[0] - g), max(q[1], b[1] + g), min(q[2], b[2]), max(q[3], b[3] + g)]; kutu = q if kutu is None else [min(kutu[0], q[0]), max(kutu[1], q[1]), min(kutu[2], q[2]), max(kutu[3], q[3])]
+    G = bpy.data.lights.new('safak', 'SUN'); G.energy, G.color, G.angle = 3.2, (1.0, .52, .24), math.radians(3); go = bpy.data.objects.new('safak', G); sc.collection.objects.link(go); h = Vector((D.x, D.y, 0)).normalized(); go.rotation_euler = (Vector(RB) * -.85 + h * .50 + Vector((0, 0, .26))).to_track_quat('Z', 'Y').to_euler(); go.hide_render = True
+    F_ = bpy.data.lights.new('alev_ic', 'POINT'); F_.energy, F_.color, F_.shadow_soft_size = 5.0, (1.0, .56, .22), .06; ic = bpy.data.objects.new('alev_ic', F_); q = (0, -.02, 1.12) if 'tower' not in ad else (0, -.40, .98); ic.location = (q[0] * c - q[1] * s, q[0] * s + q[1] * c, q[2]); ic.hide_render = True; col.objects.link(ic)          # geçidin içindeki fener: yalnız gece katmanında yanar
+    dis = kale.AD_KUS(ad); info = None
+    sc.render.use_persistent_data = True          # model bir kez yüklenir: karelerde yalnız kanat ve ışık değişir
+    for n in (range(KAPI_KARE) if kareler is None else kareler):
+        t = time.time(); don_(84.0 * n / (KAPI_KARE - 1)); yol = os.path.join(klasor, f'{dis}_{n}.png')
+        if AR.get('eksik') and os.path.exists(yol[:-4] + '_safak.png'): info = render_view(yol, [col], (0.0, 0.0, 0.0), k=k, pad=14, bbox=kutu, render=False); continue          # yarıda kalan çizim kaldığı kareden sürer
+        info = render_view(yol, [col], (0.0, 0.0, 0.0), k=k, pad=14, emit_normal=True, bbox=kutu)
+        vl = bpy.context.view_layer; vl.material_override = kar_mal(); render_view(yol[:-4] + '_beyaz.png', [col], (0.0, 0.0, 0.0), k=k, pad=14, emit_normal=True, bbox=kutu); vl.material_override = None
+        _tek_isik(yol[:-4] + '_isik.png', col, kutu, k); _tek_isik(yol[:-4] + '_safak.png', col, kutu, k, go); print('ÇİZİLDİ', dis, n, '%.1f sn' % (time.time() - t), flush=True)
+    ek = lambda p: (lambda x, y, z: [round(float((y - x) * 48.0), 2), round(float((x + y) * 48.0 * math.sin(ELEV) - z * PPU1 * math.cos(ELEV)), 2)])(p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2])
+    bpy.data.objects.remove(go, do_unlink=True); drop_coll(col); info['nokta'] = {'ates': [ek(q[:3]) for q in getattr(Y, 'ates', [])], 'tepe': ek((0, 0, Y.tepe)), 'govde': ek((0, 0, Y.govde))}; return dis, info
+
+
+if AR.get('kapi'):
+    setup_scene(); render_profile('world'); Q.pencere_isigi(24.0); K = AR['cikti']; os.makedirs(K, exist_ok=True)
+    for ad in AR['kapi'].split(','): dis, info = ciz_kapi(ad, K, float(AR.get('k', 2.0)), [int(x) for x in AR['kareler'].split(',')] if AR.get('kareler') else None); json.dump(info, open(os.path.join(K, dis + '.json'), 'w', encoding='utf-8'))
+elif AR.get('sus'):
     setup_scene(); render_profile('world'); Q.pencere_isigi(24.0); K = AR['cikti']; os.makedirs(K, exist_ok=True); T_ = AR['sus'].split(','); p = os.path.join(K, 'sus.json'); E_ = json.load(open(p, encoding='utf-8')) if os.path.exists(p) else {}
     E_.update(ciz_sus(K, [t for t in T_ if t in doga.OZEL and t != 'degirmen'])); E_.update(ciz_olu(K) if 'olu' in T_ else {}); E_.update(ciz_degirmen(K) if 'degirmen' in T_ else {}); json.dump(E_, open(p, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 elif __name__ == '__main__' or AR.get('adlar'):

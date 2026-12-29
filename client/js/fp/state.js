@@ -58,6 +58,7 @@ export const fp = {
   cam: {
     fovAdd: 0, shakeX: 0, shakeY: 0, shakeZ: 0, shakeRoll: 0,
     kickPitch: 0, kickYaw: 0, bobX: 0, bobY: 0, bobRoll: 0,
+    egil: 0, kayX: 0, kayZ: 0,      // m: kapı kemerinden geçerken eğilme ve geçidin ortasına kayma (dünya ekseni). Yazan: structures.js
   },
   hitStop: 0,           // sn; YALNIZ viewmodel.js animasyonunu tutar, başka hiçbir şeyi durdurmaz
 

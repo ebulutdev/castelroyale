@@ -15,9 +15,9 @@ const pose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: FOV };
 export function eyePose(ctx, out) {
   const p = fp.p, c = fp.cam, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
   const side = c.bobX + c.shakeX;               // bakışın sağına
-  out.x = p.x + cy * side + sy * c.shakeZ;
-  out.z = p.z - sy * side + cy * c.shakeZ;
-  out.y = p.y + p.eye + c.bobY + c.shakeY;
+  out.x = p.x + c.kayX + cy * side + sy * c.shakeZ;
+  out.z = p.z + c.kayZ - sy * side + cy * c.shakeZ;
+  out.y = p.y + p.eye - c.egil + c.bobY + c.shakeY;
   if (ctx.ground) out.y = Math.max(out.y, ctx.ground.height(out.x, out.z) + CLEAR);
   out.yaw = p.yaw + c.kickYaw;
   out.pitch = clamp(p.pitch + c.kickPitch, -LOOK_MAX, LOOK_MAX);

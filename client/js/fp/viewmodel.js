@@ -814,7 +814,8 @@ const viewmodel = {
     HQ.setFromEuler(euler.set(M.slope, M.yaw, M.lean * 1.6));
     v1.fromArray(piv, B.root * 3);                                    // dönüş merkezi eyer
     HP.copy(v1).applyQuaternion(HQ).negate().add(v1.applyQuaternion(q1.setFromEuler(euler.set(0, M.yaw, 0))));
-    HP.x += p.x - eye.x; HP.y += p.y + p.eye - eye.y + M.bobK * REAR_RISE * M.rear; HP.z += p.z - eye.z;       // şaha kalkarken at binicisiyle yükselir
+    const c = fp.cam;                                                  // kapı kemerinin altında at da binicisiyle birlikte alçalır, ortaya kayar
+    HP.x += p.x + c.kayX - eye.x; HP.y += p.y + p.eye - c.egil - eye.y + M.bobK * REAR_RISE * M.rear; HP.z += p.z + c.kayZ - eye.z;       // şaha kalkarken at binicisiyle yükselir
     HP.applyQuaternion(camQi); HQ.premultiply(camQi);
 
     const casting = M.kind === 'cast', aimed = M.act && M.kind !== 'free' && (!casting || AIMED[M.act]) ? 1 : 0;

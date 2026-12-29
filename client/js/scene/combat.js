@@ -485,6 +485,7 @@ export default {
     for (const ub of this.upgradeBadges || []) ub.cont.setVisible(false);
     this._armyMarkerHits = [];
     this.torchGlows = [];
+    this._kapilar = [];
     this.allOcc.clear();
     this.ownOcc.clear();
     this.ownHits = [];

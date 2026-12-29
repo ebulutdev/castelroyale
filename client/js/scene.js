@@ -165,6 +165,7 @@ export class BlitzScene extends Phaser.Scene {
       'b_stone_post', 'b_stone_px', 'b_stone_nx', 'b_stone_py', 'b_stone_ny',
       'b_archer_blue', 'b_archer_red', 'b_fire_blue', 'b_fire_red',
       'b_double_blue', 'b_double_red', 'b_catapult_blue', 'b_catapult_red', 'b_stone_ara', 'b_stone_burc',
+      ...['stone', 'wood', 'kule', 'kule5'].flatMap((m) => ['gx', 'gy'].flatMap((y) => ['', '_isik', '_safak'].map((e) => `b_${m}_kapi_${y}${e}`))),
       ...['tower_blue_1', 'tower_blue_2', 'tower_blue_3', 'tower_blue_4', 'tower_blue_5', 'b_archer_blue', 'b_fire_blue', 'b_double_blue', 'b_catapult_blue', 'kurt_in', 'kurt_in_yikik'].map((k) => k + '_yer'),
       'kurt_in', 'kurt_in_yikik', 'kurt_kapan', 'kurt_kapan_kapali',
       'sus', 'pine_grove_10', 'weapon_rack_7', 'crate_0', 'barrel_3',
@@ -608,6 +609,7 @@ export class BlitzScene extends Phaser.Scene {
     }
 
     this._updateStrategicArmyMarkers(camZoom, time);
+    this._kapiAdim(time, dtSec);
     this._updateUpgradeBadges(camZoom, time);
 
     // Hasarlı yapı & Kurt İni can çubukları
@@ -618,7 +620,7 @@ export class BlitzScene extends Phaser.Scene {
         const bw = st.code === 99 ? 90 : isCamp(st.code) ? 62 : 44;
         const bh = 7;
         const bx = p.x - bw * 0.5;
-        const by = p.y - (this._yapiOlcu(st.code, st.level).tepe + (isCamp(st.code) ? 2 : 8));
+        const by = p.y - (this._yapiOlcu(st.code, st.level, st.gt & 1).tepe + (isCamp(st.code) ? 2 : 8));
         const frac = Phaser.Math.Clamp(st.hp / Math.max(1, st.maxHp), 0, 1);
         // Kendini onaran bina: can çubuğu sıcak altın nabızla parlar
         const col = st.sh ? (Math.sin(time * 0.01) > 0 ? 0xffd27a : 0xf5b84a) : this._ownerColorInt(st.ownerId);

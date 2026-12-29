@@ -4249,6 +4249,334 @@
    "ay": 0,
    "k": 1,
    "file": "assets/sprites/sus_kar.webp"
+  },
+  "b_stone_kapi_gy_kar": {
+   "w": 232,
+   "h": 210,
+   "ax": 50.18,
+   "ay": 154.47,
+   "k": 1.0,
+   "file": "assets/sprites/b_stone_kapi_gy_kar.webp",
+   "kar": 1,
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_stone_kapi_gy": {
+   "w": 464,
+   "h": 420,
+   "ax": 100.36,
+   "ay": 308.93,
+   "k": 2.0,
+   "file": "assets/sprites/b_stone_kapi_gy.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_stone_kapi_gx_kar": {
+   "w": 246,
+   "h": 212,
+   "ax": 47.68,
+   "ay": 155.09,
+   "k": 1.0,
+   "file": "assets/sprites/b_stone_kapi_gx_kar.webp",
+   "kar": 1,
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_stone_kapi_gx": {
+   "w": 492,
+   "h": 424,
+   "ax": 95.36,
+   "ay": 310.18,
+   "k": 2.0,
+   "file": "assets/sprites/b_stone_kapi_gx.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_wood_kapi_gy_kar": {
+   "w": 218,
+   "h": 180,
+   "ax": 58.47,
+   "ay": 133.36,
+   "k": 1.0,
+   "file": "assets/sprites/b_wood_kapi_gy_kar.webp",
+   "kar": 1,
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_wood_kapi_gy": {
+   "w": 436,
+   "h": 360,
+   "ax": 116.94,
+   "ay": 266.72,
+   "k": 2.0,
+   "file": "assets/sprites/b_wood_kapi_gy.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_wood_kapi_gx_kar": {
+   "w": 216,
+   "h": 182,
+   "ax": 54.63,
+   "ay": 135.41,
+   "k": 1.0,
+   "file": "assets/sprites/b_wood_kapi_gx_kar.webp",
+   "kar": 1,
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_wood_kapi_gx": {
+   "w": 432,
+   "h": 364,
+   "ax": 109.26,
+   "ay": 270.83,
+   "k": 2.0,
+   "file": "assets/sprites/b_wood_kapi_gx.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_kule_kapi_gy_kar": {
+   "w": 162,
+   "h": 132,
+   "ax": 70.32,
+   "ay": 76.42,
+   "k": 1.0,
+   "file": "assets/sprites/b_kule_kapi_gy_kar.webp",
+   "kar": 1,
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_kule_kapi_gy": {
+   "w": 324,
+   "h": 264,
+   "ax": 140.64,
+   "ay": 152.85,
+   "k": 2.0,
+   "file": "assets/sprites/b_kule_kapi_gy.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_kule_kapi_gx_kar": {
+   "w": 150,
+   "h": 134,
+   "ax": 16.32,
+   "ay": 78.83,
+   "k": 1.0,
+   "file": "assets/sprites/b_kule_kapi_gx_kar.webp",
+   "kar": 1,
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_kule_kapi_gx": {
+   "w": 300,
+   "h": 268,
+   "ax": 32.65,
+   "ay": 157.66,
+   "k": 2.0,
+   "file": "assets/sprites/b_kule_kapi_gx.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_kule_kapi_gx_isik": {
+   "w": 150,
+   "h": 134,
+   "ax": 16.32,
+   "ay": 78.83,
+   "k": 1.0,
+   "file": "assets/sprites/b_kule_kapi_gx_isik.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_kule_kapi_gx_safak": {
+   "w": 150,
+   "h": 134,
+   "ax": 16.32,
+   "ay": 78.83,
+   "k": 1.0,
+   "file": "assets/sprites/b_kule_kapi_gx_safak.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_kule_kapi_gy_isik": {
+   "w": 162,
+   "h": 132,
+   "ax": 70.32,
+   "ay": 76.42,
+   "k": 1.0,
+   "file": "assets/sprites/b_kule_kapi_gy_isik.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_kule_kapi_gy_safak": {
+   "w": 162,
+   "h": 132,
+   "ax": 70.32,
+   "ay": 76.42,
+   "k": 1.0,
+   "file": "assets/sprites/b_kule_kapi_gy_safak.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_stone_kapi_gy_isik": {
+   "w": 232,
+   "h": 210,
+   "ax": 50.18,
+   "ay": 154.47,
+   "k": 1.0,
+   "file": "assets/sprites/b_stone_kapi_gy_isik.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_stone_kapi_gy_safak": {
+   "w": 232,
+   "h": 210,
+   "ax": 50.18,
+   "ay": 154.47,
+   "k": 1.0,
+   "file": "assets/sprites/b_stone_kapi_gy_safak.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_wood_kapi_gy_isik": {
+   "w": 218,
+   "h": 180,
+   "ax": 58.47,
+   "ay": 133.36,
+   "k": 1.0,
+   "file": "assets/sprites/b_wood_kapi_gy_isik.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_wood_kapi_gy_safak": {
+   "w": 218,
+   "h": 180,
+   "ax": 58.47,
+   "ay": 133.36,
+   "k": 1.0,
+   "file": "assets/sprites/b_wood_kapi_gy_safak.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_kule5_kapi_gx": {
+   "w": 316,
+   "h": 268,
+   "ax": 48.65,
+   "ay": 157.66,
+   "k": 2.0,
+   "file": "assets/sprites/b_kule5_kapi_gx.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_kule5_kapi_gx_kar": {
+   "w": 158,
+   "h": 134,
+   "ax": 24.32,
+   "ay": 78.83,
+   "k": 1.0,
+   "file": "assets/sprites/b_kule5_kapi_gx_kar.webp",
+   "kar": 1,
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_kule5_kapi_gx_isik": {
+   "w": 158,
+   "h": 134,
+   "ax": 24.32,
+   "ay": 78.83,
+   "k": 1.0,
+   "file": "assets/sprites/b_kule5_kapi_gx_isik.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_kule5_kapi_gx_safak": {
+   "w": 158,
+   "h": 134,
+   "ax": 24.32,
+   "ay": 78.83,
+   "k": 1.0,
+   "file": "assets/sprites/b_kule5_kapi_gx_safak.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_kule5_kapi_gy": {
+   "w": 320,
+   "h": 252,
+   "ax": 136.64,
+   "ay": 140.85,
+   "k": 2.0,
+   "file": "assets/sprites/b_kule5_kapi_gy.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_kule5_kapi_gy_kar": {
+   "w": 160,
+   "h": 126,
+   "ax": 68.32,
+   "ay": 70.42,
+   "k": 1.0,
+   "file": "assets/sprites/b_kule5_kapi_gy_kar.webp",
+   "kar": 1,
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_kule5_kapi_gy_isik": {
+   "w": 160,
+   "h": 126,
+   "ax": 68.32,
+   "ay": 70.42,
+   "k": 1.0,
+   "file": "assets/sprites/b_kule5_kapi_gy_isik.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_kule5_kapi_gy_safak": {
+   "w": 160,
+   "h": 126,
+   "ax": 68.32,
+   "ay": 70.42,
+   "k": 1.0,
+   "file": "assets/sprites/b_kule5_kapi_gy_safak.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_stone_kapi_gx_isik": {
+   "w": 246,
+   "h": 212,
+   "ax": 47.68,
+   "ay": 155.09,
+   "k": 1.0,
+   "file": "assets/sprites/b_stone_kapi_gx_isik.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_stone_kapi_gx_safak": {
+   "w": 246,
+   "h": 212,
+   "ax": 47.68,
+   "ay": 155.09,
+   "k": 1.0,
+   "file": "assets/sprites/b_stone_kapi_gx_safak.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_wood_kapi_gx_isik": {
+   "w": 216,
+   "h": 182,
+   "ax": 54.63,
+   "ay": 135.41,
+   "k": 1.0,
+   "file": "assets/sprites/b_wood_kapi_gx_isik.webp",
+   "kare": 8,
+   "sutun": 4
+  },
+  "b_wood_kapi_gx_safak": {
+   "w": 216,
+   "h": 182,
+   "ax": 54.63,
+   "ay": 135.41,
+   "k": 1.0,
+   "file": "assets/sprites/b_wood_kapi_gx_safak.webp",
+   "kare": 8,
+   "sutun": 4
   }
  },
  "towers": {
@@ -7433,6 +7761,166 @@
    "govde": [
     0.0,
     -57.6
+   ]
+  },
+  "b_stone_kapi_gy": {
+   "ates": [
+    [
+     -42.48,
+     -60.53
+    ],
+    [
+     3.12,
+     -28.28
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -125.76
+   ],
+   "govde": [
+    0.0,
+    -83.52
+   ]
+  },
+  "b_stone_kapi_gx": {
+   "ates": [
+    [
+     -3.12,
+     -28.28
+    ],
+    [
+     42.48,
+     -60.53
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -125.76
+   ],
+   "govde": [
+    0.0,
+    -83.52
+   ]
+  },
+  "b_wood_kapi_gy": {
+   "ates": [
+    [
+     -34.8,
+     -58.04
+    ],
+    [
+     5.04,
+     -29.87
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -116.16
+   ],
+   "govde": [
+    0.0,
+    -76.8
+   ]
+  },
+  "b_wood_kapi_gx": {
+   "ates": [
+    [
+     -5.04,
+     -29.87
+    ],
+    [
+     34.8,
+     -58.04
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -116.16
+   ],
+   "govde": [
+    0.0,
+    -76.8
+   ]
+  },
+  "b_kule_kapi_gy": {
+   "ates": [
+    [
+     -49.54,
+     -33.21
+    ],
+    [
+     -17.86,
+     -10.81
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -77.76
+   ],
+   "govde": [
+    0.0,
+    -63.84
+   ]
+  },
+  "b_kule_kapi_gx": {
+   "ates": [
+    [
+     17.86,
+     -10.81
+    ],
+    [
+     49.54,
+     -33.21
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -77.76
+   ],
+   "govde": [
+    0.0,
+    -63.84
+   ]
+  },
+  "b_kule5_kapi_gx": {
+   "ates": [
+    [
+     17.86,
+     -10.81
+    ],
+    [
+     49.54,
+     -33.21
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -77.76
+   ],
+   "govde": [
+    0.0,
+    -63.84
+   ]
+  },
+  "b_kule5_kapi_gy": {
+   "ates": [
+    [
+     -49.54,
+     -33.21
+    ],
+    [
+     -17.86,
+     -10.81
+    ]
+   ],
+   "tepe": [
+    0.0,
+    -77.76
+   ],
+   "govde": [
+    0.0,
+    -63.84
    ]
   }
  },

@@ -14,7 +14,7 @@ from doldur import doldur
 CIKTI = AR.get('cikti') or os.path.join(_KOK, 'client', 'assets', 'fp')
 YON, KURT_YON = 90.0, 135.0                    # kus.py ile aynı: kapı oyunun +gy yüzünde, inin ağzı ekranda aşağı
 # kayıttaki ad: model adı (sur kolları oyunun eksenlerine çevrilir, kus.py AD ile aynı)
-ADLAR = {**{(f'camp_{t}' if t in ('knight', 'archer', 'mine', 'cook') else t) + f'_{i}': f'kamp_{t}_{i}' for t in kamp.YAPI for i in range(1, 6)}, 'den': 'k_in', 'den_ruined': 'k_in_yikik', 'trap': 'k_kapan', 'trap_sprung': 'k_kapan_kapali', 'totem': 'k_totem', **{f'wall_{m}_{y}': f'wall_{m}_{k}' for m in ('stone', 'wood') for k, y in (('px', 'py'), ('nx', 'ny'), ('py', 'px'), ('ny', 'nx'))}}
+ADLAR = {**{(f'camp_{t}' if t in ('knight', 'archer', 'mine', 'cook') else t) + f'_{i}': f'kamp_{t}_{i}' for t in kamp.YAPI for i in range(1, 6)}, 'den': 'k_in', 'den_ruined': 'k_in_yikik', 'trap': 'k_kapan', 'trap_sprung': 'k_kapan_kapali', 'totem': 'k_totem', **{f'wall_{k}': k for k in kale.YAP if k.startswith('kanat')}, **{f'wall_{m}_{y}': f'wall_{m}_{k}' for m in ('stone', 'wood') for k, y in (('px', 'py'), ('nx', 'ny'), ('py', 'px'), ('ny', 'nx'))}}
 BOY = lambda ad: 2048 if ad.startswith('tower') else 1024 if ad.startswith(('def', 'den')) or ADLAR.get(ad, '').startswith('kamp') else 512
 # malzeme sınıfı (structures.js: 1 taş 2 kaya 3 ahşap 4 kiremit 5 kumaş 6 metal 7 sıva 8 ışıyan), metal, pürüz
 SINIF = {'tas': (1, 0, .90), 'tas2': (1, 0, .86), 'harc': (1, 0, .95), 'moloz': (2, 0, .92), 'kayalik': (2, 0, .90), 'dagtasi': (2, 0, .90), 'runisik': (8, 0, .5), 'bez': (5, 0, .851), 'kurk': (0, 0, .95), 'demir': (6, .9, .55), 'pas': (6, .7, .75), 'altin': (6, .95, .38), 'kursun': (6, .6, .55), 'cam': (8, 0, .4), 'kurtgoz': (8, 0, .4), 'kor': (8, 0, .8), 'kemik': (7, 0, .62), 'halat': (0, 0, .95)}
@@ -171,7 +171,7 @@ def _dokum(F, K, T):
 def modeli_kur(kayit, kol):
     """→ Yapi, dönüş, sade gövde (V, F, parça, tür)"""
     ad = ADLAR.get(kayit, kayit); Q.SADE = True; parca = ad in CV.PARCA; dg = ad.startswith('dg_')
-    don = 0.0 if dg else (KURT_YON if ad in ('k_totem', 'k_les', 'k_kemik') else 0.0) if parca else 0.0 if ad.startswith('wall') and ad[-2:] in kale.YON else KURT_YON if ad.startswith('k_') else YON
+    don = 0.0 if dg else (KURT_YON if ad in ('k_totem', 'k_les', 'k_kemik') else 0.0) if parca else 0.0 if ad.startswith('wall') and ad[-2:] in kale.YON else KURT_YON if ad.startswith('k_') else 0.0 if ad.startswith('kanat') else kale.KAPI_DON.get(ad[-3:], YON)
     Y = doga.sade(ad[3:], kol) if dg else kamp.kur(ad, kol, 'mavi', don=don) if ad.startswith('kamp') else CV.kur(ad, kol, don=don) if parca else (kurt_ini if ad in kurt_ini.BUYUK else kale).kur(ad, kol, 'mavi', don=don, zemin=False); Q.SADE = False
     V, F, K, T = govde(Y.D); n0 = len(F); F, K = gorunen(V, F, K, T); k, K = np.unique(K, return_inverse=True); v, F = np.unique(F, return_inverse=True); return Y, don, (V[v], F.reshape(-1, 3), K.ravel(), [T[i] for i in k]), n0
 
@@ -207,18 +207,20 @@ def yaz(kayit, Y, don, V, F, K, T, N, U, atlas):
     pk = pisir.Paket(); pk.koy('pos', H[:, :3].astype(np.int16).ravel()); pk.koy('nrm', H[:, 3:6].astype(np.int8).ravel()); pk.koy('ext', H[:, 6:10].astype(np.uint8).ravel()); pk.koy('uv', H[:, 10:12].astype(np.uint16).ravel()); pk.koy('idx', I.astype(np.uint16 if len(H) < 65536 else np.uint32)); pk.koy('part', K.astype(np.uint16)); pk.koy('prt', parca_tablosu(V, F, K, T, top).ravel())
     a = math.radians(don); D = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]]); yer = lambda p: [round(float(x), 3) for x in UC @ (D @ np.array(p[:3], float))]
     pk.meta = {'ext': ext, 'tris': len(F), 'top': round(top, 3), 'rad': round(float(np.hypot(P[:, 0], P[:, 2]).max()), 3), 'kabartma': 1, **({'doku': atlas} if atlas else {}), 'ates': [yer(p) + [round(float(p[3]), 3) if len(p) > 3 else .20] for p in getattr(Y, 'ates', [])], 'baca': yer(Y.baca) if getattr(Y, 'baca', None) else None}
+    if '_gate_' in kayit: pk.meta['kanat'] = [[f'wall_{q}', *[yer((x, y, 0))[j] for j in (0, 2)], round(math.radians(don + b), 5), s] for q, x, y, b, s in kale.KANAT(kayit)]          # kanadın modeli, menteşe x, z, kapalıyken dönüşü (rad), açılış yönü
     yol = os.path.join(CIKTI, f'struct_{kayit}.kfp'); pk.yaz(yol); return len(H), os.path.getsize(yol)
 
 
 DOGA = [f'dg_{t}_{i}' for t, n in (('dag', 6), ('kaya', 7), ('kutuk', 4)) for i in range(n)] + [f'dg_{t}_{i}' for t, (n, _) in doga.OZEL.items() for i in range(n)] + ['dg_kanat_0']
 ESYA = [k for k in CV.PARCA if k.startswith('p_')] + ['k_kemik', 'k_les', 'k_kaya', 'k_kaya2', 'k_agac', 'k_kazik', 'totem', 'trap', 'trap_sprung', 'y_ot', 'y_ot2']
 SUR = [f'wall_{m}_{k}' for m in ('stone', 'wood') for k in ('post', 'px', 'nx', 'py', 'ny')] + ['wall_stone_ara', 'wall_stone_burc']
+KAPI = [f'wall_{m}_gate_{y}' for m in ('stone', 'wood', 'tower2') for y in ('gx', 'gy')] + [f'wall_kanat_{m}_{y}' for m in ('stone', 'wood', 'tower') for y in 'lr']
 if AR.get('say'):                               # yalnız üçgen dökümü: pişirme yok
-    for ad in {'esya': ESYA, 'sur': SUR, 'doga': DOGA}.get(AR['say'], AR['say'].split(',')):
+    for ad in {'esya': ESYA, 'sur': SUR, 'kapi': KAPI, 'doga': DOGA}.get(AR['say'], AR['say'].split(',')):
         kol = bpy.data.collections.new('s'); bpy.context.scene.collection.children.link(kol); Y, _, (V, F, K, T), n0 = modeli_kur(ad, kol); print(f'[say] {ad}: {n0} → {len(F)}'); _dokum(F, K, T)
         for o in list(kol.all_objects): bpy.data.objects.remove(o, do_unlink=True)
         Q._kurulu.clear()
 
 if AR.get('adlar'):
     onizle.motor(64, 64, 16); Q.pencere_isigi(1.0)
-    for ad in AR['adlar'].split(','): aktar(ESYA, 'esya', 2048) if ad == 'esya' else aktar(SUR, 'sur', 2048) if ad == 'sur' else aktar(DOGA, 'doga', 4096) if ad == 'doga' else aktar([ad])
+    for ad in AR['adlar'].split(','): aktar(ESYA, 'esya', 2048) if ad == 'esya' else aktar(SUR, 'sur', 2048) if ad == 'sur' else aktar(KAPI, 'kapi', 2048) if ad == 'kapi' else aktar(DOGA, 'doga', 4096) if ad == 'doga' else aktar([ad])
