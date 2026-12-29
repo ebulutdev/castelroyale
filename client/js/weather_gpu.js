@@ -34,7 +34,7 @@ export class GpuWeatherLayer {
     this.pollenAmt = 0;
     this._syncedOnce = false;
     this._containerVisible = false;
-    this._acik = new Uint8Array(6);        // havuz başına görünen tane
+    this._acik = new Uint16Array(6);       // havuz başına görünen tane. Uint8 olamaz: 350 damla 94 sanılıyor, yağmur dinince fazlası ekranda donup kalıyordu
 
     // Kamera 3B paralaks takibi (ışınlanma korumalı)
     this._hasCam = false;
