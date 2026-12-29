@@ -23,6 +23,7 @@ import { loadBitmap, loadPack } from './pack.js';
 import { compute, slicer, nextFrame } from './jobs.js';
 import { hypot, clamp, clamp01, smoothstep, noise1, hash, scratch } from './mathpool.js';
 import { cevre } from './yerlesim.js';
+import { imar } from '../scene/canli.js';
 import cull from './cull.js';
 import { fpKaranlik } from './sky.js';
 
@@ -551,6 +552,7 @@ function onState(st) {
         if (lv < 5 && s.code > 6) want(modelName(s.code, lv + 1));
       }
     }
+    r.zone = s.zoneId;
     const neutral = s.code !== 99 && s.zoneId >= 0 && zo.length > 0 && zo[s.zoneId] !== s.ownerId;
     const color = neutral ? NEUTRAL : players?.[s.ownerId]?.color || (s.ownerId === me ? '#2e86de' : '#e03c3c');
     if (r.color !== color || r.owner !== s.ownerId) { if (r.owner !== s.ownerId) walls = true; r.owner = s.ownerId; r.color = color; r.neutral = neutral; setTeam(r, color, neutral ? 0.45 : 1); }
@@ -864,8 +866,8 @@ function buildFx(now) {
     if (d < far && !(r.neutral && r.code !== 17) && r.name !== 'den_ruined') {
       const F = m.fires;
       if (F) for (let i = 0; i < F.length; i++) { const f = F[i]; yanan(r.x + f[0] * r.k, r.y + f[1] * r.k, r.z + f[2] * r.k, f[3] * r.k, r.seed + i * 0.37, night, px, pz); }
-      const C = m.chimney;
-      if (C) for (let i = 0; i < 6; i++) addFx(1, r.x + C[0] * r.k, r.y + C[1] * r.k, r.z + C[2] * r.k, 0.42, r.seed + i / 6, 1.9, 0.32);
+      const C = ctx.quality.tier !== 'eco' && imar.kademe(r.zone) >= 3 ? m.chimney : null;          // gelişen bölgenin bacası tüter (kuşbakışıyla aynı kural)
+      if (C) for (let i = 0; i < 6; i++) addFx(1, r.x + C[0] * r.k, r.y + C[1] * r.k, r.z + C[2] * r.k, 0.46, r.seed + i / 6, 1.9, 0.86);
     }
     if (now - r.burstAt < 1900) for (let i = 0; i < 7; i++) addFx(3, r.x, r.y + r.top * 0.3, r.z, clamp(r.r * 0.55, 0.3, 1.1), hash(i * 17 + r.idx), r.burstAt / 1000 % 3600, 0.5);
     if (r.kapi?.ready && r.kapi !== m && d < far && !r.neutral) for (const f of r.kapi.fires || []) yanan(r.x + f[0], r.y + f[1], r.z + f[2], f[3], r.seed + f[0], night, px, pz);      // kule girişinin meşaleleri

@@ -15,6 +15,7 @@ import { compute, turn, nextFrame } from './jobs.js';
 import { WIND_X, WIND_Z } from '../weather.js';
 import { RINGS, heightAt, stampMask } from './flora_data.js';
 import { cevre } from './yerlesim.js';
+import { YESER } from '../scene/canli.js';
 
 const DIR = new URL('../../assets/fp/', import.meta.url).href;
 const TRAMPLE = 128, TRAMPLE_M = 48, TEXEL = TRAMPLE_M / TRAMPLE;
@@ -51,6 +52,7 @@ const U = {
   uTrample: { value: null }, uFoot: { value: null }, uPix: { value: 0.002 },
   uH: { value: 0.17 }, uDens: { value: 1 }, uTip: { value: null }, uTipK: { value: 0.3 }, uDry: { value: 0 }, uFlower: { value: 0 }, uLitter: { value: 0 }, uPal: { value: null },
   uQ: { value: 1 }, uSnow: { value: 0 }, uCardFar: { value: 40 }, uRock: { value: null },
+  uWear: { value: null }, uZoneMap: { value: null }, uYesil: { value: 0 },      // ground.js'in imar kanalı; doku ve konum init'te bağlanır
 };
 
 // lush: soluk pişmiş yeşili göz hizasında derinleştirir. stone: mavimsi kayayı griye çeker (gölgede gök mavisi zaten biner)
@@ -92,9 +94,10 @@ attribute vec2 aSize;   // boy, en
 attribute vec4 aCell;   // köşe x, z, çeyrek dönüş, tohum
 uniform sampler2D uHeight, uTintA, uTintB, uMaskA, uMaskB, uTrample; uniform float uMix;
 uniform vec4 uHeightK, uMapK, uRing; uniform vec2 uFoot; uniform float uCell, uWide;
-uniform float uSnow, uPix, uH, uDens, uTipK, uDry, uFlower, uLitter, uQ; uniform vec3 uTip, uPal[4];
+uniform float uSnow, uPix, uH, uDens, uTipK, uDry, uFlower, uLitter, uQ, uYesil; uniform vec3 uTip, uPal[4];
+uniform sampler2D uWear; uniform vec4 uZoneMap;
 varying vec3 vTint; varying float vThin;
-${WIND}
+${WIND}${YESER}
 vec2 hv(vec2 w) { return texture2D(uHeight, (w - uHeightK.xy) * uHeightK.zw).rg; }     // x metre, y kaya/çakıl örtüsü
 float hAt(vec2 w) { return hv(w).x; }
 vec3 gN; vec3 gP;
@@ -109,8 +112,9 @@ void grass() {
   if (ring <= 0.0) return;
   vec2 mapUv = (w - uMapK.xy) * uMapK.zw, mask = mix(texture2D(uMaskA, mapUv).rg, texture2D(uMaskB, mapUv).rg, uMix);
   vec4 patch4 = texture2D(uNoise, w * 0.037);              // geniş öbekler: sıklık, boy, kuruluk
+  float im = texture2D(uWear, (w - uZoneMap.xy) * uZoneMap.zw).g, cic = 0.16 * smoothstep(0.34, 0.62, im);      // imar: gelişen bölgede ot boylanır, kademe 3'ten sonra çiçek artar
   float field = kind < 0.5 ? uDens * smoothstep(0.02, 0.6, mask.r) * (0.45 + 0.8 * patch4.g)
-    : kind < 1.5 ? uFlower * smoothstep(0.5, 0.95, mask.r) * smoothstep(0.52, 0.72, texture2D(uNoise, w * 0.013 + 0.37).b)
+    : kind < 1.5 ? uFlower * (1.0 + 2.5 * cic) * smoothstep(0.5, 0.95, mask.r) * smoothstep(0.52 - cic, 0.72 - cic, texture2D(uNoise, w * 0.013 + 0.37).b)
     : uLitter * mask.r * max(mask.g * 1.6, smoothstep(0.45, 0.75, patch4.b) * 0.55);
   // Karın içinden yalnız sık öbekler çıkar; arası bembeyaz kalır
   if (kind < 0.5) field *= mix(1.0, 2.6 * smoothstep(0.50, 0.68, patch4.r * 0.5 + texture2D(uNoise, w * 0.17).g * 0.5), uSnow);
@@ -136,7 +140,7 @@ void grass() {
   }
 
   float t = aRoot.z, flower = step(0.5, kind);
-  float H = uH * aSize.x * (0.55 + 0.75 * patch4.r) * (0.72 + 0.5 * fract(seed * 7.3)) * (1.0 + 0.35 * mask.g) * mix(grow, 1.0, flower * 0.5);
+  float H = uH * aSize.x * (0.55 + 0.75 * patch4.r) * (0.72 + 0.5 * fract(seed * 7.3)) * (1.0 + 0.35 * mask.g) * mix(grow, 1.0, flower * 0.5) * (1.0 + 0.25 * im * (1.0 - uSnow));
   float gust = gustAt(w), sway = uWind.z * (0.06 + 1.55 * gust * gust * gust + 0.25 * gust);
   vec2 lean = dir * (0.16 + 0.42 * fract(seed * 3.7)) * (1.0 - 0.6 * flower);
   lean += uWind.xy * sway + across * sin(uT * (2.6 + seed * 2.0) + seed * 40.0 + w.x) * 0.07 * (0.35 + uWind.z);
@@ -167,6 +171,7 @@ void grass() {
   vec3 tip = mix(base * 1.45, uTip * (0.55 + 0.9 * dot(ground, vec3(0.3, 0.6, 0.1)) + 0.12), uTipK);
   vec3 blade = mix(base * mix(0.42, 0.8, blend), mix(tip, base * 1.12, blend * 0.7), smoothstep(0.0, 1.0, t));
   blade *= 0.86 + 0.3 * fract(seed * 23.0) + 0.55 * (gust - 0.45) * uWind.z * t;          // yatan sap açık yüzünü döner: esinti çayırda dalga dalga görünür
+  blade = yeserDogrusal(blade, im * uYesil);
   blade = mix(blade, vec3(0.74, 0.79, 0.86), uSnow * smoothstep(0.25, 0.95, t + (fract(seed * 9.7) - 0.5) * 0.7) * 0.85);   // uçta kar
   vTint = blade;
   vThin = 0.25 + 0.75 * t;
@@ -338,7 +343,7 @@ function stampStructures(L, st) {
   const { mask, base, mw, mh } = L, d = mask.image.data, M = map.meta;
   d.set(base);
   for (const s of st.structures || []) {
-    const c = s.code, o = c >= 11 && c <= 14 ? 0.5 : 0;      // 2×2 kampların merkezi
+    const c = s.code, o = c >= 11 && c <= 17 ? 0.5 : 0;      // 2×2 kampların merkezi
     stampMask(M, d, mw, mh, grid2x(s.gx + o, s.gy + o), grid2z(s.gx + o, s.gy + o), clearRadius(c), c === 99 ? 1.4 : 0.6, 0, -1);
   }
   for (const w of st.wolfDens || []) stampMask(M, d, mw, mh, lx2x(w.wx), ly2z(w.wy), 2, 1.5, 0, -1);
@@ -632,7 +637,7 @@ export default {
     for (const L of Object.values(LOOK)) { L.tipC = linear(L.tip); L.palC = L.pal.map(linear); }
     await turn();
     mapUniforms();
-    U.uHeight.value = ctx.ground.heightTex;
+    U.uHeight.value = ctx.ground.heightTex; U.uWear.value = ctx.ground.wear.value; U.uZoneMap.value = ctx.ground.wearMap.value;
     U.uRock.value = rockTex = rock;
     U.uNoise.value = noiseTex = dataTexture(data.base.noise, THREE.RGBAFormat, true);
     noiseTex.wrapS = noiseTex.wrapT = THREE.RepeatWrapping;
@@ -682,7 +687,7 @@ export default {
     if (!look) return;
     collectNear(st.units);
     let k = st.structures.length;
-    for (let i = 0; i < st.structures.length; i++) { const s = st.structures[i]; k = (Math.imul(k, 31) + s.id * 7 + s.code) | 0; }
+    for (let i = 0; i < st.structures.length; i++) { const s = st.structures[i]; k = (Math.imul(k, 31) + s.id * 7 + s.code + (s.level || 1) * 131 + (s.zoneId || 0) * 1013) | 0; }
     if (k !== structKey) { structKey = k; stampStructures(look, st); if (prev) stampStructures(prev, st); }
   },
 
@@ -692,7 +697,7 @@ export default {
     if (prev) { setFade(Math.min(1, fade + fp.dt / FADE_SEC)); if (fade === 1) endFade(); }
     const cam = ctx.camera, w = U.uWind.value;
     w.z = damp(w.z, 0.25 + 0.95 * fp.env.wind, 0.8, fp.dt);
-    U.uSnow.value = fp.env.cover || 0;
+    U.uSnow.value = fp.env.cover || 0; U.uYesil.value = ctx.ground.yesil.value;
     U.uT.value += fp.dt * (0.7 + 0.6 * w.z);                 // zaman birikir: rüzgâr değişince saplar sıçramaz
     U.uPix.value = Math.tan(cam.fov * Math.PI / 360) / Math.max(1, ctx.uRes.value.y) * 1.1;
     updateTrample();

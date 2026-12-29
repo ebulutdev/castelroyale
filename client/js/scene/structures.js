@@ -12,11 +12,14 @@ const colInt = new Map();       // '#rrggbb' → sayı: her pakette yüzlerce ke
 const KULE_RESIM = { 3: 'b_archer_blue', 4: 'b_fire_blue', 5: 'b_double_blue', 6: 'b_catapult_blue' };
 /** Kampın resmi (art/gorsel/kamp.py): kamp_<tür>_<takım>_<seviye> */
 const kampResim = (code, lv, team = 'blue') => `kamp_${CAMP_KIND[code]}_${team}_${lv}`;
+/** Kampın zemini seviyesiyle gelişir (kamp_yer_1..5); beş resim gelmediyse eski iki resimden biri. fp/yerlesim.js ile aynı kural */
+const kampYeri = (code, lv) => (store.manifest?.sprites?.kamp_yer_3 ? `kamp_yer_${lv}` : lv < 3 || code === 16 ? 'kamp_yer_1' : 'kamp_yer_2');
 // İşçinin durduğu yer, kampın ortasından (hücre): maden arabasının yanı, kazanın başı, kütüğün önü
 const ISCI_YER = { 13: [0.24, 0.74], 14: [0.54, 0.34], 16: [-0.46, 0.50] };
 const ALEV0 = 'alev_0';
 const SLICE_MS = 3;             // yapı görsellerini kurmaya bir karede ayrılan süre
 const FALL_MS = 460, FALL_MAX = 40;
+const YER_AC = 1500;            // ms: yükselen yapının yeni zemini
 const cellSig = (c) => `${c.code}:${c.team}:${c.ownerId}:${c.level}:${c.structId}:${c.color || ''}:${c.neutral ? 'n' : ''}${c.gate ? 'k' : ''}`;
 /** k ('gx,gy') hücresi görüş alanında mı (camera.js'teki payla aynı) */
 function seen(v, k) {
@@ -154,13 +157,13 @@ export default {
     }
   },
 
+  /** Yapı yükseldiyse kısaca büyür, dibinden toz ve yaprak kalkar. Dönen: önceki seviye (yükselmediyse 0) */
   _checkUpgradePop(structId, lv, img, gx, gy) {
-    if (!structId || !img) return;
+    if (!structId || !img) return 0;
     if (!this._structLvMap) this._structLvMap = new Map();
     const prev = this._structLvMap.get(structId);
     this._structLvMap.set(structId, lv);
-    if (prev === undefined || lv <= prev || this._fpAsleep) return;
-    // Yükseltme dönüşüm efekti: yumuşak scale pop + altın ışık halesi + kıvılcım partikülleri!
+    if (prev === undefined || lv <= prev || this._fpAsleep) return 0;
     const tx = img.scaleX, ty = img.scaleY;
     img.setScale(tx * 0.84, ty * 0.84);
     this.tweens.add({
@@ -175,31 +178,9 @@ export default {
       },
     });
     const p = iso(gx, gy);
-    const ring = this.add.circle(p.x, p.y - 6, 18, 0xf6c95e, 0.22).setStrokeStyle(3, 0xffe48f, 0.95).setDepth(img.depth + 5);
-    this.tweens.add({
-      targets: ring,
-      scaleX: 3.1,
-      scaleY: 2.0,
-      alpha: 0,
-      duration: 520,
-      ease: 'Cubic.easeOut',
-      onComplete: () => ring.destroy(),
-    });
-    for (let i = 0; i < 8; i++) {
-      const ang = (i / 8) * Math.PI * 2 + Math.random() * 0.35;
-      const dist = 26 + Math.random() * 30;
-      const sp = this.add.circle(p.x, p.y - 14, 3.2, i % 2 ? 0xffe89c : 0xf5b83d, 0.95).setDepth(img.depth + 6);
-      this.tweens.add({
-        targets: sp,
-        x: p.x + Math.cos(ang) * dist,
-        y: p.y - 26 - Math.random() * 28 + Math.sin(ang) * dist * 0.5,
-        alpha: 0,
-        scale: 0.2,
-        duration: 480 + Math.random() * 180,
-        ease: 'Quad.easeOut',
-        onComplete: () => sp.destroy(),
-      });
-    }
+    (this._acilis || (this._acilis = [])).push({ x: p.x, y: p.y, at: performance.now() });
+    this.canli?.yuksel(p.x, p.y, img.depth, img.texture.key.startsWith('tower'));          // hafif toz ve birkaç yaprak
+    return prev;
   },
 
   _placeIsoSprite(name, gx, gy, depth, alpha = 1, tint = null) {
@@ -219,6 +200,31 @@ export default {
       .setAlpha(alpha);
     if (tint !== null) img.setTint(tint);
     return img;
+  },
+
+  /** Az önce yükselen yapının çevresinde belirecek parçanın bekleyeceği süre (ms): yol ve eşya merkezden dışarı açılır */
+  _acilisPay(o) {
+    const L = this._acilis;
+    if (!L?.length) return 0;
+    if (performance.now() - L[L.length - 1].at > 2500) { L.length = 0; return 0; }
+    let en = 1e9;
+    for (let i = 0; i < L.length; i++) { const dx = o.x - L[i].x, dy = (o.y - L[i].y) * 1.414, d = dx * dx + dy * dy; if (d < en) en = d; }
+    en = Math.sqrt(en) / 640;          // 640 px: ~9,5 m
+    return en > 1.4 ? 0 : Math.min(1, en) * (YER_AC - 340);
+  },
+
+  /** Yükselen yapının yeni zemini 1,5 sn'de merkezden dışarı açılır; altında eskisi durur, o dolunca kalkar */
+  _yerAc(yer, eskiAd, objs) {
+    const v = this.cameras.main.worldView;
+    if (yer.texture.key === eskiAd || yer.x < v.x - 200 || yer.x > v.right + 200 || yer.y < v.y - 200 || yer.y > v.bottom + 200) return;
+    const eski = this._placeSprite(eskiAd, yer.x, yer.y, yer.depth - 0.1), k = yer.scaleX;
+    if (!eski) return;
+    this._applyFx(eski, null, FX_ZEMIN);
+    objs.push(eski);          // yapı bu sürede yıkılırsa o da kalkar
+    yer.setScale(k * 0.3).setAlpha(0);
+    this.tweens.add({ targets: yer, scaleX: k, scaleY: k, duration: YER_AC, ease: 'Sine.easeInOut' });
+    this.tweens.add({ targets: yer, alpha: 1, duration: YER_AC * 0.45, ease: 'Sine.easeOut' });
+    this.tweens.add({ targets: eski, alpha: 0, delay: YER_AC * 0.6, duration: YER_AC * 0.6 });
   },
 
   /** Yapının dibindeki toprak ve döşeme: yapılardan ayrı, zemine yapışık resim (komşu binanın üstüne binmez) */
@@ -250,10 +256,10 @@ export default {
         const img = this._placeIsoSprite(tk, gx, gy, d + 2, alpha, tint);
         if (img) {
           if (useTeamColor) this._applyStructFx(img, shadeOwner, fxBase, c.structId);
-          this._checkUpgradePop(c.structId, cLv, img, gx, gy);
+          const once = this._checkUpgradePop(c.structId, cLv, img, gx, gy);
           objs.push(img);
           const yer = this._placeYer(tk + '_yer', gx, gy, depthBase, alpha, tint);
-          if (yer) objs.push(yer);
+          if (yer) { objs.push(yer); if (once) this._yerAc(yer, `tower_${c.team}_${once}_yer`, objs); }
           if (collectHits) hits.push({ img, gx, gy, structId: c.structId });
         }
         continue;
@@ -264,10 +270,10 @@ export default {
         const img = this._placeIsoSprite(kampResim(c.code, lv, c.team), gx, gy, d + 2, alpha, tint);
         if (img) {
           if (useTeamColor) this._applyStructFx(img, shadeOwner, fxBase, c.structId);
-          this._checkUpgradePop(c.structId, lv, img, gx, gy);
+          const once = this._checkUpgradePop(c.structId, lv, img, gx, gy);
           objs.push(img);
-          const yer = this._placeYer(lv < 3 || c.code === 16 ? 'kamp_yer_1' : 'kamp_yer_2', gx, gy, depthBase, alpha, tint);      // büyüyen kampın meydanı taş döşenir
-          if (yer) objs.push(yer);
+          const yer = this._placeYer(kampYeri(c.code, lv), gx, gy, depthBase, alpha, tint);      // büyüyen kampın meydanı taş döşenir
+          if (yer) { objs.push(yer); if (once) this._yerAc(yer, kampYeri(c.code, once), objs); }
           if (collectHits) hits.push({ img, gx: Math.round(gx - 0.5), gy: Math.round(gy - 0.5), structId: c.structId });
         }
         continue;

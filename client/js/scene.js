@@ -32,6 +32,7 @@ import camera from './scene/camera.js';
 import select from './scene/select.js';
 import cevre from './scene/yerlesim.js';
 import { KarOrtu } from './scene/kar.js';
+import { Canli, imar } from './scene/canli.js';
 
 export { WORLD_SCALE };
 
@@ -160,7 +161,7 @@ export class BlitzScene extends Phaser.Scene {
     const wantSprites = [
       'tower_blue_1', 'tower_blue_2', 'tower_blue_3', 'tower_blue_4', 'tower_blue_5',
       'tower_red_1', 'tower_red_2', 'tower_red_3', 'tower_red_4', 'tower_red_5',
-      ...Object.values(CAMP_KIND).flatMap((t) => ['blue', 'red'].flatMap((r) => [1, 2, 3, 4, 5].map((n) => `kamp_${t}_${r}_${n}`))), 'kamp_yer_1', 'kamp_yer_2',
+      ...Object.values(CAMP_KIND).flatMap((t) => ['blue', 'red'].flatMap((r) => [1, 2, 3, 4, 5].map((n) => `kamp_${t}_${r}_${n}`))), ...[1, 2, 3, 4, 5].map((n) => `kamp_yer_${n}`),
       'b_wood_post', 'b_wood_px', 'b_wood_nx', 'b_wood_py', 'b_wood_ny',
       'b_stone_post', 'b_stone_px', 'b_stone_nx', 'b_stone_py', 'b_stone_ny',
       'b_archer_blue', 'b_archer_red', 'b_fire_blue', 'b_fire_red',
@@ -244,6 +245,7 @@ export class BlitzScene extends Phaser.Scene {
     }
     this.tileStreamer = new ContinentTileStreamer(this);
     this.dayNight = new DayNight(this);
+    this.canli = new Canli(this);
     this.events.once('shutdown', () => {
       this.tileStreamer?.destroy(); this.tileStreamer = null;
       this.dayNight?.destroy(); this.dayNight = null;
@@ -388,6 +390,8 @@ export class BlitzScene extends Phaser.Scene {
     this._kaydir(delta);      // tuşlar ve bırakılan sürükleme (scene/camera.js); deniz ve hava kameranın bu karedeki son yerini okur
     this._syncOceanAndAtmosphere(time, dtSec);
     this._cevreAdim();
+    imar.guncelle(store.structures, store.continent);
+    this.canli.adim(time, dtSec);
 
     const t = time * 0.008;
     for (let i = 0; i < this.torchGlows.length; i++) {

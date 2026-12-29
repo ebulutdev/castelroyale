@@ -17,6 +17,7 @@ import { hypot, clamp, damp } from './mathpool.js';
 import { compute, nextFrame } from './jobs.js';
 import { atmo, DAMLA } from './sky.js';
 import { PATCH, LEVELS, ZT, EDGE_MAX, DECK, zoneIndex, onDeck } from './ground_data.js';
+import { imar, YESER, MEVSIM_YESIL } from '../scene/canli.js';
 
 const DIR = new URL('../../assets/fp/', import.meta.url).href;
 const ICE_Y = -0.82;
@@ -49,7 +50,8 @@ const FRAG_HEAD = /* glsl */`
 precision highp sampler2DArray;
 uniform sampler2D uGeo, uMapA, uMapB, uEdge, uZone, uOwner, uWear; uniform sampler2DArray uDet;
 uniform sampler2D uTracks; uniform vec2 uFoot;
-uniform vec4 uMap, uZoneMap; uniform float uFade, uRain, uGlow, uTime, uYagis;
+uniform vec4 uMap, uZoneMap; uniform float uFade, uRain, uGlow, uTime, uYagis, uYesil;
+${YESER}
 varying vec3 vW; varying vec2 vGeo;
 ${DAMLA}
 vec3 gN, gBase; float gRough, gAo, gSu; vec3 gGlow, gCol;
@@ -86,7 +88,7 @@ void ground() {
 
   float L = dot(m, vec3(0.2126, 0.7152, 0.0722)), hi = max(m.r, max(m.g, m.b)), sat = (hi - min(m.r, min(m.g, m.b))) / max(hi, 1e-3);
   float white = smoothstep(0.17, 0.36, L) * (1.0 - smoothstep(0.24, 0.42, sat));
-  float wear = texture2D(uWear, (vW.xz - uZoneMap.xy) * uZoneMap.zw).r;
+  vec2 im = texture2D(uWear, (vW.xz - uZoneMap.xy) * uZoneMap.zw).rg; float wear = im.r;      // g: imar, gelişen bölgenin otu yeşerir
   float wet = 1.0 - smoothstep(-0.72, -0.44, vW.y + (n3 - 0.5) * 0.16);
   // Katman ağırlıkları: x çim, y toprak, z kaya, w kar; p yaprak, çakıl
   vec4 w; vec2 p;
@@ -128,7 +130,7 @@ void ground() {
     n = 1.6 * vec3(d1.b - 0.5, 0.0, d1.a - 0.5);
   }
   float v1 = ratio(d1.r); lum = mix(v1, 1.0, w.w);
-  c = w.x * m * mix(vec3(0.74, 0.96, 0.84), vec3(1.42, 1.08, 0.66), clamp(d1.g + (n1 - 0.5) * 0.35, 0.0, 1.0)) * meso
+  c = w.x * yeserDogrusal(m, im.g * uYesil) * mix(vec3(0.74, 0.96, 0.84), vec3(1.42, 1.08, 0.66), clamp(d1.g + (n1 - 0.5) * 0.35, 0.0, 1.0)) * meso
     + w.y * mix(vec3(0.155, 0.112, 0.070), L * vec3(1.35, 1.0, 0.68), 0.35)
     + w.z * mix(vec3(0.138, 0.127, 0.112), mix(vec3(L) * vec3(1.06, 1.0, 0.92), m, 0.40), 0.5) * (0.78 + 0.44 * n3)
     + w.w * mix(m, vec3(L) * vec3(0.97, 1.0, 1.05), 0.4) * vec3(0.965, 0.99, 1.03)
@@ -176,7 +178,7 @@ void ground() {
   float meso = 0.80 + 0.40 * mix(n1, n3, 0.45), big = 0.9 + 0.2 * n2;
   if (s.x > 0.0) {
     float v = ratio(cg.r); vec3 tint = mix(vec3(0.74, 0.96, 0.84), vec3(1.42, 1.08, 0.66), clamp(cg.g + (n1 - 0.5) * 0.35, 0.0, 1.0));
-    c += s.x * m * v * tint * meso * big; n += s.x * 1.5 * vec3(cg.b - 0.5, 0.0, cg.a - 0.5); ro += s.x * 0.88; lum += s.x * v;
+    c += s.x * yeserDogrusal(m, im.g * uYesil) * v * tint * meso * big; n += s.x * 1.5 * vec3(cg.b - 0.5, 0.0, cg.a - 0.5); ro += s.x * 0.88; lum += s.x * v;
   }
   if (s.y > 0.0) {
     float v = ratio(cs.r); vec3 b = mix(vec3(0.155, 0.112, 0.070), L * vec3(1.35, 1.0, 0.68), 0.35);
@@ -380,9 +382,11 @@ function buildStakes() {
 
 let G = null;              // { meta, H, cols, rows, sx, sz, ... } bu haritanın verisi
 let mesh = null, stakes = null, U = null, nodes = null, aNode = null, nCount = 0;
-let texA = null, season = '', want = '', fading = 0, incoming = null;
+let texA = null, season = '', onceki = '', want = '', fading = 0, incoming = null;
 let ownerTex = null, ownerNow = null, ownerWant = null, ownerKey = [], ownerMoving = false;
-let wearTex = null, wearSig = -1;
+let wearTex = null, wearSig = -1, kademeler = [];          // bölge → yumuşatılmış kademe (1..5)
+let imarSurum = -1, imarKirli = false, imarAn = 0;
+const imarKutu = [0, 0, 0, 0];
 let qVersion = -1;
 const frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), box = new THREE.Box3(), tint = new THREE.Color();
 
@@ -535,26 +539,56 @@ function stampWear(x, z, radius, top) {
     for (let i = i0; i <= i1; i++) {
       const d2 = (i + 0.5 - cx) * (i + 0.5 - cx) * q + e;
       if (d2 >= 1) continue;
-      const v = (255 * Math.min(top, (1 - Math.sqrt(d2)) * 2.1)) | 0, j = y * W + i;
+      const v = (255 * Math.min(top, (1 - Math.sqrt(d2)) * 2.1)) | 0, j = (y * W + i) * 2;
       if (v > data[j]) data[j] = v;
     }
   }
 }
 
-/** Yapıların ve kurt inlerinin çevresi çiğnenmiş topraktır. Yalnız yapı listesi değişince yeniden basılır. */
+/** Yapıların ve kurt inlerinin çevresi çiğnenmiş topraktır; bölge geliştikçe döşeme ve ot onu daraltır (kademe 5'te yarıçapın %45'i). */
 function syncWear(dens) {
-  const list = store.structures || [];
+  const list = store.structures || [], ilk = wearSig === -1;
+  for (let i = 0; i < kademeler.length; i++) {          // yarıçap birkaç saniyede oturur
+    const h = Math.max(1, imar.kademe(i)), v = ilk ? h : damp(kademeler[i], h, 1.1, 0.1);
+    kademeler[i] = Math.abs(v - h) < 0.03 ? h : v;
+  }
   let sig = list.length + (dens ? dens.length * 977 : 0);
-  for (let i = 0; i < list.length; i++) sig = (Math.imul(sig, 31) + list[i].id * 7 + list[i].code) | 0;
+  for (let i = 0; i < list.length; i++) sig = (Math.imul(sig, 31) + list[i].id * 7 + list[i].code + (kademeler[list[i].zoneId] * 40 | 0) * 1013) | 0;
   if (sig === wearSig) return;
   wearSig = sig;
-  wearTex.image.data.fill(0);
+  const px = wearTex.image.data;
+  for (let i = 0; i < px.length; i += 2) px[i] = 0;
   for (let i = 0; i < list.length; i++) {
-    const s = list[i], c = s.code, camp = c >= 11 && c <= 14, o = camp ? 0.5 : 0;
-    stampWear(grid2x(s.gx + o, s.gy + o), grid2z(s.gx + o, s.gy + o), c === 99 ? 5 : camp ? 2.9 : c <= 2 ? 1.1 : 2, c <= 2 ? 0.6 : 0.95);
+    const s = list[i], c = s.code, camp = c >= 11 && c <= 17, o = camp ? 0.5 : 0;      // 2×2 kampların merkezi
+    stampWear(grid2x(s.gx + o, s.gy + o), grid2z(s.gx + o, s.gy + o), (c === 99 ? 5 : camp ? 2.9 : c <= 2 ? 1.1 : 2) * (1 - 0.1375 * ((kademeler[s.zoneId] || 1) - 1)), c <= 2 ? 0.6 : 0.95);
   }
   // İnin koyu taş tabanı çimende keskin kenarlı leke gibi durmasın: çevresi eşelenmiş toprak
   if (dens) for (let i = 0; i < dens.length; i++) stampWear(lx2x(dens[i].wx), ly2z(dens[i].wy), 3.6, 0.95);
+  wearTex.needsUpdate = true;
+}
+
+/** İmar haritası (scene/canli.js) aşınma dokusunun ikinci kanalına yazılır: ek doku birimi gerekmez, flora.js de buradan okur. Yalnız değişen kutu. */
+function syncImar() {
+  imar.guncelle(store.structures, store.continent);
+  if (!imar.veri || imar.surum === imarSurum) { if (!imarKirli) return; }
+  else {
+    const K = imar.kutu, B = imarKutu;
+    if (imar.surum !== imarSurum + 1 || imarSurum < 0) { B[0] = B[1] = 0; B[2] = imar.w - 1; B[3] = imar.h - 1; }
+    else if (!imarKirli) for (let i = 0; i < 4; i++) B[i] = K[i];
+    else { B[0] = Math.min(B[0], K[0]); B[1] = Math.min(B[1], K[1]); B[2] = Math.max(B[2], K[2]); B[3] = Math.max(B[3], K[3]); }
+    imarSurum = imar.surum; imarKirli = true;
+  }
+  if (imar.akiyor && fp.now - imarAn < 130) return;
+  imarAn = fp.now; imarKirli = false;
+  const { width: W, height: HH, data } = wearTex.image, { veri, w, h } = imar, kx = w * G.zw * ZT / imar.genis / W, ky = h * G.zh * ZT / imar.derin / HH, B = imarKutu;
+  const x0 = Math.max(0, Math.floor((B[0] - 1) / kx)), x1 = Math.min(W - 1, Math.ceil((B[2] + 2) / kx)), y1 = Math.min(HH - 1, Math.ceil((B[3] + 2) / ky));
+  for (let y = Math.max(0, Math.floor((B[1] - 1) / ky)); y <= y1; y++) {
+    const v = Math.min(h - 1.001, Math.max(0, (y + 0.5) * ky - 0.5)), j = v | 0, b = v - j, r = j * w;
+    for (let x = x0, o = (y * W + x0) * 2 + 1; x <= x1; x++, o += 2) {
+      const u = Math.min(w - 1.001, Math.max(0, (x + 0.5) * kx - 0.5)), i = r + (u | 0), a = u - (u | 0), p = veri[i], q = veri[i + w];
+      data[o] = (p + (veri[i + 1] - p) * a) * (1 - b) + (q + (veri[i + w + 1] - q) * a) * b + 0.5;
+    }
+  }
   wearTex.needsUpdate = true;
 }
 
@@ -625,7 +659,7 @@ async function changeSeason(ctx) {
     try { t = await loadMap(ctx, incoming); } catch (e) { console.warn('[fp] zemin mevsimi yüklenemedi', e); if (G === harita) want = season; break; }
     if (!G || G !== harita) { t.dispose(); return; }
     U.uMapB.value = t;
-    season = incoming;
+    onceki = season; season = incoming;
     if (fp.mode === MODE.RTS) endFade();
     else { fading = 1e-4; while (G && G === harita && fading > 0 && fp.mode !== MODE.RTS) await new Promise((r) => setTimeout(r, 200)); if (G !== harita) return; if (G && fading > 0) endFade(); }
   }
@@ -652,8 +686,8 @@ export default {
     ownerNow = new Float32Array(256 * 4); ownerWant = new Float32Array(256 * 4); ownerKey = [];
     ownerTex = texture(new Uint8Array(256 * 4), 256, 1, THREE.RGBAFormat, THREE.UnsignedByteType, THREE.NearestFilter);
     const ww = Math.ceil(G.zw / 2), wh = Math.ceil(G.zh / 2);
-    wearTex = texture(new Uint8Array(ww * wh), ww, wh, THREE.RedFormat, THREE.UnsignedByteType);
-    wearSig = -1;
+    wearTex = texture(new Uint8Array(ww * wh * 2), ww, wh, THREE.RGFormat, THREE.UnsignedByteType);      // r: çiğnenmiş toprak, g: imar
+    wearSig = imarSurum = -1; imarKirli = false; imarAn = -1e9; kademeler = new Float32Array(store.continent.zones.length).fill(1);
 
     season = want = ctx.season;
     const [detail, map] = await Promise.all([loadDetail(ctx), loadMap(ctx, season)]);
@@ -665,7 +699,7 @@ export default {
       uGrid: { value: new THREE.Vector4(M.x0, M.z0, G.cols - 1, G.rows - 1) }, uStep: { value: new THREE.Vector2(G.sx, G.sz) },
       uMap: { value: new THREE.Vector4(M.x0, M.z0, 1 / (M.x1 - M.x0), 1 / (M.z1 - M.z0)) },
       uZoneMap: { value: new THREE.Vector4(0, 0, 1 / (G.zw * ZT), 1 / (G.zh * ZT)) },
-      uEye: { value: new THREE.Vector3() }, uLod0: { value: 36 }, uFade: { value: 0 }, uRain: { value: 0 }, uTime: atmo.uTime, uYagis: atmo.uYagis, uGlow: { value: 0.05 },
+      uEye: { value: new THREE.Vector3() }, uLod0: { value: 36 }, uFade: { value: 0 }, uRain: { value: 0 }, uTime: atmo.uTime, uYagis: atmo.uYagis, uGlow: { value: 0.05 }, uYesil: { value: 0 },
       uTime: { value: 0 }, uWind: { value: 0.3 }, uTracks: { value: null }, uFoot: { value: new THREE.Vector2(1e6, 1e6) },
     };
 
@@ -698,6 +732,7 @@ export default {
     ground.heightTex = G.heightTex;                     // flora.js de okur (R: metre, G: engel örtüsü)
     { const w = (M.x1 - M.x0) * G.cols / (G.cols - 1), h = (M.z1 - M.z0) * G.rows / (G.rows - 1); ground.heightMap = new THREE.Vector4(M.x0 - w / G.cols / 2, M.z0 - h / G.rows / 2, 1 / w, 1 / h); ground.waterY = M.waterY; }   // dünya xz → heightTex
     ground.mapColor = U.uMapA;                          // water.js: suya yansıyan kıyının rengi (uniform nesnesi)
+    ground.wear = U.uWear; ground.wearMap = U.uZoneMap; ground.yesil = U.uYesil;      // flora.js: g kanalı imar, güç mevsime göre
     ground.tracks = U.uTracks; ground.foot = U.uFoot;   // flora.js ezilme dokusunu ve penceresini buraya bağlar
     ctx.ground = ground;
   },
@@ -718,12 +753,15 @@ export default {
     }
     updateLod(ctx);
     moveOwners(fp.dt);
+    syncImar();
     U.uTime.value = fp.now / 1000; U.uWind.value = fp.env.wind;
     U.uRain.value = damp(U.uRain.value, fp.env.wet, 0.4, fp.dt);
     if (fading > 0) {
       fading += fp.dt / FADE_SEC;
       if (fading >= 1) endFade(); else U.uFade.value = fading * fading * (3 - 2 * fading);
     }
+    const ys = MEVSIM_YESIL[season] ?? 0, ye = fading > 0 ? MEVSIM_YESIL[onceki] ?? ys : ys;
+    U.uYesil.value = ye + (ys - ye) * U.uFade.value;
   },
 
   dispose() {
