@@ -212,6 +212,9 @@ def jobs_from_manifest(mpath):
         wh = (e['w'], e['h']) if 'w' in e and 'h' in e else None
         if wh and 'pl' in e:                                              # kıta karosu: komşudan alınan pay dosyaya dahildir
             wh = (e['w'] + e['pl'] + e['pr'], e['h'] + e['pt'] + e['pb'])
+        if wh and 'kare' in e and 'sutun' in e:                           # kapının açılma kareleri: w ve h tek karenindir
+            add(e.get('file'), grid=(e['sutun'], math_ceil(e['kare'], e['sutun']), e['w'], e['h'], e['kare']))
+            return
         if 'fw' in e and 'frames' in e:                                   # animasyon sayfası
             cols = e.get('cols')
             f = e.get('file') or e.get('atlas')
@@ -301,13 +304,13 @@ def frame_checks(j, a, has_a):
         if (cols * fw, rows * fh) != (a.shape[1], a.shape[0]):
             out.append((ERR, 'boyut', f'sayfa {a.shape[1]}×{a.shape[0]}, beklenen {cols * fw}×{rows * fh}'))
         cells = [(str(i), (i % cols) * fw, (i // cols) * fh, fw, fh) for i in range(n)]
-    lums = {}
+    lums, esik = {}, 0.1 if re.search(r'_(isik|safak)\.', j.path) else 0.6          # ışık katmanı baştan yumuşaktır, dolu gövdesi olmaz
     for nm, x, y, w, h in cells:
         c = a[y:y + h, x:x + w]
         if not c.size:
             bad.append(f'{nm} (atlas dışında)')
             continue
-        vis = c[..., 3] > 0.6
+        vis = c[..., 3] > esik
         if w <= 2 or h <= 2 or vis.sum() < 12:
             bad.append(f'{nm} (boş)')
             continue

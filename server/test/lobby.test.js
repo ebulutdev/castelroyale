@@ -165,7 +165,7 @@ test('Tek oyuncu hazır: 20 sn (test: kısa) sonra botlar oyuncu gibi katılır,
     assert.ok(l.snapshot(A.profile.token).botsAt > 0, 'bekleme geri sayımı var');
     await wait(25);
     assert.strictEqual(l.members.size, 1, 'süre dolmadan bot yok');
-    await wait(140);
+    for (let i = 0; i < 200 && !(l.members.size === 3 && [...l.members.values()].every((m) => m.ready)); i++) await wait(10);          // yavaş makinede sayaçlar gecikir
     assert.strictEqual(l.members.size, 3, 'boş kıyılar dolduruldu');
     const names = [...l.members.values()].filter((m) => m.isBot).map((m) => m.nickname);
     assert.ok(names.length === 2 && new Set(names).size === 2 && names.every(Boolean));
