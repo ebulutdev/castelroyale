@@ -7,8 +7,9 @@ import { loadBitmap, loadPack } from './pack.js';
 import { cevre, cevreSil } from './yerlesim.js';
 import { atmo, DAMLA } from './sky.js';
 
-const DIR = new URL('../../assets/fp/', import.meta.url).href, EN_COK = 1024, N = 8, UZAK = 70;
-let ctx = null, mesh = null, F = null, boy = 1, surum = -1, atY = null, atU = null, mat = null, tex = [], omur = 0, sonX = 1e9, sonZ = 1e9;
+const DIR = new URL('../../assets/fp/', import.meta.url).href, EN_COK = 2048, N = 8, UZAK = 70;
+const TASLI = /^(y_y|yer_kamp_|yer_tower_)[345]/;
+let ctx = null, mesh = null, F = null, boyX = 1, boyY = 1, surum = -1, atY = null, atU = null, mat = null, tex = [], omur = 0, sonX = 1e9, sonZ = 1e9;
 const U = { uHeight: { value: null }, uHeightK: { value: new THREE.Vector4() }, uNrm: { value: null }, uKar: { value: 0 }, uYagmur: { value: 0 }, uTime: atmo.uTime, uYagis: atmo.uYagis };
 
 const VERT = /* glsl */`
@@ -28,17 +29,19 @@ function malzeme() {
       .replace('#include <beginnormal_vertex>', `
 vec2 yw = iYer.xy + position.xz * iYer.z; float y0 = yh(yw);
 vec3 objectNormal = normalize(vec3(yh(yw - vec2(0.35, 0.0)) - yh(yw + vec2(0.35, 0.0)), 0.7, yh(yw - vec2(0.0, 0.35)) - yh(yw + vec2(0.0, 0.35))));
-vYN = objectNormal; vYU = iUv.xy + (position.xz * 0.5 + 0.5) * iUv.zw; vYD = vec4(sign(iUv.z), iYer.w, 0.0, 0.0); vYW = vec3(yw.x, y0, yw.y);`)
+vYN = objectNormal; vYU = iUv.xy + (position.xz * 0.5 + 0.5) * iUv.zw; vYD = vec4(sign(iUv.z), abs(iYer.w), 0.0, step(iYer.w, 0.0)); vYW = vec3(yw.x, y0, yw.y);`)
       .replace('#include <begin_vertex>', 'vec3 transformed = vec3(yw.x, y0 + 0.014, yw.y);')
       .replace('#include <project_vertex>', `vec4 mvPosition = modelViewMatrix * vec4(transformed, 1.0); { float d = length(mvPosition.xyz); vYD.z = d;
 gl_Position = projectionMatrix * vec4(mvPosition.xyz * (1.0 - 0.005 - 0.035 / max(d, 0.1)), 1.0); }`);        // zemin ağının altında kalmasın
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\n${FRAG}`)
       .replace('#include <map_fragment>', `
 vec4 yc = texture2D(map, vYU); float yk = yn(vYW.xz * 5.0) * 0.6 + yn(vYW.xz * 17.0) * 0.4;
+float yderz = vYD.w > 0.5 && uYagmur > 0.01 ? smoothstep(0.30, 0.52, 1.0 - dot(yc.rgb, vec3(1.0)) / max(dot(texture2D(map, vYU, 4.0).rgb, vec3(1.0)), 0.01)) : 0.0;          // çevresinden koyu olan yer taşların arasıdır
 yc.rgb *= 0.86 + 0.28 * yn(vYW.xz * 38.0) * (1.0 - smoothstep(4.0, 16.0, vYD.z)) + 0.14 * smoothstep(4.0, 16.0, vYD.z);
 yc.rgb *= 1.0 - 0.15 * uYagmur; yRough = 0.95 - 0.45 * uYagmur;
-// Birikinti: basılmış toprağın çukurunda göğü yansıtan su; yağarken yüzü halkalanır
-ySu = uYagmur * smoothstep(0.50, 0.58, yn(vYW.xz * 1.15 + 7.0) * 0.66 + yn(vYW.xz * 3.1) * 0.34) * smoothstep(0.35, 0.75, yc.a) * smoothstep(0.95, 0.985, vYN.y);
+// Birikinti: basılmış toprağın çukurunda, taş yolda derzde göğü yansıtan su; yağarken yüzü halkalanır
+float ybol = yn(vYW.xz * 1.15 + 7.0) * 0.66 + yn(vYW.xz * 3.1) * 0.34;
+ySu = uYagmur * mix(smoothstep(0.50, 0.58, ybol), 0.85 * smoothstep(0.34, 0.50, ybol) * yderz, vYD.w) * smoothstep(0.35, 0.75, yc.a) * smoothstep(0.95, 0.985, vYN.y);
 yc.rgb = mix(yc.rgb, vec3(0.24, 0.27, 0.30), ySu); yRough = mix(yRough, 0.04, ySu);
 float ykar = smoothstep(0.10, 0.75, uKar * 1.25 - yk * 0.45); yc.rgb = mix(yc.rgb, vec3(0.80, 0.85, 0.92), ykar * 0.6); yc.a *= (1.0 - 0.94 * ykar) * vYD.y * (1.0 - smoothstep(${(UZAK * 0.8).toFixed(1)}, ${UZAK.toFixed(1)}, vYD.z));
 diffuseColor = vec4(yc.rgb * diffuse, yc.a); if (yc.a < 0.012) discard;`)
@@ -49,20 +52,26 @@ diffuseColor = vec4(yc.rgb * diffuse, yc.a); if (yc.a < 0.012) discard;`)
   return m;
 }
 
-/** Yakındaki yamalar tampona: önce patikalar, üstüne yapıların kendi zemini */
+/**
+ * Yakındaki yamalar tampona: önce patikalar, üstüne yapıların kendi zemini.
+ * Yer yetmezse yakından uzağa seçilir, uzaktaki eksilir. Çizim sırası her zaman listenin sırasıdır: yürürken üstteki taş alta geçmez.
+ */
 function yaz(C) {
-  const { x: px, z: pz } = fp.p, Y = atY.array, V = atU.array; let n = 0;
+  const { x: px, z: pz } = fp.p, Y = atY.array, V = atU.array, L = []; let n = 0;
   sonX = px; sonZ = pz;
-  const koy = (e, guc) => {
-    const f = F[e.ad];
-    if (!f || n >= EN_COK || (e.x - px) ** 2 + (e.z - pz) ** 2 > (UZAK + 14) ** 2) return;
-    const o = n++ * 4, y = f[3];
-    Y[o] = e.x; Y[o + 1] = e.z; Y[o + 2] = y; Y[o + 3] = guc;
-    const u0 = f[0] / boy, v0 = 1 - f[1] / boy, s = f[2] / boy;                      // doku ters yüklenir: üst satır v = 1
-    V[o] = e.f ? u0 + s : u0; V[o + 1] = v0; V[o + 2] = e.f ? -s : s; V[o + 3] = -s;
+  const bak = (e, guc) => {
+    const d = (e.x - px) ** 2 + (e.z - pz) ** 2;
+    if (F[e.ad] && d <= (UZAK + 14) ** 2) L.push({ e, guc, d, i: L.length });
   };
-  for (const e of C.liste) if (e.ad[0] === 'y') koy(e, 0.92);
-  for (const e of C.yer) koy(e, 1);
+  for (const e of C.liste) if (e.ad[0] === 'y') bak(e, 0.92);
+  for (const e of C.yer) bak(e, 1);
+  if (L.length > EN_COK) { L.sort((a, b) => a.d - b.d); L.length = EN_COK; L.sort((a, b) => a.i - b.i); }
+  for (const { e, guc } of L) {
+    const f = F[e.ad], o = n++ * 4;
+    Y[o] = e.x; Y[o + 1] = e.z; Y[o + 2] = f[3]; Y[o + 3] = TASLI.test(e.ad) ? -guc : guc;          // eksi: taş döşeme (birikinti derzde)
+    const u0 = f[0] / boyX, v0 = 1 - f[1] / boyY, su = f[2] / boyX, sv = f[2] / boyY;          // doku ters yüklenir: üst satır v = 1
+    V[o] = e.f ? u0 + su : u0; V[o + 1] = v0; V[o + 2] = e.f ? -su : su; V[o + 3] = -sv;
+  }
   mesh.geometry.instanceCount = n; mesh.visible = n > 0;
   atY.needsUpdate = atU.needsUpdate = true;
 }
@@ -75,7 +84,7 @@ export default {
     const doku = async (ad, renk) => { const b = await loadBitmap(`${DIR}${ad}`, { imageOrientation: 'flipY' }), t = new THREE.Texture(b); t.flipY = false; t.premultiplyAlpha = false; if (renk) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = c.quality.tier === 'high' ? 8 : 4; t.onUpdate = () => { b.close(); t.onUpdate = null; }; t.needsUpdate = true; return t; };
     const [a, n, j, harita] = await Promise.all([doku('yama.webp', true), doku('yama_n.webp', false), fetch(`${DIR}yama.json`).then((r) => r.json()), loadPack(new URL(`map_${c.store.mapId}.kfp`, DIR).href)]);
     if (id !== omur) { a.dispose(); n.dispose(); return; }
-    tex = [a, n]; F = j.f; boy = j.boy; U.uNrm.value = n;
+    tex = [a, n]; F = j.f; boyX = j.boyX || j.boy; boyY = j.boyY || j.boy; U.uNrm.value = n;
     const M = harita.meta, dx = (M.x1 - M.x0) / (M.cols - 1), dz = (M.z1 - M.z0) / (M.rows - 1);
     U.uHeightK.value.set(M.x0 - dx / 2, M.z0 - dz / 2, 1 / (dx * M.cols), 1 / (dz * M.rows));
     const g = new THREE.InstancedBufferGeometry(), pos = [], idx = [], w = N + 1;

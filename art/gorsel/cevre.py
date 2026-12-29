@@ -4,6 +4,8 @@ import math
 import numpy as np
 import orgu as Q
 import kale as K
+import sarmasik as S
+import yer as Z
 from orgu import blok, eksen, direk, kiris, boru, fici, sandik, odun, kaya, ot, ot_ser, cit, toprak, doseme, kalaslar, civi, _donel, _bez
 
 
@@ -34,10 +36,10 @@ def balya(Y, x, y, z=0.0, a=.24, b=.13, h=.12, don=0.0):
     g = Y.r; n = 180; p = np.stack([(g.random(n) - .5) * a * 1.05, (g.random(n) - .5) * b * 1.15, h * g.random(n) * 1.04], 1); C = np.stack([f(np.array(i[0]), np.array(i[1]), np.array(i[2])) for i in p]); b_ = g.random(n) * 6.28; d = np.stack([np.cos(b_), np.sin(b_), g.normal(size=n) * .5], 1) * .016; s = np.stack([-d[:, 1], d[:, 0], 0 * b_], 1) * .10; V = np.stack([C - d - s, C - d + s, C + d + s, C + d - s], 1); Y.ekle('saman', V.reshape(-1, 3), np.arange(n * 4).reshape(-1, 4), V.reshape(-1, 3), np.repeat(g.random(n), 4), np.repeat(g.random(n), 4), .7)
 
 
-def cicek(Y, x, y, n=9, R=.12, renk=((.85, .80, .72), (.80, .52, .04), (.42, .10, .42))):
+def cicek(Y, x, y, n=9, R=.12, renk=((.85, .80, .72), (.80, .52, .04), (.42, .10, .42)), z=(.07, .06)):
     g = Y.r; c = renk[int(g.integers(len(renk)))]
     for _ in range(n):
-        a, q = g.random() * 6.28, R * g.random() ** .5; p = np.array([x + math.cos(a) * q, y + math.sin(a) * q, .07 + .06 * g.random()]); direk(Y, p * [1, 1, 0], p, .0014, .0012, 2, 4); m = 6; t = np.arange(m) / m * 6.283 + g.random(); r = .010 + .005 * g.random(); V = np.vstack([p + [0, 0, .003], p + np.stack([np.cos(t) * r, np.sin(t) * r, 0 * t + .004 * g.random()], 1)]); i = np.arange(m); _bez(Y, V, V[:, :2], np.tile(np.array(c), (len(V), 1)), np.stack([0 * i, 1 + i, 1 + (i + 1) % m, 1 + (i + 1) % m], 1)[:, :4])
+        a, q = g.random() * 6.28, R * g.random() ** .5; p = np.array([x + math.cos(a) * q, y + math.sin(a) * q, z[0] + z[1] * g.random()]); direk(Y, p * [1, 1, 0], p, .0014, .0012, 2, 4); m = 6; t = np.arange(m) / m * 6.283 + g.random(); r = .010 + .005 * g.random(); V = np.vstack([p + [0, 0, .003], p + np.stack([np.cos(t) * r, np.sin(t) * r, 0 * t + .004 * g.random()], 1)]); i = np.arange(m); _bez(Y, V, V[:, :2], np.tile(np.array(c), (len(V), 1)), np.stack([0 * i, 1 + i, 1 + (i + 1) % m, 1 + (i + 1) % m], 1)[:, :4])
 
 
 # ---------------------------------------------------------------- eşya öbekleri (hepsi ±.42 m içinde, ortası 0,0)
@@ -88,6 +90,35 @@ def p_kuyu(Y):
     for x in (-.19, .19): direk(Y, (x, 0, 0), (x, 0, .50), .016, .014, 1, 8)
     direk(Y, (-.21, 0, .42), (.21, 0, .42), .018, .018, 0, 9); Q.besik(Y, 0, 0, .20, .13, .49, .13, 'x', sacak=.04, adim=.05); boru(Y, 'halat', [(0, 0, .42), (0, 0, .27)], .004, 5); fici(Y, .27, -.10, .055, .12)
 
+def p_sarmasik(Y):
+    """Yıkık duvar parçası: basamak basamak dökülmüş kesme taş, sarmaşık bağlamış"""
+    g = Y.r; f = eksen((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)); C, H = [], []
+    for k, (a, b) in enumerate(((-.37, .37), (-.33, .36), (-.18, .36), (-.02, .33), (.10, .30))):          # sıra: soldan sağa yükselir
+        h = .105; x = a
+        while x < b - .05: e = min(b - x, g.uniform(.13, .22)); e = b - x if b - x - e < .07 else e; C.append((x + e / 2, g.normal() * .004, k * h + h / 2 - .03)); H.append((e / 2 - .003, .088 + g.normal() * .004, h / 2 - .002)); x += e
+    blok(Y, 'tas', C, H, f, .012, (4, 3, 2), arka=True, puruz=.006, oyna=1.0); [kaya(Y, x, y, s) for x, y, s in ((-.34, .19, .07), (-.20, .25, .045), (-.40, .03, .04), (.06, .24, .035), (.38, .16, .035))]
+    S.sarmasik(Y, [(.20, .092), (.37, .02, .02, .7)], kaplama=.42, yas=.75, cicek=.30, ucgen=1100, kokler=False, izin=lambda P, N: P[:, 2] < .50); S.kok(Y, .20, .10, 90, boy=.17, r=.014, n=4); [ot(Y, x, y, 18, .10, .04) for x, y in ((.05, .15), (-.26, .13), (.42, -.04), (-.10, .17))]
+def p_asma(Y):
+    """Küçük asma çardağı: dört direk, üstünde ızgara, gölgesinde oturak"""
+    for x in (-.32, .32):
+        for y in (-.21, .21): direk(Y, (x, y, -.05), (x, y, .66), .021, .018, 1, 9)
+    for y in (-.21, .21): kiris(Y, (-.41, y, .675), (.41, y, .675), .032, .036, tur=1)
+    for x in (-.30, -.10, .10, .30): kiris(Y, (x, -.31, .705), (x, .31, .705), .022, .024, tur=2)
+    S.asma(Y, [(.33, .24, 0), (.33, .235, .64), (.24, .21, .73), (-.12, .15, .735), (-.36, .02, .73)], salkim=7, yaprak=150); S.asma(Y, [(-.33, .24, 0), (-.33, .235, .62), (-.24, .12, .735), (.10, -.10, .735), (.34, -.20, .73)], salkim=4, yaprak=130); S.kok(Y, .33, .24, 90, boy=.15, r=.012)
+    blok(Y, 'tas2', [(0, 0, .055)], [(.17, .075, .055)], eksen((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)), .012, (4, 2, 2), arka=True, puruz=.005); [ot(Y, x, y, 16, .09, .04) for x, y in ((.26, .30), (-.38, .20), (.38, -.18))]
+def p_fidan(Y):
+    """Meyve fidanı: 1,4 m, kazığa bağlı, dibi çapalı"""
+    g = Y.r; Z.patika(Y, lambda x, y: np.clip(1.5 - np.hypot(x, y) / .16, 0, 1), (.30, .30), on=.6, n=24); govde = [(.0, .0, -.05), (.012, -.006, .30), (-.012, .012, .62), (.004, .004, .86)]
+    boru(Y, 'ahsap1', govde, [.031, .026, .021, .015], 10)
+    UC = [(.17, .06, 1.02, .19), (-.16, .10, 1.00, .18), (.02, -.17, 1.04, .18), (.0, .03, 1.18, .20), (.06, .17, .92, .14)]
+    for x, y, z, r in UC: direk(Y, (.0, .0, .60 + .2 * g.random()), (x * .85, y * .85, z), .013, .006, 1, 7); yaprakli(Y, x, y, r, r * 1.05, int(3000 * r), z=z - .05); yaprakli(Y, x, y, r * .72, r * .5, int(900 * r), z=z - .10)
+    for x, y, z, r in UC:
+        for _ in range(3): d = g.normal(size=3); d[2] = abs(d[2]) * .7 - .1; d[:2] = np.abs(d[:2]) * [1, 1] if g.random() < .7 else d[:2]; d /= np.linalg.norm(d); c = np.array([x, y, z]) + d * r * [1.0, 1.0, .9]; V, F = _donel(np.array([.002, .011, .016, .013, .004]), np.array([-.015, -.010, .0, .010, .014]) + c[2], 8, c[:2]); _bez(Y, V, V[:, :2], np.tile(np.array([(.50, .045, .020), (.58, .20, .030)][int(g.integers(2))]), (len(V), 1)), F)
+    direk(Y, (.085, -.05, -.05), (.075, -.045, .62), .011, .010, 2, 7, sivri=.02); boru(Y, 'halat', [(.082, -.05, .50), (.0, .022, .505), (-.030, .0, .50), (.082, -.05, .495)], .004, 5); [ot(Y, x, y, 16, .10, .04) for x, y in ((.20, .10), (-.18, .12), (.05, -.20))]
+def p_gul(Y):
+    """Gül öbeği: iki çalı, dibinde taş"""
+    S.gul(Y, -.10, .05, r=.17, h=.32, renk='pembe'); S.gul(Y, .17, .10, r=.13, h=.25, n=7, renk='kirmizi', yaprak=260); S.gul(Y, .08, -.17, r=.12, h=.22, n=6, renk='krem', yaprak=230); [kaya(Y, x, y, s) for x, y, s in ((.02, .20, .045), (.27, -.05, .04), (-.24, .16, .035))]; [ot(Y, x, y, 16, .09, .04) for x, y in ((-.27, -.03), (.26, .20), (-.05, -.24))]
+
 
 # ---------------------------------------------------------------- zemin yamaları: üst üste gelince kesintisiz toprak olur
 def _yama(Y, rx, ry, cakil=14, otlar=16, us=2.0, tas=0.0):
@@ -106,6 +137,7 @@ def y_ot2(Y): _g = Y.r; [ot(Y, _g.normal() * .30, _g.normal() * .20, int(_g.inte
 
 
 PARCA = {k: v for k, v in globals().items() if k.startswith(('p_', 'y_')) and callable(v)}
+PARCA.update({f'y_y{k}{c}': (lambda Y, k=k, c=c: Z.yol(Y, k, c)) for k in range(1, 6) for c in 'abc'})          # yolun beş kademesi, üçer çeşit (yer.py)
 
 
 def kur(ad, kol, takim='mavi', don=0.0, tohum=11):

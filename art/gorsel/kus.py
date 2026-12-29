@@ -1,11 +1,12 @@
 """Kuşbakışı bina resimleri: komutan gözündekiyle aynı model (kale.py), haritanın kendi güneşi ve gölge yönüyle.
-Koşturma: blender -b --factory-startup -P art/gorsel/kus.py -- adlar=tower_1,def_archer cikti=<klasör> [--quality=high]"""
+Koşturma: blender -b --factory-startup -P art/gorsel/kus.py -- adlar=tower_1,def_archer cikti=<klasör> [--quality=high]
+adlar=tower_1#yer: kalenin yalnız zemini"""
 import os, sys, json, time, math
 _B = os.path.dirname(os.path.abspath(__file__)); _A = os.path.dirname(_B); sys.path[:0] = [_B, os.path.join(_A, 'world')]
 AR = dict(x.split('=', 1) for x in sys.argv[sys.argv.index('--') + 1:] if '=' in x and not x.startswith('--'))
 _src = open(os.path.join(_A, 'build_assets.py'), encoding='utf-8').read().rstrip(); __file__ = os.path.join(_A, 'build_assets.py')
 exec(compile(_src[:-len('main()')], __file__, 'exec'))
-import kale, orgu as Q, cevre as CV, kaya_kitapligi as kurt_ini, kamp, doga
+import kale, orgu as Q, cevre as CV, kaya_kitapligi as kurt_ini, kamp, doga, yer as ZM
 from kfp import Kfp
 
 # model adı → oyundaki resim adı. Ön yüz ekranda sola-aşağı bakar (oyunun +gy yüzü): modelde −Y, burada 90° döner
@@ -43,7 +44,7 @@ def kar_mal():
 def ciz_kus(ad, klasor, yer=False, **q):
     """Bir binayı oyundaki ölçüde çizer; bağlantı noktalarını (ateş, baca, tepe) ekran kaydırması olarak döndürür"""
     col = new_coll('kus_' + ad); don = 0.0 if ad.startswith('wall') and ad[-2:] in kale.YON else kale.KAPI_DON.get(ad[-3:], YON)
-    parca = ad in CV.PARCA; don = (KURT_YON if ad in ('k_totem', 'k_les', 'k_kemik') else 0.0) if parca else KURT_YON if ad in kurt_ini.BUYUK else don; Y = kamp.kur(ad, col, 'mavi', don=don) if ad.startswith('kamp') else CV.kur(ad, col, don=don) if parca else (kurt_ini if ad in kurt_ini.BUYUK else kale).kur(ad, col, 'mavi', don=don, zemin=yer, govde=not yer, **q); yol = os.path.join(klasor, AD.get(ad, ad) + ('_yer' if yer else '') + '.png')
+    parca = ad in CV.PARCA; don = (KURT_YON if ad in ('k_totem', 'k_les', 'k_kemik') else 0.0) if parca else KURT_YON if ad in kurt_ini.BUYUK else don; Y = ZM.kur(ad, col, don=don) if ad.startswith('kamp_yer') or (yer and ad.startswith('tower')) else kamp.kur(ad, col, 'mavi', don=don) if ad.startswith('kamp') else CV.kur(ad, col, don=don) if parca else (kurt_ini if ad in kurt_ini.BUYUK else kale).kur(ad, col, 'mavi', don=don, zemin=yer, govde=not yer, **q); yol = os.path.join(klasor, AD.get(ad, ad) + ('_yer' if yer else '') + '.png')
     if not yer: isiklar(Y, col, don); nobetciler(ad, col, don)
     nokta = AR.get('nokta') == '1'          # resim çizilmez, yalnız bağlantı noktaları yenilenir
     info = render_view(yol, [col], (0.0, 0.0, 0.0), k=2.0, pad=14, emit_normal=True, render=not nokta)
@@ -149,5 +150,5 @@ elif AR.get('sus'):
     E_.update(ciz_sus(K, [t for t in T_ if t in doga.OZEL and t != 'degirmen'])); E_.update(ciz_olu(K) if 'olu' in T_ else {}); E_.update(ciz_degirmen(K) if 'degirmen' in T_ else {}); json.dump(E_, open(p, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 elif __name__ == '__main__' or AR.get('adlar'):
     setup_scene(); render_profile('world'); Q.pencere_isigi(24.0); K = AR['cikti']; os.makedirs(K, exist_ok=True); D_ = {}
-    for ad in [a + e for a in AR['adlar'].split(',') for e in (('',) if a.startswith(('wall', 'kamp')) or a in CV.PARCA else ('', '#yer'))]: t = time.time(); D_[ad] = ciz_kus(ad.split('#')[0], K, ad.endswith('#yer')); print('ÇİZİLDİ', ad, '%.1f sn' % (time.time() - t), D_[ad], flush=True)
+    for ad in [a + e for a in AR['adlar'].split(',') for e in (('',) if a.startswith(('wall', 'kamp')) or a in CV.PARCA or '#' in a else ('', '#yer'))]: t = time.time(); D_[ad] = ciz_kus(ad.split('#')[0], K, ad.endswith('#yer')); print('ÇİZİLDİ', ad, '%.1f sn' % (time.time() - t), D_[ad], flush=True)
     p = os.path.join(K, 'kus.json'); E_ = json.load(open(p, encoding='utf-8')) if os.path.exists(p) else {}; E_.update(D_); json.dump(E_, open(p, 'w', encoding='utf-8'), ensure_ascii=False)

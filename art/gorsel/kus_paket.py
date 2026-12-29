@@ -1,5 +1,6 @@
 """Kuşbakışı bina resimlerini oyuna yazar (Blender dışı, Pillow): kus.py çıktısı → client/assets/sprites/*.webp + manifest.json
     python art/gorsel/kus_paket.py <klasör> [oyun]     ('oyun' yoksa yalnız <klasör>/paket altına yazar)
+    Çevre atlası (cevre.webp) klasördeki p_, y_, k_ parçalarından baştan kurulur: hepsi aynı klasörde olmalı, eksik varsa oyuna yazmaz
     Klasörde sus.json varsa (kus.py sus=…) bölge süsleri ve değirmen ayrı atlasa girer: sus.webp + sus_kar.webp, yerleri manifest.sus
 Kar katmanı: yatay yüzeye kar oturur; kenarı gürültüyle erir, yarı çözünürlüktedir ve istemci onu yalnız kışın indirir."""
 import json, os, sys
@@ -34,14 +35,14 @@ def kirmizi(im):
     m = (1 - ss(.085, .148, np.abs(h - .605))) * ss(0, 1, (s_ - e0) / (e1 - e0)) * ss(.025, .11, b_ - np.maximum(r_, g_ * .94)) * ss(.05, .13, b_ - r_); k = np.clip(mx * 1.05, 0, 1); y = np.stack([k, k * (1 - np.minimum(s_ ** .68, .9)), k * (1 - np.minimum(s_ ** .68, .9) * .98)], -1); return Image.fromarray((np.dstack([c + (y - c) * m[..., None], a[..., 3]]) * 255).round().astype(np.uint8), 'RGBA')
 
 
-def atlas(L, en):
+def atlas(L, en, us=False):
     """[(ad, resim, ax, ay)] → (atlas, {ad: [x, y, w, h, ax, ay]}); 8 px pay: küçültülmüş basamaklarda komşu sızmaz"""
     x = y = 8; rh = 0; F = {}
     for ad, im, ax, ay in sorted(L, key=lambda t: -t[1].height):
         if x + im.width + 8 > en: x, y, rh = 8, y + rh + 8, 0
         F[ad] = [x, y, im.width, im.height, ax, ay]; x += im.width + 8; rh = max(rh, im.height)
     boy = 256
-    while boy < y + rh + 8: boy += 128
+    while boy < y + rh + 8: boy = boy * 2 if us else boy + 128          # us: 2'nin kuvveti (küçültülmüş basamaklar için yeniden örneklenmez)
     A = Image.new('RGBA', (en, boy)); [A.paste(im, tuple(F[ad][:2])) for ad, im, *_ in L]; return A, F
 
 
@@ -65,18 +66,23 @@ def sus():
 
 def main():
     if os.path.exists(os.path.join(K, 'sus.json')): return sus()
-    J = json.load(open(os.path.join(K, 'kus.json'), encoding='utf-8')); mp = os.path.join(KOK, 'client', 'assets', 'manifest.json'); M = json.load(open(mp, encoding='utf-8')); B = M.setdefault('bina', {}); top = 0; PA, PK = [], {}
+    J = json.load(open(os.path.join(K, 'kus.json'), encoding='utf-8')); mp = os.path.join(KOK, 'client', 'assets', 'manifest.json'); M = json.load(open(mp, encoding='utf-8')); B = M.setdefault('bina', {}); top = 0; PA, PK, tasi = [], {}, []
+    parca = {ad for ad, (i, _) in J.items() if ad[:2] in ('p_', 'y_', 'k_') and not i['ad'].startswith('kurt_')}; eksik = sorted(set((M.get('cevre') or {}).get('f', {})) - parca)
+    if OYUN and parca and eksik and 'eksilt' not in sys.argv: raise SystemExit(f'hiçbir şey yazılmadı: çevre atlasının şu parçaları klasörde yok, oyundan silinirdi: {eksik}')
     for ad, (i, nk) in J.items():
         yer = ad.endswith('#yer') or ad.startswith(('y_', 'kamp_yer')); dosya = i['ad']; im = Image.open(os.path.join(K, dosya + '.png')).convert('RGBA')
         if ad[:2] in ('p_', 'y_', 'k_') and not dosya.startswith('kurt_'):          # çevre parçası: kendi dosyası yok, atlasa girer
             x0, y0, x1, y1 = im.getbbox(); x0, y0 = x0 // 2 * 2, y0 // 2 * 2; q = kar(dosya, yer, i); PA.append((ad, im.crop((x0, y0, x1, y1)), i['ax'] - x0, i['ay'] - y0)); PK[ad] = q.crop((x0 // 2, y0 // 2, (x1 + 1) // 2, (y1 + 1) // 2))
             if OYUN: continue
+        kes = None
+        if yer:          # zeminin çevresindeki boşluk (gölge payı) atılır: ekran kartında bir küçük 2'nin kuvvetine sığar
+            x0, y0, x1, y1 = im.getbbox(); x0, y0, x1, y1 = kes = (max(0, x0 // 2 * 2 - 2), max(0, y0 // 2 * 2 - 2), min(im.width // 2 * 2, (x1 + 1) // 2 * 2 + 2), min(im.height // 2 * 2, (y1 + 1) // 2 * 2 + 2)); im = im.crop(kes); tam, i = i, {**i, 'w': im.width, 'h': im.height, 'ax': round(i['ax'] - x0, 2), 'ay': round(i['ay'] - y0, 2)}
         yol = os.path.join(CIK, dosya + '.webp'); im.save(yol, quality=90, alpha_quality=95, method=6, exact=False); top += os.path.getsize(yol)
         for eski in (dosya + '.png', dosya + '_n.png', dosya + '_n.webp'):
             if OYUN and os.path.exists(os.path.join(CIK, eski)): os.remove(os.path.join(CIK, eski))
         e = {q: i[q] for q in ('w', 'h', 'ax', 'ay', 'k')} | {'file': f'assets/sprites/{dosya}.webp'}
         if os.path.exists(os.path.join(K, dosya + '_beyaz.png')):
-            q = kar(dosya, yer, i); q.save(os.path.join(CIK, dosya + '_kar.webp'), quality=84, alpha_quality=88, method=6); top += os.path.getsize(os.path.join(CIK, dosya + '_kar.webp')); M['sprites'][dosya + '_kar'] = {'w': q.width, 'h': q.height, 'ax': round(i['ax'] * q.width / i['w'], 2), 'ay': round(i['ay'] * q.height / i['h'], 2), 'k': i['k'] / 2, 'file': f'assets/sprites/{dosya}_kar.webp', 'kar': 1}
+            q = kar(dosya, yer, tam if kes else i); q = q.crop([v // 2 for v in kes]) if kes else q; q.save(os.path.join(CIK, dosya + '_kar.webp'), quality=84, alpha_quality=88, method=6); top += os.path.getsize(os.path.join(CIK, dosya + '_kar.webp')); M['sprites'][dosya + '_kar'] = {'w': q.width, 'h': q.height, 'ax': round(i['ax'] * q.width / i['w'], 2), 'ay': round(i['ay'] * q.height / i['h'], 2), 'k': i['k'] / 2, 'file': f'assets/sprites/{dosya}_kar.webp', 'kar': 1}
         M['sprites'][dosya] = e
         if '_blue' in dosya and not yer:
             q = kirmizi(im); kd = dosya.replace('_blue', '_red'); q.save(os.path.join(CIK, kd + '.webp'), quality=88, method=6); M['sprites'][kd] = {**e, 'file': f'assets/sprites/{kd}.webp'}
@@ -84,10 +90,14 @@ def main():
                 if OYUN and os.path.exists(os.path.join(CIK, eski)): os.remove(os.path.join(CIK, eski))
         if not yer: B[dosya] = {q: v for q, v in nk.items() if v is not None}
     if PA:
-        A1, F = atlas(PA, 1024); A2 = Image.new('RGBA', (A1.width // 2, A1.height // 2)); [A2.paste(q, (F[ad][0] // 2, F[ad][1] // 2)) for ad, q in PK.items()]          # kar atlası aynı dizilişin yarı boyu
-        A1.save(os.path.join(CIK, 'cevre.webp'), quality=90, alpha_quality=95, method=6); A2.save(os.path.join(CIK, 'cevre_kar.webp'), quality=84, alpha_quality=88, method=6); M['cevre'] = {'file': 'assets/sprites/cevre.webp', 'kar': 'assets/sprites/cevre_kar.webp', 'k': 2, 'f': {ad: [round(v, 1) for v in f] for ad, f in F.items()}}; print('atlas', A1.size, A2.size)
+        A1, F = atlas(PA, 2048, True); A2 = Image.new('RGBA', (A1.width // 2, A1.height // 2)); [A2.paste(q, (F[ad][0] // 2, F[ad][1] // 2)) for ad, q in PK.items()]          # kar atlası aynı dizilişin yarı boyu
+        for A, ad, ka, kb in ((A1, 'cevre', 90, 95), (A2, 'cevre_kar', 84, 88)): yol = os.path.join(CIK, ad + '.webp'); A.save(yol + '.yeni', 'WEBP', quality=ka, alpha_quality=kb, method=6); tasi.append((yol + '.yeni', yol))
+        M['cevre'] = {'file': 'assets/sprites/cevre.webp', 'kar': 'assets/sprites/cevre_kar.webp', 'k': 2, 'f': {ad: [round(v, 1) for v in f] for ad, f in F.items()}}; print('atlas', A1.size, A2.size, len(F), 'kare')
     if not OYUN: json.dump({**{q: M['sprites'][q] for q in M['sprites'] if os.path.exists(os.path.join(CIK, q + '.webp'))}, '#cevre': M.get('cevre'), '#bina': M['bina']}, open(os.path.join(CIK, 'm.json'), 'w'))
-    if OYUN: json.dump(M, open(mp, 'w', encoding='utf-8', newline='\n'), indent=1)
+    if OYUN:
+        with open(mp + '.yeni', 'w', encoding='utf-8', newline='\n') as f: json.dump(M, f, indent=1)
+        tasi.append((mp + '.yeni', mp))
+    for a, b in tasi: os.replace(a, b)          # atlas ile manifest birlikte değişir
     print('yazildi', len(J), 'resim', round(top / 1e6, 2), 'MB')
 
 

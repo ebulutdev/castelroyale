@@ -553,14 +553,15 @@ function syncWear(dens) {
     kademeler[i] = Math.abs(v - h) < 0.03 ? h : v;
   }
   let sig = list.length + (dens ? dens.length * 977 : 0);
-  for (let i = 0; i < list.length; i++) sig = (Math.imul(sig, 31) + list[i].id * 7 + list[i].code + (kademeler[list[i].zoneId] * 40 | 0) * 1013) | 0;
+  for (let i = 0; i < list.length; i++) sig = (Math.imul(sig, 31) + list[i].id * 7 + list[i].code + (list[i].level || 1) * 131 + (kademeler[list[i].zoneId] * 40 | 0) * 1013) | 0;
   if (sig === wearSig) return;
   wearSig = sig;
   const px = wearTex.image.data;
   for (let i = 0; i < px.length; i += 2) px[i] = 0;
   for (let i = 0; i < list.length; i++) {
     const s = list[i], c = s.code, camp = c >= 11 && c <= 17, o = camp ? 0.5 : 0;      // 2×2 kampların merkezi
-    stampWear(grid2x(s.gx + o, s.gy + o), grid2z(s.gx + o, s.gy + o), (c === 99 ? 5 : camp ? 2.9 : c <= 2 ? 1.1 : 2) * (1 - 0.1375 * ((kademeler[s.zoneId] || 1) - 1)), c <= 2 ? 0.6 : 0.95);
+    const kad = Math.max(kademeler[s.zoneId] || 1, c > 10 ? Math.min(5, s.level || 1) : 1);          // tek başına yükselmiş karakolun çevresi de çimenlenir
+    stampWear(grid2x(s.gx + o, s.gy + o), grid2z(s.gx + o, s.gy + o), (c === 99 ? 5 : camp ? 2.9 : c <= 2 ? 1.1 : 2) * (1 - 0.1375 * (kad - 1)), c <= 2 ? 0.6 : 0.95);
   }
   // İnin koyu taş tabanı çimende keskin kenarlı leke gibi durmasın: çevresi eşelenmiş toprak
   if (dens) for (let i = 0; i < dens.length; i++) stampWear(lx2x(dens[i].wx), ly2z(dens[i].wy), 3.6, 0.95);
