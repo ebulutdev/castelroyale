@@ -1,7 +1,7 @@
 // Yapıların çevresi (cevre.js'in seçtiği toprak, patika, eşya): kuşbakışı çizimi. BlitzScene'in parçası: buradaki "this" sahnedir.
 import { store } from '../store.js';
 import { iso, TW2, TH2 } from '../iso.js';
-import { serp, susler, yerlesimAdim } from '../cevre.js';
+import { parcaAdi, serp, susler, yerlesimAdim } from '../cevre.js';
 import { level } from '../fp/gore_level.js';
 import { FX_PLAIN, FX_YER, FX_ZEMIN, WORLD_SCALE, ckey } from './base.js';
 
@@ -86,7 +86,7 @@ export default {
 
   /**
    * Listeyi çıkarır, haritadakiyle farkını uygular. Adım adım yürür (_cevreAdim): her "yield"de kare bırakılabilir.
-   * Yalnız yapının seviyesi ya da canı değiştiyse çevre aynıdır: hiç başlamadan biter.
+   * Yalnız yapının canı değiştiyse çevre aynıdır: hiç başlamadan biter. Seviye değişince yolun ve bitkinin kademesi değişir.
    */
   *_cevreKur(C, F, ilk) {
     const engel = (gx, gy) => { const p = iso(gx, gy); return this._isTerrainBlocked(p.x, p.y); };
@@ -96,8 +96,8 @@ export default {
     const S = store.structures || [], B = this._cevreSabit(hucre), E = this._cevreSon;
     if (!ilk && E && E.B === B && E.S.length === S.length && E.inler.length === inler.length
       && E.inler.every((n, i) => n.id === inler[i].id && n.gx === inler[i].gx && n.gy === inler[i].gy)
-      && E.S.every((e, i) => e.code === S[i].code && e.gx === S[i].gx && e.gy === S[i].gy && e.ownerId === S[i].ownerId)) return;
-    const Y = S.map((s) => ({ code: s.code, gx: s.gx, gy: s.gy, ownerId: s.ownerId }));          // iş kareler sürer, store.structures yerinde değişir
+      && E.S.every((e, i) => e.id === S[i].id && e.level === S[i].level && e.zoneId === S[i].zoneId && e.code === S[i].code && e.gx === S[i].gx && e.gy === S[i].gy && e.ownerId === S[i].ownerId)) return;
+    const Y = S.map((s) => ({ id: s.id, code: s.code, level: s.level, zoneId: s.zoneId, gx: s.gx, gy: s.gy, ownerId: s.ownerId }));          // iş kareler sürer, store.structures yerinde değişir
     this._cevreSon = null;
     // İnin üstüne kurulan yapı (karakol): structures.js harabeyi kaldırır
     this._inUstu = new Set(inler.filter((n) => Y.some((s) => Math.hypot(s.gx - n.gx, s.gy - n.gy) < 2.6)).map((n) => n.id));
@@ -106,11 +106,11 @@ export default {
       if (!(i & 31)) yield;
       const e = L[i];
       if (e.sus) { this._susKoy(e, C, tur, ilk); yield; continue; }
-      const key = kimlik(e.ad, e.gx, e.gy), var_ = C.get(key);
-      if (var_ ? var_._tur === tur : !F[e.ad]) continue;
-      const yer = e.ad[0] === 'y', sahip = yer ? null : e.ownerId;
+      const ad = parcaAdi(e, F), key = kimlik(ad, e.gx, e.gy), var_ = C.get(key);
+      if (var_ ? var_._tur === tur : !F[ad]) continue;
+      const yer = ad[0] === 'y', sahip = yer ? null : e.ownerId;
       if (var_) { var_._tur = tur; if (var_._sahip !== sahip) this._applyFx(var_, var_._sahip = sahip, FX_YER); continue; }          // bölge el değiştirdi: eşya yeni sahibinin renginde
-      const p = iso(e.gx, e.gy), o = this._cevreResim(e.ad, p.x, p.y, yer ? YER_DERIN : 1000 + (e.gx + e.gy) * 10 + 1.5, e.f);
+      const p = iso(e.gx, e.gy), o = this._cevreResim(ad, p.x, p.y, yer ? YER_DERIN : 1000 + (e.gx + e.gy) * 10 + 1.5, e.f);
       this._applyFx(o, o._sahip = sahip, yer ? FX_ZEMIN : FX_YER);
       o._tur = tur;
       this._cevreGoster(o, ilk);
