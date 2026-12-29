@@ -39,6 +39,8 @@ Bağlantı önce three.js için hazırdır (eksen çevirme gerekmez).
   meşale ve baca yerleri `meta.ates`, `meta.baca`; `meta.doku` varsa doku paylaşılır (`esya`, `sur`).
 - Yapı çevresi (fıçı, araba, patika…): liste kuşbakışıyla ortaktır (`../cevre.js`), `yerlesim.js` → `cevre(ctx, st)`. Eşyayı `structures.js` çizer (kod 0, çarpışmasız),
   toprak ve taş döşemeyi `yamalar.js` (tek çizim çağrısı; `yama.webp`, `art/gorsel/fp_yama.py`).
+  Yollar `../cevre.js` içinde `id` sırasıyla kurulur: her yapı bölgesindeki en yakın eski yapıya bağlanır, engelin çevresinden dolanır. Yolun yeri yalnız araziye ve iki uca bağlıdır. Kademe `../imar.js`'ten gelir.
+  Sarmaşık yaprak kartı (`ext` kodu 5) uzak ağa girmez; yeşili duvar dokusundaki baskı taşır.
   Takım rengi: maske > 0 VE doku maviyse `lum(doku)/lum(ref) × sahip rengi` (doğrusal ref: kumaş .035,.11,.48 · çatı .075,.14,.36 · boya .05,.13,.40).
 - **Harita** `map_<m2|m3|m6|m8>.kfp`: `meta {waterY,hScale=4000,cols,rows,x0,x1,z0,z1,trees:[[x,z,ölçek]]}`, `height` (i2, satır = Z, sütun = X, m = değer/4000).
   `meta.kaya`: `[ad, x, z, y, dönüş, ölçek x, y, z, ton]`, `meta.ozel`: `[ad, x, z, y, dönüş]` (köprü, kuyu, değirmen, dikilitaş, damar, goblin ocağı). Kayaları zemine `art/fp/kaya_otur.py` oturtur;
