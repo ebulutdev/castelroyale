@@ -44,7 +44,9 @@ const RING = 512;
 // Gölge kutusunun kenarı sert bir çizgi gibi kesilmesin: son %15'te yumuşakça söner (yalnız ilk = PCF getShadow)
 THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace(
   'return mix( 1.0, shadow, shadowIntensity );',
-  'vec2 fpEdge = abs( shadowCoord.xy * 2.0 - 1.0 );\n\t\t\tshadow = mix( shadow, 1.0, smoothstep( 0.85, 1.0, max( fpEdge.x, fpEdge.y ) ) );\n\t\t\treturn mix( 1.0, shadow, shadowIntensity );');
+  'vec2 fpEdge = abs( shadowCoord.xy * 2.0 - 1.0 );\n\t\t\tshadow = mix( shadow, 1.0, smoothstep( 0.85, 1.0, max( fpEdge.x, fpEdge.y ) ) );\n\t\t\treturn mix( 1.0, shadow, shadowIntensity );')
+  // Örnekler her pikselde başka açıyla dönüyordu (interleavedGradientNoise): kareler arası birleştirme olmadığından gölge kenarında, düz taşta ince çizgi deseni bırakıyordu
+  .replace('interleavedGradientNoise( gl_FragCoord.xy ) * PI2', '0.6');
 
 // ---- Tam ekran geçişleri ----
 const VERT = 'varying vec2 vUv; void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }';
