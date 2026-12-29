@@ -1,6 +1,7 @@
 // Açılış: yükleme çubuğu, ekran kartını ısıtma, görüntüleri kareleri bekletmeden dokuya geçirme.
 // Phaser'dan önce çalışır; burada Phaser'a yalnız işlev içinde dokunulur.
 import { store, TUVAL } from './store.js';
+import { initLandingFx, syncLandingFx } from './landingFx.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -68,17 +69,52 @@ export function ilerle(ad, oran, yazi) {
   if (yazi && $('yuklemeYazi')) $('yuklemeYazi').textContent = yazi;
   if (t <= gorunen) return;
   gorunen = t;
+  const pct = Math.round(t * 100);
   $('yuklemeCubuk')?.style.setProperty('transform', `scaleX(${t.toFixed(3)})`);
-  $('yukleme')?.setAttribute('aria-valuenow', String(Math.round(t * 100)));
+  $('yukleme')?.setAttribute('aria-valuenow', String(pct));
+  if ($('yuklemeYuzde')) $('yuklemeYuzde').textContent = `%${pct}`;
 }
 
-/** Harita hazır: perde solar ve sayfadan çıkar */
+let _bgWatch = false;
+function syncLandingVideo() {
+  const app = $('app'), vid = $('landingBattleBg'), srv = $('serverUi');
+  if (app && vid) {
+    const show = app.classList.contains('mode-landing')
+      && !srv?.classList.contains('active')
+      && !app.classList.contains('mode-playing')
+      && !app.classList.contains('in-lobby')
+      && !app.classList.contains('in-deploy');
+    if (show) {
+      if (vid.paused) vid.play().catch(() => {});
+    } else if (!vid.paused) {
+      vid.pause();
+    }
+  }
+  syncLandingFx();
+}
+
+/** Harita hazır: iki kanatlı savaş perdesi ortadan iki yana açılır, savaş döngüsü ve Three.js kor atmosferi başlar */
 export function perdeAc() {
-  const el = $('yukleme');
-  if (!el || el.classList.contains('bitti')) return;
+  const el = $('yukleme'), app = $('app'), srv = $('serverUi');
+  initLandingFx();
+  if (app && !_bgWatch && typeof MutationObserver !== 'undefined') {
+    _bgWatch = true;
+    const obs = new MutationObserver(syncLandingVideo);
+    obs.observe(app, { attributes: true, attributeFilter: ['class'] });
+    if (srv) obs.observe(srv, { attributes: true, attributeFilter: ['class'] });
+  }
+  syncLandingVideo();
+  if (!el || el.classList.contains('bitti')) {
+    app?.classList.add('perde-acildi');
+    return;
+  }
   for (const k in PAY) ilerle(k, 1);
-  el.classList.add('bitti');
-  setTimeout(() => el.remove(), 400);
+  // Çubuk %100'ü temizce doldursun, ardından iki kanatlı perde görkemle iki yana açılsın
+  setTimeout(() => {
+    el.classList.add('bitti');
+    app?.classList.add('perde-acildi');
+  }, 360);
+  setTimeout(() => el.remove(), 1850);
 }
 
 export function perdeHata(yazi) {
