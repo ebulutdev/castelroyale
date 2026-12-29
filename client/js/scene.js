@@ -620,7 +620,7 @@ export class BlitzScene extends Phaser.Scene {
         const bx = p.x - bw * 0.5;
         const by = p.y - (this._yapiOlcu(st.code, st.level).tepe + (isCamp(st.code) ? 2 : 8));
         const frac = Phaser.Math.Clamp(st.hp / Math.max(1, st.maxHp), 0, 1);
-        // Kendini onaran karakol: can çubuğu sıcak altın nabızla parlar
+        // Kendini onaran bina: can çubuğu sıcak altın nabızla parlar
         const col = st.sh ? (Math.sin(time * 0.01) > 0 ? 0xffd27a : 0xf5b84a) : this._ownerColorInt(st.ownerId);
         uig.fillStyle(0x070d14, 0.85).fillRect(bx - 2, by - 2, bw + 4, bh + 4);
         uig.fillStyle(col, 0.95).fillRect(bx, by, bw * frac, bh);

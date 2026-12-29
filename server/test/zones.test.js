@@ -206,20 +206,79 @@ test('tarafsız bölgedeki ekonomi binası, aşçı ve kışla sahibine katkı v
   w.done();
 });
 
+// Karakol yalnız temiz bölgeye dikilir: inin kurtları testte de önce gider
+const clearZone = (c, zid) => { for (const [id, u] of c.units) if (u.zoneId === zid) c.units.delete(id); };
+const unitAt = (c, p, cell) => c._createUnit({ ownerId: p.id, teamId: p.teamId, kind: 'soldier', wx: cell.lp.lx, wy: cell.lp.ly, squad: 0 });
+
 test('karakol canı yarının altına düşünce saldırı altında bile yarıya kadar kendini onarır', () => {
   const w = makeWorld();
-  const { c, B } = w;
+  const { c, A, B } = w;
   const zid = neutralZone(c);
   c.zoneOwners[zid] = B.id;
   const op = addStruct(c, B, zid, 17, cellInZone(c, zid), { hp: 520, maxHp: 520 });
-  op.hp = 400;                       // yarının üstü: onarım yok
-  c._tickOutpostSelfHeal(1);
+  assert.strictEqual(unitAt(c, A, cellInZone(c, zid, 30, 0)).zoneId, zid);
+  op.hp = 400;                       // bölgede düşman var, yarının üstü: onarım yok
+  c._tickStructSelfHeal(1);
   assert.strictEqual(op.hp, 400);
   op.hp = 100;                       // yarının altı: onarır
-  c._tickOutpostSelfHeal(1);
+  c._tickStructSelfHeal(1);
   assert.ok(op.hp > 100 && op.selfHeal, 'yarının altında karakol kendini onarmalı');
-  for (let i = 0; i < 200; i++) c._tickOutpostSelfHeal(1);
+  for (let i = 0; i < 200; i++) c._tickStructSelfHeal(1);
   assert.strictEqual(op.hp, 260, 'onarım yarı canda durmalı');
+  w.done();
+});
+
+test('bölgede düşman yokken her bina bir dakikada dolar, düşman girince durur', () => {
+  const w = makeWorld();
+  const { c, A, B } = w;
+  const zid = neutralZone(c);
+  c.zoneOwners[zid] = B.id;
+  clearZone(c, zid);
+  // Karakol, kışla, maden, ahşap duvar, okçu kulesi
+  const all = [17, 11, 13, 1, 3].map((code, i) => addStruct(c, B, zid, code, cellInZone(c, zid, i * 16 - 32, 0)));
+  all.push(B.structures.find((s) => s.code === 99));
+  unitAt(c, B, cellInZone(c, zid, 0, 30));                          // kendi askeri onarımı engellemez
+  for (const st of all) st.hp = 1;
+  for (let i = 0; i < 60; i++) c._tickStructSelfHeal(1);
+  for (const st of all) assert.strictEqual(st.hp, st.maxHp, `yapı ${st.code} dolmalı`);
+  c._tickStructSelfHeal(1);
+  assert.ok(all.every((st) => !st.selfHeal), 'dolan bina onarımda görünmez');
+
+  const foe = unitAt(c, A, cellInZone(c, zid, 0, 30));
+  assert.strictEqual(foe.zoneId, zid);
+  const barracks = all[1];
+  barracks.hp = 100;
+  c._tickStructSelfHeal(1);
+  assert.ok(barracks.hp === 100 && !barracks.selfHeal, 'düşman bölgedeyken onarım durmalı');
+  foe.teamId = A.teamId = B.teamId;                                 // müttefik engellemez
+  c._tickStructSelfHeal(1);
+  assert.ok(barracks.hp > 100 && barracks.selfHeal);
+  w.done();
+});
+
+test('geliştirilen bina daha hızlı onarılır; isabet alan bina kısa süre bekler', () => {
+  const w = makeWorld();
+  const { c, A, B } = w;
+  const zid = neutralZone(c);
+  c.zoneOwners[zid] = B.id;
+  clearZone(c, zid);
+  const st = addStruct(c, B, zid, 11, cellInZone(c, zid), { hp: 1000, maxHp: 1000 });
+  const gain = () => { st.hp = 500; c._tickStructSelfHeal(1); return st.hp - 500; };
+  const camp = [1, 2, 3, 4, 5].map((lv) => { st.level = lv; return gain(); });
+  st.level = 1;
+  const tower = [1, 2, 3, 4, 5, 6].map((code) => { st.code = code; return gain(); });
+  st.code = 11;
+  for (const g of [camp, tower]) for (let i = 1; i < g.length; i++) assert.ok(g[i] > g[i - 1], g.join());
+
+  // Komşu bölgeden dövülüyor: bölgede düşman yok ama son isabet taze
+  c.elapsed = 100;
+  c._applyStructureDamage({ ownerId: A.id, teamId: A.teamId, wx: 0, wy: 0, kind: 'tower', towerCode: 6 }, B, st, 36, true, 'rock');
+  const hp = st.hp;
+  c._tickStructSelfHeal(1);
+  assert.strictEqual(st.hp, hp);
+  c.elapsed = 103.1;
+  c._tickStructSelfHeal(1);
+  assert.ok(st.hp > hp, 'isabetler kesilince onarım başlamalı');
   w.done();
 });
 

@@ -658,9 +658,10 @@ class NavGrid {
   }
 
   /** Verilen noktaya en yakın geçilebilir hücreyi (spiral taramayla) bulur */
-  findNearestWalkable(lx, ly, lakesFrozen = false, teamId = null, maxRings = 16) {
+  findNearestWalkable(lx, ly, lakesFrozen = false, teamId = null, maxRings = 16, zid = -1) {
     const tIdx = this._teamIdx(teamId);
     const isOpenCell = (idx) => {
+      if (zid >= 0 && this.cellZone[idx] !== zid) return false;
       const tf = this.terrain[idx];
       if (tf & (FLAG_OCEAN | FLAG_MOUNTAIN)) return false;
       if (!lakesFrozen && (tf & (FLAG_LAKE | FLAG_RIVER)) && !(tf & FLAG_BRIDGE)) return false;
@@ -723,6 +724,21 @@ class NavGrid {
       if (best) return best;
     }
     return null;
+  }
+
+  /** Noktadan bölgenin dışına hiç çıkmadan yürünerek varılan hücreler (en az max tane bulunca durur), yakından uzağa. Duvarlar engel sayılmaz: bkz. pocketExit */
+  zoneReach(lx, ly, zid, lakesFrozen = false, max = Infinity) {
+    const cols = this.cols, rows = this.rows, seen = new Set([this.toCell(lx, ly).idx]);
+    for (const i of seen) {                          // Set gezilirken eklenenler de sırayla gezilir
+      if (seen.size >= max) break;
+      const x = i % cols, y = (i / cols) | 0;
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DIR_X[d], ny = y + DIR_Y[d], j = ny * cols + nx;
+        if (nx < 0 || ny < 0 || nx >= cols || ny >= rows || seen.has(j) || this.cellZone[j] !== zid) continue;
+        if (!this._isStaticBlockedIdx(j, lakesFrozen) && !(this.dyn[j] & SFLAG_SOLID)) seen.add(j);
+      }
+    }
+    return seen;
   }
 
   /** Hücreden en az n hücreye 4 komşulukla yayılınabiliyor mu? */

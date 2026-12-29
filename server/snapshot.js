@@ -56,7 +56,7 @@ const STRUCT_FIELDS = [
   ['zoneId', (s) => s.zoneId],
   ['gx', (s) => s.gx],
   ['gy', (s) => s.gy],
-  ['sh', (s) => (s.selfHeal ? 1 : undefined)],   // karakol kendini onarıyor (istemci sıcak onarım parıltısı gösterir)
+  ['sh', (s) => (s.selfHeal ? 1 : undefined)],   // bina kendini onarıyor (istemci sıcak onarım parıltısı gösterir)
 ];
 const UG = STRUCT_FIELDS.length;                 // ug'nin maske biti: tablo dışıdır, geri sayım her pakette yeniden yollanmasın
 const upgTarget = (s) => s.upg.toLv || s.upg.toCode;

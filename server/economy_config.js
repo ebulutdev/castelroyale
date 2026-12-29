@@ -75,7 +75,8 @@ const OUTPOST_CONFIG = {
   arrowDmg: [0, 0, 14, 18, 22, 26], // Sv.2+ kendi bölgesinde savunma oku atar
   arrowRange: 120, // bir kademe kısaltıldı (önceki 132)
   arrowCd: 1.15,
-  // Can yarının altına düşünce karakol kendini onarır (saldırı altındayken bile): maxHp'nin %2.5'i/sn, yarıya kadar
+  // Can yarının altına düşünce karakol kendini onarır (saldırı altındayken bile): maxHp'nin %2.5'i/sn, yarıya kadar.
+  // Bölgede düşman yokken tam cana dolması bütün binalarla ortaktır: STRUCT_SELF_HEAL
   selfHealBelowPct: 0.5,
   selfHealPctPerSec: 0.025,
   localEconBonusPerLvl: 0.10, // +10%/sv o bölgedeki ekonomi binalarına yerel lojistik bonusu (Sv.5 = +%50)
@@ -87,6 +88,14 @@ const OUTPOST_CONFIG = {
     { food: 140, wood: 130 },
     { food: 210, wood: 195 },
   ],
+};
+
+// Bölgesinde düşman yokken her bina (kale, karakol, kamplar, kule ve surlar) kendini tam cana kadar onarır
+const STRUCT_SELF_HEAL = {
+  // Sıfırdan tam cana süre (sn): binalarda Sv.1..5, kule ve surlarda kademe 1..6
+  fullSec: [0, 60, 50, 40, 32, 25, 20],
+  // Son isabetten sonra bekleme: komşu bölgeden dövülen bina (mancınık atışı 2 sn'de bir) vuruş arasında onarılmasın
+  hitDelaySec: 3,
 };
 
 const BARRACKS_ECONOMY = {
@@ -360,6 +369,7 @@ const ECONOMY_CONFIG = {
   UPKEEP_PER_UNIT,
   STARVATION_DEBUFF,
   OUTPOST_CONFIG,
+  STRUCT_SELF_HEAL,
   BARRACKS_ECONOMY,
   SCOUT_RANGE_KM,
   TOWER_TIER_COSTS,
