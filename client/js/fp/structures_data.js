@@ -146,7 +146,7 @@ function burnSpots(A, top) {
 }
 
 /** Uzak kademe: köşeler ızgarada birleştirilir, renk dokudan köşeye pişirilir (~%10 üçgen, dokusuz tek malzeme) */
-function decimate(A, size, texels, tw, cell = Math.min(size / 24, 0.115)) {
+function decimate(A, size, texels, tw, cell = Math.min(size / 24, 0.115), kartsiz = false) {
   const posOf = new Map(), vertOf = new Map(), remap = new Int32Array(A.n);
   const P = [], N = [], C = [], E = [], W = [], count = [], pc = [], px = [], idx = [];
   for (let i = 0; i < A.n; i++) {
@@ -169,6 +169,7 @@ function decimate(A, size, texels, tw, cell = Math.min(size / 24, 0.115)) {
     remap[i] = v;
   }
   for (let t = 0; t < A.idx.length; t += 3) {
+    if (kartsiz && A.ext[A.idx[t] * 4 + 3] === 5) continue;      // sarmaşık kartı: uzakta duvardaki baskı yeter
     const a = remap[A.idx[t]], b = remap[A.idx[t + 1]], c = remap[A.idx[t + 2]];
     if (P[a] !== P[b] && P[b] !== P[c] && P[a] !== P[c]) idx.push(a, b, c);
   }
@@ -248,7 +249,7 @@ async function prepare(dir, name, sheets) {
   const pack = await loadPack(`${dir}${name}.kfp`), { top, rad, doku, ates, baca, kanat } = pack.meta, sheet = doku || name;
   if (!sheets.has(sheet)) sheets.set(sheet, smallTexels(`${dir}${sheet}.webp`));
   const { tw, data } = await sheets.get(sheet), A = readArrays(pack, name);
-  return { hi: A, lo: decimate(A, Math.max(top, rad * 2), data, tw, THIN.test(name) ? Math.max(0.022, Math.max(top, rad) / 60) : undefined), burn: burnSpots(A, top), foot: footprint(A, rad + 0.5), top, rad, sheet, fires: ates, chimney: baca, kanat };
+  return { hi: A, lo: decimate(A, Math.max(top, rad * 2), data, tw, THIN.test(name) ? Math.max(0.022, Math.max(top, rad) / 60) : undefined, !THIN.test(name)), burn: burnSpots(A, top), foot: footprint(A, rad + 0.5), top, rad, sheet, fires: ates, chimney: baca, kanat };
 }
 
 /** { dir, names } → { ad: { hi, lo, burn, foot, top, rad, sheet, fires, chimney } ya da { fail } } · { detail: adres } → { data, size, layers } */

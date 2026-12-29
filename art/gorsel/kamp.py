@@ -7,6 +7,7 @@ import malzeme as M
 import orgu as Q
 import kale as K
 import cevre as CV
+import sarmasik as S
 import kaya_kitapligi as KU
 from orgu import Yapi, Delik, duz, yuvarlak, talus, or_, kose, kemer, kapi, mazgal, konsol, sira_blok, kulah, besik, kirma, kiris, kalaslar, direk, boru, flama, sancak, mesale, blok, eksen, sirt, _bez, _donel, _oz, toprak, doseme, fici, sandik, odun, kaya, ot, ot_ser, cit, kazik, civi
 from kale import yuzler, kare, burc, burc_ust, pencere_ahsap, kalkancik, kalkan, _okluk, _ayakli_mesale, _mizraklik, _teker, _levha_kat, _baca
@@ -519,6 +520,11 @@ def lumber(Y, s):
     Y.tepe, Y.govde = tepe, z1
 
 
+def _asinmis(P, c, h):
+    """Ayak basa basa ortası çukurlaşmış basamak"""
+    P = P.copy(); P[..., 2] -= .010 * np.exp(-(P[..., 0] / .095) ** 2) * (P[..., 2] > 0); return P
+
+
 # ================================================================ Sınır Karakolu: uzaktan okunan sancak, tahkimat
 def outpost(Y, s):
     hm = (2.35, 2.45, 2.20, 2.30, 2.45)[s - 1]
@@ -549,13 +555,70 @@ def outpost(Y, s):
             if i == 0:
                 for a, b in ((0, k - .22), (k + .22, 2 * k)): g_ = lambda u, w, v, a=a, f=f: f(u + a, w, v); sira_blok(Y, g_, b - a, z, .045, .012, .18); mazgal(Y, g_, b - a, z + .045, .16, .150, .10, 0, .095, .10)
             else: sira_blok(Y, f, f.L, z, .045, .012, .18); mazgal(Y, f, f.L, z + .045, .16, .150, .10, 0, .095, .10)
-        _levha_kat(Y, 0, 0, k - .02, z + .02); m = round(z / .115); [blok(Y, 'tas2', [(0, -h - .06 - .080 * (m - i - .5), z * (i + .5) / m - .02)], [(.21, .080 * .62 + .02, z / m / 2 + .012)], eksen((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)), .008, (3, 1, 1), arka=True, puruz=.004, oyna=.6) for i in range(m)]
+        _levha_kat(Y, 0, 0, k - .02, z + .02); m = round(z / .115); [blok(Y, 'tas2', [(0, -h - .06 - .080 * (m - i - .5), z * (i + .5) / m - .02)], [(.21, .080 * .62 + .02, z / m / 2 + .012)], eksen((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)), .008, (3, 1, 1) if s < 5 else (9, 2, 1), arka=True, puruz=.004, oyna=.6, bic=None if s < 5 else _asinmis) for i in range(m)]
         sancak(Y, F[1], h, z - .02, .22, .44, .06, 1); mangal(Y, .42, -.40, z + .34, .10); mangal(Y, -.42, -.40, z + .34, .10); sandik(Y, -.44, .36, .22, .16, .14, 14, z + .04); fici(Y, .46, .20, .078, .20, z + .04)
         if s == 3: [flama(Y, (q * (k - .06), k - .06 if q < 0 else -k + .06, z + .1), boy=.32, en=.13, direk_boy=.60, yon=(1, -.25), faz=q) for q in (-1, 1)]
         kul = [(1, 1), (-1, -1)] if s == 4 else [(-1, 1), (1, 1), (1, -1), (-1, -1)] if s == 5 else []
         for i, (a, b) in enumerate(kul): r = .205 if s == 4 else .185; zz = z + (.62 if s == 4 else .56 if b > 0 else .34); burc(Y, a * h, b * h, r, -.12, zz, 315 if a > 0 else 225, sev, pen=[(0, z - .16, z + .02, .024)], akis=[(zz, .6, .7)]); burc_ust(Y, a * h, b * h, r, zz, .32, 315 if a > 0 else 225, H=.70, faz=i * 1.3, pen=3)
         for q in (-1, 1): _ayakli_mesale(Y, q * .34, -h - .30)
     bayrak_direk(Y, 0, .10, z, hm, .60 + .02 * s, 1.02 + .03 * s); Y.tepe, Y.govde = z + hm + .35, 1.1
+
+
+# ================================================================ köklü bina: sarmaşık (kale.py yesil ile aynı düzen)
+AHSAP = ('ahsap0', 'ahsap1', 'ahsap2')
+KADEME = {2: dict(kaplama=.044, yas=.45, cicek=0.0, ucgen=900), 3: dict(kaplama=.112, yas=.58, cicek=.30, ucgen=2300), 4: dict(kaplama=.225, yas=.72, cicek=.55, ucgen=4300), 5: dict(kaplama=.335, yas=.85, cicek=.70, ucgen=7000)}
+YESIL = {('outpost', 5): dict(kaplama=.345, yas=.85, cicek=.70, ucgen=6300), ('knight', 5): dict(kaplama=.350, yas=.85, cicek=.70, ucgen=5200), ('mine', 5): dict(kaplama=.375, yas=.85, cicek=.70, ucgen=7000)}          # kademeden ayrılan
+TOHUM_SAY = {2: 3, 3: 5, 4: 7, 5: 12}          # genç kampta az bitki; üst kademe alttakinin tohumlarını korur
+TAS_YAS = {4: .55, 5: .85}
+
+
+def _yerlesim(t, s):
+    """→ (cephe kutuları [(x, y, yarı en, yarı boy, üst sınır)], tohumlar, açık kalacak kutular, tırmandığı ek malzeme). Ön yüz −Y, haritada görünen yan +X"""
+    u = s == 5
+    if t == 'knight':          # bölme ağızları açık; sağ yan, köşeler ve kule yeşerir
+        B = [(-.08, .42, .80, .43, 1.10 if s == 2 else 1.04 if not u else 1.12)] + ([(-.08, .42, .87, .50, 1.66)] if u else []) + ([(.70, .66, .25, .25, 1.60)] if s == 4 else [(.74, .70, .235, .235, 1.80), (-.86, .72, .235, .235, 1.55)] if u else [])
+        T = [(.74 if s < 4 else .96, .16 if s < 4 else .50, .03, 1.2), (.58, -.03, .03, 1.1), (-.90, .30, .03, 1.0), (.74, .82, .03, 1.1), (.00, .87, .03, 1.1), (.74, .06, .03, 1.0), (-.60, .87, .03, 1.0), (.98, .66, .03, 1.2), (-1.08, .66, .03, 1.1), (-.88, -.03, .03, .7)]
+        K_ = [(-.81, .24, -.4, .12, -1, 1.03)]; ek = AHSAP if s in (2, 5) else ()
+    elif t == 'archer':
+        if s == 2: return [(-.06, .48, .80, .36, .95)], [(.74, .10, .03, 1.2), (.72, .84, .03, 1.1), (-.86, .84, .03, 1.0)], [], AHSAP
+        h = .29 if u else .27; zt = (1.42, 1.80, 2.16)[s - 3]
+        B = [(-.24, .40, .60, .44, 1.0 if not u else 1.08), (.62, .56, h, h, zt - .30)] + ([(-.24, .40, .67, .51, 1.58)] if u else [])
+        T = [(.62 + h + .03, .40, .03, 1.25), (-.80, -.06, .03, 1.1), (.70, .56 - h - .03, .03, 1.1), (.62 + h + .03, .80, .03, 1.0), (-.86, .55, .03, 1.0), (-.32, -.06, .03, .8), (-.30, .86, .03, 1.1), (.60, .86, .03, 1.0), (.34, -.03, .03, .8)]
+        K_ = [(-.20, .24, -.5, .12, -1, 1.04)]; ek = AHSAP if s in (3, 5) else ()
+    elif t == 'mine':          # kaya yamacı, taş ağız, ocak kulesi; tünelin ve fırının ağzı açık
+        zk = 1.02 if s < 5 else 1.16; B = [(-.08, .38, .92, .62, 1.12)] + ([(-.11, -.08, .48, .14, zk - .02)] if s > 2 else []) + ([(.66, .62, .25, .25, .95 if s == 4 else 1.20)] if s > 3 else [])
+        T = [(.92, .56, .03, 1.4), (-.66, -.10, .03, 1.3), (.42, -.18, .03, 1.35), (-1.0, .40, .03, 1.0), (.10, 1.0, .03, 1.0), (.50, .10, .62, 1.3), (-.60, .85, .03, 1.0), (.70, 1.0, .03, 1.0), (-.55, .20, .75, 1.2)]
+        K_ = [(-.42, .20, -.9, .48, -1, .92)] + ([(.44, 1.02, -.15, .42, -1, .60)] if s > 3 else []); ek = ('kayalik',)
+    elif t == 'cook':
+        if s == 2: return [(.56, .70, .20, .14, .62), (-.08, .42, .78, .42, .85)], [(.78, .72, .03, 1.3), (.66, .02, .03, 1.0), (-.86, .82, .03, 1.0)], [(.36, .76, .2, .58, -1, 1)], AHSAP
+        B = [(-.08, .42, .78, .42, 1.0 if not u else 1.08)] + ([(-.08, .42, .85, .49, 1.60)] if u else [])
+        T = [(.72, .46, .03, 1.25), (-.86, -.02, .03, 1.1), (.06, -.03, .03, .9), (.72, .82, .03, 1.1), (-.88, .50, .03, 1.0), (.68, -.02 if s < 4 else .36, .03, 1.0), (-.30, .86, .03, 1.1), (.40, .86, .03, 1.0)]
+        K_ = [(.14, .62, -.5, .12, -1, 1.06), (-.68, -.02, -.5, .12, .30, 1.14)] + ([(.50, 1.12, -.35, .32, -1, .60)] if s > 3 else []); ek = AHSAP if s in (3, 5) else ()
+    elif t == 'scout':
+        x, y = -.06, .26
+        if s == 2: return [(x, y, .44, .44, .95)], [(.42, .06, .03, 1.2), (-.42, -.20, .03, 1.1), (.36, .70, .03, 1.0)], [(-.14, .24, -1, -.05, -1, 2)], AHSAP
+        B = [(x, y, .36, .36, 1.22 if s == 3 else 1.92)] if s < 5 else [(x, y, .40, .40, 1.98), (x, -.17, .26, .10, .98)]; q = .33 if s < 5 else .37
+        T = [(q, .10, .03, 1.45), (-.42, -.10, .03, 1.25), (q, .50, .03, 1.2), (.24, -.13, .03, 1.3), (-.46, .40, .03, 1.0), (-.06, .66, .03, 1.1), (-.34, -.26, .03, .8), (.20, .62, .03, 1.0)]
+        K_ = [(-.27, .15, -.6, .02 if s < 5 else -.16, -1, .98)]; ek = ()
+    elif t == 'lumber':
+        z1 = .98 + .03 * s; B = [(-.30, .40, .56, .42, z1 - .08)] + ([(-.30, .40, .63, .49, z1 + .42)] if u else [])
+        T = [(.30, .14, .03, 1.4), (-.84, -.05, .03, 1.2), (.20, -.05, .03, 1.2), (.30, .70, .03, 1.3), (-.40, .84, .03, 1.0), (-.24, -.05, .03, .8), (-.90, .62, .03, 1.0), (.10, .84, .03, 1.0)]
+        K_ = [(-.75, -.29, -.5, .12, -1, 1.02)]; ek = AHSAP
+    elif s == 2: return [(0, 0, .86, .86, .46)], [(.90, .34, .03, 1.2), (-.62, -.90, .03, 1.1), (.90, -.62, .03, 1.0)], [(-.34, .34, -1.2, -.6, -1, 1.2)], AHSAP
+    else:                      # outpost 3–5: duvarlar konsola, burçlar pencere altına kadar; merdiven, mazgal ve sancak açık
+        z, h = (.58, .70, .84)[s - 3], .74 if s < 5 else .72; kul = [] if s == 3 else [(1, 1), (-1, -1)] if s == 4 else [(-1, 1), (1, 1), (1, -1), (-1, -1)]
+        B = [(0, 0, h, h, z - .05)] + [(a * h, b * h, .20, .20, z + (.47 if b > 0 else .25) + (.05 if s == 4 else 0)) for a, b in kul]
+        T = [(h + .05, .40, .03, 1.25), (h + .16, -h - .06, .03, 1.1), (-h - .10, -h - .15, .03, 1.15), (-h - .05, -.10, .03, 1.1), (-.15, h + .05, .03, 1.1), (h + .10, h + .15, .03, 1.0), (-.36, -h - .05, .03, .8), (-h - .12, h + .12, .03, .9)]
+        K_ = [(-.25, .25, -1.5, -.60, -1, 1.2)]; ek = ()
+    return B, T, K_, ek
+
+
+def yesil(Y, t, s):
+    if s < 2: return
+    B, T, K_, ek = _yerlesim(t, s); k = YESIL.get((t, s), KADEME[s]); Y.yas = TAS_YAS.get(s, 0.0) if t != 'lumber' else 0.0
+    ic = .17 if t != 'mine' else 9.0; T = [(x, y, z, g * (.62 if (y > .80 or x < -.85 or (t == 'scout' and y > .58)) and t != 'outpost' else 1.0)) for x, y, z, g in T]          # haritada görünmeyen arka ve sol yüz daha yavaş yeşerir
+    kabuk = lambda P, ust=9.0: np.any([(np.abs(P[:, 0] - x) < hx + .14) & (np.abs(P[:, 1] - y) < hy + .14) & ((np.abs(P[:, 0] - x) > hx - ic) | (np.abs(P[:, 1] - y) > hy - ic)) & (P[:, 2] < np.minimum(z, ust)) for x, y, hx, hy, z in B], 0)          # kutunun yalnız dış kabuğu: içerideki eşyaya tırmanmaz
+    S.sarmasik(Y, T[:TOHUM_SAY[s]], izin=lambda P, N: kabuk(P, .50 if s == 2 else 9.0), kacin=K_, malzeme=S.TIRMANIR + ek, tohum=17, alan=None if (t, s) == ('outpost', 5) else (lambda P, N: kabuk(P)), **k)
 
 
 # ================================================================ yer, kurucu
@@ -585,4 +648,5 @@ def kur(ad, kol, takim='mavi', don=0.0, tohum=5, **_):
     else:
         YAPI[t](Y, int(s)); g = Y.r
         for _ in range(9): a = g.random() * 6.283; q = g.uniform(.90, 1.04); ot(Y, math.cos(a) * q, math.sin(a) * q, 16, g.uniform(.06, .11), .04)
+        yesil(Y, t, int(s))
     Y.nesne = Y.bitir(kol); return Y

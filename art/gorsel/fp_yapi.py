@@ -8,7 +8,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
-import orgu as Q, kale, cevre as CV, kaya_kitapligi as kurt_ini, kamp, doga, pisir, onizle
+import orgu as Q, kale, cevre as CV, kaya_kitapligi as kurt_ini, kamp, doga, pisir, onizle, sarmasik as S
 from doldur import doldur
 
 CIKTI = AR.get('cikti') or os.path.join(_KOK, 'client', 'assets', 'fp')
@@ -19,6 +19,7 @@ BOY = lambda ad: 2048 if ad.startswith('tower') else 1024 if ad.startswith(('def
 # malzeme sınıfı (structures.js: 1 taş 2 kaya 3 ahşap 4 kiremit 5 kumaş 6 metal 7 sıva 8 ışıyan), metal, pürüz
 SINIF = {'tas': (1, 0, .90), 'tas2': (1, 0, .86), 'harc': (1, 0, .95), 'moloz': (2, 0, .92), 'kayalik': (2, 0, .90), 'dagtasi': (2, 0, .90), 'runisik': (8, 0, .5), 'bez': (5, 0, .851), 'kurk': (0, 0, .95), 'demir': (6, .9, .55), 'pas': (6, .7, .75), 'altin': (6, .95, .38), 'kursun': (6, .6, .55), 'cam': (8, 0, .4), 'kurtgoz': (8, 0, .4), 'kor': (8, 0, .8), 'kemik': (7, 0, .62), 'halat': (0, 0, .95)}
 sinif = lambda m: SINIF.get(m) or ((3, 0, .84) if m.startswith('ahsap') else (4, 0, .78) if m.startswith(('cati', 'kiremit', 'pedavra')) else (0, 0, .92))
+UZAK = (0.0, 90.0, 0.0)
 R2 = math.sqrt(.5); UC = np.array([[-R2, R2, 0], [0, 0, 1], [R2, R2, 0]])      # Blender → istemci (common.py world_to_three)
 
 
@@ -124,12 +125,13 @@ def _dusler(kol):
     for m in {s.material for o in kol.all_objects for s in o.material_slots if s.material}: yield m
 
 
-def pis(kaynak, ob, boy):
-    """Renk, nesne uzayında normal, ortam gölgesi (hepsi yoğun modelden)"""
+def pis(kaynak, ob, boy, duvar=None):
+    """Renk, nesne uzayında normal, ortam gölgesi (hepsi yoğun modelden). duvar: sarmaşığın üstüne basılacağı yüzler"""
     sc = bpy.context.scene; img = bpy.data.images.new('_pis', boy, boy, float_buffer=True); img.colorspace_settings.name = 'Non-Color'; m = bpy.data.materials.new('_hedef'); m.use_nodes = True; ti = m.node_tree.nodes.new('ShaderNodeTexImage'); ti.image = img; m.node_tree.nodes.active = ti; ob.data.materials.clear(); ob.data.materials.append(m)
     b = sc.render.bake; b.use_selected_to_active, b.use_cage, b.cage_extrusion, b.max_ray_distance = True, False, .020, .062; b.margin, b.margin_type, b.use_clear, b.target = 3, 'EXTEND', True, 'IMAGE_TEXTURES'; b.normal_space, b.normal_r, b.normal_g, b.normal_b = 'OBJECT', 'POS_X', 'POS_Y', 'POS_Z'
     mats = [q for q in {s.material for o in kaynak for s in o.material_slots if s.material} if any(n.bl_idname == 'ShaderNodeBsdfPrincipled' for n in q.node_tree.nodes)]; ob.visible_shadow = ob.visible_diffuse = False; sc.world.light_settings.distance = .55
     for o in bpy.data.objects: o.hide_render = not (o is ob or o in kaynak)
+    bitki = [o for o in kaynak if o.name.split('.')[0].endswith(('_' + S.YAPRAK, '_' + S.CICEK, '_' + S.DAL)) and not o.name.startswith('ornek')]; kaynak = [o for o in kaynak if o not in bitki]          # yaprak duvara ayrı geçişte basılır
     def cek(tur, ornek, giris=None):
         al = pisir._yay(mats, giris) if giris else None; sc.cycles.samples = ornek; pisir._sec([*kaynak, ob], ob)
         try:
@@ -140,7 +142,15 @@ def pis(kaynak, ob, boy):
         finally:
             if al: al()
         raise RuntimeError(f'{tur} siyah döndü')
-    K = dict(renk=(lambda q: q / np.maximum(q.max(-1, keepdims=True), 1))(cek('EMIT', 16, 'Base Color')), nrm=cek('NORMAL', 8), ao=cek('AO', 40)); b.use_selected_to_active = False; K['yon'] = cek('NORMAL', 1); bpy.data.images.remove(img); ob.data.materials.clear(); bpy.data.materials.remove(m); return K
+    K = dict(renk=(lambda q: q / np.maximum(q.max(-1, keepdims=True), 1))(cek('EMIT', 16, 'Base Color')), nrm=cek('NORMAL', 8), ao=cek('AO', 40))
+    if bitki and duvar is not None:          # yaprak duvardan 6 cm dışarı çıkar: ışın oradan başlar, değdiği yerde taşın yerini alır
+        asil, kaynak = kaynak, bitki; b.cage_extrusion, b.max_ray_distance, b.margin = .062, .066, 0;          # pay 0: yoksa yaprak değmeyen taşa 3 piksel yayılır
+        B2 = dict(renk=(lambda q: q / np.maximum(q.max(-1, keepdims=True), 1))(cek('EMIT', 16, 'Base Color')), nrm=cek('NORMAL', 8), ao=cek('AO', 40)); kaynak = asil; b.margin = 3; b.use_selected_to_active = False
+        ob.data.attributes.new('duvar', 'FLOAT', 'FACE').data.foreach_set('value', duvar.astype(np.float32)); nt = m.node_tree; q = nt.nodes.new('ShaderNodeAttribute'); q.attribute_name = 'duvar'; e = nt.nodes.new('ShaderNodeEmission'); cik = next(n for n in nt.nodes if n.bl_idname == 'ShaderNodeOutputMaterial'); eski = cik.inputs['Surface'].links[0].from_socket; nt.links.new(q.outputs['Fac'], e.inputs[0]); nt.links.new(e.outputs[0], cik.inputs['Surface']); yer = cek('EMIT', 1)[..., 0] > .5; nt.links.new(eski, cik.inputs['Surface'])
+        vur = yer & (np.abs(B2['nrm']).sum(-1) > .02); print(f'[fp] duvara basılan sarmaşık: dokunun %{vur.mean() * 100:.1f}', flush=True)
+        B2['renk'] = B2['renk'] * .72          # kartların arkasında kalan alt kat: gölgede
+        for q in B2: K[q] = np.where(vur[..., None], B2[q], K[q])
+    b.use_selected_to_active = False; K['yon'] = cek('NORMAL', 1); bpy.data.images.remove(img); ob.data.materials.clear(); bpy.data.materials.remove(m); return K
 
 
 def parca_tablosu(V, F, K, T, top):
@@ -149,7 +159,8 @@ def parca_tablosu(V, F, K, T, top):
     for k in np.flatnonzero(cls == 3):
         q = G[F[sira[uc[k]:uc[k + 1]]].ravel()]
         if len(q): q = q - q.mean(0); ax[k] = np.abs(np.linalg.eigh(q.T @ q)[1][:, -1]).argmax()
-    boy = np.sort(hi - lo, 1); kutu = np.array([t == 'kutu' for _, t in T]); aday = kutu & (boy[:, 2] < .62) & (boy[:, 1] < .42) & np.isin(cls, (1, 2, 3, 4)) & (lo[:, 1] > .18)
+    ax[[t == 'sarmasik' for _, t in T]] = 2          # yaprak kartının işareti (sınıf 0, eksen 2 → istemcide kod 5): uzak ağa girmez
+    boy = np.sort(hi - lo, 1); kutu = np.array([t == 'kutu' for _, t in T]); aday = kutu & (boy[:, 2] < .62) & (boy[:, 1] < .42) & np.isin(cls, (1, 2, 3, 4)) & (lo[:, 1] > .18) & np.array([m != S.GOVDE for m, _ in T])
     w = [np.minimum(hi[:, None, a], hi[None, :, a]) - np.maximum(lo[:, None, a], lo[None, :, a]) for a in (0, 2)]; ust = (w[0] > .004) & (w[1] > .004) & (np.abs(hi[:, None, 1] - lo[None, :, 1]) < .03); np.fill_diagonal(ust, False)       # ust[j, k]: k, j'nin üstünde
     g = np.random.RandomState(7); canli = np.ones(N, bool); bitti = []; sir = g.permutation(np.flatnonzero(aday))
     for _ in range(3):
@@ -168,12 +179,27 @@ def _dokum(F, K, T):
     print('[döküm] ' + ' · '.join(f'{m}/{t} {a}ü {b}p' for (m, t), (a, b) in sorted(d.items(), key=lambda x: -x[1][0])[:14]), flush=True)
 
 
+def _kartlar(Y):
+    """Sarmaşığın yaprak ve çiçek kartlarını sade gövdeden ayırır → [(türü, köşeler n×k×3)]"""
+    kart = lambda d: isinstance(d[3], str) and d[3] == 'sarmasik'; L = [(t, v.reshape(-1, len(S.SEKIL(t)[0]), 3)) for m, v, f, _ in filter(kart, Y.D) for t in [S.KART.index(m)]]; Y.D = [d for d in Y.D if not kart(d)]; return L
+
+
+def _ornekler(P_, kol):
+    """Kartların ortak resimleri: her tür × yön dilimi için binadan uzakta tek kart ve üstünde ayrıntılı yaprak öbeği. Binlerce kart bu küçük resimleri paylaşır.
+    → nesneler, köşeler, üçgenler, {(tür, dilim, eğim): ilk üçgeni}"""
+    U = sorted({(t, int(a), int(e)) for p in P_ for t, v in p[1].kart for a, e in zip(*S.kart_dilimi(S.kart_yon(v, t)))})
+    if not U: return None
+    Y = Q.Yapi('ornek', 3); V, F, no, n = [], [], {}, 0
+    for i, (t, a, e) in enumerate(U): no[t, a, e] = sum(map(len, F)); q = S.ornek(Y, t, a, e, (i % 12 * .8, -60.0 - i // 12 * .8, 1.0)); V.append(q); F.append(S.SEKIL(t)[1] + n); n += len(q)
+    return Y.bitir(kol), np.concatenate(V), np.concatenate(F), no
+
+
 def modeli_kur(kayit, kol):
     """→ Yapi, dönüş, sade gövde (V, F, parça, tür)"""
     ad = ADLAR.get(kayit, kayit); Q.SADE = True; parca = ad in CV.PARCA; dg = ad.startswith('dg_')
     don = 0.0 if dg else (KURT_YON if ad in ('k_totem', 'k_les', 'k_kemik') else 0.0) if parca else 0.0 if ad.startswith('wall') and ad[-2:] in kale.YON else KURT_YON if ad.startswith('k_') else 0.0 if ad.startswith('kanat') else kale.KAPI_DON.get(ad[-3:], YON)
     Y = doga.sade(ad[3:], kol) if dg else kamp.kur(ad, kol, 'mavi', don=don) if ad.startswith('kamp') else CV.kur(ad, kol, don=don) if parca else (kurt_ini if ad in kurt_ini.BUYUK else kale).kur(ad, kol, 'mavi', don=don, zemin=False); Q.SADE = False
-    V, F, K, T = govde(Y.D); n0 = len(F); F, K = gorunen(V, F, K, T); k, K = np.unique(K, return_inverse=True); v, F = np.unique(F, return_inverse=True); return Y, don, (V[v], F.reshape(-1, 3), K.ravel(), [T[i] for i in k]), n0
+    Y.kart = _kartlar(Y); V, F, K, T = govde(Y.D); n0 = len(F) + sum(len(v) * len(S.SEKIL(t)[1]) for t, v in Y.kart); F, K = gorunen(V, F, K, T); k, K = np.unique(K, return_inverse=True); v, F = np.unique(F, return_inverse=True); return Y, don, (V[v], F.reshape(-1, 3), K.ravel(), [T[i] for i in k]), n0
 
 
 def aktar(kayitlar, atlas=None, boy=None):
@@ -183,15 +209,27 @@ def aktar(kayitlar, atlas=None, boy=None):
         Y, don, g, n0 = modeli_kur(kayit, kol); kay = np.array([(i % 6) * 5.0, (i // 6) * 5.0, 0.0]); P_.append((kayit, Y, don, g, n0, kay)); nesne += Y.nesne; yogun += sum(len(o.data.polygons) for o in Y.nesne)
         for o in Y.nesne: o.location = Vector(kay)
     n = np.cumsum([0] + [len(p[3][0]) for p in P_]); V = np.concatenate([p[3][0] + p[5] for p in P_]); F = np.concatenate([p[3][1] + a for p, a in zip(P_, n)]); T = [t for p in P_ for t in p[3][3]]; m = np.cumsum([0] + [len(p[3][3]) for p in P_]); K = np.concatenate([p[3][2] + a for p, a in zip(P_, m)]); _dokum(F, K, T)
+    orn = _ornekler(P_, kol); nd = len(F); gv = np.unique(F[np.array([q == S.GOVDE for q, _ in T])[K]])          # kalın gövde binadan uzakta pişer: rengi duvara bulaşmaz
+    if len(gv):
+        V = V.copy(); V[gv] += UZAK
+        for o in nesne:
+            if o.name.split('.')[0].endswith('_' + S.GOVDE): o.location += Vector(UZAK)
+    if orn: nesne += orn[0]; F = np.concatenate([F, orn[2] + len(V)]); V = np.concatenate([V, orn[1]]); K = np.concatenate([K, np.full(len(orn[2]), len(T))]); T = T + [('sarmasik', 'ornek')]
     me = bpy.data.meshes.new('fp_sade'); me.from_pydata(V.tolist(), [], F.tolist()); me.polygons.foreach_set('use_smooth', np.ones(len(F), bool)); me.update()
     if len(me.polygons) != len(F): raise RuntimeError('yüz sayısı değişti')
     me.set_sharp_from_angle(angle=math.radians(42)); ob = bpy.data.objects.new('fp_sade', me); kol.objects.link(ob); C = np.array([sinif(q)[0] for q, _ in T]); ny = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]); ny /= np.maximum(np.linalg.norm(ny, axis=1, keepdims=True), 1e-12)
-    ag = np.where(C[K] == 5, 1.35, 1.0) * np.where(ny[:, 2] < -.6, .55, 1.0) * np.where((ny[:, 2] > .8) & (V[F][..., 2].min(1) > 1.4), .7, 1.0) * np.where(np.array([q in ('yaprak', 'ot') for q, _ in T])[K], .6, 1.0); boy = boy or BOY(kayitlar[0]); t1 = time.time(); yog, ada = doku_ac(ob, F, ag, boy); t2 = time.time(); K2 = pis(nesne, ob, boy); t3 = time.time()
+    ag = np.where(C[K] == 5, 1.35, 1.0) * np.where(ny[:, 2] < -.6, .55, 1.0) * np.where((ny[:, 2] > .8) & (V[F][..., 2].min(1) > 1.4), .7, 1.0) * np.where(np.array([q in ('yaprak', 'ot') for q, _ in T])[K], .6, 1.0) * np.where(np.arange(len(F)) >= nd, 3.4, 1.0); boy = boy or BOY(kayitlar[0]); t1 = time.time(); yog, ada = doku_ac(ob, F, ag, boy); t2 = time.time(); K2 = pis(nesne, ob, boy, np.array([q in S.TIRMANIR or q in ('ahsap0', 'ahsap1', 'ahsap2') for q, _ in T])[K]); t3 = time.time()
     r = np.clip(K2['renk'], 0, 1); isik = ((r[..., 0] > .8) & (r[..., 2] < .35)) | ((r[..., 2] > .8) & (r[..., 0] < .35)); ao = np.where(isik, 1, .32 + .68 * np.clip(K2['ao'][..., 0], 0, 1)); lin = r * ao[..., None]; srgb = np.where(lin <= .0031308, lin * 12.92, 1.055 * np.power(np.maximum(lin, 1e-6), 1 / 2.4) - .055)
     t = ((K2['nrm'] * 2 - 1) * (K2['yon'] * 2 - 1)).sum(-1) < 0; K2['nrm'][t] = 1 - K2['nrm'][t]            # yoğun modelde içe bakan yüz (kumaş)
     N_ = (K2['nrm'] * 2 - 1) @ UC.T.astype(np.float32); N_ /= np.maximum(np.linalg.norm(N_, axis=-1, keepdims=True), 1e-6); bos = np.abs(K2['nrm']).sum(-1) < .02; srgb, N_ = doldur(srgb, ~bos), doldur(N_, ~bos); os.makedirs(CIKTI, exist_ok=True); yol = os.path.join(CIKTI, 'struct_' + (atlas or kayitlar[0])); pisir._webp(srgb, yol + '.webp', 88); N_ = N_.reshape(boy // 2, 2, boy // 2, 2, 3).mean((1, 3)) if ADLAR.get(kayitlar[0], '').startswith('kamp') else N_; pisir._webp(N_ * .5 + .5, yol + '_n.webp', 90)
     LN = np.empty(len(F) * 9, np.float32); me.corner_normals.foreach_get('vector', LN); LN = LN.reshape(-1, 3, 3) @ UC.T; LU = np.empty(len(F) * 6, np.float32); me.uv_layers[0].data.foreach_get('uv', LU); LU = LU.reshape(-1, 3, 2); fn = np.cumsum([0] + [len(p[3][1]) for p in P_])
-    for i, (kayit, Y, don, (v, f, k, tur), n0, kay) in enumerate(P_): nk, bayt = yaz(kayit, Y, don, v, f, k, tur, LN[fn[i]:fn[i + 1]], LU[fn[i]:fn[i + 1]], atlas); print(f'[fp] {kayit}: sade {n0} → {len(f)} üçgen, {nk} köşe, {len(tur)} parça, {bayt // 1024}KB', flush=True)
+    for i, (kayit, Y, don, (v, f, k, tur), n0, kay) in enumerate(P_):
+        ln, lu = LN[fn[i]:fn[i + 1]], LU[fn[i]:fn[i + 1]]
+        for t, kv in Y.kart:          # yaprak kartları: resim ortak, geometri ve gölgeleme yönü kendisinin
+            y_ = S.kart_yon(kv, t); kf = S.SEKIL(t)[1]; m_ = len(kf); ilk = np.array([orn[3][t, int(a), int(e)] for a, e in zip(*S.kart_dilimi(y_))]) + nd
+            f = np.concatenate([f, (kf[None] + (np.arange(len(kv)) * kv.shape[1])[:, None, None]).reshape(-1, 3) + len(v)]); v = np.concatenate([v, kv.reshape(-1, 3)]); k = np.concatenate([k, np.full(len(kv) * m_, len(tur))]); tur = tur + [(S.KART[t], 'sarmasik')]
+            ln = np.concatenate([ln, np.repeat(y_ @ UC.T, m_ * 3, 0).reshape(-1, 3, 3)]); lu = np.concatenate([lu, LU[(ilk[:, None] + np.arange(m_)).ravel()]])
+        nk, bayt = yaz(kayit, Y, don, v, f, k, tur, ln, lu, atlas); print(f'[fp] {kayit}: sade {n0} → {len(f)} üçgen, {nk} köşe, {len(tur)} parça, {bayt // 1024}KB', flush=True)
     print(f"[fp] {atlas or kayitlar[0]}: yoğun {yogun} yüz · doku {boy}, {yog:.0f} px/m, {ada} ada, boş %{bos.mean() * 100:.0f} · AO {ao.mean():.2f} · " + ' '.join(f'{os.path.getsize(yol + e) // 1024}KB' for e in ('.webp', '_n.webp')) + f' · kur {t1 - t0:.0f} aç {t2 - t1:.0f} pişir {t3 - t2:.0f} sn', flush=True)
     for o in list(kol.all_objects): bpy.data.objects.remove(o, do_unlink=True)
     bpy.data.collections.remove(kol); bpy.ops.outliner.orphans_purge(do_recursive=True); Q._kurulu.clear()
@@ -217,7 +255,7 @@ SUR = [f'wall_{m}_{k}' for m in ('stone', 'wood') for k in ('post', 'px', 'nx', 
 KAPI = [f'wall_{m}_gate_{y}' for m in ('stone', 'wood', 'tower2') for y in ('gx', 'gy')] + [f'wall_kanat_{m}_{y}' for m in ('stone', 'wood', 'tower') for y in 'lr']
 if AR.get('say'):                               # yalnız üçgen dökümü: pişirme yok
     for ad in {'esya': ESYA, 'sur': SUR, 'kapi': KAPI, 'doga': DOGA}.get(AR['say'], AR['say'].split(',')):
-        kol = bpy.data.collections.new('s'); bpy.context.scene.collection.children.link(kol); Y, _, (V, F, K, T), n0 = modeli_kur(ad, kol); print(f'[say] {ad}: {n0} → {len(F)}'); _dokum(F, K, T)
+        kol = bpy.data.collections.new('s'); bpy.context.scene.collection.children.link(kol); Y, _, (V, F, K, T), n0 = modeli_kur(ad, kol); kt = [(len(v), len(v) * len(S.SEKIL(t)[1])) for t, v in Y.kart]; print(f'[say] {ad}: {n0} → {len(F) + sum(b for _, b in kt)} (kart {sum(a for a, _ in kt)}, {sum(b for _, b in kt)} üçgen)'); _dokum(F, K, T)
         for o in list(kol.all_objects): bpy.data.objects.remove(o, do_unlink=True)
         Q._kurulu.clear()
 

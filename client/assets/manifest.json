@@ -3860,26 +3860,26 @@
    "file": "assets/sprites/kamp_lumber_red_2.webp"
   },
   "kamp_outpost_blue_2_kar": {
-   "w": 285,
+   "w": 287,
    "h": 242,
-   "ax": 103.18,
+   "ax": 105.14,
    "ay": 159.26,
    "k": 1.0,
    "file": "assets/sprites/kamp_outpost_blue_2_kar.webp",
    "kar": 1
   },
   "kamp_outpost_blue_2": {
-   "w": 570,
+   "w": 574,
    "h": 483,
-   "ax": 206.36,
+   "ax": 210.28,
    "ay": 317.86,
    "k": 2.0,
    "file": "assets/sprites/kamp_outpost_blue_2.webp"
   },
   "kamp_outpost_red_2": {
-   "w": 570,
+   "w": 574,
    "h": 483,
-   "ax": 206.36,
+   "ax": 210.28,
    "ay": 317.86,
    "k": 2.0,
    "file": "assets/sprites/kamp_outpost_red_2.webp"
@@ -3935,27 +3935,27 @@
    "file": "assets/sprites/kamp_lumber_red_3.webp"
   },
   "kamp_outpost_blue_3_kar": {
-   "w": 283,
-   "h": 241,
-   "ax": 98.97,
-   "ay": 160.23,
+   "w": 288,
+   "h": 242,
+   "ax": 104.18,
+   "ay": 160.55,
    "k": 1.0,
    "file": "assets/sprites/kamp_outpost_blue_3_kar.webp",
    "kar": 1
   },
   "kamp_outpost_blue_3": {
-   "w": 566,
-   "h": 482,
-   "ax": 197.94,
-   "ay": 320.46,
+   "w": 577,
+   "h": 483,
+   "ax": 208.72,
+   "ay": 320.43,
    "k": 2.0,
    "file": "assets/sprites/kamp_outpost_blue_3.webp"
   },
   "kamp_outpost_red_3": {
-   "w": 566,
-   "h": 482,
-   "ax": 197.94,
-   "ay": 320.46,
+   "w": 577,
+   "h": 483,
+   "ax": 208.72,
+   "ay": 320.43,
    "k": 2.0,
    "file": "assets/sprites/kamp_outpost_red_3.webp"
   },
@@ -4010,26 +4010,26 @@
    "file": "assets/sprites/kamp_lumber_red_4.webp"
   },
   "kamp_outpost_blue_4_kar": {
-   "w": 369,
+   "w": 371,
    "h": 254,
-   "ax": 116.25,
+   "ax": 118.13,
    "ay": 171.14,
    "k": 1.0,
    "file": "assets/sprites/kamp_outpost_blue_4_kar.webp",
    "kar": 1
   },
   "kamp_outpost_blue_4": {
-   "w": 738,
+   "w": 742,
    "h": 507,
-   "ax": 232.5,
+   "ax": 236.26,
    "ay": 341.61,
    "k": 2.0,
    "file": "assets/sprites/kamp_outpost_blue_4.webp"
   },
   "kamp_outpost_red_4": {
-   "w": 738,
+   "w": 742,
    "h": 507,
-   "ax": 232.5,
+   "ax": 236.26,
    "ay": 341.61,
    "k": 2.0,
    "file": "assets/sprites/kamp_outpost_red_4.webp"
@@ -4085,27 +4085,27 @@
    "file": "assets/sprites/kamp_lumber_red_5.webp"
   },
   "kamp_outpost_blue_5_kar": {
-   "w": 369,
-   "h": 295,
-   "ax": 115.79,
-   "ay": 203.69,
+   "w": 372,
+   "h": 297,
+   "ax": 118.75,
+   "ay": 203.89,
    "k": 1.0,
    "file": "assets/sprites/kamp_outpost_blue_5_kar.webp",
    "kar": 1
   },
   "kamp_outpost_blue_5": {
-   "w": 738,
-   "h": 590,
-   "ax": 231.58,
-   "ay": 407.38,
+   "w": 744,
+   "h": 594,
+   "ax": 237.49,
+   "ay": 407.78,
    "k": 2.0,
    "file": "assets/sprites/kamp_outpost_blue_5.webp"
   },
   "kamp_outpost_red_5": {
-   "w": 738,
-   "h": 590,
-   "ax": 231.58,
-   "ay": 407.38,
+   "w": 744,
+   "h": 594,
+   "ax": 237.49,
+   "ay": 407.78,
    "k": 2.0,
    "file": "assets/sprites/kamp_outpost_red_5.webp"
   },

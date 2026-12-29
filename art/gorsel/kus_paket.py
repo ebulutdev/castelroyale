@@ -24,7 +24,10 @@ def kar(ad, yer, info):
         y, x = np.mgrid[:h, :w]; d = np.hypot((x - info['ax']) / 1.0, (y - info['ay']) / .707) / (info['k'] * 67.88); R = (.55 if 'rune' in ad else 1.0 if 'goblin' in ad else .35) if ad[:4] == 'sus_' else 1.36 if 'tower' in ad or 'kurt_in' in ad else .74 if 'kamp' in ad else .30 if 'kapan' in ad else .46 if ad[:2] != 'y_' else .16; ort = ss(.36, .60, g + .42 * (d - R * 1.32) / (R * .5 + .2)); m = n[..., 3] * ort * .96
     else:
         nz = np.sqrt(np.clip(1 - (n[..., 0] * 2 - 1) ** 2 - (n[..., 1] * 2 - 1) ** 2, 0, 1)); m = n[..., 3] * ss(.10, .52, n[..., 2] * (.55 + .9 * g)) * ss(.30, .62, nz)
-    yesil = ss(.02, .10, a[..., 1] - np.maximum(a[..., 0], a[..., 2])) * a[..., 3]; m = np.maximum(m, yesil * (.55 + .4 * g))          # ot kırağı tutar
+    yesil = ss(.02, .10, a[..., 1] - np.maximum(a[..., 0], a[..., 2])) * a[..., 3]
+    if not yer and ad.startswith(('tower_', 'kamp_')) and ad[-1] in '2345':          # sarmaşık: dik yaprak karı az tutar, yoksa duvarda beyaz leke olur
+        m = np.maximum(m * (1 - .45 * yesil * (1 - ss(.45, .75, n[..., 2]))), yesil * (.16 + .48 * ss(.42, .72, g)))
+    else: m = np.maximum(m, yesil * (.55 + .4 * g))          # ot kırağı tutar
     m = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.1)), np.float32) / 255; c = np.where(b[..., 3:] > .02, b[..., :3], .8); L_ = c @ np.array([.3, .59, .11]); c = np.clip(L_[..., None] * (np.array([.86, .93, 1.02]) if yer else np.array([.985, 1.0, 1.02])), 0, 1); o = np.concatenate([c * m[..., None], m[..., None]], -1)
     q = [np.asarray(Image.fromarray(o[..., i]).resize((max(1, round(w / 2)), max(1, round(h / 2))), Image.BOX)) for i in range(4)]; al = np.maximum(q[3], 1e-4); return Image.fromarray((np.clip(np.stack([q[0] / al, q[1] / al, q[2] / al, q[3]], -1), 0, 1) * 255).round().astype(np.uint8), 'RGBA')
 

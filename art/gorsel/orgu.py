@@ -15,25 +15,32 @@ O = M.OLCEK = 1.75
 # ================================================================ malzemeler
 def _oz(b):
     a = b.xyz(b.n('ShaderNodeAttribute', attribute_name='oz').outputs['Vector']); c = b.xyz(b.n('ShaderNodeAttribute', attribute_name='oz2').outputs['Vector'])
-    return (*a, *c)                      # on, iki, leke, yükseklik, yanık, -
+    return (*a, *c)                      # on, iki, leke, yükseklik, yanık, yaş (köklü bina: Yapi.yas)
 
 
 def _tas(r, islak=0.0, yosun=.55, ad='KI_kale_tas'):
     """Kale taşı: taştan taşa ton farkı, kireç artığı, yağmur izi, dipte rutubet, yanık"""
-    b = M.Dugum(ad); on, iki, leke, z, yan, _ = _oz(b)
+    b = M.Dugum(ad); on, iki, leke, z, yan, yas = _oz(b)
     c, yz = M._tas_yuzu(b, r, b.carp(on, .85))
     c = b.renk(b.carp(b.ara(iki, .62, .98), .50), c, (r[0] * 1.15, r[1] * .92, r[2] * .68)); c = b.renk(b.carp(b.ara(iki, .02, .30, 1, 0), .45), c, tuple(x * .55 + .02 for x in r))
     ky = b.gurultu(b.yer(), .85, 8, .66); c = b.renk(b.carp(b.ara(ky, .50, .64), b.ara(b.gurultu(b.yer(), 14, 6, .7), .36, .56), .55), c, tuple(min(1, x * 1.75) for x in r))
     ak = b.gurultu(b.yer((7.5, 7.5, .42)), 1.0, 6, .62); c = b.renk(b.carp(leke, b.ara(ak, .36, .62), .88), c, (.070, .066, .056))
     dip = b.ara(b.topla(z, b.carp(b.cikar(b.gurultu(b.yer(), 1.6, 6, .65), .5), .9)), .02, .62, 1, 0); c = b.renk(b.carp(dip, .58), c, (.125, .115, .070))
+    c = _yaslan(b, c, z, yas, .60, .40)
     c = b.renk(b.carp(yan, b.ara(b.gurultu(b.yer(), 3.2, 6, .66), .20, .52), .97), c, (.011, .010, .009))
     c, pr, _ = M._yosun(b, c, b.sayi(yz, .95, .78), yosun)
     M._bitir(b, c, 0.0, pr, b.kabart(yz, .0105, .95), {**M.VARSAYILAN, 'kir': .26, 'asinma': 0, 'islak': islak}, r, .95); return b.m
 
 
+def _yaslan(b, c, z, yas, nem, yosun):
+    """Yaşlı taş (yas 0..1): dipte koyu nem izi, kuytuda ve derzde yosun. yas 0 iken hiçbir şey değişmez"""
+    g = b.gurultu(b.yer(), 1.9, 5, .62); c = b.renk(b.carp(yas, nem, b.ara(b.topla(z, b.carp(b.cikar(g, .5), 1.1)), .06, .62, 1, 0)), c, (.078, .076, .046))
+    y = b.ara(b.topla(b.gurultu(b.yer(kay=(3, 7, 2)), 4.4, 7, .68), b.carp(b.ara(z, .1, 2.4, 1, 0), .10)), .50, .66); return b.renk(b.carp(yas, yosun, y), c, b.renk(b.gurultu(b.yer(), 60, 4, .7), (.050, .078, .016), (.125, .165, .042)))
+
+
 def _harc(r=(.215, .19, .15), islak=0.0):
-    b = M.Dugum('KI_harc'); on, iki, leke, z, yan, _ = _oz(b); g = b.gurultu(b.yer(), 44, 7, .72); i = b.gurultu(b.yer(), 5, 6, .6)
-    c = b.renk(g, tuple(x * .42 for x in r), tuple(x * 1.15 for x in r)); c = b.renk(b.carp(i, .5), c, tuple(x * .45 for x in r)); c = b.renk(b.carp(yan, .95), c, (.010, .009, .008))
+    b = M.Dugum('KI_harc'); on, iki, leke, z, yan, yas = _oz(b); g = b.gurultu(b.yer(), 44, 7, .72); i = b.gurultu(b.yer(), 5, 6, .6)
+    c = b.renk(g, tuple(x * .42 for x in r), tuple(x * 1.15 for x in r)); c = b.renk(b.carp(i, .5), c, tuple(x * .45 for x in r)); c = _yaslan(b, c, z, yas, .55, .95); c = b.renk(b.carp(yan, .95), c, (.010, .009, .008))
     M._bitir(b, c, 0.0, .95, b.kabart(b.topla(g, b.carp(i, 1.2)), .016, .9), {**M.VARSAYILAN, 'kir': .5, 'asinma': 0, 'islak': islak}, r, 1.0); return b.m
 
 
@@ -119,7 +126,7 @@ SADE = False          # fp_yapi.py açar
 class Yapi:
     def __init__(s, ad, tohum=1, takim=(.020, .055, .175)):
         s.ad, s.r, s.B, s.hasar, s.yanik, s.takim, s.isik, s.say = ad, np.random.default_rng(tohum), {}, [], [], np.array(takim), [], 0
-        s.cati = 'kiremit'; s.kay = np.zeros(3); s.don = 0.0                     # yapının dünyadaki yeri ve dönüşü (derece)
+        s.yas = 0.0; s.cati = 'kiremit'; s.kay = np.zeros(3); s.don = 0.0                     # yapının dünyadaki yeri ve dönüşü (derece)
         s.D = [] if SADE else None                                                # komutan gözünün sade gövdesi: [(malzeme, V, F üçgen, tür)]
 
     def dus(s, mat, V, F, tur='kutu'):
@@ -151,7 +158,7 @@ class Yapi:
             me.vertices.add(len(V)); me.vertices.foreach_set('co', W.astype(np.float32).ravel()); me.loops.add(m * 4); me.loops.foreach_set('vertex_index', F.astype(np.int32).ravel())
             me.polygons.add(m); me.polygons.foreach_set('loop_start', np.arange(0, m * 4, 4, dtype=np.int32)); me.polygons.foreach_set('use_smooth', np.ones(m, bool)); me.update(calc_edges=True)
             A = me.attributes; A.new('yer', 'FLOAT_VECTOR', 'POINT').data.foreach_set('vector', np.concatenate(b['Y']).ravel()); A.new('oz', 'FLOAT_VECTOR', 'POINT').data.foreach_set('vector', np.concatenate(b['A']).ravel())
-            A.new('oz2', 'FLOAT_VECTOR', 'POINT').data.foreach_set('vector', np.stack([V[:, 2], y, y * 0], 1).astype(np.float32).ravel())
+            A.new('oz2', 'FLOAT_VECTOR', 'POINT').data.foreach_set('vector', np.stack([V[:, 2], y, y * 0 + s.yas], 1).astype(np.float32).ravel())
             if ad == 'bez': C = np.concatenate(b['C']); A.new('boya', 'FLOAT_COLOR', 'POINT').data.foreach_set('color', np.c_[C, np.ones(len(C))].astype(np.float32).ravel())
             U = np.concatenate(b['U']); me.uv_layers.new(name='metre').data.foreach_set('uv', U[F.ravel()].astype(np.float32).ravel()); me.materials.append(mal(ad))
             o = bpy.data.objects.new(f'{s.ad}_{ad}', me); kol.objects.link(o); o['iki_yuz'] = 1; L.append(o); s.say += m

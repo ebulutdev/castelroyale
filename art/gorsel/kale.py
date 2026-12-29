@@ -5,6 +5,7 @@
 import math
 import numpy as np
 import orgu as Q
+import sarmasik as S
 from orgu import Yapi, Delik, duz, yuvarlak, talus, dunya, or_, kose, pencere, kemer, kapi, mazgal, konsol, sira_blok, kulah, besik, kirma, kiris, kalaslar, direk, boru, flama, sancak, moloz, mesale, civi, blok, eksen, sirt, _donel, toprak, doseme, fici, sandik, odun, kaya, ot, ot_ser, cit, kazik
 
 TAKIM = {'kirmizi': (.235, .018, .014), 'mavi': (.020, .055, .175), 'yesil': (.030, .095, .035), 'sari': (.36, .21, .030)}
@@ -507,6 +508,46 @@ def _mizraklik(Y, x, y, don):
     for i in range(4): u = o + d * (-.15 + .10 * i); t = u - q * .02 + [0, 0, .84 + .05 * Y.r.random()]; b = u - q * .11; direk(Y, b, t, .0085, .0075, 2, 7); V, F = _donel(np.array([.008, .017, .012, .001]), np.array([-.01, .02, .05, .10]) + t[2], 8, t[:2]); Y.ekle('kursun', V, F, V)
 
 
+# ================================================================ köklü bina: sarmaşık, kök, gül, yaşlanmış taş
+YESIL = {2: dict(kaplama=.034, yas=.45, cicek=0.0, ucgen=1500), 3: dict(kaplama=.105, yas=.62, cicek=.30, ucgen=4200), 4: dict(kaplama=.205, yas=.82, cicek=.45, ucgen=8600), 5: dict(kaplama=.32, yas=1.0, cicek=.55, ucgen=14500)}          # seviye → cephe payı, yaş, çiçekli uç, sade gövdeye en çok üçgen
+TAS_YAS = {4: .65, 5: 1.0}          # derz yosunu ve dipteki nem yalnız köklü kalede
+
+
+def _izin5(P, N):
+    """Sarmaşığın çıkabileceği yer: konsolların altı. Mazgal, saçak ve çatı açık kalır"""
+    x, y, z = np.abs(P[:, 0]), P[:, 1], P[:, 2]; B = .955; burc_ = np.hypot(x - B, np.abs(y) - B) < .46; ic = (x < .80) & (np.abs(y - .10) < .80); kapi_ = (y < -1.0) & (x < .62)
+    return np.where(burc_ & ~ic, z < np.where(y < 0, 2.55, 2.95), np.where(ic, (z > .9) & (z < 4.70), np.where(kapi_, z < 1.92, z < 1.66)))
+
+
+# tohum: x, y, z, güç. Ön yüz −Y, haritada görünen yan +X; avludan yükselenler ana kuleye tırmanır
+TOHUM5 = [(1.115, .30, .03, 1.35), (1.28, -.98, .03, .95), (1.22, 1.13, .03, 1.0), (-1.10, -1.25, .03, 1.15), (.62, -1.10, .03, .85), (-1.115, .10, .03, 1.2), (-1.0, 1.28, .03, 1.0), (.20, 1.115, .03, 1.2), (.70, .45, 1.5, 1.3), (-.45, -.60, 1.5, 1.15), (-.70, .0, 1.5, 1.1), (.0, .80, 1.5, 1.1)]
+
+
+def _izin4(P, N):
+    """Arkada burç yok, ana kule daha kısa"""
+    x, y, z = np.abs(P[:, 0]), P[:, 1], P[:, 2]; burc_ = (np.hypot(x - .955, y + .955) < .46); ic = (x < .80) & (np.abs(y - .10) < .80); kapi_ = (y < -1.0) & (x < .62)
+    return np.where(burc_ & ~ic, z < 2.45, np.where(ic, (z > .9) & (z < 3.70), np.where(kapi_, z < 1.92, z < 1.62)))
+
+
+def _izin3(P, N):
+    x, y, z = np.abs(P[:, 0]), P[:, 1], P[:, 2]; burc_ = np.hypot(x - 1.02, y + 1.02) < .36; ic = (x < .88) & (np.abs(y - .18) < .88)
+    return np.where(burc_, z < 1.14, np.where(ic, z < 2.55, np.where(y < -.95, z < 1.12, z < .84)))
+
+
+TOHUM = {5: TOHUM5, 4: [t for t in TOHUM5 if t[:2] != (.0, .80)],
+         3: [(1.15, .30, .03, 1.3), (1.26, -.92, .03, 1.0), (1.14, 1.12, .03, 1.0), (-1.16, -1.22, .03, 1.1), (.66, -1.06, .03, .8), (-1.15, .10, .03, 1.1), (.20, 1.14, .03, 1.0), (.79, .40, .95, 1.3), (-.40, -.61, 1.25, 1.1)],
+         2: [(1.31, -.62, .03, 1.2), (-1.02, -1.31, .03, 1.1), (1.31, .85, .03, 1.0), (.60, -1.31, .03, .8), (-1.31, .3, .03, .9), (-.2, 1.31, .03, .9), (.82, -.1, .75, 1.1)]}
+CIT = lambda P, N: np.maximum(np.abs(P[:, 0]), np.abs(P[:, 1])) > 1.16          # sv2: çevre çiti
+
+
+def yesil(Y, ad):
+    """Bina bittikten sonra: gelişmiş kalenin sarmaşığı ve yaşlanmış taşı"""
+    lv = int(ad[-1]) if ad.startswith('tower') else 0
+    if lv not in YESIL: return
+    Y.yas = TAS_YAS.get(lv, 0.0); izin = {5: _izin5, 4: _izin4, 3: _izin3, 2: lambda P, N: np.where(CIT(P, N), P[:, 2] < .74, P[:, 2] < 1.30)}[lv]
+    S.sarmasik(Y, TOHUM[lv], izin=izin, kacin=[(-.44, .44, -2, -.55 if lv == 2 else -.9, -1, 1.24)], tohum=11, malzeme=S.TIRMANIR + (('ahsap0', 'ahsap1', 'ahsap2') if lv == 2 else ()), alan=(lambda P, N: CIT(P, N) | (P[:, 2] < 1.62)) if lv == 2 else None, **YESIL[lv])
+
+
 # ================================================================ kurucu
 BEZ = {'mavi': (.040, .135, .520), 'kirmizi': (.520, .050, .035), 'yesil': (.060, .280, .055), 'sari': (.560, .330, .040)}
 YAP = {'tower_1': sv1, 'tower_2': sv2, 'tower_3': sv3, 'tower_4': sv4, 'tower_5': sv5, 'def_archer': def_archer, 'def_fire': def_fire, 'def_double': def_double, 'def_catapult': def_catapult, 'wall_stone_post': wall_stone_post, 'wall_stone_burc': wall_stone_burc, 'wall_stone_ara': wall_stone_ara, 'wall_wood_post': wall_wood_post,
@@ -521,5 +562,6 @@ def kur(ad, kol, takim='mavi', hasar=0, kay=(0, 0, 0), don=0.0, tohum=3, cevreli
     Y = Yapi(ad, tohum + sum(map(ord, ad)), np.array(BEZ[takim])); Y.kay = np.array(kay, float); Y.don = don; Y.cati = f'cati_{takim}'; Y.iki = Q.SADE          # komutan gözü: kapının iki yüzü de donanır
     if govde: YAP[ad](Y)
     if cevreli and govde: cevre_esya(Y, ad)
+    if govde and not hasar: yesil(Y, ad)
     if zemin and not ad.startswith('wall'): cevre_yer(Y, ad)
     Y.nesne = Y.bitir(kol); return Y
