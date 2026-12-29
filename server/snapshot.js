@@ -57,6 +57,7 @@ const STRUCT_FIELDS = [
   ['gx', (s) => s.gx],
   ['gy', (s) => s.gy],
   ['sh', (s) => (s.selfHeal ? 1 : undefined)],   // bina kendini onarıyor (istemci sıcak onarım parıltısı gösterir)
+  ['gt', (s) => s.gate || undefined],            // otomatik kapı bitleri (auto_gate.js)
 ];
 const UG = STRUCT_FIELDS.length;                 // ug'nin maske biti: tablo dışıdır, geri sayım her pakette yeniden yollanmasın
 const upgTarget = (s) => s.upg.toLv || s.upg.toCode;

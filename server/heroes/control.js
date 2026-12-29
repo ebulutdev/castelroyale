@@ -15,6 +15,7 @@
 // Süreler oyun saatiyledir (c.elapsed, timeScale'li); yalnız stopSec/dropSec gerçek saniyedir.
 
 const { maxRewindMs } = require('../net_config');
+const { NARROW_R } = require('../auto_gate');
 
 const LX = 13.5765, LY = 9.6;           // 1 m = kaç mantıksal birim (client/js/fp/coords.js ile aynı)
 const ground = (dx, dy) => Math.hypot(dx / LX, dy / LY);
@@ -53,7 +54,7 @@ function controlConfig(st, radius) {
     // Sunucunun komutanı yapıların dışına ittiği yarıçaplar (MANTIKSAL birim, daire): istemci çarpışması bunlarla eşleşmeli
     push: {
       castle: Number((radius(99) + pad).toFixed(2)), camp: Number((radius(11) + pad).toFixed(2)), tower: Number((radius(3) + pad).toFixed(2)),
-      wall: Number((8.2 + st.rad * 0.35).toFixed(2)), den: Number((22 + st.rad * 0.6).toFixed(2)), denRuined: Number((18 + st.rad * 0.6).toFixed(2)),
+      wall: Number((8.2 + st.rad * 0.35).toFixed(2)), narrow: NARROW_R, den: Number((22 + st.rad * 0.6).toFixed(2)), denRuined: Number((18 + st.rad * 0.6).toFixed(2)),
     },
   };
 }

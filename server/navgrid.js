@@ -7,6 +7,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const AutoGate = require('./auto_gate');
 
 const CELL = 10; // 10 mantıksal birim (~50 dünya px): 1-hücre duvar geçidi bile net açık kalır!
 const SQRT2 = Math.SQRT2;
@@ -23,6 +24,8 @@ const FLAG_BRIDGE = 16;
 const SFLAG_SOLID = 1;
 const SFLAG_WOOD_WALL = 2;
 const SFLAG_STONE_WALL = 4;
+const SFLAG_GATE = 8;            // otomatik kapı (auto_gate.js): WOOD ya da STONE ile birlikte, wallTeam sahibine açık
+const SFLAG_SHUT = 16;           // kapısı olan hattın düz duvarı: sahibi kapıyı kullanır
 
 // 8 yön (dx, dy, adım maliyeti)
 const DIRS = [
@@ -113,6 +116,10 @@ class NavGrid {
     this.dyn = new Uint8Array(this.size);
     this.dynClearance = new Uint8Array(this.size);    // Katı bina 1-hücre kenar yumuşak maliyeti
     this.wallTeam = new Uint16Array(this.size); // 0 = yok, >=1 = takım kimlik indeksi
+    this.gateIds = new Set();                   // kapı olan savunmaların kimlikleri
+    this._soft = new Uint16Array(this.size);    // hücredeki en yakın savunmanın sırası + 1
+    this._softD = new Float32Array(this.size);
+    this._hard = new Uint8Array(this.size);     // kışla, karakol, kale, in: kapı açılamaz
     this.teamIds = new Map();
     this.nextTeamIdx = 1;
     this.structDirty = true;
@@ -457,8 +464,15 @@ class NavGrid {
     this.dyn.fill(0);
     this.dynClearance.fill(0);
     this.wallTeam.fill(0);
+    this._soft.fill(0);
+    this._hard.fill(0);
+    const defs = [];   // savunmalar (kod 1..6)
+    if (!this.isoBasis) {   // inşa karesinin mantıksal düzlemdeki yeri: başlangıç ve iki eksen
+      const at = (gx, gy) => structLogicalCenterFn({ code: 1, gx, gy }), o = at(0, 0), x = at(1, 0), y = at(0, 1);
+      this.isoBasis = [o, { lx: x.lx - o.lx, ly: x.ly - o.ly }, { lx: y.lx - o.lx, ly: y.ly - o.ly }];
+    }
 
-    const stampDisk = (lx, ly, r, flag, teamIdx = 0) => {
+    const stampDisk = (lx, ly, r, flag, teamIdx = 0, def = 0) => {
       const x0 = Math.max(0, Math.floor((lx - r) / CELL));
       const x1 = Math.min(this.cols - 1, Math.floor((lx + r) / CELL));
       const y0 = Math.max(0, Math.floor((ly - r) / CELL));
@@ -468,9 +482,12 @@ class NavGrid {
         const py = (cy + 0.5) * CELL;
         for (let cx = x0; cx <= x1; cx++) {
           const px = (cx + 0.5) * CELL;
-          if ((px - lx) ** 2 + (py - ly) ** 2 <= r2) {
+          const d2 = (px - lx) ** 2 + (py - ly) ** 2;
+          if (d2 <= r2) {
             const idx = cy * this.cols + cx;
             this.dyn[idx] |= flag;
+            if (!def) this._hard[idx] = 1;
+            else if (!this._soft[idx] || d2 < this._softD[idx]) { this._soft[idx] = def; this._softD[idx] = d2; }
             if (teamIdx && !(this.dyn[idx] & SFLAG_SOLID)) {
               this.wallTeam[idx] = teamIdx;
             }
@@ -485,15 +502,16 @@ class NavGrid {
       for (const st of p.structures) {
         if (st.hp <= 0) continue;
         const sp = structLogicalCenterFn(st);
+        const def = st.code >= 1 && st.code <= 6 ? defs.push({ st, team: tIdx, lx: sp.lx, ly: sp.ly, kept: false }) : 0;
         if (st.code === 1) {
           // Ahşap Duvar: r=8.2 -> bitişik duvarlar tam sızdırmaz (16.4 > 11.76), 1-hücre boşluk temiz geçit (11.76 > 8.2)!
-          stampDisk(sp.lx, sp.ly, 8.2, SFLAG_WOOD_WALL, tIdx);
+          stampDisk(sp.lx, sp.ly, 8.2, SFLAG_WOOD_WALL, tIdx, def);
         } else if (st.code === 2) {
           // Taş Duvar: r=8.2
-          stampDisk(sp.lx, sp.ly, 8.2, SFLAG_STONE_WALL, tIdx);
+          stampDisk(sp.lx, sp.ly, 8.2, SFLAG_STONE_WALL, tIdx, def);
         } else {
           const exR = structExclRadiusFn(st.code);
-          stampDisk(sp.lx, sp.ly, exR + 1.5, SFLAG_SOLID, 0);
+          stampDisk(sp.lx, sp.ly, exR + 1.5, SFLAG_SOLID, 0, def);
         }
       }
     }
@@ -501,6 +519,11 @@ class NavGrid {
     for (const den of wolfDens || []) {
       stampDisk(den.denWx, den.denWy, den.destroyed ? 16 : 20, SFLAG_SOLID, 0);
     }
+
+    AutoGate.apply(this, defs, (idx, st, team) => {
+      this.dyn[idx] = SFLAG_GATE | (st.code === 1 ? SFLAG_WOOD_WALL : SFLAG_STONE_WALL);
+      this.wallTeam[idx] = team;
+    }, (idx) => { if (!(this.dyn[idx] & SFLAG_SOLID)) this.dyn[idx] |= SFLAG_SHUT; });
 
     // Katı binaların 1-hücre komşuluğuna yumuşak clearance halkası (+14 A* maliyeti)
     for (let cy = 1; cy < this.rows - 1; cy++) {
@@ -629,6 +652,8 @@ class NavGrid {
     // Duvar (Ahşap veya Taş)
     const wTeam = this.wallTeam[idx];
     if (wTeam === myTeamIdx && myTeamIdx !== 0) {
+      if (df & SFLAG_GATE) return 2.0;
+      if (df & SFLAG_SHUT) return 45.0;
       // AKILLI DOST DUVARI: Açık kapı (cost=1) her zaman tercih edilir, ama 4 tarafı kapalı surda
       // dost askerler +10 maliyetli kapı geçişiyle ASLA içeride hapis kalmaz!
       return 10.0;
