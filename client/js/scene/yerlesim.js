@@ -136,14 +136,14 @@ export default {
     C.delete(key);
     this.tweens.killTweensOf(o);
     if (!o.visible || this._fpAsleep) { o.destroy(); return; }
-    this.tweens.add({ targets: o, alpha: 0, duration: BELIR, onComplete: () => o.destroy() });
+    this.tweens.add({ targets: o, alpha: 0, delay: this._acilisPay(o), duration: BELIR, onComplete: () => o.destroy() });
   },
 
   /** Yeni konan parça: görüş içindeyse hemen, yumuşakça belirir (iş bitmeden de) */
   _cevreGoster(o, ilk) {
     const g = this._cevreGor;
     o.setVisible(!ilk && !!g && gorunur(o, g));
-    if (!ilk && !this._fpAsleep) { o.setAlpha(0); this.tweens.add({ targets: o, alpha: 1, duration: BELIR }); }
+    if (!ilk && !this._fpAsleep) { o.setAlpha(0); this.tweens.add({ targets: o, alpha: 1, delay: this._acilisPay(o), duration: BELIR }); }
   },
 
   /** Bölge süsü: ayrı duran her parçası (taş, çadır, direk) kendi derinliğinde ayrı resim; asker aralarından doğru görünür */

@@ -56,6 +56,7 @@ export class KarOrtu {
     if (this.durum !== 2) { if (hedef > 0 && this.durum === 0) this.indir(); return; }
     const R = this.s.game.renderer, gl = R.gl;
     if (!gl || gl.isContextLost()) { this.var.clear(); return; }
+    if (hedef === 0 && this.bosalt()) return;
     for (let n = this.adlar.length; n > 0; n--) {
       const k = this.adlar[this.i = (this.i + 1) % this.adlar.length], once = this.var.get(k) || 0;
       if (once === hedef) continue;
@@ -75,6 +76,15 @@ export class KarOrtu {
       this.var.set(k, hedef);
       return;
     }
+  }
+
+  /** Kar kalktı ve her yapı karsız resmine döndü: kar resimleri ekran kartından bırakılır (karede bir doku); gelecek kışta tarayıcı önbelleğinden yeniden okunur */
+  bosalt() {
+    for (const v of this.var.values()) if (v) return false;
+    if (this.bit.size) return false;
+    for (const k of this.adlar) if (this.s.textures.exists(k + '_kar')) { this.s.textures.remove(k + '_kar'); return true; }
+    this.durum = 0;
+    return true;
   }
 
   sur(R, gl, w, kar, a, b) {
