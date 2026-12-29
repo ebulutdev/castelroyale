@@ -104,7 +104,7 @@ test('lobi: mapSize oda tipi, üye sınırı ve maç haritası', async () => {
     // tek insan hazır → botlar katılıp hazır verir → geri sayım → yer seçimi
     for (let i = 0; i < 100 && l.state !== 'deploy'; i++) await wait(10);
     assert.strictEqual(l.state, 'deploy');
-    assert.strictEqual(l.continent.continent.mapId, `m${n}`);
+    assert.ok(l.continent.continent.mapId.startsWith(`m${n}`));
     assert.strictEqual(l.slotPicks.length, n);
     assert.ok(l.pickSlot(A.profile.token, n - 1).ok);
     assert.ok(l.pickSlot(A.profile.token, n).error, 'yuva sınırı');

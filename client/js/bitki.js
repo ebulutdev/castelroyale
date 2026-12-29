@@ -18,6 +18,7 @@ export async function bitkiYukle(id) {
     f.olu = (d.olu || []).map(([ad, gx, gy]) => ({ ad, gx, gy, r: 0.4 }));
     return f;
   }).catch(() => null));
+  for (const k of hazir.keys()) if (k !== id) hazir.delete(k);      // her maç başka harita: eskiler birikmesin
   store.bitki = null;
   const f = await hazir.get(id);
   if (store.mapId !== id) return;          // bu arada başka harita istendi

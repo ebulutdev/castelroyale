@@ -420,16 +420,17 @@ async function loadMap(ctx, name) {
   dst.needsUpdate = true;
   ctx.renderer.initTexture(dst);
   dst.generateMipmaps = false;
-  const rect = new THREE.Box2(), pos = new THREE.Vector2(), S = 256;
-  for (let y = 0; y < HH; y += S) {
-    await nextFrame();
-    if (!G) return dst;
-    rect.min.set(0, y); rect.max.set(W, Math.min(HH, y + S)); pos.set(0, y);
-    if (y + S >= HH) dst.generateMipmaps = true;      // son şeritten sonra küçük kademeler
-    ctx.renderer.copyTextureToTexture(src, dst, rect, pos);
-  }
-  src.dispose(); bmp.close();
-  return dst;
+  const rect = new THREE.Box2(), pos = new THREE.Vector2(), S = 256, harita = G;
+  try {
+    for (let y = 0; y < HH; y += S) {
+      await nextFrame();
+      if (!G || G !== harita) return dst;               // zemin bırakıldı ya da yenisi kuruldu
+      rect.min.set(0, y); rect.max.set(W, Math.min(HH, y + S)); pos.set(0, y);
+      if (y + S >= HH) dst.generateMipmaps = true;      // son şeritten sonra küçük kademeler
+      ctx.renderer.copyTextureToTexture(src, dst, rect, pos);
+    }
+    return dst;
+  } finally { src.dispose(); bmp.close(); }
 }
 
 /** Yakın ayrıntı dizi dokusu; katman katman yüklenir (24 MB tek seferde takılma yapar) */
@@ -617,17 +618,18 @@ function updateLod(ctx) {
 async function changeSeason(ctx) {
   want = ctx.season;
   if (incoming) return;                       // süren yükleme bitince son isteğe bakar
-  while (G && want !== season) {
+  const harita = G;                           // bu arada başka haritanın zemini kurulursa geç gelen doku ona takılmasın
+  while (G && G === harita && want !== season) {
     incoming = want;
     let t = null;
-    try { t = await loadMap(ctx, incoming); } catch (e) { console.warn('[fp] zemin mevsimi yüklenemedi', e); want = season; break; }
-    if (!G) { t.dispose(); break; }
+    try { t = await loadMap(ctx, incoming); } catch (e) { console.warn('[fp] zemin mevsimi yüklenemedi', e); if (G === harita) want = season; break; }
+    if (!G || G !== harita) { t.dispose(); return; }
     U.uMapB.value = t;
     season = incoming;
     if (fp.mode === MODE.RTS) endFade();
-    else { fading = 1e-4; while (G && fading > 0 && fp.mode !== MODE.RTS) await new Promise((r) => setTimeout(r, 200)); if (G && fading > 0) endFade(); }
+    else { fading = 1e-4; while (G && G === harita && fading > 0 && fp.mode !== MODE.RTS) await new Promise((r) => setTimeout(r, 200)); if (G !== harita) return; if (G && fading > 0) endFade(); }
   }
-  incoming = null;
+  if (G === harita) incoming = null;
 }
 
 function endFade() {
@@ -728,7 +730,7 @@ export default {
     if (!G) return;
     for (const m of [mesh, stakes]) if (m) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); m.customDepthMaterial.dispose(); }
     if (U) for (const k in U) if (U[k].value?.isTexture) U[k].value.dispose();
-    G = mesh = stakes = U = texA = ownerTex = wearTex = nodes = aNode = null;
+    G = mesh = stakes = U = texA = ownerTex = wearTex = nodes = aNode = incoming = null;
     fading = 0;
   },
 };

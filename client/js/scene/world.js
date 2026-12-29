@@ -44,7 +44,11 @@ export default {
     }
     this._ovMapId = mapId;
     const finish = () => {
-      if (this._ovMapId !== mapId) return;   // bu arada başka haritaya geçildi
+      if (this._ovMapId !== mapId) {         // bu arada başka haritaya geçildi: geç inen görüntüler ekran kartında kalmasın
+        for (const k of this.textures.getTextureKeys()) if (k.startsWith(mapKey('', mapId))) this.textures.remove(k);
+        return;
+      }
+      this.tileStreamer?.destroy();          // A→B→A hızlı geçişte ikinci akış birincinin üstüne kurulmasın
       this.tileStreamer = new ContinentTileStreamer(this);
       this._syncSoftSeasonLayers?.(0.016, true);
       onReady?.();

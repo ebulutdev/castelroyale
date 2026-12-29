@@ -32,8 +32,8 @@ def otur(kaya, parca, yer):
     return out, n
 
 
-def isle(harita):
-    yol = os.path.join(FP, f'map_{harita}.kfp'); M, veri = ac(yol); parca = ac(os.path.join(FP, 'doga_set.kfp'))[0]['parts']
+def isle(harita, klasor=FP):
+    yol = os.path.join(klasor, f'map_{harita}.kfp'); M, veri = ac(yol); parca = ac(os.path.join(FP, 'doga_set.kfp'))[0]['parts']
     c, r = M['cols'], M['rows']; t, of, n = M['arrays']['height']; H = np.frombuffer(veri, '<i2', n, of).reshape(r, c) / M['hScale']
 
     def yer(x, z):

@@ -31,9 +31,9 @@ const polyArea = (p) => {
   return Math.abs(a) / 2;
 };
 
-function evaluate(seed, players) {
+function evaluate(seed, players, stil = 'klasik') {
   const L = getLayout(players);
-  const c = generateContinent(seed, players);
+  const c = generateContinent(seed, players, { stil });
   const errors = [];
   const byId = c.zones;
   for (const z of byId) {
@@ -113,17 +113,17 @@ function main() {
     console.error(`desteklenmeyen oyuncu sayısı: ${players}`);
     process.exit(1);
   }
-  const svgDir = arg('svg', null);
+  const svgDir = arg('svg', null), stil = arg('stil', 'klasik');
   const one = arg('seed', null);
   let results;
   if (one !== null) {
-    results = [evaluate(Number(one), players)];
+    results = [evaluate(Number(one), players, stil)];
   } else {
     const from = Number(arg('from', 1));
     const count = Number(arg('count', 3000));
     results = [];
     for (let s = from; s < from + count; s++) {
-      const r = evaluate(s, players);
+      const r = evaluate(s, players, stil);
       if (!r.errors.length) results.push(r);
     }
     results.sort((a, b) => a.score - b.score);

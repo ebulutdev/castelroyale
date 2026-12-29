@@ -42,7 +42,10 @@ const emit = (ev, payload = {}) => new Promise((resolve) => {
 });
 const serverNow = () => Date.now() + clockOffset;
 const fmt = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-const overviewSrc = (season = 'spring') => `assets/continent/${season}_overview_s.webp`;
+const overviewSrc = (season = 'spring', mapId = 'm8') => `assets/continent${mapId === 'm8' ? '' : `_${mapId}`}/${season}_overview_s.webp`;
+/** ?map=m8b: test ve yayın için harita sabitleme; boyu kimliğindedir. Havuzda yoksa sunucu yok sayar */
+const sabitHarita = () => { const id = new URLSearchParams(location.search).get('map'), n = Number(/^m(\d)[a-z]*$/.exec(id || '')?.[1]); return n ? { map: id, mapSize: n, maxPlayers: n } : {}; };
+const STIL_ADI = { klasik: 'Klasik', korfez: 'Körfez', sirtlar: 'Sırtlar', golluk: 'Göllük' };
 const memberColor = (m, i) => m.color || FALLBACK_COLORS[i % FALLBACK_COLORS.length];
 
 function sealIcon(kind) {
@@ -238,7 +241,7 @@ const CreateScreen = {
   type: 'create',
   create() {
     const nick = ctx.store.profile?.nickname || 'Lord';
-    const s = { name: `${nick}'un Sunucusu`.slice(0, 24), duration: 'standard', mapSize: 8, maxPlayers: 8, botFill: true, visibility: 'public' };
+    const s = { name: `${nick}'un Sunucusu`.slice(0, 24), duration: 'standard', mapSize: 8, maxPlayers: 8, botFill: true, visibility: 'public', ...sabitHarita() };
     const { el, body } = panel('SUNUCU KUR', { cls: 'create-panel narrow', onBack: () => Router.pop() });
     const name = h('input', { class: 'ink-input title-input', maxlength: '24', value: s.name, 'aria-label': 'Sunucu adı', oninput: (e) => { s.name = e.target.value; } });
     const submit = inkBtn('KUR', { cls: 'war wide', hint: { pointer: 'Enter', gamepad: 'Ⓐ' }, onclick: async () => {
@@ -326,7 +329,9 @@ const LobbyScreen = {
     function render() {
       titleEl.textContent = cur.name;
       codeBtn.replaceChildren(h('small', { text: 'DAVET' }), h('b', { text: cur.inviteCode }));
-      if (mapImg.getAttribute('src') !== overviewSrc(cur.season)) mapImg.src = overviewSrc(cur.season);
+      const resim = overviewSrc(cur.season, cur.mapId);
+      if (mapImg.getAttribute('src') !== resim) mapImg.src = resim;
+      mapImg.title = STIL_ADI[cur.stil] || '';
       el.querySelector('.roster-cnt').textContent = `${cur.members.length}/${cur.maxPlayers}`;
 
       roster.replaceChildren();
@@ -495,7 +500,7 @@ function toggleGameMenu() {
 // ---------------------------------------------------------------- akış
 async function quickPlay() {
   ctx.haptic('medium');
-  const res = await emit('lobby:quickPlay');
+  const res = await emit('lobby:quickPlay', sabitHarita());
   if (res.error) return ctx.showToast(res.error);
   enterLobby(res.lobby);
 }

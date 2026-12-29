@@ -5,6 +5,7 @@
 // yalnız istemcide, komutanın gövdesine karşı katıdır (props.js → ctx.propTrees, motion.js).
 const fs = require('fs'), path = require('path');
 const { getLayout, generateContinent, MAP_SIZES, mulberry32 } = require('../server/worldgen');
+const { fpKlasoru } = require('../server/map_pool');
 const { NavGrid } = require('../server/navgrid');
 const LX = 13.5765, LY = 9.6, S = 0.571;                 // S: gerçek ölçü → oyun (1,75 m'lik asker oyunda 1 m)
 
@@ -24,20 +25,20 @@ const IZ = ['ok_kumesi', 'ok_kumesi', 'kafa_cenesiz', 'mizrak', 'kirik_kalkan', 
 
 /** Harita paketinden zemin yüksekliği (m); x, z oyun metresi */
 function heights(id) {
-  const b = fs.readFileSync(path.join(__dirname, `../client/assets/fp/map_${id}.kfp`)), n = b.readUInt32LE(4), M = JSON.parse(b.toString('utf8', 8, 8 + n)), at = 8 + n + M.arrays.height[1];
+  const b = fs.readFileSync(path.join(fpKlasoru(id), `map_${id}.kfp`)), n = b.readUInt32LE(4), M = JSON.parse(b.toString('utf8', 8, 8 + n)), at = 8 + n + M.arrays.height[1];
   const h = (x, z) => { const i = Math.max(0, Math.min(M.cols - 1, Math.round((x - M.x0) / (M.x1 - M.x0) * (M.cols - 1)))), j = Math.max(0, Math.min(M.rows - 1, Math.round((z - M.z0) / (M.z1 - M.z0) * (M.rows - 1)))); return b.readInt16LE(at + (j * M.cols + i) * 2) / M.hScale; };
   return { h, water: M.waterY, trees: M.trees || [], ozel: M.ozel || [], kaya: M.kaya || [] };
 }
 
-function build(n) {
-  const L = getLayout(n), c = generateContinent(L.seed, n), R = mulberry32(L.seed * 7 + n), roads = [];
+function build(n, v = null) {
+  const L = v || { id: `m${n}`, seed: getLayout(n).seed, stil: 'klasik' }, c = generateContinent(L.seed, n, { mapId: L.id, stil: L.stil }), R = mulberry32(L.seed * 7 + n), roads = [];
   const at = (x, y) => { for (const z of c.zones) if (inside(z.poly, x, y)) return z.id; return -1; };
   const nav = new NavGrid(c, (_, x, y) => at(x, y)), blocked = (x, y) => (nav.terrain[nav.toCell(x, y).idx] & ~16) !== 0;
   const FL = nav.constructor && require('../server/navgrid'), ocean = (x, y) => (nav.terrain[nav.toCell(x, y).idx] & FL.FLAG_OCEAN) !== 0, wet = (x, y) => (nav.terrain[nav.toCell(x, y).idx] & (FL.FLAG_OCEAN | FL.FLAG_LAKE | FL.FLAG_RIVER)) !== 0;
   const zones = c.zones, m = (x, y, a, b) => Math.hypot((x - a) / LX, (y - b) / LY);               // oyun metresi
   for (const [a, b] of c.roads || []) roads.push([zones[a].cx, zones[a].cy, zones[b].cx, zones[b].cy]);
   const roadD = (x, y) => { let d = 1e9; for (const [ax, ay, bx, by] of roads) { const vx = (bx - ax) / LX, vy = (by - ay) / LY, wx = (x - ax) / LX, wy = (y - ay) / LY, t = Math.max(0, Math.min(1, (vx * wx + vy * wy) / (vx * vx + vy * vy || 1))); d = Math.min(d, Math.hypot(wx - vx * t, wy - vy * t)); } return d; };
-  const T = heights(`m${n}`), H = (x, y) => T.h(x / LX, y / LY);
+  const T = heights(L.id), H = (x, y) => T.h(x / LX, y / LY);
   /** Çevresindeki en büyük yükseklik farkı (m) */
   const rough = (x, y, r) => { let a = 9, b = -9; for (let i = 0; i < 8; i++) { const h = H(x + Math.cos(i * .785) * r * LX, y + Math.sin(i * .785) * r * LY); a = Math.min(a, h); b = Math.max(b, h); } return b - a; };
   const items = [], corners = [], trees = [], put = (name, x, y, rot, s, dy) => items.push([name.replace('+', ''), +(x / LX).toFixed(2), +(y / LY).toFixed(2), Math.round(((rot % 360) + 360) % 360), ...(s && s !== 1 || dy ? [s || 1] : []), ...(dy ? [dy] : [])]);
@@ -92,14 +93,15 @@ function build(n) {
     }
     for (let t = 0, k = 0; t < 60 && k < 2; t++) { const a = R() * 6.283, d = 5 + R() * 9, x = z.cx + Math.cos(a) * d * LX, y = z.cy + Math.sin(a) * d * LY; if (free(x, y, .1) && at(x, y) === z.id && !corners.some((q) => m(x, y, q.x, q.y) < 4)) { put(IZ[Math.floor(R() * IZ.length)], x, y, R() * 360); k++; } }
   }
-  return { id: `m${n}`, c, nav, items, corners, trees, say, roads };
+  return { id: L.id, c, nav, items, corners, trees, say, roads };
 }
 function inside(p, x, y) { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) { const [a, b] = p[i], [d, e] = p[j]; if ((b > y) !== (e > y) && x < (d - a) * (y - b) / (e - b) + a) c = !c; } return c; }
 
 if (require.main === module) {
-  const out = (process.argv.find((a) => a.startsWith('--out=')) || '').slice(6) || path.join(__dirname, '../client/assets/fp');
-  for (const n of MAP_SIZES) {
-    const r = build(n), f = path.join(out, `set_${r.id}.json`);
+  const out = (process.argv.find((a) => a.startsWith('--out=')) || '').slice(6);
+  const tek = (process.argv.find((a) => a.startsWith('--map=')) || '').slice(6), v = tek && require('../server/map_pool.json').find((x) => x.id === tek);
+  for (const n of v ? [v.players] : MAP_SIZES) {
+    const r = build(n, v || null), f = path.join(out || fpKlasoru(r.id), `set_${r.id}.json`);
     fs.writeFileSync(f, JSON.stringify({ map: r.id, scale: S, trees: r.trees, items: r.items }));
     console.log(r.id, 'köşe', r.corners.length, JSON.stringify(r.say), 'parça', r.items.length, 'asılı', r.trees.length, (fs.statSync(f).size / 1024).toFixed(1) + ' KB');
   }

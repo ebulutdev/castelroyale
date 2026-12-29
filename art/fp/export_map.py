@@ -134,4 +134,4 @@ for si, season in enumerate(seasons):
     drop_coll(tmp); drop_coll(coll)
 pk.save(f'map_{lid}.kfp' if not only else f'map_{lid}_test.kfp')
 if not only:                     # sivri tepede havada kalan kayalar zemine iner
-    sys.path.insert(0, os.path.dirname(_FP)); import kaya_otur; kaya_otur.isle(lid)
+    sys.path.insert(0, os.path.dirname(_FP)); import kaya_otur; kaya_otur.isle(lid, FP_OUT)

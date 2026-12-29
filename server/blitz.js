@@ -530,7 +530,7 @@ const SLOT_CLEAR = 5.6;
 const JAM_SEC = 2;
 
 class BlitzContinent {
-  constructor({ id, seed, inviteCode, league = 1, timeScale = BLITZ_CONFIG.timeScale, io, dbStore, onArchive, lobbyId = null, opts = {}, onEnded = null, players = 8 }) {
+  constructor({ id, seed, inviteCode, league = 1, timeScale = BLITZ_CONFIG.timeScale, io, dbStore, onArchive, lobbyId = null, opts = {}, onEnded = null, players = 8, mapId = null, stil = 'klasik' }) {
     this.id = id;
     this.lobbyId = lobbyId;
     this.onEnded = onEnded;
@@ -556,7 +556,7 @@ class BlitzContinent {
     this.dbStore = dbStore;
     this.onArchive = onArchive;
 
-    this.continent = generateContinent(seed, players);
+    this.continent = generateContinent(seed, players, { mapId, stil });
     this.layout = getLayout(this.continent.players);
     this.roomName = `continent:${id}`;
 
@@ -7131,10 +7131,10 @@ class BlitzManager {
     this.byInvite = new Map();
   }
 
-  createContinent({ league = 1, seed = null, lobbyId = null, opts = {}, onEnded = null, players = 8 } = {}) {
+  createContinent({ league = 1, seed = null, lobbyId = null, opts = {}, onEnded = null, players = 8, map = null } = {}) {
     const id = `c_${crypto.randomBytes(4).toString('hex')}`;
     const layout = getLayout(players);
-    const finalSeed = seed ?? layout.seed; // 8 kişilik: 254052 (değişmedi)
+    const finalSeed = seed ?? map?.seed ?? layout.seed; // 8 kişilik: 254052 (değişmedi)
     let inviteCode = makeInviteCode();
     while (this.byInvite.has(inviteCode)) inviteCode = makeInviteCode();
     const c = new BlitzContinent({
@@ -7191,3 +7191,4 @@ module.exports = {
   BLITZ_CONFIG, TIERS, CAMPS, BARRACKS_UPGRADES, MAX_BARRACKS_PER_ZONE, BOT_DOCTRINES,
   UNIT_STATS, spentTier, isoToWorld, worldToIso, isoToLogical, structExclRadius, zoneAtLogical,
 };
+      mapId: map?.id ?? null, stil: map?.stil ?? 'klasik',

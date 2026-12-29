@@ -28,3 +28,6 @@ data/
 # büyük ham fragman video çıktıları (GitHub dosya boyutu sınırı)
 art/trailer/out/
 logs/
+
+# havuz haritalarının ağır karoları ve 3B paketleri (server/map_pool.js → MAP_ASSETS_DIR)
+map_assets/

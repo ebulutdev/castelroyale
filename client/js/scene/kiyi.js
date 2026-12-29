@@ -28,7 +28,7 @@ export class Kiyi {
   al(ad) { if (ad && ad !== this.ad) this._yukle(ad); }
 
   async _yukle(ad) {
-    this.ad = ad; this.h = null;
+    this.ad = ad; this.h = this.k = this.T = null;      // eski haritanın kıyısı ve kayaları yenisini beklerken etki kesmesin
     try {
       const p = await loadPack(`assets/fp/map_${ad}.kfp`);
       if (this.ad !== ad) return;

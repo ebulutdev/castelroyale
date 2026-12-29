@@ -6,6 +6,7 @@
 //   aynı senkron fonksiyonda ve arada await olmadan yapılır, bu yüzden iki oyuncu aynı kıyıyı alamaz.
 const crypto = require('crypto');
 const { MAP_SIZES } = require('./worldgen');
+const { Torba, haritaBul } = require('./map_pool');
 
 const LOBBY_CFG = {
   maxLobbies: 200,
@@ -54,7 +55,7 @@ const cleanChat = (s, max) => [...(typeof s === 'string' ? s.slice(0, 2000) : ''
 const cleanText = (s, max) => String(s ?? '').replace(/[\u0000-\u001f\u007f<>"`\\]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 class Lobby {
-  constructor({ manager, hostProfile = null, settings = {}, system = false }) {
+  constructor({ manager, hostProfile = null, settings = {}, system = false, kuran = null }) {
     this.manager = manager;
     this.id = `l_${crypto.randomBytes(5).toString('hex')}`;
     this.inviteCode = manager._uniqueInviteCode();
@@ -69,6 +70,8 @@ class Lobby {
     this.banned = new Set();
     this.hostToken = this.system ? null : hostProfile?.token || null;
     this.settings = this._sanitizeSettings(settings, hostProfile?.nickname);
+    this._torbaKim = hostProfile?.token || kuran || this.id;   // torba odayı kuranındır: sahiplik el değiştirse de harita yinelenmez
+    this._haritaCek();
     this.continent = null;
     this.slotPicks = new Array(this.settings.mapSize).fill(null); // slotIndex -> token
     this.matchNo = 0;
@@ -106,6 +109,9 @@ class Lobby {
     return m ? { ok: true, lobbyId: this.id, you: m.memberId, log: this.chat } : { error: 'Bu sunucuda değilsin.' };
   }
 
+  /** Sıradaki maçın haritası: sabitlenmişse o, değilse torbadan (server/map_pool.js) */
+  _haritaCek() { this.map = this.manager.torba.cek(this.settings.mapSize, this._torbaKim, this.settings.map); }
+
   // ---------- ayarlar
   _sanitizeSettings(s = {}, hostNick = 'Lord') {
     const duration = LOBBY_CFG.durations[s.duration] ? s.duration : 'standard';
@@ -119,6 +125,7 @@ class Lobby {
       name: cleanText(s.name, 24) || (this.system ? 'Hızlı Sefer' : `${cleanText(hostNick, 16) || 'Lord'}'un Sunucusu`),
       mapSize,
       maxPlayers: mapSize,
+      map: haritaBul(s.map, mapSize)?.id || null,      // ?map= ile sabitlenen harita; havuzda yoksa ya da boyu tutmuyorsa yok sayılır
       duration,
       deploySec: LOBBY_CFG.deploySec,
       visibility: s.visibility === 'private' && !this.system ? 'private' : 'public',
@@ -359,9 +366,10 @@ class Lobby {
     const next = this._sanitizeSettings({ ...this.settings, ...patch }, this.members.get(token)?.nickname);
     if (next.maxPlayers < this.members.size) return { error: 'Oyuncu sınırı içerideki oyuncu sayısından az olamaz.' };
     const rulesChanged = ['duration', 'botFill', 'mapSize'].some((k) => next[k] !== this.settings[k]);
-    const mapChanged = next.mapSize !== this.settings.mapSize;
+    const mapChanged = next.mapSize !== this.settings.mapSize || next.map !== this.settings.map;
     this.settings = next;
     if (mapChanged) {
+      this._haritaCek();
       // Yuva dizisi yeni haritanın kale sayısına göre; harita küçüldüyse sınır dışı kalan seçimler sıfırlanır
       // (ayar yalnız 'lobby' durumunda değişir; yer seçimi deploy'da baştan yapılır).
       this.slotPicks = new Array(next.mapSize).fill(null);
@@ -441,6 +449,7 @@ class Lobby {
       league: 1,
       lobbyId: this.id,
       players: this.settings.mapSize,
+      map: this.map,
       opts: { matchDur: dur.matchDur, tempo: dur.tempo, botFill: this.settings.botFill, botNames },
       onEnded: () => this.onMatchEnded(),
     });
@@ -537,6 +546,7 @@ class Lobby {
     if (this.state === 'ended') {
       this._clearTimer('ended');
       this.manager._disposeContinent(this);
+      this._haritaCek();                 // her maç başka haritada
       this.state = 'lobby';
       this.slotPicks.fill(null);
       for (const o of this.members.values()) { o.slotIndex = null; o.locked = false; o.ready = false; }
@@ -572,6 +582,8 @@ class Lobby {
       players: this.members.size,
       maxPlayers: this.settings.maxPlayers,
       mapSize: this.settings.mapSize,
+      mapId: this.map.id,
+      stil: this.map.stil,
       duration: this.settings.duration,
       durationLabel: LOBBY_CFG.durations[this.settings.duration].label,
       botFill: this.settings.botFill,
@@ -628,6 +640,7 @@ class LobbyManager {
     this.lobbies = new Map();
     this.byInvite = new Map();
     this.byToken = new Map();
+    this.torba = new Torba();
     this._listDirty = false;
     this._lastListSig = '';
     this._rate = new Map();
@@ -711,7 +724,8 @@ class LobbyManager {
   }
 
   /** Hızlı Sefer: uygun açık odaya katıl + otomatik hazır. Yoksa botlu sistem odası (30 sn sonra kendiliğinden başlar). */
-  quickPlay(profile, socket) {
+  quickPlay(profile, socket, { map = null } = {}) {
+    const sabit = haritaBul(map);          // ?map= verilmişse yalnız o haritadaki oda uyar
     const cur = this.current(profile.token);
     if (cur && (cur.state === 'countdown' || cur.state === 'deploy' || cur.state === 'running')) {
       return { error: 'Zaten bir seferdesin.' };
@@ -721,12 +735,13 @@ class LobbyManager {
         && l.connectedCount() > 0
         && l.settings.visibility === 'public'
         && !l.banned.has(profile.token)
+        && (!sabit || l.map.id === sabit.id)
         && (l.members.size < l.settings.maxPlayers || l._bots().length))
       .sort((a, b) => (Number(b.system) - Number(a.system)) || (b.members.size - a.members.size) || (a.createdAt - b.createdAt));
     let l = open[0];
     if (!l) {
       if (this.lobbies.size >= LOBBY_CFG.maxLobbies) return { error: 'Şu an çok fazla sunucu var, biraz sonra yeniden dene.' };
-      l = new Lobby({ manager: this, system: true, settings: { mapSize: 8 } });
+      l = new Lobby({ manager: this, system: true, settings: { mapSize: sabit?.players || 8, map: sabit?.id }, kuran: profile.token });
       this._register(l);
     }
     const r = this.join(profile, socket, { lobbyId: l.id });

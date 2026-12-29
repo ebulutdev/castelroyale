@@ -7,9 +7,11 @@ const { Server } = require('socket.io');
 const { createDb } = require('./db');
 const { BlitzManager, BLITZ_CONFIG } = require('./blitz');
 const { LobbyManager, LOBBY_CFG } = require('./lobby');
+const mapPool = require('./map_pool');
 
 const app = express();
 app.use(express.static(path.join(__dirname, '..', 'client')));
+app.use('/assets', express.static(mapPool.VARLIK));      // havuzdaki haritaların karoları ve 3B paketleri (git dışında)
 
 const dbStore = createDb();
 const server = http.createServer(app);
@@ -133,7 +135,7 @@ io.on('connection', (socket) => {
   on('treasury:claimQuest', treasury((token, p) => dbStore.claimQuest(token, String(p.id || ''))));
   on('treasury:buy', treasury((token, p) => dbStore.buyCosmetic(token, String(p.id || ''))));
   on('treasury:equip', treasury((token, p) => dbStore.equipCosmetic(token, String(p.id || ''))));
-  on('lobby:quickPlay', lobbyGuard((profile) => lobbies.quickPlay(profile, socket)));
+  on('lobby:quickPlay', lobbyGuard((profile, p) => lobbies.quickPlay(profile, socket, { map: p?.map })));
   on('lobby:leave', lobbyGuard((profile) => lobbies.leaveCurrent(profile.token, socket)));
   on('lobby:ready', lobbyGuard((profile, p) => inLobby(profile)?.setReady(profile.token, !!p.ready) || { error: 'Bir sunucuda değilsin.' }));
   on('lobby:kick', lobbyGuard((profile, p) => inLobby(profile)?.kick(profile.token, String(p.memberId || '')) || { error: 'Bir sunucuda değilsin.' }));
@@ -277,6 +279,7 @@ io.on('connection', (socket) => {
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Kule İttifakı Blitz Kıta sunucusu (TIME_SCALE=${BLITZ_CONFIG.timeScale}x): http://localhost:${PORT}`);
+  for (const r of mapPool.rapor()) console.log(r);
   for (const list of Object.values(os.networkInterfaces())) {
     for (const ni of list || []) {
       if (ni.family === 'IPv4' && !ni.internal) {

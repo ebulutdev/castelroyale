@@ -28,6 +28,8 @@ def _cont_layout_id():
     for a in ARGS:
         if a.startswith('--layout='):
             lid = a.split('=', 1)[1].strip()
+            if lid[:2] in CONT_LAYOUTS and lid[2:].isalpha():      # havuz çeşidi (m6b, m6c…): karo düzeni asıl haritanınki
+                CONT_LAYOUTS.setdefault(lid, CONT_LAYOUTS[lid[:2]])
             if lid not in CONT_LAYOUTS:
                 raise ValueError(f'bilinmeyen harita yerleşimi: {lid} (seçenekler: {", ".join(CONT_LAYOUTS)})')
             return lid
@@ -1177,7 +1179,7 @@ def _build_continent_scene(coll, geo, season='spring'):
         za, zb = zones[e['zoneA']], zones[e['zoneB']]
         is_mog = (za['biome'] in ('mine', 'goblin') or zb['biome'] in ('mine', 'goblin'))
         is_core = (za['ring'] == 'core' or zb['ring'] == 'core')
-        prob = 0.85 if is_mog else (0.62 if is_core else 0.38)
+        prob = min(0.95, (0.85 if is_mog else (0.62 if is_core else 0.38)) * float(geo.get('dag', 1.0)))
         if mrng.random() > prob:
             continue
         pts = e['path']

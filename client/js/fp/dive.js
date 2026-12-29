@@ -242,6 +242,6 @@ export default {
   dispose() {
     body.removeFromParent();
     body.geometry.dispose(); body.material.dispose();
-    body = null;
+    body = null; forest = [];
   },
 };

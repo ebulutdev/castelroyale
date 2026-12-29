@@ -5,7 +5,7 @@ import bpy
 import numpy as np
 import malzeme as M
 import orgu as Q
-import kurt as KU
+import kaya_kitapligi as KU
 from orgu import Yapi, blok, boru, direk, eksen, kaya, kiris, ot, _oz, _donel
 
 TAU = 2 * math.pi

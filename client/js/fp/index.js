@@ -394,6 +394,24 @@ function relist() {
   buildSteps();
 }
 
+/** Modüllerin geride bıraktığı ne varsa: sahnedeki her geometri, malzeme, doku ve örnek tamponu. İki kez bırakmak zararsızdır. */
+function supur(kok) {
+  const doku = (v) => { if (v?.isTexture) v.dispose(); };
+  kok.traverse((o) => {
+    o.geometry?.dispose();
+    o.skeleton?.dispose();
+    if (o.isInstancedMesh || o.isBatchedMesh || o.isLight) o.dispose?.();
+    for (const m of [o.material, o.customDepthMaterial, o.customDistanceMaterial].flat()) {
+      if (!m) continue;
+      for (const k in m) doku(m[k]);
+      for (const k in m.uniforms) doku(m.uniforms[k]?.value);
+      m.dispose();
+    }
+  });
+  doku(kok.background); doku(kok.environment);
+  kok.clear();
+}
+
 /** GPU belleğini bırak. Süren yükleme varsa onun durmasını bekler; eye yaşamayı sürdürür. */
 function teardown() {
   gen++;
@@ -401,10 +419,12 @@ function teardown() {
   const running = job;
   job = null;
   closing = Promise.resolve(running).catch(() => {}).then(() => {
-    for (const [name, m] of mods) if (name !== 'eye') { call(m, 'dispose'); mods.delete(name); }
+    // call() çok hata vermiş modülü atlar; bırakma atlanmaz, yoksa eski haritanın mesh'leri yeni maça kalır
+    for (const [name, m] of mods) if (name !== 'eye') { try { m.dispose?.(ctx); } catch (e) { warn(name, 'dispose', e); } mods.delete(name); }
     relist();
     stale.clear(); errors.clear();
     ctx.ground = ctx.collide = null; ctx.pools = {};
+    if (stage) { supur(stage.scene); ctx.kalan = { ...stage.renderer.info.memory }; }      // kalan: hata ayıklama (__fpCtx.kalan), maçtan maça artmamalı
     stage?.dispose();
     stage = ctx.stage = null;
     clearPacks();

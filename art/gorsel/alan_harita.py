@@ -55,7 +55,11 @@ def durus(ad, x, y, z, rot, s=1.0, normal=None):
     return Matrix.LocRotScale(Vector((x, y - SINK.get(ad, 0) + (lay[1] if lay else 0), z)), q, Vector((s, s, s)))
 
 
-def yerler(harita): return json.load(open(os.path.join(FP, f'set_{harita}.json'), encoding='utf-8'))
+def yerler(harita):
+    # Havuz çeşitleri (m8b…) git dışındaki klasördedir: server/map_pool.js → MAP_ASSETS_DIR
+    havuz = os.path.join(os.environ.get('MAP_ASSETS_DIR') or os.path.join(FP, '..', '..', '..', 'map_assets'), 'assets', 'fp')
+    yol = next((p for p in (os.path.join(k, f'set_{harita}.json') for k in (FP, havuz)) if os.path.exists(p)), os.path.join(havuz, f'set_{harita}.json'))
+    return json.load(open(yol, encoding='utf-8'))
 
 
 def kur(kol, harita, mevsim, tohum, yuk):

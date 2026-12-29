@@ -1,4 +1,4 @@
-"""Komutan gözünün yapıları: kuşbakışıyla aynı model (kale.py, kurt.py, cevre.py). Sade gövdeyi araçlar kendileri bırakır (orgu.py Yapi.D);
+"""Komutan gözünün yapıları: kuşbakışıyla aynı model (kale.py, kaya_kitapligi.py, cevre.py). Sade gövdeyi araçlar kendileri bırakır (orgu.py Yapi.D);
 taşın, kiremidin, tahtanın rengi ve kabartması yoğun modelden ona pişirilir → client/assets/fp/struct_<ad>.kfp + .webp (renk) + _n.webp (normal).
 Koşturma: blender -b --factory-startup -P art/gorsel/fp_yapi.py -- adlar=tower_1,def_archer [cikti=<klasör>] [bak=1]"""
 import os, sys, math, json, struct, time
@@ -8,7 +8,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
-import orgu as Q, kale, cevre as CV, kurt, kamp, doga, pisir, onizle
+import orgu as Q, kale, cevre as CV, kaya_kitapligi as kurt_ini, kamp, doga, pisir, onizle
 from doldur import doldur
 
 CIKTI = AR.get('cikti') or os.path.join(_KOK, 'client', 'assets', 'fp')
@@ -172,7 +172,7 @@ def modeli_kur(kayit, kol):
     """→ Yapi, dönüş, sade gövde (V, F, parça, tür)"""
     ad = ADLAR.get(kayit, kayit); Q.SADE = True; parca = ad in CV.PARCA; dg = ad.startswith('dg_')
     don = 0.0 if dg else (KURT_YON if ad in ('k_totem', 'k_les', 'k_kemik') else 0.0) if parca else 0.0 if ad.startswith('wall') and ad[-2:] in kale.YON else KURT_YON if ad.startswith('k_') else YON
-    Y = doga.sade(ad[3:], kol) if dg else kamp.kur(ad, kol, 'mavi', don=don) if ad.startswith('kamp') else CV.kur(ad, kol, don=don) if parca else (kurt if ad in kurt.BUYUK else kale).kur(ad, kol, 'mavi', don=don, zemin=False); Q.SADE = False
+    Y = doga.sade(ad[3:], kol) if dg else kamp.kur(ad, kol, 'mavi', don=don) if ad.startswith('kamp') else CV.kur(ad, kol, don=don) if parca else (kurt_ini if ad in kurt_ini.BUYUK else kale).kur(ad, kol, 'mavi', don=don, zemin=False); Q.SADE = False
     V, F, K, T = govde(Y.D); n0 = len(F); F, K = gorunen(V, F, K, T); k, K = np.unique(K, return_inverse=True); v, F = np.unique(F, return_inverse=True); return Y, don, (V[v], F.reshape(-1, 3), K.ravel(), [T[i] for i in k]), n0
 
 

@@ -46,6 +46,19 @@ const MAP_LAYOUTS = {
 };
 const MAP_SIZES = [2, 3, 6, 8];
 
+/**
+ * Harita stilleri: aynı üretici, farklı karakter. Boş alan = bugünkü değer; 'klasik' eski haritaları bayt bayt korur.
+ *   kiyi  : kıyı girinti genlikleri (3, 5 ve 7 dalga)   dag  : Blender'daki dağ olasılığı çarpanı (continent.py okur)
+ *   orta / cekirdek : bölge desteleri                    nehir: nehir ve köprü kotası çarpanı
+ */
+const MAP_STYLES = {
+  klasik: {},
+  korfez: { kiyi: [0.17, 0.075, 0.03], dag: 0.85 },
+  sirtlar: { kiyi: [0.05, 0.03, 0.05], dag: 1.45, orta: ['goblin', 'mine', 'forest', 'mine', 'plains', 'goblin', 'mine', 'fertile'] },
+  golluk: { kiyi: [0.06, 0.12, 0.03], dag: 0.55, nehir: 2, orta: ['lake_fish', 'forest', 'lake_fish', 'goblin', 'fertile', 'lake_fish', 'mine'], cekirdek: ['lake_fish', 'rune', 'lake_fish', 'goblin', 'lake_fish', 'mine', 'rune', 'forest'] },
+};
+let STIL = MAP_STYLES.klasik;
+
 function getLayout(players) {
   return MAP_LAYOUTS[Number(players)] || MAP_LAYOUTS[8];
 }
@@ -212,7 +225,8 @@ function polygonCentroid(pts) {
 
 /** Organik kıyı fiyort/yarımada yarıçap modülatörü */
 function coastMod(theta, ph1, ph2, ph3) {
-  return 1.0 + 0.085 * Math.sin(3 * theta + ph1) + 0.055 * Math.cos(5 * theta + ph2) + 0.03 * Math.sin(7 * theta + ph3);
+  const [a, b, c] = STIL.kiyi || [0.085, 0.055, 0.03];
+  return 1.0 + a * Math.sin(3 * theta + ph1) + b * Math.cos(5 * theta + ph2) + c * Math.sin(7 * theta + ph3);
 }
 
 /** 44 kara tohumu (3 elips halkası) + 24 okyanus hayalet noktası + 4 dış köşe üretir */
@@ -451,7 +465,7 @@ function assignBiomes(zones, rng) {
     const j = Math.floor(rng() * (i + 1));
     [coreFree[i], coreFree[j]] = [coreFree[j], coreFree[i]];
   }
-  const coreDeck = ['rune', 'rune', 'lake_fish', 'lake_fish', 'mine', 'goblin', 'goblin', 'rune', 'mine', 'forest'];
+  const coreDeck = STIL.cekirdek || ['rune', 'rune', 'lake_fish', 'lake_fish', 'mine', 'goblin', 'goblin', 'rune', 'mine', 'forest'];
   for (let i = 0; i < coreFree.length; i++) {
     assigned[coreFree[i]] = coreDeck[i % coreDeck.length];
   }
@@ -463,7 +477,7 @@ function assignBiomes(zones, rng) {
     const j = Math.floor(rng() * (i + 1));
     [restFree[i], restFree[j]] = [restFree[j], restFree[i]];
   }
-  const midDeck = ['goblin', 'forest', 'fertile', 'mine', 'lake_fish', 'goblin', 'forest', 'plains', 'fertile', 'mine'];
+  const midDeck = STIL.orta || ['goblin', 'forest', 'fertile', 'mine', 'lake_fish', 'goblin', 'forest', 'plains', 'fertile', 'mine'];
   for (let i = 0; i < restFree.length; i++) {
     assigned[restFree[i]] = midDeck[i % midDeck.length];
   }
@@ -505,7 +519,7 @@ function assignRiversAndRoads(zones, edges, rng) {
 
   // 2) Kıta içinden kıyıya uzanan 2 estetik nehir kolu (bazı sınır kenarları nehir/köprü olur)
   const landEdges = edges.filter((e) => e.kind === 'land');
-  const riverQuota = Math.min(8, Math.floor(landEdges.length * 0.08));
+  const riverQuota = Math.min(8, Math.floor(landEdges.length * 0.08)) * (STIL.nehir || 1);
   let placed = 0;
   // Merkezden başlayıp komşu köşeleri izleyen nehir kenarları seç
   const coreEdges = landEdges.filter((e) => zones[e.zoneA].ring === 'core' || zones[e.zoneB].ring === 'core');
@@ -556,9 +570,10 @@ function assignRiversAndRoads(zones, edges, rng) {
  * Deterministik 44 bölgeli organik Voronoi kıta üretir.
  * @param {number} seed
  */
-function generateContinent(seed = 184920, players = 8) {
+function generateContinent(seed = 184920, players = 8, { mapId = null, stil = 'klasik' } = {}) {
   const L = getLayout(players);
   _useLayout(L);
+  STIL = MAP_STYLES[stil] || MAP_STYLES.klasik;
   const cleanSeed = (Number(seed) >>> 0) || 184920;
   const rng = mulberry32(cleanSeed);
   const sites = buildInitialSites(rng);
@@ -677,7 +692,8 @@ function generateContinent(seed = 184920, players = 8) {
     edges,
     roads,
     players: L.players,
-    mapId: L.mapId,
+    mapId: mapId || L.mapId,
+    ...(stil !== 'klasik' ? { stil, dag: STIL.dag ?? 1 } : {}),
   };
 }
 
@@ -697,6 +713,7 @@ module.exports = {
   SPAWN_ZONE_IDS: [0, 2, 4, 6, 8, 10, 12, 14],
   MAP_LAYOUTS,
   MAP_SIZES,
+  MAP_STYLES,
   getLayout,
   mulberry32,
   generateContinent,

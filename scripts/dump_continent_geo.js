@@ -10,6 +10,16 @@ const fs = require('fs');
 const path = require('path');
 const { generateContinent, getLayout } = require('../server/worldgen');
 
+const hi = process.argv.indexOf('--map');
+if (hi >= 0) {                                    // havuzdaki çeşit: node scripts/dump_continent_geo.js --map m6b
+  const m = require('../server/map_pool.json').find((x) => x.id === process.argv[hi + 1]);
+  if (!m) { console.error(`map_pool.json içinde yok: ${process.argv[hi + 1]}`); process.exit(1); }
+  const dir = path.join(__dirname, '..', 'art', '_tmp');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `continent_geo_${m.id}.json`), JSON.stringify(generateContinent(m.seed, m.players, { mapId: m.id, stil: m.stil })));
+  console.log(`${m.id}: seed ${m.seed}, stil ${m.stil}`);
+  process.exit(0);
+}
 const i = process.argv.indexOf('--players');
 const players = Number(i >= 0 ? process.argv[i + 1] : 6);
 const L = getLayout(players);

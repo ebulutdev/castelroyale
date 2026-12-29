@@ -5,7 +5,7 @@ _B = os.path.dirname(os.path.abspath(__file__)); _A = os.path.dirname(_B); sys.p
 AR = dict(x.split('=', 1) for x in sys.argv[sys.argv.index('--') + 1:] if '=' in x and not x.startswith('--'))
 _src = open(os.path.join(_A, 'build_assets.py'), encoding='utf-8').read().rstrip(); __file__ = os.path.join(_A, 'build_assets.py')
 exec(compile(_src[:-len('main()')], __file__, 'exec'))
-import kale, orgu as Q, cevre as CV, kurt, kamp, doga
+import kale, orgu as Q, cevre as CV, kaya_kitapligi as kurt_ini, kamp, doga
 from kfp import Kfp
 
 # model adı → oyundaki resim adı. Ön yüz ekranda sola-aşağı bakar (oyunun +gy yüzü): modelde −Y, burada 90° döner
@@ -43,7 +43,7 @@ def kar_mal():
 def ciz_kus(ad, klasor, yer=False, **q):
     """Bir binayı oyundaki ölçüde çizer; bağlantı noktalarını (ateş, baca, tepe) ekran kaydırması olarak döndürür"""
     col = new_coll('kus_' + ad); don = 0.0 if ad.startswith('wall') and ad[-2:] in kale.YON else YON
-    parca = ad in CV.PARCA; don = (KURT_YON if ad in ('k_totem', 'k_les', 'k_kemik') else 0.0) if parca else KURT_YON if ad in kurt.BUYUK else don; Y = kamp.kur(ad, col, 'mavi', don=don) if ad.startswith('kamp') else CV.kur(ad, col, don=don) if parca else (kurt if ad in kurt.BUYUK else kale).kur(ad, col, 'mavi', don=don, zemin=yer, govde=not yer, **q); yol = os.path.join(klasor, AD.get(ad, ad) + ('_yer' if yer else '') + '.png')
+    parca = ad in CV.PARCA; don = (KURT_YON if ad in ('k_totem', 'k_les', 'k_kemik') else 0.0) if parca else KURT_YON if ad in kurt_ini.BUYUK else don; Y = kamp.kur(ad, col, 'mavi', don=don) if ad.startswith('kamp') else CV.kur(ad, col, don=don) if parca else (kurt_ini if ad in kurt_ini.BUYUK else kale).kur(ad, col, 'mavi', don=don, zemin=yer, govde=not yer, **q); yol = os.path.join(klasor, AD.get(ad, ad) + ('_yer' if yer else '') + '.png')
     if not yer: isiklar(Y, col, don); nobetciler(ad, col, don)
     nokta = AR.get('nokta') == '1'          # resim çizilmez, yalnız bağlantı noktaları yenilenir
     info = render_view(yol, [col], (0.0, 0.0, 0.0), k=2.0, pad=14, emit_normal=True, render=not nokta)

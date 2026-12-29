@@ -30,3 +30,5 @@ export function loadPack(address) {
 
 /** Sahne kapanınca indirilen paketleri bellekten bırak */
 export const clearPacks = () => cache.clear();
+/** Eski haritanın paketleri (map_<id>.kfp ve mevsimleri); [._] sayesinde m8, m8b'yi silmez */
+export const dropPacks = (id) => { const re = new RegExp(`/map_${id}[._]`); for (const u of [...cache.keys()]) if (re.test(u)) cache.delete(u); };

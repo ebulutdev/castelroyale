@@ -7,7 +7,7 @@ import malzeme as M
 import orgu as Q
 import kale as K
 import cevre as CV
-import kurt as KU
+import kaya_kitapligi as KU
 from orgu import Yapi, Delik, duz, yuvarlak, talus, or_, kose, kemer, kapi, mazgal, konsol, sira_blok, kulah, besik, kirma, kiris, kalaslar, direk, boru, flama, sancak, mesale, blok, eksen, sirt, _bez, _donel, _oz, toprak, doseme, fici, sandik, odun, kaya, ot, ot_ser, cit, kazik, civi
 from kale import yuzler, kare, burc, burc_ust, pencere_ahsap, kalkancik, kalkan, _okluk, _ayakli_mesale, _mizraklik, _teker, _levha_kat, _baca
 from cevre import cuval, saman, balya

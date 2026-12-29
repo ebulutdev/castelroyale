@@ -537,15 +537,16 @@ async function upload(L, ctx) {
   scene.add(mesh);
   L.up = g;                    // hiç çizilmeyen görünümün tamponlarını da dropLook bırakabilsin
   let n = 0;
-  for (const x of [L.tint, L.mask, ...L.trees.buffers]) {
-    await nextFrame();
-    if (!group) return;
-    if (x.isTexture) { R.initTexture(x); continue; }
-    g.setAttribute('b' + n++, x);
-    const old = R.getRenderTarget();
-    R.setRenderTarget(target); R.render(scene, cam); R.setRenderTarget(old);
-  }
-  target.dispose();
+  try {
+    for (const x of [L.tint, L.mask, ...L.trees.buffers]) {
+      await nextFrame();
+      if (!group) return;
+      if (x.isTexture) { R.initTexture(x); continue; }
+      g.setAttribute('b' + n++, x);
+      const old = R.getRenderTarget();
+      R.setRenderTarget(target); R.render(scene, cam); R.setRenderTarget(old);
+    }
+  } finally { target.dispose(); mesh.material.dispose(); }
 }
 
 /** Görünümü değiştir: oyuncu içerideyse yavaşça, değilse hemen */

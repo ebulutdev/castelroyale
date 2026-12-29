@@ -17,6 +17,7 @@ import { renderEndSummary } from './endSummary.js';
 import { setupGuide, startGuide, updateGuide } from './guide.js';
 import { newsAttack, newsFall, newsZone, newsWolves, newsHeroDown, newsDoom, newsFpOnly, newsState, clearNews } from './news.js';
 import { bitkiYukle } from './bitki.js';
+import { dropPacks } from './fp/kfp.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -1527,14 +1528,18 @@ async function fetchMapMeta(mapId) {
     const r = await fetch(url);
     if (r.ok) meta = await r.json();
   } catch {}
-  if (meta && meta.worldW && store.continent?.mapId === mapId && meta.worldW !== store.continent.worldW) meta = null; // yanlış harita
-  store.continent3dByMap[mapId] = meta;
+  // Yanlış harita: boyu ya da seed'i tutmuyor (aynı boydaki çeşitlerin genişliği eşittir, onları seed ayırır)
+  const c = store.continent;
+  if (meta?.worldW && c?.mapId === mapId && (meta.worldW !== c.worldW || (c.seed && meta.seed !== c.seed))) meta = null;
+  if (meta) store.continent3dByMap[mapId] = meta;      // inmeyen meta saklanmaz: sonraki geçişte yeniden denenir
   return meta;
 }
 
 function ensureContinentMap(mapId) {
   if (mapId === store.mapId) return;      // aynı harita yeniden istendi: yoldaki yanıt geçerli kalır (sayı artarsa zemin hiç gelmez)
   const seq = ++mapLoadSeq;
+  dropPacks(store.mapId);                 // eski haritanın 3B paketi ve karo listesi bırakılır; görüntüleri switchContinentMap siler
+  delete store.continent3dByMap[store.mapId];
   // Eski haritanın görüntüsü yeni kıtanın altında bir an bile görünmesin: meta gelene kadar render'sız (okyanus + sınırlar)
   store.mapId = mapId;
   store.continent3d = null;

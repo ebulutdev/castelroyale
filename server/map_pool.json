@@ -1,0 +1,6 @@
+[
+  { "id": "m8b", "players": 8, "seed": 1348, "stil": "sirtlar" },
+  { "id": "m8c", "players": 8, "seed": 2774, "stil": "golluk" },
+  { "id": "m8d", "players": 8, "seed": 1509, "stil": "klasik" },
+  { "id": "m6b", "players": 6, "seed": 985,  "stil": "korfez" }
+]

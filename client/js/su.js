@@ -130,6 +130,7 @@ export class Su {
   async haritaAl(ad) {
     if (this.harita === ad) return;
     this.harita = ad; this.hazir = false;
+    this.map.set([0, 0, 1e-6, 1e-6]);                  // yenisi gelene dek her yer köşe noktasını okur (açık deniz): eski haritanın kıyısı görünmesin
     try {
       const p = await loadPack(`assets/fp/map_${ad}.kfp`), M = p.meta, { data } = await derinlik(p.get('height'), M);
       if (this.harita !== ad) return;
@@ -138,7 +139,10 @@ export class Su {
       this.der = this._doku(M.cols, M.rows, data, false);
       this.map.set([M.x0 - w / M.cols / 2, M.z0 - h / M.rows / 2, 1 / w, 1 / h]);
       this.hazir = true;
-    } catch (e) { console.warn('su derinliği:', e.message); }
+    } catch (e) {
+      console.warn('su derinliği:', e.message);
+      setTimeout(() => { if (this.harita === ad && !this.hazir) this.harita = null; }, 5000);      // guncelle() yeniden ister
+    }
   }
 
   /** Karede bir: hava, mevsim, dalganın kayması. night: 0..1, metrePx: ekran pikselinin boyu (m) */
