@@ -50,13 +50,15 @@ function ayniBicim(a, b) {
 }
 
 export default {
-  /** Sahipsiz bölgelerin arası: toprağa basılmış yumuşak koyu iz, üstünde parşömen renginde kesik çizgi. Maç boyunca değişmez. */
-  _drawSubtleZoneEdges(kenar) {
+  /** Sahipsiz bölgelerin arası: toprağa basılmış yumuşak koyu iz, üstünde parşömen renginde kesik çizgi. Maç boyunca değişmez.
+   *  lobi: ana ekranın ve odanın arkasındaki kıta; orada sınır bilgi değil süstür, daha ince ve açıktır */
+  _drawSubtleZoneEdges(kenar, lobi) {
     const ag = this.zoneEdgesGfx?.ag;
     if (!ag) return;
     ag.bosalt();
     ag.acik = 9; ag.donem = 15;
-    for (const [renk, alfa, en, kesik] of [[0x0a0d0c, 0.16, 6.4, 0], [0x0a0d0c, 0.34, 3.4, 0], [0xefe0b4, 0.62, 1.9, true]]) {
+    for (const [renk, alfa, en, kesik] of lobi ? [[0x0a0d0c, 0.10, 5.0, 0], [0x0a0d0c, 0.20, 2.7, 0], [0xefe0b4, 0.40, 1.4, true]]
+      : [[0x0a0d0c, 0.16, 6.4, 0], [0x0a0d0c, 0.34, 3.4, 0], [0xefe0b4, 0.62, 1.9, true]]) {
       ag.renk(renk, alfa);
       for (const e of kenar) if (e.b >= 0) ag.cizgi(e.yol, en, 0, null, 0, 0, kesik);
     }
@@ -120,7 +122,9 @@ export default {
       this._merkez?.clear();
       this._siyasetSurum = (this._siyasetSurum || 0) + 1;
       if (this._bicim && ayniBicim(this._bicim.c, c)) this._bicim.c = c;   // kıyı seçiminden maça geçiş: aynı harita, yeni nesne
-      else { this._bicim = bicimKur(c); this._drawSubtleZoneEdges(this._bicim.kenar); }
+      else { this._bicim = bicimKur(c); this._kenarLobi = null; }
+      const lobi = store.mode === 'landing' && !!store.showcase;
+      if (lobi !== this._kenarLobi) { this._kenarLobi = lobi; this._drawSubtleZoneEdges(this._bicim.kenar, lobi); }
       this._sinirKur(this._bicim, ag);
       this._stratejiKur();
     }

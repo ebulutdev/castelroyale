@@ -46,6 +46,52 @@ const overviewSrc = (season = 'spring', mapId = 'm8') => `assets/continent${mapI
 /** ?map=m8b: test ve yayın için harita sabitleme; boyu kimliğindedir. Havuzda yoksa sunucu yok sayar */
 const sabitHarita = () => { const id = new URLSearchParams(location.search).get('map'), n = Number(/^m(\d)[a-z]*$/.exec(id || '')?.[1]); return n ? { map: id, mapSize: n, maxPlayers: n } : {}; };
 const STIL_ADI = { klasik: 'Klasik', korfez: 'Körfez', sirtlar: 'Sırtlar', golluk: 'Göllük' };
+/** Harita adı kimliğinden: m8 Kıta I, m8b Kıta II … */
+const haritaAdi = (id) => { const h = /^m\d([a-z]?)$/.exec(id || '')?.[1]; return h === undefined ? 'Kıta' : `Kıta ${['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'][h ? h.charCodeAt(0) - 97 : 0] || h.toUpperCase()}`; };
+
+/**
+ * Genel bakış resmindeki pişmiş camgöbeği su, oyundaki canlı denizin tonuna çekilir (su.js de karoda aynı pikselleri değiştirir):
+ * çerçevenin zemini, kıyı suyu ve göller aynı denizdir. Kara, kaya ve kıyı köpüğü olduğu gibi kalır.
+ */
+function haritayiBoya(img, tuval) {
+  const w = tuval.width = 1024, h = tuval.height = Math.round((1024 * img.naturalHeight) / img.naturalWidth), g = tuval.getContext('2d', { willReadFrequently: true });
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(img, 0, 0, w, h);
+  const veri = g.getImageData(0, 0, w, h), d = veri.data;
+  for (let i = 0; i < d.length; i += 4) {
+    if (!d[i + 3]) continue;
+    const r = d[i], m = d[i + 1], b = d[i + 2], t = Math.min(1, Math.max(0, ((b - r) / Math.max(r, m, b, 10) - 0.30) / 0.15));
+    if (!t) continue;
+    const k = t * t * (3 - 2 * t), y = Math.min(1.7, 0.72 + (0.2126 * r + 0.7152 * m + 0.0722 * b) / 210);      // açık kıyı suyu biraz açık kalır
+    d[i] = r + (34 * y - r) * k; d[i + 1] = m + (57 * y - m) * k; d[i + 2] = b + (71 * y - b) * k;
+  }
+  g.putImageData(veri, 0, 0);
+}
+
+/** Salondaki harita kartı: resim inip boyanınca yumuşakça gelir. İnene dek (ve inmezse) eski harita değil "Harita yükleniyor" görünür */
+function haritaKarti() {
+  const img = h('img', { alt: 'Kıta haritası', decoding: 'async' }), tuval = h('canvas', { 'aria-hidden': 'true' }), ad = h('b'), bicim = h('span');
+  const el = h('div', { class: 'map-frame big' }, img, tuval, h('span', { class: 'map-bekle', role: 'status', text: 'Harita yükleniyor' }), h('div', { class: 'map-cap' }, ad, bicim));
+  let istenen = '', t = 0;
+  const iste = () => { img.removeAttribute('src'); img.src = istenen; };
+  img.addEventListener('load', () => {
+    if (img.getAttribute('src') !== istenen) return;               // geç inen eski harita
+    try { haritayiBoya(img, tuval); el.classList.remove('duz'); } catch { el.classList.add('duz'); }      // tuval kurulamazsa resmin kendisi
+    el.classList.add('hazir');
+  });
+  img.addEventListener('error', () => { clearTimeout(t); t = setTimeout(() => el.isConnected && !el.classList.contains('hazir') && iste(), 2500); });
+  return {
+    el,
+    goster(id, stil, mevsim) {
+      ad.textContent = haritaAdi(id); bicim.textContent = STIL_ADI[stil] || '';
+      const resim = overviewSrc(mevsim, id);
+      if (resim === istenen) return;
+      istenen = resim; clearTimeout(t); el.classList.remove('hazir');
+      iste();
+    },
+    birak() { clearTimeout(t); istenen = ''; },
+  };
+}
 const memberColor = (m, i) => m.color || FALLBACK_COLORS[i % FALLBACK_COLORS.length];
 
 function sealIcon(kind) {
@@ -297,10 +343,10 @@ const LobbyScreen = {
     const codeBtn = h('button', { type: 'button', class: 'invite-chip', title: 'Davet bağlantısını kopyala', onclick: copyInvite });
     el.querySelector('.parch-actions').append(codeBtn);
     const banner = h('div', { class: 'lobby-banner', role: 'status', 'aria-live': 'polite' });
-    const mapImg = h('img', { alt: 'Kıta haritası', decoding: 'async' });
+    const kart = haritaKarti();
     const settingsBox = h('div', { class: 'lobby-settings' });
     const chatSlot = h('div', { class: 'lobby-chat' });      // sohbet açılınca haritanın tam yerini alır
-    const left = h('div', { class: 'lobby-left' }, h('div', { class: 'lobby-map' }, h('div', { class: 'map-frame big' }, mapImg), chatSlot), settingsBox, banner);
+    const left = h('div', { class: 'lobby-left' }, h('div', { class: 'lobby-map' }, kart.el, chatSlot), settingsBox, banner);
     const roster = h('ol', { class: 'roster', 'aria-label': 'Oyuncular' });
     const readyBtn = inkBtn('HAZIRIM', { cls: 'ready-btn wide', hint: { pointer: 'F', gamepad: 'Ⓧ' }, onclick: () => toggleReady() });
     const leaveBtn = inkBtn('Ayrıl', { cls: 'ghost', onclick: () => confirmLeave() });
@@ -329,9 +375,7 @@ const LobbyScreen = {
     function render() {
       titleEl.textContent = cur.name;
       codeBtn.replaceChildren(h('small', { text: 'DAVET' }), h('b', { text: cur.inviteCode }));
-      const resim = overviewSrc(cur.season, cur.mapId);
-      if (mapImg.getAttribute('src') !== resim) mapImg.src = resim;
-      mapImg.title = STIL_ADI[cur.stil] || '';
+      kart.goster(cur.mapId, cur.stil, cur.season);
       el.querySelector('.roster-cnt').textContent = `${cur.members.length}/${cur.maxPlayers}`;
 
       roster.replaceChildren();
@@ -400,7 +444,7 @@ const LobbyScreen = {
       confirmBack: () => confirmLeave(),
       show() { setOverlay(true); ctx.store.lobbyUiScreen = 'lobby'; document.getElementById('app')?.classList.add('in-lobby'); if (!el.isConnected) mount(el); el.hidden = false; dockChat(chatSlot, el); render(); },
       hide() { el.hidden = true; },
-      destroy() { offReady(); dockChat(null); unmount(el); },
+      destroy() { offReady(); kart.birak(); dockChat(null); unmount(el); },
     };
   },
 };

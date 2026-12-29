@@ -1475,6 +1475,7 @@ function connectServer() {
 
   socket.on('continent:init', (payload) => applyContinentInit(payload, false));
   socket.on('continent:reconnect', (payload) => applyContinentInit(payload, true));
+  socket.on('lobby:kita', odaKitasi);
   socket.on('continent:slotUpdated', (ev) => {
     if (ev.continentId !== store.continentId) return;
     store.slots[ev.slotIndex] = ev.player.id;
@@ -1550,6 +1551,23 @@ function ensureContinentMap(mapId) {
     store.continent3d = meta;
     store.scene?.switchContinentMap(mapId);
   });
+}
+
+/**
+ * Parşömenin arkasındaki kıta, odanın haritasıdır: önizleme, arka plan ve başlayacak maç aynı yeri gösterir. Boy art arda değiştirilirken
+ * yalnız son istenen açılır. Odadan çıkınca vitrin (m8) auth yanıtıyla geri gelir (onGoHome).
+ */
+let kitaT = 0;
+function odaKitasi(p) {
+  clearTimeout(kitaT);
+  if (!p?.continent) return;
+  const ac = () => {
+    const l = store.lobby;
+    if (l?.id !== p.lobbyId || l.mapId !== p.mapId || (l.state !== 'lobby' && l.state !== 'countdown')) return;      // bu arada çıkıldı, harita değişti ya da sefer başladı
+    if (store.mode === 'landing' && store.continent?.mapId === p.mapId) return;
+    applyContinentInit({ continentId: `oda_${p.mapId}`, showcase: true, continent: p.continent, config: store.config }, false);
+  };
+  if (store.continent) kitaT = setTimeout(ac, 400); else ac();
 }
 
 /**

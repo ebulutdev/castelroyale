@@ -183,6 +183,56 @@ test('Tek oyuncu hazır: 20 sn (test: kısa) sonra botlar oyuncu gibi katılır,
   w.done();
 });
 
+test('Botlar geldikten sonra boy değişir: sığmayan bot çıkar, kalan yeniden hazır verir, sefer başlayabilir', async () => {
+  const w = makeWorld(), saved = { ...LOBBY_CFG };
+  Object.assign(LOBBY_CFG, { botJoinWaitMs: 20, botStaggerMs: 2, botStaggerJitterMs: 2, botReadyMs: 5, botReadyJitterMs: 5, countdownMs: 5000 });
+  try {
+    const A = w.player('Boy'), t = A.profile.token;
+    w.lobbies.create(A.profile, A.s, { botFill: true, mapSize: 6 });
+    const l = w.lobbies.current(t), hazir = () => l._bots().length === l.settings.mapSize - 1 && l._bots().every((b) => b.ready), bekle = async () => { for (let i = 0; i < 60 && !hazir(); i++) await wait(10); };
+    await bekle(); assert.ok(hazir(), '6 kişilik oda doldu');
+    for (const n of [2, 8, 3]) {
+      assert.ok(l.updateSettings(t, { mapSize: n }).ok, `${n} kişilik`);
+      assert.ok(l.members.size <= n);
+      await bekle(); assert.ok(hazir(), `${n} kişilikte botlar yeniden hazır`);
+      assert.strictEqual(l.state, 'lobby', 'insan hazır değilken başlamaz');
+    }
+    l.setReady(t, true); await wait(1);
+    for (let i = 0; i < 200 && l.state === 'lobby'; i++) await wait(10);
+    assert.strictEqual(l.state, 'countdown');
+  } finally { Object.assign(LOBBY_CFG, saved); w.done(); }
+});
+
+test('50 oda: odanın gösterdiği harita, arkasına giden kıta ve başlayan maçın haritası aynıdır; oda açıkken harita değişmez', () => {
+  const w = makeWorld(), boylar = [2, 3, 6, 8], cikan = new Set();
+  try {
+    for (let i = 0; i < 50; i++) {
+      const A = w.player(`Oda${i}`), n = boylar[i % 4], r = w.lobbies.create(A.profile, A.s, { mapSize: boylar[(i + 1) % 4], botFill: true });
+      assert.ok(r.ok, r.error);
+      const l = w.lobbies.current(A.profile.token), kita = () => A.last('lobby:kita');
+      assert.strictEqual(kita().mapId, r.lobby.mapId, 'odaya girince kıta gelir');
+      assert.ok(l.updateSettings(A.profile.token, { mapSize: n }).ok);
+      const goster = l.summary(), gelen = A.s._got.filter((g) => g.ev === 'lobby:kita').length;
+      assert.match(goster.mapId, new RegExp(`^m${n}[a-z]*$`));
+      // Harita dışındaki ayarlar ve hazır onayı haritayı değiştirmez, kıta yeniden gönderilmez
+      l.updateSettings(A.profile.token, { duration: 'short' }); l.updateSettings(A.profile.token, { name: 'Yeni ad' }); l.setReady(A.profile.token, true);
+      assert.strictEqual(l.summary().mapId, goster.mapId);
+      assert.strictEqual(A.s._got.filter((g) => g.ev === 'lobby:kita').length, gelen);
+      l.state = 'countdown'; l._enterDeploy();
+      const c = l.continent.continent, init = A.last('continent:init').continent;
+      for (const [ad, x] of [['arka plan', kita().continent], ['maç', c], ['istemciye giden', init]]) {
+        assert.strictEqual(x.mapId, goster.mapId, ad);
+        assert.strictEqual(x.seed, l.map.seed, ad);
+        assert.deepStrictEqual(x.spawnZoneIds, c.spawnZoneIds, ad);
+      }
+      assert.strictEqual(kita().continent.zones.length, c.zones.length);
+      cikan.add(goster.mapId);
+      w.lobbies.remove(l);
+    }
+    assert.ok(boylar.every((n) => cikan.has(`m${n}`) || [...cikan].some((id) => id.startsWith(`m${n}`))));
+  } finally { w.done(); }
+});
+
 test('Aylık sıralama: maç ödülü aylık puana yazılır, çift sayılmaz, sayfalanır, token sızmaz', () => {
   const { createDb } = require('../db');
   const d = createDb(':memory:');

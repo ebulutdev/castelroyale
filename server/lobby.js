@@ -5,8 +5,8 @@
 // • Node tek iş parçacıklıdır: socket olayları sırayla işlenir. Kıyı ayırma (pickSlot) kontrolü ve ataması
 //   aynı senkron fonksiyonda ve arada await olmadan yapılır, bu yüzden iki oyuncu aynı kıyıyı alamaz.
 const crypto = require('crypto');
-const { MAP_SIZES } = require('./worldgen');
-const { Torba, haritaBul } = require('./map_pool');
+const { MAP_SIZES, generateContinent } = require('./worldgen');
+const { Torba, haritaBul, tazele } = require('./map_pool');
 
 const LOBBY_CFG = {
   maxLobbies: 200,
@@ -111,6 +111,13 @@ class Lobby {
 
   /** Sıradaki maçın haritası: sabitlenmişse o, değilse torbadan (server/map_pool.js) */
   _haritaCek() { this.map = this.manager.torba.cek(this.settings.mapSize, this._torbaKim, this.settings.map); }
+
+  /** Odanın kıtası (sınırlar, kıyılar): istemci parşömenin arkasında oynanacak haritayı gösterir. Yalnız harita değişince ya da üye gelince gider. */
+  _kitaGonder(token = null) {
+    if (this.state !== 'lobby' && this.state !== 'countdown') return;
+    const paket = { lobbyId: this.id, mapId: this.map.id, continent: kitaBicimi(this.map) };
+    for (const m of token ? [this.members.get(token)] : this.members.values()) if (m?.socketId && m.connected) this.manager.io.to(m.socketId).emit('lobby:kita', paket);
+  }
 
   // ---------- ayarlar
   _sanitizeSettings(s = {}, hostNick = 'Lord') {
@@ -231,6 +238,22 @@ class Lobby {
     }
     // Son botun hazırı sonrası emniyet: gerekirse kilidi aç
     this._setTimer('bot:done', at + LOBBY_CFG.botReadyMs + LOBBY_CFG.botReadyJitterMs + 1500, () => { this.botsFilling = false; this._evaluateStart(); this.changed(); });
+  }
+
+  /** Kural değişince botlar insanı bekletmez: yeni haritaya sığmayan çıkar, kalan az sonra yeniden hazır verir, boş kıyılar yine dolar */
+  _botlariUydur() {
+    if (!this.settings.botFill) return this._purgeBots();
+    const bots = this._bots();
+    if (!bots.length && !this.botsFilling) return;
+    this._clearBotTimers();
+    for (const b of bots.splice(Math.max(0, this.settings.maxPlayers - this._humans().length))) this.members.delete(b.token);
+    bots.forEach((b, i) => this._setTimer(`bot:y${i}`, LOBBY_CFG.botReadyMs + crypto.randomInt(0, LOBBY_CFG.botReadyJitterMs + 1), () => {
+      if (this.state !== 'lobby') return;
+      b.ready = true;
+      this._evaluateStart();
+      this.changed();
+    }));
+    this._spawnBots(true);
   }
 
   // ---------- üyelik
@@ -364,7 +387,7 @@ class Lobby {
     if (token !== this.hostToken) return { error: 'Yalnız sunucu sahibi ayarları değiştirebilir.' };
     if (this.state !== 'lobby') return { error: 'Sefer başladıktan sonra ayarlar değişmez.' };
     const next = this._sanitizeSettings({ ...this.settings, ...patch }, this.members.get(token)?.nickname);
-    if (next.maxPlayers < this.members.size) return { error: 'Oyuncu sınırı içerideki oyuncu sayısından az olamaz.' };
+    if (next.maxPlayers < this._humans().length) return { error: 'Oyuncu sınırı içerideki oyuncu sayısından az olamaz.' };
     const rulesChanged = ['duration', 'botFill', 'mapSize'].some((k) => next[k] !== this.settings[k]);
     const mapChanged = next.mapSize !== this.settings.mapSize || next.map !== this.settings.map;
     this.settings = next;
@@ -377,10 +400,12 @@ class Lobby {
     }
     if (rulesChanged) {
       for (const m of this.members.values()) m.ready = false;
+      this._botlariUydur();
       this.manager.toast(this, 'Sunucu kuralları değişti, hazır onayları sıfırlandı.');
     }
     this.touchHost();
     this.changed();
+    if (mapChanged) this._kitaGonder();
     return { ok: true };
   }
 
@@ -543,7 +568,8 @@ class Lobby {
   returnToLobby(token) {
     const m = this.members.get(token);
     if (!m) return { error: 'Bu sunucuda değilsin.' };
-    if (this.state === 'ended') {
+    const yeniHarita = this.state === 'ended';
+    if (yeniHarita) {
       this._clearTimer('ended');
       this.manager._disposeContinent(this);
       this._haritaCek();                 // her maç başka haritada
@@ -559,6 +585,7 @@ class Lobby {
     m.ready = false;
     this._armBotTimer();
     this.changed();
+    if (yeniHarita) this._kitaGonder();
     return { ok: true };
   }
 
@@ -632,6 +659,13 @@ class Lobby {
   }
 }
 
+// Kıta tohumdan üretilir, hep aynıdır: harita başına bir kez (~4 ms). Yalnız gönderilir, maç kendi kopyasını kurar
+const kitalar = new Map();
+const kitaBicimi = (m) => {
+  if (!kitalar.has(m.id)) kitalar.set(m.id, generateContinent(m.seed, m.players, { mapId: m.id, stil: m.stil }));
+  return kitalar.get(m.id);
+};
+
 class LobbyManager {
   /** @param io socket.io Server · @param blitz BlitzManager */
   constructor(io, blitz) {
@@ -648,6 +682,7 @@ class LobbyManager {
     this._afkTimer = setInterval(() => {
       const n = Date.now();
       for (const l of this.lobbies.values()) l.tickAfk(n);
+      tazele(n);                          // yeni çizilen harita: en sık 30 sn'de bir, arka planda
     }, 1000);
     this._listTimer.unref?.();
     this._afkTimer.unref?.();
@@ -715,6 +750,7 @@ class LobbyManager {
     this.byToken.set(profile.token, l.id);
     socket.join(`lobby:${l.id}`);
     socket.data.lobbyId = l.id;
+    l._kitaGonder(profile.token);
     // Sefer zaten sürüyorsa (yeniden bağlanma) kıta odasına da kat
     if ((l.state === 'deploy' || l.state === 'running' || l.state === 'ended') && l.continent) {
       socket.join(l.continent.roomName);

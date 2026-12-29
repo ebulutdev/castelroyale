@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { Torba, eksikler, havuz, haritaBul, LISTE, MEVSIMLER, engelYolu } = require('../map_pool');
+const { Torba, eksikler, havuz, haritaBul, kayitKur, LISTE, MEVSIMLER, engelYolu } = require('../map_pool');
 const { generateContinent, MAP_STYLES } = require('../worldgen');
 const { BlitzManager } = require('../blitz');
 const { LobbyManager } = require('../lobby');
@@ -51,6 +51,67 @@ test('eksik, boş ya da başka seed\'e ait dosyası olan harita havuza giremez',
     yaz('fp/map_m6z.kfp'); meta(8);
     assert.strictEqual(bak().length, 1, 'başka seed');
   } finally { fs.rmSync(kok, { recursive: true, force: true }); }
+});
+
+/** Geçici klasörde eksiksiz bir çeşit çizer; haric'te adı geçen dosyalar yazılmaz. Dosyalar bir dakika önce yazılmış görünür */
+function cizim(kok, m, haric = []) {
+  const eski = new Date(Date.now() - 60_000);
+  const yaz = (yol, s = 'x') => { const p = path.join(kok, yol); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, s); fs.utimesSync(p, eski, eski); };
+  const k = `continent_${m.id}`, resim = (s) => ({ overview: `assets/${k}/${s}_o.webp`, overviewSmall: `assets/${k}/${s}_os.webp`, tiles: [{ file: `assets/${k}/${s}_0.webp` }], mid: { tiles: [{ file: `assets/${k}/${s}_m0.webp` }] } });
+  const hepsi = ['engel.json', ...[`map_${m.id}.kfp`, `set_${m.id}.json`, `bitki_${m.id}.json`, ...MEVSIMLER.flatMap((s) => [`map_${m.id}_${s}.kfp`, `map_${m.id}_${s}.webp`])].map((f) => `fp/${f}`),
+    ...MEVSIMLER.flatMap((s) => ['o', 'os', '0', 'm0'].map((e) => `${k}/${s}_${e}.webp`))];
+  for (const f of hepsi) if (!haric.includes(f)) yaz(f);
+  if (!haric.includes('meta')) yaz(`${k}/meta.json`, JSON.stringify({ seed: m.seed, seasons: Object.fromEntries(MEVSIMLER.map((s) => [s, resim(s)])) }));
+  return yaz;
+}
+
+test('tazele: sonradan tamamlanan harita havuza girer ve ilk çıkar; yarım ya da hâlâ yazılan harita girmez; en sık 30 sn', async () => {
+  const kok = fs.mkdtempSync(path.join(os.tmpdir(), 'harita_')), m = { id: 'm6y', players: 6, seed: 7, stil: 'klasik' }, son = 'continent_m6y/winter_m0.webp', log = console.log;
+  const asil = { id: 'm6', players: 6 }, tara = () => { t0 += 31_000; return k.tazele(t0); };
+  let t0 = Date.now(), k;
+  console.log = () => {};
+  try {
+    const yaz = cizim(kok, m, [son]);
+    k = kayitKur([m], kok, () => path.join(kok, 'engel.json'));
+    const torba = new Torba((n) => [asil, ...k.hazir.filter((x) => x.players === n)], k.katilan);
+    assert.deepStrictEqual(k.hazir, []);
+    assert.strictEqual(torba.cek(6, 'ali').id, 'm6');
+    assert.strictEqual(k.tazele(t0 + 5_000), null, '30 sn dolmadan diske bakılmaz');
+    await tara();
+    assert.deepStrictEqual(k.hazir, [], 'tek karosu eksik harita girmez');
+    // Son karo yazılıyor: dosya dolu ama tazedir
+    fs.writeFileSync(path.join(kok, son), 'x'); fs.utimesSync(path.join(kok, son), new Date(t0 + 30_000), new Date(t0 + 30_000));
+    await tara();
+    assert.deepStrictEqual(k.hazir, [], 'hâlâ çizilen harita girmez');
+    yaz(son);
+    const oda = torba.cek(6, 'ali').id;
+    assert.strictEqual(oda, 'm6', 'harita bitse de yeniden bakılana dek havuz aynıdır');
+    await tara();
+    assert.deepStrictEqual(k.hazir.map((x) => x.id), ['m6y']); assert.deepStrictEqual(k.eksik.get('m6y'), []);
+    assert.strictEqual(torba.cek(6, 'ali').id, 'm6y', 'eski torbada ilk sıraya geçer');
+    for (let i = 0; i < 20; i++) assert.strictEqual(torba.cek(6, `yeni${i}`).id, 'm6y', 'yeni torbada da ilk çıkar');
+    const cikan = Array.from({ length: 20 }, () => torba.cek(6, 'ali').id);
+    for (let i = 1; i < 20; i++) assert.notStrictEqual(cikan[i], cikan[i - 1]);
+    assert.strictEqual(torba.cek(6, 'ali', 'm6').id, 'm6', 'sabitlenen harita öne geçmez, yerini korur');
+    fs.rmSync(path.join(kok, son));
+    assert.strictEqual(tara(), null, 'hazır haritaya yeniden bakılmaz');
+    assert.strictEqual(k.hazir.length, 1);
+  } finally { console.log = log; fs.rmSync(kok, { recursive: true, force: true }); }
+});
+
+test('tazele: başka tohum, bozuk meta ve boş dosya da girmez', async () => {
+  const log = console.log; console.log = () => {};
+  try {
+    for (const boz of [(y) => y('continent_m6y/meta.json', '{"seed":7,"seas'), (y) => y('continent_m6y/meta.json', '{"seed":8,"seasons":{}}'), (y) => y('fp/map_m6y.kfp', ''), (y) => y('engel.json', '')]) {
+      const kok = fs.mkdtempSync(path.join(os.tmpdir(), 'harita_')), m = { id: 'm6y', players: 6, seed: 7, stil: 'klasik' };
+      try {
+        boz(cizim(kok, m));
+        const k = kayitKur([m], kok, () => path.join(kok, 'engel.json'));
+        await k.tazele(Date.now() + 31_000);
+        assert.deepStrictEqual(k.hazir, [], String(boz));
+      } finally { fs.rmSync(kok, { recursive: true, force: true }); }
+    }
+  } finally { console.log = log; }
 });
 
 test('havuz asıl haritayla başlar, yalnız eksiksiz çeşitleri sunar', () => {
