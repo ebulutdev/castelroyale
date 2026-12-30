@@ -162,7 +162,6 @@ function kahramanYukle() {
   return (gorselIsi ||= (async () => {
     if (!el.getAttribute('src')) el.src = gorselAdres || G.kahraman;
     await el.decode().catch(() => {});
-    if (!el.naturalWidth && el.src !== G.yedek) { el.src = G.yedek; await el.decode().catch(() => {}); }
   })());
 }
 const kahramanGoster = () => kahramanYukle().then(() => { $('landingBattleWrap')?.classList.add('kahramanli'); });

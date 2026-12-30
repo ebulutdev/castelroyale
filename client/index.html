@@ -13,7 +13,7 @@
   <script>
     (function () {
       var d = document, k = d.documentElement, c = navigator.connection || {}, al = function (a) { try { return localStorage.getItem(a); } catch (e) { return null; } };
-      var G = window.__giris = { surum: '5', yedek: 'assets/video/intro_poster.webp' };
+      var G = window.__giris = { surum: '5' };
       G.gordu = al('vg_film') === G.surum;
       G.yavas = !!c.saveData || /2g|3g/.test(c.effectiveType || '');      // downlink yeni profilde hep ~1,5 görünür, ölçüt olmaz
       if (al('vg_sade') === '1') k.setAttribute('data-sade', '');
@@ -84,7 +84,7 @@
     <div class="kadraj">
       <img id="girisIlk" alt="" decoding="sync">
       <video id="landingBattleBg" muted playsinline disablepictureinpicture disableremoteplayback preload="auto" tabindex="-1"></video>
-      <img id="girisKahraman" alt="" decoding="async" data-isik="0.62,0.78">
+      <img id="girisKahraman" alt="" decoding="async" data-isik="0.60,0.67">
     </div>
     <canvas id="landingFxCanvas"></canvas>
     <div class="battle-scrim"></div>
@@ -102,9 +102,8 @@
       var G = window.__giris, v = document.getElementById('landingBattleBg'), i = document.getElementById('girisIlk');
       if (matchMedia('(pointer: coarse)').matches) document.getElementById('girisGec').textContent = 'Geçmek için dokun';
       if (!G.film) { v.remove(); i.remove(); return; }
-      i.onerror = function () { i.onerror = null; i.src = G.yedek; };
       i.src = 'assets/video/acilis_ilk.webp';
-      [['acilis.av1.mp4', 'video/mp4; codecs="av01.0.08M.08"'], ['acilis.h264.mp4', 'video/mp4; codecs="avc1.640028"'], ['intro_battle.mp4', 'video/mp4']].forEach(function (k) {
+      [['acilis.av1.mp4', 'video/mp4; codecs="av01.0.08M.10"'], ['acilis.h264.mp4', 'video/mp4; codecs="avc1.640029"']].forEach(function (k) {
         var s = document.createElement('source'); s.type = k[1]; s.src = 'assets/video/' + k[0]; v.appendChild(s);
       });
       if (!document.hidden) v.play().catch(function () {});      // karar ve hata: js/acilis.js
