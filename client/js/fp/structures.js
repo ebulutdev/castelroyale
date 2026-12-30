@@ -564,7 +564,8 @@ function onState(st) {
   if (push?.narrow) narrow = push.narrow;
 
   const C = cevre(ctx, st);
-  if (C.v !== cevreV || fresh) syncItems(C, players);
+  const sade = ctx.quality.tier === 'eco', cv = C.v * 2 + (sade ? 1 : 0);
+  if (cv !== cevreV || fresh) syncItems(C, players, cv, sade);
   const dens = st.wolfDens;
   if (dens) for (let i = 0; i < dens.length; i++) if (!C.gizli.has(dens[i].z)) moved = syncDen(dens[i], now, push) || moved;
   const traps = players?.[me]?.traps;
@@ -604,12 +605,13 @@ function setHp(r, hp, mhp, now) {
   if (dmg !== r.damage) { r.damage = dmg; touch(r); }
 }
 
-let cevreV = -1;
+let cevreV = -1;          // listenin sürümü × 2 + sade mi: kademe değişince eşya yeniden eşlenir
 /** Çevre eşyası (fıçı, araba, çalı, leş…): kuşbakışındaki listenin aynısı. Kaydı yalnız görüntüdür: kod 0, çarpışması yok */
-function syncItems(C, players) {
-  cevreV = C.v;
+function syncItems(C, players, cv, sade) {
+  cevreV = cv;
   for (const e of C.liste) {
     if (e.ad[0] === 'y' && !e.ad.startsWith('y_ot')) continue;          // zemin yaması: yamalar.js
+    if (sade && e.k > 1) continue;                                      // gelişen bölgenin ek bitkisi: en düşük kademede çizilmez
     const id = `${e.ad}:${e.x.toFixed(2)},${e.z.toFixed(2)}`;
     let r = recs.get(id);
     if (!r) { r = newRec(id); place(r, e.ad, e.x, e.z, 1, 0); r.seed = hash(r.idx * 7 + 3); r.code = 0; }

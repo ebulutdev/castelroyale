@@ -281,5 +281,5 @@ Kalanlar: ekran kartı olmayan bilgisayarda 8 kişilik kış gecesinde zoom; 6 k
 - **Tek model:** yapı, asker, at, kurt ve süs iki bakışta aynı Blender modelindendir (`art/gorsel/`, `art/units/paket.py`). Birini değiştiren ötekini de yeniden üretir.
 - **Işık ve son görüntü:** `client/js/fp/son.js`; kuralları `client/js/fp/SOZLESME.md` §14.
 - **Eklem kuralı:** bilek en çok 48°, ön kol dönmesi en çok 85°; basan ayak 5 mm'den, silah elde 1 mm'den çok kaymaz (`docs/GORSEL_15_AJAN.md` §4).
-- **Canlı bölge:** bölge kademesi (1–5) istemcide hesaplanır (`client/js/imar.js`, sunucu alanı yok); yol ağı `client/js/cevre.js`. Yeni bina eski yolu silmez (`server/test/cevre_yol.test.js`).
+- **Canlı bölge:** bölge kademesi (1–5) istemcide hesaplanır (`client/js/imar.js`, sunucu alanı yok); yol ağı `client/js/cevre.js`. Yeni bina eski yolu silmez (`server/test/cevre_yol.test.js`). Gelişen bölgenin fazladan bitkisi (`k > 1`) eco ve min kademede iki bakışta da çizilmez.
 - **Kan:** en yüksek doz bugünkü `Tam`'dır, artırılmaz.

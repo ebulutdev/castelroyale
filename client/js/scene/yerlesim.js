@@ -19,8 +19,8 @@ function kimlik(ad, gx, gy) {
   return (n * 262144 + Math.round(gx * 100) + 131072) * 262144 + Math.round(gy * 100) + 131072;
 }
 
-/** Görüş penceresinde mi; bölge süsü uzaktan da görünür */
-const gorunur = (o, g) => (o._sus ? !g.ac || (o.x >= g.x0 - 260 && o.x <= g.x1 + 260 && o.y >= g.y0 - 260 && o.y <= g.y1 + 260) : g.ac && o.x >= g.x0 && o.x <= g.x1 && o.y >= g.y0 && o.y <= g.y1);
+/** Görüş penceresinde mi; bölge süsü uzaktan da görünür. Gelişen bölgenin ek bitkisi zayıf kademede (g.sade) çizilmez */
+const gorunur = (o, g) => (o._ek && g.sade ? false : o._sus ? !g.ac || (o.x >= g.x0 - 260 && o.x <= g.x1 + 260 && o.y >= g.y0 - 260 && o.y <= g.y1 + 260) : g.ac && o.x >= g.x0 && o.x <= g.x1 && o.y >= g.y0 && o.y <= g.y1);
 
 export default {
   /** Yapılar değişti: listeyi az sonra yenile. Süren iş varsa önce o biter: ardı kesilmeyen değişiklik listeyi yarım bırakmaz */
@@ -40,11 +40,13 @@ export default {
       const son = performance.now() + DILIM;
       do if (this._cevreIsi.next().done) { this._cevreIsi = null; break; } while (this._cevreHemen || performance.now() < son);
     }
+    const sade = this.power?.tier === 'eco' || this.power?.tier === 'min';
     if (this._degirmen?.length) {
-      const n = this.power?.tier === 'eco' || this.power?.tier === 'min' ? 0 : Math.floor(performance.now() * 0.001 * KANAT) % 12;
+      const n = sade ? 0 : Math.floor(performance.now() * 0.001 * KANAT) % 12;
       if (n !== this._kanat) { this._kanat = n; for (const o of this._degirmen) if (o.visible) o.setFrame(`degirmen_${n}`, false, false); }
     }
-    const cam = this.cameras.main, v = cam.worldView, ac = cam.zoom >= YAKIN, g = this._cevreGor || (this._cevreGor = { ac: false, x0: 0, x1: 0, y0: 0, y1: 0 });
+    const cam = this.cameras.main, v = cam.worldView, ac = cam.zoom >= YAKIN, g = this._cevreGor || (this._cevreGor = { ac: false, sade: false, x0: 0, x1: 0, y0: 0, y1: 0 });
+    if (sade !== g.sade) { g.sade = sade; g.yeni = true; }
     if (ac === g.ac && (!ac || (v.x >= g.x0 && v.right <= g.x1 && v.y >= g.y0 && v.bottom <= g.y1 && g.x1 - g.x0 < v.width * 1.5 + 480)) && !g.yeni) return;
     const px = 160 + v.width * 0.08, py = 160 + v.height * 0.08;
     g.ac = ac; g.yeni = false; g.x0 = v.x - px; g.x1 = v.right + px; g.y0 = v.y - py; g.y1 = v.bottom + py;
@@ -112,7 +114,7 @@ export default {
       if (var_) { var_._tur = tur; if (var_._sahip !== sahip) this._applyFx(var_, var_._sahip = sahip, FX_YER); continue; }          // bölge el değiştirdi: eşya yeni sahibinin renginde
       const p = iso(e.gx, e.gy), o = this._cevreResim(ad, p.x, p.y, yer ? YER_DERIN : 1000 + (e.gx + e.gy) * 10 + 1.5, e.f);
       this._applyFx(o, o._sahip = sahip, yer ? FX_ZEMIN : FX_YER);
-      o._tur = tur;
+      o._tur = tur; o._ek = e.k > 1 && (!yer || ad.startsWith('y_ot'));
       this._cevreGoster(o, ilk);
       C.set(key, o);
       yield;

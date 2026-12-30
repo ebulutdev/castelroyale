@@ -38,7 +38,7 @@ export function cevre(ctx, st) {
   son.gizli = new Set(inler.filter((n) => S.some((s) => Math.hypot(s.gx - n.gx, s.gy - n.gy) < 2.6)).map((n) => n.id));      // harabenin üstüne karakol kurulmuş
   const sus = susler(ctx.store.continent?.zones, (z) => { const x = lx2x(z.cx), y = ly2z(z.cy); return [(x + y) * R2, (y - x) * R2]; }), L = yerlesim(S, engel, inler, bolge, sus, ctx.store.bitki, yolBellek(ctx)), P = ctx.store.manifest?.cevre?.f;
   son.kalkan = sus.filter((u) => !L.some((e) => e.sus && e.gx === u.gx && e.gy === u.gy)).map((u) => ({ x: grid2x(u.gx, u.gy), z: grid2z(u.gx, u.gy), r: u.r }));
-  son.liste = L.filter((e) => !e.sus).map((e) => ({ ad: parcaAdi(e, e.ad[0] === 'y' ? yama : P), x: grid2x(e.gx, e.gy), z: grid2z(e.gx, e.gy), ownerId: e.ownerId, f: e.f }));
+  son.liste = L.filter((e) => !e.sus).map((e) => ({ ad: parcaAdi(e, e.ad[0] === 'y' ? yama : P), x: grid2x(e.gx, e.gy), z: grid2z(e.gx, e.gy), ownerId: e.ownerId, f: e.f, k: e.k }));
   son.yer = [...inler.map((n) => ({ ad: n.olu ? 'yer_den_ruined' : 'yer_den', x: n.x, z: n.z })),
     ...S.filter((s) => s.code === 99 || SAVUNMA[s.code]).map((s) => ({ ad: s.code === 99 ? `yer_tower_${Math.min(5, Math.max(1, s.level || 1))}` : `yer_${SAVUNMA[s.code]}`, x: grid2x(s.gx, s.gy), z: grid2z(s.gx, s.gy) })),
     ...S.filter((s) => s.code >= 11 && s.code <= 17).map((s) => ({ ad: kampYeri(s), x: grid2x(s.gx + 0.5, s.gy + 0.5), z: grid2z(s.gx + 0.5, s.gy + 0.5) }))];
