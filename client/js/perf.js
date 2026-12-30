@@ -168,7 +168,7 @@ export class PowerManager {
     this._last = 0; this._mode = '';
     this._n = this._sum = this._cpu = this._miss = 0; this._min = Infinity;
     this._bad = 0; this._good = 0; this._need = HOLD_MS;
-    this._raisedAt = -1e9; this._calibUntil = 0;
+    this._raisedAt = -1e9; this._calib = 0;            // _calib: ilk ölçümlerin kalan süresi; o sırada çıkış çabuktur
     this._trial = null; this._prepUntil = 0;
     this._graceUntil = performance.now() + 1500;
 
@@ -212,16 +212,18 @@ export class PowerManager {
       const cores = navigator.hardwareConcurrency || 8;
       c = cores <= 2 ? 2 : cores <= 4 ? 1 : 0;
       if (IS_MOBILE) { g = Math.max(g, 1); c = Math.max(c, 1); }
+      const ilk = c;
       let s = null;
       try { s = JSON.parse(read(AUTO_KEY)); } catch {}
-      // Güçlü kart hep en üstten başlar: geçen oturumda başka bir program yormuş olabilir. Kartın adı işlemciyi anlatmaz: onun ölçümü geçerlidir
+      // Güçlü kart hep en üstten başlar: geçen oturumda başka bir program yormuş olabilir. İşlemcinin kaydı da aynı sebeple şişmiş
+      // olabilir: en çok bir kademe aşağıdan başlanır; gerçekten yavaşsa _judge birkaç saniyede yine indirir, göz modu da oradan başlar
       const ayni = s?.gpu === this.gpuName;
-      if (ayni) c = s.c | 0;
+      if (ayni) c = this.strong && cores > 4 ? Math.min(s.c | 0, ilk + 1) : s.c | 0;
       if (ayni && !this.strong) { g = s.g | 0; this._fpG = s.fg | 0; this._fpC = s.fc | 0; }
-      else { this._fpG = g; this._fpC = c; }
+      else { this._fpG = g; this._fpC = ilk; }
     }
     this._bad = this._good = 0; this._need = HOLD_MS; this._trial = null;
-    this._calibUntil = performance.now() + 15000;
+    this._calib = 15000;
     this._apply(g, c, true);
     this._restart(1500);
   }
@@ -264,6 +266,10 @@ export class PowerManager {
 
   get auto() { return this.choice === 'auto'; }
 
+  /** Kademe oynarken de değişebilir mi (elle Orta ve Yüksek seçilince sabittir); en üst sınırı enUst */
+  get gezer() { return this.choice === 'auto' || this.choice === 'eco'; }
+  get enUst() { return this._lo; }
+
   _save() {
     if (this.choice === 'auto') write(AUTO_KEY, JSON.stringify({ gpu: this.gpuName, g: this._g, c: this._c, fg: this._fpG, fc: this._fpC }));
   }
@@ -296,7 +302,8 @@ export class PowerManager {
   }
 
   _judge(now, ms, avg, missed, steady, gKnown) {
-    const cpu = this.cpuMs, gpu = this.gpuMs;
+    const cpu = this.cpuMs, gpu = this.gpuMs, ilk = this._calib > 0;
+    this._calib -= ms;                                                 // yükleme süresi değil, ölçülen süre sayılır
     // Kart boştayken yük işlemcidedir: kartın adının güçlü olması orada bir şey söylemez, zayıf bilgisayar gibi hızlı inilir
     const islemci = gKnown && gpu < avg * 0.35 && (cpu > avg * 0.35 || cpu > 12), strong = this.strong && !islemci;
     // Tek takılma pencerenin çoğunu oluşturamaz: karelerin yarısına yakını kaçmalı. Yük bütçeye dayanmışsa dörtte biri yeter (işlemcide 10 ms: tarayıcının kendi işi de bir o kadar tutar)
@@ -327,7 +334,7 @@ export class PowerManager {
       // En alt kademe görüntüden çok şey götürür: yalnız 30 kare/sn'nin altında
       if (avg < 33) { g = Math.min(g, Math.max(2, this._g)); c = Math.min(c, Math.max(2, this._c)); }
       if (now - this._raisedAt < 40000) this._need = Math.min(1800000, this._need * 4);   // yükseltme tutmadı
-      this._calibUntil = 0;
+      this._calib = 0;
       if (!this._apply(g, c) && (gKnown || !this._apply(g + 1, c + 1))) return;   // eksen dipte; ölçülemiyorsa ötekini dene
       this._save();
       this._restart(600);
@@ -341,7 +348,7 @@ export class PowerManager {
     const cOk = this._c > this._lo && cpu * 1.35 < 9;
     if (missed > 0.08 || !(gOk || cOk) || (gKnown && gpu > 12) || cpu > 10) { this._good = 0; return; }
     this._good += ms;
-    if (this._good < (now < this._calibUntil ? 2400 : this.strong ? this._need * 0.5 : this._need)) return;
+    if (this._good < (ilk ? 2400 : this.strong ? this._need * 0.5 : this._need)) return;
     this._good = 0;
     this._raisedAt = now;
     if (this._apply(this._g - (gOk ? 1 : 0), this._c - (cOk ? 1 : 0))) { this._save(); this._restart(800); }

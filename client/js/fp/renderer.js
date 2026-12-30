@@ -7,6 +7,7 @@
 //  * Güneş: stage.sun (tek gölge veren ışık). sky.js yalnız stage.sunDir (güneşe doğru birim yön), sun.color, sun.intensity yazar.
 //  * Kalite: stage.quality hep aynı nesnedir; değişince quality.version artar. İki eksen vardır (perf.js): g ekran kartı, c işlemci.
 //    quality.tier üç değerlidir ('high' | 'balanced' | 'eco'); en alt kademede 'eco' kalır ve quality.min = true olur.
+//    quality.gTier yalnız ekran kartı ekseni: model ve doku ayrıntısı bunu ve unitHiDist, unitFarDist, yapiDist, kartDist (m) değerlerini okur; bu dördü her karede okunmalı, oynarken yavaşça kayar.
 //  * En yüksek kademede (GPU[0].son) son.js'in katmanları eklenir: temas gölgesi, 60 m'ye uzak gölge, hava ışığı. stage.son.ayar ile kapatılabilir.
 //    stage.post'taki ao, huzme, alev (ateş pusu), ates (8 × x y z güç), alan ve odak (dalışta alan derinliği) ile golge, isik, kont, siyah (renk eğrisi) onlarındır.
 //  * Son işlem ayarı: stage.post = { vignette, saturation, bloom, blur (0..1 hız bulanıklığı), hurt (0..1 kızıl kenar),
@@ -28,16 +29,27 @@ const GPU = [
   { px: 1.0e6,  out: 2.1e6, samples: 0, bloom: false, shadowSize: 0,    radius: 0,  minScale: 0.65 },
   { px: 0.42e6, out: 0.42e6, samples: 0, bloom: false, shadowSize: 0,   radius: 0,  minScale: 0.6 },
 ];
-// İki eksenin kötüsü. every: gölge kaç karede bir yenilenir (calm: kamera dururken); unitFarDist: birlikler bu mesafeden sonra
-// sade ağla; shadowDist: gerçek gölge veren birliklerin sınırı (sonrası yer dairesi)
+// İki eksenin kötüsü: ne kadar çok şeyin toplanıp çizildiği (ikisini de yorar). every: gölge kaç karede bir yenilenir (calm: kamera dururken);
+// shadowDist: gerçek gölge veren birliklerin sınırı (sonrası yer dairesi)
 const WORLD = [
-  { every: 1, calm: 2, grass: 1,    drawDist: 170, unitHiDist: 20, unitFarDist: 42, shadowDist: 27 },
-  { every: 2, calm: 3, grass: 0.55, drawDist: 120, unitHiDist: 12, unitFarDist: 28, shadowDist: 19 },
-  { every: 4, calm: 6, grass: 0.2,  drawDist: 80,  unitHiDist: 7,  unitFarDist: 15, shadowDist: 11 },
-  { every: 6, calm: 9, grass: 0.06, drawDist: 58,  unitHiDist: 4,  unitFarDist: 9,  shadowDist: 7 },
+  { every: 1, calm: 2, grass: 1,    drawDist: 170, shadowDist: 27 },
+  { every: 2, calm: 3, grass: 0.55, drawDist: 120, shadowDist: 19 },
+  { every: 4, calm: 6, grass: 0.2,  drawDist: 80,  shadowDist: 11 },
+  { every: 6, calm: 9, grass: 0.06, drawDist: 58,  shadowDist: 7 },
 ];
+// Model ayrıntısı yalnız ekran kartı eksenindedir: aynı örnek sayısı başka ağla çizilir, işlemciye yükü yoktur. Metre:
+// unitHiDist en ayrıntılı birlik, unitFarDist sonrası sade birlik; yapiDist sonrası sade yapı; kartDist ağaçta yaprak kartlarının sınırı
+const MODEL = [
+  { unitHiDist: 20, unitFarDist: 42, yapiDist: 30, kartDist: 46 },
+  { unitHiDist: 14, unitFarDist: 30, yapiDist: 24, kartDist: 30 },
+  { unitHiDist: 9,  unitFarDist: 24, yapiDist: 18, kartDist: 16 },
+  { unitHiDist: 6,  unitFarDist: 18, yapiDist: 14, kartDist: 0 },
+];
+// Hafifleme bunların altına indiremez (kademenin kendi değeri daha küçükse o geçerlidir): sade model yakında göze batar
+const MODEL_MIN = { unitHiDist: 6, unitFarDist: 18, yapiDist: 14, kartDist: 14 };
 // Kademe içi hafifleme (en çok 3 adım): gölgelendirici çeşidi değişmez, takılma olmaz
 const RELIEF = { max: 3, grass: 0.55, dist: 0.85, units: 0.8 };
+const MODEL_AD = Object.keys(MODEL_MIN);
 const STEP = 0.08;             // uyarlamalı çözünürlüğün tek adımı
 const RING = 512;
 
@@ -175,7 +187,7 @@ export function createStage({ hudParent }) {
   scene.add(sun, sun.target);
   const sunDir = new THREE.Vector3(-0.45, 0.72, 0.52).normalize();
 
-  const quality = { tier: '', min: false, pixelRatio: 1, shadows: true, shadowSize: 0, grass: 1, drawDist: 0, unitHiDist: 0, unitFarDist: 0, shadowDist: 0, version: 0 };
+  const quality = { tier: '', gTier: '', min: false, pixelRatio: 1, shadows: true, shadowSize: 0, grass: 1, drawDist: 0, unitHiDist: 0, unitFarDist: 0, yapiDist: 0, kartDist: 0, shadowDist: 0, version: 0 };
   const post = { vignette: 0.34, saturation: 1.08, bloom: 0.55, blur: 0, hurt: 0, flash: 0, fade: 0, shock: 0, shockR: 0, shockX: 0.5, shockY: 0.5 };
   Object.assign(post, { ao: 0.9, huzme: 0, alev: 0, ates: new Float32Array(32), alan: 0, odak: 10,
     golge: new THREE.Vector3(0.965, 0.99, 1.05), isik: new THREE.Vector3(1.025, 1, 0.965), kont: 0, siyah: 0 });
@@ -211,9 +223,10 @@ export function createStage({ hudParent }) {
   const finalSon = pass(FINAL, Object.assign({}, final.uniforms, son.u), { defines: { SON: 1 } });
   const derinlik = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType);
 
-  let prof = GPU[0], world = WORLD[0], gLevel = 0, cLevel = 0;
+  let prof = GPU[0], world = WORLD[0], model = MODEL[0], gLevel = 0, cLevel = 0;
   let visible = false, firstFrame = false, lost = false, sizeDirty = true, warming = false, prewarmed = false;
-  let relief = 0, shadowAge = 0;                // hafifleme adımı; son gölgeden beri geçen kare
+  let relief = 0, incelik = 0, shadowAge = 0;   // hafifleme adımı (dünya, model); son gölgeden beri geçen kare
+  const varis = { ...MODEL[0] };                // model mesafelerinin varacağı değerler
   const shadowEye = new Float32Array(6);        // son gölgenin çizildiği kamera: konum + bakış
   let scale = 1, w = 1, h = 1, frame = 0;        // scale: uyarlamalı oran; w, h: gerçek çizim boyutu
   let keepPx = 0;                               // kademe değişiminde korunacak piksel sayısı
@@ -256,14 +269,22 @@ export function createStage({ hudParent }) {
     applyViewport();
   }
 
-  /** Mesafe, çimen ve birlik ayrıntısı: kademenin değerleri × hafifleme */
-  function applyRelief(n) {
-    relief = n;
-    const d = RELIEF.dist ** n, u = RELIEF.units ** n;
+  /** Mesafe, çimen ve model ayrıntısı: kademenin değerleri × hafifleme. Model adımı (m) yalnız ekran kartı zorlanınca büyür */
+  function applyRelief(n, m) {
+    relief = n; incelik = m;
+    const d = RELIEF.dist ** n, u = RELIEF.units ** m;
     quality.grass = world.grass * RELIEF.grass ** n; quality.drawDist = world.drawDist * d;
-    quality.unitHiDist = world.unitHiDist * u; quality.unitFarDist = world.unitFarDist * u;
+    for (const k of MODEL_AD) { varis[k] = Math.max(Math.min(model[k], MODEL_MIN[k]), model[k] * u); if (!visible) quality[k] = varis[k]; }
     quality.shadowDist = prof.shadowSize ? world.shadowDist * d : 0;
     quality.version++;
+  }
+
+  /** Oynarken model mesafeleri yeni değerine birkaç saniyede kayar: bütün sahne aynı karede başka modele geçmez. version değişmez, her karede okunur */
+  function kaydir(dt) {
+    for (let i = 0; i < MODEL_AD.length; i++) {
+      const k = MODEL_AD[i], a = quality[k], b = varis[k];
+      if (a !== b) quality[k] = Math.abs(b - a) < 0.1 ? b : a + (b - a) * (1 - Math.exp(-dt * (b < a ? 3 : 1.2)));
+    }
   }
 
   /** Düzeyleri uygula. Çizilen piksel sayısı sıçramasın diye çözünürlük oranı yeni kademeye çevrilir (keep). */
@@ -271,11 +292,11 @@ export function createStage({ hudParent }) {
     const x = Math.max(g, c);
     keepPx = keep ? w * h : 0;
     gLevel = g; cLevel = c;
-    prof = GPU[g]; world = WORLD[x];
-    quality.tier = TIERS[Math.min(2, x)]; quality.min = x > 2;
+    prof = GPU[g]; world = WORLD[x]; model = MODEL[g];
+    quality.tier = TIERS[Math.min(2, x)]; quality.min = x > 2; quality.gTier = TIERS[Math.min(2, g)];
     quality.shadows = prof.shadowSize > 0;
     quality.shadowSize = prof.shadowSize;
-    applyRelief(0);
+    applyRelief(0, 0);
     renderer.shadowMap.enabled = sun.castShadow = quality.shadows;
     if (quality.shadows && sun.shadow.mapSize.x !== prof.shadowSize) {
       sun.shadow.mapSize.set(prof.shadowSize, prof.shadowSize);
@@ -299,7 +320,10 @@ export function createStage({ hudParent }) {
     const shadows = GPU[g].shadowSize > 0, tier = TIERS[Math.min(2, Math.max(g, c))];
     if (!visible || !prewarmed || lost) { wanted = null; applyLevels(g, c, keep); warmAgain(); return; }
     const mine = wanted = { g, c };
-    if (keep) { scale = prof.minScale; applyRelief(RELIEF.max); applyViewport(); }   // derleme sürerken hemen hafifle
+    if (keep && (g > gLevel || c > cLevel)) {      // inerken: derleme sürerken hemen hafifle
+      if (g > gLevel) scale = prof.minScale;
+      applyRelief(RELIEF.max, g > gLevel ? RELIEF.max : incelik); applyViewport();
+    }
     // Kare zaten yüzlerce ms ise dilim de büyür: yoksa geçiş onlarca kare sürerdi
     const breathe = slicer(clamp(stats.p50 * 0.25, 4, 150)), done = new Set();
     for (const o of drawables()) {
@@ -319,6 +343,7 @@ export function createStage({ hudParent }) {
       await breathe();
       if (wanted !== mine || lost) return;
     }
+    if (GPU[g].son && !prof.son) compileQuads(GPU[g]);               // üst kademenin tam ekran geçişleri de ilk karesinden önce
     await compiled();
     if (wanted !== mine) return;
     wanted = null;
@@ -395,8 +420,20 @@ export function createStage({ hudParent }) {
     get g() { return gLevel; }, get c() { return cLevel; }, get relief() { return relief; },
     get scale() { return scale; }, get minScale() { return prof.minScale; },
     get strong() { return !!power?.strong; },
+    get bekliyor() { return !!wanted; },
     setScale(s) { scale = clamp(s, prof.minScale, 1); applyViewport(); },
-    lighten() { applyRelief(relief + 1); },
+    /** kart: yük ekran kartında (model ayrıntısı da iner; işlemciye faydası yoktur) */
+    lighten(kart) { applyRelief(relief + 1, incelik + (kart ? 1 : 0)); },
+    ease() { applyRelief(relief - 1, Math.max(0, incelik - 1)); },
+    /** Uzun süre rahat: oynarken bir kademe çık (yeni çeşitler arka planda derlenir) */
+    raise(dg, dc) {
+      if (!power?.gezer || wanted) return false;
+      const g = Math.max(Math.min(gLevel, power.enUst), gLevel - dg), c = Math.max(Math.min(cLevel, power.enUst), cLevel - dc);
+      if (g === gLevel && c === cLevel) return false;
+      setLevels(g, c, true);
+      power.saveFpLevels(g, c);
+      return true;
+    },
     /** Otomatik kademe açıksa düzey iner; oyuncu kademeyi sabitlediyse yalnız çözünürlük ve hafifleme oynar */
     drop(dg, dc) {
       const hi = power && !power.auto && power.choice !== 'eco' ? -1 : 3;
@@ -411,8 +448,11 @@ export function createStage({ hudParent }) {
 
   const shockOn = () => quality.tier !== 'eco' && !tuner.tight;
 
+  let golgeV = -1;
   function draw() {
     if (sizeDirty) resize();
+    if (visible) kaydir(fp.dt);
+    if (golgeV !== quality.version) { golgeV = quality.version; splitDepthMaterials(); }   // kademeyle gölge vermeye başlayan ağ (zemin)
     renderer.info.reset();
     camera.updateMatrixWorld();
     if (quality.shadows && shadowDue()) { placeSun(); renderer.shadowMap.needsUpdate = true; }
@@ -449,9 +489,9 @@ export function createStage({ hudParent }) {
   }
   /** Örnekli / iskeletli ağ aynı malzemenin ayrı bir gölgelendirici çeşididir */
   const matKey = (o) => `${[].concat(o.material).map((m) => m.uuid)}|${!!o.isInstancedMesh}|${!!o.instanceColor}|${!!o.isSkinnedMesh}|${o.receiveShadow}`;
-  function compileQuads() {
-    for (const [m, rt] of [[final, null], [lite, null], [down, bloomRt[0]], [up, bloomRt[0]], ...son.gecisler(), ...(son.acik ? [[finalSon, null]] : [])]) {
-      if (lost || (rt && !prof.bloom)) continue;
+  function compileQuads(p = prof) {
+    for (const [m, rt] of [[final, null], [lite, null], [down, bloomRt[0]], [up, bloomRt[0]], ...son.gecisler(!!p.son), ...(p.son ? [[finalSon, null]] : [])]) {
+      if (lost || (rt && !p.bloom)) continue;
       quad.material = m;
       renderer.setRenderTarget(rt);
       renderer.compile(quad, quadCam);
@@ -633,6 +673,7 @@ export function createStage({ hudParent }) {
     show() {
       if (visible) return;
       visible = true; firstFrame = true;
+      Object.assign(quality, varis);
       hudRoot.style.visibility = 'visible';
       splitDepthMaterials();
       stats.resume(); tuner.reset(); gpu.drop(); shadowAge = 99;   // ilk karede gölge taze olsun
@@ -690,6 +731,8 @@ export function createStage({ hudParent }) {
  *  * Ekran kartı ağırsa çözünürlük iner; en altta da yetmiyorsa kademe (gölge, kenar yumuşatma, parlama). Yük bütçenin katlarıysa
  *    adım adım inmeden kademe düşer.
  *  * İşlemci ağırsa önce hafifleme (çimen, uzaklık, birlik ayrıntısı), sonra kademe.
+ *  * Uzun süre rahat geçerse önce hafifleme geri alınır, sonra bir kademe çıkılır (önce işlemci). Çıkış tutmazsa hemen geri inilir ve
+ *    sonraki deneme dört kat geç yapılır.
  *  * Küçültmenin işe yarayıp yaramadığı denetlenir: süre kısalmadıysa yük pikselde değildir (üçgen sayısı, başka program), eski
  *    çözünürlüğe dönülür ve hafifletilir. Ekran kartı süresi ölçülemiyorsa 3 adım beklenir: dikey eşitlemede tek adım çoğu
  *    zaman bir sonraki yenilemeye yetişmez.
@@ -703,15 +746,21 @@ function createTuner(o) {
   let fill = true;                                     // çözünürlük işe yarıyor mu
   let calm = 0, rough = 0;                             // girişten beri rahat ve zor geçen süre
   let tight = false;                                   // ekran kartı bütçeyi aşıyor: hava bükülmesi çizilmez
+  let rahat = 0, gerek = 25000, cikis = null, sonCikis = -1e9;    // aralıksız rahat süre, çıkış için gereken; izlenen çıkış
+  const dus = (dg, dc) => {
+    if (!o.drop(dg, dc)) return false;
+    if (clock - sonCikis < 180000) gerek = Math.min(1800000, gerek * 2);     // çıkılan kademe savaşta tutmadı
+    return true;
+  };
   const change = (s) => { over = under = 0; o.setScale(s); };
   const clear = () => { n = sum = miss = cpuSum = 0; };
   return {
     /** Giriş boyunca en üst çözünürlükte, hafifletmeden ve bol payla oynandı mı */
-    get roomy() { return calm > 25000 && rough === 0 && o.scale > 0.99 && o.relief === 0; },
+    get roomy() { return calm > gerek && rough === 0 && o.scale > 0.99 && o.relief === 0; },
     get tight() { return tight; },
     /** Kademe değişti: süren hesabı bırak */
-    settle() { clear(); long = over = under = floor = busy = from = 0; grew = false; fill = true; rough++; },
-    reset() { this.settle(); calm = rough = 0; tight = false; },
+    settle() { clear(); long = over = under = floor = busy = from = rahat = 0; grew = false; fill = true; rough++; },
+    reset() { this.settle(); calm = rough = 0; tight = false; cikis = null; },
     sample(dt, cpu, gpu) {
       if (dt > 250) { if (++long < 2) return; } else long = 0;
       // En alt kademede hedef 30 kare: 60 için görüntüyü daha da ezmek oyunu okunmaz yapar
@@ -733,26 +782,40 @@ function createTuner(o) {
       under = idle ? under + 1 : 0;
       busy = cpuBound ? busy + 1 : 0;
       if (under > 1) grew = false;                           // büyütülen çözünürlük tutuyor
-      if (missed < 0.06 && cpuAvg < 7 && (!known || ms < 7)) calm += span; else if (slow || cpuBound) rough++;
+      const iyi = missed < 0.06 && cpuAvg < 7 && (!known || ms < 7);
+      if (iyi) { calm += span; rahat += span; } else if (slow || cpuBound) { rough++; rahat = 0; }
+
+      if (o.bekliyor) { if (cikis) cikis.an = clock; }                // yeni kademe daha derleniyor
+      else if (cikis && clock - cikis.an > 40000) cikis = null;       // tuttu
+      else if (cikis && (busy > 1 || over > 1)) {                     // tutmadı: geri in, bir daha uzun süre deneme
+        const e = cikis;
+        cikis = null; rahat = 0; gerek = Math.min(1800000, gerek * 4);
+        if (e.dg || e.dc ? o.drop(e.dg, e.dc) : o.relief < RELIEF.max && (o.lighten(over > 1), true)) return;
+      } else if (iyi && o.relief > 0 && rahat > gerek * 0.4) { rahat = 0; cikis = { an: clock, dg: 0, dc: 0 }; o.ease(); return; }
+      else if (iyi && o.relief === 0 && s > 0.99 && rahat > gerek && avg < Math.max(22, refresh * 1.15)) {
+        const hedef = clamp(refresh, 8.3, 16.7) * 0.8;               // üst kademenin yükü de rahat sığmalı
+        const dc = o.c > 0 && cpuAvg * 1.35 < hedef && (!known || ms * 1.4 < hedef) ? 1 : 0, dg = !dc && o.g > 0 && (known ? ms * 1.8 < hedef : missed < 0.02) ? 1 : 0;
+        if ((dc || dg) && o.raise(dg, dc)) { rahat = 0; cikis = { an: clock, dg, dc }; sonCikis = clock; return; }
+      }
 
       // Yük bütçenin katları: çözünürlükle kapanmaz. Güçlü kartta bu başka bir programın işidir, kademeye dokunma
-      if (known && heavy > 2 && over >= 2 && !o.strong && o.drop(heavy > 9 ? 3 : heavy > 4 ? 2 : 1, 0)) return;
+      if (known && heavy > 2 && over >= 2 && !o.strong && dus(heavy > 9 ? 3 : heavy > 4 ? 2 : 1, 0)) return;
       if (busy >= (o.strong ? 6 : 2)) {
         busy = 0;
-        if (o.relief < RELIEF.max && avg < 40) o.lighten(); else if (!o.drop(0, 1) && o.relief < RELIEF.max) o.lighten();
+        if (o.relief < RELIEF.max && avg < 40) o.lighten(false); else if (!dus(0, 1) && o.relief < RELIEF.max) o.lighten(false);
         return;
       }
       const cost = known ? ms : avg, cut = from ? 1 - (s / from) ** 2 : 0;      // cut: denemede atılan piksel payı
       if (from && (!slow || cost < fromCost * (known ? 1 - cut * 0.35 : 0.94))) from = 0;          // küçültme işe yaradı
       else if (from && (steps >= (known ? 2 : 3) || atFloor)) {                                      // yaramadı
         holdUntil = clock + (wait = Math.min(120000, wait * 2)); change(o.g > 2 ? Math.min(from, 0.8) : from); from = 0; fill = !known;
-        if (o.relief < RELIEF.max) o.lighten();
+        if (o.relief < RELIEF.max) o.lighten(true);
         return;
       }
       if (!known && grew && over) { holdUntil = clock + (wait = Math.min(120000, wait * 2)); grew = false; change(s - STEP); return; }   // büyütme tutmadı
       if (!known && clock < holdUntil) return;
       floor = over && (atFloor || !fill) && (!known || ms > base * 0.9) ? floor + 1 : 0;
-      if (floor >= (o.strong ? 8 : 2)) { floor = 0; if (o.drop(1, 0)) return; if (o.relief < RELIEF.max) o.lighten(); return; }
+      if (floor >= (o.strong ? 8 : 2)) { floor = 0; if (dus(1, 0)) return; if (o.relief < RELIEF.max) o.lighten(true); return; }
       if (over >= (o.strong ? 4 : 2) && !atFloor && fill) {
         if (!from) { from = s; fromCost = cost; steps = 0; }
         steps++; grew = false;

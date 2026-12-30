@@ -184,9 +184,9 @@ void grass() {
 `;
 
 const TREE_VERT = /* glsl */`
-attribute vec4 aLeaf;   // salınım ağırlığı, evre, yaprak mı, üstünde yaprak kümesi var mı
+attribute vec4 aLeaf;   // salınım ağırlığı, evre, yaprak mı, üstünde yaprak kümesi var mı (0 yok; 0,5..1: var, dalın dibinden ucuna)
 uniform float uCardFar;
-varying vec3 vRest; varying float vLeaf, vThin, vPhase;
+varying vec3 vRest; varying float vLeaf, vThin, vPhase; varying vec2 vKaba;      // vKaba: yaprak kümesi olmayan yüzeyin payı, dalın ucu
 ${WIND}
 vec3 sway(vec3 p) {
   float g = gustAt(p.xz), ph = aLeaf.y * 6.283;
@@ -222,6 +222,23 @@ const DETAIL = /* glsl */`
 }
 `;
 
+// Yaprak kümesi çizilmeyen (uzak ya da zayıf kademe) ağaç: düz yüzey öbek öbek koyulaşır, dal uçları ve dış çizgi diş diş olur
+const KABA = /* glsl */`
+if (vKaba.x > 0.01) {
+  vec3 qn = abs(cross(dFdx(vRest), dFdy(vRest)));
+  vec2 uvK = qn.y > max(qn.x, qn.z) ? vRest.xz : qn.x > qn.z ? vRest.zy : vRest.xy;
+  float igne = step(0.004, vKaba.y);
+  vec3 k1 = texture2D(uNoise, uvK * mix(vec2(0.85), vec2(1.5, 0.55), igne)).rgb, k2 = texture2D(uNoise, uvK * mix(vec2(2.1), vec2(3.4, 1.3), igne) + 0.37).rgb;
+  float obek = smoothstep(mix(0.4, 0.34, igne), mix(0.6, 0.68, igne), k1.b * 0.5 + k2.g * 0.5), dis = clamp((0.6 * k2.r + 0.4 * k1.g - 0.5) * 3.0 + 0.5, 0.0, 1.0);
+  float bak = dot(normalize(vNormal), normalize(vViewPosition));
+  if (vKaba.x > 0.5 && (vKaba.y > 0.80 + 0.25 * dis || bak < 0.44 * dis - 0.06)) discard;
+  vec3 ham = diffuseColor.rgb;
+  float kar = smoothstep(0.62, 0.8, min(ham.r, min(ham.g, ham.b)) / max(max(ham.r, max(ham.g, ham.b)), 0.001));       // karlı çam: öbeklerin arası koyu yeşil
+  vec3 dip = mix(ham * mix(vec3(0.30, 0.38, 0.34), vec3(0.42, 0.48, 0.44), igne), vec3(0.045, 0.075, 0.055), kar * 0.85), uc = ham * mix(vec3(1.08, 1.02, 0.88), vec3(1.4), kar);
+  diffuseColor.rgb = mix(ham, mix(dip, uc, obek), vKaba.x);
+}
+`;
+
 /** Göze yaklaşan ağaç açılır: gövde piksel piksel, yaprak yüzeyi yaprak iriliğinde deliklerle. Yaprak kümeleri köşe
  *  gölgelendiricisinde teker teker çekilir. Böylece ağacın içinden geçerken önü görünür. */
 const CLOSE = /* glsl */`
@@ -244,11 +261,11 @@ function makeTreeSet() {
     Object.assign(sh.uniforms, U, { uKeep: { value: keep } });
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>\n${TREE_VERT}${SRGB}`)
-      .replace('#include <color_vertex>', 'float dEye = distance(position, cameraPosition); vec3 baked = lin(color); vColor = vec4(aLeaf.z > 0.5 ? under(baked, aLeaf.w * (1.0 - smoothstep(uCardFar * 0.62, uCardFar, dEye)) * smoothstep(2.2, 4.2, dEye)) : stone(baked), 1.0);')
+      .replace('#include <color_vertex>', 'float dEye = distance(position, cameraPosition); vec3 baked = lin(color); float kume = step(0.25, aLeaf.w), uzak = smoothstep(uCardFar * 0.62, uCardFar, dEye); vKaba = vec2(aLeaf.z * mix(1.0, uzak, kume), kume * max(0.0, aLeaf.w * 2.0 - 1.0)); vColor = vec4(aLeaf.z > 0.5 ? under(baked, kume * (1.0 - uzak) * smoothstep(2.2, 4.2, dEye)) : stone(baked), 1.0);')
       .replace('#include <begin_vertex>', 'vec3 transformed = sway(position); vRest = position; vLeaf = aLeaf.z; vThin = aLeaf.z * 0.45; vPhase = aLeaf.y;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D uNoise, uRock; uniform vec2 uKeep; varying vec3 vRest; varying float vLeaf, vThin, vPhase;')
-      .replace('#include <color_fragment>', `${KEEP}${CLOSE}#include <color_fragment>\n${DETAIL}`);
+      .replace('#include <common>', '#include <common>\nuniform sampler2D uNoise, uRock; uniform vec2 uKeep; varying vec3 vRest; varying float vLeaf, vThin, vPhase; varying vec2 vKaba;')
+      .replace('#include <color_fragment>', `${KEEP}${CLOSE}#include <color_fragment>\n${DETAIL}${KABA}`);
     leafLight(sh);
   };
   tree.customProgramCacheKey = () => 'fpTree';
@@ -597,7 +614,7 @@ function cullTrees(list, cx, cz, far) {
   for (let i = 0; i < list.length; i++) {
     const c = list[i], d = hypot(c.x - cx, c.z - cz) - c.r;
     c.mesh.visible = d < far;
-    if (c.cards) c.cards.visible = d < cardFar;
+    if (c.cards) c.cards.visible = cardFar > 0 && d < cardFar;
   }
 }
 
@@ -613,8 +630,6 @@ function applyTier(ctx) {
     R.out = r.out1 * ringScale;
     R.geo.setDrawRange(0, R.ends[Math.min(R.ends.length, Math.ceil(R.ends.length * dens)) - 1]);
   }
-  cardFar = q.tier === 'high' ? 46 : q.tier === 'balanced' ? 30 : 0;
-  U.uCardFar.value = Math.max(1, cardFar);
 }
 
 export default {
@@ -703,6 +718,7 @@ export default {
     updateTrample();
     placeCells(cam);
     // Dalışta kamera yüksekken görüş uzar
+    cardFar = ctx.quality.kartDist; U.uCardFar.value = Math.max(1, cardFar);      // oynarken yavaşça kayar: her karede okunur
     const cx = cam.position.x, cz = cam.position.z, far = ctx.quality.drawDist + Math.max(0, cam.position.y - 3) * 6;
     cullTrees(look.trees.chunks, cx, cz, far);
     if (prev) cullTrees(prev.trees.chunks, cx, cz, far);

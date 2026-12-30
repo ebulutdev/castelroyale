@@ -252,8 +252,8 @@ export function createSon({ renderer, camera, sun, sunDir, post, blit }) {
       blit(hava, havaRt[0]);
       blit(havaBul, havaRt[1]);
     },
-    /** Isıtma: [malzeme, hedef] çiftleri */
-    gecisler: () => (acik ? [[ao, aoRt[0]], [bul, aoRt[1]], [hava, havaRt[0]], [havaBul, havaRt[1]]] : []),
+    /** Isıtma: [malzeme, hedef] çiftleri; hep: üst kademeye çıkmadan önce, daha kapalıyken */
+    gecisler: (hep = acik) => (hep ? [[ao, aoRt[0]], [bul, aoRt[1]], [hava, havaRt[0]], [havaBul, havaRt[1]]] : []),
     dispose() {
       renderer.shadowMap.render = ciz;
       for (const r of [...aoRt, ...havaRt, golge.map]) r.dispose();

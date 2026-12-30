@@ -281,7 +281,29 @@ function buildTrees(map, pack, season) {
       cards: P.length ? { pos: new Float32Array(P), dir: new Int8Array(D), nrm: new Int8Array(N), col: new Uint8Array(C) } : null,
     });
   }
-  return { list, pos: pos.slice(), nrm: nrm.slice(), col: col.slice(), leaf, idx: sorted, chunks };
+  return { list, pos: pos.slice(), ...shade(), leaf, idx: sorted, chunks };
+
+  /** Yaprak kümesi çizilmeyen ağaç düz koni gibi durmasın: dal dipleri ve alt yüzler koyu, uçlar açık; yönler taca doğru yumuşar;
+   *  her ağacın tonu biraz başka. Dal ucu leaf'in 4. kanalına yazılır (128: dip, 255: uç). */
+  function shade() {
+    const N = nrm.slice(), C = col.slice(), T = list.length, top = new Float32Array(T).fill(-99), mid = new Float32Array(T), mn = new Uint32Array(T);
+    for (let i = 0; i < n; i++) { const t = cTree[comp[i]]; if (t < 0 || !leafy[comp[i]]) continue; const y = pos[i * 3 + 1]; if (y > top[t]) top[t] = y; mid[t] += y; mn[t]++; }
+    for (let i = 0; i < n; i++) {
+      const c = comp[i], t = cTree[c];
+      if (t < 0 || !leafy[c]) continue;
+      const o = i * 3, s = list[t][2], pine = pines[t], fx = nrm[o] / 127, fy = nrm[o + 1] / 127, fz = nrm[o + 2] / 127;
+      const dx = pos[o] - list[t][0], dz = pos[o + 2] - list[t][1], r = hypot(dx, dz) || 1, cy = mid[t] / mn[t], up = clamp((pos[o + 1] - ground[t]) / Math.max(0.1, top[t] - ground[t]), 0, 1);
+      const rim = pine ? clamp((r / Math.max(cR[c], 0.02 * s) - 0.12) / 0.88, 0, 1) : 0, ton = leaf[i * 4 + 1] / 255, alt = fy < -0.15 ? 0.6 : 1;
+      let vx, vy, vz;
+      if (pine) { vx = dx / r; vy = 0.45; vz = dz / r; } else { const dy = pos[o + 1] - cy, l = hypot(r, dy) || 1; vx = dx / l; vy = dy / l + 0.2; vz = dz / l; }
+      const a = pine ? 0.7 : 0.55, b = fy < -0.15 ? 0.25 : 1 - a * 0.35, x = fx * a + vx * b, y = fy * a + vy * b, z = fz * a + vz * b, l = Math.sqrt(x * x + y * y + z * z) || 1;
+      N[o] = x / l * 127; N[o + 1] = y / l * 127; N[o + 2] = z / l * 127;
+      const k = (pine ? 0.56 + 0.56 * rim : 0.7 + 0.42 * up) * (0.86 + 0.16 * up) * alt * (0.9 + 0.2 * ((ton * 7.3) % 1));
+      C[o] = clamp(col[o] * k * (0.95 + 0.14 * ton), 0, 255); C[o + 1] = clamp(col[o + 1] * k, 0, 255); C[o + 2] = clamp(col[o + 2] * k * (1.04 - 0.14 * ton), 0, 255);
+      leaf[i * 4 + 3] = 128 + 127 * rim;
+    }
+    return { nrm: N, col: C };
+  }
 }
 
 // ---------------------------------------------------------------- çimen
