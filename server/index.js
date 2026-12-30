@@ -8,9 +8,12 @@ const { createDb } = require('./db');
 const { BlitzManager, BLITZ_CONFIG } = require('./blitz');
 const { LobbyManager, LOBBY_CFG } = require('./lobby');
 const mapPool = require('./map_pool');
+const { sikistir } = require('./sikistir');
 
 const app = express();
-app.use(express.static(path.join(__dirname, '..', 'client')));
+const ISTEMCI = path.join(__dirname, '..', 'client');
+app.use(sikistir(ISTEMCI));
+app.use(express.static(ISTEMCI));
 app.use('/assets', express.static(mapPool.VARLIK));      // havuzdaki haritaların karoları ve 3B paketleri (git dışında)
 
 const dbStore = createDb();
