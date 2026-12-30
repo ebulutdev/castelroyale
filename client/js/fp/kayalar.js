@@ -96,7 +96,7 @@ const kayalar = {
     maps = [base, nrm];
     if (my !== life) return kayalar.dispose(ctx);
     base.colorSpace = THREE.SRGBColorSpace;
-    for (const t of maps) t.anisotropy = ctx.quality.tier === 'high' ? 8 : 4;
+    for (const t of maps) t.anisotropy = (ctx.quality.gTier ?? ctx.quality.tier) === 'high' ? 8 : 4;
     const parts = pack.meta.parts, breathe = slicer(), use = new Map(), list = L.filter((r) => parts[r[0]]);
     let V = 0, I = 0;
     for (const r of list) if (!use.has(r[0])) { const p = parts[r[0]]; use.set(r[0], null); V += p.hi.verts + p.lo.verts; I += (p.hi.tris + p.lo.tris) * 3; }
@@ -146,7 +146,7 @@ const kayalar = {
     const e = fp.env;
     U.uEnvK.value.set(e.night, Math.max(e.snow, e.cover || 0), e.wet || 0, fp.now * 0.001 % 1000);
     cull.test(ctx, seen, items.length, ctx.quality.drawDist);
-    const yak = ctx.quality.unitHiDist / 20;
+    const yak = (ctx.quality.yapiDist ?? ctx.quality.unitHiDist * 1.5) / 30;
     for (let k = 0; k < items.length; k++) {
       const it = items[k], on = seen.vis[it.i] === 1 && !it.gizli;
       if (on !== it.on) { it.on = on; batch.setVisibleAt(it.i, on); }

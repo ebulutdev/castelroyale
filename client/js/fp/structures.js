@@ -52,6 +52,7 @@ const colliders = { version: 0, count: 0, discs: new Float32Array(4 * 512) };
 const U = { uTime: { value: 0 }, uGlow: { value: 1 }, uSnow: { value: 0 }, uWind: { value: 0.3 }, uNight: { value: 0 }, uLight: { value: new THREE.Color(1, 1, 1) },
   uHeight: { value: null }, uHeightK: { value: new THREE.Vector4() }, uDet: { value: null }, uDetFar: { value: 0 } };
 const { c: [col] } = scratch('structures');
+const kart = (q) => q.gTier ?? q.tier;       // doku boyu, yakın ayrıntı ve ışık ekran kartının kademesine bakar; sayı ve sıklık kısan yerler tier'a
 const CULL = { occlude: false };              // örtme yapıda kazandırmıyor: çizilen üçgen ölçülür biçimde azalmadı, kare başına ~0,2 ms tuttu (kale dibi, 3 tekrar)
 let seen = cull.set(512, CULL), placed = false;      // görünürlük: all ile aynı sıra; yer ya da sıra değişince yeniden yazılır
 
@@ -302,8 +303,6 @@ function makeMesh(geo, mat, cap, shadow, depth) {
   return { mesh, cap, n: 0, last: 0, dirty: false, ids: new Float64Array(cap), mat: mesh.instanceMatrix.array, team: team.array, fx: fxa.array, teamA: team, fxA: fxa, rm, ra };
 }
 
-let lowMat = null, lowWall = null;
-
 function model(name) {
   let m = models.get(name);
   if (!m) models.set(name, (m = { name, ready: false, asked: false, top: 1, rad: 1, hi: null, lo: null, burn: [], fires: null, chimney: null, layer: -1 }));
@@ -314,7 +313,7 @@ const sheets = new Map();            // doku adı -> { map, nrm }: surlar ve eş
 
 /** Yapının dokusu (renk, kabartma); ekran kartına geçince ana bellekteki kopyası bırakılır */
 async function loadSheet(name) {
-  const { quality, renderer } = ctx, tier = quality.tier, size = tier === 'eco' ? 512 : tier === 'balanced' && /^(tower|esya|sur|kapi)/.test(name) ? 1024 : 0, id = life;
+  const { quality, renderer } = ctx, tier = kart(quality), size = tier === 'eco' ? 512 : tier === 'balanced' && /^(tower|esya|sur|kapi)/.test(name) ? 1024 : 0, id = life;
   const one = async (file, srgb) => {
     const get = () => loadBitmap(`${DIR}${file}.webp`, { imageOrientation: 'flipY', ...(size ? { resizeWidth: size, resizeHeight: size, resizeQuality: 'medium' } : {}) }), bmp = await get().catch(get);
     if (id !== life) { bmp.close(); return null; }
@@ -345,7 +344,7 @@ async function loadModels(names) {
     const m = model(name), cap = /^(wall|def)/.test(name) ? 384 : /^[pky]_/.test(name) ? 128 : 64, wall = name.startsWith('wall');
     m.top = D.top; m.rad = D.rad; m.burn = D.burn; m.fires = D.fires; m.chimney = D.chimney; m.kanat = D.kanat;
     m.hi = makeMesh(toGeometry(D.hi), makeMaterial(S.map, wall ? 1 : 0, ['DETAIL'], S.nrm), cap, true, wall ? depthWall : depthMat);
-    m.lo = makeMesh(toGeometry(D.lo), wall ? lowWall : lowMat, cap, false, depthMat);
+    m.lo = makeMesh(toGeometry(D.lo), m.hi.mesh.material, cap, false, wall ? depthWall : depthMat);      // aynı doku ve gölgelendirici: geçişte ton değişmez
     if (ready.length < FOOT_LAYERS) {                       // ayak izi: temas gölgesinin katmanı
       m.layer = ready.length;
       footTex.image.data.set(D.foot, m.layer * D.foot.length);
@@ -358,7 +357,7 @@ async function loadModels(names) {
 
 /** Döşenen yakın ayrıntı katmanları; katman katman ekran kartına geçer */
 async function loadDetail() {
-  const id = life, tier = ctx.quality.tier, D = await compute('./structures_data.js', { detail: new URL('../../assets/fp/detail_struct.webp', import.meta.url).href });
+  const id = life, tier = kart(ctx.quality), D = await compute('./structures_data.js', { detail: new URL('../../assets/fp/detail_struct.webp', import.meta.url).href });
   if (id !== life) return;
   const t = new THREE.DataArrayTexture(D.data, D.size, D.size, D.layers);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -495,7 +494,7 @@ function newRec(id) {
   const r = {
     id, idx: recs.size, stamp: 0, uid: ++uid, code: -1, level: 0, gx: 0, gy: 0, owner: null, color: '', neutral: false, name: '',
     x: 0, y: 0, z: 0, k: 1, r: 1, top: 1, seed: hash(typeof id === 'number' ? id : 7), hp: 1, mhp: 1, shown: 1,
-    hitAt: -1e9, hitPow: 0, flashAt: -1e9, popAt: -1e9, dieAt: 0, damage: 0, stage: 0, burstAt: -1e9, team: new Float32Array([0.5, 0.5, 0.5, 1]), push: 0, parts: [], dist: 1e9, enemy: false,
+    hitAt: -1e9, hitPow: 0, flashAt: -1e9, popAt: -1e9, dieAt: 0, damage: 0, stage: 0, hi: false, burstAt: -1e9, team: new Float32Array([0.5, 0.5, 0.5, 1]), push: 0, parts: [], dist: 1e9, enemy: false,
     esya: 0,                                            // çevre eşyası: listenin hangi sürümünde vardı
     kapi: null, kapiYon: '', yol: 0,                    // otomatik kapının modeli (kanatların menteşeleri onda), baktığı yön, kulede gövdeye açılan geçit
     gt: 0, arms: 0, gate: 0, gateAt: -1e9, gateOn: -1e9,       // komşu kolları (bit), kapı açıklığı 0..1, açılmaya başladığı an, en son gerektiği an
@@ -1124,7 +1123,7 @@ function draw(r) {
     flash = e * (r.top + 0.3); y -= flash; tilt = (r.seed - 0.5) * 0.32 * e;
     id = -(++uid);
   }
-  const hi = r.dist < hiDist * clamp(r.top * 0.45, 0.7, 1.7);
+  const hi = r.hi = r.dist < hiDist * clamp(0.35 + 0.28 * Math.max(r.top, r.r * 1.3), 0.6, 1.8) * (r.hi ? 1.08 : 1);      // büyük yapı daha uzakta geçer; sınırda git-gel olmaz
   for (let i = 0; i < r.parts.length; i++) {
     const m = r.parts[i], L = hi ? m.hi : m.lo, v = id < 0 ? id : id * 8 + i;
     if (!m.ready || L.n >= L.cap) continue;
@@ -1154,7 +1153,7 @@ function drawPiles() {
 function update() {
   const { camera, quality, sun } = ctx, now = fp.now, cam = camera.position, env = fp.env;
   U.uTime.value = now / 1000 % 3600;
-  U.uDetFar.value = quality.tier === 'high' ? 17 : quality.tier === 'balanced' ? 11 : 5;
+  U.uDetFar.value = kart(quality) === 'high' ? 17 : kart(quality) === 'balanced' ? 11 : 5;
   if (ctx.ground?.heightTex && U.uHeight.value !== ctx.ground.heightTex) { U.uHeight.value = ctx.ground.heightTex; U.uHeightK.value.copy(heightK); }
   U.uNight.value = env.night; U.uSnow.value = Math.max(env.snow * 0.85, env.cover * 0.95);   // çatıda biriken kar yağış dinince hemen erimez
   U.uWind.value = env.wind;
@@ -1162,7 +1161,7 @@ function update() {
   // Dumanın aydınlığı: güneş ve gök ışığının kabaca toplamı
   U.uLight.value.copy(sun.color).multiplyScalar(sun.intensity * 0.22).addScalar(0.32 - 0.24 * env.night);
 
-  const zoom = Math.tan(camera.fov * Math.PI / 360) / TAN0, hiDist = quality.unitHiDist * 1.5;
+  const zoom = Math.tan(camera.fov * Math.PI / 360) / TAN0, hiDist = quality.yapiDist ?? quality.unitHiDist * 1.5;
   if (!placed) placeCull();
   frameF[0] = now; frameF[1] = hiDist;
   cull.test(ctx, seen, all.length, quality.drawDist / zoom);
@@ -1196,7 +1195,6 @@ export default {
     group = new THREE.Group();
     group.name = 'fpStructures';
     depthMat = makeDepth(0); depthWall = makeDepth(1);
-    lowMat = makeMaterial(null, 0, ['LOW']); lowWall = makeMaterial(null, 1, ['LOW']);
     U.uDet.value = new THREE.DataArrayTexture(new Uint8Array(4 * 8).fill(128), 1, 1, 8);      // ayrıntı inene kadar etkisiz katman
     U.uDet.value.needsUpdate = true;
     U.uHeight.value = null; U.uHeightK.value.set(0, 0, 0, 0);
@@ -1206,7 +1204,7 @@ export default {
     fx.mesh.renderOrder = 6;
     bars = quadBatch(BAR_CAP, ['iPos', 'iDat'], BAR_VERT, BAR_FRAG, { fog: false });
     bars.mesh.renderOrder = 9;
-    lights = ctx.quality.tier === 'eco' ? [] : near.slice(0, ctx.quality.tier === 'high' ? 8 : 3).map(() => { const L = new THREE.PointLight(0xffa45c, 0, ctx.quality.tier === 'high' ? 11 : 8, 1.8); L.userData.v = 0; group.add(L); return L; });
+    lights = kart(ctx.quality) === 'eco' ? [] : near.slice(0, kart(ctx.quality) === 'high' ? 8 : 3).map(() => { const L = new THREE.PointLight(0xffa45c, 0, kart(ctx.quality) === 'high' ? 11 : 8, 1.8); L.userData.v = 0; group.add(L); return L; });
     ctx.root.add(group);
     // Şu an sahadaki modeller beklenir; sonraki kademeler (busy inince) oyun sürerken sıradan gelir
     if (ctx.state) onState(ctx.state);
@@ -1234,7 +1232,7 @@ export default {
     }
     for (const b of [fx, bars, feet]) { b.g.dispose(); b.mesh.material.dispose(); }
     for (const L of rubble) { L.mesh.geometry.dispose(); L.mesh.material.dispose(); L.mesh.dispose(); }
-    lowMat.dispose(); lowWall.dispose(); depthMat.dispose(); depthWall.dispose(); footTex.dispose(); U.uDet.value?.dispose();
+    depthMat.dispose(); depthWall.dispose(); footTex.dispose(); U.uDet.value?.dispose();
     U.uDet.value = U.uHeight.value = null; ready.length = 0;
     for (let i = 0; i < PILES; i++) piles[i].at = -1e9;
     for (const L of lights) L.dispose();

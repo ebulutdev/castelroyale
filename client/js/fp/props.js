@@ -119,7 +119,7 @@ const props = {
     batch.castShadow = batch.receiveShadow = true; batch.customDepthMaterial = depth; batch.matrixAutoUpdate = false;
     for (const k of use.keys()) {
       const p = parts[k], g = ['hi', 'lo'].map((l) => { const a = geometry(pack, `${k}.${l}`, p[l].ext), i = batch.addGeometry(a); a.dispose(); return i; });
-      use.set(k, { hi: g[0], lo: g[1], r: p.r, top: p.top, low: p.low });
+      use.set(k, { hi: g[0], lo: g[1], r: p.r, top: p.top, low: p.low, az: p.lo.tris < 30 });          // az: sade ağı biçimini yitirmiş (saman): tam model çok daha uzağa kalır
       await breathe();
     }
     const line = rope(pack, 7), ropeId = batch.addGeometry(line);
@@ -144,7 +144,7 @@ const props = {
     for (const it of items) {
       const p = it.part, hang = it.name === 'ip' || it.name === 'asili', r = Math.max(0.12, p.r) + (hang ? 0.4 : 0), h = hang ? 1.2 : Math.max(0.1, p.top);
       const big = Math.max(p.r, p.top), k = big > 1.6 ? 1.2 : big > 0.7 ? 0.62 : big > 0.34 ? 0.42 : 0.24;      // küçük parça uzakta zaten bir iki pikseldir
-      it.near = 5 + 7 * Math.min(1.8, big);
+      it.near = (5 + 7 * Math.min(1.8, big)) * (p.az ? 3 : 1);
       seen.put(it.i, it.src[1], hang ? it.y - 1.1 : it.y + h / 2, it.src[2], Math.hypot(r, h / 2) + 0.1, it.y + h + 0.05, r, k * FAR);
     }
     batch.computeBoundingSphere();
@@ -162,7 +162,7 @@ const props = {
     const e = fp.env, u = U.uEnvP.value, lv = level(), blood = lv !== 0;
     u.set(e.night, e.snow, e.wet, 0);
     cull.test(ctx, seen, n, ctx.quality.drawDist);
-    const near = ctx.quality.unitHiDist / 20, all = shown !== lv;
+    const near = (ctx.quality.yapiDist ?? ctx.quality.unitHiDist * 1.5) / 30, all = shown !== lv;
     shown = lv;
     for (let k = 0; k < items.length; k++) {
       const it = items[k], on = seen.vis[it.i] === 1 && (blood || !it.body);
