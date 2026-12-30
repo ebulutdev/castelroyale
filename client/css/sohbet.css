@@ -11,7 +11,7 @@
 /* ---- düğme ---- */
 #sohbet .sh-dugme img { width: 35px; height: 35px; margin-top: -5px; }
 #sohbet .sh-dugme span { text-transform: uppercase; }
-#sohbet .sh-dugme kbd { padding: 0 4px; font-size: 9.5px; }
+#sohbet .sh-dugme kbd { width: auto; min-width: 19px; padding: 0 4px; font-size: 9.5px; white-space: nowrap; }          /* tek harfe göre sabit en "Enter"ı taşırıyordu */
 #sohbet .sh-dugme:hover { filter: brightness(1.12); }
 #sohbet.acik .sh-dugme { display: none; }
 .sh-say {
@@ -94,13 +94,13 @@
   font-size: clamp(8px, min(calc(5px + .7vh), .8vw), 24px);
 }
 #app.mode-fp #sohbet .sh-dugme {
-  width: auto; height: 3.2em; padding: 0 .8em 0 1.1em; gap: .7em; border-radius: .5em; color: #fbeed0; background: #16212d;
-  box-shadow: 0 0 0 1px #0a1119, inset 0 0 0 1px rgba(213, 174, 94, .7), 0 .3em .8em rgba(0, 0, 0, .45);
+  display: flex; align-items: center; width: auto; height: 4em; padding: 0; gap: .7em; border-radius: 0; color: #ffe6ad; background: none; text-shadow: 0 1px 2px #000;
+  border: solid transparent; border-width: .8em 1.7em; border-image: url('../assets/ui/gosterim/etiket.webp') 15 32 fill stretch;          /* "Kuşbakışı" düğmesinin levhası */
 }
-#app.mode-fp #sohbet .sh-dugme:hover { filter: none; background: #263747; }
+#app.mode-fp #sohbet .sh-dugme:hover { filter: none; border-image-source: url('../assets/ui/gosterim/etiket_s.webp'); }
 #app.mode-fp #sohbet .sh-dugme img { display: none; }
-#app.mode-fp #sohbet .sh-dugme span { position: static; transform: none; padding: 0; background: none; box-shadow: none; font: 800 1.3em/1 var(--font-display); letter-spacing: .02em; text-transform: none; }
-#app.mode-fp #sohbet .sh-dugme kbd { position: static; display: inline-grid; place-items: center; height: 1.75em; padding: 0 .45em; border-radius: .3em; font: 800 1.1em/1 var(--font-ui); }
+#app.mode-fp #sohbet .sh-dugme span { position: static; transform: none; min-width: 0; padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: 800 1.3em/1 var(--font-display); letter-spacing: .02em; text-transform: none; text-shadow: inherit; }
+#app.mode-fp #sohbet .sh-dugme kbd { position: static; display: inline-grid; place-items: center; height: 2em; padding: 0 .3em; border-width: .3em .36em .4em; font: 800 1.1em/1 var(--font-ui); }
 #app.mode-fp #sohbet .sh-panel { width: 34em; height: 26em; padding: .8em 1em 1em; font-size: 1em; background: rgba(14, 22, 31, .9); }
 #app.mode-fp .sh-liste li { font-size: max(12px, 1.3em); }
 #app.mode-fp .sh-akis { max-width: 34em; }
