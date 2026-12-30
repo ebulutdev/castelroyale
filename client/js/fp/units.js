@@ -1,6 +1,7 @@
 // Komutan gözü: birlikler. Bütün askerler tür başına üç örnekli ağla (yakın, orta, uzak) çizilir; iskelet pozu
-// ekran kartında, kemik matris dokusundan (satır = klip karesi, 3 teksel = 3×4 matris) okunur. Uzak ağ ve gölge ağı
-// orta ağdan yüklerken sadeleştirilir. Görünürlük cull.js'te. Poz tazeleme hızı uzaklığa bağlıdır (RATE).
+// ekran kartında, kemik matris dokusundan (satır = klip karesi, 3 teksel = 3×4 matris) okunur. Orta, uzak ve gölge ağları
+// pakettedir: art/fp/birlik_uzak.py onları yakın ağdan türetir, aynı dokuyu giyerler (kurtta köşe rengi).
+// Görünürlük cull.js'te. Poz tazeleme hızı uzaklığa bağlıdır (RATE).
 //
 // Öteki modüllere (ctx.units ya da import units from './units.js'):
 //   units.near(x, z, r, out) -> n   out[0..n-1] = r metre içindeki canlı birimler (kendi komutanın hariç), ayırmasız, sırasız.
@@ -111,7 +112,7 @@ function instanced(geometry, material, cap, floats) {
   };
 }
 
-/** Ağ dizilerini gölgelendiricinin düzenine paketler */
+/** Dokusuz ağ (kurdun orta, uzak ve gölge ağı): renk köşeden, köşe başına tek kemik */
 function unitGeometry(pack, pre) {
   const { P, N, C } = packVerts(pack, pre), g = new THREE.BufferGeometry();
   g.setIndex(new THREE.BufferAttribute(pack.get(`${pre}.idx`), 1));
@@ -122,7 +123,7 @@ function unitGeometry(pack, pre) {
 }
 
 /**
- * Uzak ağ: aynı kemiğin aynı küçük hücreye düşen köşeleri birleşir, çöken üçgenler atılır. Silah ince olduğundan hücresi yarımdır.
+ * Pakette uzak ve gölge ağı yoksa (eski paket) orta ağdan türetilir: aynı kemiğin aynı küçük hücreye düşen köşeleri birleşir, çöken üçgenler atılır. Silah ince olduğundan hücresi yarımdır.
  * cell: hücre (m)
  */
 function coarse(g, ext, cell, bones) {
@@ -164,7 +165,7 @@ function coarse(g, ext, cell, bones) {
   return out;
 }
 
-/** Dokulu yakın ağ: dört kemik ağırlığı ve doku koordinatı (export_infantry.py). aNrm.w: atın don rengini alma payı */
+/** Dokulu ağ: dört kemik ağırlığı ve doku koordinatı (export_infantry.py). aNrm.w: atın don rengini alma payı */
 function skinGeometry(pack, pre) {
   const g = new THREE.BufferGeometry(), pos = pack.get(`${pre}.pos`), nrm = pack.get(`${pre}.nrm`), n = pos.length / 3, P = new Int16Array(n * 4), N = new Int8Array(n * 4);
   for (let i = 0; i < n; i++) for (let j = 0; j < 3; j++) { P[i * 4 + j] = pos[i * 3 + j]; N[i * 4 + j] = nrm[i * 3 + j]; }
@@ -174,7 +175,8 @@ function skinGeometry(pack, pre) {
   g.setIndex(new THREE.BufferAttribute(pack.get(`${pre}.idx`), 1));
   g.setAttribute('aPos', new THREE.BufferAttribute(P, 4, true));
   g.setAttribute('aNrm', new THREE.BufferAttribute(N, 4, true));
-  g.setAttribute('uv', new THREE.BufferAttribute(pack.get(`${pre}.uv`), 2, true));
+  const uv = pack.get(`${pre}.uv`);                 // gölge ağında yoktur
+  if (uv) g.setAttribute('uv', new THREE.BufferAttribute(uv, 2, true));
   g.setAttribute('aBnd', new THREE.BufferAttribute(pack.get(`${pre}.bnd`), 4));
   g.setAttribute('aWgt', new THREE.BufferAttribute(pack.get(`${pre}.wgt`), 4, true));
   return g;
@@ -229,11 +231,12 @@ async function loadKind(kind, root) {
   for (const lod of ['hi', 'lo']) {
     await turn();                              // ağ işleri ayrı karelere: hazırlık kuşbakışını takmasın
     const ext = u[lod].ext;
-    const near = def.skin && lod === 'hi', M = def.maps;
+    const M = def.maps, mapped = (id) => !!(M && pack.get(`${kind}.${id}.bnd`)), near = mapped(lod), dress = near ? { ...def.skin, maps: M } : def.skin;
     const mat = near
-      ? patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, map: M.base, normalMap: M.nrm, roughnessMap: M.orm, metalnessMap: M.orm, aoMap: M.orm }), tex, ext, true, { ...def.skin, maps: M })
-      : patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), tex, ext, true, def.skin);
-    const geo = near ? skinGeometry(pack, `${kind}.hi`) : unitGeometry(pack, `${kind}.${lod}`);
+      ? patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, map: M.base, normalMap: M.nrm, roughnessMap: M.orm, metalnessMap: M.orm, aoMap: M.orm }), tex, ext, true, dress)
+      : patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), tex, ext, true, dress);
+    const mesh = (id) => (mapped(id) ? skinGeometry : unitGeometry)(pack, `${kind}.${id}`), geo = mesh(lod);
+    const simple = (id, cell) => (pack.get(`${kind}.${id}.idx`) ? mesh(id) : coarse(geo, ext, cell * def.h, u.bones));
     const add = (id, g, cap) => {
       const m = (def[id] = instanced(g, mat, cap, F));
       m.mesh.name = `birlik ${kind} ${id}`;
@@ -244,13 +247,13 @@ async function loadKind(kind, root) {
     add(lod, geo, lod === 'hi' ? CAP_HI : CAP_LO);
     if (lod === 'hi') continue;
     await turn();
-    add('far', coarse(geo, ext, 0.085 * def.h, u.bones), CAP_FAR);
+    add('far', simple('far', 0.085), CAP_FAR);
     await turn();
     // Gölge: bütün ayrıntı kademeleri için tür başına tek, sade çizim. Ana geçişte örneği 0'dır, yalnız gölge geçişinde çizilir
-    const sh = add('shade', coarse(geo, ext, 0.05 * def.h, u.bones), CAP_SHADOW);
+    const sh = add('shade', simple('shade', 0.05), CAP_SHADOW);
     sh.mesh.castShadow = true; sh.mesh.receiveShadow = false;
     ctxRef.son?.gezen.push(sh.mesh);
-    sh.mesh.customDepthMaterial = shadeMaterial(tex, ext, def.skin);
+    sh.mesh.customDepthMaterial = shadeMaterial(tex, ext, dress);
     sh.mesh.onBeforeShadow = () => { sh.mesh.geometry.instanceCount = sh.n || 1; };           // n = 0: ısıtma çizimi
     sh.mesh.onAfterShadow = () => { sh.mesh.geometry.instanceCount = 0; };
   }
@@ -263,7 +266,7 @@ function shadeMaterial(tex, ext, skin) {
     base(s);
     s.vertexShader = s.vertexShader.replace('unitSkin(transformed, uN);', 'unitSkin(transformed, uN); transformed -= uN * 0.018; transformed = mix(i0.xyz, transformed, uCast);');
   };
-  m.customProgramCacheKey = () => (skin ? 'fpUnitShadeFoot' : 'fpUnitShade');
+  m.customProgramCacheKey = () => (skin?.maps ? 'fpUnitShadeSkin' : skin ? 'fpUnitShadeFoot' : 'fpUnitShade');
   return m;
 }
 

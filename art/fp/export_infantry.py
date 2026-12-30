@@ -1,12 +1,13 @@
 # Piyade (kılıçlı, okçu, paladin) → client/assets/fp/unit_<ad>.kfp + unit_<ad>_base|nrm|orm.webp
 # Atlı ve Baş Komutan da buradan çıkar (tur=knight | commander; modeller art/gorsel/binek.py, klipler klip_at.py): binici ile at aynı ağda, tek iskelettedir.
-#   blender -b --factory-startup -P art/fp/export_infantry.py -- tur=soldier [boy=1536] [cikti=klasör] [adim=klip|uzak]   (klip: yalnız animasyonu, uzak: yalnız orta ağı yeniler)
+#   blender -b --factory-startup -P art/fp/export_infantry.py -- tur=soldier [boy=1536] [cikti=klasör] [adim=klip|uzak]   (klip: yalnız animasyonu, uzak: yalnız orta, uzak ve gölge ağını yeniler)
 # export_units.py'nin yerini bu beş birlikte alır.
 #
-# Yakın ağ: UV + pişmiş doku, köşe başına dört kemik (bnd = kemikler, wgt = ağırlıklar). Orta ve uzak ağ eski düzende: köşe rengi, tek kemik.
+# Yakın ağ: UV + pişmiş doku, köşe başına dört kemik (bnd = kemikler, wgt = ağırlıklar). Orta (lo), uzak (far) ve gölge (shade) ağlarını birlik_uzak.py ondan türetir, aynı dokuyu giyerler.
+# Kurdun orta ağı buradan çıkar: köşe rengi, tek kemik (LO bütçesi yalnız onun içindir).
 # Doku: base = takım dışı renk · team = takım kumaşının payı p (son renk = base + p²·1.6·sahip rengi) · nrm = normal · orm = AO, pürüz, metal
 # Köşeler dinlenme pozunda durur, animasyon satırları deri matrisidir (dinlenme → poz); meta.skin = 1 bunu istemciye bildirir.
-import os, sys, math, json, time
+import os, sys, math, json, shutil, subprocess, time
 BURA = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.join(os.path.dirname(BURA), 'gorsel'))
 import bpy, bmesh
 import numpy as np
@@ -155,7 +156,7 @@ def paket_yaz(hi, lo, diz, clips, kare):
 
 
 def uzak():
-    """Paketteki orta ağı bütçesine (LO) indirir: kırıntılar atılır, katmanlar kaynar; renk, malzeme ve kemik en yakın eski yüzden alınır. Silah ve kalkan ayrı sadeleşir."""
+    """Yalnız kurt: paketteki orta ağı bütçesine (LO) indirir. Asker ve atlıda kullanılmaz: ortak bütçe küçük kapalı parçalara gider, bacak ve örtü yok olur. Kırıntılar atılır, katmanlar kaynar; renk, malzeme ve kemik en yakın eski yüzden alınır. Silah ve kalkan ayrı sadeleşir."""
     m, al = PS.Paket.oku(adyol('.kfp')); u = m['units'][TUR]; on = f'{TUR}.lo.'; P = al(on + 'pos').reshape(-1, 3).astype(np.float32) / 32767 * u['lo']['ext']; I = al(on + 'idx').reshape(-1, 3).astype(int); C, X = al(on + 'col').reshape(-1, 3), al(on + 'ext').reshape(-1, 4); X = np.c_[X, al(on + 'kod') if on + 'kod' in m['arrays'] else np.zeros(len(X), np.uint8)]; n0 = len(I)
     esya = np.isin(X[:, 0], [NK[k] for k in ('esyaR', 'esyaL', 'kalkanL', 'kalkanR', 'kiris', 'ok', 'dizgin') if k in NK]); Pn, Nn, Cn, Xn = [], [], [], []
     grup_ = [(int(e), int(kd)) for e in (0, 1) for kd in np.unique(X[:, 4])]
@@ -197,11 +198,16 @@ def uzak():
     pk.koy(f'{TUR}.anim', al(f'{TUR}.anim')); m.pop('arrays'); pk.meta.update(m); pk.yaz(adyol('.kfp')); print('UZAK', TUR, n0, '→', len(t_), 'üçgen', sn(), flush=True)
 
 
+def turet():
+    """Orta, uzak ve gölge ağını yakın ağdan türetir (kurtta uzak ve gölgeyi orta ağdan). Blender'ın Python'unda scipy ve PIL yoktur: sistemdekiyle koşar."""
+    subprocess.run([shutil.which('python') or 'python', os.path.join(BURA, 'birlik_uzak.py'), TUR, f'kaynak={CIK}', f'cikti={CIK}'], check=True, env={k: v for k, v in os.environ.items() if not k.startswith('PYTHON')})
+
+
 bpy.ops.wm.read_factory_settings(use_empty=True)
-if A.get('adim') == 'uzak': uzak(); sys.exit()
+if A.get('adim') == 'uzak': turet(); sys.exit()
 if A.get('adim') == 'klip':
     m, al = PS.Paket.oku(adyol('.kfp')); u = m['units'][TUR]; on = f'{TUR}.hi.'; YER = (PS.blend(al(on + 'pos').reshape(-1, 3).astype(np.float32) / 32767 * u['hi']['ext']) / OLCEK, al(on + 'bnd').reshape(-1, 4).astype(int), al(on + 'wgt').reshape(-1, 4) / 255.0)
-    paket_yaz(u['hi'], u['lo'], {k: al(k) for k in m['arrays'] if not k.endswith('.anim')}, klipler(), 0); sys.exit()
+    paket_yaz(u['hi'], u['lo'], {k: al(k) for k in m['arrays'] if not k.endswith('.anim')}, klipler(), 0); turet(); sys.exit()
 
 KOL = bpy.data.collections.new('br'); bpy.context.scene.collection.children.link(KOL); O.motor(64, 64, 16); T_ = BNK.kur(TUR, KOL, vox=float(A.get('vox', .0032))) if BIN else None; a = T_.b if BIN else KU.kur(TUR, KOL, vox=float(A.get('vox', .0028)), pis=True) if KURT else PY.kur(TUR, KOL, vox=float(A.get('vox', .0028))); bpy.context.view_layer.update()
 if BIN:
@@ -335,8 +341,9 @@ for hd in (LO * 1.6, LO):
     q = lo_o.modifiers.new('d', 'DECIMATE'); q.ratio = hd / max(1, len(lm.polygons)); q.use_collapse_triangulate = True; q.vertex_group = 'onem'; q.invert_vertex_group = True; q.vertex_group_factor = .6; bpy.context.view_layer.objects.active = lo_o; bpy.ops.object.modifier_apply(modifier='d')
 lm = lo_o.data; lo_o.vertex_groups.remove(lo_o.vertex_groups['onem']); lm.polygons.foreach_set('use_smooth', np.ones(len(lm.polygons), bool)); lm.set_sharp_from_angle(angle=math.radians(72)); lm.calc_loop_triangles(); l = np.array([t.loops for t in lm.loop_triangles]).ravel(); fi = np.array([t.polygon_index for t in lm.loop_triangles]); vv = np.array([x.vertex_index for x in lm.loops]); pp = np.array([x.co[:] for x in lm.vertices], np.float32); nn = np.array([x.vector[:] for x in lm.corner_normals], np.float32); uu = np.array([x.uv[:] for x in lm.uv_layers[0].data], np.float32); hf = np.array([x.value for x in lm.attributes['hucre'].data]); b2, w2 = agirliklar(lm, KEMIK)
 pp = pp[vv[l]]; pp[binici_[np.repeat(hf[fi], 3)], 0] -= YAN; lo = yaz('lo', pp, nn[l], uu[l], b2[vv[l]], w2[vv[l]], np.repeat(hf[fi], 3), True)
-paket_yaz(hi, lo, diz, klipler(), 0); uzak()
+paket_yaz(hi, lo, diz, klipler(), 0); KURT and uzak()
 # --- dokular
 PS._webp(renk, adyol('_base.webp'), 88); al_ = (alfa if KURT else np.sqrt(alfa))[..., None]; al_ = al_.reshape(BOY // 2, 2, BOY // 2, 2, 1).mean((1, 3)) if BIN else al_; PS._webp(np.repeat(al_, 3, -1), adyol('_team.webp'), 88); PS._webp(K1['nrm'], adyol('_nrm.webp'), 90); h2 = BOY // 2; orm = np.stack([K1['ao'][..., 0], K1['puruz'][..., 0], K1['metal'][..., 0]], -1); orm = orm.reshape(h2, 2, h2, 2, 3).mean((1, 3)); PS._webp(orm, adyol('_orm.webp'), 86)
+turet()          # dokular yazıldıktan sonra: orta ağın köşe rengi onlardan okunur
 x = (U[L].reshape(-1, 3, 2).mean(1) * BOY).astype(int).clip(0, BOY - 1); bos = K1['puruz'][x[:, 1], x[:, 0], 0] == 0; hh = HU[v[L]].reshape(-1, 3)[:, 0]
 print('BOŞ', {HAD[i]: round(float(bos[hh == i].mean()), 3) for i in range(len(HAD)) if (hh == i).any() and bos[hh == i].mean() > .01}); print('BITTI', TUR, {s: round(os.path.getsize(adyol(s)) / 1e6, 2) for s in ('.kfp', '_base.webp', '_team.webp', '_nrm.webp', '_orm.webp')}, sn())

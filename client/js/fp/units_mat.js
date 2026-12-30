@@ -8,7 +8,8 @@
 //    ve piksel yetmeyince söner. Uzaktaki asker bu hesabı hiç yapmaz.
 //  * Örnek tohumu (isteğe bağlı) i2.w'dedir: değer ≤ 1.5 ise yalnız darbe parlaması; değilse 2 + tohum (0..250) + parlama × 0.99.
 //    Tohum yoksa herkes ölçüsünde ve kendi renginde çizilir.
-//  * Piyadenin yakın ağı (patch'e skin.maps verilir) dokuludur: köşe başına dört kemik (aBnd, aWgt), renk ve normal dokudan gelir.
+//  * Askerin ve atlının bütün ağları (patch'e skin.maps verilir) dokuludur: köşe başına dört kemik (aBnd, aWgt), renk ve normal dokudan gelir.
+//    Dokusuz yol (köşe rengi, aCol) kurdun orta ve uzak ağı içindir.
 //  * i2.w'nin üst bitleri: +512 başı kopmuş gövde (baş boyna çöker, kesik kızıl), +1024 yalnız baş (i0 = başın yeri, i1 = dönüşü).
 //    Gölge ağında aynı bilgi eksiyle gelir: gölge payı − 2 ya da − 4.
 import { Vector4 } from '../../vendor/three.module.js';
@@ -266,7 +267,7 @@ float uRgh = uOrm.g, uMet = uOrm.b;
   c *= vUMat.w > 0.0 ? mix(mix(vec3(0.82, 0.79, 0.74), vec3(1.14, 1.08, 1.0), h.y), vec3(0.88 + 0.18 * h.y), uMet) : vec3(1.0);
   if (uTm > 0.004) c += vUCol * uTm * uTone(vULoc, vULn, vUFx.w) * (0.82 + 0.30 * h.x);
   c = min(c * (1.0 + 0.32 * uMet), vec3(0.96));
-  float spot = uNoise(at * 21.0), n = uDist < 12.0 ? uNoise(at * 95.0) : 0.5;
+  float spot = uDist < 30.0 ? uNoise(at * 21.0) : 0.5, n = uDist < 12.0 ? uNoise(at * 95.0) : 0.5;
   float wet = uEnvU.z, who = 0.55 + 0.45 * fract(vUMat.w * 23.7), up = dot(uGn, viewMatrix[1].xyz);
   c *= 1.0 - 0.24 * wet * (1.0 - uMet);
   uRgh = mix(uRgh, uRgh * 0.55, wet * (1.0 - uMet) * 0.8);

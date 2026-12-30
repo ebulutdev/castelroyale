@@ -94,14 +94,15 @@ bool vmHair = abs(vCloth.x - 0.5) < 0.1;                               // yele: 
 if (vmHair && texture2D(metalnessMap, vMetalnessMapUv).b < 0.42) discard;
 float vmTeam = vmHair ? 0.0 : vCloth.x;
 {
-  // Takım kumaşı ve boyası: dokunun mavisi × açıklığı → sahip rengi (altın işleme, tahta ve aşınma kendi renginde kalır)
+  // Takım kumaşı ve boyası: dokunun mavisi × açıklığı → sahip rengi (altın işleme, tahta ve aşınma kendi renginde kalır).
+  // Boya kenarındaki karışık tekseller bitişik açık bordürün açıklığını taşır: renk orada boyanınkini aşmaz, yoksa şeridin kenarı ışır
   float hi = max(diffuseColor.r, diffuseColor.g), blue = smoothstep(0.04, 0.32, (diffuseColor.b - hi) / max(diffuseColor.b, 0.004));
   float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
   if (vPart < 0.0) {                          // öküz boynuzu: ağızlık yanı koyu, ağza doğru kemik rengi, boyuna damarlı
     float t = -vPart, g = vmNoise(vec3(vVmP.x * 210.0, vVmP.y * 14.0, vVmP.z * 210.0));
     diffuseColor.rgb = mix(vec3(0.045, 0.028, 0.020), vec3(0.50, 0.36, 0.20), smoothstep(0.25, 0.95, t + 0.35 * (g - 0.5))) * (0.72 + 0.45 * g);
   }
-  diffuseColor.rgb = mix(diffuseColor.rgb, mix(uTeam, vec3(dot(uTeam, vec3(0.2126, 0.7152, 0.0722))), 0.1) * min(lum / 0.115, 1.7), vmTeam * blue) * (1.0 - 0.3 * uWet) * (1.0 - 0.82 * vCloth.z);
+  diffuseColor.rgb = mix(diffuseColor.rgb, mix(uTeam, vec3(dot(uTeam, vec3(0.2126, 0.7152, 0.0722))), 0.1) * min(lum / 0.115, mix(0.68, 1.7, smoothstep(0.85, 1.0, blue))), vmTeam * blue) * (1.0 - 0.3 * uWet) * (1.0 - 0.82 * vCloth.z);
 }
 float vmScar = 0.0, vmCover = 0.0, vmBlood = 0.0, vmDrop = 0.0;         // çizik · çamur ya da kar örtüsü · kan · yağmur damlası
 {
@@ -708,13 +709,12 @@ function updateProxy(g) {
 
 let mesh = null, geo = {}, textures = [], quality = -1, offs = [], css = '', calm = null;
 
-/** Kalite düzeyine göre ayrıntılı ya da hafif ağ */
+/** Ekran kartı kademesine göre ayrıntılı ya da hafif ağ. Normal dokusu hep takılıdır: takıp çıkarmak gölgelendiriciyi yeniden derletir (~200 ms) */
 function applyQuality(ctx) {
   quality = ctx.quality.version;
-  const eco = ctx.quality.tier === 'eco', g = eco ? geo.lo : geo.hi;
+  const g = (ctx.quality.gTier || ctx.quality.tier) === 'eco' ? geo.lo : geo.hi;
   mesh.geometry = g;
   U.uExt.value = g.userData.ext;
-  if (!!mesh.material.normalMap === eco) { mesh.material.normalMap = eco ? null : textures[1]; mesh.material.needsUpdate = true; }
 }
 
 function bob(motion, dt) {
@@ -739,7 +739,7 @@ const viewmodel = {
     buildClips(pack);
     textures = maps;
     maps[0].colorSpace = THREE.SRGBColorSpace;
-    for (const t of maps) t.anisotropy = ctx.quality.tier === 'high' ? 8 : 4;
+    for (const t of maps) t.anisotropy = (ctx.quality.gTier || ctx.quality.tier) === 'high' ? 8 : 4;
     geo = { hi: buildGeometry(pack, 'hi'), lo: buildGeometry(pack, 'lo') };
     mesh = new THREE.Mesh(geo.hi, buildMaterial(...maps));
     mesh.name = 'fpGövde';
