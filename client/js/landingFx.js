@@ -84,7 +84,7 @@ function ciz(simdi) {
   if (!fx || fx.gl.isContextLost()) return;
   const { gl, tuval } = fx, W = tuval.width, H = tuval.height, oran = W / H, gor = 16 / 9;
   // Görsel ekranı kaplar (object-fit: cover): ışığın ekrandaki yeri kırpılan paya göre
-  const ix = 0.5 + (fx.ix - 0.5) * Math.max(1, gor / oran), iy = 0.5 + (fx.iy - 0.5) * Math.max(1, oran / gor);
+  const s = Math.max(1, gor / oran), ix = fx.ix * s - (oran <= 1 ? 0.8 : 0.5) * (s - 1), iy = 0.5 + (fx.iy - 0.5) * Math.max(1, oran / gor);
   gl.viewport(0, 0, W, H);
   gl.clear(gl.COLOR_BUFFER_BIT);
   gl.useProgram(fx.huzme.p);

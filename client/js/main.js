@@ -1411,7 +1411,7 @@ async function boot() {
   // Kıta sunucudan gelir; bağlantı gecikirse perde yine de açılır (lobi kendi uyarısını verir)
   for (let i = 0; !store.continent && i < 40; i++) await new Promise((r) => setTimeout(r, 100));
   lookHome(0);
-  store.scene.power?.onTierChange?.((pw) => sadeAyarla(pw?.q?.backdrop === false));
+  store.scene.power?.onTierChange?.((pw) => sadeAyarla(pw?.q?.backdrop === false, pw?.q?.film === false));
   await kare();
   perdeAc();
   isitmaBitti();

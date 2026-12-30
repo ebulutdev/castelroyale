@@ -231,7 +231,7 @@ if (vKaba.x > 0.01) {
   vec3 k1 = texture2D(uNoise, uvK * mix(vec2(0.85), vec2(1.5, 0.55), igne)).rgb, k2 = texture2D(uNoise, uvK * mix(vec2(2.1), vec2(3.4, 1.3), igne) + 0.37).rgb;
   float obek = smoothstep(mix(0.4, 0.34, igne), mix(0.6, 0.68, igne), k1.b * 0.5 + k2.g * 0.5), dis = clamp((0.6 * k2.r + 0.4 * k1.g - 0.5) * 3.0 + 0.5, 0.0, 1.0);
   float bak = dot(normalize(vNormal), normalize(vViewPosition));
-  if (vKaba.x > 0.5 && (vKaba.y > 0.80 + 0.25 * dis || bak < 0.44 * dis - 0.06)) discard;
+  if (vKaba.x > 0.5 && (vKaba.y > 0.80 + 0.25 * dis || bak < mix(-1.1, 0.44 * dis - 0.06, smoothstep(10.0, 16.0, vViewPosition.z)))) discard;      // yakında alttan bakılan tepe delinmesin
   vec3 ham = diffuseColor.rgb;
   float kar = smoothstep(0.62, 0.8, min(ham.r, min(ham.g, ham.b)) / max(max(ham.r, max(ham.g, ham.b)), 0.001));       // karlı çam: öbeklerin arası koyu yeşil
   vec3 dip = mix(ham * mix(vec3(0.30, 0.38, 0.34), vec3(0.42, 0.48, 0.44), igne), vec3(0.045, 0.075, 0.055), kar * 0.85), uc = ham * mix(vec3(1.08, 1.02, 0.88), vec3(1.4), kar);
@@ -244,12 +244,13 @@ if (vKaba.x > 0.01) {
 const CLOSE = /* glsl */`
 if (vViewPosition.z < 3.6) {
   bool soft = vLeaf > 0.5 || vColor.b > 0.42;             // kışın dalın üstündeki kar kümesi de
-  float gap;
-  if (soft) {
+  float gap, nokta = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  if (soft && vKaba.x > 0.5) gap = nokta * 1.01;          // yaprak kümesi çizilmeyen ağaç: iri delikler havada kırıntı bırakıyordu
+  else if (soft) {
     vec3 q = abs(cross(dFdx(vRest), dFdy(vRest)));
     gap = (texture2D(uNoise, (q.y > max(q.x, q.z) ? vRest.xz : q.x > q.z ? vRest.zy : vRest.xy) * 1.3).a - 0.22) * 1.8;
-  } else gap = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-  if (gap > (soft ? smoothstep(2.0, 3.6, vViewPosition.z) : smoothstep(0.3, 1.2, vViewPosition.z))) discard;
+  } else gap = nokta;
+  if (gap > (soft ? smoothstep(vKaba.x > 0.5 ? 2.6 : 2.0, 3.6, vViewPosition.z) : smoothstep(0.3, 1.2, vViewPosition.z))) discard;
 }
 `;
 

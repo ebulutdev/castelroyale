@@ -105,7 +105,7 @@ export function ilerle(ad, oran, yazi) {
 // Film (index.html başlatır) yükleme boyunca bir kez oynar; son karesi kahraman görseldir. Akış:
 //   ilk geliş      film sonuna dek sürer, tıklama ya da tuş geçer; yükleme bunu beklemez, arkada sürer
 //   dönen oyuncu   yükleme bitince film neredeyse görsele bağlanır
-//   filmsiz        az hareket isteği, zayıf kademe (html[data-sade]), yavaş ağ: doğrudan görsel
+//   filmsiz        az hareket isteği, yavaş ağ, zayıf kademe (geçen oturumdan, vg_sade = 2): doğrudan görsel
 const G = window.__giris || {}, SADE = document.documentElement;
 let film = null, kaynak = '', bekci = 0, yuklendi = false, yuklemeSonu = 0, acildi = false, gorselIsi = null, gorselAdres = '', birakan = 0, izleyen = false;
 
@@ -120,6 +120,7 @@ function filmKur() {
   $('yukleme')?.addEventListener('click', filmBitti);
   addEventListener('keydown', filmTus);
   filmSekme();
+  filmKadraj();
   // Bekçi: film ilerlemiyorsa (ağ, kod çözücü) ya da sekme arka plandaysa hazır oyun onu beklemez
   let yer = -1, durgun = 0;
   bekci = setInterval(() => {
@@ -127,6 +128,13 @@ function filmKur() {
     if (document.hidden) return filmBitti();
     if (film.currentTime !== yer) { yer = film.currentTime; durgun = 0; } else if (++durgun > 4) filmBitti();
   }, 400);
+}
+/** Dik ekran filmin yalnız ortasını gösterir: son çekimde kadraj, sağda duran komutana kayar ve görselin kadrajında biter (index.html, giriş/kadraj) */
+function filmKadraj() {
+  if (!film) return;
+  const t = film.currentTime - 158 / 24, k = Math.min(1, Math.max(0, t / 2.2));
+  film.style.objectPosition = innerWidth > innerHeight || t < 0 ? '' : `${62 + 18 * k * k * (3 - 2 * k)}% 50%`;
+  requestAnimationFrame(filmKadraj);
 }
 function filmSekme() {
   if (!film) return;
@@ -206,11 +214,11 @@ function izle() {
   sahneEsitle();
 }
 
-/** Zayıf kademe (perf.js): süsler kapanır, sonraki açılışta film hiç istenmez */
-export function sadeAyarla(acik) {
+/** Kalite kademesi (perf.js). acik: süsler kapanır · filmsiz: sonraki açılışlarda film istenmez; ilk izleyiş yine de kesilmez */
+export function sadeAyarla(acik, filmsiz) {
   SADE.toggleAttribute('data-sade', acik);
-  sakla('vg_sade', acik ? '1' : '0');
-  if (acik) filmBitti();
+  sakla('vg_sade', filmsiz ? '2' : acik ? '1' : '0');
+  if (filmsiz && G.gordu) filmBitti();
 }
 
 /** Düğmeler gelir, yükleme çubuğu gider */

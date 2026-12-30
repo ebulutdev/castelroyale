@@ -24,6 +24,7 @@ const TABLE = {
   weather:    ['g', 1,     0.7,      0.45,  0.25],    // yağmur, kar, tipi yoğunluğu
   clouds:     ['g', true,  true,     false, false],   // kayan bulut gölgesi
   backdrop:   ['g', true,  false,    false, false],   // CSS backdrop-filter
+  film:       ['g', true,  true,     false, false],   // açılış filmi (ilk gelişte her kademede oynar)
   res:        ['g', 1,     0.9,      0.75,  0.6],     // çizim çözünürlüğü / ekran
   birimZoom:  ['x', 0.11,  0.11,     0.15,  0.2],     // bu yakınlığın altında asker yerine ordu sancağı
   detayZoom:  ['x', 0,     0.15,     0.24,  0.32],    // altında kule meşalesi, küçük haleler ve asker gölgesi çizilmez (3-6 px)

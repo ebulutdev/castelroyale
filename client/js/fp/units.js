@@ -788,7 +788,7 @@ function mark(r) {
   const o = marks.n++ * 8, a = marks.data;
   a[o] = r.x; a[o + 1] = r.y + 0.035 + r.dist * 0.0012; a[o + 2] = r.z; a[o + 3] = r.def.w * 1.35;
   a[o + 4] = 0.01; a[o + 5] = 0.012; a[o + 6] = 0.02;
-  a[o + 7] = (0.62 - 0.3 * r.cast) * sink * (1 - smoothstep(far * 0.7, far, r.dist));
+  a[o + 7] = (0.62 - 0.3 * r.cast) * sink * (1 - smoothstep(far * 0.35, far, r.dist));      // leke sisi bilmez: uzaktaki kalabalığın altında koyu kalmasın
 }
 
 /** Levhanın yeri ve boyu; değer ve renkleri çağıran doldurur (kesirli değiştirge bellek ayırır). Dönen: dizideki yeri, doluysa -1 */
