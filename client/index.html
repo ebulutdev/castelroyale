@@ -8,126 +8,55 @@
   <link rel="icon" type="image/webp" href="assets/ui/vowguard_icon.webp">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <!-- Ağır dosyalar ilk ekran çizilirken inmeye başlar; sıra js/main.js → boot -->
+  <!-- Açılış kararı (js/acilis.js sürdürür): film mi, doğrudan görsel mi. Az hareket isteği, zayıf kademe (geçen oturumdan) ve yavaş ağda film yok.
+       surum: film değişince artar, dönen oyuncu yeni filmi bir kez baştan sona görür -->
+  <script>
+    (function () {
+      var d = document, k = d.documentElement, c = navigator.connection || {}, al = function (a) { try { return localStorage.getItem(a); } catch (e) { return null; } };
+      var G = window.__giris = { surum: '5', yedek: 'assets/video/intro_poster.webp' };
+      G.gordu = al('vg_film') === G.surum;
+      G.yavas = !!c.saveData || /2g|3g/.test(c.effectiveType || '');      // downlink yeni profilde hep ~1,5 görünür, ölçüt olmaz
+      if (al('vg_sade') === '1') k.setAttribute('data-sade', '');
+      G.film = !G.yavas && !k.hasAttribute('data-sade') && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      G.kahraman = 'assets/ui/giris_kahraman' + (!G.yavas && Math.max(innerWidth, innerHeight * 16 / 9) * Math.min(devicePixelRatio || 1, 2) > 1400 ? '' : '_kucuk') + '.webp';
+      var l = d.createElement('link'); l.rel = 'preload'; l.as = 'image'; l.fetchPriority = 'high'; l.href = G.film ? 'assets/video/acilis_ilk.webp' : G.kahraman;
+      d.head.appendChild(l);
+    })();
+  </script>
+  <!-- Ağır dosyalar ilk ekran çizilirken inmeye başlar; sıra js/main.js → boot. Film kendi hattında, düşük öncelikle iner -->
   <link rel="preload" as="image" href="assets/ui/vowguard_logo.webp">
-  <link rel="preload" as="image" href="assets/video/intro_poster.webp">
+  <link rel="modulepreload" href="js/main.js">
   <link rel="preload" as="script" href="vendor/phaser.min.js">
   <link rel="preload" as="fetch" href="assets/manifest.json" crossorigin>
   <link rel="preload" as="fetch" href="assets/continent/meta.json" crossorigin>
-  <link rel="modulepreload" href="js/main.js">
   <link rel="modulepreload" href="js/scene.js">
   <style>
-    /* Açılış savaş perdesi: dövme obsidyen-tunç iki kanatlı sahne perdesi (çizgisiz, ağırbaşlı, sinematik) */
+    /* Açılış sahnesi: film ve kahraman görsel aynı kadrajda, üstte küçük logo, altta ince yükleme çubuğu. Biçim dosyalarını beklemez */
     html, body { margin: 0; height: 100%; background: #05080d; }
-    #yukleme {
-      position: fixed; inset: 0; z-index: 90; pointer-events: auto; overflow: hidden;
-      display: flex; flex-direction: column; align-items: center; justify-content: center;
-      font-family: 'Cinzel', 'Alegreya SC', Georgia, serif; color: #e8d7ae;
-    }
-    #yukleme .yk-kanat {
-      position: absolute; top: 0; bottom: 0; width: 50.6%;
-      transition: transform 1.32s cubic-bezier(0.76, 0, 0.24, 1);
-      will-change: transform;
-    }
-    #yukleme .yk-kanat.sol {
-      left: 0;
-      background:
-        radial-gradient(ellipse 95% 75% at 100% 48%, rgba(36, 52, 72, .52) 0%, rgba(12, 20, 30, .86) 54%, rgba(5, 8, 13, 1) 100%),
-        linear-gradient(90deg, #05080d 0%, #0b121c 45%, #101a28 84%, #090f18 100%);
-      box-shadow: inset -40px 0 90px rgba(0, 0, 0, .78), 14px 0 42px rgba(0, 0, 0, .88);
-    }
-    #yukleme .yk-kanat.sag {
-      right: 0;
-      background:
-        radial-gradient(ellipse 95% 75% at 0% 48%, rgba(36, 52, 72, .52) 0%, rgba(12, 20, 30, .86) 54%, rgba(5, 8, 13, 1) 100%),
-        linear-gradient(270deg, #05080d 0%, #0b121c 45%, #101a28 84%, #090f18 100%);
-      box-shadow: inset 40px 0 90px rgba(0, 0, 0, .78), -14px 0 42px rgba(0, 0, 0, .88);
-    }
-    /* Ortadaki altın dikiş çizgisi logonun ve yükleme çubuğunun arkasında tamamen silinir (hiçbir yazıyı kesmez!) */
-    #yukleme .yk-kanat.sol::after,
-    #yukleme .yk-kanat.sag::after {
-      content: ''; position: absolute; top: 0; bottom: 0; width: 1.5px;
-      background: linear-gradient(180deg,
-        rgba(224, 186, 106, 0) 4%,
-        rgba(224, 186, 106, .46) 15%,
-        rgba(224, 186, 106, 0) 24%,
-        rgba(224, 186, 106, 0) 76%,
-        rgba(224, 186, 106, .46) 85%,
-        rgba(224, 186, 106, 0) 96%);
-    }
-    #yukleme .yk-kanat.sol::after { right: 0; }
-    #yukleme .yk-kanat.sag::after { left: 0; }
-    /* İnce dövme altın köşe çerçeve izleri */
-    #yukleme .yk-kanat.sol::before,
-    #yukleme .yk-kanat.sag::before {
-      content: ''; position: absolute; inset: 22px; pointer-events: none;
-      border-top: 1px solid rgba(220, 182, 104, .18);
-      border-bottom: 1px solid rgba(220, 182, 104, .18);
-    }
-    #yukleme .yk-kanat.sol::before { right: 0; border-left: 1px solid rgba(220, 182, 104, .18); }
-    #yukleme .yk-kanat.sag::before { left: 0; border-right: 1px solid rgba(220, 182, 104, .18); }
-
-    #yukleme .yk-merkez {
-      position: relative; z-index: 3;
-      display: flex; flex-direction: column; align-items: center; gap: 22px;
-      padding: 44px 36px; text-align: center;
-      background: radial-gradient(ellipse 68% 62% at 50% 46%, rgba(218, 174, 88, .12) 0%, rgba(11, 18, 28, .48) 52%, rgba(5, 8, 13, 0) 80%);
-      transition: opacity .42s ease, transform .62s cubic-bezier(.22, 1, .36, 1);
-    }
-    #yukleme .yk-logo {
-      width: clamp(320px, 44vw, 640px); max-width: 86vw; height: auto; display: block;
-      filter: drop-shadow(0 16px 38px rgba(0, 0, 0, .92)) drop-shadow(0 0 32px rgba(218, 176, 90, .14));
-      animation: ykNefes 2.8s ease-in-out infinite alternate;
-    }
-    @keyframes ykNefes {
-      from { transform: scale(0.992); filter: drop-shadow(0 14px 34px rgba(0, 0, 0, .9)) drop-shadow(0 0 24px rgba(218, 176, 90, .12)); }
-      to   { transform: scale(1.008); filter: drop-shadow(0 18px 42px rgba(0, 0, 0, .95)) drop-shadow(0 0 40px rgba(228, 188, 102, .22)); }
-    }
-    #yukleme .yk-slog {
-      display: inline-flex; align-items: center; gap: 14px;
-      font-family: 'Cinzel', 'Alegreya SC', Georgia, serif;
-      font-size: clamp(11px, 1.05vw, 14px); font-weight: 700;
-      letter-spacing: 0.34em; text-transform: uppercase;
-      color: rgba(235, 214, 166, .88);
-      text-shadow: 0 2px 10px rgba(0, 0, 0, .95);
-    }
-    #yukleme .yk-slog i {
-      width: clamp(24px, 4vw, 56px); height: 1px; display: block;
-      background: linear-gradient(90deg, transparent, rgba(226, 188, 106, .75));
-    }
-    #yukleme .yk-slog i:last-child { background: linear-gradient(270deg, transparent, rgba(226, 188, 106, .75)); }
-    #yukleme .yk-bar-wrap {
-      display: flex; flex-direction: column; align-items: center; gap: 10px;
-      width: clamp(260px, 30vw, 440px); max-width: 78vw; margin-top: 4px;
-    }
-    #yukleme .yk-yol {
-      width: 100%; height: 5px; border-radius: 99px; padding: 1px;
-      background: rgba(8, 13, 21, .85);
-      border: 1px solid rgba(218, 180, 100, .34);
-      box-shadow: inset 0 1px 4px rgba(0, 0, 0, .9), 0 4px 16px rgba(0, 0, 0, .65);
-      overflow: hidden;
-    }
-    #yuklemeCubuk {
-      display: block; width: 100%; height: 100%; border-radius: 99px;
-      background: linear-gradient(90deg, #9d6b20 0%, #dfba68 62%, #fff3ca 100%);
-      box-shadow: 0 0 12px rgba(245, 212, 128, .75);
-      transform: scaleX(0); transform-origin: 0 50%; transition: transform .2s ease-out;
-    }
-    #yukleme .yk-alt {
-      width: 100%; display: flex; align-items: center; justify-content: space-between;
-      font-family: 'Cinzel', 'Alegreya SC', Georgia, serif;
-      font-size: 11.5px; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase;
-      color: rgba(218, 200, 160, .82);
-      text-shadow: 0 1px 4px rgba(0, 0, 0, .95);
-    }
-    #yuklemeYuzde {
-      color: #efd28a; font-variant-numeric: tabular-nums; letter-spacing: 0.12em;
-    }
-    #yukleme.bitti { pointer-events: none; }
-    #yukleme.bitti .yk-merkez { opacity: 0; transform: translateY(-10px) scale(1.04); }
-    #yukleme.bitti .yk-kanat.sol { transform: translateX(-106%); }
-    #yukleme.bitti .yk-kanat.sag { transform: translateX(106%); }
-    #yukleme.hata .yk-yol, #yukleme.hata #yuklemeYuzde { display: none; }
+    #landingBattleWrap { position: fixed; inset: 0; z-index: 88; overflow: hidden; background: #05080d; }
+    #landingBattleWrap .kadraj { position: absolute; inset: 0; transform: scale(1.035); }
+    #landingBattleWrap .kadraj > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 50%; display: block; }
+    #girisKahraman, #girisOn { opacity: 0; transition: opacity .95s cubic-bezier(.4, 0, .3, 1); }
+    .kahramanli #girisKahraman, .kahramanli #girisOn { opacity: 1; }
+    #landingFxCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    #landingBattleWrap .battle-scrim { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(4, 7, 11, .5) 0, rgba(4, 7, 11, 0) 24%, rgba(4, 7, 11, 0) 74%, rgba(4, 7, 11, .72) 100%); }
+    #yukleme { position: fixed; inset: 0; z-index: 90; color: #ecdcb4; font-family: 'Cinzel', 'Alegreya SC', Georgia, serif; transition: opacity .5s ease; --kx: max(4.4vw, env(safe-area-inset-left, 0px)); }
+    #yukleme .yk-logo { position: absolute; left: var(--kx); top: max(3.6vh, env(safe-area-inset-top, 0px)); width: clamp(128px, 11.5vw, 214px); height: auto; filter: drop-shadow(0 3px 10px rgba(0, 0, 0, .8)); }
+    #yukleme .yk-alt { position: absolute; left: var(--kx); right: var(--kx); bottom: max(3.4vh, env(safe-area-inset-bottom, 0px)); }
+    #yukleme .yk-yazi { display: flex; align-items: baseline; justify-content: space-between; margin: 0 2px 7px; font-size: clamp(11px, .82vw, 15px); font-weight: 700; letter-spacing: .1em; text-shadow: 0 1px 4px #000; }
+    #yuklemeYuzde { color: #f3d58c; font-variant-numeric: tabular-nums; letter-spacing: .06em; }
+    /* Dövme demir yatak (assets/ui/gosterim/cubuk.webp), içinde altın */
+    #yuklemeYol { position: relative; box-sizing: content-box; height: 5px; padding: 5px 11px; }
+    #yuklemeYol::before { content: ''; position: absolute; inset: 0; border: solid transparent; border-width: 6px 13px; border-image: url('assets/ui/gosterim/cubuk.webp') 15 30 fill stretch; filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .7)); }
+    #yuklemeCubuk { position: relative; display: block; height: 100%; border-radius: 1px; background: linear-gradient(180deg, #ffe9ac 0, #dca94a 42%, #8d5c1b 100%); transform: scaleX(0); transform-origin: 0 50%; transition: transform .25s ease-out; }
+    #girisGec { position: absolute; right: var(--kx); top: max(4.6vh, env(safe-area-inset-top, 0px)); font-size: clamp(11px, .82vw, 15px); font-weight: 700; letter-spacing: .08em; text-shadow: 0 1px 4px #000; opacity: 0; transition: opacity .5s ease; }
+    #yukleme.gecilir { cursor: pointer; }
+    #yukleme.gecilir #girisGec { opacity: .92; }
+    #yukleme.gecilir #yuklemeYol, #yukleme.gecilir .yk-yazi { opacity: 0; transition: opacity .5s ease .5s; }
+    #yukleme.bitti { opacity: 0; pointer-events: none; }
+    #yukleme.hata #yuklemeYol, #yukleme.hata #yuklemeYuzde { display: none; }
+    #yukleme.hata .yk-yazi { font-size: 16px; }
+    @media (prefers-reduced-motion: reduce) { #girisKahraman, #girisOn, #yukleme { transition: none; } }
     /* Yazı tipleri gelene kadar (en çok 1,2 sn) lobi görünmez: harfler yerine oturmadan zıplamasın */
     .yazi-bekle #landingUi { opacity: 0; }
   </style>
@@ -150,89 +79,68 @@
     </filter>
   </svg>
 <div id="app" class="mode-landing">
-  <div id="yukleme" role="progressbar" aria-label="Harita hazırlanıyor" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-    <div class="yk-kanat sol" aria-hidden="true"></div>
-    <div class="yk-kanat sag" aria-hidden="true"></div>
-    <div class="yk-merkez">
-      <img src="assets/ui/vowguard_logo.webp" alt="VOWGUARD" class="yk-logo" width="1280" height="546">
-      <div class="yk-slog" aria-hidden="true"><i></i><span>Kıta Savaşları</span><i></i></div>
-      <div class="yk-bar-wrap">
-        <div class="yk-yol"><i id="yuklemeCubuk"></i></div>
-        <div class="yk-alt">
-          <span id="yuklemeYazi">Kıta hazırlanıyor</span>
-          <b id="yuklemeYuzde">%0</b>
-        </div>
-      </div>
+  <!-- AÇILIŞ: film (bir kez) → kahraman görsel. Son kare ile görsel aynıdır, ikisi aynı kadrajda durur. data-isik: görseldeki ışığın yeri (soldan, alttan) -->
+  <div id="landingBattleWrap" aria-hidden="true">
+    <div class="kadraj">
+      <img id="girisIlk" alt="" decoding="sync">
+      <video id="landingBattleBg" muted playsinline disablepictureinpicture disableremoteplayback preload="auto" tabindex="-1"></video>
+      <img id="girisKahraman" alt="" decoding="async" data-isik="0.62,0.78">
+    </div>
+    <canvas id="landingFxCanvas"></canvas>
+    <div class="battle-scrim"></div>
+  </div>
+  <div id="yukleme">
+    <img src="assets/ui/vowguard_logo.webp" alt="VOWGUARD" class="yk-logo" width="1280" height="546">
+    <span id="girisGec">Geçmek için tıkla ya da bir tuşa bas</span>
+    <div class="yk-alt">
+      <div class="yk-yazi"><span id="yuklemeYazi">Kıta hazırlanıyor</span><b id="yuklemeYuzde">%0</b></div>
+      <div id="yuklemeYol" role="progressbar" aria-label="Harita hazırlanıyor" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="yuklemeCubuk"></i></div>
     </div>
   </div>
-  <!-- Biçim dosyaları perdeden sonra: perde onları beklemeden çizilir, lobi biçimsiz görünmez -->
+  <script>
+    (function () {
+      var G = window.__giris, v = document.getElementById('landingBattleBg'), i = document.getElementById('girisIlk');
+      if (matchMedia('(pointer: coarse)').matches) document.getElementById('girisGec').textContent = 'Geçmek için dokun';
+      if (!G.film) { v.remove(); i.remove(); return; }
+      i.onerror = function () { i.onerror = null; i.src = G.yedek; };
+      i.src = 'assets/video/acilis_ilk.webp';
+      [['acilis.av1.mp4', 'video/mp4; codecs="av01.0.08M.08"'], ['acilis.h264.mp4', 'video/mp4; codecs="avc1.640028"'], ['intro_battle.mp4', 'video/mp4']].forEach(function (k) {
+        var s = document.createElement('source'); s.type = k[1]; s.src = 'assets/video/' + k[0]; v.appendChild(s);
+      });
+      if (!document.hidden) v.play().catch(function () {});      // karar ve hata: js/acilis.js
+    })();
+  </script>
+  <!-- Biçim dosyaları açılıştan sonra: ilk kare ve çubuk onları beklemeden çizilir, giriş biçimsiz görünmez -->
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="lobby.css">
   <link rel="stylesheet" href="css/takim.css">
   <link rel="stylesheet" href="css/fp.css">
   <link rel="stylesheet" href="css/sohbet.css">
   <div id="game"></div>
-  <!-- AÇILIŞ SAVAŞ ARKA PLANI: Cycles/OptiX hikâye bazlı HD savaş döngüsü + Three.js kor/ışık atmosferi -->
-  <div id="landingBattleWrap" aria-hidden="true">
-    <video id="landingBattleBg" autoplay muted loop playsinline preload="auto" poster="assets/video/intro_poster.webp">
-      <source src="assets/video/intro_battle.mp4" type="video/mp4">
-    </video>
-    <div class="battle-scrim"></div>
-    <canvas id="landingFxCanvas"></canvas>
-  </div>
   <div id="vignette" aria-hidden="true"></div>
 
-  <!-- İLK EKRAN: KÖŞE YERLEŞİMLİ 3B KITA LOBİSİ -->
+  <!-- GİRİŞ: kahraman görselin solunda tek sütun. Sunucu listesi ve salon (#serverUi) aynı yere açılır -->
   <div id="landingUi">
-    <div class="land-top">
-      <!-- Sol Üst: Kompakt Lord Arması + Kupa -->
-      <div class="land-corner land-left">
-        <div class="hud-plate-box lord-plate">
-          <img src="assets/icons/helmet.png" alt="" class="lord-helm">
-          <div class="lord-name-wrap">
-            <input id="nickInput" type="text" maxlength="18" placeholder="Lord Adın" aria-label="Takma ad" spellcheck="false">
-            <svg class="lord-edit-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.8 1.9l2.3 2.3-7.8 7.8-2.9.6.6-2.9 7.8-7.8zm-1.1 1.1L4.9 8.8l-.2 1.1 1.1-.2 5.8-5.8-.9-.9z"/></svg>
-          </div>
-          <span class="plate-div" aria-hidden="true"></span>
-          <div class="trophy-stat" title="Aylık Sıralama" role="button" tabindex="0" aria-label="Aylık global sıralamayı aç">
-            <svg class="trophy-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M5 3h10v2h2.5a.5.5 0 0 1 .5.5V7c0 2.1-1.4 3.8-3.4 4.2A4.9 4.9 0 0 1 11 13.9V16h3v2H6v-2h3v-2.1a4.9 4.9 0 0 1-3.6-2.7C3.4 10.8 2 9.1 2 7V5.5a.5.5 0 0 1 .5-.5H5V3zm-1.5 3.5V7c0 1.2.7 2.2 1.8 2.6-.2-.7-.3-1.4-.3-2.1V6.5H3.5zm13 0H15v1c0 .7-.1 1.4-.3 2.1 1.1-.4 1.8-1.4 1.8-2.6v-.5z"/></svg>
-            <b id="landTrophies">0</b>
-          </div>
+    <div class="giris-sutun">
+      <h1 class="brand-title" aria-label="Vowguard"><img src="assets/ui/vowguard_logo.webp" alt="" class="brand-logo-img" width="1280" height="546" decoding="async"></h1>
+      <nav class="land-actions" aria-label="Ana menü">
+        <button id="btnQuickDrop" type="button" class="giris-dugme ana"><img src="assets/ui/btn_horn.webp" alt=""><span>Sunucu Seç</span></button>
+        <button id="btnQuickPlay" type="button" class="giris-dugme" title="Uygun bir sunucuya hemen katıl"><img src="assets/icons/swords.png" alt=""><span>Hızlı Sefer</span></button>
+        <button id="btnTreasury" type="button" class="giris-dugme" title="Sandıklar, günlük görevler ve görünümler"><img src="assets/ui/chest_gold.webp" alt=""><span>Hazine</span><b id="trBadge" class="hidden">0</b></button>
+        <button id="btnCopyInvite" type="button" class="giris-dugme" title="Davet koduyla sunucuya katıl" aria-label="Kodla katıl: davet kodu girerek sunucuya katıl"><i class="giris-muhur" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="3.6"/><path d="M10.7 10.7 19 19m-3.6-3.6 2.2-2.2"/></svg></i><span>Kodla <span id="landInviteCode">Katıl</span></span></button>
+        <button id="btnQuality" type="button" class="giris-dugme" title="Görüntü kalitesi ve kare hızı"><img src="assets/icons/spyglass.png" alt=""><span>Görüntü Ayarları</span></button>
+      </nav>
+      <div class="hud-plate-box lord-plate">
+        <img src="assets/icons/helmet.png" alt="" class="lord-helm">
+        <div class="lord-name-wrap">
+          <input id="nickInput" type="text" maxlength="18" placeholder="Lord Adın" aria-label="Takma ad" spellcheck="false">
+          <svg class="lord-edit-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.8 1.9l2.3 2.3-7.8 7.8-2.9.6.6-2.9 7.8-7.8zm-1.1 1.1L4.9 8.8l-.2 1.1 1.1-.2 5.8-5.8-.9-.9z"/></svg>
         </div>
-      </div>
-
-      <!-- Üst Orta: Dövme 3B Steam VOWGUARD Logosu -->
-      <div class="land-brand">
-        <h1 class="brand-title" aria-label="Vowguard">
-          <img src="assets/ui/vowguard_logo.webp" alt="VOWGUARD" class="brand-logo-img" width="1280" height="546" decoding="async">
-        </h1>
-        <div class="brand-ribbon">
-          <span>Sunucu Seç veya Hızlı Sefere Çık</span>
+        <span class="plate-div" aria-hidden="true"></span>
+        <div class="trophy-stat" title="Aylık Sıralama" role="button" tabindex="0" aria-label="Aylık global sıralamayı aç">
+          <svg class="trophy-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M5 3h10v2h2.5a.5.5 0 0 1 .5.5V7c0 2.1-1.4 3.8-3.4 4.2A4.9 4.9 0 0 1 11 13.9V16h3v2H6v-2h3v-2.1a4.9 4.9 0 0 1-3.6-2.7C3.4 10.8 2 9.1 2 7V5.5a.5.5 0 0 1 .5-.5H5V3zm-1.5 3.5V7c0 1.2.7 2.2 1.8 2.6-.2-.7-.3-1.4-.3-2.1V6.5H3.5zm13 0H15v1c0 .7-.1 1.4-.3 2.1 1.1-.4 1.8-1.4 1.8-2.6v-.5z"/></svg>
+          <b id="landTrophies">0</b>
         </div>
-      </div>
-
-      <!-- Sağ Üst: Pakt Davet Rozeti -->
-      <div class="land-corner land-right">
-        <button id="btnQuality" type="button" class="hud-plate-box pact-btn" title="Görüntü ayarları" aria-label="Görüntü ayarları">
-          <svg class="copy-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 6h6m5 0h3M3 14h3m5 0h6"/><circle cx="11.5" cy="6" r="2.2"/><circle cx="8.5" cy="14" r="2.2"/></svg>
-        </button>
-        <button id="btnCopyInvite" type="button" class="hud-plate-box pact-btn" title="Davet koduyla sunucuya katıl" aria-label="Kodla katıl: davet kodu girerek sunucuya katıl">
-          <span class="pact-lbl">KODLA</span>
-          <b id="landInviteCode">KATIL</b>
-          <svg class="copy-ico" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M8 4.5H5.5A1.5 1.5 0 0 0 4 6v8a1.5 1.5 0 0 0 1.5 1.5H8M9 10h7m0 0-2.8-2.8M16 10l-2.8 2.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-      </div>
-    </div>
-
-    <!-- Alt Orta: Kompakt 3B Savaş Butonu + Kıta Yenile Madalyonu -->
-    <div class="land-bottom">
-      <div class="land-actions">
-        <button id="btnQuickDrop" type="button" class="cta-war">
-          <img src="assets/ui/btn_horn.webp" alt="" class="cta-horn">
-          <span class="cta-war-txt">SUNUCU SEÇ</span>
-        </button>
-        <button id="btnTreasury" type="button" class="cta-quick cta-treasury" title="Sandıklar, günlük görevler ve görünümler"><img src="assets/ui/chest_gold.webp" alt="">Hazine<b id="trBadge" class="hidden">0</b></button>
-        <button id="btnQuickPlay" type="button" class="cta-quick" title="Uygun bir sunucuya hemen katıl">Hızlı Sefer</button>
       </div>
     </div>
   </div>
@@ -252,17 +160,17 @@
         <!-- 1. Sol Yüzen Kaynak Plakası -->
         <div class="tb-wing left hud-plate-box">
           <div class="norse-res" id="rGold" title="Altın">
-            <img src="assets/ui/ui_gold.webp" alt="" class="res-ico">
+            <img loading="lazy" src="assets/ui/ui_gold.webp" alt="" class="res-ico">
             <div class="res-num"><b class="val">0</b><em class="rate">+0</em></div>
           </div>
           <span class="plate-div" aria-hidden="true"></span>
           <div class="norse-res" id="rFood" title="Yemek">
-            <img src="assets/ui/ui_food.webp" alt="" class="res-ico">
+            <img loading="lazy" src="assets/ui/ui_food.webp" alt="" class="res-ico">
             <div class="res-num"><b class="val">0</b><em class="rate">+0</em></div>
           </div>
           <span class="plate-div" aria-hidden="true"></span>
           <div class="norse-res" id="rWood" title="Odun">
-            <img src="assets/ui/ui_wood.webp" alt="" class="res-ico">
+            <img loading="lazy" src="assets/ui/ui_wood.webp" alt="" class="res-ico">
             <div class="res-num"><b class="val">0</b><em class="rate">+0</em></div>
           </div>
         </div>
@@ -291,7 +199,7 @@
           </div>
           <span class="plate-div hidden" id="sepHearth" aria-hidden="true"></span>
           <div class="norse-res compact" id="rArmy" title="Ordu">
-            <img src="assets/icons/swords.png" alt="" class="res-ico">
+            <img loading="lazy" src="assets/icons/swords.png" alt="" class="res-ico">
             <b class="val">0</b><small class="cap">/20</small>
           </div>
           <button type="button" class="norse-res compact ally-army-pill hidden" id="rAllyArmy" title="Ortak İttifak Askeri Birliği — Diplomasiyi aç">
@@ -358,13 +266,13 @@
     <aside id="warbandRail" aria-label="Birlik ve Yapı Seçimi">
       <button id="btnSelectMode" type="button" class="wb-mode" title="Kutu Seçimi [Boşluk]">
         <span class="wb-m-ico" id="selModeIco" aria-hidden="true">
-          <img src="assets/ui/gosterim/sec.webp" alt="" class="wb-m-img">
+          <img loading="lazy" src="assets/ui/gosterim/sec.webp" alt="" class="wb-m-img">
         </span>
         <span class="wb-m-lbl" id="selModeLbl">SEÇ</span>
       </button>
       <button id="btnDemolishMode" type="button" class="wb-mode wb-recycle" title="Yapı Yıkımı ve %50 İade [B]">
         <span class="wb-m-ico" aria-hidden="true">
-          <img src="assets/icons/hammer.png" alt="" class="wb-m-img">
+          <img loading="lazy" src="assets/icons/hammer.png" alt="" class="wb-m-img">
         </span>
         <span class="wb-m-lbl">YIK</span>
       </button>
@@ -401,7 +309,7 @@
           <div class="td-stance-seg" id="tdStanceSeg" role="group" aria-label="Taktik Duruş" style="--st-idx:0">
             <span class="td-stance-pill" aria-hidden="true"></span>
             <button type="button" class="td-stance on" data-stance="aggressive" data-idx="0" data-cmd="stance:aggressive" title="Hücum [Z]">
-              <img src="assets/ui/btn_attack.webp" alt="" class="td-img-ico">
+              <img loading="lazy" src="assets/ui/btn_attack.webp" alt="" class="td-img-ico">
               <span>HÜCUM</span>
             </button>
             <button type="button" class="td-stance" data-stance="defensive" data-idx="1" data-cmd="stance:defensive" title="Mevzi Tut [C]">
@@ -420,7 +328,7 @@
         <!-- 3. Sağ Grup: Hizala · Bölük Yuvaları (I/II/III her zaman açık) · Kapat -->
         <div class="td-group td-right">
           <button type="button" class="td-act-btn td-reform" data-cmd="reform" title="Saf Düzenine Hizala [R]">
-            <img src="assets/ui/btn_horn.webp" alt="" class="td-img-ico">
+            <img loading="lazy" src="assets/ui/btn_horn.webp" alt="" class="td-img-ico">
             <span>HİZALA</span>
           </button>
 
@@ -431,7 +339,7 @@
           </div>
 
           <button type="button" class="td-close-btn" data-cmd="clear" title="Seçimi kapat [Esc]" aria-label="Seçimi kapat">
-            <img src="assets/ui/btn_close.webp" alt="" class="close-img">
+            <img loading="lazy" src="assets/ui/btn_close.webp" alt="" class="close-img">
           </button>
         </div>
       </div>
@@ -448,7 +356,7 @@
           <div class="uc-head-tools">
             <button type="button" class="uc-tab-switch units hidden" id="btnSwitchToUnits" data-dm="switchUnits"></button>
             <button type="button" class="uc-btn close" data-dm="exit" title="Kapat [Esc]" aria-label="Kapat">
-              <img src="assets/ui/btn_close.webp" alt="" class="close-img">
+              <img loading="lazy" src="assets/ui/btn_close.webp" alt="" class="close-img">
             </button>
           </div>
         </div>

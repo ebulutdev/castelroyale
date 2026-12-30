@@ -1,5 +1,6 @@
-/* Kule İttifakı — Sunucu (Lobi) arayüzü: eski parşömen teması
-   Düzenler: [data-layout=desktop] Steam tarzı iki sütun · handheld (Deck/tablet) büyük ölçek · phone alt panel */
+/* Kule İttifakı — Sunucu (Lobi) arayüzü. Ana ekranın sol sütunu bu pencerelere dönüşür, kahraman görsel arkada kalır (style.css → GİRİŞ).
+   Pencereler tunç çerçeveli deri levhadır (dosyanın sonundaki "Giriş pencereleri"); onay kutusu, oyun menüsü ve yer seçimi bandı parşömendir.
+   Düzenler: [data-layout=desktop] · handheld (Deck/tablet) büyük ölçek · phone tam boy */
 :root {
   --ink: #2b1d10;
   --ink-soft: #5a4128;
@@ -18,20 +19,19 @@
 #serverUi {
   position: absolute; inset: 0; z-index: 60;
   pointer-events: none;
-  display: grid; place-items: center;
-  padding: calc(var(--st) + 8px) calc(var(--sr) + 8px) calc(var(--sb) + 8px) calc(var(--sl) + 8px);
+  display: grid; place-items: center start;
+  padding: calc(var(--st) + 8px) calc(var(--sr) + 8px) calc(var(--sb) + 8px) calc(var(--sutun-x) - 14px);
 }
 #serverUi::before {
   content: ''; position: absolute; inset: 0;
-  background: radial-gradient(ellipse at 50% 40%, rgba(6, 10, 16, 0.35), rgba(4, 7, 12, 0.78));
+  background: linear-gradient(90deg, rgba(4, 7, 11, .66) 0, rgba(4, 7, 11, .5) 48%, rgba(4, 7, 11, 0) 80%);
   opacity: 0; transition: opacity .22s ease;
   pointer-events: none;
 }
 #serverUi.active::before { opacity: 1; pointer-events: auto; }
 #serverUi > * { pointer-events: auto; position: relative; }
-#app.in-lobby #landingUi, #app:has(#serverUi.active) #landingUi { opacity: 0; pointer-events: none; }
-#landingUi { transition: opacity .2s ease; }
-#app.in-deploy #landingUi { opacity: 0; pointer-events: none; }
+#app.in-lobby #landingUi, #app.in-deploy #landingUi, #app:has(#serverUi.active) #landingUi { opacity: 0; visibility: hidden; }
+#app:has(#serverUi.active) .giris-sutun { transform: translateX(-34px); }          /* sütun sola çekilir, pencere yerine gelir */
 
 /* ---------- parşömen yüzeyi ---------- */
 .parchment {
@@ -68,11 +68,11 @@
   width: min(1120px, 100%);
   max-height: min(800px, calc(100dvh - var(--st) - var(--sb) - 34px));
   padding: 14px 20px 18px;
-  opacity: 0; transform: translateY(10px) scale(.985);
-  transition: opacity .18s ease, transform .2s cubic-bezier(.2, .8, .2, 1);
+  opacity: 0; transform: translateX(-26px);
+  transition: opacity .18s ease, transform .26s cubic-bezier(.2, .8, .2, 1);
 }
 .parch-panel.in { opacity: 1; transform: none; }
-.parch-panel.out { opacity: 0; transform: translateY(8px); }
+.parch-panel.out { opacity: 0; transform: translateX(-20px); pointer-events: none; }
 .parch-panel.narrow { width: min(560px, 100%); }
 .parch-panel[hidden] { display: none; }
 
@@ -310,16 +310,7 @@
 .confirm-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
 .game-menu { gap: 12px; }
 
-/* ---------- ana ekran butonları ---------- */
-.cta-quick {
-  min-height: 50px; padding: 0 16px; border-radius: 10px; cursor: pointer;
-  border: 2px solid #c9a85d; color: #f6e8c4;
-  background: linear-gradient(180deg, #2f4256 0%, #1d2b3a 100%);
-  font: 800 15px var(--font-display); letter-spacing: .06em;
-  box-shadow: 0 4px 0 #0b131c, 0 8px 18px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 236, 190, 0.25);
-}
-.cta-quick:hover { filter: brightness(1.12); }
-.cta-quick:active { transform: translateY(3px); box-shadow: 0 1px 0 #0b131c; }
+/* ---------- maç sonu ---------- */
 #endModal .end-actions { display: flex; flex-direction: column; gap: 8px; align-items: center; }
 #btnEndHome { background: transparent; border: 0; color: #e8d6ad; text-decoration: underline; font: 700 14px var(--font-ui); cursor: pointer; min-height: 36px; }
 
@@ -478,3 +469,109 @@ button.plaque:active { box-shadow: inset 1px 2px 4px rgba(70, 42, 12, 0.35); }
 
 /* Yer seçimi bandı ortalı dursun (#serverUi > * kuralı position:relative yapıp sağa kaydırıyordu) */
 #serverUi > .deploy-bar { position: absolute; }
+
+/* =====================================================================
+   Giriş pencereleri: tunç çerçeveli deri levha (assets/ui/gosterim), koyu altın yazı. Soldaki sütunda durur
+   ===================================================================== */
+#serverUi .parch-panel {
+  --ink: #f1e0b7; --ink-soft: #d3b783; --ink-faded: #ad9468; --seal-gold: #d9a94c;
+  padding: 0 2px; border: solid transparent; border-width: 30px 32px 32px; border-image: url('assets/ui/gosterim/kart.webp') 54 fill / 1 / 0 round; background: none; border-radius: 6px;
+  box-shadow: 0 24px 54px -8px rgba(1, 3, 6, .8);
+}
+#serverUi .parch-panel::before, #serverUi .parch-panel::after, #serverUi .parch-frame { display: none; }
+#serverUi .parch-panel.mid { width: min(100%, clamp(520px, 40vw, 720px)); }
+#serverUi .parch-panel.lobby-panel { width: min(100%, clamp(690px, 52vw, 900px)); }
+#serverUi .parch-title { color: #f6dfa6; text-shadow: 0 1px 0 #120a04, 0 2px 6px rgba(0, 0, 0, .8); font-family: 'Cinzel', var(--font-display); font-size: calc(21px * var(--ui-scale)); font-weight: 700; letter-spacing: .09em; }
+#serverUi .ink-rule { opacity: .55; margin: 5px 0 12px; }
+
+/* Düğmeler: girişteki levhalar */
+#serverUi .parch-panel .ink-btn {
+  border: solid transparent; border-width: 8px 14px; border-image: url('assets/ui/gosterim/dugme.webp') 20 27 fill stretch; border-radius: 9px; background: none; box-shadow: none; padding: 0 6px;
+  color: #f0dcae; text-shadow: 0 1px 0 #120a04, 0 2px 4px rgba(0, 0, 0, .75); filter: drop-shadow(0 3px 5px rgba(0, 0, 0, .45));
+}
+#serverUi .parch-panel .ink-btn.war, #serverUi .parch-panel .ink-btn.ready-btn { border-image-source: url('assets/ui/gosterim/dugme_s.webp'); color: #fff0c9; }
+#serverUi .parch-panel .ink-btn:hover:not(:disabled) { filter: brightness(1.18) drop-shadow(0 4px 7px rgba(0, 0, 0, .5)); }
+#serverUi .parch-panel .ink-btn.ready-btn.is-ready { border-image: none; border: 2px solid #c79a45; background: linear-gradient(180deg, #4d8a3e 0, #2f6428 55%, #1d451a 100%); box-shadow: inset 0 1px 0 rgba(222, 255, 190, .35), inset 0 -3px 0 rgba(5, 22, 4, .45), 0 0 0 1px #1a0f06; }
+#serverUi .parch-panel .ink-btn.small-btn { min-height: 40px; border-width: 7px 12px; padding: 0 3px; font-size: calc(13px * var(--ui-scale)); }
+#serverUi .parch-back { border: solid transparent; border-width: 9px; border-image: url('assets/ui/gosterim/cerceve.webp') 44 fill stretch; border-radius: 8px; background: none; box-shadow: none; color: #f6dfa6; line-height: .7; padding-bottom: 5px; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .5)); }
+#serverUi .parch-back:hover { filter: brightness(1.25) drop-shadow(0 2px 4px rgba(0, 0, 0, .5)); }
+#serverUi .code-link { color: #e6c987; text-shadow: 0 1px 3px #000; }
+#serverUi .code-link:hover { color: #ffe9b0; }
+#serverUi :is(button, input):focus-visible { outline: 2px solid #ffe08a !important; outline-offset: 2px; }
+.confirm-wrap :is(button, input):focus-visible { outline: 3px solid var(--parch-gold) !important; outline-offset: 2px; }
+
+/* Oyuk yüzeyler: deriye basılmış */
+#serverUi .parch-panel :is(.srv-row, .roster-row, .lobby-banner, .ink-input) { background: rgba(9, 5, 2, .38); box-shadow: inset 0 2px 5px rgba(0, 0, 0, .55), 0 1px 0 rgba(255, 220, 160, .11); }
+#serverUi .srv-row:hover { background: rgba(60, 38, 18, .5); }
+#serverUi .srv-row.system { background: linear-gradient(90deg, rgba(170, 112, 34, .34), rgba(9, 5, 2, .36)); }
+#serverUi .srv-pips i { background: rgba(0, 0, 0, .45); box-shadow: inset 0 1px 2px #000, 0 0 0 1px rgba(213, 174, 94, .35); }
+#serverUi .srv-pips i.on { background: radial-gradient(circle at 35% 30%, #f0c766, #b97f28 60%, #6b4510); box-shadow: 0 1px 1px rgba(0, 0, 0, .6); }
+#serverUi .parch-panel .roster-row.ready { background: linear-gradient(90deg, rgba(70, 120, 48, .42), rgba(24, 40, 14, .4)); }
+#serverUi .parch-panel .roster-row.you { box-shadow: inset 0 2px 5px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(217, 169, 76, .65); }
+#serverUi .parch-panel .roster-row.empty { background: none; box-shadow: none; border-color: rgba(213, 174, 94, .3) !important; }
+#serverUi .kingdom-dot { box-shadow: 0 0 0 1.5px rgba(246, 226, 180, .85), 0 1px 3px #000; }
+#serverUi .roster-row.empty .kingdom-dot { box-shadow: 0 0 0 1px rgba(213, 174, 94, .45); }
+#serverUi .kick-btn { border-color: #b3563f; color: #f0a48e; }
+#serverUi .lobby-banner { color: #ecd6a2; }
+#serverUi .lobby-banner.st-countdown { background: linear-gradient(180deg, rgba(150, 42, 26, .62), rgba(84, 20, 12, .62)); color: #ffe2ad; }
+#serverUi .lobby-banner.warn { background: rgba(150, 98, 22, .42); color: #ffe0a0; }
+#serverUi .lobby-banner .cd.urgent { color: #ffb48e; }
+#serverUi .ink-input { color: #f8ecd0; }
+#serverUi .ink-input::placeholder { color: rgba(236, 214, 162, .4); }
+#serverUi .ink-input:focus { background: rgba(9, 5, 2, .6); }
+#serverUi .ink-input.title-input { background: none; box-shadow: none; border-bottom: 1.5px solid rgba(213, 174, 94, .5) !important; }
+#serverUi .ink-input.title-input:focus { background: rgba(9, 5, 2, .4); }
+#serverUi .invite-chip { border: 1.5px dashed rgba(213, 174, 94, .6); background: rgba(9, 5, 2, .3); }
+#serverUi .invite-chip:hover { background: rgba(60, 38, 18, .55); }
+#serverUi .plaque { color: #f3dfae; background: linear-gradient(180deg, #5b4028 0, #3a2616 55%, #2a1a0e 100%); box-shadow: inset 0 1px 0 rgba(255, 226, 170, .3), inset 0 0 0 1px rgba(190, 142, 66, .5), 0 2px 4px rgba(0, 0, 0, .45); text-shadow: 0 1px 2px #000; }
+#serverUi button.plaque:active { box-shadow: inset 0 2px 5px rgba(0, 0, 0, .6), inset 0 0 0 1px rgba(190, 142, 66, .5); }
+#serverUi .plaques.readonly .plaque { background: rgba(9, 5, 2, .3); box-shadow: inset 0 1px 3px rgba(0, 0, 0, .5), 0 1px 0 rgba(255, 220, 160, .1); }
+#serverUi .pl-ico { color: #dcb765; filter: drop-shadow(0 1px 1px #000); }
+#serverUi .pl-step { width: 28px; height: 28px; border-radius: 7px; color: #ffe6ad; background: rgba(9, 5, 2, .5); box-shadow: inset 0 1px 3px rgba(0, 0, 0, .7), 0 1px 0 rgba(255, 220, 160, .15); }
+#serverUi .map-frame { box-shadow: 0 0 0 2px #a5742f, 0 0 0 4px #1c1008, 0 6px 14px rgba(0, 0, 0, .5), inset 0 0 22px rgba(0, 0, 0, .5); }
+#serverUi .lobby-chat .sh-panel { --yazi: #f3ead2; --ad: #f5d88c; --soluk: #d9d0b8; --kutu: rgba(9, 5, 2, .5); --cizgi: rgba(213, 174, 94, .4); --odak: #f5d88c; background: rgba(9, 5, 2, .42); box-shadow: inset 0 2px 5px rgba(0, 0, 0, .55), 0 1px 0 rgba(255, 220, 160, .11); }
+#serverUi .sh-salon[aria-pressed="true"] { filter: brightness(1.3); }
+
+/* Salon sütuna sığar: ayarlar en geniş plakete göre paylaşılır */
+#serverUi .lobby-split { grid-template-columns: minmax(0, 1.2fr) minmax(236px, 1fr); gap: 20px; }
+#serverUi .plaques { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+#serverUi .lobby-foot { margin-top: 4px; }
+
+/* Telefon */
+[data-layout="phone"] #serverUi { padding-left: max(8px, var(--sl)); padding-right: max(8px, var(--sr)); grid-template-columns: minmax(0, 1fr); }
+[data-layout="phone"] #serverUi .parch-panel { padding: 0; border-width: 18px 20px 20px; }
+[data-layout="phone"] #serverUi .parch-panel.mid { width: 100%; }
+[data-layout="phone"] #serverUi .parch-head { grid-template-columns: auto minmax(0, 1fr) auto; }
+[data-layout="phone"] #serverUi .browser-panel .parch-actions { grid-column: auto; display: flex; }
+[data-layout="phone"] #serverUi .code-link { min-height: 44px; }
+[data-layout="phone"] #serverUi .srv-list { min-height: 0; }
+[data-layout="phone"] #serverUi .ink-btn.small-btn, [data-layout="handheld"] #serverUi .ink-btn.small-btn { min-height: 46px; }
+[data-layout="phone"] #serverUi .lobby-foot { gap: 8px; background: linear-gradient(180deg, transparent, #2c1b12 34%); }
+[data-layout="phone"] #serverUi .lobby-foot .ink-btn { min-width: 0; padding: 0; border-width: 8px 10px; }
+[data-layout="phone"] #serverUi .lobby-foot .ready-btn { font-size: 17px; }
+[data-layout="phone"] #serverUi .lobby-split { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+[data-layout="phone"] #serverUi .plaques { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; }
+[data-layout="phone"] #serverUi .plaque { padding: 0 5px; gap: 5px; font-size: 14px; white-space: nowrap; }
+/* Harita önizlemesi sıkışıp yok olmasın: sütun kısalmaz, gövde kayar */
+[data-layout="phone"] #serverUi .parch-panel:not(.sohbette) .lobby-left { overflow: visible; }
+[data-layout="phone"] #serverUi .parch-panel:not(.sohbette) .lobby-left > * { flex: none; }
+[data-layout="phone"] #serverUi .parch-panel:not(.sohbette) .lobby-left .map-frame { max-height: none; height: clamp(120px, 21dvh, 220px); }
+@media (orientation: portrait) { #serverUi { place-items: center; } #serverUi::before { background: rgba(4, 7, 11, .5); } }
+@media (max-height: 520px) and (orientation: landscape) {
+  /* Yatay telefon: pencere solda; salonda harita ve liste yan yana, yalnız liste kayar */
+  [data-layout="phone"] #serverUi .parch-panel.mid, [data-layout="phone"] #serverUi .parch-panel.narrow { width: min(100%, max(430px, 58vw)); }
+  [data-layout="phone"] #serverUi .parch-panel.lobby-panel { width: min(100%, 780px); }
+  [data-layout="phone"] #serverUi .parch-head { min-height: 44px; }
+  [data-layout="phone"] #serverUi .ink-rule { margin: 0 0 6px; }
+  [data-layout="phone"] #serverUi .srv-empty { padding: 6px 0; gap: 6px; }
+  [data-layout="phone"] #serverUi .lobby-foot .ready-btn { min-height: 50px; }
+  [data-layout="phone"] #serverUi .parch-panel:not(.sohbette) .parch-body { flex: 1; overflow: hidden; }
+  [data-layout="phone"] #serverUi .parch-panel:not(.sohbette) .lobby-split { grid-template: minmax(0, 1fr) / minmax(0, 1.15fr) minmax(0, 1fr); }
+  [data-layout="phone"] #serverUi .parch-panel:not(.sohbette) .lobby-right { overflow: auto; min-height: 0; }
+  [data-layout="phone"] #serverUi .parch-panel:not(.sohbette) .lobby-left { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) 148px; gap: 8px; overflow: hidden; padding: 3px 4px; }
+  [data-layout="phone"] #serverUi .parch-panel:not(.sohbette) .lobby-left .map-frame { height: 100%; }
+  [data-layout="phone"] #serverUi .parch-panel:not(.sohbette) .lobby-left .plaques { grid-template-columns: minmax(0, 1fr); }
+  [data-layout="phone"] #serverUi .parch-panel:not(.sohbette) .lobby-left .plaque { min-height: 44px; }
+  [data-layout="phone"] #serverUi .parch-panel:not(.sohbette) .lobby-left > .lobby-settings { grid-area: 1 / 2 / 3 / 3; }
+  [data-layout="phone"] #serverUi .lobby-banner { padding: 6px 8px; }
+}

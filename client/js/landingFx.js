@@ -1,279 +1,126 @@
-// İlk ekran (Landing) için Three.js WebGL atmosfer katmanı + sinematik derinlik paralaksı.
-// Yalnızca #app.mode-landing açıkken çalışır; lobiye, konuşlanmaya veya maça geçildiğinde
-// GPU/CPU tüketimini sıfıra indirerek otomatik durur.
-import * as THREE from '../vendor/three.module.js';
+// Giriş görselinin canlılığı: çok hafif derinlik kayması (zaman ve fare), ölçülü kor ve ışık huzmesi.
+// Kendi küçük WebGL'i vardır, three.js getirmez: 2,2 MB ilk yüklemeyi bekletiyordu. Yönetimi acilis.js'te; zayıf kademede hiç kurulmaz,
+// görsel örtülünce durur, maça girilince birakFx tuvali ve bağlamı bellekten siler.
+const KOR = 72;                 // uçuşan kor sayısı
+const OLCEK = 0.6;              // tuval / ekran: huzme ve kor zaten yumuşak, tam boy yalnız bellek ve dolgu harcar
+const PAY = 1.035;              // görsel kadrajdan bu kadar taşar: kayarken kenarı görünmez (index.html'deki .kadraj ile aynı)
 
-const VERT_PARTICLE = /* glsl */ `
-  attribute float aSize;
-  attribute float aPhase;
-  attribute float aHeat;
-  uniform float uTime;
-  uniform float uPixelRatio;
-  varying float vHeat;
-  varying float vAlpha;
+// Çıkış rengi saydamlıksız (alfa 0): tuval arkasındaki görsele toplanır
+const VS_HUZME = 'attribute vec2 p; varying vec2 v; void main() { v = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }';
+const FS_HUZME = `precision highp float;
+varying vec2 v; uniform float t, oran, guc; uniform vec2 isik;
+float hash(vec2 q) { return fract(sin(dot(q, vec2(12.9898, 78.233))) * 43758.5453); }
+float n1(float x) { float i = floor(x), f = fract(x); f *= f * (3. - 2. * f); return mix(hash(vec2(i, 3.)), hash(vec2(i + 1., 3.)), f); }
+void main() {
+  vec2 d = (v - isik) * vec2(oran, 1.);
+  float r = length(d), a = atan(d.y, d.x);
+  float h = n1(a * 6. + t * .05) * .65 + n1(a * 14. - t * .08 + 40.) * .35;      // huzmeler: ışığın çevresinde ağır dönen, eşit olmayan dilimler
+  h = smoothstep(.42, .95, h) * smoothstep(1.3, .15, r) * smoothstep(.05, .42, r) * smoothstep(.35, -.45, d.y / max(r, 1e-3));      // yere doğru iner, kaynağın çevresinde yıldız çizmez
+  float hale = exp(-r * r * 9.) * (.82 + .18 * sin(t * .9) * sin(t * .37));
+  vec3 c = vec3(1., .72, .42) * (h * .15 + hale * .12) * guc;
+  gl_FragColor = vec4(c + (hash(gl_FragCoord.xy) - .5) / 255., 0.);
+}`;
+const VS_KOR = `attribute vec4 k; uniform float t, oran, boy; varying vec3 y; varying float s;
+void main() {
+  float hiz = .03 + k.z * .055, o = fract(k.y + t * hiz), f = k.w * 6.2831;      // k: x, evre, yakınlık, tohum
+  vec2 q = vec2(k.x + sin(t * (.5 + k.w) + f + o * 5.) * .02 - o * (.10 + .12 * k.w), -.05 + o * (.62 + .5 * k.z));
+  vec2 u = vec2(cos(t * (.5 + k.w) + f + o * 5.) * .02 * (.5 + k.w) - hiz * (.10 + .12 * k.w), hiz * (.62 + .5 * k.z));
+  y = vec3(normalize(u * vec2(oran, 1.)), .35 + .65 * k.z);
+  s = smoothstep(0., .12, o) * smoothstep(1., .45, o) * (.55 + .45 * sin(t * (5. + 7. * k.w) + f)) * smoothstep(.12, .5, q.x);
+  gl_Position = vec4(q * 2. - 1., 0., 1.);
+  gl_PointSize = boy * (.006 + .013 * k.z * k.z);
+}`;
+const FS_KOR = `precision mediump float; varying vec3 y; varying float s;
+void main() {
+  vec2 c = gl_PointCoord - .5; c.y = -c.y;
+  float b = dot(c, y.xy), e = dot(c, vec2(-y.y, y.x)), g = exp(-(b * b * 22. + e * e * 190.));      // gidiş yönünde uzayan kıvılcım
+  gl_FragColor = vec4(mix(vec3(.95, .30, .05), vec3(1., .86, .56), g * g) * g * s * y.z, 0.);
+}`;
 
-  void main() {
-    vec3 p = position;
-    float t = uTime * (0.28 + aHeat * 0.34) + aPhase * 6.2831;
-    // Yukarı yükselen kıvılcım + kıvrımlı rüzgâr salınımı
-    p.y = mod(p.y + uTime * (0.32 + aHeat * 0.58) + 6.0, 12.0) - 6.0;
-    p.x += sin(t * 0.9 + p.y * 0.65) * (0.38 + aHeat * 0.32) + uTime * (0.12 + aHeat * 0.14);
-    p.x = mod(p.x + 11.0, 22.0) - 11.0;
-    p.z += cos(t * 0.7 + aPhase * 9.0) * 0.35;
+let fx = null;                  // { gl, tuval, … }: yalnız giriş görünürken yaşar
+let kare = 0, t0 = 0, son = 0, hx = 0, hy = 0, x = 0, y = 0, kadraj = null, on = null;
 
-    vec4 mv = modelViewMatrix * vec4(p, 1.0);
-    gl_Position = projectionMatrix * mv;
-
-    float depth = max(1.5, -mv.z);
-    float pulse = 0.65 + 0.35 * sin(uTime * (2.6 + aHeat * 4.2) + aPhase * 19.0);
-    float edgeFade = smoothstep(-5.8, -3.4, p.y) * smoothstep(5.9, 2.8, p.y);
-    vHeat = aHeat;
-    vAlpha = edgeFade * pulse * mix(0.28, 0.92, aHeat);
-    gl_PointSize = clamp(aSize * uPixelRatio * (18.0 / depth), 1.5, 42.0);
-  }
-`;
-
-const FRAG_PARTICLE = /* glsl */ `
-  varying float vHeat;
-  varying float vAlpha;
-
-  void main() {
-    vec2 uv = gl_PointCoord - 0.5;
-    float d = length(uv);
-    if (d > 0.5) discard;
-
-    // Yumuşak optik bokeh çekirdeği + sıcak dış hale
-    float core = smoothstep(0.5, 0.04, d);
-    float hot = pow(core, 2.6);
-    vec3 ashCol = vec3(0.76, 0.78, 0.84);
-    vec3 emberOuter = vec3(1.0, 0.36, 0.05);
-    vec3 emberCore = vec3(1.0, 0.88, 0.54);
-    vec3 col = mix(ashCol, mix(emberOuter, emberCore, hot), vHeat);
-    float a = pow(core, mix(1.7, 1.45, vHeat)) * vAlpha;
-    gl_FragColor = vec4(col, a);
-  }
-`;
-
-const VERT_HAZE = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    gl_Position = vec4(position.xy, 0.0, 1.0);
-  }
-`;
-
-const FRAG_HAZE = /* glsl */ `
-  uniform float uTime;
-  uniform vec2 uPointer;
-  varying vec2 vUv;
-
-  void main() {
-    // Üst sol alp ufkundan süzülen hafif sinematik altın ışık hüzmeleri
-    vec2 p = vUv - vec2(0.18 + uPointer.x * 0.04, 1.05 - uPointer.y * 0.02);
-    float ang = atan(p.y, p.x);
-    float ray1 = pow(0.5 + 0.5 * sin(ang * 9.0 + uTime * 0.22), 3.0);
-    float ray2 = pow(0.5 + 0.5 * sin(ang * 15.0 - uTime * 0.16 + 1.4), 4.0);
-    float dist = length(p);
-    float beam = (ray1 * 0.65 + ray2 * 0.35) * smoothstep(1.35, 0.12, dist) * smoothstep(0.0, 0.55, vUv.y);
-
-    // Alt kenarda ateş sıcaklığı nefesi
-    float botGlow = smoothstep(0.42, 0.0, vUv.y) * (0.045 + 0.015 * sin(uTime * 1.1));
-    vec3 col = vec3(1.0, 0.82, 0.50) * beam * 0.085 + vec3(0.95, 0.36, 0.08) * botGlow;
-    float alpha = clamp(beam * 0.095 + botGlow, 0.0, 0.18);
-    gl_FragColor = vec4(col, alpha);
-  }
-`;
-
-let state = null;
-
-function shouldRun() {
-  const app = document.getElementById('app');
-  if (!app || document.hidden) return false;
-  if (document.documentElement.hasAttribute('data-sade')) return false;
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
-  const srvOpen = document.getElementById('serverUi')?.classList.contains('active');
-  return (
-    app.classList.contains('mode-landing') &&
-    !srvOpen &&
-    !app.classList.contains('mode-playing') &&
-    !app.classList.contains('in-lobby') &&
-    !app.classList.contains('in-deploy')
-  );
+function program(gl, vs, fs) {
+  const p = gl.createProgram();
+  for (const [tur, k] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const s = gl.createShader(tur); gl.shaderSource(s, k); gl.compileShader(s); gl.attachShader(p, s); }
+  gl.bindAttribLocation(p, 0, vs === VS_KOR ? 'k' : 'p');
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'gölgelendirici');
+  return { p, u: (ad) => gl.getUniformLocation(p, ad) };
 }
 
-function buildScene(canvas) {
-  const renderer = new THREE.WebGLRenderer({
-    canvas,
-    alpha: true,
-    antialias: false,
-    powerPreference: 'low-power',
-    depth: false,
-    stencil: false,
-  });
-  renderer.setClearColor(0x000000, 0);
-
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.1, 40);
-  camera.position.set(0, 0, 9.5);
-
-  // 1. Hafif altın ışık hüzmesi katmanı
-  const hazeMat = new THREE.ShaderMaterial({
-    vertexShader: VERT_HAZE,
-    fragmentShader: FRAG_HAZE,
-    uniforms: {
-      uTime: { value: 0 },
-      uPointer: { value: new THREE.Vector2(0, 0) },
-    },
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const hazeMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), hazeMat);
-  hazeMesh.frustumCulled = false;
-  scene.add(hazeMesh);
-
-  // 2. 3B derinlikli uçuşan savaş korları + atmosfer külleri
-  const COUNT = 210;
-  const pos = new Float32Array(COUNT * 3);
-  const sizes = new Float32Array(COUNT);
-  const phases = new Float32Array(COUNT);
-  const heats = new Float32Array(COUNT);
-  for (let i = 0; i < COUNT; i++) {
-    const isEmber = i < 145;
-    pos[i * 3] = (Math.random() - 0.5) * 21.0;
-    pos[i * 3 + 1] = (Math.random() - 0.5) * 11.5;
-    pos[i * 3 + 2] = (Math.random() - 0.5) * 8.0 + (isEmber ? 0.5 : -0.8);
-    sizes[i] = isEmber ? 2.8 + Math.random() * 6.4 : 2.0 + Math.random() * 4.0;
-    phases[i] = Math.random();
-    heats[i] = isEmber ? 0.58 + Math.random() * 0.42 : Math.random() * 0.22;
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
-  geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
-  geo.setAttribute('aHeat', new THREE.BufferAttribute(heats, 1));
-
-  const partMat = new THREE.ShaderMaterial({
-    vertexShader: VERT_PARTICLE,
-    fragmentShader: FRAG_PARTICLE,
-    uniforms: {
-      uTime: { value: 0 },
-      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
-    },
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const points = new THREE.Points(geo, partMat);
-  scene.add(points);
-
-  const resize = () => {
-    const w = window.innerWidth || 1280;
-    const h = window.innerHeight || 720;
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
-    renderer.setPixelRatio(dpr);
-    renderer.setSize(w, h, false);
-    camera.aspect = w / Math.max(1, h);
-    camera.updateProjectionMatrix();
-    partMat.uniforms.uPixelRatio.value = dpr;
-  };
-  resize();
-
-  return { renderer, scene, camera, hazeMat, partMat, resize };
+function boyutla() {
+  if (!fx) return;
+  const w = Math.max(2, Math.round(innerWidth * OLCEK)), h = Math.max(2, Math.round(innerHeight * OLCEK));
+  if (fx.tuval.width !== w) fx.tuval.width = w;
+  if (fx.tuval.height !== h) fx.tuval.height = h;
 }
 
-export function initLandingFx() {
-  if (state) {
-    syncLandingFx();
-    return;
-  }
-  const canvas = document.getElementById('landingFxCanvas');
-  const wrap = document.getElementById('landingBattleWrap');
-  const landing = document.getElementById('landingUi');
-  if (!canvas || !wrap) return;
-
-  let gfx = null;
-  try {
-    gfx = buildScene(canvas);
-  } catch {
-    return;
-  }
-
-  state = {
-    ...gfx,
-    canvas,
-    wrap,
-    landing,
-    raf: 0,
-    running: false,
-    startTs: performance.now(),
-    tx: 0,
-    ty: 0,
-    cx: 0,
-    cy: 0,
-  };
-
-  const onMove = (e) => {
-    if (!state || !state.running) return;
-    const w = window.innerWidth || 1;
-    const h = window.innerHeight || 1;
-    state.tx = Math.max(-1, Math.min(1, (e.clientX / w - 0.5) * 2));
-    state.ty = Math.max(-1, Math.min(1, (e.clientY / h - 0.5) * 2));
-  };
-  const onLeave = () => {
-    if (!state) return;
-    state.tx = 0;
-    state.ty = 0;
-  };
-
-  window.addEventListener('pointermove', onMove, { passive: true });
-  window.addEventListener('pointerleave', onLeave, { passive: true });
-  window.addEventListener('resize', state.resize, { passive: true });
-  document.addEventListener('visibilitychange', syncLandingFx);
-
-  syncLandingFx();
+function kur() {
+  const tuval = document.getElementById('landingFxCanvas');
+  const gl = tuval?.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, powerPreference: 'low-power' });
+  if (!gl) return null;
+  const huzme = program(gl, VS_HUZME, FS_HUZME), kor = program(gl, VS_KOR, FS_KOR);
+  const dizi = (v) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW); return b; };
+  const ucgen = dizi([-1, -1, 3, -1, -1, 3]), v = [];
+  for (let i = 0; i < KOR; i++) v.push(0.3 + Math.random() * 0.85, Math.random(), Math.random() ** 1.6, Math.random());
+  const korlar = dizi(v);
+  gl.enableVertexAttribArray(0);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  const [ix, iy] = (document.getElementById('girisKahraman')?.dataset.isik || '0.7,0.7').split(',').map(Number);      // ışığın görseldeki yeri (sol alttan, 0..1)
+  return { gl, tuval, ucgen, korlar, huzme, kor, ix, iy,
+    ht: huzme.u('t'), ho: huzme.u('oran'), hg: huzme.u('guc'), hi: huzme.u('isik'), kt: kor.u('t'), ko: kor.u('oran'), kb: kor.u('boy') };
 }
 
-function tick(now) {
-  if (!state || !state.running) return;
-  state.raf = requestAnimationFrame(tick);
-
-  const t = (now - state.startTs) * 0.001;
-  state.cx += (state.tx - state.cx) * 0.055;
-  state.cy += (state.ty - state.cy) * 0.055;
-
-  // 3B kamera paralaksı + hafif nefes hareketi
-  state.camera.position.x = state.cx * 0.68 + Math.sin(t * 0.28) * 0.12;
-  state.camera.position.y = -state.cy * 0.42 + Math.cos(t * 0.22) * 0.08;
-  state.camera.lookAt(0, 0, 0);
-
-  state.partMat.uniforms.uTime.value = t;
-  state.hazeMat.uniforms.uTime.value = t;
-  state.hazeMat.uniforms.uPointer.value.set(state.cx, state.cy);
-  state.renderer.render(state.scene, state.camera);
-
-  // Arka plan videosu + ön plan logo/arayüz için incelikli katman paralaksı
-  state.wrap.style.setProperty('--bg-x', `${(-state.cx * 12).toFixed(2)}px`);
-  state.wrap.style.setProperty('--bg-y', `${(-state.cy * 8).toFixed(2)}px`);
-  if (state.landing) {
-    state.landing.style.setProperty('--ui-px', `${(state.cx * 9).toFixed(2)}px`);
-    state.landing.style.setProperty('--ui-py', `${(state.cy * 6).toFixed(2)}px`);
-    state.landing.style.setProperty('--ui-rx', `${(-state.cy * 2.2).toFixed(2)}deg`);
-    state.landing.style.setProperty('--ui-ry', `${(state.cx * 2.8).toFixed(2)}deg`);
-  }
+function ciz(simdi) {
+  kare = requestAnimationFrame(ciz);
+  const t = (simdi - t0) / 1000, dt = Math.min(0.1, (simdi - son) / 1000), giris = Math.min(1, t / 2.5), g = giris * giris * (3 - 2 * giris);      // hareket yavaşça başlar: filmin son karesiyle görsel çakışık kalır
+  son = simdi;
+  const a = 1 - Math.exp(-dt * 2.6);
+  x += (hx - x) * a; y += (hy - y) * a;
+  const kx = g * (Math.sin(t * 0.19) * 5 - x * 9), ky = g * (Math.sin(t * 0.13 + 1) * 3 - y * 5), z = PAY + g * 0.006 * Math.sin(t * 0.1);
+  kadraj.style.transform = `translate3d(${kx.toFixed(2)}px, ${ky.toFixed(2)}px, 0) scale(${z.toFixed(4)})`;
+  if (on) on.style.transform = `translate3d(${(kx * 1.3).toFixed(2)}px, ${(ky * 1.3).toFixed(2)}px, 0) scale(1.012)`;
+  if (!fx || fx.gl.isContextLost()) return;
+  const { gl, tuval } = fx, W = tuval.width, H = tuval.height, oran = W / H, gor = 16 / 9;
+  // Görsel ekranı kaplar (object-fit: cover): ışığın ekrandaki yeri kırpılan paya göre
+  const ix = 0.5 + (fx.ix - 0.5) * Math.max(1, gor / oran), iy = 0.5 + (fx.iy - 0.5) * Math.max(1, oran / gor);
+  gl.viewport(0, 0, W, H);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.useProgram(fx.huzme.p);
+  gl.bindBuffer(gl.ARRAY_BUFFER, fx.ucgen); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.uniform1f(fx.ht, t); gl.uniform1f(fx.ho, oran); gl.uniform1f(fx.hg, g); gl.uniform2f(fx.hi, ix + kx / innerWidth, iy - ky / innerHeight);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.useProgram(fx.kor.p);
+  gl.bindBuffer(gl.ARRAY_BUFFER, fx.korlar); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+  gl.uniform1f(fx.kt, t + 40); gl.uniform1f(fx.ko, oran); gl.uniform1f(fx.kb, H);
+  gl.drawArrays(gl.POINTS, 0, KOR);
 }
 
-export function syncLandingFx() {
-  if (!state) return;
-  const active = shouldRun();
-  if (active && !state.running) {
-    state.running = true;
-    state.canvas.style.opacity = '1';
-    state.raf = requestAnimationFrame(tick);
-  } else if (!active && state.running) {
-    state.running = false;
-    if (state.raf) cancelAnimationFrame(state.raf);
-    state.raf = 0;
-    state.canvas.style.opacity = '0';
-  }
+const fare = (e) => { if (e.pointerType === 'touch') return; hx = (e.clientX / innerWidth - 0.5) * 2; hy = (e.clientY / innerHeight - 0.5) * 2; };
+
+/** Görsel ekrandayken çalışır, örtülünce durur. İlk çağrı bağlamı kurar */
+export function oynatFx(acik) {
+  if (acik === !!kare) return;
+  if (!acik) { cancelAnimationFrame(kare); kare = 0; removeEventListener('pointermove', fare); return; }
+  kadraj = document.querySelector('#landingBattleWrap .kadraj'); on = document.getElementById('girisOn');
+  if (!kadraj) return;
+  if (!fx) { try { fx = kur(); } catch (e) { console.warn('[giriş] ışık katmanı kurulamadı', e); } boyutla(); addEventListener('resize', boyutla, { passive: true }); }
+  if (!t0) t0 = performance.now(); else t0 += performance.now() - son;          // durduğu yerden sürer
+  son = performance.now();
+  addEventListener('pointermove', fare, { passive: true });
+  kare = requestAnimationFrame(ciz);
+}
+
+/** Bağlam ve tuval bellekten: yerine boş bir tuval konur (kaybedilen bağlam aynı tuvalde yeniden kurulamaz) */
+export function birakFx() {
+  oynatFx(false);
+  if (!fx) return;
+  removeEventListener('resize', boyutla);
+  const { gl, tuval } = fx, yeni = tuval.cloneNode(false);
+  fx = null; t0 = 0;
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+  yeni.removeAttribute('width'); yeni.removeAttribute('height');
+  tuval.width = tuval.height = 0;
+  tuval.replaceWith(yeni);
 }

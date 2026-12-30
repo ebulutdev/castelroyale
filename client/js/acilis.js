@@ -1,7 +1,7 @@
-// Açılış: yükleme çubuğu, ekran kartını ısıtma, görüntüleri kareleri bekletmeden dokuya geçirme.
-// Phaser'dan önce çalışır; burada Phaser'a yalnız işlev içinde dokunulur.
-import { store, TUVAL } from './store.js';
-import { initLandingFx, syncLandingFx } from './landingFx.js';
+// Açılış: film → kahraman görsel → düğmeler, yükleme çubuğu, ekran kartını ısıtma, görüntüleri kareleri bekletmeden dokuya geçirme,
+// boş zamanda sonraki dosyaları önden indirme. Phaser'dan önce çalışır; burada Phaser'a yalnız işlev içinde dokunulur.
+import { store, IS_MOBILE, TUVAL } from './store.js';
+import { oynatFx, birakFx } from './landingFx.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -32,6 +32,9 @@ const sureli = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(r, ms))
  */
 export const isit = (kaynak = null) => sureli(sor('isit', { kaynak }).then((g) => { store.kartAdi = g.kart; }), 2500);
 
+/** Isıtma bitti: işçinin bağlamı kapanır, işçi görüntü çözmeyi sürdürür */
+export const isitmaBitti = () => isci?.postMessage({ is: 'birak' });
+
 /** Phaser ekran kartı uyandıktan sonra çalışır. İndirme index.html'deki preload ile çoktan başlamıştır */
 export async function phaserBetigi() {
   // Betik, WebGL var mı diye gerçek bir bağlam açıp bırakıyor; çöp toplayıcı onu silerken ana iş parçacığı ~140 ms bekliyordu.
@@ -39,6 +42,28 @@ export async function phaserBetigi() {
   const T = HTMLCanvasElement.prototype, asil = T.getContext;
   if (store.kartAdi) T.getContext = function (tur, ...a) { return tur === 'webgl' ? {} : asil.call(this, tur, ...a); };
   try { await betik('vendor/phaser.min.js'); } finally { T.getContext = asil; }
+}
+/**
+ * Sahnenin modülleri Phaser inerken iner: içe aktarma satırları okunup alt modüller de istenir (Phaser'dan sonra kademe kademe
+ * istenince yavaş ağda ~0,7 sn sürüyordu). Çalıştırılmazlar, yalnız modül önbelleğine girerler
+ */
+const istenen = new Set();
+export function modulIndir(yol) {
+  const u = new URL(yol, import.meta.url).href;
+  if (istenen.has(u)) return;
+  istenen.add(u);
+  const l = document.createElement('link');
+  if (!l.relList?.supports?.('modulepreload')) return;
+  l.rel = 'modulepreload'; l.href = u;
+  l.onload = async () => {
+    const metin = await fetch(u, { cache: 'force-cache' }).then((r) => r.text()).catch(() => '');
+    for (const m of metin.matchAll(/^(?:import|export)\s[^'"]*?from\s*'(\.[^']+)'/gm)) modulIndir(new URL(m[1], u).href);
+  };
+  document.head.append(l);
+}
+/** Sonra istenecek görüntü ya da veri şimdiden önbelleğe iner (Phaser blob istediği için link preload eşleşmiyor) */
+export function onYukle(yol) {
+  if (yol) fetch(yol).then((r) => r.blob()).catch(() => {});
 }
 const betik = (src) => new Promise((ok, no) => {
   const s = document.createElement('script');
@@ -67,56 +92,151 @@ export function ilerle(ad, oran, yazi) {
   let t = 0;
   for (const k in PAY) t += PAY[k] * oldu[k];
   if (yazi && $('yuklemeYazi')) $('yuklemeYazi').textContent = yazi;
+  if (ad === 'betik' && oran >= 1) kahramanYukle();      // ağır betikler indi: hattı artık görsel kullanabilir
   if (t <= gorunen) return;
   gorunen = t;
   const pct = Math.round(t * 100);
   $('yuklemeCubuk')?.style.setProperty('transform', `scaleX(${t.toFixed(3)})`);
-  $('yukleme')?.setAttribute('aria-valuenow', String(pct));
+  $('yuklemeYol')?.setAttribute('aria-valuenow', String(pct));
   if ($('yuklemeYuzde')) $('yuklemeYuzde').textContent = `%${pct}`;
 }
 
-let _bgWatch = false;
-function syncLandingVideo() {
-  const app = $('app'), vid = $('landingBattleBg'), srv = $('serverUi');
-  if (app && vid) {
-    const show = app.classList.contains('mode-landing')
-      && !srv?.classList.contains('active')
-      && !app.classList.contains('mode-playing')
-      && !app.classList.contains('in-lobby')
-      && !app.classList.contains('in-deploy');
-    if (show) {
-      if (vid.paused) vid.play().catch(() => {});
-    } else if (!vid.paused) {
-      vid.pause();
-    }
-    // Görünmeyen ekranın bitmeyen parıltısı da durur: maçta her karede yeniden biçem hesaplatıyordu
-    for (const a of $('landingUi')?.getAnimations?.({ subtree: true }) || []) if (a.animationName) { if (show) a.play(); else a.pause(); }
-  }
-  syncLandingFx();
+// ---------------------------------------------------------------- giriş sahnesi
+// Film (index.html başlatır) yükleme boyunca bir kez oynar; son karesi kahraman görseldir. Akış:
+//   ilk geliş      film sonuna dek sürer, tıklama ya da tuş geçer; yükleme bunu beklemez, arkada sürer
+//   dönen oyuncu   yükleme bitince film neredeyse görsele bağlanır
+//   filmsiz        az hareket isteği, zayıf kademe (html[data-sade]), yavaş ağ: doğrudan görsel
+const G = window.__giris || {}, SADE = document.documentElement;
+let film = null, kaynak = '', bekci = 0, yuklendi = false, yuklemeSonu = 0, acildi = false, gorselIsi = null, gorselAdres = '', birakan = 0, izleyen = false;
+
+const sakla = (ad, v) => { try { localStorage.setItem(ad, v); } catch { /* gizli pencere */ } };
+
+function filmKur() {
+  film = $('landingBattleBg');
+  if (!film) { kahramanGoster(); return; }
+  film.addEventListener('ended', filmBitti);
+  film.lastElementChild?.addEventListener('error', filmBitti);           // hiçbir kaynak açılamadı
+  document.addEventListener('visibilitychange', filmSekme);
+  $('yukleme')?.addEventListener('click', filmBitti);
+  addEventListener('keydown', filmTus);
+  filmSekme();
+  // Bekçi: film ilerlemiyorsa (ağ, kod çözücü) ya da sekme arka plandaysa hazır oyun onu beklemez
+  let yer = -1, durgun = 0;
+  bekci = setInterval(() => {
+    if (!yuklendi) return;
+    if (document.hidden) return filmBitti();
+    if (film.currentTime !== yer) { yer = film.currentTime; durgun = 0; } else if (++durgun > 4) filmBitti();
+  }, 400);
+}
+function filmSekme() {
+  if (!film) return;
+  if (document.hidden) film.pause();
+  else if (!film.ended) film.play().catch((e) => { if (e.name === 'NotAllowedError') filmBitti(); });      // tarayıcı kendiliğinden oynatmıyor
+}
+function filmTus(e) {
+  if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || /^(Shift|Control|Alt|Meta|CapsLock|F\d+)$/.test(e.key)) return;
+  filmBitti();
 }
 
-/** Harita hazır: iki kanatlı savaş perdesi ortadan iki yana açılır, savaş döngüsü ve Three.js kor atmosferi başlar */
+/** Filmden görsele yumuşak geçiş: film o sırada oynamayı sürdürür, geçiş bitince bellekten kalkar */
+function filmBitti() {
+  if (!film) return;
+  const v = film;
+  kaynak = v.currentSrc;
+  film = null;
+  clearInterval(bekci);
+  removeEventListener('keydown', filmTus);
+  document.removeEventListener('visibilitychange', filmSekme);
+  $('yukleme')?.classList.remove('gecilir');
+  kahramanGoster().then(() => setTimeout(() => {
+    v.pause(); v.replaceChildren(); v.removeAttribute('src'); v.load(); v.remove();
+    $('girisIlk')?.remove();
+  }, 1000));
+  if (yuklendi) girisAc();
+}
+
+/** Görseli indirir ve çözer; yinelenen çağrı bedavadır */
+function kahramanYukle() {
+  const el = $('girisKahraman');
+  if (!el) return Promise.resolve();
+  return (gorselIsi ||= (async () => {
+    if (!el.getAttribute('src')) el.src = gorselAdres || G.kahraman;
+    await el.decode().catch(() => {});
+    if (!el.naturalWidth && el.src !== G.yedek) { el.src = G.yedek; await el.decode().catch(() => {}); }
+  })());
+}
+const kahramanGoster = () => kahramanYukle().then(() => { $('landingBattleWrap')?.classList.add('kahramanli'); });
+
+/** Maç başladı: görsel, tuval ve ışık bağlamı bellekten kalkar. Sıkışık dosyası (≤ 0,5 MB) elde kalır, dönüşte ağ beklenmez */
+async function kahramanBirak() {
+  birakFx();
+  const el = $('girisKahraman');
+  if (!el?.getAttribute('src')) return;
+  if (!gorselAdres) try { gorselAdres = URL.createObjectURL(await (await fetch(el.currentSrc || el.src, { cache: 'force-cache' })).blob()); } catch { /* dönüşte ağdan gelir */ }
+  if ($('app').classList.contains('giris-acik')) return;                 // bu arada dönüldü
+  $('landingBattleWrap').classList.remove('kahramanli');
+  el.removeAttribute('src');
+  gorselIsi = null;
+}
+
+/** Maç bitti, giriş ya da salon birazdan gelecek: görsel önden çözülsün */
+export function girisHazirla() { if (acildi) kahramanGoster(); }
+
+/** Görsel ana ekranda, sunucu listesinde ve salonda görünür; yer seçiminde ve maçta harita görünür */
+function sahneEsitle() {
+  const app = $('app'), c = app.classList, panel = $('serverUi').classList.contains('active'), oyun = c.contains('mode-playing') && !panel;
+  const acik = !oyun && !c.contains('in-deploy');
+  if (acik !== c.contains('giris-acik')) c.toggle('giris-acik', acik);
+  if (acik) { clearTimeout(birakan); birakan = 0; kahramanGoster(); }
+  else if (oyun && !birakan) birakan = setTimeout(() => { if (!c.contains('giris-acik')) kahramanBirak(); }, 900);      // önce sönsün
+  const sade = SADE.hasAttribute('data-sade') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (sade) birakFx(); else oynatFx(acik && !document.hidden);
+  // Görselin tam örttüğü harita boşuna çizilmesin; salonda çizilir: odanın haritası maç başlamadan ısınır
+  store.scene?.ortulu?.(acik && !c.contains('in-lobby'));
+  // Görünmeyen ekranın bitmeyen parıltısı da durur: maçta her karede yeniden biçem hesaplatıyordu
+  for (const a of $('landingUi')?.getAnimations?.({ subtree: true }) || []) if (a.animationName) { if (acik && !panel) a.play(); else a.pause(); }
+}
+function izle() {
+  if (izleyen) return;
+  izleyen = true;
+  const g = new MutationObserver(sahneEsitle), secim = { attributes: true, attributeFilter: ['class'] };
+  g.observe($('app'), secim);
+  g.observe($('serverUi'), secim);
+  g.observe(SADE, { attributes: true, attributeFilter: ['data-sade'] });
+  document.addEventListener('visibilitychange', sahneEsitle);
+  sahneEsitle();
+}
+
+/** Zayıf kademe (perf.js): süsler kapanır, sonraki açılışta film hiç istenmez */
+export function sadeAyarla(acik) {
+  SADE.toggleAttribute('data-sade', acik);
+  sakla('vg_sade', acik ? '1' : '0');
+  if (acik) filmBitti();
+}
+
+/** Düğmeler gelir, yükleme çubuğu gider */
+function girisAc() {
+  if (acildi) return;
+  acildi = true;
+  if (/\/acilis\./.test(kaynak)) sakla('vg_film', G.surum);
+  const el = $('yukleme');
+  el?.classList.add('bitti');
+  $('app')?.classList.add('perde-acildi');
+  izle();
+  setTimeout(() => el?.remove(), 1100);
+}
+
+/** Harita hazır. Süren maça dönüldüyse giriş hiç gösterilmez */
 export function perdeAc() {
-  const el = $('yukleme'), app = $('app'), srv = $('serverUi');
-  initLandingFx();
-  if (app && !_bgWatch && typeof MutationObserver !== 'undefined') {
-    _bgWatch = true;
-    const obs = new MutationObserver(syncLandingVideo);
-    obs.observe(app, { attributes: true, attributeFilter: ['class'] });
-    if (srv) obs.observe(srv, { attributes: true, attributeFilter: ['class'] });
-  }
-  syncLandingVideo();
-  if (!el || el.classList.contains('bitti')) {
-    app?.classList.add('perde-acildi');
+  for (const k in PAY) ilerle(k, 1);
+  yuklendi = true;
+  yuklemeSonu = performance.now();
+  if (film && !G.gordu && !document.hidden && !$('app').classList.contains('mode-playing')) {
+    if ($('yuklemeYazi')) $('yuklemeYazi').textContent = 'Kıta hazır';
+    $('yukleme')?.classList.add('gecilir');
     return;
   }
-  for (const k in PAY) ilerle(k, 1);
-  // Çubuk %100'ü temizce doldursun, ardından iki kanatlı perde görkemle iki yana açılsın
-  setTimeout(() => {
-    el.classList.add('bitti');
-    app?.classList.add('perde-acildi');
-  }, 360);
-  setTimeout(() => el.remove(), 1850);
+  if (film) filmBitti(); else girisAc();
 }
 
 export function perdeHata(yazi) {
@@ -202,3 +322,34 @@ export function dokulariGeriYukle() {
     fetch(adres).then((r) => r.blob()).then((blob) => sor('coz', { blob, parca: PARCA })).then((g) => sirala(yazar(doku, g))).catch(() => {});
   }
 }
+
+// ---------------------------------------------------------------- önden indirme
+// Girişte oyuncu düğmelere bakarken maçın dosyaları tek sıra, en düşük öncelikle önbelleğe iner. Ağ yavaşsa, veri tasarrufu açıksa ya da
+// maç başladıysa durur. Sıra: oda önizlemeleri, kuşbakışı efektleri, komutanın gözü (yalnız masaüstü ve güçlü kademe; büyükten küçüğe).
+const ISIT = {
+  oda: 'continent_m6/spring_overview_s.webp continent_m3/spring_overview_s.webp continent_m2/spring_overview_s.webp',
+  kus: 'fx/kus_madde.webp fx/kus_isik.webp fx/kus_yer.webp fx/kus_yer_n.webp fx/kab_koruma.webp fx/kab_koruma_n.webp fx/kab_nisan.webp fx/kab_nisan_n.webp fx/kab_emir.webp fx/kab_emir_n.webp',
+  goz: 'fp/doga_nrm.webp fp/fp_rider.kfp fp/doga_base.webp fp/doga_set.kfp fp/unit_commander.kfp fp/prop_set.kfp fp/prop_nrm.webp fp/yama.webp fp/unit_knight.kfp fp/unit_soldier.kfp fp/unit_paladin.kfp fp/unit_archer.kfp fp/fp_rider_nrm.webp fp/unit_knight_nrm.webp fp/unit_commander_nrm.webp fp/prop_base.webp fp/unit_archer_nrm.webp fp/unit_soldier_nrm.webp',
+};
+/** Yükleme boyunca inen baytlardan hat hızı (Mbit/sn); her şey önbellekten geldiyse sonsuz */
+function hatHizi() {
+  let bayt = 0;
+  for (const e of performance.getEntriesByType('resource')) if (e.responseEnd <= yuklemeSonu) bayt += e.transferSize || 0;
+  return bayt < 1e6 ? Infinity : (bayt * 8) / 1000 / yuklemeSonu;
+}
+export async function ondenIsit() {
+  if (G.yavas || hatHizi() < 8 || !document.createElement('link').relList?.supports?.('prefetch')) return;
+  const guclu = !IS_MOBILE && !SADE.hasAttribute('data-sade');
+  for (const ad of `${ISIT.oda} ${ISIT.kus} ${guclu ? ISIT.goz : ''}`.trim().split(/\s+/)) {
+    while (document.hidden) await new Promise((r) => setTimeout(r, 1000));
+    if ($('app').classList.contains('mode-playing') || navigator.connection?.saveData) return;
+    await new Promise((ok) => {
+      const l = document.createElement('link');
+      l.rel = 'prefetch'; l.href = `assets/${ad}`;
+      l.onload = l.onerror = () => { l.remove(); if (window.requestIdleCallback) requestIdleCallback(ok, { timeout: 1000 }); else setTimeout(ok, 50); };
+      document.head.append(l);
+    });
+  }
+}
+
+filmKur();

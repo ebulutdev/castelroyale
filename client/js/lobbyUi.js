@@ -1,4 +1,4 @@
-// Kule İttifakı — Sunucu (Lobi) arayüzü: parşömen temalı, masaüstü (Steam tarzı iki sütun) + mobil (alt panel)
+// Kule İttifakı — Sunucu (Lobi) arayüzü: ana ekranın sol sütununa açılan pencereler; kahraman görsel arkada kalır (acilis.js → sahneEsitle)
 // Ekran yığını: Ana → Sunucular → (Kur | Kodla Katıl) → Salon → Yer Seçimi → [maç: yığın boş] → Sonuç → Salon
 // Ekran geçişleri yalnız sunucu durumu DEĞİŞTİĞİNDE olur; aynı durumda gelen paketler ekranı yeniden kurmaz, update() çağırır.
 import { Router } from './ui/router.js';
@@ -140,6 +140,8 @@ function panel(title, { onBack = null, cls = '', actions = [] } = {}) {
 
 function mount(el) {
   root.append(el);
+  el.tabIndex = -1;                                         // klavye sıradan sütunun yerine gelen pencereden sürer
+  el.focus({ preventScroll: true });
   requestAnimationFrame(() => el.classList.add('in'));
 }
 function unmount(el) {
@@ -156,9 +158,11 @@ const HomeScreen = {
     return {
       type: 'home',
       show() {
+        const klavye = root.contains(document.activeElement);
         setOverlay(false);
         ctx.store.lobbyUiScreen = 'home';
         document.getElementById('app')?.classList.remove('in-lobby');
+        if (klavye) setTimeout(() => { if (!root.classList.contains('active')) document.getElementById('btnQuickDrop')?.focus({ preventScroll: true }); }, 60);      // sütun geri gelince
       },
       hide() {},
       destroy() {},

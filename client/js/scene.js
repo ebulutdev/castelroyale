@@ -319,6 +319,15 @@ export class BlitzScene extends Phaser.Scene {
     store.onSceneReady?.();
   }
 
+  /** Giriş görseli haritayı tam örterken harita çizilmez (güncelleme ve yükleme sürer); boş kareler kalite ölçümüne girmez */
+  ortulu(on) {
+    const p = this.power;
+    if (on) { p._mode = store.mode; p._graceUntil = Infinity; }
+    if (on !== this.sys.settings.visible) return;
+    this.scene.setVisible(!on);
+    if (!on) p._restart(1200);
+  }
+
   toGridF(wx, wy) {
     const a = wx / TW2;
     const b = wy / TH2;

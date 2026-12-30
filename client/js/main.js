@@ -3,7 +3,7 @@ import { SERVER_URL } from './config.js';
 import { WORLD_SCALE } from './scene/base.js';
 import { receiveState } from './netState.js';
 import { store } from './store.js';
-import { isit, ilkBoya, phaserBetigi, kare, ilerle, perdeAc, perdeHata } from './acilis.js';
+import { isit, ilkBoya, phaserBetigi, kare, ilerle, perdeAc, perdeHata, sadeAyarla, girisHazirla, ondenIsit, isitmaBitti, modulIndir, onYukle } from './acilis.js';
 import { sfx, unlockAudio } from './sfx.js';
 import { LobbyUi } from './lobbyUi.js';
 import { openQualityDialog } from './ui/kalite.js';
@@ -1333,17 +1333,21 @@ const json = (url) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() 
 const META_M8 = 'assets/continent/meta.json';
 
 /**
- * Açılış sırası: lobi hemen kurulur ve çalışır; ekran kartı o sırada ayrı iş parçacığında uyanır; sonra Phaser, ilk kıta
- * görüntüsü ve sahne. Kıta görününce perde açılır. Birlik görüntüleri, öteki mevsimler ve komutanın gözü en son iner.
+ * Açılış sırası: film index.html'den oynamaya başlar; lobi hemen kurulur; ekran kartı o sırada ayrı iş parçacığında uyanır; sonra Phaser,
+ * ilk kıta görüntüsü ve sahne. Kıta hazır olunca giriş açılır (perdeAc: filmden görsele). Birlik görüntüleri, öteki mevsimler, komutanın
+ * gözü ve maç dosyaları (ondenIsit) sırayla en son iner; film ilk gelişte sürüyorsa bunlar onun arkasında iner.
  */
 async function boot() {
   const uyandi = isit();
+  for (const m of ['./scene.js', './scene/gpu.js', './zemin.js']) modulIndir(m);
   const [manifest, meta] = await Promise.all([json('assets/manifest.json'), json(META_M8)]);
   store.manifest = manifest;
   const yol = manifest?.continent3d || META_M8;
   store.continent3d = yol === META_M8 ? meta : await json(yol);
   store.mapId = 'm8';
   if (store.continent3d) store.continent3dByMap.m8 = store.continent3d;
+  const ilk = store.continent3d?.seasons?.[store.season];
+  onYukle(ilk?.overviewSmall || ilk?.overview);
   bitkiYukle('m8');
   buildPalette();
   buildWarbandRail();
@@ -1356,10 +1360,13 @@ async function boot() {
     // Ses aygıtı soğukken ilk tıklamadaki ses bağlamı (sfx.js) ana iş parçacığını 100-600 ms tutar: tarayıcının ses hizmeti önden, eşzamansız uyansın
     navigator.mediaDevices?.enumerateDevices?.().catch(() => {});
     await isit();
+    // Zeminin gölgelendiricileri Phaser inerken işçide derlenir; çizim yüzeyi kurulmadan biter, yoksa ana iş parçacığı onları bekler
+    const zeminHazir = import('./zemin.js').then((z) => isit(z.agirKaynaklar?.())).catch(() => {});
     ilerle('betik', 0.4);
     await phaserBetigi();
     ilerle('betik', 1);
-    const [{ BlitzScene }, gpu, zemin] = await Promise.all([import('./scene.js'), import('./scene/gpu.js'), import('./zemin.js')]);
+    await kare();
+    const [{ BlitzScene }, gpu] = await Promise.all([import('./scene.js'), import('./scene/gpu.js'), zeminHazir]);
     await kare();
     // Boyutu 0 olan sayfada (gizli çerçeve, küçültülmüş pencere) çizim yüzeyi kurulamaz, harita açılmadan kalır: görünene dek bekle
     while (!app.clientWidth || !app.clientHeight) await new Promise((ok) => setTimeout(ok, 150));
@@ -1380,8 +1387,8 @@ async function boot() {
     });
     ilerle('sahne', 0.5);
     // Birleşik çizim hattı tek başına ~120 ms derlenir: önce işçi derler, sahne aynı kaynağı önbellekten alır
-    const kaynak = [...(gpu.agirKaynaklar?.(window.game.renderer) || []), ...(zemin.agirKaynaklar?.() || [])];
-    if (kaynak.length) await isit(kaynak);
+    const kaynak = gpu.agirKaynaklar?.(window.game.renderer);
+    if (kaynak) await isit(kaynak);
     await kare();
     await new Promise((ok) => { store.onSceneReady = ok; window.game.scene.add('blitz', BlitzScene, true); });
   } catch (e) {
@@ -1404,14 +1411,18 @@ async function boot() {
   // Kıta sunucudan gelir; bağlantı gecikirse perde yine de açılır (lobi kendi uyarısını verir)
   for (let i = 0; !store.continent && i < 40; i++) await new Promise((r) => setTimeout(r, 100));
   lookHome(0);
-  store.scene.power?.onTierChange?.((pw) => document.documentElement.toggleAttribute('data-sade', pw?.q?.backdrop === false));
+  store.scene.power?.onTierChange?.((pw) => sadeAyarla(pw?.q?.backdrop === false));
   await kare();
   perdeAc();
+  isitmaBitti();
   // Kıtanın ilk karelerinde ekran kartı doludur; doku yazmaya o bitince başla
   await bosAn();
   store.scene._sanatYukle();
   await bosAn();
   loadFp();
+  while (store.scene && !store.scene.sanatHazir) await new Promise((r) => setTimeout(r, 500));      // birlik görüntüleri önce
+  await bosAn();
+  ondenIsit();
 }
 const bosAn = () => new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 1500 }) : setTimeout(r, 300)));
 
@@ -1592,6 +1603,7 @@ function leaveMatchView() {
   closeFp();
   store.mode = 'ended'; resetMatchUi(); refreshSelectionUi();
   store.finale = false; cancelAim(); updateHeroBar(); updateGuide();
+  girisHazirla();
 }
 
 let rtsUiAt = 0;
