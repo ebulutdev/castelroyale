@@ -89,6 +89,8 @@ function syncLandingVideo() {
     } else if (!vid.paused) {
       vid.pause();
     }
+    // Görünmeyen ekranın bitmeyen parıltısı da durur: maçta her karede yeniden biçem hesaplatıyordu
+    for (const a of $('landingUi')?.getAnimations?.({ subtree: true }) || []) if (a.animationName) { if (show) a.play(); else a.pause(); }
   }
   syncLandingFx();
 }
