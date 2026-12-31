@@ -646,6 +646,7 @@ function readSkills() {
 }
 
 /** Sunucu yukarı yuvarlanmış tam saniye yollar: yalnız belirgin sapma düzeltilir */
+let isitmaGeri = null;
 function syncSkill(a, force) {
   const v = store.players?.[store.myPlayerId]?.heroes?.[HERO]?.ab?.[a.id];
   if (v === undefined || (!force && (fp.now < a.hold || Math.abs(v - 0.5 - a.left) <= 1))) return;
@@ -1001,7 +1002,13 @@ export default {
     for (const p of parts) p.style.visibility = 'hidden';
     h.style.cssText += ';visibility:visible;opacity:.004';
     root.classList.add('on', 'harita');
+    // Bekleme dilimi ve ulti koru da çizilsin: ilk yetenekte derlenince ekran 0,1-0,2 sn takılıyordu
+    const a = E.abs[0], u = E.ult.el, was = [a.el.className, a.cd.style.cssText, u.className];
+    isitmaGeri = () => { isitmaGeri = null; [a.el.className, a.cd.style.cssText, u.className] = was; };
+    a.el.classList.remove('off'); u.classList.remove('off');
+    a.el.classList.add('cool', 'elde'); u.classList.add('dolu'); a.cd.style.setProperty('--cd', '.5');
     for (const p of parts) { p.style.visibility = ''; await nextFrame(); await nextFrame(); }
+    isitmaGeri?.();
     h.inert = false;
     h.style.opacity = '';
     root.classList.toggle('harita', big.open);
@@ -1009,6 +1016,7 @@ export default {
   },
 
   enter() {
+    isitmaGeri?.();                       // ısıtma sürerken girildi: düğmeler canlı hâline döner
     root.classList.remove('on');
     for (const a of anims) if (a.playState !== 'idle') a.cancel();     // önceki girişte yarım kalan yazı ve işaret yeniden belirmesin
     foeN = mkN = 0; structs = null;

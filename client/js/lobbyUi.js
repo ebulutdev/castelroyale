@@ -54,7 +54,7 @@ const haritaAdi = (id) => { const h = /^m\d([a-z]?)$/.exec(id || '')?.[1]; retur
  * çerçevenin zemini, kıyı suyu ve göller aynı denizdir. Kara, kaya ve kıyı köpüğü olduğu gibi kalır.
  */
 function haritayiBoya(img, tuval) {
-  const w = tuval.width = 1024, h = tuval.height = Math.round((1024 * img.naturalHeight) / img.naturalWidth), g = tuval.getContext('2d', { willReadFrequently: true });
+  const w = tuval.width = 1024, h = tuval.height = Math.round((1024 * (img.naturalHeight || img.height)) / (img.naturalWidth || img.width)), g = tuval.getContext('2d', { willReadFrequently: true });
   g.imageSmoothingQuality = 'high';
   g.drawImage(img, 0, 0, w, h);
   const veri = g.getImageData(0, 0, w, h), d = veri.data;
@@ -74,9 +74,15 @@ function haritaKarti() {
   const el = h('div', { class: 'map-frame big' }, img, tuval, h('span', { class: 'map-bekle', role: 'status', text: 'Harita yükleniyor' }), h('div', { class: 'map-cap' }, ad, bicim));
   let istenen = '', t = 0;
   const iste = () => { img.removeAttribute('src'); img.src = istenen; };
-  img.addEventListener('load', () => {
-    if (img.getAttribute('src') !== istenen) return;               // geç inen eski harita
-    try { haritayiBoya(img, tuval); el.classList.remove('duz'); } catch { el.classList.add('duz'); }      // tuval kurulamazsa resmin kendisi
+  img.addEventListener('load', async () => {
+    const src = istenen;
+    if (img.getAttribute('src') !== src) return;                   // geç inen eski harita
+    // Resim arka planda çözülür: getImageData içinde çözülünce salon zayıf işlemcide ~0,2 sn donuyordu
+    let bm = null;
+    try { bm = await createImageBitmap(await (await fetch(src, { cache: 'force-cache' })).blob()); } catch { /* resmin kendisinden boyanır */ }
+    if (istenen !== src) { bm?.close(); return; }
+    try { haritayiBoya(bm || img, tuval); el.classList.remove('duz'); } catch { el.classList.add('duz'); }      // tuval kurulamazsa resmin kendisi
+    bm?.close();
     el.classList.add('hazir');
   });
   img.addEventListener('error', () => { clearTimeout(t); t = setTimeout(() => el.isConnected && !el.classList.contains('hazir') && iste(), 2500); });

@@ -489,7 +489,7 @@ export function createStage({ hudParent }) {
     return out;
   }
   /** Örnekli / iskeletli ağ aynı malzemenin ayrı bir gölgelendirici çeşididir */
-  const matKey = (o) => `${[].concat(o.material).map((m) => m.uuid)}|${!!o.isInstancedMesh}|${!!o.instanceColor}|${!!o.isSkinnedMesh}|${o.receiveShadow}`;
+  const matKey = (o) => `${[].concat(o.material).map((m) => m.uuid)}|${!!o.isInstancedMesh}|${!!o.instanceColor}|${!!o.isSkinnedMesh}|${o.receiveShadow}|${o.castShadow ? o.customDepthMaterial?.uuid || 1 : 0}`;
   function compileQuads(p = prof) {
     for (const [m, rt] of [[final, null], [lite, null], [down, bloomRt[0]], [up, bloomRt[0]], ...son.gecisler(!!p.son), ...(p.son ? [[finalSon, null]] : [])]) {
       if (lost || (rt && !p.bloom)) continue;
@@ -504,10 +504,16 @@ export function createStage({ hudParent }) {
     const one = { traverse: (f) => f(o), traverseVisible() {} };
     renderer.compile(one, camera, scene);
     if (quality.shadows && o.castShadow) {         // gölge geçişinin derinlik çeşidi
-      const own = o.material;
-      o.material = o.customDepthMaterial || depthMat;
-      renderer.compile(one, camera, scene);
-      o.material = own;
+      // three gölge geçişinde malzemeyi böyle kurar (getDepthMaterial: sis yok, gölge yüzü, doku); aynısı değilse ilk gölge eşzamanlı yeniden derlenir, oyun ~0,8 sn donar
+      const own = o.material, sis = scene.fog, d = o.customDepthMaterial || depthMat;
+      scene.fog = null;
+      try {
+        for (const m of [].concat(own)) {
+          d.side = m.shadowSide ?? [THREE.BackSide, THREE.FrontSide, THREE.DoubleSide][m.side];
+          d.map = m.map; d.alphaMap = m.alphaMap; d.alphaTest = m.alphaToCoverage ? 0.5 : m.alphaTest;
+          o.material = d; renderer.compile(one, camera, scene);
+        }
+      } finally { o.material = own; scene.fog = sis; }
     }
     renderer.setRenderTarget(null);
   }

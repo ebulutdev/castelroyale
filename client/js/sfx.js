@@ -199,20 +199,24 @@ function vurusUret() {
     return o;
   };
   return {
-    quake: yap(1.7, (o) => { govde(o, 0, 150, 34, 0.34, 1.5); govde(o, 0.004, 260, 90, 0.05, 0.8); hisirti(o, 0, 0.12, 500, 5200, son(0.02), 2.6); hisirti(o, 0, 1.1, 60, 900, son(0.2), 4.2); govde(o, 0.075, 96, 38, 0.2, 0.7); hisirti(o, 0.075, 0.6, 120, 1700, son(0.09), 2.6); dokul(o, 0.28, 1.1, 34, 2.4); }, 0.92),
+    quake: () => yap(1.7, (o) => { govde(o, 0, 150, 34, 0.34, 1.5); govde(o, 0.004, 260, 90, 0.05, 0.8); hisirti(o, 0, 0.12, 500, 5200, son(0.02), 2.6); hisirti(o, 0, 1.1, 60, 900, son(0.2), 4.2); govde(o, 0.075, 96, 38, 0.2, 0.7); hisirti(o, 0.075, 0.6, 120, 1700, son(0.09), 2.6); dokul(o, 0.28, 1.1, 34, 2.4); }, 0.92),
     // Yarma: yarım saniye boyunca açılan toprak, sonunda yığılma
-    breach: yap(1.5, (o) => { govde(o, 0, 120, 46, 0.12, 0.9); hisirti(o, 0, 0.62, 90, 1500, (t) => Math.min(1, t * 60) * (0.55 + 0.9 * t) * (0.7 + 0.3 * Math.sin(t * 78)) * Math.min(1, Math.max(0, (0.6 - t) * 12)), 3.4); hisirti(o, 0, 0.6, 1200, 5000, (t) => Math.min(1, t * 40) * 0.5 * Math.max(0, 1 - t / 0.6), 0.9); for (let k = 0; k < 6; k++) govde(o, 0.05 + k * 0.078, 92, 52, 0.045, 0.55 + 0.05 * k); govde(o, 0.5, 130, 38, 0.24, 1.3); hisirti(o, 0.5, 0.7, 70, 1200, son(0.13), 3.6); dokul(o, 0.62, 0.75, 20, 2.0); }, 0.88),
-    slam: yap(0.75, (o) => { govde(o, 0, 170, 52, 0.12, 1.4); hisirti(o, 0, 0.05, 700, 4200, son(0.01), 2.0); hisirti(o, 0, 0.4, 90, 1100, son(0.07), 3.0); dokul(o, 0.1, 0.45, 9, 1.4); }, 0.85),
-    heavy: yap(0.42, (o) => { govde(o, 0, 140, 58, 0.075, 1.3); hisirti(o, 0, 0.035, 500, 2600, son(0.007), 1.6); hisirti(o, 0, 0.25, 80, 800, son(0.045), 2.4); }, 0.8),
+    breach: () => yap(1.5, (o) => { govde(o, 0, 120, 46, 0.12, 0.9); hisirti(o, 0, 0.62, 90, 1500, (t) => Math.min(1, t * 60) * (0.55 + 0.9 * t) * (0.7 + 0.3 * Math.sin(t * 78)) * Math.min(1, Math.max(0, (0.6 - t) * 12)), 3.4); hisirti(o, 0, 0.6, 1200, 5000, (t) => Math.min(1, t * 40) * 0.5 * Math.max(0, 1 - t / 0.6), 0.9); for (let k = 0; k < 6; k++) govde(o, 0.05 + k * 0.078, 92, 52, 0.045, 0.55 + 0.05 * k); govde(o, 0.5, 130, 38, 0.24, 1.3); hisirti(o, 0.5, 0.7, 70, 1200, son(0.13), 3.6); dokul(o, 0.62, 0.75, 20, 2.0); }, 0.88),
+    slam: () => yap(0.75, (o) => { govde(o, 0, 170, 52, 0.12, 1.4); hisirti(o, 0, 0.05, 700, 4200, son(0.01), 2.0); hisirti(o, 0, 0.4, 90, 1100, son(0.07), 3.0); dokul(o, 0.1, 0.45, 9, 1.4); }, 0.85),
+    heavy: () => yap(0.42, (o) => { govde(o, 0, 140, 58, 0.075, 1.3); hisirti(o, 0, 0.035, 500, 2600, son(0.007), 1.6); hisirti(o, 0, 0.25, 80, 800, son(0.045), 2.4); }, 0.8),
   };
 }
 
 function vurusSesleri() {
   if (buffers.has('quake_0') || !ctx) return;
-  loadIndex().then((ix) => {
+  loadIndex().then(async (ix) => {
     const U = vurusUret();
     ix.sfx ||= {};
-    for (const ad in U) { const b = ctx.createBuffer(1, U[ad].length, 44100); b.copyToChannel(U[ad], 0); buffers.set(ad + '_0', b); ix.sfx[ad] = 1; }
+    // Her ses ayrı karede üretilir (sırası rastgele sayı üretecini belirler): dördü birden zayıf işlemcide oyunu ~0,1 sn donduruyordu
+    for (const ad in U) {
+      const x = U[ad](), b = ctx.createBuffer(1, x.length, 44100); b.copyToChannel(x, 0); buffers.set(ad + '_0', b); ix.sfx[ad] = 1;
+      await new Promise((r) => setTimeout(r, 30));
+    }
   });
 }
 
