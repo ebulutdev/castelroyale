@@ -51,6 +51,9 @@ const {
 const SEASONS = ['spring', 'summer', 'autumn', 'winter'];
 // Kış süresi kısaltıldı (100 sn): İlkbahar 210 + Yaz 210 + Sonbahar 200 + Kış 100 = 720 sn
 const SEASON_DURS = [210, 210, 200, 100];
+/** scoreEnemyTarget'ın (yapışkanlık dışında) uzaklığa uygulayabileceği en küçük çarpan */
+const minTargetMult = (k) => (k === 'knight' ? 0.55 : k === 'archer' ? 0.45 : k === 'paladin' || k === 'soldier' ? 0.85 : 1) * 0.7 * 0.9 * 0.7;
+
 const KILL_BOUNTY = {
   soldier: { gold: 8,  food: 4,  score: 10 },
   archer:  { gold: 10, food: 5,  score: 12 },
@@ -893,23 +896,24 @@ class BlitzContinent {
       hero: undefined, homeCampId: undefined, fightAt: undefined, regenState: undefined, iceTime: undefined,
       _yonTik: undefined, _yurFx: undefined, _yurFy: undefined, _cepheSeq: undefined,       // _faceTogether
       cmdSeq: undefined, cmdMixed: undefined, pace: undefined, followHero: undefined,
-      staggerUntil: undefined, wallUntil: undefined, cryUntil: undefined, ralUntil: undefined, ralSeq: undefined, trappedUntil: undefined,
-      cast: undefined, ralHit: undefined, wallBy: undefined, stdBy: undefined, stdHealAt: undefined, firmUntil: undefined,       // heroes/abilities.js: hazırlık, borunun ilk vuruşu, duvarı ve sancağı veren
-      dash: undefined, ctl: undefined, fpAtk: undefined, fpStunAt: undefined, fpRest: undefined, fpCrowd: undefined, _followState: undefined,
-      posX: undefined, posY: undefined, posAt: undefined, posFrom: undefined,
-      _hitZone: undefined, _tgtId: undefined, _narrow: undefined, _softUntil: undefined, _pushTick: undefined, _pushBy: undefined,
-      _preWx: undefined, _preWy: undefined, _jitN: undefined, _jitX: undefined, _jitY: undefined,
-      _oscTimer: undefined, _oscWx: undefined, _oscWy: undefined, _settleStall: undefined, _settleD: undefined,
-      _pathGoalWx: undefined, _pathGoalWy: undefined, _pathJob: undefined, _corridor: undefined, _rem: undefined,
-      _route: undefined, _routeIdx: undefined, _routeSlide: undefined, _rejoinAt: undefined, _rejoinCount: undefined, _resumeSeq: undefined,
-      _jamSeq: undefined, _jamX: undefined, _jamY: undefined, _jamT: undefined, _jam: undefined, _wallBlockTicks: undefined,
-      _contactSeq: undefined, _contactAt: undefined, _cavHoldSeq: undefined, _cavHoldAt: undefined, _kiteIgnoreId: undefined, _kiteIgnoreUntil: undefined,
-      // heroes/fp_crowd.js: komutan gözünün çevresindeki kalabalık
-      _fpPhase: undefined, _fpKey: undefined, _fpRel: undefined, _fpT: undefined, _fpD: undefined, _fpAt: undefined, _fpAng: undefined,
-      _fpLast: undefined, _fpBack: undefined, _fpX: undefined, _fpZ: undefined, _fpVx: undefined, _fpVz: undefined, _fpR: undefined,
-      _fpRow: undefined, _fpTo: undefined, _fpWalk: undefined, _fpStuck: undefined, _fpStun: undefined, _fpFromX: undefined, _fpFromY: undefined,
-      _fpFree: undefined, _fpBow: undefined, _fpOwn: undefined, _fpHurt: undefined, _fpHit: undefined, _fpSpare: undefined, _fpBody: undefined,
     };
+    // Alanlar bilerek ayrı atanır: tek yazımda ~128 alanı aşan nesneyi V8 yavaş (sözlük) biçimde tutar, savaş tiki 2 katına çıkar. Yeni alanı buraya ekle
+    u.staggerUntil = u.wallUntil = u.cryUntil = u.ralUntil = u.ralSeq = u.trappedUntil = undefined;
+    u.cast = u.ralHit = u.wallBy = u.stdBy = u.stdHealAt = u.firmUntil = undefined;   // heroes/abilities.js: hazırlık, borunun ilk vuruşu, duvarı ve sancağı veren
+    u.dash = u.ctl = u.fpAtk = u.fpStunAt = u.fpRest = u.fpCrowd = u._followState = undefined;
+    u.posX = u.posY = u.posAt = u.posFrom = undefined;
+    u._hitZone = u._tgtId = u._narrow = u._softUntil = u._pushTick = u._pushBy = undefined;
+    u._preWx = u._preWy = u._jitN = u._jitX = u._jitY = undefined;
+    u._oscTimer = u._oscWx = u._oscWy = u._settleStall = u._settleD = undefined;
+    u._pathGoalWx = u._pathGoalWy = u._pathJob = u._corridor = u._rem = undefined;
+    u._route = u._routeIdx = u._routeSlide = u._rejoinAt = u._rejoinCount = u._resumeSeq = undefined;
+    u._jamSeq = u._jamX = u._jamY = u._jamT = u._jam = u._wallBlockTicks = undefined;
+    u._contactSeq = u._contactAt = u._cavHoldSeq = u._cavHoldAt = u._kiteIgnoreId = u._kiteIgnoreUntil = undefined;
+    // heroes/fp_crowd.js: komutan gözünün çevresindeki kalabalık
+    u._fpPhase = u._fpKey = u._fpRel = u._fpT = u._fpD = u._fpAt = u._fpAng = undefined;
+    u._fpLast = u._fpBack = u._fpX = u._fpZ = u._fpVx = u._fpVz = u._fpR = undefined;
+    u._fpRow = u._fpTo = u._fpWalk = u._fpStuck = u._fpStun = u._fpFromX = u._fpFromY = undefined;
+    u._fpFree = u._fpBow = u._fpOwn = u._fpHurt = u._fpHit = u._fpSpare = u._fpBody = undefined;
     this.units.set(u.id, u);
     return u;
   }
@@ -5277,6 +5281,42 @@ class BlitzContinent {
     }
   }
 
+  /** Çevredeki en uygun düşman (yoksa null). Ayrı yöntem: _tickUnits çok büyük, V8 sıcak döngüyü burada daha iyi derler */
+  _scanEnemy(u, st, maxQueryR, qBuf, mechCtx, meleeLoad) {
+    let enemyUnit = null;
+    this.grid.query(u.wx, u.wy, maxQueryR, qBuf);
+
+    let bestScore = Infinity;
+    const curTgt = u._tgtId || null;
+    const maxR2 = maxQueryR * maxQueryR, minMult = minTargetMult(u.kind);
+    const hasZ = u.assignedZoneId !== null && u.assignedZoneId !== undefined && u.assignedZoneId >= 0;
+    const farR2 = hasZ || u.zoneId >= 0 ? (st.range + 0.01) ** 2 : Infinity, zA = u.zoneId, zB = hasZ ? u.assignedZoneId : zA;      // canAcquireEnemyUnit → isInOwnCombatZone
+    let skipR2 = Infinity;
+    for (let i = 0; i < qBuf.length; i++) {
+      const other = qBuf[i];
+      if (other.ownerId === u.ownerId || other.teamId === u.teamId || other.hp <= 0) continue;
+      const ox = other.wx - u.wx, oy = other.wy - u.wy, d2 = ox * ox + oy * oy;
+      if (d2 > maxR2) continue;
+      // Ucuz elemeler (sonuç aynı): öbür bölgedeki yalnız menzildeyse hedef olur; en iyi olası puanı bile yetmeyen atlanır
+      if (d2 > farR2 && other.zoneId !== zA && other.zoneId !== zB) continue;
+      if (other.id !== curTgt && d2 > skipR2) continue;
+      if (!this._isHostile(u.ownerId, u.teamId, other.ownerId, other.teamId) || !this.units.has(other.id)) continue;
+      if (!canAcquireEnemyUnit(u, other, st, mechCtx)) continue;
+      // Stratejik skor: sınıf avantajı, bitirici vuruş, misilleme, yığılma cezası, hedef yapışkanlığı
+      const isCur = curTgt === other.id;
+      const load = (meleeLoad.get(other.id) || 0) - (isCur && !st.ranged ? 1 : 0);
+      let sc = scoreEnemyTarget(u, other, st, Math.sqrt(d2), { load, isCurrent: isCur, elapsed: this.elapsed });
+      if (other.ctl && st.ranged && FpCrowd.crowded(this, u, other, isCur)) sc *= 4; // başka hedefi olan okçu ona döner
+      if (sc < bestScore) {
+        bestScore = sc;
+        enemyUnit = other;
+        const far = sc / minMult - 8;
+        skipR2 = far > 0 ? far * far * 1.0001 : 0;
+      }
+    }
+    return enemyUnit;
+  }
+
   _tickUnits(dt) {
     // Bir önceki tikte savaş olan bölgeler: o bölgedeki emirsiz birlikler boş durmaz, bölge içi düşmana yürür
     this._battleZones = new Set(this.contestedZones);
@@ -5811,28 +5851,7 @@ class BlitzContinent {
             maxQueryR = Math.max(maxQueryR, st.range + COMBAT_MATH.CONTACT_PAD);
             if (assist) maxQueryR = Math.max(maxQueryR, COMBAT_MATH.ASSIST_R);
             if ((u.provokedUntil || 0) > this.elapsed) maxQueryR = Math.max(maxQueryR, COMBAT_MATH.RETALIATE_R);
-            this.grid.query(u.wx, u.wy, maxQueryR, qBuf);
-
-            let bestScore = Infinity;
-            const curTgt = u._tgtId || null;
-            for (let i = 0; i < qBuf.length; i++) {
-              const other = qBuf[i];
-              if (other.ownerId === u.ownerId || other.teamId === u.teamId || other.hp <= 0) continue;
-              if (!this._isHostile(u.ownerId, u.teamId, other.ownerId, other.teamId) || !this.units.has(other.id)) continue;
-              if (!canAcquireEnemyUnit(u, other, st, mechCtx)) continue;
-
-              const d2 = (other.wx - u.wx) ** 2 + (other.wy - u.wy) ** 2;
-              if (d2 > maxQueryR * maxQueryR) continue;
-              // Stratejik skor: sınıf avantajı, bitirici vuruş, misilleme, yığılma cezası, hedef yapışkanlığı
-              const isCur = curTgt === other.id;
-              const load = (meleeLoad.get(other.id) || 0) - (isCur && !st.ranged ? 1 : 0);
-              let sc = scoreEnemyTarget(u, other, st, Math.sqrt(d2), { load, isCurrent: isCur, elapsed: this.elapsed });
-              if (other.ctl && st.ranged && FpCrowd.crowded(this, u, other, isCur)) sc *= 4; // başka hedefi olan okçu ona döner
-              if (sc < bestScore) {
-                bestScore = sc;
-                enemyUnit = other;
-              }
-            }
+            enemyUnit = this._scanEnemy(u, st, maxQueryR, qBuf, mechCtx, meleeLoad);
           }
         }
       }
@@ -6210,15 +6229,16 @@ class BlitzContinent {
             const b = qBuf[j];
             if (b.id <= a.id) continue;
             const radB = (UNIT_STATS[b.kind] || UNIT_STATS.soldier).rad || 7;
+            const dx = b.wx - a.wx;
+            const dyIso = (b.wy - a.wy) / FORM_ISO_Y;
+            const d2 = dx * dx + dyIso * dyIso;
+            if (d2 >= (radA + radB) * (radA + radB)) continue;      // minSep bundan büyük olamaz
             const softPass = a.teamId === b.teamId && (a._narrow || b._narrow)
               && (a.moveOrder || a.state === 'walk' || a.state === 'run')
               && (b.moveOrder || b.state === 'walk' || b.state === 'run');
             // Takılıp kalan yürüyen asker (_checkJam) kısa süre duran dostlarının arasından sıyrılır
             const slip = a.teamId === b.teamId && ((a.moveOrder && a._softUntil > this.elapsed) || (b.moveOrder && b._softUntil > this.elapsed));
             const minSep = (radA + radB) * (slip ? 0.35 : softPass ? 0.55 : 1);
-            const dx = b.wx - a.wx;
-            const dyIso = (b.wy - a.wy) / FORM_ISO_Y;
-            const d2 = dx * dx + dyIso * dyIso;
             if (d2 >= minSep * minSep) continue;
             let d = Math.sqrt(d2);
             let ux, uy;

@@ -405,6 +405,7 @@ function updateAntiKite(u, target, st, targetSt, dt, landedHit, d = Infinity) {
  *  • Yığılma cezası: aynı hedefe zaten çok yakın dövüşçü varsa diğer düşmana dağıl (kuşatma/kanat)
  *  • Yapışkanlık: mevcut hedefe bonus (her tik hedef değiştirip titreme yok)
  */
+// Çarpan eklenir ya da küçülürse blitz.js → minTargetMult da güncellenir (hedef taraması yetmeyecek adayı ona göre atlar)
 function scoreEnemyTarget(u, other, st, d, { load = 0, isCurrent = false, elapsed = 0 } = {}) {
   const ak = u.kind;
   const tk = other.kind;
