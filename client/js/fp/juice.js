@@ -6,15 +6,17 @@
 // İlk dördü halka tampondur: olay anında tek yuva yazılır, hareketi köşe gölgelendiricisi yaştan hesaplar. Yaşayan parça
 // için karede ne işlemci harcanır ne bellek ayrılır.
 // Yeteneklerin görüntüsü vfx.js'indir; parçacık ve kamera tepkisini buradan ister: fxShake, fxRumble, fxKick, fxSlam, fxSparks, fxPuffs, fxChips, fxBlades, fxEmbers.
+// Askerin ayak basışını units.js ctx.vfx.adim ile bildirir (fxAdim).
 import { fp, on, MODE } from './state.js';
 import { lx2x, ly2z, grid2x, grid2z, LX, LY } from './coords.js';
-import { hypot, Pool, clamp, clamp01, damp, lerp, smoothstep, spring, noise1 } from './mathpool.js';
+import { hypot, Pool, clamp, clamp01, damp, lerp, smoothstep, spring, noise1, noise2 } from './mathpool.js';
 import * as THREE from '../../vendor/three.module.js';
 import { store } from '../store.js';
 import { compute } from './jobs.js';
 import { T_SOFT, T_PUFF, T_PUFF2, T_FLAME, T_STREAK, T_STAR, T_RING } from './juice_data.js';
 
 const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+const parmak = window.matchMedia?.('(pointer: coarse)');
 const FAR = 75;                 // m: ötesindeki olay için efekt üretilmez
 const G = 9.8;
 // Math.random her çağrıda bellek ayırır (parça başına ~20 çağrı); bu üreteç ayırmaz
@@ -28,6 +30,7 @@ const C = {
   flame: [2.7, 0.95, 0.13], flameEnd: [0.9, 0.09, 0.005], smoke: [0.085, 0.078, 0.072], smokeEnd: [0.2, 0.195, 0.19], wind: [1.5, 1.55, 1.65],
   frost: [0.55, 0.75, 0.95], stoneDust: [0.42, 0.38, 0.32], stone: [0.3, 0.285, 0.26], rock: [0.13, 0.13, 0.135], wood: [0.135, 0.082, 0.042],
   armor: [0.3, 0.32, 0.35], soil: [0.085, 0.056, 0.032], snow: [0.72, 0.77, 0.84],
+  mud: [0.05, 0.036, 0.023], cloth: [0.2, 0.15, 0.1], drop: [0.3, 0.33, 0.36],
 };
 // Sökülen otun rengi (flora.js'in mevsim tonlarına yakın)
 const BLADE = { spring: [0.085, 0.125, 0.026], summer: [0.13, 0.14, 0.036], autumn: [0.17, 0.115, 0.036], frost: [0.16, 0.15, 0.09], winter: [0.2, 0.17, 0.11] };
@@ -46,6 +49,14 @@ const K = {
   parryStar: kind(T_STAR, 0.11, 0, 0.9, 1.7, C.steel, C.steel, 0.9, 1, 0, 0, 0, 2),
   ring: kind(T_RING, 0.3, 0, 0.1, 1.05, C.steel, C.wind, 0.12, 1),
   dust: kind(T_PUFF, 0.65, 0.65, 0.28, 1.05, DUST.spring, DUST.spring, 0.38, 0, 2.1, 0, 0, 0.7),       // rengi mevsimle değişir
+  // Ayak basışı: diz altında kalan küçük toz; bulut koşan sıranın ardında birleşir. Renkleri mevsimle değişir; uzama -1: yer tozu
+  adim: kind(T_PUFF, 0.5, 0.45, 0.14, 0.66, DUST.spring, DUST.spring, 0.5, 0, 2.8, 0.15, -1, 0.9),
+  bulut: kind(T_PUFF, 1.1, 1, 0.4, 1.6, DUST.spring, DUST.spring, 0.24, 0, 1.6, -0.12, -1, 0.35),
+  damla: kind(T_STREAK, 0.2, 0.16, 0.013, 0.007, C.drop, C.drop, 0.55, 0, 0.6, G, 0.022),
+  // Askerin askere vuruşu: kalkandan kalkan boya ve toz, kumaştan kalkan soluk toz
+  kalkan: kind(T_PUFF, 0.32, 0.3, 0.1, 0.5, C.wood, C.stoneDust, 0.42, 0, 3.4, 0.4, 0, 0.8),
+  kumas: kind(T_PUFF, 0.24, 0.2, 0.08, 0.32, C.cloth, C.stoneDust, 0.3, 0, 3.6, 0.6, 0, 0.8),
+  carpis: kind(T_SOFT, 0.07, 0.02, 0.5, 0.75, C.steel, C.sparkEnd, 0.24, 1),
   stone: kind(T_PUFF, 0.65, 0.65, 0.28, 1.05, C.stoneDust, C.stoneDust, 0.36, 0, 2.1, 0, 0, 0.7),
   frost: kind(T_PUFF, 0.8, 0.6, 0.28, 1, C.frost, C.frost, 0.34, 0, 2.1, 0, 0, 0.7),
   cloud: kind(T_PUFF, 1.8, 1.6, 1, 3, C.stoneDust, C.stoneDust, 0.55, 0, 1.7, 0, 0, 0.4),              // yıkım bulutu
@@ -134,7 +145,7 @@ const DEAD = 'gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return;';
 const PART_V = /* glsl */`
 attribute vec4 p0, v0, c0, c1, s0, m0;   // konum+doğum · hız+ömür · renk+saydamlık · son renk+ışıma · boy, son boy, açı, dönüş · karo, sürtünme, çekim, uzama
 uniform float uTime;
-varying vec4 vCol; varying vec2 vUv; varying vec3 vN; varying float vAdd, vD;${FOG_V}
+varying vec4 vCol; varying vec2 vUv; varying vec3 vN; varying float vAdd, vD, vYer;${FOG_V}
 void main() {
   float age = uTime - p0.w, k = age / v0.w;
   if (k < 0.0 || k >= 1.0) { ${DEAD} }
@@ -161,17 +172,18 @@ void main() {
   vAdd = c1.w;
   vN = vec3(q * 2.0, 0.6);
   vD = -mv.z;
+  vYer = m0.w < 0.0 ? dot(viewMatrix[1].xyz, mv.xyz) + cameraPosition.y - p0.y + 0.1 : 9.0;   // yer tozu: pikselin yerden yüksekliği
   float fade = (1.0 - smoothstep(0.35, 1.0, k)) * mix(smoothstep(0.0, 0.1, k), 1.0, vAdd);
   fade *= near * smoothstep(0.1, 0.12 + min(size, 1.4) * 0.7, vD);   // göze giren duman ekranı kaplamasın
   vCol = vec4(mix(c0.rgb, c1.rgb, sqrt(k)), c0.a * fade);
 }`;
 const PART_F = /* glsl */`
 uniform sampler2D uMap; uniform vec3 uAmb, uSunC, uSunV;
-varying vec4 vCol; varying vec2 vUv; varying vec3 vN; varying float vAdd, vD;
+varying vec4 vCol; varying vec2 vUv; varying vec3 vN; varying float vAdd, vD, vYer;
 ${FOG_F}
 void main() {
   vec4 t = texture2D(uMap, vUv);
-  float a = t.a * vCol.a;
+  float a = t.a * vCol.a * smoothstep(0.0, 0.34, vYer);            // toprağa giren kenar düz çizgi gibi kesilmez, yere doğru söner
   if (a < 0.003) discard;
   vec3 light = uAmb + uSunC * (0.22 + 0.6 * max(0.0, dot(normalize(vN), uSunV)));
   vec3 c = vCol.rgb * t.rgb;
@@ -300,6 +312,8 @@ const J = {
   trauma: 0, rum: 0, rumFall: 0, rumAmp: 0,  // kısa sarsıntı · gümbürtünün gücü, saniyede sönüşü, yumuşatılmış hali
   blokN: 0, blokX: 0.1, blokZ: 0.1,         // kalkan duvarında kalacak ok (olay: arrowBlock, ardından proj)
   hurt: 0, fovRun: 0, fovDash: 0, dashUntil: 0, dashX: 0, dashZ: 0, dashAcc: 0, hoofAcc: 0, trailAcc: 0,
+  gec: 0,                                   // sıradaki parçalar bu kadar sonra doğar (sn)
+  adimN: 0, adimTavan: 30, adimUzak: 25, adimAn: -9.5, adimPay: 0.9,          // bu karede işlenen adım, kademenin tavanı ve uzaklığı · atın son adımı (sn) · parça payı
 };
 const sag = { x: 0, v: 0 }, kickP = { x: 0, v: 0 }, kickY = { x: 0, v: 0 }, kickR = { x: 0, v: 0 }, kickF = { x: 0, v: 0 };
 
@@ -320,8 +334,8 @@ const go = (x, y, z) => { q[3] = x; q[4] = y; q[5] = z; };
 const dim = (x, y, z) => { q[6] = x; q[7] = y; q[8] = z; };
 
 function part(P, size) {
-  const life = P.life + rnd() * P.lifeVar, i = parts.at(J.T + life), a = parts.a, k = size * (P.lifeVar ? 0.75 + rnd() * 0.5 : 1);
-  a[i] = q[0]; a[i + 1] = q[1]; a[i + 2] = q[2]; a[i + 3] = J.T;
+  const life = P.life + rnd() * P.lifeVar, t = J.T + J.gec, i = parts.at(t + life), a = parts.a, k = size * (P.lifeVar ? 0.75 + rnd() * 0.5 : 1);
+  a[i] = q[0]; a[i + 1] = q[1]; a[i + 2] = q[2]; a[i + 3] = t;
   a[i + 4] = q[3]; a[i + 5] = q[4]; a[i + 6] = q[5]; a[i + 7] = life;
   a[i + 8] = P.c0[0]; a[i + 9] = P.c0[1]; a[i + 10] = P.c0[2]; a[i + 11] = P.alpha;
   a[i + 12] = P.c1[0]; a[i + 13] = P.c1[1]; a[i + 14] = P.c1[2]; a[i + 15] = P.add;
@@ -330,9 +344,9 @@ function part(P, size) {
 }
 
 function chunk(life, floor, col, metal, turn) {
-  const i = debris.at(J.T + life), a = debris.a;
+  const t = J.T + J.gec, i = debris.at(t + life), a = debris.a;
   const ax = spread(1), ay = spread(1), az = spread(1), l = hypot(ax, ay, az) || 1, tone = 0.75 + rnd() * 0.5;
-  a[i] = q[0]; a[i + 1] = q[1]; a[i + 2] = q[2]; a[i + 3] = J.T;
+  a[i] = q[0]; a[i + 1] = q[1]; a[i + 2] = q[2]; a[i + 3] = t;
   a[i + 4] = q[3]; a[i + 5] = q[4]; a[i + 6] = q[5]; a[i + 7] = life;
   a[i + 8] = col[0] * tone; a[i + 9] = col[1] * tone; a[i + 10] = col[2] * tone; a[i + 11] = metal;
   a[i + 12] = q[6]; a[i + 13] = q[7]; a[i + 14] = q[8]; a[i + 15] = floor;
@@ -490,6 +504,116 @@ export function fxChips(x, y, z, dx, dz, n, size, power) {
   if (d <= FAR) chips(x, y, z, dx, dz, many(n, d), C.soil, 0, size, power);
 }
 
+// ---------------------------------------------------------------- ayak basışı (çağıran: units.js → ctx.vfx.adim)
+
+/** Atın son nalı ne zaman bastı: bildirim geliyorsa paketteki nal tozu susar, iki kez kalkmaz */
+const nalli = (t) => t === 'knight' || t === 'commander';
+
+/**
+ * r: birim kaydı · ayak: 0 sol, 1 sağ · guc 0..1 (1 = fren). Kuru toprakta toz, otta kopan çim, ıslakta çamur ve su damlası, karda kar tozu.
+ * Kare başına tavan var: doldukça uzaktaki düşer, dibimizdeki her zaman çizilir.
+ */
+export function fxAdim(r, ayak, guc) {
+  if (!live() || J.adimTavan === 0 || guc <= 0) return;
+  const at = nalli(r.kind), kurt = r.kind === 'wolf' || r.kind === 'wolf_alpha', x0 = r.x, z0 = r.z, d = away(x0, z0);
+  if (at) J.adimAn = J.T;
+  if (d > (at ? J.adimUzak * 1.4 : J.adimUzak)) return;
+  const dolu = J.adimN / J.adimTavan;
+  if (dolu >= 1.6 || (dolu >= 1 && d > 8) || (dolu > 0.5 && d > 16)) return;
+  J.adimN++;
+  const S = Math.sin(r.yaw), Co = Math.cos(r.yaw), yan = (ayak ? 1 : -1) * (at ? 0.13 : kurt ? 0.08 : 0.075), hz = r.speed, fren = guc > 0.96 && (r.clip === 'stop' || (!at && r.clip !== 'start')), kalk = r.clip === 'start', ileri = at ? 0.25 : Math.min(0.2, hz * 0.05) + (fren ? 0.1 : 0);
+  const x = x0 - S * ileri + Co * yan, z = z0 - Co * ileri - S * yan, y = r.y, iri = at ? 1.9 : kurt ? 0.8 : r.kind === 'paladin' ? 1.2 : 1;
+  const kar = fp.env.snow > 0.4 || ctx.season === 'winter', islak = !kar && fp.env.wet > 0.4, ciplak = !kar && noise2(x * 0.16, z * 0.16) > (ctx.season === 'spring' ? 0.66 : 0.52);      // çıplak toprak: audio.js → surface ile aynı yer
+  const vx = r.vx, vz = r.vz, pay = J.adimPay * (d < 9 ? 1 : d < 17 ? 0.65 : 0.4);
+  if (at && fren) { kayma(r, x, y, z, pay, kar, islak); return; }
+  // Toz: koşarken geriye kalır, frende ayağın önüne yığılır
+  let n = islak ? 0 : fren ? 3 : kalk ? 2 : guc > 0.55 ? 1 + (rnd() < pay * 0.7 ? 1 : 0) : rnd() < guc * 1.3 ? 1 : 0;
+  if (n > 1 && pay < 0.5) n = 1;
+  const boy = iri * (0.55 + 0.6 * guc) * (kar ? 1.1 : ciplak ? 1.05 : 0.8), it = fren ? 0.42 : kalk ? -0.3 : -0.06;
+  const ust = ciplak || kar ? 0.04 : 0.13;                          // otun içinde kalmasın: toz yaprakların arasından çıkar
+  for (; n > 0; n--) {
+    put(x + spread(0.05), y + ust, z + spread(0.05)); go(vx * it + spread(0.35), (0.3 + rnd() * 0.55) * (0.5 + 0.5 * iri) * (0.5 + guc), vz * it + spread(0.35));
+    part(K.adim, boy);
+  }
+  // Koşan sıranın ardında asılı kalan alçak bulut
+  if (!islak && guc > 0.5 && rnd() < pay * (at ? 0.6 : fren ? 0.6 : 0.3) * (ciplak || kar ? 1.3 : 0.9)) {
+    put(x + spread(0.12), y + 0.12 + ust, z + spread(0.12)); go(vx * 0.1 + fp.env.wind * 0.3, 0.14 + rnd() * 0.16, vz * 0.1);
+    part(K.bulut, iri * (0.6 + 0.4 * guc));
+  }
+  if (islak) {                                                  // ıslakta toz kalkmaz: su sıçrar
+    for (let i = (1 + guc * 3) * pay * (at ? 1.8 : 1) + rnd() | 0; i > 0; i--) { put(x + spread(0.05), y + 0.03, z + spread(0.05)); go(vx * 0.15 + spread(0.7), (0.7 + rnd() * 1.1) * (0.5 + guc * 0.6), vz * 0.15 + spread(0.7)); part(K.damla, iri > 1.5 ? 1.5 : 1); }
+  }
+  // Tabandan kopan parça: koşuda geriye, frende öne savrulur
+  let k = (at ? 1.9 : kurt ? 0.4 : kalk || fren ? 1.5 : 0.75) * guc * guc * pay * (islak ? 1.3 : 1) + rnd() | 0;
+  for (; k > 0; k--) {
+    const ot = !kar && !ciplak && !at ? rnd() < 0.75 : !kar && !ciplak && rnd() < 0.4, g = fren ? 0.3 : -0.16 - rnd() * 0.12;
+    put(x + spread(0.04), y + 0.03, z + spread(0.04)); go(vx * g + spread(0.6), (1 + rnd() * 1.3) * (at ? 1.5 : 1), vz * g + spread(0.6));
+    if (ot) dim(0.004, 0.002, 0.026 + rnd() * 0.036); else { const b = (0.009 + rnd() * rnd() * 0.02) * (at ? 1.7 : 1); dim(b, b * 0.6, b * (0.8 + rnd() * 0.5)); }
+    chunk(0.9 + rnd() * 0.8, y + 0.012, ot ? blade : kar ? C.snow : islak ? C.mud : C.soil, 0, 9 + rnd() * 12);
+  }
+}
+
+/** Atın freni: arka toynaklar 0,75 m kayar. Toz ve kopan toprak iz boyunca, kayış ilerledikçe doğar */
+const KAYMA = 0.75, KAYMA_SN = 0.24, C_KAR = C.snow, C_CAMUR = C.mud, C_TOPRAK = C.soil;
+function kayma(r, x, y, z, pay, kar, islak) {
+  const hz = hypot(r.vx, r.vz), S = hz > 0.4 ? r.vx / hz : -Math.sin(r.yaw), C = hz > 0.4 ? r.vz / hz : -Math.cos(r.yaw), n = Math.max(2, Math.round(7 * pay)), x0 = x - S * 0.75, z0 = z - C * 0.75;      // arka toynak gövdenin gerisinde basar
+  for (let i = 0; i < n; i++) {
+    const k = (i + rnd() * 0.6) / n, px = x0 + S * KAYMA * k, pz = z0 + C * KAYMA * k, g = (1 - 0.6 * k) * 2.1;
+    J.gec = k * KAYMA_SN;
+    if (!islak) {
+      put(px + spread(0.05), y + 0.08, pz + spread(0.05)); go(S * g + spread(0.4), 0.3 + rnd() * 0.5, C * g + spread(0.4)); part(K.adim, 1.5 + 0.5 * k);
+      if (i % 3 === 0) { put(px, y + 0.18, pz); go(S * g * 0.35, 0.18, C * g * 0.35); part(K.bulut, 1.5); }
+    } else for (let j = 0; j < 2; j++) { put(px, y + 0.04, pz); go(S * g + spread(0.8), 0.8 + rnd() * 1.2, C * g + spread(0.8)); part(K.damla, 1.6); }
+    for (let j = rnd() < 0.6 * pay ? 2 : 1; j > 0; j--) {       // toynağın önünde sürülen toprak öne ve yana saçılır
+      const b = 0.012 + rnd() * rnd() * 0.034;
+      put(px + spread(0.06), y + 0.04, pz + spread(0.06)); go(S * g * (0.7 + rnd() * 0.6) + spread(0.9), 0.9 + rnd() * 1.5, C * g * (0.7 + rnd() * 0.6) + spread(0.9)); dim(b, b * 0.6, b * (0.9 + rnd() * 0.6));
+      chunk(1.1 + rnd() * 0.9, y + 0.012, kar ? C_KAR : islak ? C_CAMUR : C_TOPRAK, 0, 9 + rnd() * 12);
+    }
+  }
+  J.gec = 0;
+}
+
+// ---------------------------------------------------------------- askerin askere darbesi
+
+const CELIK = 0, KALKAN = 1, ET = 2, YAPI = 3, GUC = { soldier: 1, archer: 0.8, paladin: 1.4, knight: 1.6, commander: 1.7, wolf: 0.8, wolf_alpha: 1.2 }, yakinlar = [];
+
+/** Neye vuruldu: olay kurbanı bildirmiyorsa vuruşun düştüğü yerdeki asker */
+function neye(ev, x, z) {
+  const U = ctx.units;
+  let r = ev.v != null ? U?.get?.(ev.v) : null;
+  if (!r && U?.near) { let en = 0.55; for (let i = U.near(x, z, 0.7, yakinlar) - 1; i >= 0; i--) { const q0 = yakinlar[i], dx = q0.x - x, dz = q0.z - z, m = dx * dx + dz * dz; if (q0.id !== ev.a && m < en) { en = m; r = q0; } yakinlar[i] = null; } }
+  return r ? maddesi(r.kind) : ev.v != null || !U?.near ? CELIK : YAPI;
+}
+function maddesi(tur) {
+  const z = rnd();
+  return tur === 'soldier' ? (z < 0.6 ? KALKAN : z < 0.8 ? CELIK : ET) : tur === 'paladin' ? (z < 0.5 ? KALKAN : CELIK) : tur === 'knight' || tur === 'commander' ? (z < 0.8 ? CELIK : ET) : ET;
+}
+
+/** (x, y, z) darbe yeri · (nx, nz) kurbandan vurana · g darbenin ağırlığı. Kan burada değil, gore.js'te */
+const N = { x: 0.1, z: 0.1 };
+function darbe(madde, x, y, z, g, d) {
+  const nx = N.x, nz = N.z, yan = rnd() < 0.5 ? 1 : -1, sx = -nz * yan, sz = nx * yan;            // kıvılcım namlunun kaydığı yana sıçrar
+  if (madde === CELIK) {
+    sparks(K.steel, x, y, z, sx * 0.75 + nx * 0.35, 0.35, sz * 0.75 + nz * 0.35, many(5 + 5 * g, d), 2.6 + 1.5 * g);
+    put(x, y, z); go(0, 0, 0); part(K.carpis, 0.2 + 0.08 * g);
+    if (rnd() < 0.3 * g) chips(x, y, z, sx, sz, 1, C.armor, 0.35, 0.013 * g, 1.3);
+  } else if (madde === KALKAN) {
+    puffs(K.kalkan, x, y, z, many(1.4 + g, d), 0.8 * g, 0.25, 0.75 + 0.35 * g);
+    if (rnd() < 0.55) sparks(K.spark, x, y, z, sx * 0.7 + nx * 0.4, 0.3, sz * 0.7 + nz * 0.4, many(2 + 2 * g, d), 2.2 + g);
+    if (rnd() < 0.45 * g) chips(x, y, z, nx, nz, many(1 + g * 0.7, d), C.wood, 0, 0.017 * g, 1.2);
+  } else if (madde === ET) {
+    puffs(K.kumas, x, y, z, many(1 + g * 0.6, d), 0.55 * g, 0.2, 0.7 + 0.3 * g);
+    if (rnd() < 0.3 * g) chips(x, y, z, -nx, -nz, 1, C.cloth, 0, 0.02, 1);
+  } else {
+    puffs(K.stone, x, y, z, many(1 + g, d), 0.6, 0.25, 0.5 + 0.2 * g);
+    sparks(K.spark, x, y, z, nx, 0.4, nz, many(2 + g, d), 2.4);
+    if (rnd() < 0.5) chips(x, y, z, nx, nz, many(1.5, d), C.stone, 0, 0.026, 1.4);
+  }
+  // Ağır vuruş ayağın altındaki toprağı da kaldırır; dibimizde olursa gövdede duyulur (sarsıntı birikmez)
+  if (g > 1.3 && madde !== YAPI) { puffs(K.adim, x - nx * 0.2, height(x, z) + 0.05, z - nz * 0.2, many(3, d), 1.1, 0.3, 1.5); }
+  if (d < 4.5 && g > 1.2 && J.trauma < 0.14) J.trauma = Math.min(0.16, J.trauma + 0.09 * (1 - d / 4.5) * g);
+}
+
 // ---------------------------------------------------------------- savaş olayları (istemci öngörüsü)
 
 /** Kamera sarsıntısı: 0..1 birikir, karesiyle uygulanır, kendi kendine söner */
@@ -506,7 +630,9 @@ function onHit(h) {
   // Vuruş noktası hedefin bize bakan yüzü
   const x = h.x + nx * 0.22, z = h.z + nz * 0.22, y = Number.isFinite(h.y) && h.y ? h.y : height(h.x, h.z) + 0.8;
   if (h.kind === 'u') {
-    sparks(K.spark, x, y, z, nx * 0.6, 0.3, nz * 0.6, many((big ? 20 : 11) * few, 0), big ? 5.5 : 4);
+    const kim = ctx.units?.get?.(h.id), et = kim && maddesi(kim.kind) === ET;        // zırhsız gövdeden az kıvılcım, kumaş tozu çıkar
+    sparks(K.spark, x, y, z, nx * 0.6, 0.3, nz * 0.6, many((big ? 20 : 11) * few * (et ? 0.35 : 1), 0), big ? 5.5 : 4);
+    if (et) puffs(K.kumas, x, y, z, many(2, 0), 0.6, 0.2, 1.1);
     flash(x, y, z, (big ? 0.34 : 0.2) * (nth ? 0.7 : 1));
     chips(x, y, z, -nx, -nz, many((h.kill ? 8 : big ? 5 : 3) * few, 0), C.armor, 1, 0.032, 1.6);
     puffs(K.dust, x, y - 0.35, z, many(h.kill ? 5 : 2, 0), 0.7, 0.4, 0.75);
@@ -632,8 +758,8 @@ function onEvent(ev) {
       const ax = lx2x(ev.x0), az = ly2z(ev.y0), l = hypot(x - ax, z - az) || 1, nx = (ax - x) / l, nz = (az - z) / l;
       const hx = x + nx * Math.min(0.3, l * 0.4), hz = z + nz * Math.min(0.3, l * 0.4), hy = y + 0.55 + rnd() * 0.25;
       if (ev.kind === 'wolf' || ev.kind === 'wolf_alpha') puffs(K.dust, hx, hy - 0.3, hz, many(2, d), 0.6, 0.4, 0.5);
-      else sparks(K.spark, hx, hy, hz, nx * 0.4, 0.4, nz * 0.4, many(ev.hv ? 10 : 5, d), ev.hv ? 4.5 : 3);
-      if (ev.hv) { flash(hx, hy, hz, 0.22); chips(hx, hy, hz, -nx, -nz, many(3, d), C.armor, 1, 0.034, 1.5); }
+      else { N.x = nx; N.z = nz; darbe(neye(ev, x, z), hx, hy, hz, (GUC[ev.kind] || 1) * (ev.hv ? 1.25 : 1), d); }
+      if (ev.hv) { flash(hx, hy, hz, 0.2); chips(hx, hy, hz, -nx, -nz, many(2, d), C.armor, 0.35, 0.02, 1.5); }
       return;
     }
     case 'death':
@@ -1103,6 +1229,10 @@ function chunkGeometry() {
 
 function readQuality() {
   J.dens = ctx.quality.tier === 'eco' ? 0.45 : ctx.quality.tier === 'balanced' ? 0.75 : 1;
+  const q = ctx.quality, dok = parmak?.matches;
+  J.adimTavan = q.min ? 0 : q.tier === 'eco' ? 6 : dok ? 8 : q.tier === 'balanced' ? 18 : 34;
+  J.adimUzak = q.tier === 'eco' ? 9 : dok ? 10 : q.tier === 'balanced' ? 17 : 25;
+  J.adimPay = q.tier === 'eco' || dok ? 0.35 : q.tier === 'balanced' ? 0.7 : 1;
 }
 
 export default {
@@ -1115,10 +1245,11 @@ export default {
     const quad = new THREE.PlaneGeometry(1, 1);
     quad.deleteAttribute('normal'); quad.deleteAttribute('uv');
     baseGeos.push(quad);
+    const bol = !parmak?.matches;                          // adım tozu ve parçaları için pay
     const { px } = await compute('./juice_data.js', {});
     const sheet = canvasTexture(512, 256, (g) => g.putImageData(new ImageData(px, 512), 0, 0), true), glyphs = canvasTexture(SHEET_W, SHEET_H, drawGlyphs, true);
-    parts = new Stream(quad, material(PART_V, PART_F, { side: THREE.DoubleSide }, sheet), 1600, { p0: 4, v0: 4, c0: 4, c1: 4, s0: 4, m0: 4 }, 21);
-    debris = new Stream(chunkGeometry(), material(DEBRIS_V, DEBRIS_F, {}, null, true), 320, { p0: 4, v0: 4, c0: 4, s0: 4, r0: 4 }, 0);
+    parts = new Stream(quad, material(PART_V, PART_F, { side: THREE.DoubleSide }, sheet), bol ? 2600 : 1600, { p0: 4, v0: 4, c0: 4, c1: 4, s0: 4, m0: 4 }, 21);
+    debris = new Stream(chunkGeometry(), material(DEBRIS_V, DEBRIS_F, {}, null, true), bol ? 560 : 320, { p0: 4, v0: 4, c0: 4, s0: 4, r0: 4 }, 0);
     arrows = new Stream(arrowGeometry(), material(ARROW_V, ARROW_F, { side: THREE.DoubleSide }, null, true), ARROWS, { a0: 4, a1: 4, a2: 4 }, 0);
     text = new Stream(quad, material(TEXT_V, TEXT_F, { depthTest: false, fog: false, defines: { EM_U: (EM / SHEET_W).toFixed(6), EM_V: (EM / SHEET_H).toFixed(6) } }, glyphs), 160, { a0: 4, a1: 4, a2: 4, a3: 2 }, 40);
     ribbon = buildRibbon();
@@ -1142,7 +1273,7 @@ export default {
   /** Paket başına bütçe + çevredeki süvarilerin nal tozu */
   onState(st) {
     budMelee = 14; budDeath = 10; budDust = 9;
-    K.dust.c0 = K.dust.c1 = dust = DUST[ctx.season] || DUST.spring; blade = BLADE[ctx.season] || BLADE.spring;
+    K.dust.c0 = K.dust.c1 = K.adim.c0 = K.adim.c1 = K.bulut.c0 = K.bulut.c1 = dust = DUST[ctx.season] || DUST.spring; blade = BLADE[ctx.season] || BLADE.spring;
     readQuality();
     if (fp.mode === MODE.RTS) return;
     if (store.structures !== structs) { structs = store.structures; dropStuck(structs); }
@@ -1151,6 +1282,7 @@ export default {
       const u = us[i];
       if (u.id === fp.heroId) { J.heroX = lx2x(u.x); J.heroZ = ly2z(u.y); continue; }
       if (budDust <= 0 || (u.s !== 'run' && u.s !== 'walk') || (u.t !== 'knight' && u.t !== 'commander' && u.t !== 'wolf' && u.t !== 'wolf_alpha')) continue;
+      if (J.T - J.adimAn < 1 && nalli(u.t)) continue;           // nalları units.js bildiriyor
       const x = lx2x(u.x), z = ly2z(u.y);
       if (away(x, z) > 28) continue;
       budDust--;
@@ -1168,6 +1300,7 @@ export default {
     updateRibbon(dt);
     updateCamera(dt);
     updateLight();
+    J.adimN = 0;
     parts.flush(J.T); debris.flush(J.T); arrows.flush(J.T); text.flush(J.T);
   },
 

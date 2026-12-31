@@ -1,16 +1,21 @@
 // UnitArt – Blender atlaslarını yükler, her birlik/animasyon/yön için Phaser animasyonu kurar, eksik animasyona yedek seçer.
 // Savaş efektleri scene/combat.js'te, çizim ve havuz altyapısı worldfx.js'tedir.
-import { store } from './store.js';
+import { store, IS_MOBILE } from './store.js';
 
 // Eksik animasyon için yedek zinciri (eski sprite sayfaları sadece walk/attack içerir)
 const FALLBACK = {
-  run: 'walk', idle2: 'idle', idle3: 'idle', trapped: 'idle', graze: 'idle', idle: 'walk', work: 'attack', skill: 'attack', slam: 'skill', throw: 'skill', raise: 'skill', stun: 'idle', hurt: null, death: null,
+  run: 'walk', trot: 'run', hurt2: 'hurt', attackrun: 'attack', idle2: 'idle', idle3: 'idle', trapped: 'idle', graze: 'idle', idle: 'walk', work: 'attack', skill: 'attack', slam: 'skill', throw: 'skill', raise: 'skill', stun: 'idle', hurt: null, death: null,
 };
 // Yönler: front/back çapraz (her birlikte), side/down/up ek (savaşçılarda, çekirdek animasyonlar). Eksik yön yedeğe düşer.
 const FACES = ['front', 'back', 'side', 'down', 'up'];
 const FACE_FALLBACK = { side: 'front', down: 'front', up: 'back' };
 const keys = new Map();   // tür → animasyon → yön → bulunan anahtar
 const clips = new Map();  // tür:klip → kare kare oynatılan yetenek klibi (UnitArt.clip)
+const yetiler = new Map();
+const oynak = new Map();  // canlandırma anahtarı → kareleri hazır klip (UnitArt.klip)
+const TAU = 65, TAU_KALK = 105;      // ms: hız bu sürede oturur (kalkışta daha ağır); kalkış ve duruş yaylanır, sabit yürüyüşte gecikme olmaz
+
+let yayD = -1, yay = 0, yayK = 0;        // bu karenin yay payları (kare başına bir kez hesaplanır)
 
 export const UnitArt = {
   preload(scene) {
@@ -18,21 +23,25 @@ export const UnitArt = {
       if (scene.hasTeamShader && key.endsWith('_red')) continue;   // takım rengi gölgelendiriciden: kopya doku gerekmez
       if (u.atlas) scene.load.atlas('u_' + key, u.atlas, u.json);
       else scene.load.spritesheet('u_' + key, u.file, { frameWidth: u.fw, frameHeight: u.fh });
+      // İkinci sayfa (art/units/paket.py → EK): kalkış, duruş, tempo gibi ek klipler. Telefonda inmez, o klipler yedeğine düşer
+      if (u.ek?.atlas && !IS_MOBILE) scene.load.atlas('u_' + key + '_ek', u.ek.atlas, u.ek.json);
     }
   },
 
   create(scene) {
     this.scene = scene;
-    keys.clear(); clips.clear();
+    keys.clear(); clips.clear(); oynak.clear(); yetiler.clear();
     for (const [key, u] of Object.entries(store.manifest.units)) {
       if (!scene.textures.exists('u_' + key)) continue;
       if (u.atlas) {
         for (const [anim, m] of Object.entries(u.anims)) {
+          const doku = 'u_' + key + (m.ek ? '_ek' : '');
+          if (m.ek && !scene.textures.exists(doku)) continue;
           for (const face of FACES) {
             const has = u.facings ? u.facings[face] : face === 'front' || face === 'back';
             if (!has || (Array.isArray(has) && !has.includes(anim))) continue;
             const frames = [];
-            for (let i = 0; i < m.n; i++) frames.push({ key: 'u_' + key, frame: `${face[0]}_${m.start + i}` });
+            for (let i = 0; i < m.n; i++) frames.push({ key: doku, frame: `${face[0]}_${m.start + i}` });
             scene.anims.create({ key: `${key}_${anim}_${face}`, frames, frameRate: m.fps, repeat: m.loop ? -1 : 0 });
           }
         }
@@ -85,14 +94,63 @@ export const UnitArt = {
     spr.setOrigin(flip ? 1 - spr._ox : spr._ox, spr._oy);
   },
 
+  /** Türün neyi var: ek klipler (yedeğe düşmeden, en az çapraz yönlerde), adım hızları ve eşikleri. Birimin kaydında durur */
+  yeti(kind) {
+    let y = yetiler.get(kind);
+    if (y) return y;
+    const var_ = (a) => this.key(kind, a, 'front')?.endsWith(`_${a}_front`) || false, tempo = var_('trot');
+    const walk = this.speed(kind, 'walk'), run = this.speed(kind, 'run'), trot = tempo ? this.speed(kind, 'trot') : run;
+    y = { start: var_('start'), stop: var_('stop'), attackrun: var_('attackrun'), block: var_('block'), hurt2: var_('hurt2'), tempo, walk, trot, run,
+      kos: Math.sqrt(trot * run) * 1.12, kosEn: Math.sqrt(walk * run) * 1.12, tempoda: Math.sqrt(walk * trot) * 1.12, dort: isKnight(kind) || kind.startsWith('wolf') };
+    if (!tempo) y.kos = y.kosEn;
+    yetiler.set(kind, y);
+    return y;
+  },
+
+  /** Kareleri hazır klip: { ad, yon, key, n, sn: süresi, hit: vuruşun evresi, yol: kare başında alınmış yol (m) ya da null, kare: [Phaser karesi] }; yoksa null. Birimin karesini scene/units.js yazar */
+  klip(kind, anim, face) {
+    const key = this.key(kind, anim, face);
+    if (!key) return null;
+    let k = oynak.get(key);
+    if (!k) {
+      const A = this.scene.anims.get(key), son = key.lastIndexOf('_'), orta = key.lastIndexOf('_', son - 1), ad = key.slice(orta + 1, son), m = this.meta(kind, ad), n = A.frames.length;
+      oynak.set(key, (k = { ad, yon: key.slice(son + 1), key, n, sn: n / A.frameRate, hit: (m?.hit ?? n >> 1) / n, yol: m?.yol || null, kare: A.frames.map((f) => f.frame) }));
+    }
+    return k;
+  },
+
+  /** Kareyi doğrudan yazar: bir türün kareleri aynı tuvaldedir, boyut ve orijin yeniden hesaplanmaz */
+  yaz(spr, f) {
+    if (spr.frame === f) return;
+    spr.texture = f.texture; spr.frame = f;
+  },
+
   /**
-   * Birimin hedefine bu karede alacağı yolun oranı. Yol, sıradaki pakete kadar sabit hızla alınır (left: units.js → _syncUnits);
-   * üstel yaklaşma her pakette fırlayıp yavaşlıyor, ayak yerde kayıyordu.
+   * Birimi hedefine yürütür. Yol, sıradaki pakete kadar sabit hızla alınır (left: units.js → _syncUnits); hız yaylıdır (TAU):
+   * asker bir karede fırlamaz, bir karede çakılmaz. ivme: istenen hızın şimdikinden farkı (ekran yatayında, px/ms) — gövdenin yatması.
    */
-  glide(u, delta) {
+  yuru(u, dx, dy, dist, delta) {
     const left = u.left;
     u.left = left > delta ? left - delta : 0;
-    return left > delta ? delta / left : 1;
+    if (dist < 0.4 || dist > 900) {                  // vardı ya da ışınlandı
+      u.curX = u.targetX; u.curY = u.targetY; u.hx = u.hy = u.ist = u.ivme = u.kal = 0;
+      return;
+    }
+    if (delta !== yayD) { yayD = delta; yay = 1 - Math.exp(-delta / TAU); yayK = 1 - Math.exp(-delta / TAU_KALK); }
+    const T = left > 45 ? left : 45, ix = dx / T, iy = dy / T, k = u.tek === 'start' ? yayK : yay;
+    u.kal = Math.sqrt(dx * dx + dy * dy * 2);        // hedefe kalan yer yolu (px)
+    u.ist = Math.sqrt(ix * ix + iy * iy * 2);        // istenen yer hızı (px/ms): kalkışta koşuya mı yürüyüşe mi geçileceği buradan bilinir
+    u.ivme = ix - u.hx;
+    u.hx += (ix - u.hx) * k; u.hy += (iy - u.hy) * k;
+    const sx = u.hx * delta, sy = u.hy * delta;
+    if (sx * dx + sy * dy >= dist * dist) { u.curX = u.targetX; u.curY = u.targetY; } else { u.curX += sx; u.curY += sy; }
+  },
+
+  /** Klip değişiminde önceki kare kısa süre üstte erir: aynı nesne, aynı doku hattı, ek çizim çağrısı yok. Yalnız yakın bakışta ve yüksek kademede çağrılır */
+  erit(spr, ms) {
+    if (spr.renderWebGL === eriyenCiz) { if (spr._erSon - spr.scene.time.now > ms * 0.5) return; } else if (Object.prototype.hasOwnProperty.call(spr, 'renderWebGL') && spr.renderWebGL !== duzCiz()) return;      // vuruş parıltısı sürüyor
+    spr._erKare = spr.frame; spr._erFlip = spr.flipX; spr._erSon = spr.scene.time.now + ms; spr._erSur = ms;
+    spr.renderWebGL = eriyenCiz;
   },
 
   // Animasyon normal hızda oynarken birimin yerdeki hızı (manifestten; ayak kaymasın diye adım hızı buna göre)
@@ -135,6 +193,18 @@ export const UnitArt = {
     return c;
   },
 };
+
+const duzCiz = () => Phaser.GameObjects.Sprite.prototype.renderWebGL;
+function eriyenCiz(R, s, cam, ust) {
+  const k = (s._erSon - s.scene.time.now) / s._erSur, ciz = duzCiz();
+  ciz(R, s, cam, ust);
+  if (!(k > 0) || s._erFlip !== s.flipX) { if (s.renderWebGL === eriyenCiz) s.renderWebGL = ciz; else s._asilCiz = ciz; s._erKare = null; return; }
+  const f = s.frame, t = s.texture, A = s._alphaTL, B = s._alphaTR, C = s._alphaBL, D = s._alphaBR, g = k * 0.8;
+  s.frame = s._erKare; s.texture = s._erKare.texture;
+  s._alphaTL = A * g; s._alphaTR = B * g; s._alphaBL = C * g; s._alphaBR = D * g;
+  ciz(R, s, cam, ust);
+  s.frame = f; s.texture = t; s._alphaTL = A; s._alphaTR = B; s._alphaBL = C; s._alphaBR = D;
+}
 
 // Atlı sınıfı: Atlı ve atlı kahramanlar (Baş Komutan)
 const isKnight = (kind) => kind.startsWith('knight') || kind.startsWith('commander');

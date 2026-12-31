@@ -138,122 +138,225 @@
   "soldier_blue": {
    "atlas": "assets/sprites/unit_soldier_blue.webp",
    "json": "assets/sprites/unit_soldier_blue.json",
-   "fw": 370,
-   "fh": 270,
-   "ax": 136.2,
-   "ay": 193.85,
+   "fw": 386,
+   "fh": 301,
+   "ax": 146.56,
+   "ay": 205.47,
    "k": 1.8,
    "anims": {
     "idle": {
      "start": 0,
-     "n": 8,
+     "n": 12,
      "loop": true,
-     "fps": 4
+     "fps": 4.62
     },
     "idle2": {
-     "start": 8,
-     "n": 16,
+     "start": 12,
+     "n": 18,
      "loop": true,
      "fps": 5
     },
     "walk": {
-     "start": 24,
+     "start": 30,
      "n": 16,
      "loop": true,
-     "fps": 17
+     "fps": 16.84
     },
     "run": {
-     "start": 40,
-     "n": 14,
+     "start": 46,
+     "n": 16,
      "loop": true,
-     "fps": 23
+     "fps": 25.81
     },
     "attack": {
-     "start": 54,
-     "n": 10,
+     "start": 62,
+     "n": 16,
      "loop": true,
-     "fps": 14,
-     "hit": 5
+     "fps": 22.4,
+     "hit": 8
     },
     "hurt": {
-     "start": 64,
-     "n": 4,
+     "start": 78,
+     "n": 6,
      "loop": false,
-     "fps": 16
+     "fps": 20.0
     },
     "death": {
-     "start": 68,
-     "n": 12,
+     "start": 84,
+     "n": 16,
      "loop": false,
-     "fps": 12
+     "fps": 13.91
     },
     "stun": {
-     "start": 80,
+     "start": 100,
      "n": 8,
      "loop": true,
-     "fps": 6
+     "fps": 5.33
     },
     "skill": {
-     "start": 88,
+     "start": 108,
+     "n": 14,
+     "loop": false,
+     "fps": 19.6,
+     "hit": 7
+    },
+    "trot": {
+     "start": 122,
+     "n": 16,
+     "loop": true,
+     "fps": 21.62,
+     "ek": true
+    },
+    "start": {
+     "start": 138,
+     "n": 9,
+     "loop": false,
+     "fps": 20.0,
+     "ek": true,
+     "yol": [
+      0.0,
+      0.005,
+      0.026,
+      0.071,
+      0.143,
+      0.247,
+      0.385,
+      0.536,
+      0.684,
+      0.831
+     ]
+    },
+    "stop": {
+     "start": 147,
      "n": 10,
      "loop": false,
-     "fps": 16,
-     "hit": 5
+     "fps": 18.52,
+     "ek": true,
+     "yol": [
+      0.0,
+      0.16,
+      0.293,
+      0.397,
+      0.47,
+      0.512,
+      0.526,
+      0.526,
+      0.526,
+      0.526,
+      0.526
+     ]
+    },
+    "attackrun": {
+     "start": 157,
+     "n": 14,
+     "loop": true,
+     "fps": 22.58,
+     "hit": 7,
+     "ek": true
+    },
+    "block": {
+     "start": 171,
+     "n": 8,
+     "loop": false,
+     "fps": 17.78,
+     "ek": true
+    },
+    "hurt2": {
+     "start": 179,
+     "n": 6,
+     "loop": false,
+     "fps": 20.0,
+     "ek": true
     }
    },
    "speed": {
-    "walk": 1.082,
-    "run": 3.347
+    "walk": 1.072,
+    "trot": 2.069,
+    "run": 3.286
    },
    "v": 3,
    "src": {
-    "fw": 452,
-    "fh": 330,
-    "ax": 166.39,
-    "ay": 236.93,
-    "k": 2.2
+    "fw": 772,
+    "fh": 602,
+    "ax": 293.13,
+    "ay": 410.94,
+    "k": 3.6
    },
    "facings": {
     "front": [
      "attack",
+     "attackrun",
+     "block",
      "death",
      "hurt",
+     "hurt2",
      "idle",
      "idle2",
      "run",
      "skill",
+     "start",
+     "stop",
      "stun",
+     "trot",
      "walk"
     ],
     "back": [
      "attack",
+     "attackrun",
+     "block",
      "death",
      "hurt",
+     "hurt2",
      "idle",
      "idle2",
      "run",
      "skill",
+     "start",
+     "stop",
      "stun",
+     "trot",
      "walk"
     ],
     "side": [
      "attack",
+     "attackrun",
+     "hurt",
      "idle",
      "run",
+     "skill",
+     "start",
+     "stop",
+     "trot",
      "walk"
     ],
     "down": [
      "attack",
+     "attackrun",
+     "hurt",
      "idle",
      "run",
+     "skill",
+     "start",
+     "stop",
+     "trot",
      "walk"
     ],
     "up": [
      "attack",
+     "attackrun",
+     "hurt",
      "idle",
      "run",
+     "skill",
+     "start",
+     "stop",
+     "trot",
      "walk"
     ]
+   },
+   "ek": {
+    "atlas": "assets/sprites/unit_soldier_blue_ek.webp",
+    "json": "assets/sprites/unit_soldier_blue_ek.json"
    },
    "normal": "assets/sprites/unit_soldier_blue_n.webp"
   },
@@ -382,122 +485,201 @@
   "knight_blue": {
    "atlas": "assets/sprites/unit_knight_blue.webp",
    "json": "assets/sprites/unit_knight_blue.json",
-   "fw": 431,
-   "fh": 307,
-   "ax": 158.06,
-   "ay": 224.89,
+   "fw": 432,
+   "fh": 313,
+   "ax": 156.45,
+   "ay": 225.53,
    "k": 1.6,
    "anims": {
     "idle": {
      "start": 0,
-     "n": 8,
+     "n": 12,
      "loop": true,
-     "fps": 3
+     "fps": 3.75
     },
     "graze": {
-     "start": 8,
-     "n": 12,
+     "start": 12,
+     "n": 14,
      "loop": true,
-     "fps": 4
+     "fps": 4.5
     },
     "walk": {
-     "start": 20,
+     "start": 26,
      "n": 16,
      "loop": true,
-     "fps": 15
+     "fps": 15.24
     },
     "run": {
-     "start": 36,
-     "n": 12,
+     "start": 42,
+     "n": 14,
      "loop": true,
-     "fps": 22
+     "fps": 25.45
     },
     "attack": {
-     "start": 48,
-     "n": 10,
+     "start": 56,
+     "n": 14,
      "loop": true,
-     "fps": 12,
-     "hit": 5
+     "fps": 16.8,
+     "hit": 7
     },
     "hurt": {
-     "start": 58,
-     "n": 4,
+     "start": 70,
+     "n": 6,
      "loop": false,
-     "fps": 16
+     "fps": 20.0
     },
     "death": {
-     "start": 62,
-     "n": 14,
+     "start": 76,
+     "n": 16,
      "loop": false,
-     "fps": 10
+     "fps": 10.0
     },
     "stun": {
-     "start": 76,
+     "start": 92,
      "n": 8,
      "loop": true,
-     "fps": 6
+     "fps": 5.71
     },
     "skill": {
-     "start": 84,
+     "start": 100,
      "n": 10,
      "loop": false,
-     "fps": 12,
+     "fps": 12.0,
      "hit": 6
+    },
+    "trot": {
+     "start": 110,
+     "n": 14,
+     "loop": true,
+     "fps": 21.21,
+     "ek": true
+    },
+    "start": {
+     "start": 124,
+     "n": 9,
+     "loop": false,
+     "fps": 20.0,
+     "ek": true,
+     "yol": [
+      0.0,
+      0.006,
+      0.035,
+      0.102,
+      0.211,
+      0.359,
+      0.509,
+      0.66,
+      0.81,
+      1.088
+     ]
+    },
+    "stop": {
+     "start": 133,
+     "n": 10,
+     "loop": false,
+     "fps": 18.18,
+     "ek": true,
+     "yol": [
+      0.0,
+      0.459,
+      0.578,
+      0.684,
+      0.792,
+      0.86,
+      0.983,
+      1.081,
+      1.131,
+      1.15,
+      1.152
+     ]
+    },
+    "attackrun": {
+     "start": 143,
+     "n": 14,
+     "loop": true,
+     "fps": 25.45,
+     "hit": 7,
+     "ek": true
     }
    },
    "speed": {
-    "walk": 0.891,
-    "run": 6.336
+    "walk": 0.905,
+    "trot": 2.898,
+    "run": 6.282
    },
    "v": 3,
    "src": {
-    "fw": 539,
-    "fh": 384,
-    "ax": 197.67,
-    "ay": 281.3,
-    "k": 2.0
+    "fw": 863,
+    "fh": 626,
+    "ax": 312.53,
+    "ay": 451.07,
+    "k": 3.2
    },
    "facings": {
     "front": [
      "attack",
+     "attackrun",
      "death",
      "graze",
      "hurt",
      "idle",
      "run",
      "skill",
+     "start",
+     "stop",
      "stun",
+     "trot",
      "walk"
     ],
     "back": [
      "attack",
+     "attackrun",
      "death",
      "graze",
      "hurt",
      "idle",
      "run",
      "skill",
+     "start",
+     "stop",
      "stun",
+     "trot",
      "walk"
     ],
     "side": [
      "attack",
+     "attackrun",
      "idle",
      "run",
+     "start",
+     "stop",
+     "trot",
      "walk"
     ],
     "down": [
      "attack",
+     "attackrun",
      "idle",
      "run",
+     "start",
+     "stop",
+     "trot",
      "walk"
     ],
     "up": [
      "attack",
+     "attackrun",
      "idle",
      "run",
+     "start",
+     "stop",
+     "trot",
      "walk"
     ]
+   },
+   "ek": {
+    "atlas": "assets/sprites/unit_knight_blue_ek.webp",
+    "json": "assets/sprites/unit_knight_blue_ek.json"
    },
    "normal": "assets/sprites/unit_knight_blue_n.webp"
   },
@@ -626,122 +808,188 @@
   "archer_blue": {
    "atlas": "assets/sprites/unit_archer_blue.webp",
    "json": "assets/sprites/unit_archer_blue.json",
-   "fw": 259,
-   "fh": 263,
-   "ax": 106.72,
-   "ay": 174.04,
+   "fw": 260,
+   "fh": 265,
+   "ax": 104.15,
+   "ay": 176.9,
    "k": 1.8,
    "anims": {
     "idle": {
      "start": 0,
-     "n": 8,
+     "n": 12,
      "loop": true,
-     "fps": 4
+     "fps": 4.62
     },
     "idle2": {
-     "start": 8,
-     "n": 16,
+     "start": 12,
+     "n": 18,
      "loop": true,
      "fps": 5
     },
     "walk": {
-     "start": 24,
+     "start": 30,
      "n": 16,
      "loop": true,
-     "fps": 17
+     "fps": 16.84
     },
     "run": {
-     "start": 40,
-     "n": 14,
+     "start": 46,
+     "n": 16,
      "loop": true,
-     "fps": 23
+     "fps": 25.81
     },
     "attack": {
-     "start": 54,
-     "n": 10,
+     "start": 62,
+     "n": 14,
      "loop": true,
-     "fps": 10,
-     "hit": 7
+     "fps": 14.0,
+     "hit": 10
     },
     "hurt": {
-     "start": 64,
-     "n": 4,
+     "start": 76,
+     "n": 6,
      "loop": false,
-     "fps": 16
+     "fps": 20.0
     },
     "death": {
-     "start": 68,
-     "n": 12,
+     "start": 82,
+     "n": 16,
      "loop": false,
-     "fps": 12
+     "fps": 13.91
     },
     "stun": {
-     "start": 80,
+     "start": 98,
      "n": 8,
      "loop": true,
-     "fps": 6
+     "fps": 5.33
     },
-    "skill": {
-     "start": 88,
+    "trot": {
+     "start": 106,
+     "n": 16,
+     "loop": true,
+     "fps": 21.62,
+     "ek": true
+    },
+    "start": {
+     "start": 122,
+     "n": 9,
+     "loop": false,
+     "fps": 20.0,
+     "ek": true,
+     "yol": [
+      0.0,
+      0.005,
+      0.026,
+      0.072,
+      0.145,
+      0.251,
+      0.392,
+      0.545,
+      0.696,
+      0.846
+     ]
+    },
+    "stop": {
+     "start": 131,
      "n": 10,
      "loop": false,
-     "fps": 13,
-     "hit": 7
+     "fps": 18.52,
+     "ek": true,
+     "yol": [
+      0.0,
+      0.162,
+      0.298,
+      0.404,
+      0.478,
+      0.521,
+      0.535,
+      0.535,
+      0.535,
+      0.535,
+      0.535
+     ]
+    },
+    "hurt2": {
+     "start": 141,
+     "n": 6,
+     "loop": false,
+     "fps": 20.0,
+     "ek": true
     }
    },
    "speed": {
-    "walk": 1.101,
-    "run": 3.405
+    "walk": 1.09,
+    "trot": 2.105,
+    "run": 3.343
    },
    "v": 3,
    "src": {
-    "fw": 317,
-    "fh": 321,
-    "ax": 130.62,
-    "ay": 212.42,
-    "k": 2.2
+    "fw": 520,
+    "fh": 530,
+    "ax": 208.3,
+    "ay": 353.79,
+    "k": 3.6
    },
    "facings": {
     "front": [
      "attack",
      "death",
      "hurt",
+     "hurt2",
      "idle",
      "idle2",
      "run",
-     "skill",
+     "start",
+     "stop",
      "stun",
+     "trot",
      "walk"
     ],
     "back": [
      "attack",
      "death",
      "hurt",
+     "hurt2",
      "idle",
      "idle2",
      "run",
-     "skill",
+     "start",
+     "stop",
      "stun",
+     "trot",
      "walk"
     ],
     "side": [
      "attack",
      "idle",
      "run",
+     "start",
+     "stop",
+     "trot",
      "walk"
     ],
     "down": [
      "attack",
      "idle",
      "run",
+     "start",
+     "stop",
+     "trot",
      "walk"
     ],
     "up": [
      "attack",
      "idle",
      "run",
+     "start",
+     "stop",
+     "trot",
      "walk"
     ]
+   },
+   "ek": {
+    "atlas": "assets/sprites/unit_archer_blue_ek.webp",
+    "json": "assets/sprites/unit_archer_blue_ek.json"
    },
    "normal": "assets/sprites/unit_archer_blue_n.webp"
   },
@@ -1090,201 +1338,312 @@
   "paladin_blue": {
    "atlas": "assets/sprites/unit_paladin_blue.webp",
    "json": "assets/sprites/unit_paladin_blue.json",
-   "fw": 347,
-   "fh": 261,
-   "ax": 126.56,
-   "ay": 182.96,
+   "fw": 394,
+   "fh": 303,
+   "ax": 155.49,
+   "ay": 204.88,
    "k": 1.72,
    "anims": {
     "idle": {
      "start": 0,
-     "n": 8,
+     "n": 12,
      "loop": true,
-     "fps": 4
+     "fps": 4.62
     },
     "idle2": {
-     "start": 8,
-     "n": 16,
+     "start": 12,
+     "n": 18,
      "loop": true,
      "fps": 5
     },
     "walk": {
-     "start": 24,
+     "start": 30,
      "n": 16,
      "loop": true,
-     "fps": 17
+     "fps": 16.84
     },
     "run": {
-     "start": 40,
-     "n": 14,
+     "start": 46,
+     "n": 16,
      "loop": true,
-     "fps": 23
+     "fps": 25.81
     },
     "attack": {
-     "start": 54,
-     "n": 10,
+     "start": 62,
+     "n": 16,
      "loop": true,
-     "fps": 14,
-     "hit": 5
+     "fps": 22.4,
+     "hit": 8
     },
     "hurt": {
-     "start": 64,
-     "n": 4,
+     "start": 78,
+     "n": 6,
      "loop": false,
-     "fps": 16
+     "fps": 20.0
     },
     "death": {
-     "start": 68,
-     "n": 12,
+     "start": 84,
+     "n": 16,
      "loop": false,
-     "fps": 12
+     "fps": 13.91
     },
     "stun": {
-     "start": 80,
+     "start": 100,
      "n": 8,
      "loop": true,
-     "fps": 6
+     "fps": 5.33
     },
     "skill": {
-     "start": 88,
+     "start": 108,
+     "n": 14,
+     "loop": false,
+     "fps": 19.6,
+     "hit": 7
+    },
+    "trot": {
+     "start": 122,
+     "n": 16,
+     "loop": true,
+     "fps": 21.62,
+     "ek": true
+    },
+    "start": {
+     "start": 138,
+     "n": 9,
+     "loop": false,
+     "fps": 20.0,
+     "ek": true,
+     "yol": [
+      0.0,
+      0.005,
+      0.027,
+      0.073,
+      0.148,
+      0.256,
+      0.401,
+      0.558,
+      0.712,
+      0.866
+     ]
+    },
+    "stop": {
+     "start": 147,
      "n": 10,
      "loop": false,
-     "fps": 16,
-     "hit": 5
+     "fps": 18.52,
+     "ek": true,
+     "yol": [
+      0.0,
+      0.134,
+      0.285,
+      0.403,
+      0.485,
+      0.533,
+      0.548,
+      0.548,
+      0.548,
+      0.548,
+      0.548
+     ]
+    },
+    "attackrun": {
+     "start": 157,
+     "n": 14,
+     "loop": true,
+     "fps": 22.58,
+     "hit": 7,
+     "ek": true
+    },
+    "block": {
+     "start": 171,
+     "n": 8,
+     "loop": false,
+     "fps": 17.78,
+     "ek": true
+    },
+    "hurt2": {
+     "start": 179,
+     "n": 6,
+     "loop": false,
+     "fps": 20.0,
+     "ek": true
     }
    },
    "speed": {
-    "walk": 1.127,
-    "run": 3.486
+    "walk": 1.116,
+    "trot": 2.155,
+    "run": 3.423
    },
    "v": 3,
    "src": {
-    "fw": 424,
-    "fh": 319,
-    "ax": 154.64,
-    "ay": 223.62,
-    "k": 2.1
+    "fw": 787,
+    "fh": 606,
+    "ax": 310.59,
+    "ay": 409.76,
+    "k": 3.44
    },
    "facings": {
     "front": [
      "attack",
+     "attackrun",
+     "block",
      "death",
      "hurt",
+     "hurt2",
      "idle",
      "idle2",
      "run",
      "skill",
+     "start",
+     "stop",
      "stun",
+     "trot",
      "walk"
     ],
     "back": [
      "attack",
+     "attackrun",
+     "block",
      "death",
      "hurt",
+     "hurt2",
      "idle",
      "idle2",
      "run",
      "skill",
+     "start",
+     "stop",
      "stun",
+     "trot",
      "walk"
     ],
     "side": [
      "attack",
+     "attackrun",
+     "hurt",
      "idle",
      "run",
+     "skill",
+     "start",
+     "stop",
+     "trot",
      "walk"
     ],
     "down": [
      "attack",
+     "attackrun",
+     "hurt",
      "idle",
      "run",
+     "skill",
+     "start",
+     "stop",
+     "trot",
      "walk"
     ],
     "up": [
      "attack",
+     "attackrun",
+     "hurt",
      "idle",
      "run",
+     "skill",
+     "start",
+     "stop",
+     "trot",
      "walk"
     ]
+   },
+   "ek": {
+    "atlas": "assets/sprites/unit_paladin_blue_ek.webp",
+    "json": "assets/sprites/unit_paladin_blue_ek.json"
    },
    "normal": "assets/sprites/unit_paladin_blue_n.webp"
   },
   "wolf": {
    "atlas": "assets/sprites/unit_wolf.webp",
    "json": "assets/sprites/unit_wolf.json",
-   "fw": 296,
-   "fh": 222,
-   "ax": 112.56,
-   "ay": 151.68,
+   "fw": 264,
+   "fh": 231,
+   "ax": 119.17,
+   "ay": 153.39,
    "k": 1.8,
    "anims": {
     "idle": {
      "start": 0,
-     "n": 8,
+     "n": 12,
      "loop": true,
-     "fps": 4
+     "fps": 5.0
     },
     "idle2": {
-     "start": 8,
-     "n": 10,
+     "start": 12,
+     "n": 12,
      "loop": true,
-     "fps": 4
+     "fps": 4.8
     },
     "idle3": {
-     "start": 18,
-     "n": 12,
+     "start": 24,
+     "n": 14,
      "loop": true,
-     "fps": 5
+     "fps": 5.8
     },
     "trapped": {
-     "start": 30,
+     "start": 38,
      "n": 10,
      "loop": true,
-     "fps": 12
+     "fps": 11.11
     },
     "walk": {
-     "start": 40,
-     "n": 12,
+     "start": 48,
+     "n": 14,
      "loop": true,
-     "fps": 15
+     "fps": 17.5
     },
     "run": {
-     "start": 52,
-     "n": 10,
+     "start": 62,
+     "n": 12,
      "loop": true,
-     "fps": 24
+     "fps": 28.57
     },
     "attack": {
-     "start": 62,
-     "n": 10,
+     "start": 74,
+     "n": 14,
      "loop": true,
-     "fps": 14,
-     "hit": 5
+     "fps": 19.6,
+     "hit": 7
     },
     "hurt": {
-     "start": 72,
-     "n": 4,
+     "start": 88,
+     "n": 6,
      "loop": false,
-     "fps": 16
+     "fps": 21.43
     },
     "death": {
-     "start": 76,
-     "n": 10,
+     "start": 94,
+     "n": 14,
      "loop": false,
-     "fps": 10
+     "fps": 14.0
+    },
+    "trot": {
+     "start": 108,
+     "n": 12,
+     "loop": true,
+     "fps": 23.08,
+     "ek": true
     }
    },
    "speed": {
     "walk": 1.047,
-    "run": 6.501
+    "trot": 2.557,
+    "run": 6.449
    },
    "v": 3,
    "src": {
-    "fw": 362,
-    "fh": 271,
-    "ax": 137.66,
-    "ay": 185.16,
-    "k": 2.2
+    "fw": 527,
+    "fh": 462,
+    "ax": 237.89,
+    "ay": 306.78,
+    "k": 3.6
    },
    "facings": {
     "front": [
@@ -1296,6 +1655,7 @@
      "idle3",
      "run",
      "trapped",
+     "trot",
      "walk"
     ],
     "back": [
@@ -1307,105 +1667,121 @@
      "idle3",
      "run",
      "trapped",
+     "trot",
      "walk"
     ],
     "side": [
      "attack",
      "idle",
      "run",
+     "trot",
      "walk"
     ],
     "down": [
      "attack",
      "idle",
      "run",
+     "trot",
      "walk"
     ],
     "up": [
      "attack",
      "idle",
      "run",
+     "trot",
      "walk"
     ]
+   },
+   "ek": {
+    "atlas": "assets/sprites/unit_wolf_ek.webp",
+    "json": "assets/sprites/unit_wolf_ek.json"
    },
    "normal": "assets/sprites/unit_wolf_n.webp"
   },
   "wolf_alpha": {
    "atlas": "assets/sprites/unit_wolf_alpha.webp",
    "json": "assets/sprites/unit_wolf_alpha.json",
-   "fw": 355,
-   "fh": 265,
-   "ax": 135.78,
-   "ay": 181.37,
+   "fw": 320,
+   "fh": 278,
+   "ax": 144.19,
+   "ay": 184.67,
    "k": 1.72,
    "anims": {
     "idle": {
      "start": 0,
-     "n": 8,
+     "n": 12,
      "loop": true,
-     "fps": 4
+     "fps": 5.0
     },
     "idle2": {
-     "start": 8,
-     "n": 10,
+     "start": 12,
+     "n": 12,
      "loop": true,
-     "fps": 4
+     "fps": 4.8
     },
     "idle3": {
-     "start": 18,
-     "n": 12,
+     "start": 24,
+     "n": 14,
      "loop": true,
-     "fps": 5
+     "fps": 5.8
     },
     "trapped": {
-     "start": 30,
+     "start": 38,
      "n": 10,
      "loop": true,
-     "fps": 12
+     "fps": 11.11
     },
     "walk": {
-     "start": 40,
-     "n": 12,
+     "start": 48,
+     "n": 14,
      "loop": true,
-     "fps": 15
+     "fps": 17.5
     },
     "run": {
-     "start": 52,
-     "n": 10,
+     "start": 62,
+     "n": 12,
      "loop": true,
-     "fps": 24
+     "fps": 28.57
     },
     "attack": {
-     "start": 62,
-     "n": 10,
+     "start": 74,
+     "n": 14,
      "loop": true,
-     "fps": 14,
-     "hit": 5
+     "fps": 19.6,
+     "hit": 7
     },
     "hurt": {
-     "start": 72,
-     "n": 4,
+     "start": 88,
+     "n": 6,
      "loop": false,
-     "fps": 16
+     "fps": 21.43
     },
     "death": {
-     "start": 76,
-     "n": 10,
+     "start": 94,
+     "n": 14,
      "loop": false,
-     "fps": 10
+     "fps": 14.0
+    },
+    "trot": {
+     "start": 108,
+     "n": 12,
+     "loop": true,
+     "fps": 23.08,
+     "ek": true
     }
    },
    "speed": {
     "walk": 1.328,
-    "run": 8.249
+    "trot": 3.245,
+    "run": 8.183
    },
    "v": 3,
    "src": {
-    "fw": 433,
-    "fh": 323,
-    "ax": 165.61,
-    "ay": 221.06,
-    "k": 2.1
+    "fw": 639,
+    "fh": 555,
+    "ax": 287.92,
+    "ay": 368.67,
+    "k": 3.44
    },
    "facings": {
     "front": [
@@ -1417,6 +1793,7 @@
      "idle3",
      "run",
      "trapped",
+     "trot",
      "walk"
     ],
     "back": [
@@ -1428,84 +1805,136 @@
      "idle3",
      "run",
      "trapped",
+     "trot",
      "walk"
     ],
     "side": [
      "attack",
      "idle",
      "run",
+     "trot",
      "walk"
     ],
     "down": [
      "attack",
      "idle",
      "run",
+     "trot",
      "walk"
     ],
     "up": [
      "attack",
      "idle",
      "run",
+     "trot",
      "walk"
     ]
+   },
+   "ek": {
+    "atlas": "assets/sprites/unit_wolf_alpha_ek.webp",
+    "json": "assets/sprites/unit_wolf_alpha_ek.json"
    },
    "normal": "assets/sprites/unit_wolf_alpha_n.webp"
   },
   "commander_blue": {
    "atlas": "assets/sprites/unit_commander_blue.webp",
    "json": "assets/sprites/unit_commander_blue.json",
-   "fw": 686,
-   "fh": 434,
-   "ax": 298.9,
-   "ay": 306.39,
+   "fw": 740,
+   "fh": 470,
+   "ax": 318.25,
+   "ay": 333.14,
    "k": 1.3,
    "anims": {
     "idle": {
      "start": 0,
      "n": 8,
      "loop": true,
-     "fps": 3
+     "fps": 2.5
     },
     "walk": {
      "start": 8,
-     "n": 16,
+     "n": 14,
      "loop": true,
-     "fps": 15
+     "fps": 13.33
     },
     "run": {
-     "start": 24,
+     "start": 22,
      "n": 12,
      "loop": true,
-     "fps": 22
+     "fps": 21.82
     },
     "attack": {
-     "start": 36,
-     "n": 10,
+     "start": 34,
+     "n": 12,
      "loop": true,
-     "fps": 12,
-     "hit": 5
+     "fps": 14.4,
+     "hit": 6
     },
     "hurt": {
      "start": 46,
-     "n": 4,
+     "n": 6,
      "loop": false,
-     "fps": 16
+     "fps": 20.0
     },
     "death": {
-     "start": 50,
-     "n": 14,
+     "start": 52,
+     "n": 12,
      "loop": false,
-     "fps": 10
+     "fps": 7.5
     },
     "skill": {
      "start": 64,
      "n": 10,
      "loop": false,
-     "fps": 12,
+     "fps": 12.0,
      "hit": 6
     },
-    "slam": {
+    "trot": {
      "start": 74,
+     "n": 12,
+     "loop": true,
+     "fps": 18.18,
+     "ek": true
+    },
+    "start": {
+     "start": 86,
+     "n": 8,
+     "loop": false,
+     "fps": 17.78,
+     "ek": true,
+     "yol": [
+      0.0,
+      0.01,
+      0.057,
+      0.163,
+      0.336,
+      0.575,
+      0.82,
+      1.064,
+      1.446
+     ]
+    },
+    "stop": {
+     "start": 94,
+     "n": 9,
+     "loop": false,
+     "fps": 16.36,
+     "ek": true,
+     "yol": [
+      0.0,
+      0.503,
+      0.923,
+      1.059,
+      1.178,
+      1.279,
+      1.425,
+      1.5,
+      1.528,
+      1.532
+     ]
+    },
+    "slam": {
+     "start": 103,
      "n": 11,
      "loop": false,
      "fps": 9,
@@ -1540,7 +1969,7 @@
      ]
     },
     "throw": {
-     "start": 85,
+     "start": 114,
      "n": 9,
      "loop": false,
      "fps": 9,
@@ -1571,7 +2000,7 @@
      ]
     },
     "raise": {
-     "start": 94,
+     "start": 123,
      "n": 8,
      "loop": false,
      "fps": 7,
@@ -1605,16 +2034,17 @@
     }
    },
    "speed": {
-    "walk": 1.184,
-    "run": 8.427
+    "walk": 1.203,
+    "trot": 3.855,
+    "run": 8.358
    },
    "v": 3,
    "src": {
-    "fw": 1056,
-    "fh": 668,
-    "ax": 460.11,
-    "ay": 471.59,
-    "k": 2.0
+    "fw": 1481,
+    "fh": 939,
+    "ax": 636.94,
+    "ay": 665.58,
+    "k": 2.6
    },
    "facings": {
     "front": [
@@ -1626,7 +2056,10 @@
      "run",
      "skill",
      "slam",
+     "start",
+     "stop",
      "throw",
+     "trot",
      "walk"
     ],
     "back": [
@@ -1638,7 +2071,10 @@
      "run",
      "skill",
      "slam",
+     "start",
+     "stop",
      "throw",
+     "trot",
      "walk"
     ],
     "side": [
@@ -1647,23 +2083,36 @@
      "raise",
      "run",
      "slam",
+     "start",
+     "stop",
      "throw",
+     "trot",
      "walk"
     ],
     "down": [
      "attack",
      "idle",
      "run",
+     "start",
+     "stop",
+     "trot",
      "walk"
     ],
     "up": [
      "attack",
      "idle",
      "run",
+     "start",
+     "stop",
+     "trot",
      "walk"
     ]
    },
    "boy": 221,
+   "ek": {
+    "atlas": "assets/sprites/unit_commander_blue_ek.webp",
+    "json": "assets/sprites/unit_commander_blue_ek.json"
+   },
    "normal": "assets/sprites/unit_commander_blue_n.webp"
   },
   "commander_red": {

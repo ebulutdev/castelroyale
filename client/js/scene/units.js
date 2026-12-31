@@ -2,7 +2,8 @@
 import { store, TUVAL } from '../store.js';
 import { UnitArt } from '../unitfx.js';
 import { TH2 } from '../iso.js';
-import { WORLD_SCALE, HERO_KINDS, isHeroKind, hexToInt, dirToFace, FX_UNIT, FX_HEAVY, FX_WILD, KIND_SCALE } from './base.js';
+import { ritimKur } from '../ritim.js';
+import { WORLD_SCALE, UNIT_PPU, HERO_KINDS, isHeroKind, hexToInt, dirToFace, FX_UNIT, FX_HEAVY, FX_WILD, KIND_SCALE } from './base.js';
 
 // Temas gölgesi dokusu: ayağın altında koyu çekirdek + pişmiş yapı gölgeleriyle aynı yöne (sağa, hafif yukarı) uzanan yumuşak iz
 const SH_W = 176, SH_H = 88, SH_X = 58, SH_Y = 52;
@@ -18,20 +19,219 @@ class HalkaDurum {
   destroy() {}
 }
 
-/** Ara sıra oynayan bekleme klibi (otlama, esneme) bitti: birim olağan klibine döner */
-function altDone(anim) { const u = this._rec; if (u && anim.key === u.altKey) u.animKey = ''; }
+// ---------------------------------------------------------------- birimin canlandırması
+// Kareyi Phaser değil burası yazar: evre (0..1) kesirlidir, adım değişirken korunur, birliğin ritmi (ritim.js) onu küçük paylarla çeker.
+// Atlasta olmayan klip (start, stop, trot, attackrun, block, hurt2) hiç istenmez: birim eski yolundan gider.
+const TUR = Math.PI * 2, DILIM = Math.PI / 4, BASIK = Math.SQRT1_2;
+const YONLER = [['side', true], ['front', true], ['down', false], ['front', false], ['side', false], ['back', false], ['up', false], ['back', true]];      // ekran açısı / 45°
+const YON_PAY = 0.11;           // rad: sekizde bir dilimin sınırı bu kadar geçilmeden yön değişmez (titremez)
+const VURUS = { attack: 1, attackrun: 1, skill: 1 };
+const ADIM = { walk: 1, trot: 2, run: 3 };
+const PX_MS = 1000 / UNIT_PPU;  // px/ms → m/sn
+const YATMA = 0.236, YATMA_EN = 0.07;      // hız farkına (px/ms) göre gövde yatması; en çok 4°
+const BLOK = { soldier: 1, paladin: 1 };
+const BASIS = [0, 0.5], BASIS_AT = [0, 0.42];       // evrede ayağın yere bastığı anlar (dörtnalda arka çift, ön çift)
 
-/**
- * Birim görselinin preUpdate'i: görünmeyen birim canlanmaz; uzak bakışta kademe düşükse (power.q.farAnim) birimler
- * sırayla n karede bir canlanır. Biriken süre bir seferde işlenir: klibin hızı değişmez.
- */
-let farN = 1;
-function animStep(time, delta) {
-  if (!this.visible || this._rec?.cast || this._rec?.disi) return;       // yetenek klibi: kareyi heroClips yazar; disi: ekranın dışında (scene.js)
-  const t = this._animT + delta;
-  if (farN > 1 && this._rec && (this.scene.game.loop.frame + this._rec.id) % farN) { this._animT = t; return; }
-  this._animT = 0;
-  this.anims.update(time, t);
+const saril = (a) => a - TUR * Math.round(a / TUR);
+const zar = (n) => { n = Math.imul(n ^ (n >>> 15), 0x2c1b3c6d); n = Math.imul(n ^ (n >>> 12), 0x297a2d39); return ((n ^ (n >>> 15)) >>> 0) / 4294967296; };
+
+/** Pakette bir: birliklerin ortak yönü ve adımı için askerlerin hâli verilir (metre, m/sn, ham yön) */
+function ritimYenile(scene) {
+  const R = scene._ritim || (scene._ritim = ritimKur({ yonPay: 0, sapma: 0.2, tempoPay: 0.24 }));
+  R.basla(scene.time.now);
+  for (const u of scene.unitSprites.values()) {
+    R.ekle(u.id, u.ownerId, u.squad, u.kind, u.curX / UNIT_PPU, u.curY / (UNIT_PPU * BASIK), u.hx * PX_MS, u.hy * PX_MS / BASIK, Math.atan2(u.fy / BASIK, u.fx),
+      u.heroic ? 'mesgul' : ADIM[u.animName] ? u.animName : u.state === 'idle' && !u.gait ? '' : 'mesgul', u.evre);
+  }
+  R.bitir();
+  for (const u of scene.unitSprites.values()) {            // çıktı pakette bir değişir: birimin kaydına alınır, karede aranmaz
+    u.rDuz = R.evre(u.id, 0, 1); u.rBek = R.bekle(u.id); u.rDal = R.dalga(u.id);
+    const m = u.state === 'idle' && !u.heroic ? R.yon(u.id, Math.atan2(u.fy / BASIK, u.fx)) : NaN;
+    u.bak = m === m ? Math.atan2(Math.sin(m) * BASIK, Math.cos(m)) : Math.atan2(u.fy, u.fx);
+  }
+}
+
+/** Alınan yol x (m) → klibin evresi: basan ayak yerinde kalır. yol[i]: i. karenin başında alınmış yol */
+function yoldan(k, x) {
+  const y = k.yol, n = y.length - 1;
+  let i = 0;
+  while (i < n - 1 && y[i + 1] < x) i++;                   // yol bittikten sonraki toparlanma kareleri atlanmaz
+  return Math.min(1, (i + Math.max(0, x - y[i]) / (y[i + 1] - y[i] || 1)) / n);
+}
+
+/** Klibe geçer. tek: bitene kadar süren tek seferlik klip */
+function gec(scene, u, ad, evre, tek = '') {
+  if (scene._ozen && u.klip && !u.cast && !(ADIM[ad] && ADIM[u.animName])) UnitArt.erit(u.spr, 90);
+  u.animName = ad; u.evre = evre; u.tek = tek; u.klip = null; u.alinan = 0;
+}
+
+/** Hıza göre adım; eşikler iki klibin hızının geometrik ortası, gecikmeli: iki adım arasında gidip gelmez */
+function adimSec(u, v) {
+  const Y = u.yeti, g = u.gait;
+  if (v > (g === 'run' ? Y.kos * 0.786 : Y.kos)) return 'run';
+  return Y.tempo && v > (g === 'run' || g === 'trot' ? Y.tempoda * 0.786 : Y.tempoda) ? 'trot' : 'walk';
+}
+
+/** Dövüşe giriş: bilinen vuruş aralığında sıradaki darbeye yetişecek yerden; ilk darbe bekleniyorsa silah kalkık durur (combat.js → strike indirir) */
+function vurusaGir(scene, u, ad, time) {
+  const hit = UnitArt.klip(u.uKey, ad, u.face)?.hit ?? 0.5, g = u.atkGap, biliniyor = g && time - u.atkAt < g * 1.6;
+  let e = 0;
+  if (biliniyor) { e = hit + (time - u.atkAt) / g; e -= Math.floor(e); u.atkTs = 1 / g; }
+  gec(scene, u, ad, e);
+  u.bekV = !biliniyor; u.bekT = 0;
+}
+
+function dovus(scene, u, time) {
+  const ad = u.animName, v = u.vMs, son = time - u.atkAt;
+  u.gait = '';
+  if (u.tek === 'block' && u.evre < 1) return;
+  if (VURUS[ad]) {
+    if (ad === 'attackrun' && v < 0.8) { const b = u.bekV; gec(scene, u, 'attack', u.evre); u.bekV = b; }      // durdu: aynı savuruş yerinde sürer
+    // İki vuruş arasında yenen darbe kalkanla karşılanır; kendi vuruşuna yetişemeyecekse karşılanmaz
+    else if (BLOK[u.kind] && u.vur && time - u.vur < 200 && time - u.vurT > 1300 && u.atkGap && son > u.atkGap * 0.14 && u.atkGap - son > 560 && u.yeti.block) { u.vurT = time; gec(scene, u, 'block', 0, 'block'); }
+    return;
+  }
+  vurusaGir(scene, u, v > 1.6 && u.yeti.attackrun ? 'attackrun' : 'attack', time);
+}
+
+function gidis(scene, u, dt, time) {
+  const v = u.vMs, ist = u.ist * PX_MS, durdu = u.state === 'idle', fren = u.yeti.stop && (u.gait === 'run' || u.gait === 'trot');
+  if (durdu ? v > 0.5 && !fren && u.tek !== 'stop' : v > 0.12 || ist > 0.2) {
+    u.bekT = 0;
+    if (u.tek === 'start') {
+      if (u.evre < 1) return;
+      u.gait = adimSec(u, Math.max(v, ist));
+      gec(scene, u, u.gait, 0);
+      u.oyn = 1;
+      return;
+    }
+    const yeni = !u.gait;
+    if (yeni) u.durT = time;
+    // Kalkış: istenen hız yürüyüşü aşıyorsa ilk itiş ayrı kliptir. Kalabalıkta bir an duraksayan yeniden kalkmaz
+    if ((yeni || (u.gait === 'walk' && time - u.durT < 250)) && ist > 1.4 && time - u.altT > 350 && u.yeti.start) { u.gait = 'run'; gec(scene, u, 'start', 0, 'start'); return; }
+    const g = adimSec(u, v);
+    if (u.animName !== g) { const adimda = ADIM[u.animName]; gec(scene, u, g, adimda ? u.evre : 0); if (!adimda) u.oyn = 0.6; }
+    u.gait = g; u.tek = '';
+    return;
+  }
+  if (VURUS[u.animName] && !u.bekV && u.evre > 0.45 && u.evre < 0.96) return;      // hedef düştü: başlamış savuruş tamamlanır
+  if (u.gait) {
+    if (fren && u.tek !== 'start') {                      // fren klibi sağ ayağın bastığı yerden başlar: en yakın basış beklenir
+      u.bekT += dt;
+      const e = u.evre * 2, uzak = Math.abs(e - Math.round(e));
+      if (u.bekT < 0.05 || (uzak > 0.2 && u.bekT < 0.17)) return;
+      gec(scene, u, 'stop', 0, 'stop');
+    } else u.tek = '';
+    u.gait = ''; u.altT = time; u.bekT = 0;
+  }
+  if (u.vur && time - u.vur < 200 && time - u.vurT > 900) {      // dururken yenen darbe: kalkan duvarında karşılar, yoksa sarsılır
+    u.vurT = time;
+    if (u.wall && u.yeti.block) gec(scene, u, 'block', 0, 'block'); else yara(scene, u);
+    return;
+  }
+  if ((scene.game.loop.frame + u.id & 7) && u.animName === 'idle') return;
+  // Çevresine bakma, otlama, koklama: birliğin sırası geldikçe, ortadan dışa yayılarak, askerlerin bir bölümünde
+  const sira = Math.floor(time / 17000 + (u.ownerColor % 97) / 97 + u.squad * 0.37 - u.rDal * 0.09 - (u.id % 7) * 0.012);
+  if (sira !== u.altN) {
+    const ilk = u.altN < 0, kurt = u.ownerId === 'wild', z = zar(u.id * 131 + sira);
+    u.altN = sira;
+    if (!ilk && !u.tek && !u.heroic && z < (u.kind === 'knight' ? 0.5 : kurt ? 0.6 : 0.34)) {
+      const alt = u.kind === 'knight' ? 'graze' : kurt && z < 0.4 ? 'idle3' : 'idle2';
+      if (UnitArt.klip(u.uKey, alt, u.face)?.ad === alt) { gec(scene, u, alt, 0, 'alt'); return; }
+    }
+  }
+  if (u.tek && u.evre < 1) return;
+  if (u.animName !== 'idle') gec(scene, u, 'idle', 0);
+}
+
+function yara(scene, u) {
+  u.savNo++;
+  gec(scene, u, u.savNo + u.id & 1 && u.yeti.hurt2 ? 'hurt2' : 'hurt', 0, 'hurt');
+}
+
+/** Birimin yönü, klibi ve karesi. Uzak bakışta birkaç karede bir çağrılır: dt aradan geçen süredir */
+function birimAyrinti(u, dt, time, frozen) {
+  const st = u.state, v = u.vMs;
+  u.islenen = st;
+  // 1) Yön: yürürken gidiş, dövüşürken hedef, dururken birliğin ortak yönü. Dönüş hızlı ama kesintisizdir: aradaki yönlerden geçer
+  let a;
+  if (st !== 'attack' && v > (st === 'idle' ? 0.5 : 0.15) && (u.hx || u.hy)) a = Math.atan2(u.hy, u.hx);
+  else a = u.bak;
+  if (u.sek < 0) u.aci = a;
+  const f = saril(a - u.aci);
+  if (f || u.sek < 0) {
+    const h = (st === 'attack' ? 16 : 6 + 4 * Math.abs(f)) * dt;
+    u.aci = saril(u.aci + (f > h ? h : f < -h ? -h : f)); u.dirX = Math.cos(u.aci); u.dirY = Math.sin(u.aci);
+  }
+  if (u.sek < 0 || Math.abs(saril(u.aci - u.sek * DILIM)) > DILIM / 2 + YON_PAY) {
+    u.sek = Math.round(u.aci / DILIM) & 7;
+    const y = YONLER[u.sek];
+    if (u.face !== y[0]) { u.face = y[0]; u.klip = null; }
+    u.flip = y[1];
+  }
+
+  // 2) Klip
+  if (st === 'attack') dovus(this, u, time);
+  else if (st === 'idle' || st === 'walk' || st === 'run') gidis(this, u, dt, time);
+  else {
+    u.gait = '';
+    if (st === 'hurt') { if (u.tek !== 'hurt') yara(this, u); } else if (u.animName !== st) gec(this, u, st, 0);
+  }
+  u.atkOn = !!VURUS[u.animName];
+  const k = u.klip || (u.klip = UnitArt.klip(u.uKey, u.animName, u.face) || UnitArt.klip(u.uKey, 'idle', u.face));
+  if (!k) return;
+  u.animKey = k.key;
+
+  // 3) Evre. Adım hızı yer hızına eşlenir (ayak kaymaz)
+  if (frozen) dt *= 0.02;
+  const e0 = u.evre, ad = u.animName;
+  let e;
+  if (ADIM[ad]) {
+    const ts = Math.min(1.9, Math.max(0.5, v / u.yeti[ad]));
+    u.oyn += (ts - u.oyn) * Math.min(1, dt * 10);
+    e = e0 + dt * (u.oyn / k.sn + u.rDuz);
+    if (this._yakin && this._adimFx && !u.cast) {
+      const B = u.yeti.dort ? BASIS_AT : BASIS;
+      for (let i = 0; i < 2; i++) if ((e0 <= B[i] && e > B[i]) || e > 1 + B[i]) this._adimFx(u, 1 - i, Math.min(1, (ad === 'walk' ? 0.3 : ad === 'trot' ? 0.55 : 0.8) * (0.6 + 0.4 * ts)));
+    }
+    e -= Math.floor(e);
+  } else if (ad === 'idle') {
+    e = time / 1000 / k.sn + u.rBek;
+    e -= Math.floor(e);
+  } else if (u.atkOn) {
+    e = e0 + dt * 1000 * (u.atkGap ? u.atkTs || 1 / u.atkGap : 0.001 / k.sn);
+    if (u.bekV && e > k.hit - 0.12) { e = Math.max(e0, k.hit - 0.12); if ((u.bekT += dt) > 1.6) u.bekV = false; }
+    if (e >= 1) {
+      e -= Math.floor(e);
+      u.savNo++;
+      // Üç savuruştan biri öteki yandan gelir (attack2), atlasta o yönde varsa
+      const n = BLOK[u.kind] && zar(u.id * 17 + u.savNo) < 0.36 && UnitArt.klip(u.uKey, 'skill', u.face)?.ad === 'skill' ? 'skill' : 'attack';
+      if (n !== ad) { gec(this, u, n, e); u.klip = UnitArt.klip(u.uKey, n, u.face); u.animKey = u.klip.key; }
+    }
+  } else {
+    e = e0 + dt / k.sn;
+    // Kalkış alınan yolla, duruş kalan yolla ilerler; asker takılırsa klip yarı hızla sürer, uçup gitmez
+    if (k.yol && (ad === 'start' || ad === 'stop')) {
+      const y = yoldan(k, ad === 'start' ? (u.alinan += v * dt) : k.yol[k.yol.length - 1] - (u.kal > 2 ? u.kal / UNIT_PPU : 0));
+      e = Math.max(e0 + dt / k.sn * (ad === 'stop' && u.kal <= 2 ? 1 : 0.5), e0 ? Math.min(y, e0 + dt / k.sn * 2.4) : ad === 'stop' ? y * 0.8 : y);
+    }
+    if (this._yakin && this._adimFx && (ad === 'stop' ? e0 < 0.12 && e >= 0.12 : ad === 'start' && e0 < 0.7 && e >= 0.7)) this._adimFx(u, 1, ad === 'stop' ? 1 : 0.7);
+    if (e >= 1 && !u.tek) e = store.manifest.units[u.uKey]?.anims?.[k.ad]?.loop ? e - Math.floor(e) : 1;
+    else if (e > 1) e = 1;
+  }
+  u.evre = e;
+
+  // 4) Gövde hızlanırken öne, yavaşlarken geriye yatar; dönme ayak noktasındadır
+  const y = this._yatar && !u.cast && !frozen ? Math.min(YATMA_EN, Math.max(-YATMA_EN, u.ivme * YATMA)) : 0;
+  if (y || u.egim) {
+    u.egim += (y - u.egim) * Math.min(1, dt * 14);
+    if (Math.abs(u.egim) < 0.004 && Math.abs(y) < 0.004) u.egim = 0;
+    u.spr.rotation = u.egim;
+  }
+  if (u.cast) return;                                    // komutanın yetenek klibi: kareyi heroClips yazar
+  const K = u.klip, i = Math.floor(e * K.n + 1e-6);
+  UnitArt.yaz(u.spr, K.kare[i < K.n ? i : K.n - 1]);
+  UnitArt.flip(u.spr, u.flip);
 }
 
 // ---------------------------------------------------------------- komutanın yetenek klipleri
@@ -91,13 +291,14 @@ function heroClips(time, delta) {
       continue;
     }
     if (!u.spr.visible) continue;
-    const name = k.names[c.face][i];
-    if (u.spr.frame.name !== name) u.spr.setFrame(name, false, false);
+    UnitArt.yaz(u.spr, this.textures.get('u_' + u.uKey).get(k.names[c.face][i]));      // ek sayfadaki klipten gelmiş olabilir
     UnitArt.flip(u.spr, c.flip);
   }
 }
 
 export default {
+  _birimAyrinti: birimAyrinti,
+
   /** Yetenek olayı (combat.js her olayı verir): hazırlıkta ve vuruşta komutanın klibini sürer */
   _heroCast(ev) {
     const type = ev.type, ab = type === 'cast' || type === 'castEnd' ? ev.ab : type, name = CAST_CLIP[ab];
@@ -148,7 +349,6 @@ export default {
 
   /** Uzak bakışta birim biraz irileşir: siluet ve takım rengi okunur kalsın (yakında gerçek ölçek) */
   _unitLod(camZoom) {
-    farN = camZoom < 0.4 ? this.power?.q?.farAnim ?? 1 : 1;
     const k = Math.round(Phaser.Math.Clamp(1 + (0.44 - camZoom) * 1.25, 1, 1.3) * 20) / 20;
     if (k === this._unitLodK) return;
     this._unitLodK = k;
@@ -190,8 +390,7 @@ export default {
     if (this.hasTeamShader) { shadow.setPipeline('TeamColor'); shadow.tintFill = FX_WILD; }
     const selRing = new HalkaDurum(), prevRing = new HalkaDurum();
     const spr = this.add.sprite(0, 0, key);
-    spr.on('animationcomplete', altDone, spr);
-    spr._animT = 0; spr.preUpdate = animStep;
+    spr.removeFromUpdateList();                       // karesini birimAyrinti yazar
     return { spr, shadow, selRing, prevRing };
   },
 
@@ -199,8 +398,7 @@ export default {
     const { spr, shadow, selRing, prevRing } = rec;
     spr._rec = null;
     if (this._unitFree.length >= FREE_MAX) { spr.destroy(); shadow.destroy(); selRing.destroy(); prevRing.destroy(); return; }
-    spr.anims.stop();
-    spr.anims.timeScale = 1;
+    spr.rotation = 0;
     spr.setVisible(false).setActive(false); shadow.setVisible(false).setActive(false);
     selRing.setVisible(false); prevRing.setVisible(false);
     this._unitFree.push({ spr, shadow, selRing, prevRing });
@@ -241,12 +439,9 @@ export default {
         const fxCode = (u.o === 'wild' ? FX_WILD : u.t === 'paladin' ? FX_HEAVY : FX_UNIT) + (vary & 15) / 16;
         const baseSc = ((KIND_SCALE[u.t] || 1) * (isHero ? 1 : 0.965 + (vary >> 4) * 0.0047)) / (um.k || 1.8);
         this._applyFx(spr, u.o, fxCode);
-        const idleKey = UnitArt.key(uKey, 'idle', 'front');
-        if (idleKey) spr.play({ key: idleKey, startFrame: Math.floor(Math.random() * 6) });
-
         rec = {
           id: u.id, seen: tick, ownerId: u.o, ownerColor: ownerCol, kind: u.t, uKey,
-          curX: tx, curY: ty, targetX: tx, targetY: ty, left: 0, vMs: 0,
+          curX: tx, curY: ty, targetX: tx, targetY: ty, left: 0, vMs: 0, hx: 0, hy: 0, ist: 0, ivme: 0, kal: 0, alinan: 0,      // hız (px/ms), istenen hız, ivme, kalan yol (unitfx.js → yuru) · klipte alınan yol (m)
           hp: u.hp, mhp: u.mhp, state: u.s || 'idle', squad: u.sq || 0,
           stance: u.st || 'a',
           winterSick: !!u.wk,
@@ -262,8 +457,10 @@ export default {
           spr, shadow, selRing, prevRing,
           halkaRenk: cosRing ? hexToInt(cosRing) : 0,   // hazineden takılan komutan halkası (yalnız görünüm; emir.js çizer)
           hal: 0, halV: false, halT: 0, halY: NaN, emir: null,   // tabanın açılması, süresi, yönü · bağlı olduğu emir
-          animKey: idleKey || '', face: 'front', flip: false,
-          idleAltT: 2.5 + Math.random() * 5.5,
+          // Canlandırma (birimAyrinti): klibi, evresi 0..1, oynatma hızı, süren tek seferlik klip, adımı
+          yeti: UnitArt.yeti(uKey), rDuz: 0, rBek: 0, rDal: 0, bak: 0,
+          klip: null, animKey: '', animName: '', evre: 0, oyn: 1, tek: '', gait: '', durT: 0, bekT: 0, altT: -1e4, altN: -1,
+          aci: NaN, sek: -1, face: 'front', flip: false, dirX: 0, dirY: 0, egim: 0, vur: 0, vurT: 0, savNo: 0, bekV: false,
           h: 0, baseH: (um.boy || um.fh * 0.56) * baseSc,
           cast: null,                                   // komutanın yetenek klibi (_heroCast)
           baseSc, shSc: shadowW / 80, fxCode,
@@ -278,6 +475,7 @@ export default {
         if (u.hp < rec.hp) {
           rec.hitFlashUntil = now + 135;
           rec.combatUntil = now + 2400;
+          rec.vur = now;                                // darbeyi karşılar ya da sarsılır (birimAyrinti)
         } else if (u.hp > rec.hp) {
           // Can YÜKSELDİ -> bar yeşile döner (şifa animasyonu 1.2 sn sürer)
           rec.healFlashUntil = now + 1200;
@@ -314,6 +512,7 @@ export default {
       gone.push(rec);
     }
     this._etkili = etkili;
+    ritimYenile(this);
     this.syncSelectionVisuals();
   },
 

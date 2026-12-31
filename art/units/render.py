@@ -218,6 +218,12 @@ def _blit_extrude(sheet, a, px, py):
         sheet[py:py + h, px + w] = a[:, -1]
 
 
+def atlas_bellek(n):
+    """İstemcinin dokuyu ekran kartında getirdiği boy (scene/base.js → pot): 2'nin kuvveti. Düzen buna göre seçilir: aynı bellekte daha çok kare"""
+    ust = 2 ** math.ceil(math.log2(n))
+    return ust // 2 if n / (ust / 2) <= 1.2 else ust
+
+
 def pack_atlas(items, out_png, out_json, fw, fh, out_normal_webp=None):
     """Raf yöntemiyle paketler (PAD=4 + 1px edge extrude → sıfır bleeding).
     items: [(isim, diffuse_arr, normal_arr_or_None, x0, y0)]. Eşleşen Normal atlasını da birebir UV düzeniyle yazar."""
@@ -225,7 +231,7 @@ def pack_atlas(items, out_png, out_json, fw, fh, out_normal_webp=None):
     EXT = 1
     order = sorted(range(len(items)), key=lambda i: -items[i][1].shape[0])
     best = None
-    for W in (1024, 1536, 2048, 3072, 4096):
+    for W in (1024, 1536, 2048, 3072, 3584, 3840, 4032, 4096):
         x = EXT
         y = EXT
         rowh = 0
@@ -240,11 +246,12 @@ def pack_atlas(items, out_png, out_json, fw, fh, out_normal_webp=None):
             x += w + PAD
             rowh = max(rowh, h)
         H = (y + rowh + PAD + 3) // 4 * 4
-        if H <= 4096 and (best is None or W * H < best[0] * best[1]):
-            best = (W, H, place)
+        bedel = (atlas_bellek(W) * atlas_bellek(H) * (1.15 if atlas_bellek(W) < W or atlas_bellek(H) < H else 1), W * H)
+        if H <= 4096 and (best is None or bedel < best[3]):
+            best = (W, H, place, bedel)
     if best is None:
         raise RuntimeError(f"atlas 4096'ya sığmıyor: {len(items)} kare, net {sum(it[1].shape[0] * it[1].shape[1] for it in items) / 1e6:.1f} Mpx")
-    W, H, place = best
+    W, H, place, _ = best
     sheet = np.zeros((H, W, 4), np.float32)
     has_norm = out_normal_webp is not None and any(it[2] is not None for it in items)
     nsheet = np.zeros((H, W, 4), np.float32) if has_norm else None
@@ -286,23 +293,46 @@ def pack_unit(man, name, anims, src, ko, tuval=None):
     """_tmp'deki kareleri k_out ölçeğine indirip diffuse + eşleşen Normal atlaslarına paketler, manifesti yazar.
     tuval: on_canvas'ınki; bazı klipler önceki, daha küçük tuvalde çizilmiş olabilir (paket.py → --klip)"""
     s = ko / src['k']
-    items = []
+    items, nerede = [], []
     fw = fh = None
     plan = unit_plan(name, anims)
     for facing, _, frames in plan:
         for anim, f, i in frames:
             a, na, x0, y0, fw, fh = load_trim(os.path.join(TMP, f'u2_{name}_{facing}_{anim}_{f}.png'), s, tuval=tuval)
             items.append((facing[0] + '_' + str(i), a, na, x0, y0))
+            nerede.append(anim)
+    ek = [a for a in EK if a in anims] if paket_mi(name) else []          # ikinci sayfa: paket.py → EK
     png = os.path.join(OUT, 'sprites', f'unit_{name}.png')
     nwebp = os.path.join(OUT, 'sprites', f'unit_{name}_n.webp')
     js = os.path.join(OUT, 'sprites', f'unit_{name}.json')
-    W, Hh, saved_n = pack_atlas(items, png, js, fw, fh, out_normal_webp=nwebp)
+    sayfa = lambda ekte: [q for q, a in zip(items, nerede) if (a in ek) == ekte]
+    for tasinir in (None, 'graze', 'idle2', 'skill', 'stun'):             # ilk sayfa 4096'ya sığmazsa az görülen klipler ikinciye geçer
+        if tasinir in anims and ek: ek.append(tasinir)
+        elif tasinir: continue
+        try:
+            W, Hh, saved_n = pack_atlas(sayfa(False), png, js, fw, fh, out_normal_webp=nwebp)
+            break
+        except RuntimeError as e:
+            hata = e; print(f'[atlas] {name}: {e}', flush=True)
+    else:
+        raise hata
+    sayfa2 = None
+    if ek:
+        png2, js2 = png[:-4] + '_ek.png', js[:-5] + '_ek.json'
+        W2, H2, _ = pack_atlas(sayfa(True), png2, js2, fw, fh)            # normal atlası yalnız ilk sayfada: istemci okumaz
+        sayfa2 = {'atlas': rel(png2[:-4] + '.webp'), 'json': rel(js2)}
+        print('pack', name, 'ek sayfa', W2, H2, ek)
     meta = {}
     i = 0
     for anim, (fn, n, loop, fps, hit) in anims.items():
         meta[anim] = {'start': i, 'n': n, 'loop': loop, 'fps': fps}
         if hit is not None:
             meta[anim]['hit'] = hit
+        if anim in ek:
+            meta[anim]['ek'] = True
+        yol = PAKET_YOLU.get(name, {}).get(anim) or (man.get('units', {}).get(name, {}).get('anims', {}).get(anim) or {}).get('yol')
+        if yol and len(yol) == n + 1:
+            meta[anim]['yol'] = yol
         if anim in KOM_KLIP:
             meta[anim].update(kom_sure(anim))
         i += n
@@ -314,6 +344,8 @@ def pack_unit(man, name, anims, src, ko, tuval=None):
     }
     if name.startswith('commander'):              # boy (px): can çubuğunun yeri; şaha kalkan at tuvali büyütür, komutanın boyunu değil
         entry['boy'] = 221
+    if sayfa2:
+        entry['ek'] = sayfa2
     if saved_n:
         entry['normal'] = rel(saved_n)
     man.setdefault('units', {})[name] = entry
@@ -340,7 +372,7 @@ def unit_plan(name, anims):
     seq = unit_seq(anims)
     plan = []
     for facing, rz in unit_facings(name):
-        keep = None if facing in ('front', 'back') else EXTRA_FACING_ANIMS + (tuple(KOM_KLIP) if facing == 'side' else ())
+        keep = None if facing in ('front', 'back') else EXTRA_FACING_ANIMS + paket_yonler(name) + (tuple(KOM_KLIP) if facing == 'side' else ())
         plan.append((facing, rz, [(a, f, i) for i, (a, f) in enumerate(seq) if keep is None or a in keep]))
     return plan
 

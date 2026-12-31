@@ -29,8 +29,7 @@ const TABLE = {
   birimZoom:  ['x', 0.11,  0.11,     0.15,  0.2],     // bu yakınlığın altında asker yerine ordu sancağı
   detayZoom:  ['x', 0,     0.15,     0.24,  0.32],    // altında kule meşalesi, küçük haleler ve asker gölgesi çizilmez (3-6 px)
   uploadMs:   ['c', 8,     6,        4,     3],       // kare başına dokuya yükleme bütçesi
-  farAnim:    ['c', 1,     2,        3,     4],       // uzak birlik kaç karede bir canlanır
-  uzakAdim:   ['c', 2,     2,        3,     3],       // uzak bakışta yön, can çubuğu ve meşale titremesi kaç karede bir yenilenir
+  uzakAdim:   ['c', 2,     2,        3,     3],       // uzak bakışta birliğin yönü ve klip karesi, can çubuğu, meşale titremesi kaç karede bir yenilenir
 };
 
 const CHOICE_KEY = 'kule_gfx_profile', AUTO_KEY = 'kule_gfx_auto', CAP_KEY = 'kule_gfx_cap30';

@@ -229,8 +229,39 @@ def matrisler(p): W = coz(p); return {k: W[k] @ _m4(None, -EKLEM[k][1]) for k in
 
 
 # ================================================================ klipler
+# Klip işlevi kasın yaptığını söyler; kuyruk `canli` içinde ivmeden ve rüzgârdan yaylı çıkar. Basan pati dünyada çivilidir.
+from klip_at import yay, _ivme
 YF, YH = _yz('ff'), _yz('hf'); UC = np.array([.074, -.045]); BOY = {'walk': 1.02, 'trot': 1.62, 'run': 3.30}; s_, c_ = lambda a: math.sin(a * 2 * math.pi), lambda a: math.cos(a * 2 * math.pi)
-YUR = {'walk': dict(d=(.62, .62), faz=dict(HL=0, FL=.25, HR=.5, FR=.75), h=(.060, .050), kal=(50, 46), kat=(46, 30), kay=(.00, .02)), 'trot': dict(d=(.40, .40), faz=dict(HL=0, FR=.02, HR=.5, FL=.52), h=(.090, .080), kal=(58, 52), kat=(58, 38), kay=(.01, .03)), 'run': dict(d=(.200, .200), faz=dict(HL=0, HR=.09, FR=.46, FL=.57), h=(.150, .120), kal=(62, 56), kat=(60, 42), kay=(.03, .06))}
+YUR = {'walk': dict(d=(.62, .62), faz=dict(HL=0, FL=.25, HR=.5, FR=.75), h=(.070, .058), kal=(50, 46), kat=(50, 32), kay=(.00, .02), iz=.72), 'trot': dict(d=(.40, .40), faz=dict(HL=0, FR=.02, HR=.5, FL=.52), h=(.100, .088), kal=(58, 52), kat=(60, 40), kay=(.01, .03), iz=.50), 'run': dict(d=(.200, .200), faz=dict(HL=0, HR=.09, FR=.46, FL=.57), h=(.165, .130), kal=(62, 56), kat=(64, 46), kay=(.03, .06), iz=.70)}
+XT = {'F': EKLEM['ffR'][1][0], 'H': EKLEM['hfR'][1][0]}; _coz0 = coz; _GRUP = {'O': ('kuo', 'n1', 'n2', 'bas', 'cene', 'ku_R', 'ku_L'), 'A': ('kua', 't1', 't2', 't3')}
+
+
+def coz(p):
+    """Yukarıdaki çözücü + ekler (verilmezse sonuç aynıdır). civi: basan pati gövde yatsa da yerinden oynamaz, xFR…: yanal yeri · belO/belA: (burulma °, yana bükülme °) omuz ve sağrı
+    omuz: sağ ve sol kürek kemiğinin yükselişi (m) · kuyD: kuyruğun üç boğumu, dünya açısı (geriye kalkma °, yana °)"""
+    p = dict(p); yan = {}
+    if p.get('civi') and not p.get('serbest'):
+        g = lambda k: float(p.get(k, 0)); c = EKLEM['ku'][1]; mer = c + np.asarray(p.get('yer', (0, 0, 0)), float); Ry = don(0, 0, g('yon')) @ don(0, g('yat'), 0); eg = math.radians(g('egim'))
+        for t in 'RL':
+            for tur, ust in (('F', 'kuo'), ('H', 'kua')):
+                ad = ZINCIR[tur][0]; y, z, tb = p.get(tur + t, (*_yz(ad[3]), 0)); xh, xj = EKLEM[ad[3] + t][1][0], EKLEM[ad[0] + t][1][0]; q = Ry.T @ (np.array([p.get('x' + tur + t, xh), y, z]) - mer); pu = EKLEM[ust][1][1:]
+                zj = (_R2(eg) @ (pu - c[1:]) + _R2(eg + math.radians(g('on') if tur == 'F' else g('arka'))) @ (_yz(ad[0]) - pu))[1]; vx, vz, dx = q[0] - xj, q[2] - zj, xh - xj; vz1 = -math.sqrt(max(1e-6, vx * vx + vz * vz - dx * dx)); p[tur + t] = (q[1] + mer[1], zj + vz1 + mer[2], tb); yan[tur + t] = (math.atan2(vx, -vz) - math.atan2(dx, -vz1), xj, zj, tb)
+    W = _coz0(p)
+    if yan:
+        G = _m4(Ry, mer); Gi = np.linalg.inv(G)
+        for (tur, t), (aci, xj, zj, tb) in ((tuple(k), v) for k, v in yan.items()):
+            ca, sa = math.cos(aci), math.sin(aci); e = np.array([xj, 0, zj]); D = G @ _m4(None, e) @ _m4(np.array([[ca, 0, -sa], [0, 1, 0], [sa, 0, ca]])) @ _m4(None, -e) @ Gi; ad = ZINCIR[tur][0]
+            for k in ad: W[k + t] = D @ W[k + t]
+            W[ad[3] + t] = _m4(_rx(math.radians(tb)), W[ad[3] + t][:3, 3])
+    for ad, kok in (('O', 'kuo'), ('A', 'kua')):
+        q = p.get('bel' + ad)
+        if q is not None: k = W[kok]; D = k @ _m4(don(0, q[0], q[1])) @ np.linalg.inv(k); W.update({b: D @ W[b] for b in _GRUP[ad]})
+    if p.get('omuz') is not None:
+        for t, dz in zip('RL', p['omuz']): W['fs' + t] = _m4(None, (0, 0, dz)) @ W['fs' + t]
+    if p.get('kuyD') is not None:
+        q, ust = p['kuyD'], 'kua'
+        for i, k in enumerate(('t1', 't2', 't3')): te, fi = q[2 * i], q[2 * i + 1]; r = math.radians(te + 40); W[k] = _m4(don(0, fi * math.cos(r), 0) @ don(0, 0, fi * math.sin(r)) @ don(-te, 0, 0), (W[ust] @ np.r_[EKLEM[k][1] - EKLEM[ust][1], 1])[:3]); ust = k
+    return W
 
 
 def _pati(p, L, d, y0, kay, h, kal, kat):
@@ -243,12 +274,45 @@ def _pati(p, L, d, y0, kay, h, kal, kat):
 def yurur(tur):
     Y, L = YUR[tur], BOY[tur]
     def f(u):
-        p = {b: _pati(u - fz, L, Y['d'][i], (YF if i == 0 else YH)[0], Y['kay'][i], Y['h'][i], Y['kal'][i], Y['kat'][i]) for b, fz in Y['faz'].items() for i in ((0 if b[0] == 'F' else 1),)}
-        if tur == 'walk': p.update(yer=(.010 * s_(u + .1), 0, -.030 + .005 * -c_(2 * (u - .08))), egim=-1 + .8 * s_(2 * u), yat=2.0 * s_(u + .05), yon=1.8 * c_(u), n1=-16 + 2.5 * c_(2 * (u - .1)), n2=-9 + 1.5 * c_(2 * (u - .16)), bas=14 - 2 * c_(2 * (u - .18)), yanb=2 * s_(u), kuy=4 + 3 * s_(2 * u), kuyY=9 * s_(u + .2), arka=1.5 * c_(2 * u), cene=4)
-        elif tur == 'trot': p.update(yer=(0, 0, -.030 - .013 * c_(2 * (u - .22))), egim=-1, n1=-17 + 1.2 * c_(2 * (u - .3)), n2=-9, bas=16 + c_(2 * (u - .25)), kuy=16 + 4 * c_(2 * (u - .1)), kuyY=5 * s_(u), yat=1.2 * s_(u), yon=1.4 * c_(u), cene=10, kulak=8)
-        else: e = c_(u - .30); p.update(yer=(0, 0, -.060 + .034 * c_(2 * (u - .36))), egim=2.5 * c_(u - .10) - 1, on=-9 * e, arka=17 * -e - 2, n1=-19 + 9 * e, n2=-9 + 4 * c_(u - .34), bas=20 - 6 * e, kuy=52 + 14 * c_(u - .45), kuyY=5 * s_(u + .1), cene=14 + 4 * c_(u), kulak=30)          # omurga: toplanınca bükülür, atılınca açılır
+        p = {b: _pati(u - fz, L, Y['d'][i], (YF if i == 0 else YH)[0], Y['kay'][i], Y['h'][i], Y['kal'][i], Y['kat'][i]) for b, fz in Y['faz'].items() for i in ((0 if b[0] == 'F' else 1),)}; p.update({'x' + b: XT[b[0]] * Y['iz'] * (1 if b[1] == 'R' else -1) for b in Y['faz']})
+        def yuk(b, m): q, d = (u - Y['faz'][b]) % 1, Y['d'][0]; return m * (.5 - .5 * c_(q / d)) if q < d else -.35 * m * math.sin(math.pi * (q - d) / (1 - d)) ** 2          # basan omuzun küreği yükselir
+        if tur == 'walk':          # sinsi yürüyüş: baş alçak, sırt yılan gibi, kürekler sırayla yükselir
+            n = c_(2 * (u - .11)); p.update(yer=(.013 * s_(u + .02), .006 * s_(2 * u), -.034 - .006 * c_(2 * (u - .06))), egim=-1 + 1.2 * s_(2 * u), yat=3.4 * s_(u + .03), yon=2.2 * c_(u + .02), belA=(4.0 * s_(u + .02), -6.5 * c_(u + .02)), belO=(-4.0 * s_(u - .02), 6.5 * c_(u - .04)), omuz=(yuk('FR', .028), yuk('FL', .028)), n1=-19 + 5.5 * n, n2=-9 + 2.5 * c_(2 * (u - .17)), bas=17 - 5.0 * c_(2 * (u - .19)), yanb=-4.0 * c_(u - .08), kuy=2, arka=2.2 * c_(2 * u), on=-1.2 * c_(2 * u), cene=5 + 2 * s_(2 * u))
+        elif tur == 'trot':        # uzun, alçak tırıs: gövde süzülür, omurga çapraz bükülür
+            n = c_(2 * (u - .205)); p.update(yer=(.004 * s_(u), .006 * s_(2 * (u - .2)), -.032 - .018 * n), egim=-1 + 1.0 * s_(2 * (u - .1)), yat=1.8 * s_(u + .1), yon=1.5 * c_(u + .05), belA=(2.6 * s_(u + .06), -3.6 * c_(u + .06)), belO=(-2.0 * s_(u + .04), 3.6 * c_(u + .03)), omuz=(yuk('FR', .018), yuk('FL', .018)), on=1.2 * n, arka=-2.6 * n, n1=-18 - 2.4 * c_(2 * (u - .25)), n2=-9 + 1.2 * c_(2 * (u - .3)), bas=17 + 1.8 * c_(2 * (u - .3)), yanb=-2 * c_(u), kuy=3, cene=12 + 4 * c_(2 * (u - .3)), kulak=10 + 5 * n)
+        else:                      # koşu: iki uçuş; arka itişte omurga yay gibi açılır, ön ayaklar geçince kamburlaşıp arkayı öne getirir
+            e = c_(u - .30); p.update(yer=(.006 * s_(u + .1), .035 * s_(u - .32), -.060 + .036 * c_(2 * (u - .36)) + .006 * e), egim=4.6 * c_(u - .13) - 1, yat=1.6 * s_(u - .1), yon=-1.6 * c_(u), on=8.5 * e + .5, arka=-19 * c_(u - .27) - 1, belA=(2 * s_(u + .1), 2 * s_(u + .2)), belO=(-1.5 * s_(u + .1), -2 * s_(u + .15)), omuz=(yuk('FR', .022), yuk('FL', .022)), n1=-22 - 9.0 * c_(u - .34), n2=-10 - 2.5 * c_(u - .40), bas=22 + 2.0 * c_(u - .42) - 4.0 * c_(u - .15), kuy=6 * c_(u - .55), cene=15 + 7 * c_(u - .72), kulak=34 + 8 * c_(u - .45))
         return p
     return f
+
+
+class canli:
+    """Klibi canlandırır: kuyruk ivme ve rüzgârla, geriden gelerek sallanır; basan pati çivilidir. hiz: gerçek m/sn; idle: tek seferlik klibin başı ve sonu bu klibin ilk karesine tam oturur"""
+    N = 72
+    def __init__(s, f, dur, loop, hiz=0.0, idle=None): s.f, s.dur, s.loop, s.hiz, s.idle, s.T, s.uc = f, dur, loop, hiz, idle, None, None
+
+    def _ham(s, u): return {**{k: np.asarray(v, float) for k, v in Iz.TABAN.items()}, **{'x' + a + t: XT[a] * (1 if t == 'R' else -1) for a in 'FH' for t in 'RL'}, **s.f(u), 'civi': 1}
+
+    def poz(s, u):
+        p = s._ham(u)
+        if s.idle is not None:
+            if s.uc is None: h = s.idle._ham(0.0); s.uc = [{k: np.asarray(h[k], float) - np.asarray(q[k], float) for k in q if k in h and k != 'civi'} for q in (s._ham(0.0), s._ham(1.0))]
+            for d_, w in zip(s.uc, (1 - float(ss(0, .16, u)), float(ss(.80, 1, u)))):
+                if w > 0: p.update({k: np.asarray(p[k], float) + w * v for k, v in d_.items()})
+        return p
+
+    def _kur(s):
+        n = s.N; dongu = s.loop and s.idle is None; U = np.arange(n) / (n if dongu else n - 1); dt = s.dur / (n if dongu else n - 1); tur = max(4, int(math.ceil(2.4 / s.dur))) if dongu else 1; Q = [s.poz(u) for u in U]; W = [_coz0(q) for q in Q]; A = _ivme([w['t1'][:3, 3] for w in W], dt, dongu); G = lambda k: np.array([float(q.get(k, 0)) for q in Q]); V = s.hiz
+        as_ = np.clip(.88 * np.degrees(np.arctan2(np.maximum(.9 * A[:, 1], -4) + .50 * V * V, np.maximum(9.8 + .8 * A[:, 2], 4.0))), -16, 74); yan = np.degrees(np.arctan2(-1.2 * A[:, 0], 11.0)) - .5 * np.array([q['belA'][1] for q in Q]); kas, kasY, pt = G('kuy'), G('kuyY'), G('egim') + G('arka')
+        F = [None] * 6; F[0], F[1] = yay(.80 * as_ + kas - .30 * pt, dt, 20, .42, tur), yay(.8 * yan + .5 * kasY, dt, 18, .40, tur); F[2], F[3] = yay(.66 * F[0] + .36 * as_ + .5 * kas, dt, 16, .34, tur), yay(.9 * F[1] + .4 * yan + .5 * kasY, dt, 14, .34, tur); F[4], F[5] = yay(.80 * F[2] + .22 * as_ + .3 * kas, dt, 13.5, .32, tur), yay(1.1 * F[3] + .2 * yan + .4 * kasY, dt, 12, .32, tur); s.T, s.d = np.stack(F, 1), dongu
+        if s.idle is not None:
+            for w, i in ((1 - ss(0, .45, U), 0), (ss(.45, 1, U), -1)): s.T = s.T + np.asarray(w)[:, None] * (s.idle._kuy(0.0) - s.T[i])
+
+    def _kuy(s, u):
+        if s.T is None: s._kur()
+        n = s.N; f = (u % 1) * n if s.d else np.clip(u, 0, 1) * (n - 1); i = min(int(f), n - 1); j = (i + 1) % n if s.d else min(i + 1, n - 1); return s.T[i] * (1 - f + i) + s.T[j] * (f - i)
+
+    def __call__(s, u): return {**s.poz(u), 'kuyD': s._kuy(u)}
 
 
 def bekle(u): n = s_(u); return dict(yer=(.003 * s_(u + .2), 0, -.012 + .002 * n), n1=-10 + 1.5 * s_(u + .1), n2=-7 + 1.5 * s_(u + .16), bas=12 + 1.0 * n, yanb=10 * s_(u + .3), kuy=2 + 2 * n, kuyY=6 * s_(u), cene=7 + 3 * s_(3 * u), kulak=6 * max(0, s_(2 * u)))
@@ -271,7 +335,7 @@ def kapan(u):          # kapana kısılmış: sağ ön ayağı yerde, geri geri 
 
 
 class Iz:
-    TABAN = dict(yer=(0, 0, -.012), egim=0, yat=0, yon=0, on=0, arka=0, n1=-10, n2=-7, bas=12, yanb=0, devr=0, cene=7, kulak=0, kuy=2, kuyY=0, FR=(*YF, 0), FL=(*YF, 0), HR=(*YH, 0), HL=(*YH, 0))
+    TABAN = dict(yer=(0, 0, -.012), egim=0, yat=0, yon=0, on=0, arka=0, belO=(0, 0), belA=(0, 0), omuz=(0, 0), n1=-10, n2=-7, bas=12, yanb=0, devr=0, cene=7, kulak=0, kuy=2, kuyY=0, FR=(*YF, 0), FL=(*YF, 0), HR=(*YH, 0), HL=(*YH, 0))
     def __init__(s, A, **ek):
         from hareket import _pchip
         s.p, s.ek, tum = _pchip, ek, {}
@@ -281,9 +345,15 @@ class Iz:
     def __call__(s, t): p = {k: s.p(T, Y, t) for k, (T, Y) in s.iz.items()}; return {**s.ek, **{k: (float(v[0]) if len(v) == 1 else v) for k, v in {**{k: np.atleast_1d(v) for k, v in s.TABAN.items()}, **p}.items()}}
 
 
-# ısırma: çöküp yaylanır, ön ayakları yerden kesip atılır, .5'te çene kapanır, silkeleyip döner
-ISIR = Iz([(0, {}), (.24, dict(yer=(0, -.110, -.115), egim=-4, arka=-6, n1=-22, n2=-6, bas=26, cene=16, kulak=45, kuy=14)), (.40, dict(yer=(0, .120, .020), egim=17, on=4, arka=3, n1=-4, n2=4, bas=8, cene=46, kulak=55, kuy=34, FR=(YF[0] + .22, .26, -40), FL=(YF[0] + .16, .20, -50), HR=(YH[0], YH[1], -18), HL=(YH[0], YH[1], -18))),
-    (.50, dict(yer=(0, .215, -.010), egim=10, n1=-14, n2=-6, bas=4, cene=2, devr=8, FR=(YF[0] + .30, .17, -20), FL=(YF[0] + .24, .12, -30), HR=(YH[0] + .010, YH[1] + .02, -34), HL=(YH[0] + .010, YH[1] + .02, -34))), (.60, dict(yer=(0, .185, -.060), egim=-2, n1=-26, n2=-10, bas=8, cene=3, yanb=20, devr=-16, FR=(YF[0] + .24, YF[1], 0), FL=(YF[0] + .17, YF[1], 0))), (.70, dict(yer=(0, .110, -.060), egim=-3, yanb=-18, devr=14, cene=4, n1=-24, bas=12, HR=(YH[0], YH[1], 0), HL=(YH[0], YH[1], 0))), (.84, dict(yer=(0, .030, -.030), yanb=4, devr=0, cene=12, n1=-14, kulak=20, FR=(YF[0] + .06, YF[1] + .03, -10), FL=(YF[0] + .10, YF[1], 0))), (1, Iz.TABAN)])
+# ısırma: arkasına çöküp gerilir (.31'de bekler), arka ayaklarıyla fırlar, havada boylu boyunca uzanır; .5'te çene kapanır, ön ayaklarına iner, kapıp silkeler, geri sıçrar
+ISIR = Iz([(0, {}), (.16, dict(yer=(0, -.070, -.085), egim=-3, arka=4, n1=-20, n2=-7, bas=22, cene=9, kulak=34, kuy=6)),
+    (.31, dict(yer=(0, -.150, -.150), egim=-3.5, arka=13, on=-5, n1=-14, n2=-2, bas=17, cene=20, kulak=55, kuy=38, yanb=0, devr=0, belO=(0, 0), omuz=(.016, .016), FR=(*YF, 0), FL=(*YF, 0), HR=(*YH, 0), HL=(*YH, 0))),
+    (.42, dict(yer=(0, .130, .028), egim=14, on=8, arka=-14, n1=-11, n2=-3, bas=3, cene=54, kulak=60, kuy=12, devr=0, yanb=0, omuz=(0, 0), FR=(YF[0] + .24, .31, -42), FL=(YF[0] + .17, .24, -54), HR=(YH[0] + .041, YH[1] + .037, -36), HL=(YH[0] + .041, YH[1] + .037, -36))),
+    (.50, dict(yer=(0, .285, .015), egim=7, on=7, arka=-19, n1=-13, n2=-5, bas=3, cene=2, devr=9, FR=(YF[0] + .38, .19, -18), FL=(YF[0] + .31, .13, -28), HR=(YH[0] + .050, YH[1] + .115, -58), HL=(YH[0] + .030, YH[1] + .095, -62))),
+    (.57, dict(yer=(0, .290, -.075), egim=-6, on=-5, arka=2, n1=-25, n2=-12, bas=7, cene=3, yanb=22, devr=-20, kuy=8, belO=(0, 0), omuz=(.024, .024), FR=(YF[0] + .33, YF[1], 0), FL=(YF[0] + .25, YF[1], 0), HR=(YH[0] + .11, YH[1] + .095, -34), HL=(YH[0] + .07, YH[1] + .080, -34))),
+    (.64, dict(yer=(.010, .245, -.085), egim=-5, yanb=-26, devr=22, n1=-22, arka=7, belO=(0, -6), HR=(YH[0] + .20, YH[1], 0), HL=(YH[0] + .15, YH[1], 0))), (.71, dict(yer=(-.006, .200, -.070), yanb=18, devr=-14, cene=4, n1=-19, belO=(0, 5), FR=(YF[0] + .33, YF[1], 0), FL=(YF[0] + .25, YF[1], 0))),
+    (.80, dict(yer=(0, .110, -.030), egim=3, on=2, arka=2, yanb=-5, devr=0, cene=12, n1=-10, bas=8, kulak=24, belO=(0, 0), omuz=(0, 0), FR=(YF[0] + .17, YF[1] + .060, -16), FL=(YF[0] + .10, YF[1] + .075, -20), HR=(YH[0] + .20, YH[1], 0), HL=(YH[0] + .15, YH[1], 0))),
+    (.89, dict(yer=(0, .035, -.028), egim=-1.5, yanb=2, n1=-13, FR=(*YF, 0), FL=(*YF, 0), HR=(YH[0] + .10, YH[1] + .045, -16), HL=(YH[0] + .06, YH[1] + .055, -20))), (.955, dict(HR=(*YH, 0), HL=(*YH, 0))), (1, Iz.TABAN)])
 YARA = Iz([(0, {}), (.32, dict(yer=(.02, -.060, -.045), egim=5, yat=5, n1=6, n2=6, bas=-4, yanb=-16, cene=30, kulak=50, kuy=-10, devr=-10)), (1, Iz.TABAN)])
 
 
@@ -294,8 +364,9 @@ def dus(u):
 
 
 dus.A = Iz([(0, {}), (.16, dict(yer=(0, .03, -.09), egim=-9, n1=-2, n2=2, bas=-12, cene=30, kulak=40)), (.42, dict(yer=(.10, .07, -.36), egim=-7, yat=34, n1=-18, bas=8, cene=18, kuy=20)), (.66, dict(yer=(.20, .08, -.485), egim=0, yat=84, n1=-22, n2=-10, bas=14, cene=14, kulak=10)), (.78, dict(yer=(.21, .08, -.470), yat=80)), (1, dict(yer=(.21, .08, -.490), yat=88, n1=-24, n2=-12, bas=10, yanb=-4, cene=17, kuy=8, kuyY=14))])
-KLIP = dict(idle=dict(f=bekle, n=24, dur=2.4, loop=True), walk=dict(f=yurur('walk'), n=24, dur=.80, loop=True), trot=dict(f=yurur('trot'), n=24, dur=.52, loop=True), run=dict(f=yurur('run'), n=24, dur=.42, loop=True), attack=dict(f=ISIR, n=28, dur=.7143, loop=True, hit=.5), hurt=dict(f=YARA, n=14, dur=.28, loop=False), death=dict(f=dus, n=30, dur=1.0, loop=False), idle2=dict(f=tehdit, n=24, dur=1.7, loop=True),
-            howl=dict(f=ulu, n=30, dur=3.0, loop=True), sniff=dict(f=kokla, n=28, dur=3.2, loop=True), trapped=dict(f=kapan, n=20, dur=.9, loop=True))
+_bk = canli(bekle, 2.4, True); _d = lambda f, n, dur, hiz=0.0: dict(f=canli(f, dur, True, hiz), n=n, dur=dur, loop=True); _t = lambda f, n, dur, loop, **q: dict(f=canli(f, dur, loop, idle=_bk), n=n, dur=dur, loop=loop, **q)
+KLIP = dict(idle=dict(f=_bk, n=24, dur=2.4, loop=True), walk=_d(yurur('walk'), 32, .80, 1.27), trot=_d(yurur('trot'), 32, .52, 3.1), run=_d(yurur('run'), 32, .42, 7.9), attack=_t(ISIR, 36, .7143, True, hit=.5), hurt=_t(YARA, 14, .28, False), death=dict(f=dus, n=30, dur=1.0, loop=False), idle2=_d(tehdit, 24, 1.7),
+            howl=_d(ulu, 30, 3.0), sniff=_d(kokla, 28, 3.2), trapped=_d(kapan, 20, .9))
 
 
 def olc():
@@ -306,7 +377,7 @@ def olc():
             u = i / n if c['loop'] else i / (n - 1); a = c['f'](u); W = coz(a)
             for k in ('FR', 'FL', 'HR', 'HL'):
                 e = ('ff' if k[0] == 'F' else 'hf') + k[1]; uc = (W[e] @ np.r_[0, UC, 1])[:3]; q = a.get(k)
-                if q is not None and not a.get('serbest') and not a.get('yat') and not a.get('yon'): uz.append(np.linalg.norm(W[e][1:3, 3] - np.array(q[:2])))
+                if q is not None and not a.get('serbest'): uz.append(np.linalg.norm(W[e][1:3, 3] - np.array(q[:2])))
                 if ad in BOY:
                     p = (u - YUR[ad]['faz'][k]) % 1
                     if p < YUR[ad]['d'][0]: ust.setdefault((k, math.floor(u - YUR[ad]['faz'][k])), []).append((uc[1] + BOY[ad] * u, uc[2]))

@@ -13,7 +13,7 @@
 // vfx_mat.js yoksa ya da kurulamadıysa görüntü çizilmez ama zamanlama ve olaylar aynen işler.
 import { fp, MODE, on, emit } from './state.js';
 import { LX, LY, lx2x, ly2z } from './coords.js';
-import { hypot, clamp01, scratch } from './mathpool.js';
+import { hypot, clamp01, smoothstep, scratch } from './mathpool.js';
 import * as kalkan from './vfx_kalkan.js';
 import * as isaret from './vfx_isaret.js';
 import { clothTone } from './units_mat.js';
@@ -21,7 +21,7 @@ import { loadPack, loadTexture } from './pack.js';
 import { store } from '../store.js';
 import { HERO, IDS, APEX_HOLD, COLORS } from './ability_contract.js';
 import { compile, COLS, W, OPS, GROUND, AIR, SMOKE, PROP, LIFE } from './vfx_data.js';
-import { fxStop, fxShake, fxRumble, fxKick, fxSlam, fxSparks, fxChips, fxBlades, fxEmbers } from './juice.js';
+import { fxStop, fxShake, fxRumble, fxKick, fxSlam, fxSparks, fxChips, fxBlades, fxEmbers, fxAdim } from './juice.js';
 
 const FAR = 90;                 // m: ötesindeki yetenek çizilmez (ulti 1,4 katı)
 const GIVE_UP = 2000;           // ms: vuruş anından bu kadar sonra da onay yoksa basış unutulur (geç gelen olay yine oynar)
@@ -51,7 +51,7 @@ const oROCK = op('rock'), oFIRE = op('fire'), oDUST = op('dust'), oSOIL = op('so
 
 let table = null, from = null, count = null;
 let ctx = null, mat = null, E = null, offs = [], textures = [];
-let calm = null, fresh = true;  // fresh: moda yeni girildi, ilk paket dikili sancakları hemen kurar
+let calm = null, parmak = null, fresh = true;  // fresh: moda yeni girildi, ilk paket dikili sancakları hemen kurar
 
 // Vuruşların ve sınırların ortak, yeniden kullanılan nesneleri
 const o = { x: 0.1, y: 0.1, z: 0.1, r: 0.1, len: 0.1, fx: 0.1, fz: 0.1, vx: 0.1, vy: 0.1, vz: 0.1, size: 0.1, life: 0.1, delay: 0.1, color: 0, heat: 0.1, glow: 0.1, k: 0.1, seed: 0.1 };
@@ -1068,6 +1068,48 @@ function reset() {
   if (ctx?.post) { ctx.post.flash = ctx.post.fade = ctx.post.shock = ctx.post.shockR = 0; }
 }
 
+// ---------------------------------------------------------------- askerin savuruş izi (çağıran: units.js → ctx.vfx.savur)
+
+const IZ_YUVA = 64, IZ_ARA = 0.007, IZ_KOPUK = 0.09, IZ_SICRAMA = 2.6;     // sn: en sık örnek · bu kadar susan iz yeniden başlar · m²: uç bir örnekte bundan çok gitmişse iz koparılır
+// Yuva: son üç an (uç xyz, dip xyz), en yenisi başta
+const izKim = new Int32Array(IZ_YUVA).fill(-1), izSay = new Uint8Array(IZ_YUVA), izAn = new Float64Array(IZ_YUVA * 2), izGuc = new Float32Array(IZ_YUVA), izYer = new Float32Array(IZ_YUVA * 18), izTeg = new Float32Array(IZ_YUVA * 3);       // izTeg: son dilimin bitiş teğeti
+const izM = new Float32Array(6), izZ = new Float64Array(6), izK = { boy: 0.15, uzak: 18.5 };
+
+/** Kademe: iz ne kadar yaşar, kaç metreye kadar çizilir. En altta hiç yok, telefonda yalnız dibimizdekiler */
+function izAyar(q) {
+  const dok = parmak?.matches;
+  izK.boy = q?.min ? 0 : q?.tier === 'eco' ? 0.09 : q?.tier === 'balanced' ? 0.12 : 0.15;
+  izK.uzak = q?.tier === 'eco' ? 7 : dok ? 8 : q?.tier === 'balanced' ? 14 : 18.5;
+}
+
+function savur(r, uc, hiz) {
+  if (!mat || fp.mode === MODE.RTS || izK.boy === 0 || r.dist > izK.uzak) return;
+  const t = (fp.now - mat.saat[1]) / 1000, guc = smoothstep(0.28, 0.8, hiz), id = r.id;
+  let n = -1, eski = 0;
+  for (let i = 0; i < IZ_YUVA; i++) { if (izKim[i] === id) { n = i; break; } if (izAn[i * 2] < izAn[eski * 2]) eski = i; }
+  if (n < 0) { if (guc <= 0) return; n = eski; izKim[n] = id; izSay[n] = 0; }
+  const a = n * 18, gecen = t - izAn[n * 2];
+  if (izSay[n] && gecen < IZ_ARA && gecen >= 0) return;
+  if (gecen > IZ_KOPUK || gecen < 0) izSay[n] = 0;
+  const ux = uc[3], uy = uc[4], uz = uc[5];
+  if (izSay[n]) { const dx = ux - izYer[a], dy = uy - izYer[a + 1], dz = uz - izYer[a + 2]; if (dx * dx + dy * dy + dz * dz > IZ_SICRAMA) izSay[n] = 0; }
+  izYer.copyWithin(a + 6, a, a + 12);
+  izYer[a] = ux; izYer[a + 1] = uy; izYer[a + 2] = uz; izYer[a + 3] = uc[0]; izYer[a + 4] = uc[1]; izYer[a + 5] = uc[2];
+  const say = izSay[n] = Math.min(3, izSay[n] + 1), once = izGuc[n];
+  izZ[0] = izAn[n * 2]; izZ[1] = t; izZ[2] = say > 2 ? once : 0; izZ[3] = guc;
+  const dt0 = izAn[n * 2] - izAn[n * 2 + 1]; izAn[n * 2 + 1] = izAn[n * 2]; izAn[n * 2] = t; izGuc[n] = guc;
+  if (say < 2) return;
+  // Uç yolu eğridir: her dilim öncekinin bittiği teğetle başlar, köşe kalmaz. Kare süreleri eşit değilse teğet ölçeklenir
+  const k = say > 2 && dt0 > 0 ? Math.min(1.5, gecen / dt0) : 0;
+  for (let j = 0; j < 3; j++) {
+    const son = izYer[a + 6 + j], d = izYer[a + j] - son, e = k ? (son - izYer[a + 12 + j]) * k : d, m = d * 1.5 - e * 0.5;
+    izM[j] = k ? izTeg[n * 3 + j] * k : d; izM[3 + j] = izTeg[n * 3 + j] = m;
+  }
+  if (guc < 0.02 && once < 0.02) return;
+  izZ[4] = izK.boy; izZ[5] = id * 0.37 % 7;
+  mat.izle(izYer, a, izYer, a + 6, izM, izZ);
+}
+
 const quiet = (is) => is.catch((e) => { console.warn('[fp] vfx varlığı yok, yedekle çizilecek:', e?.message || e); return null; });
 
 export default {
@@ -1081,6 +1123,8 @@ export default {
 
   async init(c) {
     ctx = c;
+    c.vfx = { adim: fxAdim, savur };                      // units.js ayak basışını ve savrulan silahın ucunu buradan bildirir
+    parmak = typeof window !== 'undefined' ? window.matchMedia?.('(pointer: coarse)') : null;
     calm = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-reduced-motion: reduce)') : null;
     ({ table, from, count } = compile());
     const yol = 'assets/fp/vfx_esya', [atlas, crack, paket, base, nrm, orm, maske] = await Promise.all([
@@ -1116,6 +1160,7 @@ export default {
     if (fp.mode !== MODE.RTS) {
       const q = c.quality;
       V.dens = q?.min ? 0.25 : DENS[q?.tier] || 1;
+      izAyar(q);
       tickOwn();
       tickScreen(tickShows());
       tickJolt();

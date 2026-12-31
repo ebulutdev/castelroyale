@@ -41,7 +41,7 @@ const WORLD = [
 // Model ayrıntısı yalnız ekran kartı eksenindedir: aynı örnek sayısı başka ağla çizilir, işlemciye yükü yoktur. Metre:
 // unitHiDist en ayrıntılı birlik, unitFarDist sonrası sade birlik; yapiDist sonrası sade yapı; kartDist ağaçta yaprak kartlarının sınırı
 const MODEL = [
-  { unitHiDist: 20, unitFarDist: 42, yapiDist: 30, kartDist: 46 },
+  { unitHiDist: 30, unitFarDist: 80, yapiDist: 30, kartDist: 46 },
   { unitHiDist: 14, unitFarDist: 30, yapiDist: 24, kartDist: 30 },
   { unitHiDist: 9,  unitFarDist: 24, yapiDist: 18, kartDist: 16 },
   { unitHiDist: 6,  unitFarDist: 18, yapiDist: 14, kartDist: 0 },

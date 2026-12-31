@@ -746,7 +746,7 @@ export class DayNight {
       const off = hp || HAND_OFFSETS[u.face] || HAND_OFFSETS.front;
       const hx = u.curX + side * off[0] * sc, hy = u.curY + off[1] * sc;
       const front = hp ? hp[2] === 1 : !(u.face === 'up' || u.face === 'back');
-      if (t.anim !== u.animKey) { t.anim = u.animKey; t.kosar = !!u.animKey && (u.animKey.includes('_run_') || u.animKey.includes('_walk_')); }
+      if (t.anim !== u.animKey) { t.anim = u.animKey; t.kosar = !!u.animKey && /_(run|walk|trot|start|attackrun)_/.test(u.animKey); }
       const lean = t.kosar ? -side * 0.14 : side * 0.04 * Math.sin(time * 0.003 + u.id);
       t.ft += dtSec * (18 + (u.id % 5));
       if (t.ft >= 1) {

@@ -109,12 +109,12 @@ def klipler():
     F = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1.0]]); Fi = np.linalg.inv(F); satir, bilgi, at = [], {}, 0; gL, KR, YON = K.EK['esyaL'][1], None, None
     if TUR == 'archer':
         m, f = K.EL_M * [-1, 1, 1], K.EL_G * [-1, 1, 1]; a = K.birim(K.EL_A * [-1, 1, 1] - f * (K.EL_G @ K.EL_A)); KR, YON = gL - a * .165, a
-    V, B, W = YER
+    V, B, W = YER; oturt = lambda Z, y, k=1.0: min(float(np.percentile(Z, y)) * k, float(Z.min()) + .008)          # atlı ve kurt ölümü: gövde yere oturur, hiçbir nokta 8 mm'den derine girmez
     if KURT:
         for ad, c in KU.KLIP.items():
             for x in np.arange(c['n']) / (c['n'] if c['loop'] else c['n'] - 1):
                 S_ = KU.matrisler(c['f'](float(x))); S = np.stack([S_[k] for k in KEMIK])
-                if ad == 'death': S[:, 2, 3] -= float(np.percentile(np.einsum('vk,vkj,vj->v', W, S[B][:, :, 2, :], np.c_[V, np.ones(len(V))]), .4)) * K.ss(.10, .30, x)
+                if ad == 'death': S[:, 2, 3] -= oturt(np.einsum('vk,vkj,vj->v', W, S[B][:, :, 2, :], np.c_[V, np.ones(len(V))]), .4, float(K.ss(.10, .30, x)))
                 q = F @ S @ Fi; q[:, :3, 3] *= OLCEK; satir.append(q[:, :3, :])
             bilgi[ad] = dict(at=at, n=c['n'], loop=bool(c['loop']), dur=c['dur'], hit=c.get('hit')); at += c['n']
         return np.array(satir, np.float32), bilgi
@@ -124,9 +124,9 @@ def klipler():
             for x in np.arange(c['n']) / (c['n'] if c['loop'] else c['n'] - 1):
                 a_, b_, kok = c['f'](float(x)); S_ = BNK.matrisler(a_, b_, kok); S = np.stack([S_[k] for k in KEMIK])
                 if ad == 'death':          # at hep yere oturur; binici yalnız toprağa girerse kaldırılır, sonunda o da oturur
-                    Z = np.einsum('vk,vkj,vj->v', W, S[B][:, :, 2, :], np.c_[V, np.ones(len(V))]); ai, bi = (float(np.percentile(Z[m], .3)) for m in (~binici, binici)); son = K.ss(.72, .82, x); S[NK['at']:, 2, 3] -= ai; S[:NK['pel2'] + 1, 2, 3] += max(0, -bi) if bi < 0 else -bi * son
+                    Z = np.einsum('vk,vkj,vj->v', W, S[B][:, :, 2, :], np.c_[V, np.ones(len(V))]); ai, bi = (oturt(Z[m], .3) for m in (~binici, binici)); son = K.ss(.72, .82, x); S[NK['at']:, 2, 3] -= ai; S[:NK['pel2'] + 1, 2, 3] += max(0, -bi) if bi < 0 else -bi * son
                 q = F @ S @ Fi; q[:, :3, 3] *= OLCEK; satir.append(q[:, :3, :])
-            bilgi[ad] = dict(at=at, n=c['n'], loop=bool(c['loop']), dur=c['dur'], hit=c.get('hit')); at += c['n']
+            bilgi[ad] = dict(at=at, n=c['n'], loop=bool(c['loop']), dur=c['dur'], hit=c.get('hit'), **({'yol': round(c['yol'] * OLCEK, 3)} if 'yol' in c else {})); at += c['n']
         return np.array(satir, np.float32), bilgi
     for ad, c in KL.KLIP[TUR].items():
         u = np.arange(c['n']) / (c['n'] if c['loop'] else c['n'] - 1); once = None
@@ -143,15 +143,21 @@ def klipler():
             if ad.startswith('death') or ad == 'attack':          # yere gömülme ya da havada kalma düzeltilir
                 Z = np.einsum('vk,vkj,vj->v', W, S[B][:, :, 2, :], np.c_[V, np.ones(len(V))]); al = float(np.percentile(Z, .25)); kay = -al if ad.startswith('death') else max(0, -al - .004); S[:, 2, 3] += kay
             q = F @ S @ Fi; q[:, :3, 3] *= OLCEK; satir.append(q[:, :3, :])
-        bilgi[ad] = dict(at=at, n=c['n'], loop=bool(c['loop']), dur=c['dur'], hit=c.get('hit')); at += c['n']
+        bilgi[ad] = dict(at=at, n=c['n'], loop=bool(c['loop']), dur=c['dur'], hit=c.get('hit'), **({'yol': round(c['yol'] * OLCEK, 3)} if 'yol' in c else {})); at += c['n']
     return np.array(satir, np.float32), bilgi
+
+
+def hizlar(bilgi):
+    """→ (oyun ölçeğinde m/sn, tempo ve koşunun başladığı hız). Klibin bir çevrimde aldığı yoldan hesaplanır; klip_yenile.py de bunu çağırır"""
+    BY = (KU if KURT else KA if BIN else KL).BOY; w = {k: round(BY[k] * OLCEK / bilgi[k]['dur'], 3) for k in ('walk', 'trot', 'run') if k in BY and k in bilgi}
+    return w, dict(runFrom=4.2, trotFrom=1.4) if BIN else dict(runFrom=round(w['trot'] * 1.45, 3), trotFrom=round(w['walk'] * 1.35, 3)) if KURT else dict(runFrom=2.1, trotFrom=1.35) if 'trot' in w else dict(runFrom=1.7)
 
 
 def paket_yaz(hi, lo, diz, clips, kare):
     pk = PS.Paket()
     for k, a in diz.items(): pk.koy(k, a)
-    an, bilgi = clips; pk.koy(f'{TUR}.anim', an); w = {k: (KU if KURT else KA if BIN else KL).BOY[k] * OLCEK / bilgi[k]['dur'] for k in (('walk', 'trot', 'run') if BIN or KURT else ('walk', 'run'))}; bs, by, bm_ = (('bas', 'cene'), KU.EKLEM['n2'][1], KU.EKLEM['bas'][1]) if KURT else (('head', 'migfer'), EK['neck'][1] + np.array([0, .004, .030]), K.v3(0, .005, 1.640))
-    pk.meta['units'] = {TUR: dict(hi=hi, lo=lo, bones=KEMIK, frames=len(an), clips=bilgi, speed={k: round(v, 3) for k, v in w.items()}, skin=1, **(dict(at=1, runFrom=4.2, trotFrom=1.4) if BIN else dict(at=1, fur=1, runFrom=round(w['trot'] * 1.45, 3), trotFrom=round(w['walk'] * 1.35, 3)) if KURT else dict(runFrom=1.7)), team=TAKIM_K, head=[NK[k] for k in bs], neck=[float(v) for v in PS.three(by[None] * OLCEK)[0]], headAt=[float(v) for v in PS.three(bm_[None] * OLCEK)[0]])}
+    an, bilgi = clips; pk.koy(f'{TUR}.anim', an); w, esik = hizlar(bilgi); bs, by, bm_ = (('bas', 'cene'), KU.EKLEM['n2'][1], KU.EKLEM['bas'][1]) if KURT else (('head', 'migfer'), EK['neck'][1] + np.array([0, .004, .030]), K.v3(0, .005, 1.640))
+    pk.meta['units'] = {TUR: dict(hi=hi, lo=lo, bones=KEMIK, frames=len(an), clips=bilgi, speed=w, skin=1, **(dict(at=1) if BIN else dict(at=1, fur=1) if KURT else {}), **esik, team=TAKIM_K, head=[NK[k] for k in bs], neck=[float(v) for v in PS.three(by[None] * OLCEK)[0]], headAt=[float(v) for v in PS.three(bm_[None] * OLCEK)[0]])}
     os.makedirs(CIK, exist_ok=True); pk.yaz(adyol('.kfp')); print('PAKET', TUR, hi, lo, 'kare', len(an), f'{os.path.getsize(adyol(".kfp")) / 1e6:.2f} MB', sn(), flush=True)
 
 

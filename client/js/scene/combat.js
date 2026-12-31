@@ -72,7 +72,7 @@ function hideCorpse(k, c) {
 // ---------------------------------------------------------------- vuruş klibi ↔ darbe
 
 /**
- * Darbe olayı: saldıranın klibi vuruş karesine oturur, sonraki turu gerçek vuruş aralığında tamamlar.
+ * Darbe olayı: saldıranın klibi vuruş karesine oturur, sonraki turu gerçek vuruş aralığında tamamlar (atkTs: ms başına tur).
  * (Klip 0,71 sn, vuruş aralığı 0,9 sn: kendi hâlinde dönen klipte can, kılıç arkadayken düşüyor, ok yay gerilmeden çıkıyordu.)
  */
 function strike(scene, k, id, kind) {
@@ -82,30 +82,22 @@ function strike(scene, k, id, kind) {
   u.atkAt = now;
   if (!u.atkGap) u.atkGap = cd * 1.05;                                                      // tik yuvarlaması aralığı biraz uzatır
   if (gap > cd * 0.6 && gap < cd * 1.6) u.atkGap += (gap - u.atkGap) * 0.25;               // olay paketle gelir, titrer: yumuşatılır
-  if (!k.strikers.includes(u)) { k.strikers.push(u); u.atkOn = false; }
-  if (u.animName !== 'attack' || !u.spr.visible) return;
-  const a = u.spr.anims, n = a.currentAnim.frames.length, hit = hitFrame(u, n);
-  let e = (a.currentFrame.index - 1 - hit) / n;
+  if (!k.strikers.includes(u)) { k.strikers.push(u); }
+  if (!u.atkOn || !u.klip) return;
+  let e = u.evre - u.klip.hit;
   e -= Math.round(e);                                // + klip önde, − geride (tur)
-  if (Math.abs(e) > 0.25) { a.setCurrentFrame(a.currentAnim.frames[hit]); e = 0; }
-  u.atkTs = Phaser.Math.Clamp((1 - e * 0.6) * a.currentAnim.duration / u.atkGap, 0.45, 2.2);
+  if (u.bekV || Math.abs(e) > 0.25) { u.evre = u.klip.hit; e = 0; }
+  u.bekV = false;                                    // kalkmış silah iner
+  u.atkTs = Phaser.Math.Clamp((1 - e * 0.6) / u.atkGap, 0.45e-3, 2.4e-3);
 }
-const hitFrame = (u, n) => store.manifest.units[u.uKey]?.anims?.attack?.hit ?? n >> 1;
 
-/** scene.js her karede vuruş klibini hız 1'e döndürür; kare sonunda birimin kendi hızı yazılır */
+/** Vuruş klibi oynayan birimler (units.js → vurusKlibi evreyi bu hızla sürer). Vuruşu kesilen birim listeden düşer */
 function paceStrikes(k, now) {
   const l = k.strikers;
   for (let i = l.length - 1; i >= 0; i--) {
     const u = l[i];
-    if (u.spr._rec !== u || now - u.atkAt > 2500) { l[i] = l[l.length - 1]; l.length--; u.atkGap = 0; continue; }
-    const on = u.animName === 'attack' && u.spr.visible, a = u.spr.anims;
-    if (on && !u.atkOn) {                            // yara ya da yürüyüşten vuruşa döndü: klip baştan değil, sıradaki darbeye yetişecek kareden
-      const F = a.currentAnim.frames, n = F.length, p = hitFrame(u, n) / n - (u.atkAt + u.atkGap - now) / u.atkGap;
-      a.setCurrentFrame(F[Math.floor((p - Math.floor(p)) * n) % n]);
-      u.atkTs = Phaser.Math.Clamp(a.currentAnim.duration / u.atkGap, 0.45, 2.2);
-    }
-    u.atkOn = on;
-    if (on && a.timeScale === 1) a.timeScale = u.atkTs;
+    if (u.spr._rec === u && now - u.atkAt <= 2500) continue;
+    l[i] = l[l.length - 1]; l.length--; u.atkGap = 0;
   }
 }
 

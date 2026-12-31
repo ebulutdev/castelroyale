@@ -644,15 +644,15 @@ void main() {
   } else if (bicim > 19.5) {         // kılıç ve pençe. vUv.xy: savuruş düzlemi (−1..1), z: tür (0 kılıç, 1 pençe) + tohum; x: savuruşun yeri, asinma: sönüş
     vec2 q = vUv.xy; float p = vAyar.x, son = 1.0 - vAyar.z, toh = floor(vUv.z), pay = uOrtam.g * 0.55 + 0.45;
     if (vUv.w < 0.5) {
-      // Namlunun ucu yay çizer: iki ucu da sivrilen, ortası dolgun çelik iz. Dış kenar bilenmiş ağız, içi namlunun süpürdüğü ince teller; başında kısa bir çakış
+      // Namlunun ucu yay çizer: iki ucu da sivrilen, ortası dolgun çelik iz. Dış kenarı yumuşar, parlaklığı biraz içeride tepe yapar; içi namlunun süpürdüğü ince teller; başında kısa bir çakış
       float r = length(q), aci = atan(q.y, q.x), bas = mix(-1.55, 1.30, p), geri = bas - aci, boy = mix(0.45, 2.15, smoothstep(0.0, 0.6, p)), g = geri / boy, ic = step(0.0, g) * step(g, 1.0);
-      g = clamp(g, 0.0, 1.0); float karn = sin(3.14159 * pow(g, 0.62)), uz = clamp((vYer.z - 1.5) / 2.2, 0.0, 1.0), en = 0.012 + (0.34 + 0.13 * uz) * karn * mix(0.45, 1.0, son), dis = 0.94 - 0.03 * g, e = (dis - r) / en;       // uzakta iz kalınlaşır
-      float tel = gurultu(vec2(r * 38.0 + toh, aci * 1.1)) * 0.6 + gurultu(vec2(r * 95.0, aci * 1.8 + toh)) * 0.4; tel = mix(tel, 0.62, 0.5 * uz); float govde = smoothstep(-0.04, 0.06, e) * smoothstep(1.0, 0.0, e) * ic;
-      float ort = clamp(govde * (0.34 + 0.50 * uz + 0.85 * tel) * mix(1.0, 0.35 + 0.3 * uz, g) * 0.92, 0.0, 1.0), agiz = exp(-pow((e - 0.09) * 9.0, 2.0)) * ic * karn * pow(1.0 - g, 0.9) * (0.55 + 0.45 * tel);
+      g = clamp(g, 0.0, 1.0); float karn = sin(3.14159 * pow(g, 0.62)), uz = clamp((vYer.z - 1.5) / 2.2, 0.0, 1.0), en = 0.014 + (0.41 + 0.13 * uz) * karn * mix(0.45, 1.0, son), dis = 0.94 - 0.03 * g, e = (dis - r) / en;       // uzakta iz kalınlaşır
+      float tel = gurultu(vec2(r * 38.0 + toh, aci * 1.1)) * 0.6 + gurultu(vec2(r * 95.0, aci * 1.8 + toh)) * 0.4; tel = mix(tel, 0.62, 0.5 * uz); float govde = smoothstep(-0.03, 0.26, e) * smoothstep(1.0, 0.0, e) * ic;
+      float ort = clamp(govde * (0.46 + 0.44 * uz + 0.85 * tel) * mix(1.0, 0.42 + 0.26 * uz, g) * 0.96, 0.0, 1.0), agiz = exp(-pow((e - 0.24) * 5.5, 2.0)) * smoothstep(-0.03, 0.16, e) * ic * karn * pow(1.0 - g, 0.9) * (0.55 + 0.45 * tel);
       vec3 celik = mix(vec3(0.25, 0.30, 0.37), vec3(0.74, 0.81, 0.90), smoothstep(0.32, 0.80, tel) * (1.0 - 0.6 * g)) * pay;
-      vec2 u = q - 0.92 * vec2(cos(bas), sin(bas)); float cakis = exp(-dot(u, u) * 90.0) * smoothstep(1.0, 0.75, p), isil = clamp(agiz * 0.85 + cakis * 0.7, 0.0, 1.0);
+      vec2 u = q - 0.92 * vec2(cos(bas), sin(bas)); float cakis = exp(-dot(u, u) * 90.0) * smoothstep(1.0, 0.75, p), isil = clamp(agiz * (0.36 + 0.22 * uz) + cakis * 0.40, 0.0, 1.0);
       // Koyu çelik kenar: açık zeminde (kar) izi yerden ayırır, otta yalnız ince bir gölgedir
-      float koyu = smoothstep(-0.34, -0.12, e) * max(smoothstep(0.22, 0.02, e), 0.42 * smoothstep(1.2, 0.5, e)) * ic * smoothstep(0.0, 0.45, karn) * (1.0 - 0.75 * g) * mix(0.26, 0.86, uOrtam.w); celik *= 1.0 - 0.20 * uOrtam.w * (1.0 - agiz);
+      float koyu = smoothstep(-0.36, 0.02, e) * max(smoothstep(0.30, 0.02, e), 0.42 * smoothstep(1.2, 0.5, e)) * ic * smoothstep(0.0, 0.45, karn) * (1.0 - 0.75 * g) * mix(0.36, 0.80, uOrtam.w); celik *= 1.0 - 0.20 * uOrtam.w * (1.0 - agiz);
       float ol = max(ort, isil * 0.7); c = vec4(min(vec3(1.0), celik * ort + vec3(1.0, 0.97, 0.90) * isil * mix(1.0, pay, 0.7)) + vec3(0.075, 0.095, 0.14) * koyu * (1.0 - ol), ol + koyu * (1.0 - ol)) * a * son;
     } else {                         // üç pençe: soldan sağa yırtılır; dibi koyu, kenarı taze kan
       float ort = 0.0, dip = 0.0, uc = 0.0, pu = 0.0;

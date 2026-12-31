@@ -1,7 +1,7 @@
 // Komutan yeteneklerinin efekt gölgelendiricileri (docs/YETENEK_SOZLESMESI.md §8). Yöneten: vfx.js.
 //
-// En çok 3 çizim çağrısı; boş olan hiç çizilmez (nesneler vfx_esya.js'te, ayrı bir çizim):
-//   zemin (çatlak, halka, sınır ve hat, iz) · hava (koni, yıldırım, uçuş izi, toz cephesi) · duman (duman, alev, toz, toprak fıskiyesi)
+// En çok 4 çizim çağrısı; boş olan hiç çizilmez (nesneler vfx_esya.js'te, ayrı bir çizim):
+//   zemin (çatlak, halka, sınır ve hat, iz) · hava (koni, yıldırım, uçuş izi, toz cephesi) · duman (duman, alev, toz, toprak fıskiyesi) · iz (askerlerin savuruşu)
 // Hareketi köşe gölgelendiricisi yaştan hesaplar. Zemin ve hava yuvalıdır (move, kill); duman atılıp unutulur.
 //
 // Ölçüler: en = r (yarıçap ya da yarı en), boy = len || size (m). life sn. k şiddet (yazılmazsa 1).
@@ -496,6 +496,53 @@ async function noiseTexture(step) {
   return dataTexture(px, N, true);
 }
 
+// ---------------------------------------------------------------- savuruş izi
+// Silah ucunun ardındaki hareket bulanıklığı. Örnek başına namlunun iki anı arasında süpürdüğü yüzey: köşede uç eğri, dip düz geçilir;
+// yaşı köşe gölgelendiricisi hesaplar. Işık saçmaz: günün ışığını alan çelik tellerdir, yalnız taze ucunda ince bir parıltı vardır.
+const IZ_CAP = 1100, IZ_ROW = 5, IZ_COL = 6;
+const IZ_V = /* glsl */`
+attribute vec4 t0, t1, t2, t3, t4, t5;     // önceki uç+an · önceki dip+güç · uç+an · dip+güç · önceki uçta teğet+ömür · uçta teğet+tohum
+${CLOCK}
+varying vec4 vI;                           // namlu boyunca yer (0 uç), güç, gençlik, tohum
+varying vec3 vNv, vPv;
+#include <fog_pars_vertex>
+void main() {
+  float u = position.x, v = position.y, age = (uTime - mix(t0.w, t2.w, u)) / t4.w;
+  if (uTime - t2.w >= t4.w || uTime < t0.w) ${DEAD}
+  float genc = clamp(1.0 - age, 0.0, 1.0), u2 = u * u, u3 = u2 * u;
+  vec3 uc = t0.xyz * (2.0 * u3 - 3.0 * u2 + 1.0) + t4.xyz * (u3 - 2.0 * u2 + u) + t2.xyz * (3.0 * u2 - 2.0 * u3) + t5.xyz * (u3 - u2);
+  vec3 dip = mix(t1.xyz, t3.xyz, u), git = t2.xyz - t0.xyz, boy = uc - dip;
+  float en = mix(0.10, 0.80, genc * sqrt(genc));                              // kuyruk iki yandan incelir: ortası ucun biraz altında kalır
+  vec3 p = uc - boy * (0.26 * (0.80 - en) + v * en);
+  vec4 mv = viewMatrix * vec4(p, 1.0);
+  vI = vec4(v, mix(t1.w, t3.w, u) * smoothstep(0.4, 2.2, -mv.z) * (1.0 - smoothstep(13.0, 19.0, -mv.z)), genc, t5.w);
+  vNv = mat3(viewMatrix) * cross(boy, git); vPv = mv.xyz;
+  gl_Position = projectionMatrix * mv;
+  vec4 mvPosition = mv;
+  #include <fog_vertex>
+}`;
+const IZ_F = /* glsl */`
+uniform vec3 uAmb, uSunC, uSunV;
+varying vec4 vI; varying vec3 vNv, vPv;
+${FOG_F}
+${HASH}
+float tel(float x) { float i = floor(x), f = x - i; f *= f * (3.0 - 2.0 * f); return mix(h11(i + vI.w), h11(i + 1.0 + vI.w), f); }
+void main() {
+  float v = clamp(vI.x, 0.0, 1.0), g = clamp(vI.z, 0.0, 1.0);                          // kenar pikselinde aralığın dışına taşar: pow sayı vermezdi
+  vec3 n = normalize(vNv + 1e-6), bak = normalize(vPv);
+  float yuz = smoothstep(0.04, 0.30, abs(dot(n, bak)));                               // yandan bakılan yüzey tek piksele iner, noktalı çizgi olurdu: söner
+  float tl = tel(v * 7.0) * 0.65 + tel(v * 19.0 + 5.0) * 0.35;                        // namlunun geçtiği yoldaki yumuşak teller
+  float bant = smoothstep(0.0, 0.30, v) * (1.0 - smoothstep(0.24, 1.0, v)); bant *= mix(bant, 1.0, 0.35);      // ucun biraz altında tepe; iki kenarda da 0
+  vec3 isik = uAmb + uSunC * (0.30 + 0.30 * abs(dot(n, uSunV)));
+  float gun = smoothstep(0.05, 0.75, dot(isik, vec3(0.30, 0.55, 0.15)));              // karanlıkta iz de söner
+  float a = yuz * vI.y * g * sqrt(g) * bant * (0.34 + 0.30 * tl) * mix(0.45, 1.0, gun);
+  if (a < 0.004) discard;
+  vec3 h = normalize(uSunV - bak);
+  vec3 celik = mix(vec3(0.44, 0.47, 0.52), vec3(0.60, 0.63, 0.68), tl) * isik;
+  vec3 isil = uSunC * vec3(1.0, 0.97, 0.90) * 0.16 * pow(abs(dot(n, h)), 8.0) * a * g;
+  gl_FragColor = put(celik, min(a, 0.40), isil);
+}`;
+
 function dataTexture(px, n, wrap) {
   const t = new THREE.DataTexture(px, n, n, THREE.RGBAFormat);
   t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
@@ -555,6 +602,16 @@ function stripGeometry() {
     const a = pos.length / 3; pos.push(i / SEGS, 0, s, i / SEGS, 1, s);
     if (i < SEGS) idx.push(a, a + 1, a + 2, a + 2, a + 1, a + 3);
   }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+  return g;
+}
+
+/** Savuruş izinin yaması: x süpürme boyunca, y namlu boyunca (0 uç, 1 dip) */
+function izGeometry() {
+  const pos = [], idx = [], S = IZ_ROW + 1;
+  for (let i = 0; i <= IZ_COL; i++) for (let j = 0; j < S; j++) pos.push(i / IZ_COL, j / IZ_ROW, 0);
+  for (let i = 0; i < IZ_COL; i++) for (let j = 0; j < IZ_ROW; j++) { const a = i * S + j; idx.push(a, a + 1, a + S, a + S, a + 1, a + S + 1); }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
   return g;
@@ -675,12 +732,12 @@ export async function createFx(ctx, load) {
   const quad = new THREE.BufferGeometry();
   quad.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]), 3)); quad.setIndex([0, 1, 2, 0, 2, 3]);
   const grid = gridGeometry(); await step();
-  const strips = stripGeometry();
-  own.push(quad, grid, strips);
+  const strips = stripGeometry(), izGeo = izGeometry();
+  own.push(quad, grid, strips, izGeo);
   const five = (c) => [0, 1, 2, 3, 4].map((i) => c + i);
   const gs = new Slots(1, grid, material(GROUND_V, GROUND_F), 40, five('g'), 2, 17), as = new Slots(2, strips, material(AIR_V, AIR_F), 48, five('a'), 19, 17);
-  const sm = new Ring(quad, material(SMOKE_V, SMOKE_F), SMOKES, ['s0', 's1', 's2', 's3'], 17), all = [gs, as], nearEnd = new Float32Array(NEAR_MAX);
-  group.add(gs.mesh, as.mesh, sm.mesh);
+  const sm = new Ring(quad, material(SMOKE_V, SMOKE_F), SMOKES, ['s0', 's1', 's2', 's3'], 17), iz = new Ring(izGeo, material(IZ_V, IZ_F), IZ_CAP, ['t0', 't1', 't2', 't3', 't4', 't5'], 18), all = [gs, as], nearEnd = new Float32Array(NEAR_MAX);
+  group.add(gs.mesh, as.mesh, sm.mesh, iz.mesh);
   ctx.root.add(group);
 
   // Ondalıklı durum tek dizide: [saat, saatin başı]
@@ -750,6 +807,13 @@ export async function createFx(ctx, load) {
     a[r + 8] = size; a[r + 9] = no; a[r + 10] = seedOf(o); a[r + 11] = (o.k ?? 1) * (no === 0 ? 0.62 : no === 2 ? 0.6 : 1);
     paint(a, r + 12, o.color, SCOL[no]); a[r + 15] = no === 1 ? o.heat || 1 : o.heat || 0;
   }
+  /** Savuruş izi parçası: D[i..] = uç, dip (6) · P: aynı yuvanın önceki anı (6) · M: iki teğet (6) · Z: [önceki an, şimdi, önceki güç, güç, ömür, tohum] */
+  function izle(D, i, P, j, M, Z) {
+    const r = iz.at(Z[1] + Z[4], IZ_CAP), a = iz.a;
+    a[r] = P[j]; a[r + 1] = P[j + 1]; a[r + 2] = P[j + 2]; a[r + 3] = Z[0]; a[r + 4] = P[j + 3]; a[r + 5] = P[j + 4]; a[r + 6] = P[j + 5]; a[r + 7] = Z[2];
+    a[r + 8] = D[i]; a[r + 9] = D[i + 1]; a[r + 10] = D[i + 2]; a[r + 11] = Z[1]; a[r + 12] = D[i + 3]; a[r + 13] = D[i + 4]; a[r + 14] = D[i + 5]; a[r + 15] = Z[3];
+    a[r + 16] = M[0]; a[r + 17] = M[1]; a[r + 18] = M[2]; a[r + 19] = Z[4]; a[r + 20] = M[3]; a[r + 21] = M[4]; a[r + 22] = M[5]; a[r + 23] = Z[5];
+  }
   const find = (slot) => { const S = all[(slot >> 8 & 255) - 1], i = slot & 255; return S && S.gen[i] === slot >> 16 && S.end[i] > T[0] ? S : null; };
   /** Yeri, yönü ve ölçüyü değiştirir; ömür ve tohum kalır. Hatlarda ve çatlakta kor, sönme ve şiddet de yazılır */
   function move(slot, o) {
@@ -766,17 +830,17 @@ export async function createFx(ctx, load) {
     else if (end < S.end[i]) S.row[r + S.endAt] = S.end[i] = end;
     S.dirty = true;
   }
-  function killAll() { for (let i = 0; i < 2; i++) all[i].clear(); sm.clear(); nearEnd.fill(0); flush(); }
+  function killAll() { for (let i = 0; i < 2; i++) all[i].clear(); sm.clear(); iz.clear(); nearEnd.fill(0); flush(); }
 
   function flush() {
     U.uClock.value[0] = T[0];
-    calls = gs.flush(T) + as.flush(T) + sm.flush(T);
+    calls = gs.flush(T) + as.flush(T) + sm.flush(T) + iz.flush(T);
   }
 
   function applyTier(q) {
     version = q.version;
     const want = lite(q.tier).FX_LITE, low = q.tier === 'eco', veil = VEIL * 6, full = FINE * FINE * 6;
-    for (const m of [gs.mesh.material, as.mesh.material, sm.mesh.material]) if (m.defines.FX_LITE !== want) { m.defines.FX_LITE = want; m.needsUpdate = true; }
+    for (const m of [gs.mesh.material, as.mesh.material, sm.mesh.material, iz.mesh.material]) if (m.defines.FX_LITE !== want) { m.defines.FX_LITE = want; m.needsUpdate = true; }
     gs.geo.setDrawRange(low ? full + veil : 0, (low ? full / 4 : full) + veil);
     U.uMin.value = q.min ? 1 : 0;
     smokeCap = q.min ? 300 : low ? 540 : q.tier === 'balanced' ? 900 : SMOKES;
@@ -800,7 +864,7 @@ export async function createFx(ctx, load) {
   function update(c) {
     T[0] = Math.max(T[0], (fp.now - T[1]) / 1000);
     if (version !== c.quality.version) applyTier(c.quality);
-    const live = gs.dirty || as.dirty || gs.live || as.live || sm.until[0] > T[0];
+    const live = gs.dirty || as.dirty || gs.live || as.live || sm.until[0] > T[0] || iz.until[0] > T[0];
     if (live) {
       if (!hemis.length || U.uHeight.value !== c.ground?.heightTex) bind();
       const s = c.sun, a = U.uAmb.value, env = fp.env;
@@ -826,15 +890,16 @@ export async function createFx(ctx, load) {
     for (const k in GROUND) ground(k, o);
     for (const k in AIR) air(k, o);
     for (const k in SMOKE) smoke(k, o);
+    { const D = [o.x + 0.2, o.y, o.z, o.x + 0.2, o.y - 0.3, o.z], P = [o.x, o.y, o.z, o.x, o.y - 0.3, o.z]; izle(D, 0, P, 0, [0.2, 0, 0, 0.2, 0, 0], [T[0], T[0], 0, 0, 60, 0.5]); }
     T[0] += 0.01; flush();
   }
 
   function dispose() {
-    gs.dispose(); as.dispose(); sm.dispose(); group.removeFromParent();
+    gs.dispose(); as.dispose(); sm.dispose(); iz.dispose(); group.removeFromParent();
     for (const x of own) x.dispose();                                  // verilen varlıkları (atlas, çatlak) yükleyen bırakır
     hemis = [];
   }
 
   applyTier(ctx.quality); bind();
-  return { group, ground, air, smoke, move, kill, killAll, update, show, dispose, get calls() { return calls; } };
+  return { group, ground, air, smoke, izle, saat: T, move, kill, killAll, update, show, dispose, get calls() { return calls; } };
 }

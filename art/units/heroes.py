@@ -304,7 +304,7 @@ def kom_matris(ad, ms):
         S['esyaR'] = K._m4(None, el + yon * b['uc']) @ K._m4(np.eye(3) * kal + (1 - kal) * np.outer(yon, yon)) @ K._m4(K._eksen(eks, aci)) @ K._m4(None, -el) @ S['esyaR']
     F = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1.0]])
     q = F @ np.stack([S[k] for k in BN.KEMIK]) @ np.linalg.inv(F)
-    q[:, :3, 3] /= 1.75
+    q[:, :3, 3] *= 1.14 / 1.75          # komutan 1,14 kat iridir: klip_yenile.py OLCEK ile aynı
     return q[:, :3, :]
 
 def kom_anims():

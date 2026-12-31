@@ -472,34 +472,34 @@
    "ts": 1797388340
   },
   "unit_soldier_blue": {
-   "sig": "unit_v4:final:2.20:1.80",
+   "sig": "unit_v4:ultra:3.60:1.80",
    "look": "g2",
-   "w": 370,
-   "h": 270,
-   "samples": 288,
-   "elapsed_s": 241.21,
+   "w": 386,
+   "h": 301,
+   "samples": 1024,
+   "elapsed_s": 8972.37,
    "file": "assets/sprites/unit_soldier_blue.webp",
-   "ts": 1798251986
+   "ts": 1798686139
   },
   "unit_archer_blue": {
-   "sig": "unit_v4:final:2.20:1.80",
+   "sig": "unit_v4:ultra:3.60:1.80",
    "look": "g2",
-   "w": 259,
-   "h": 263,
-   "samples": 288,
-   "elapsed_s": 186.05,
+   "w": 260,
+   "h": 265,
+   "samples": 128,
+   "elapsed_s": 379.22,
    "file": "assets/sprites/unit_archer_blue.webp",
-   "ts": 1798252172
+   "ts": 1798686843
   },
   "unit_knight_blue": {
-   "sig": "unit_v4:final:2.00:1.60",
+   "sig": "unit_v4:ultra:3.20:1.60",
    "look": "g2",
-   "w": 431,
-   "h": 307,
-   "samples": 288,
-   "elapsed_s": 354.0,
+   "w": 432,
+   "h": 313,
+   "samples": 128,
+   "elapsed_s": 772.01,
    "file": "assets/sprites/unit_knight_blue.webp",
-   "ts": 1798252526
+   "ts": 1798687615
   },
   "unit_miner_blue": {
    "sig": "unit_v4:ultra:3.30:1.65",
@@ -845,24 +845,24 @@
    "ts": 1798251745
   },
   "unit_paladin_blue": {
-   "sig": "unit_v4:final:2.10:1.72",
+   "sig": "unit_v4:ultra:3.44:1.72",
    "look": "g2",
-   "w": 347,
-   "h": 261,
-   "samples": 288,
-   "elapsed_s": 250.68,
+   "w": 394,
+   "h": 303,
+   "samples": 128,
+   "elapsed_s": 829.74,
    "file": "assets/sprites/unit_paladin_blue.webp",
-   "ts": 1798252777
+   "ts": 1798688445
   },
   "unit_wolf": {
-   "sig": "unit_v4:final:2.20:1.80",
+   "sig": "unit_v4:ultra:3.60:1.80",
    "look": "g2",
-   "w": 296,
-   "h": 222,
-   "samples": 288,
-   "elapsed_s": 197.63,
+   "w": 264,
+   "h": 231,
+   "samples": 128,
+   "elapsed_s": 288.58,
    "file": "assets/sprites/unit_wolf.webp",
-   "ts": 1798252974
+   "ts": 1798688734
   },
   "wolf_den": {
    "sig": "ultra:640:2048:False:False",
@@ -883,14 +883,14 @@
    "ts": 1797792695
   },
   "unit_wolf_alpha": {
-   "sig": "unit_v4:final:2.10:1.72",
+   "sig": "unit_v4:ultra:3.44:1.72",
    "look": "g2",
-   "w": 355,
-   "h": 265,
-   "samples": 288,
-   "elapsed_s": 274.46,
+   "w": 320,
+   "h": 278,
+   "samples": 128,
+   "elapsed_s": 407.19,
    "file": "assets/sprites/unit_wolf_alpha.webp",
-   "ts": 1798253249
+   "ts": 1798689141
   },
   "outpost_frontier_lv3": {
    "sig": "final:704:2048:False:False",
@@ -1136,14 +1136,14 @@
    "ts": 1797792751
   },
   "unit_commander_blue": {
-   "sig": "unit_v4:final:2.00:1.30",
+   "sig": "unit_v4:ultra:2.60:1.30",
    "look": "g2",
-   "w": 686,
-   "h": 434,
-   "samples": 288,
-   "elapsed_s": 391.84,
+   "w": 740,
+   "h": 470,
+   "samples": 128,
+   "elapsed_s": 289.87,
    "file": "assets/sprites/unit_commander_blue.webp",
-   "ts": 1798260879
+   "ts": 1798690992
   },
   "unit_commander_red": {
    "sig": "unit_v4:final:2.00:1.30",

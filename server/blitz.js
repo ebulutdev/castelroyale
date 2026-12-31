@@ -533,6 +533,8 @@ const JAM_SEC = 2;
 const DOOR_ROOM = 40;
 // Son dövüşünden bu kadar sn geçen asker üssünün önündeki yerine döner
 const REGROUP_SEC = 2.5;
+const YON_BEKLE = 0.8;      // sn: dövüşü biten asker birliğin yönüne dönmeden önce karşısına bakar
+const YON_KOMSU = 24;       // aynı dizide sayılan iki asker arası (diziliş aralığı 15,5-19,5)
 
 class BlitzContinent {
   constructor({ id, seed, inviteCode, league = 1, timeScale = BLITZ_CONFIG.timeScale, io, dbStore, onArchive, lobbyId = null, opts = {}, onEnded = null, players = 8, mapId = null, stil = 'klasik' }) {
@@ -889,6 +891,7 @@ class BlitzContinent {
       // Sonradan yazılan bütün alanlar da doğuşta, aynı sırayla açılır (undefined = hiç yazılmamış). Yoksa her birim başka
       // biçimde bir nesne olur, V8 _tickUnits'i derleyip derleyip atar ve tik yorumlayıcıda kalır (300 birimde 113 biçim ölçüldü).
       hero: undefined, homeCampId: undefined, fightAt: undefined, regenState: undefined, iceTime: undefined,
+      _yonTik: undefined, _yurFx: undefined, _yurFy: undefined, _cepheSeq: undefined,       // _faceTogether
       cmdSeq: undefined, cmdMixed: undefined, pace: undefined, followHero: undefined,
       staggerUntil: undefined, wallUntil: undefined, cryUntil: undefined, ralUntil: undefined, ralSeq: undefined, trappedUntil: undefined,
       cast: undefined, ralHit: undefined, wallBy: undefined, stdBy: undefined, stdHealAt: undefined, firmUntil: undefined,       // heroes/abilities.js: hazırlık, borunun ilk vuruşu, duvarı ve sancağı veren
@@ -3122,6 +3125,7 @@ class BlitzContinent {
       u.cmdFy = fwdY;
       u.cmdGroupId = cmdGroupId;
       u.cmdSeq = cmdSeq;
+      u._cepheSeq = drawn ? cmdSeq : undefined;
       u.groupSpeed = groupSpeed;
       u.cmdMixed = groupSpeed;
       u.moveOrder = true;
@@ -3156,6 +3160,7 @@ class BlitzContinent {
       u.targetWy = u.wy;
       u.anchorWx = u.wx;
       u.anchorWy = u.wy;
+      if (u.moveOrder && u.kind !== 'commander') { u.cmdFx = u.fx; u.cmdFy = u.fy; }   // yürüdüğü yöne bakar; birlik _faceTogether ile birleşir
       // Oyuncu emri almıştır: dövüş bitince üssüne çağrılmaz (_tickRegroup)
       u.isGarrisoned = false;
       u.homeCampId = null;
@@ -6140,7 +6145,7 @@ class BlitzContinent {
             u.wy = ey;
           }
         }
-        if (Math.hypot(u.cmdFx || 0, u.cmdFy || 0) > 0.1) {
+        if (Math.hypot(u.cmdFx || 0, u.cmdFy || 0) > 0.1 && (u.kind === 'commander' || !(this.elapsed - u.fightAt < YON_BEKLE))) {
           u.fx = u.cmdFx; u.fy = u.cmdFy;
         }
         u.state = 'idle';
@@ -6270,7 +6275,57 @@ class BlitzContinent {
     FpCrowd.tick(this, dt); // yönetilen komutanı saran kalabalık
     // 5) Fizik Sonrası Net Yer Değiştirme Denetimi (Moonwalk & Sahte Şarj %100 Engeli + Kuyruk Teslimiyeti!)
     SteeringAndCrowd.finalizeMotionTick(this.units, UNIT_STATS, dt);
+    this._faceTogether(alive);
     this._flushResumeBatch();
+  }
+
+  /**
+   * Bekleyen birlik tek yöne bakar (yalnız fx/fy ve cmdFx/cmdFy; konum, hedef ve hasar etkilenmez).
+   * Sırada takılan asker yana sıyrılma denemesiyle sağa sola dönmez, yürüdüğü yöne bakar. Yan yana duran ama ayrı emirle
+   * ya da ayrı kışladan gelmiş askerler çoğunluğun yönüne döner; oyuncunun çizdiği cephe (_cepheSeq) değişmez, komşusu ona uyar.
+   */
+  _faceTogether(alive) {
+    const rests = (u) => u.state === 'idle' && !u.moveOrder && u.hp > 0 && u.ownerId !== 'wild' && u.kind !== 'commander'
+      && !u.ctl && !u.followHero && !(this.elapsed - u.fightAt < YON_BEKLE);
+    for (const u of alive) {
+      if (u.ownerId === 'wild' || u.kind === 'commander' || u.ctl) continue;
+      if (u.state === 'idle' && u.moveOrder && u._yurFx !== undefined && u.fightAt !== this.elapsed) { u.fx = u._yurFx; u.fy = u._yurFy; }
+      else { u._yurFx = u.fx; u._yurFy = u.fy; }
+    }
+    if (this._unitTick % 10) return;
+    const buf = [], sx = new Float64Array(16), sy = new Float64Array(16);
+    for (const u0 of alive) {
+      if (u0._yonTik === this._unitTick || !rests(u0)) continue;
+      const g = [u0];
+      u0._yonTik = this._unitTick;
+      for (let i = 0; i < g.length; i++) {
+        const a = g[i];
+        this.grid.query(a.wx, a.wy, YON_KOMSU, buf);
+        for (const b of buf) {
+          if (b._yonTik === this._unitTick || b.ownerId !== a.ownerId || !rests(b)) continue;
+          if (Math.hypot(b.wx - a.wx, (b.wy - a.wy) / FORM_ISO_Y) > YON_KOMSU) continue;
+          b._yonTik = this._unitTick; g.push(b);
+        }
+      }
+      if (g.length < 2) continue;
+      const drawn = (u) => u._cepheSeq !== undefined && u._cepheSeq === u.cmdSeq && !u.isGarrisoned && !u.homeCampId;
+      const fixed = g.some(drawn);
+      sx.fill(0); sy.fill(0);
+      for (const u of g) {
+        if (fixed && !drawn(u)) continue;
+        const l = Math.hypot(u.cmdFx || 0, u.cmdFy || 0);
+        if (l < 0.1) continue;
+        const k = Math.round(Math.atan2(u.cmdFy, u.cmdFx) / Math.PI * 8) & 15;
+        sx[k] += u.cmdFx / l; sy[k] += u.cmdFy / l;
+      }
+      let best = 0, fx = 0, fy = 0;
+      for (let k = 0; k < 16; k++) {
+        const x = sx[k] + sx[(k + 1) & 15] + sx[(k + 15) & 15], y = sy[k] + sy[(k + 1) & 15] + sy[(k + 15) & 15], l = Math.hypot(x, y);
+        if (l > best + 1e-6) { best = l; fx = x / l; fy = y / l; }
+      }
+      if (!best) continue;
+      for (const u of g) if (!drawn(u) && (u.cmdFx || 0) * fx + (u.cmdFy || 0) * fy < 0.9998) { u.cmdFx = fx; u.cmdFy = fy; }
+    }
   }
 
   /**

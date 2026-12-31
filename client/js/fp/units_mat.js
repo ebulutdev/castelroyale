@@ -12,20 +12,58 @@
 //    Dokusuz yol (köşe rengi, aCol) kurdun orta ve uzak ağı içindir.
 //  * i2.w'nin üst bitleri: +512 başı kopmuş gövde (baş boyna çöker, kesik kızıl), +1024 yalnız baş (i0 = başın yeri, i1 = dönüşü).
 //    Gölge ağında aynı bilgi eksiyle gelir: gölge payı − 2 ya da − 4.
-import { Vector4 } from '../../vendor/three.module.js';
+//  * i4 gövde ekleri (yazan: units.js): öne ve yana yatma (rad), baş ve omuz bakışı (rad), darbe sarsıntısı. Kemik başına payları EK tablosunda.
+//    Kumaş, kuyruk ve tuğ salınımı ile nefes yalnız SAL_M metreye kadar hesaplanır; gölgesiz kademelerde kapalıdır.
+//  * Zırh çeşidi askerin değil sahibindir: renginden TAKIM tablosunun bir satırı seçilir (kopan başta desen gelmez, renk gelir).
+import { Vector2, Vector4 } from '../../vendor/three.module.js';
 import { fp } from './state.js';
+import { WIND_X, WIND_Z } from '../weather.js';
 
 // Bütün birlik malzemelerinin ortak ortamı: gece, kar, ıslaklık, çamur (0..1)
 const env = new Float32Array(4), U_ENV = { value: env };
 const MUD = { spring: 0.75, summer: 0.4, autumn: 0.9, frost: 0.55, winter: 0.3 };
-function readEnv() {
-  const e = fp.env;
+const SAL_M = 34, salan = new Vector4(), ruzgar = new Vector4(WIND_X, WIND_Z, 0.5, 0), U_SAL = { value: salan }, U_RUZ = { value: ruzgar };      // kameranın yeri, salınımın sınırı (m; 0 kapalı) · rüzgârın yönü, gücü, saat (sn)
+function readEnv(renderer, scene, camera) {
+  const e = fp.env, m = camera.matrixWorld.elements;
+  salan.set(m[12], m[13], m[14], renderer.shadowMap.enabled ? SAL_M : 0);
+  ruzgar.z = 0.25 + 0.95 * e.wind; ruzgar.w = fp.now / 1000 % 3600;
   env[0] = e.night; env[1] = e.snow; env[2] = e.rain; env[3] = Math.max(MUD[e.season] ?? 0.5, e.rain);
 }
 
 /** Yetenek altındaki birimlerin kendi ışıması. Yazan: vfx_isaret.js. v: birim başına (x, z, şiddet 0..1, tür × 2 + evre): tür 0 nara (omuz zırhı ve
  *  silah kor gibi ısınır), 1 sancak (ayaktan omuza yükselen altın ışık). n = 0 iken köşe başına tek karşılaştırmadır; ek çizim çağrısı yoktur */
 export const SICAK_EN = 24, sicak = { n: { value: 0 }, t: { value: 0.1 }, v: { value: new Float32Array(SICAK_EN * 4) } };
+
+// ---- Gövde ekleri: kemik başına paylar [öne ve yana yatma, omuz bakışı, baş bakışı, salınan kumaş]. Kemik sırası pakettekiyle aynıdır (asker.py AD, at.py AAD, kurt.py KEMIK).
+// Atta yatma payı eksidir: boyun kendi ekleminden eğilir. Kumaş: 1'e kadar kuyruk ve örtü, eksi = pelerin (boyu yükseklikten).
+const ikiz = (a, t) => a.map((k) => k + t);
+const KOL = ['cl', 'omz', 'sh', 'el', 'tw', 'wr', 'esya', 'kalkan', 'hip', 'kn', 'an', 'toe'], ONB = ['fs', 'fe', 'fk', 'ff', 'fh', 'hh', 'hs', 'hk', 'hf', 'ht', 'oF', 'oB'], KURB = ['fs', 'fe', 'fk', 'ff', 'hh', 'hs', 'hk', 'hf', 'ku_'];
+const INSAN = ['root', 'pelvis', 'spine', 'spine2', 'cape', 'neck', 'head', 'migfer', ...ikiz(KOL, 'R'), ...ikiz(KOL, 'L')];
+const UST = [1, 0.28, 0, 0], BAS = [1, 0.28, 0.72, 0], KOL_EK = Object.fromEntries(KOL.slice(0, 8).flatMap((k) => [[k + 'R', UST], [k + 'L', UST]]));
+const INSAN_EK = { pelvis: [0.15, 0, 0, 0], spine: [0.55, 0.12, 0, 0], spine2: UST, cape: [1, 0.28, 0, -1], neck: [1, 0.28, 0.35, 0], head: BAS, migfer: BAS, ...KOL_EK, kiris: UST, ok: UST, pel2: [1, 0.28, 0, -1], dizgin: UST };
+// Eklem yerleri [x, y, z, kemik], modelin kendi ölçüsünde (m); boyun: ölçeği bulmak için boyun kesiğinin yüksekliği; pay: [yana yatma, bütün gövdenin yana yatması, bakış dengesi]
+const AILE = [
+  { kemik: [...INSAN, 'kiris', 'ok'], ek: INSAN_EK, bel: [0, 1.03, 0.005, 1], ense: [0, 1.455, 0.018, 3], at: [0, 0, 0, 0], boyun: 1.485, pay: [1, 0, 0.45], kuyruk: 99, tug: 1 },
+  { kemik: [...INSAN, 'pel2', 'dizgin', 'at', 'ato', 'ata', 'b1', 'b2', 'kafa', 'k1', 'k2', 'k3', ...ikiz(ONB, 'R'), ...ikiz(ONB, 'L')], bel: [0, 1.03, 0.005, 1], ense: [0, 1.455, 0.018, 3], at: [0, 1.36, -0.46, 35], boyun: 1.485, pay: [0.45, 0.55, 0.45], kuyruk: 40, tug: 1,
+    ek: { ...INSAN_EK, b1: [-0.4, 0, 0, 0], b2: [-0.5, 0, 0, 0], kafa: [-0.5, 0, 0, 0], k1: [0, 0, 0, 0.25], k2: [0, 0, 0, 0.6], k3: [0, 0, 0, 1], oFR: [0, 0, 0, 0.6], oFL: [0, 0, 0, 0.6], oBR: [0, 0, 0, 0.6], oBL: [0, 0, 0, 0.6] } },
+  { kemik: ['ku', 'kuo', 'kua', 'n1', 'n2', 'bas', 'cene', 't1', 't2', 't3', ...ikiz(KURB, 'R'), ...ikiz(KURB, 'L')], bel: [0, 0.70, -0.33, 1], ense: [0, 0.885, -0.60, 4], at: [0, 0, 0, 0], boyun: 0.8, pay: [0.4, 0.6, 0.4], kuyruk: 7, tug: 0,
+    ek: { n1: [0.35, 0.2, 0, 0], n2: [0.7, 0.4, 0, 0], bas: [0.7, 0.4, 0.6, 0], cene: [0.7, 0.4, 0.6, 0], ku_R: [0.7, 0.4, 0.6, 0], ku_L: [0.7, 0.4, 0.6, 0], t1: [0, 0, 0, 0.2], t2: [0, 0, 0, 0.5], t3: [0, 0, 0, 0.8] } },
+];
+const EK_N = 67;
+/** Paketin kemik sayısından ailenin payları; tanınmayan iskelette hepsi 0 kalır, ekler etkisizdir */
+function govdeEk(u, B, neckY) {
+  const a = AILE.find((f) => f.kemik.length === B), pay = new Float32Array(EK_N * 4), k = a ? neckY / a.boyun : 1;
+  const yer = (e) => new Vector4(e[0] * k, e[1] * k, e[2] * k, e[3]);
+  if (a) a.kemik.forEach((ad, i) => pay.set(a.ek[ad] || [0, 0, 0, 0], i * 4));
+  u.uEk = { value: pay }; u.uEkP = { value: a ? [yer(a.bel), yer(a.ense), yer(a.at)] : [new Vector4(), new Vector4(), new Vector4()] };
+  u.uEkG = { value: a ? new Vector4(...a.pay, k) : new Vector4(0, 0, 0, 1) }; u.uEkS = { value: new Vector2(a ? a.kuyruk : 99, a ? a.tug : 0) };
+  u.uSal = U_SAL; u.uRuz = U_RUZ;
+}
+
+// Sahibin takımı: [başlık, seyrek ikinci başlık, gövde, silah, kalkan] (anlamları piyade.py CESIT'te; üç türde de uyumlu birleşimler).
+// Armalı üstlük (0): burunluk, kukuleta, siperli ya da demir şapka, kova. Ceket ve göğüslük (1): dövme miğfer, takke, demir şapka, açık yüzlü
+const TAKIM = [[0, 2, 0, 0, 0], [0, 2, 1, 1, 1], [1, 0, 0, 0, 2], [2, 0, 1, 2, 1], [1, 2, 0, 2, 0], [2, 0, 1, 0, 1], [0, 1, 0, 1, 2], [0, 2, 1, 0, 0]];
+const TAKIM_KOD = TAKIM.map((t) => t.reduce((s, v, i) => s | v << (i * 2), 0));
 
 export const VERT_PARS = /* glsl */`
 uniform int uSicN; uniform vec4 uSic[${SICAK_EN}]; varying vec3 vSic;      // şiddet, tür × 2 + evre, binicinin parçası mı (at değil)
@@ -34,7 +72,7 @@ vec2 sicakBu(vec2 w) {
   if (uSicN > 0) for (int i = 0; i < ${SICAK_EN}; i++) { if (i >= uSicN) break; vec2 d = uSic[i].xy - w; if (dot(d, d) < 0.03) s = uSic[i].zw; }
   return s;
 }
-attribute vec4 aPos, aNrm, aCol, i0, i1, i2, i3;
+attribute vec4 aPos, aNrm, aCol, i0, i1, i2, i3, i4;
 uniform float uArmB; uniform float uDon;                                        // atın donu; eksi: birimin tohumundan
 uniform sampler2D uBones; uniform float uExt;
 uniform vec2 uHeadB; uniform vec3 uNeck, uHeadAt;          // baş kemikleri, boyun kesiği, kopan başın ortası (dinlenme uzayı)
@@ -55,6 +93,59 @@ void blend(int b, out vec4 m0, out vec4 m1, out vec4 m2) {
   pose(i1.xyz, b, m0, m1, m2);
   if (i1.w > 0.0) { vec4 n0, n1, n2; pose(i2.xyz, b, n0, n1, n2); m0 = mix(m0, n0, i1.w); m1 = mix(m1, n1, i1.w); m2 = mix(m2, n2, i1.w); }
 }
+uniform vec4 uEk[${EK_N}], uEkP[3], uEkG, uSal, uRuz; uniform vec2 uEkS;      // paylar; bel, ense, at boynu; [yana, bütün gövde, bakış dengesi, ölçek]; kamera ve sınır; rüzgâr; [ilk kuyruk kemiği, tuğ var mı]
+const int TAKIM[8] = int[8](${TAKIM_KOD.join(', ')});
+vec2 ekDon(vec2 a, vec2 cs) { return vec2(a.x * cs.x + a.y * cs.y, a.y * cs.x - a.x * cs.y); }
+vec3 ekYer(vec4 e) { vec4 a, b, c, p = vec4(e.xyz, 1.0); blend(int(e.w + 0.5) * 3, a, b, c); return vec3(dot(a, p), dot(b, p), dot(c, p)); }
+vec2 ekAci(float a) { return vec2(cos(a), sin(a)); }
+
+/** Kumaş, kuyruk, tuğ ve nefes. W: köşenin payları, r: dinlenme yeri (modelin kendi ölçüsünde, m), kod: zırh çeşidi, b: baskın kemik */
+void salla(inout vec3 q, inout vec3 n, vec4 W, vec3 r, int kod, int b, vec4 m0, vec4 m1, vec4 m2, float gor) {
+  vec3 D = vec3(0.0); float A = 0.0, t = 0.0, yan = 0.45, perde = 0.0;
+  bool etek = kod > 7 && kod < 16 && r.y < 0.95 && r.y > 0.5;
+  if (W.w < -0.01) { t = clamp((1.42 - r.y) / 0.95, 0.0, 1.0); A = -W.w * t * t * 0.085; D = vec3(0.0, 0.0, 1.0); perde = 1.0; }                    // pelerin
+  else if (W.w > 0.01) {
+    t = W.w; A = W.w * 0.055;
+    if (float(b) > uEkS.x - 0.5 && float(b) < uEkS.x + 2.5) { D = vec3(1.0, 0.0, 0.0); yan = 0.0; perde = 0.8; }                                      // kuyruk
+    else { t = clamp((1.20 - r.y) / 0.45, 0.0, 1.0); A *= t; D = vec3(sign(r.x) * smoothstep(0.04, 0.16, abs(r.x)), 0.0, 0.0); }                        // at örtüsünün eteği
+  } else if (etek) { t = (0.95 - r.y) / 0.34; A = t * t * 0.022; D = vec3(r.x, 0.0, r.z) / max(length(r.xz), 0.05); }                                   // üstlüğün ucu
+  else if (uEkS.y > 0.5 && W.z > 0.3 && r.z > 0.03) { t = smoothstep(0.20, 0.33, distance(r * uEkG.w, uHeadAt) / uEkG.w); A = t * 0.030; D = vec3(0.8, 0.0, 0.6); yan = 0.0; perde = 0.35; }      // tuğ
+  if (A > 0.0002) {
+    // Esinti dünyada yürür: yan yana duranların kumaşı aynı dalgayı sırayla alır. Koşu, tırıs ve yatma kumaşın kendi pozundan okunur
+    float ruz = uRuz.z * (0.45 + 0.55 * sin(uRuz.w * 0.9 - dot(i0.xz, uRuz.xy) * 0.35)), hiz = min(1.0, abs(m2.y) * 1.5 + (abs(i4.x) + abs(i4.y)) * 1.6);
+    float o = max(uSeed, 0.0) * 2.4 - dot(i0.xz, uRuz.xy) * 0.35, f1 = uRuz.w * 2.3 + o - t * 2.6 + r.x * 3.0, f2 = uRuz.w * 8.5 + o * 3.0 - t * 4.4 + r.x * 6.0;
+    float g = A * gor * (0.28 * ruz + 1.05 * hiz), s = mix(sin(f1), sin(f2), hiz), e = g * (1.0 - yan) * mix(cos(f1) * 2.6, cos(f2) * 4.4, hiz);
+    vec3 Dp = vec3(dot(m0.xyz, D), dot(m1.xyz, D), dot(m2.xyz, D)), Yp = vec3(m0.y, m1.y, m2.y);
+    float si = sin(i0.w), ko = cos(i0.w); vec2 w = vec2(ko * uRuz.x - si * uRuz.y, si * uRuz.x + ko * uRuz.y);      // rüzgâr askerin kendi yönüne göre
+    q += uEkG.w * (Dp * g * (yan + (1.0 - yan) * s) + vec3(w.x - i4.y * 1.5, 0.0, max(w.y, -0.12) + max(i4.x, 0.0)) * A * gor * perde * 0.55 * ruz);
+    n -= Yp * dot(n, Dp) * e * 1.6;                          // dalganın yamacı ışığı da kırar
+  }
+  if (W.y > 0.2 && abs(r.x) < 0.21) {                        // nefes: göğüs kafesi, kollar yerinde kalır
+    float g = smoothstep(1.05, 1.22, r.y) * smoothstep(1.46, 1.34, r.y) * smoothstep(0.21, 0.15, abs(r.x)) * gor;
+    q += vec3(m0.y * 0.3 - m0.z, m1.y * 0.3 - m1.z, m2.y * 0.3 - m2.z) * g * 0.0045 * uEkG.w * (0.5 + 0.5 * sin(uRuz.w * 1.75 + uSeed * 6.3));
+  }
+}
+
+/** Yatma, bakış ve sarsıntı (i4). Ayak yerinde kalır; bel üstü tek parça döner, silah ve kalkan elden kopmaz */
+void egil(inout vec3 q, inout vec3 n, vec4 W, float at) {
+  float x = i4.x - 0.16 * i4.w, y = i4.y * uEkG.x + 0.05 * i4.w * sin(i4.w * 21.0);      // sarsıntı sönerken evresi de kendisidir: 1'den 0'a üç titreyiş
+  vec2 c;
+  if (W.z > 0.001) {                                         // baş ensenin üstünde döner; gövde yatınca bakış ufukta kalır
+    vec3 p = ekYer(uEkP[1]); q -= p;
+    c = ekAci(W.z * i4.z); q.xz = ekDon(q.xz, c); n.xz = ekDon(n.xz, c);
+    c = ekAci(W.z * (0.26 * i4.w - uEkG.z * i4.x)); q.yz = ekDon(q.yz, c); n.yz = ekDon(n.yz, c);
+    q += p;
+  }
+  if (W.x > 0.001) {
+    vec3 p = ekYer(uEkP[0]); q -= p;
+    c = ekAci(W.y * i4.z); q.xz = ekDon(q.xz, c); n.xz = ekDon(n.xz, c);
+    c = ekAci(W.x * x); q.yz = ekDon(q.yz, c); n.yz = ekDon(n.yz, c);
+    c = ekAci(W.x * y); q.xy = ekDon(q.xy, c); n.xy = ekDon(n.xy, c);
+    q += p;
+  }
+  if (at > 0.001) { vec3 p = ekYer(uEkP[2]); c = ekAci(at * x); q.yz = ekDon(q.yz - p.yz, c) + p.yz; n.yz = ekDon(n.yz, c); }      // atın boynu
+  if (uEkG.y > 0.0) { c = ekAci(uEkG.y * i4.y); q.xy = ekDon(q.xy, c); n.xy = ekDon(n.xy, c); }                                     // at ve kurt dönüşe bütün gövdeyle yatar
+}
 float headBone(float b) { return abs(b - uHeadB.x) < 0.5 || abs(b - uHeadB.y) < 0.5 ? 1.0 : 0.0; }
 void unitSkin(out vec3 pos, out vec3 nrm) {
   // Durum: tohum, darbe parlaması, kopma (0 yok, 1 başsız gövde, 2 yalnız baş)
@@ -68,8 +159,8 @@ void unitSkin(out vec3 pos, out vec3 nrm) {
   uBone = int(aPos.w * 32767.0 + 0.5);
   int kod = uBone >> 8; uBone &= 255;                      // üst bitler: zırh çeşidi (art/gorsel/piyade.py CESIT); birimin giymediği parça çizilmez
   if (kod > 0) {
-    float t = max(uSeed, 0.0);
-    int g = kod >> 3, sec = g == 0 ? int(fract(t * 23.3 + 0.17) * 2.999) : g == 1 ? int(fract(t * 61.7 + 0.31) * 2.0) : g == 2 ? int(fract(t * 97.1 + 0.53) * 2.999) : int(fract(t * 43.9 + 0.71) * 2.999);      // başlık · gövde · silah · kalkan
+    int g = kod >> 3, k = TAKIM[int(fract(dot(i3.rgb, vec3(25.1, 5.3, 28.2))) * 7.999)];      // sekiz krallık renginin her biri başka satıra düşer
+    int sec = g == 0 ? (fract(max(uSeed, 0.0) * 23.3 + 0.17) < 0.14 ? k >> 2 : k) & 3 : (k >> (g * 2 + 2)) & 3;      // başlık (~%14'ü ikincisini giyer) · gövde · silah · kalkan
     if ((((kod & 7) >> sec) & 1) == 0) { pos = i0.xyz; nrm = vec3(0.0, 1.0, 0.0); uTall = vCut = 0.0; return; }
   }
 #ifdef UNIT_SKIN
@@ -105,6 +196,20 @@ void unitSkin(out vec3 pos, out vec3 nrm) {
   }
   vec3 q = vec3(dot(m0, p), dot(m1, p), dot(m2, p)), n = vec3(dot(m0.xyz, nr), dot(m1.xyz, nr), dot(m2.xyz, nr));
   uTall = q.y;
+  // Ekler. Hepsi 0 ve salınım kapalıyken köşe hiç değişmez
+  bool ek = abs(i4.x) + abs(i4.y) + abs(i4.z) + abs(i4.w) > 1e-4;
+  float gor = uSal.w > 0.0 && abs(i3.w - floor((i3.w + 2.0) * 0.25) * 4.0) > 0.01 ? smoothstep(uSal.w, uSal.w * 0.7, distance(i0.xyz, uSal.xyz)) : 0.0;      // kenar ışığı 0: ölü
+  if (ek || gor > 0.0) {
+    vec4 W = vec4(0.0); float at = 0.0;
+#ifdef UNIT_SKIN
+    for (int i = 0; i < 4; i++) { if (aWgt[i] < 0.004) break; vec4 e = uEk[int(aBnd[i] + 0.5)] * aWgt[i]; at -= min(e.x, 0.0); e.x = max(e.x, 0.0); W += e; }
+    int bas = int(aBnd.x + 0.5);
+#else
+    int bas = uBone; W = uEk[bas]; at = max(-W.x, 0.0); W.x = max(W.x, 0.0);
+#endif
+    if (gor > 0.0) salla(q, n, W, rest / uEkG.w, kod, bas, m0, m1, m2, gor);
+    if (ek) egil(q, n, W, at);
+  }
   if (uSeed >= 0.0) q *= 1.0 + vec3(0.10, 0.085, 0.08) * fract(uSeed * vec3(3.77, 7.13, 5.31) + vec3(0.4, 0.1, 0.7));   // omuz, boy, gövde; hep ≥ 1: tohumsuz gölge ağı askerin dışına taşıp onu karartmasın
   float s = sin(i0.w), k = cos(i0.w);
   pos = vec3(k * q.x + s * q.z, q.y, k * q.z - s * q.x) + i0.xyz;
@@ -165,12 +270,12 @@ vec3 uc = mix(pow((aCol.rgb + 0.055) / 1.055, vec3(2.4)), aCol.rgb / 12.92, vec3
   if (uSeed >= 0.0) {
     vec3 h = fract(uSeed * vec3(11.3, 17.9, 29.7) + UNIT_PART * vec3(0.377, 0.0, 0.0));     // x: parça parça (tüy, pelerin, kalkan ayrı ton)
     if (UIS(r, 0.86)) {                                    // kumaş: güneşte solmuş ya da yeni boyanmış
-      uc *= 0.80 + 0.36 * h.x;
-      uc = mix(uc, vec3(dot(uc, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.08, 1.0, 0.9), 0.16 * h.y);
-    } else if (UIS(r, 0.62) || UIS(r, 0.74)) uc *= mix(vec3(0.72, 0.68, 0.62), vec3(1.22, 1.12, 1.0), h.y);
+      uc *= 0.90 + 0.16 * h.x;
+      uc = mix(uc, vec3(dot(uc, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.08, 1.0, 0.9), 0.08 * h.y);
+    } else if (UIS(r, 0.62) || UIS(r, 0.74)) uc *= mix(vec3(0.85, 0.80, 0.72), vec3(1.09, 1.00, 0.90), h.y);
     else if (UIS(r, 0.70)) uc *= h.y < 0.4 ? vec3(0.75) : h.y < 0.65 ? vec3(1.7, 1.25, 0.9) : h.y < 0.88 ? vec3(2.6, 2.3, 1.9) : vec3(3.6, 4.6, 6.6);   // sakal: koyu, kızıl, kumral, kır
     else if (UIS(r, 0.55)) uc = uCoat(uc, uDon < 0.0 ? h.z : uDon, 1.0);
-    else if (aCol.w > 0.5) uc *= 0.84 + 0.22 * h.y;
+    else if (aCol.w > 0.5) uc *= 0.90 + 0.10 * h.y;
   }
   vUCol = uc; vUMat = vec4(r, aCol.w, team, max(uSeed, 0.0));
   vUFx = vec4(uCast > 1.5 ? fract(uCast) / 0.99 : uCast, uRimV, uTall, team > 0.5 ? (uPid + 0.1 * uPk) * (float(uBone) < uArmB ? 1.0 : -1.0) : 0.0);
@@ -232,7 +337,7 @@ float uDist = length(vViewPosition), uRgh = vUMat.x, uMet = vUMat.y, uH = 0.0;
     else c *= 1.0 + 0.08 * (n - 0.5) * fine;
   }
   // Yağmur koyulaştırır ve parlatır; çamur ayaktan yukarı tırmanır; kar yukarı bakan yüzeyde birikir
-  float wet = uEnvU.z, who = 0.55 + 0.45 * fract(vUMat.w * 23.7), up = dot(uGn, viewMatrix[1].xyz);
+  float wet = uEnvU.z, who = 0.66 + 0.24 * fract(vUMat.w * 23.7), up = dot(uGn, viewMatrix[1].xyz);
   c *= 1.0 - 0.24 * wet * (1.0 - uMet);
   uRgh = mix(uRgh, uRgh * 0.55, wet * (1.0 - uMet) * 0.8);
   float mud = uEnvU.w * who * smoothstep(0.30, 0.0, vUFx.z + (spot - 0.5) * 0.30) * 0.85;
@@ -264,11 +369,11 @@ float uRgh = uOrm.g, uMet = uOrm.b;
 {
   uTm *= uTm * 1.6;
   vec3 h = fract(vUMat.w * vec3(11.3, 17.9, 29.7)), c = uCoat(diffuseColor.rgb, vUMat.z, vUMat.y), at = vULoc + vUMat.w * 7.0;
-  c *= vUMat.w > 0.0 ? mix(mix(vec3(0.82, 0.79, 0.74), vec3(1.14, 1.08, 1.0), h.y), vec3(0.88 + 0.18 * h.y), uMet) : vec3(1.0);
-  if (uTm > 0.004) c += vUCol * uTm * uTone(vULoc, vULn, vUFx.w) * (0.82 + 0.30 * h.x);
+  c *= vUMat.w > 0.0 ? mix(mix(vec3(0.91, 0.87, 0.81), vec3(1.05, 1.00, 0.93), h.y), vec3(0.93 + 0.08 * h.y), uMet) : vec3(1.0);
+  if (uTm > 0.004) c += vUCol * uTm * uTone(vULoc, vULn, vUFx.w) * (0.91 + 0.12 * h.x);
   c = min(c * (1.0 + 0.32 * uMet), vec3(0.96));
   float spot = uDist < 30.0 ? uNoise(at * 21.0) : 0.5, n = uDist < 12.0 ? uNoise(at * 95.0) : 0.5;
-  float wet = uEnvU.z, who = 0.55 + 0.45 * fract(vUMat.w * 23.7), up = dot(uGn, viewMatrix[1].xyz);
+  float wet = uEnvU.z, who = 0.66 + 0.24 * fract(vUMat.w * 23.7), up = dot(uGn, viewMatrix[1].xyz);
   c *= 1.0 - 0.24 * wet * (1.0 - uMet);
   uRgh = mix(uRgh, uRgh * 0.55, wet * (1.0 - uMet) * 0.8);
   float mud = uEnvU.w * who * smoothstep(0.30, 0.0, vUFx.z + (spot - 0.5) * 0.30) * 0.85;
@@ -340,6 +445,7 @@ export function patch(mat, bones, ext, lit, skin = null) {
     s.uniforms.uNeck = { value: skin ? skin.neck : [0, 0, 0] };
     s.uniforms.uHeadAt = { value: skin ? skin.headAt : [0, 0, 0] };
     s.uniforms.uDon = { value: skin?.don ?? -1 };
+    govdeEk(s.uniforms, bones.image.width / 3, skin ? skin.neck[1] : 0);
     s.uniforms.uSicN = sicak.n; s.uniforms.uSicT = sicak.t; s.uniforms.uSic = sicak.v;
     s.uniforms.uArmB = { value: skin?.arms ? skin.arms[0].w : 999 };
     const fur = near && skin.fur ? '#define UNIT_FUR\n' : '';
