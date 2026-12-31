@@ -1,11 +1,11 @@
 # Açılış filmi v5 — son işlem (doğrusal ışıkta): toz, nefes ve sis zerreleri (derinliğe göre), güneş huzmesi, mercek yansıması, ışık taşması, hafif gren; AgX tablosu.
 #   python art/intro/v5/isle.py resim <kare.npz …> [cik=klasör] [en=960] [gpu=1]        → PNG (gözden geçirme ve kahraman görsel)
-#   python art/intro/v5/isle.py film <çıktı.mkv> [gpu=1] [bas=0] [son=223]              → 10 bit ana kopya (x265 kayıpsıza yakın)
+#   python art/intro/v5/isle.py film <çıktı.mkv> [gpu=1] [bas=0] [son=259]              → 10 bit ana kopya (x265 kayıpsıza yakın)
 # gpu=1 yalnız gpu_kilit.py altında kullanılır.
 import os, sys, math, subprocess, time
 import numpy as np, torch, torch.nn.functional as F
 GEC = os.path.join(os.environ['LOCALAPPDATA'], 'Temp', 'intro_v5'); GUNES_AZ, GUNES_EL = -4.0, 8.5; ALT, UST = -12.47393, 6.5
-BAS = {1: 0, 2: 50, 3: 106, 4: 158}; TOPLAM = 224; D = 'cpu'; UZAK = 9000.
+BAS = {1: 0, 2: 50, 3: 106, 4: 194}; TOPLAM = 260; D = 'cpu'; UZAK = 9000.
 GUN = np.array((math.cos(math.radians(GUNES_EL)) * math.sin(math.radians(GUNES_AZ)), math.cos(math.radians(GUNES_EL)) * math.cos(math.radians(GUNES_AZ)), math.sin(math.radians(GUNES_EL))))
 ss = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((np.asarray(x, float) - a) / (b - a), 0, 1)); T = lambda a: torch.tensor(np.asarray(a, np.float32), device=D)
 cekim = lambda f: 4 if f >= BAS[4] else 3 if f >= BAS[3] else 2 if f >= BAS[2] else 1
@@ -132,7 +132,9 @@ def ozel2(x, z, B, k):          # nallardan kalkan toz ve çamur buğusu, ardı 
 
 def ozel3(x, z, B, k):          # savaş alanının tozu, sis gibi alçak buğu ve darbedeki toz
     o = olay(3); t = float(o['zaman'][k]) / 24; r = np.random.default_rng(11); m = 150; P = np.stack([r.uniform(-9, 9, m) + .5 * t, r.uniform(7.2, 19, m), .15 + 1.0 * r.random(m) ** 1.6], -1); R = r.uniform(.55, 1.6, m); Op = r.uniform(.03, .13, m); q = r.normal(0, 1, (70, 3)); hz = t - r.uniform(0, 1.3, 70); a = t - hz; P2 = np.stack([float(o['hx']) + q[:, 0] * .7, float(o['hy'][k]) + a * 8.0 + q[:, 1] * .35, .2 + .5 * np.abs(q[:, 2]) * np.minimum(a * 2, 1)], -1); R2 = .22 + .75 * np.sqrt(a); O2 = .20 * np.clip(a / .1, 0, 1) * (1 - a / 1.3)
-    ta = t - float(o['tv']) / 24; n = 26; q = np.random.default_rng(4).normal(0, 1, (n, 3)); q /= np.linalg.norm(q, axis=1)[:, None]; P3 = o['degme'] + q * (.05 + .34 * (1 - math.exp(-max(ta, 0) * 9))) if ta > 0 else np.zeros((n, 3)); O3 = np.full(n, .16 * math.exp(-max(ta, 0) * 3.4) if ta > 0 else 0); P = np.concatenate([P, P2, P3]); R = np.concatenate([R, R2, np.full(n, .06 + .20 * (1 - math.exp(-max(ta, 0) * 7)))]); Op = np.concatenate([Op, O2, O3])
+    n = 26; P3, R3, O3 = [], [], []          # her darbede kalkandan kalkan toz
+    for i, (dg, tv) in enumerate(zip(o['degme'].reshape(-1, 3), np.atleast_1d(o['tv']))): ta = t - float(tv) / 24; q = np.random.default_rng(4 + i).normal(0, 1, (n, 3)); q /= np.linalg.norm(q, axis=1)[:, None]; P3.append(dg + q * (.05 + .34 * (1 - math.exp(-max(ta, 0) * 9))) if ta > 0 else np.zeros((n, 3))); O3.append(np.full(n, .16 * math.exp(-max(ta, 0) * 3.4) if ta > 0 else 0)); R3.append(np.full(n, .06 + .20 * (1 - math.exp(-max(ta, 0) * 7))))
+    P3, R3, O3 = map(np.concatenate, (P3, R3, O3)); P = np.concatenate([P, P2, P3]); R = np.concatenate([R, R2, R3]); Op = np.concatenate([Op, O2, O3])
     ac = np.clip((P - B.p) @ GUN / np.linalg.norm(P - B.p, axis=1), 0, 1)[:, None]; C = np.array([.26, .21, .17]) + np.array([1.05, .62, .32]) * ac ** 6; x = zerre(x, z, B, P, R, Op, C, 1.0, 12, .4, .9, .9, 1.1); return havadaki(x, z, B, 23, 420, 5., t * 24, [.85, .52, .25], .0028)
 
 

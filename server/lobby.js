@@ -315,6 +315,21 @@ class Lobby {
     this.changed();
   }
 
+  /** Bağlantısı kopan üye süre içinde dönmezse odadan düşer */
+  _kopukSay(m) {
+    const { token } = m;
+    clearTimeout(m._graceT);
+    m._graceT = setTimeout(() => {
+      m._graceT = null;
+      if (this.members.get(token) !== m || m.connected) return;
+      if (token === this.hostToken && this.members.size > 1) this._transferHost('disconnect');
+      // Maç sonu ekranında bağlantısı kopan oyuncu da düşer: hayalet üye yüzünden oda 'dolu/açık' görünmesin
+      if (this.state === 'lobby' || this.state === 'ended') this.leave(token, 'timeout');
+      else this.changed();
+    }, token === this.hostToken ? LOBBY_CFG.hostGraceMs : LOBBY_CFG.memberGraceMs);
+    m._graceT.unref?.();
+  }
+
   onDisconnect(token, socketId = null) {
     const m = this.members.get(token);
     if (!m) return;
@@ -324,16 +339,7 @@ class Lobby {
     if (this.state === 'lobby' || this.state === 'countdown' || this.state === 'ended') {
       m.ready = false;
       if (this.state === 'countdown') this._abortCountdown();
-      const grace = token === this.hostToken ? LOBBY_CFG.hostGraceMs : LOBBY_CFG.memberGraceMs;
-      m._graceT = setTimeout(() => {
-        m._graceT = null;
-        if (this.members.get(token) !== m || m.connected) return;
-        if (token === this.hostToken && this.members.size > 1) this._transferHost('disconnect');
-        // Maç sonu ekranında bağlantısı kopan oyuncu da düşer: hayalet üye yüzünden oda 'dolu/açık' görünmesin
-        if (this.state === 'lobby' || this.state === 'ended') this.leave(token, 'timeout');
-        else this.changed();
-      }, grace);
-      m._graceT.unref?.();
+      this._kopukSay(m);
     }
     if (this.state === 'running' && this.continent) {
       const pid = this.continent.tokenToPlayerId.get(token);
@@ -561,6 +567,8 @@ class Lobby {
     this.state = 'ended';
     this.endsAt = 0;
     for (const m of this.members.values()) { m.ready = false; m.inResults = true; m.locked = false; }
+    // Maç içinde kopup dönmeyenin süresi şimdi başlar: hayalet kalırsa oda bir daha başlayamaz
+    for (const m of this.members.values()) if (!m.connected) this._kopukSay(m);
     this._setTimer('ended', LOBBY_CFG.endedTtlMs, () => { if (this.state === 'ended') this.manager.remove(this); });
     this.changed();
   }

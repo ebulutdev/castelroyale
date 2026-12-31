@@ -152,3 +152,13 @@ test('formasyon yuvaları üst üste binmez', () => {
   }
   w.done();
 });
+
+test('aynı asker emirde binlerce kez yazılsa da bir kez sayılır', () => {
+  const w = makeWorld(); const { c, A } = w;
+  const g = strip(c, 120), u = spawn(c, A, 'soldier', ...g.p(20)), [wx, wy] = g.p(100);
+  const t0 = performance.now();
+  const r = c.handleCommandUnits(A.id, { unitIds: Array(40000).fill(u.id), wx, wy });
+  assert.ok(!r.error, r.error);
+  assert.ok(performance.now() - t0 < 1000, 'sunucu kilitlenmedi');
+  w.done();
+});

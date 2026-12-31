@@ -20,6 +20,7 @@ import { TIERS, getSavedProfile } from '../perf.js';
 import { fp } from './state.js';
 import { hypot, clamp } from './mathpool.js';
 import { nextFrame, slicer } from './jobs.js';
+import { seritle } from './pack.js';
 import { createSon, SON, sis as fpSis } from './son.js';
 
 // Ekran kartı ekseni. px: çizilecek en çok piksel; out: tuvalin en çok pikseli (altında son geçiş de sade); radius: gölge kutusunun yarı eni (m)
@@ -558,7 +559,7 @@ export function createStage({ hudParent }) {
     }
     addTex(scene.background); addTex(scene.environment);
     for (const t of texs) {
-      if (!lost && (t.image?.width || t.isDataTexture)) renderer.initTexture(t);
+      if (!lost && (t.image?.width || t.isDataTexture)) { if (visible) renderer.initTexture(t); else await seritle(renderer, t, () => !lost); }
       await breathe();
     }
     compileQuads();

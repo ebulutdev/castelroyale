@@ -1,6 +1,6 @@
 # Açılış filmi v5 — altın saat göğü (art/trailer/wyvern/gok.py yönteminden): güneş azimutu 0, yükseklik 8.5°. Sahne göğü istenen yöne döndürür.
 # Hacimsel kümülüs gökyüzü: 3B gürültü dokularıyla ışın yürütme → üst yarıküre panoraması (RGB: bulutun saçtığı ışık, A: geçirgenlik)
-#   python art/_tmp/canli/gpu_kilit.py 4 python art/intro/v5/gok5.py ÇIKTI.npy
+#   python art/_tmp/canli/gpu_kilit.py 4 python art/intro/v5/gok5.py ÇIKTI.npy          filmde kullanılan: z0=2400 z1=3300 ol=2600 es=.30 ac=.24 as=.60 ci=.45 tohum=11
 import sys, math
 import numpy as np, torch, torch.nn.functional as F
 dev = 'cuda'

@@ -35,7 +35,7 @@ const MIZRAK = { front: [224, 214, 377, 134], back: [239, 121, 397, 259], side: 
 const calm = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
 
 // KOR: yarığın ısısı nefes alır, p > 0 ise yol boyunca ileri akar; çevresindeki toprağı aydınlatır. OK: krallık renkli mine, üstünden yol yönünde ışık geçer
-const EK = { ad: 'Nisan', glsl: `if (bicim < 9.5) {
+export const EK = { ad: 'Nisan', glsl: `if (bicim < 9.5) {
     vec4 t = doku(vUv), n = nrm(vUv); vec3 r = t.rgb / max(t.a, 0.004), s; float al = t.a, hale = 0.0;
     vec2 yer = vYer.xy * vec2(0.014731, 0.020833);
     if (bicim < 8.5) {

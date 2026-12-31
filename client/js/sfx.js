@@ -38,7 +38,7 @@ const FP_MUSIC = 0.65;         // birinci şahısta müzik geri çekilir
 const DUCK = { attack: 0.55, victory: 0.35, defeat: 0.35, denCollapse: 0.7, wolfPackHowl: 0.7, doom: 0.45, quake: 0.7 };
 
 let ctx = null;
-let master = null, sfxBus = null, musicBus = null;
+let master = null, sfxBus = null, musicBus = null, fpBus = null;      // fpBus: komutan gözünün sesleri (fp/audio.js)
 let index = null;
 let indexPromise = null;
 const buffers = new Map();     // 'click_0' -> AudioBuffer
@@ -56,6 +56,15 @@ const prefs = (() => {
     return { muted: localStorage.getItem('ki_audio_muted') === '1', musicOff: localStorage.getItem('ki_music_off') === '1' };
   } catch { return { muted: false, musicOff: false }; }
 })();
+// Oyuncunun ses düzeyleri, 0..1 (1: oyunun kendi dengesi). efekt: savaş, ortam ve komutan gözünün bütün sesleri
+const DUZEY = { genel: 1, muzik: 1, efekt: 1 };
+try {
+  const k = JSON.parse(localStorage.getItem('ki_ses') || '{}');
+  for (const ad in DUZEY) if (Number.isFinite(k?.[ad])) DUZEY[ad] = Math.min(1, Math.max(0, k[ad]));
+} catch { /* bozuk ya da gizli pencere: tam düzey */ }
+/** Kulak sesi üstel duyar: sürgünün ortası yarı yükseklikte duyulsun */
+const kazanc = (ad) => DUZEY[ad] ** 2;
+const masterVol = () => (prefs.muted ? 0 : MASTER_VOL * kazanc('genel'));
 
 function ensureCtx() {
   if (typeof window === 'undefined') return null;
@@ -64,7 +73,10 @@ function ensureCtx() {
   if (!ctx) {
     ctx = new AC();
     master = ctx.createGain();
-    master.gain.value = prefs.muted ? 0 : MASTER_VOL;
+    master.gain.value = masterVol();
+    fpBus = ctx.createGain();
+    fpBus.gain.value = kazanc('efekt');
+    fpBus.connect(master);
     master.connect(ctx.destination);
 
     // Efekt yolu: tizleri yumuşat (6 kHz üstü), tepe noktalarını kibarca bastır
@@ -79,13 +91,13 @@ function ensureCtx() {
     comp.attack.value = 0.008;
     comp.release.value = 0.25;
     sfxBus = ctx.createGain();
-    sfxBus.gain.value = SFX_VOL;
+    sfxBus.gain.value = SFX_VOL * kazanc('efekt');
     sfxBus.connect(lp);
     lp.connect(comp);
     comp.connect(master);
 
     musicBus = ctx.createGain();
-    musicBus.gain.value = prefs.musicOff ? 0 : MUSIC_VOL;
+    musicBus.gain.value = prefs.musicOff ? 0 : musicVol();
     musicBus.connect(master);
 
     // Sekme gizlenince sesi durdur (mobilde pil, masaüstünde arka planda çalmasın)
@@ -204,7 +216,8 @@ function vurusSesleri() {
   });
 }
 
-const musicVol = () => MUSIC_VOL * (fpOn ? FP_MUSIC : 1);
+const musicVol = () => MUSIC_VOL * kazanc('muzik') * (fpOn ? FP_MUSIC : 1);
+const ambVol = () => (fpOn ? 0 : AMB_VOL * kazanc('efekt'));
 
 function duckMusic(amount, sec = 2.2) {
   if (!ctx || !musicBus || prefs.musicOff) return;
@@ -457,7 +470,7 @@ export function setSoundscape({ season = 'spring', progress = 0, night = 0, zoom
   scapeT = now;
   if (!ambBus) {
     ambBus = ctx.createGain();
-    ambBus.gain.value = fpOn ? 0 : AMB_VOL;
+    ambBus.gain.value = ambVol();
     ambBus.connect(master);
   }
   const t = now / 1000;
@@ -510,7 +523,7 @@ export function setSoundscape({ season = 'spring', progress = 0, night = 0, zoom
 /** Ortak ses bağlamı ve ana çıkış (ses ayarı bu çıkışta uygulanır); ses yoksa null */
 export function fpCore() {
   const ac = ensureCtx();
-  return ac && { ac, out: master };
+  return ac && { ac, out: fpBus };
 }
 export const isMuted = () => prefs.muted;
 
@@ -540,7 +553,7 @@ export function setFpAudio(on) {
     g.setValueAtTime(g.value, t);
     g.linearRampToValueAtTime(v, t + sec);
   };
-  ramp(ambBus, on ? 0 : AMB_VOL);
+  ramp(ambBus, ambVol());
   if (!prefs.musicOff) ramp(musicBus, musicVol());
 }
 
@@ -561,7 +574,22 @@ export function unlockAudio() {
 export function setMuted(m) {
   prefs.muted = !!m;
   try { localStorage.setItem('ki_audio_muted', m ? '1' : '0'); } catch { /* yok */ }
-  if (master && ctx) master.gain.setTargetAtTime(m ? 0 : MASTER_VOL, ctx.currentTime, 0.08);
+  if (master && ctx) master.gain.setTargetAtTime(masterVol(), ctx.currentTime, 0.08);
+}
+
+/** Ayarlar için: { acik, genel, muzik, efekt } */
+export const sesAyari = () => ({ acik: !prefs.muted, ...DUZEY, muzik: prefs.musicOff ? 0 : DUZEY.muzik });
+/** Ayarlar için: ad = 'genel' | 'muzik' | 'efekt', v 0..1. Hemen duyulur, bu cihazda saklanır */
+export function setVolume(ad, v) {
+  if (!(ad in DUZEY) || !Number.isFinite(+v)) return;
+  DUZEY[ad] = Math.min(1, Math.max(0, +v));
+  try { localStorage.setItem('ki_ses', JSON.stringify(DUZEY)); } catch { /* yok */ }
+  if (ad === 'muzik' && prefs.musicOff === DUZEY.muzik > 0) { setMusicEnabled(DUZEY.muzik > 0); return; }
+  if (!ctx) return;
+  const ayarla = (bus, x) => { if (!bus) return; bus.gain.cancelScheduledValues(ctx.currentTime); bus.gain.setTargetAtTime(x, ctx.currentTime, 0.04); };
+  if (ad === 'genel') ayarla(master, masterVol());
+  else if (ad === 'muzik') ayarla(musicBus, prefs.musicOff ? 0 : musicVol());
+  else { ayarla(sfxBus, SFX_VOL * kazanc('efekt')); ayarla(ambBus, ambVol()); ayarla(fpBus, kazanc('efekt')); }
 }
 
 /** Ayarlar için: yalnız müzik kapalı / açık */

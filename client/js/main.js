@@ -3,7 +3,7 @@ import { SERVER_URL } from './config.js';
 import { WORLD_SCALE } from './scene/base.js';
 import { receiveState } from './netState.js';
 import { store } from './store.js';
-import { isit, ilkBoya, phaserBetigi, kare, ilerle, perdeAc, perdeHata, sadeAyarla, girisHazirla, ondenIsit, isitmaBitti, modulIndir, onYukle } from './acilis.js';
+import { isit, ilkBoya, phaserBetigi, kare, ilerle, perdeAc, perdeHata, sadeAyarla, girisHazirla, ondenIsit, isitmaBitti, modulIndir, onYukle, hepsiniYukle } from './acilis.js';
 import { sfx, unlockAudio } from './sfx.js';
 import { LobbyUi } from './lobbyUi.js';
 import { openQualityDialog } from './ui/kalite.js';
@@ -31,7 +31,6 @@ const loadFp = () => (fpJob ||= import('./fp/index.js').then((m) => {
 const isFpActive = () => !!fpMod?.isFpActive();
 const exitFp = (why) => !!fpMod?.exitFp(why);
 const closeFp = (why) => fpMod?.closeFp(why);
-const preloadFp = () => loadFp().then(() => fpMod?.preloadFp());
 const TOKEN_KEY = 'kule_player_token';
 const NICK_KEY = 'kule_player_nick';
 
@@ -1311,8 +1310,7 @@ function refreshSelectionUi() {
 
   syncBottomBars();
   store.scene?.syncSelectionVisuals?.();
-  // Komutan seçildi: birinci şahıs sahnesi arka planda yüklenmeye başlasın
-  if (selByKind.commander > 0) preloadFp();
+  if (selByKind.commander > 0) loadFp();        // ilk indirme başarısız olduysa yeniden dener; sahneyi eye.js yükletir
 }
 store.onSelectionChanged = refreshSelectionUi;
 
@@ -1334,8 +1332,8 @@ const META_M8 = 'assets/continent/meta.json';
 
 /**
  * Açılış sırası: film index.html'den oynamaya başlar; lobi hemen kurulur; ekran kartı o sırada ayrı iş parçacığında uyanır; sonra Phaser,
- * ilk kıta görüntüsü ve sahne. Kıta hazır olunca giriş açılır (perdeAc: filmden görsele). Birlik görüntüleri, öteki mevsimler, komutanın
- * gözü ve maç dosyaları (ondenIsit) sırayla en son iner; film ilk gelişte sürüyorsa bunlar onun arkasında iner.
+ * ilk kıta görüntüsü ve sahne; ardından birlik görüntüleri, efektler ve komutanın gözü (hepsiniYukle). Hepsi hazır olunca giriş açılır
+ * (perdeAc: filmden görsele). Yavaş ağda ve süren maça dönüşte giriş kıtayla açılır, kalanlar arkadan sırayla iner (ondenIsit).
  */
 async function boot() {
   const uyandi = isit();
@@ -1413,17 +1411,21 @@ async function boot() {
   lookHome(0);
   store.scene.power?.onTierChange?.((pw) => sadeAyarla(pw?.q?.backdrop === false, pw?.q?.film === false));
   await kare();
-  perdeAc();
-  isitmaBitti();
+  ilerle('kurulum', 1, 'Birlikler toplanıyor');
   // Kıtanın ilk karelerinde ekran kartı doludur; doku yazmaya o bitince başla
   await bosAn();
   store.scene._sanatYukle();
+  // Maçta takılma olmasın: gereken her şey çubuk dolarken iner. Yavaş ağda beklenmez, kalanı aşağıdaki sıra getirir
+  await hepsiniYukle(() => new Promise((ok) => { if (store.scene.sanatHazir) ok(); else sanatBekler.push(ok); }), async () => { await loadFp(); await fpMod?.modulleriGetir(); });
+  perdeAc();
+  isitmaBitti();
   await bosAn();
   loadFp();
   while (store.scene && !store.scene.sanatHazir) await new Promise((r) => setTimeout(r, 500));      // birlik görüntüleri önce
   await bosAn();
   ondenIsit();
 }
+const sanatBekler = [];
 const bosAn = () => new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 1500 }) : setTimeout(r, 300)));
 
 /** Oyuncunun kalesine süzül. Kamerayı maç başında yalnız burası oynatır: iki çağrı iki süzülmeyi çakıştırıyordu */
@@ -1434,12 +1436,13 @@ function lookHome(ms) {
 
 /** Birlik görüntüleri inerken maça girildiyse ne beklendiği görünsün */
 store.onArtProgress = (p) => {
+  ilerle('birlik', p * 0.97);
   const el = $('sanatNotu');
   if (!el) return;
   setText(el.lastElementChild, `%${Math.round(p * 100)}`);
   el.classList.toggle('hidden', p >= 1 || store.mode !== 'playing');
 };
-store.onArtReady = () => { $('sanatNotu')?.remove(); };
+store.onArtReady = () => { $('sanatNotu')?.remove(); for (const ok of sanatBekler.splice(0)) ok(); };
 
 let socket = null;
 function connectServer() {
@@ -1506,14 +1509,10 @@ function connectServer() {
       putClock();
       if (performance.now() - rtsUiAt > 1000) refreshRtsUi();
     } else if (store.mode === 'playing') {
-      updateGameHud();
-      refreshSelectionUi();
-      if (store.demolishMode || store.selectedStructIds.size > 0) refreshDemolishUi();
-      renderAllianceVoteCards();
-      if (isAllianceModalOpen()) renderAllianceModal();
-      if (isStandingsModalOpen()) renderStandingsModal();
+      // Birimler hemen, yapılar ve arayüz sıradaki karelerde: paket tek kareyi şişirmez
+      if (store.scene) store.scene.syncPaket(PAKET_ARAYUZ); else for (const is of PAKET_ARAYUZ) is();
     }
-    store.scene?.syncState();
+    if (store.mode !== 'playing' || isFpActive()) store.scene?.syncState();
     if (st.events?.length) store.scene?.handleCombatEvents?.(st.events);
     newsState();
     fpMod?.fpState(st);
@@ -1605,6 +1604,20 @@ function leaveMatchView() {
   store.finale = false; cancelAim(); updateHeroBar(); updateGuide();
   girisHazirla();
 }
+
+/** Durum paketinin arayüz işleri; her biri store'un son hâlini okur (scene.js → syncPaket) */
+const PAKET_ARAYUZ = [
+  () => updateGameHud(),
+  () => {
+    refreshSelectionUi();
+    if (store.demolishMode || store.selectedStructIds.size > 0) refreshDemolishUi();
+  },
+  () => {
+    renderAllianceVoteCards();
+    if (isAllianceModalOpen()) renderAllianceModal();
+    if (isStandingsModalOpen()) renderStandingsModal();
+  },
+];
 
 let rtsUiAt = 0;
 function refreshRtsUi() {
@@ -1698,8 +1711,6 @@ function enterPlayingMode(homeZoneId) {
   syncAbilityButtons();
   updateGameHud();
   refreshSelectionUi();
-  // Komutan gözü: açılış süzülmesi bitince, savaş kızışmadan arka planda hazırlansın (düşük kademede komutan seçilince)
-  setTimeout(() => { const t = store.scene?.power?.tier; if (store.mode === 'playing' && t !== 'eco' && t !== 'min') preloadFp(); }, 3500);
 }
 
 function updateLandingMeta() {
@@ -2744,9 +2755,8 @@ function renderMonthly(res, errMsg = '') {
   const podium = res.rows.filter((r) => r.rank <= 3);
   const rest = res.rows.filter((r) => r.rank > 3);
   const pod = podium.map((r) => `
-    <div class="ml-top ${mlMedal(r.rank)}${r.isMe ? ' me' : ''}">
-      <span class="ml-medal">${r.rank}</span>
-      <span class="ml-swatch" style="background:${escHtml(r.color || '#888')}"></span>
+    <div class="ml-top ${mlMedal(r.rank)}${r.isMe ? ' me' : ''}" style="--k:${escHtml(r.color || '#888')}">
+      <span class="ml-sancak"><b class="ml-medal">${r.rank}</b></span>
       <span class="ml-name">${escHtml(r.nickname)}${r.isMe ? ' <em class="lb-you">sen</em>' : ''}</span>
       <span class="ml-stat"><b>${r.points}</b> puan</span>
       <span class="ml-sub">${r.wins} galibiyet · ${r.matches} maç</span>
@@ -2755,12 +2765,12 @@ function renderMonthly(res, errMsg = '') {
     <tr class="${r.isMe ? 'is-me' : ''}">
       <td class="col-rk"><span class="lb-rk">${r.rank}</span></td>
       <td><div class="lb-kg-cell"><span class="lb-k-swatch" style="background:${escHtml(r.color || '#888')}"></span><span class="lb-kg-name">${escHtml(r.nickname)}${r.isMe ? ' <em class="lb-you">sen</em>' : ''}</span></div></td>
-      <td class="col-ar">${r.wins} gal.</td>
-      <td class="col-ar">${r.matches} maç</td>
+      <td class="col-ar">${r.wins}</td>
+      <td class="col-ar">${r.matches}</td>
       <td class="col-sc">${r.points}</td>
     </tr>`).join('');
   body.innerHTML = (pod ? `<div class="ml-podium">${pod}</div>` : '')
-    + (rest.length ? `<div class="lb-table-wrap ml-table-wrap"><table class="lb-table ml-table"><thead><tr><th class="col-rk"></th><th></th><th class="col-ar">Galibiyet</th><th class="col-ar">Maç</th><th class="col-sc">Puan</th></tr></thead><tbody>${rows}</tbody></table></div>` : '');
+    + (rest.length ? `<div class="lb-table-wrap ml-table-wrap"><table class="lb-table ml-table"><thead><tr><th class="col-rk">Sıra</th><th>Komutan</th><th class="col-ar">Galibiyet</th><th class="col-ar">Maç</th><th class="col-sc">Puan</th></tr></thead><tbody>${rows}</tbody></table></div>` : '');
 
   meEl.innerHTML = res.me
     ? `<span>Senin sıran</span><b>#${res.me.rank}</b><span>${res.me.points} puan · ${res.me.wins} galibiyet · ${res.me.matches} maç</span>`

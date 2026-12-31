@@ -251,3 +251,24 @@ test('Aylık sıralama: maç ödülü aylık puana yazılır, çift sayılmaz, s
   assert.strictEqual(d.getMonthlyLeaderboard({ month: '2001-01' }).total, 0, 'eski ay boş');
   d.close?.();
 });
+
+test('maçta kopup dönmeyen oyuncu, maç bitince odadan düşer ve oda yeniden başlayabilir', async () => {
+  const w = makeWorld();
+  const A = w.player('Kalan'), B = w.player('Kopan');
+  w.lobbies.create(A.profile, A.s, { duration: 'short', botFill: true });
+  const l = w.lobbies.current(A.profile.token), a = A.profile.token, b = B.profile.token;
+  assert.ok(w.lobbies.join(B.profile, B.s, { lobbyId: l.id }).ok);
+  l.setReady(a, true); l.setReady(b, true);
+  for (let i = 0; i < 100 && l.state !== 'running'; i++) { if (l.state === 'deploy') { l.pickSlot(a, 0, true); l.pickSlot(b, 1, true); } await wait(10); }
+  assert.strictEqual(l.state, 'running');
+  w.lobbies.onDisconnect(b, B.s.id);
+  await wait(LOBBY_CFG.memberGraceMs + 40);
+  assert.ok(l.members.has(b), 'maç sürerken yeri durur, geri dönebilir');
+  const c = l.continent; c.elapsed = c.cfg.matchDur; c._tick();
+  assert.ok(l.returnToLobby(a).ok);
+  await wait(LOBBY_CFG.memberGraceMs + 40);
+  assert.ok(!l.members.has(b), 'hayalet kalmadı');
+  l._spawnBots(false); l.setReady(a, true);
+  assert.strictEqual(l.state, 'countdown');
+  w.done();
+});

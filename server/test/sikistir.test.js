@@ -48,3 +48,19 @@ test('metin dosyaları sıkışık gider, içerik aynı kalır, değişmeyen dos
   fs.writeFileSync(path.join(kok, 'a.js'), yeni);
   assert.equal(zlib.brotliDecompressSync((await iste(port, '/a.js', KABUL)).govde).toString(), yeni);
 });
+
+test('aynı dosya farklı harflerle istenince bir kez sıkıştırılır', async (t) => {
+  const kok = fs.mkdtempSync(path.join(os.tmpdir(), 'sikistir-'));
+  fs.writeFileSync(path.join(kok, 'a.js'), 'let a = 1;\n'.repeat(400));
+  t.after(() => fs.rmSync(kok, { recursive: true, force: true }));
+  if (!fs.existsSync(path.join(kok, 'A.js'))) return t.skip('dosya sistemi harf ayırıyor');
+  const oku = t.mock.method(fs.promises, 'readFile');
+  const app = express();
+  app.use(sikistir(kok));
+  const s = app.listen(0);
+  t.after(() => s.close());
+  await new Promise((r) => s.once('listening', r));
+  for (const yol of ['/a.js', '/A.js', '/a.JS']) await iste(s.address().port, yol, { 'accept-encoding': 'br' });
+  assert.equal((await iste(s.address().port, '/A.js', { 'accept-encoding': 'br' })).b['content-encoding'], 'br');
+  assert.equal(oku.mock.callCount(), 1);
+});

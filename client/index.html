@@ -13,7 +13,7 @@
   <script>
     (function () {
       var d = document, k = d.documentElement, c = navigator.connection || {}, al = function (a) { try { return localStorage.getItem(a); } catch (e) { return null; } };
-      var G = window.__giris = { surum: '5' };
+      var G = window.__giris = { surum: '6' };
       G.gordu = al('vg_film') === G.surum;
       G.yavas = !!c.saveData || /2g|3g/.test(c.effectiveType || '');      // downlink yeni profilde hep ~1,5 görünür, ölçüt olmaz
       var sade = al('vg_sade');                  // 1: süssüz · 2: süssüz ve filmsiz
@@ -32,32 +32,36 @@
   <link rel="preload" as="fetch" href="assets/continent/meta.json" crossorigin>
   <link rel="modulepreload" href="js/scene.js">
   <style>
-    /* Açılış sahnesi: film ve kahraman görsel aynı kadrajda, üstte küçük logo, altta ince yükleme çubuğu. Biçim dosyalarını beklemez */
+    /* Açılış sahnesi: film ve kahraman görsel aynı kadrajda, üstte küçük logo, altta ortada ince yükleme çizgisi. Biçim dosyalarını beklemez */
     html, body { margin: 0; height: 100%; background: #05080d; }
     #landingBattleWrap { position: fixed; inset: 0; z-index: 88; overflow: hidden; background: #05080d; }
     #landingBattleWrap .kadraj { position: absolute; inset: 0; transform: scale(1.035); }
     #landingBattleWrap .kadraj > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 50%; display: block; }
-    @media (max-aspect-ratio: 1/1) { #landingBattleWrap .kadraj > #girisKahraman, #landingBattleWrap .kadraj > #girisOn { object-position: 80% 50%; } }      /* dik ekranda komutan ortada; js/acilis.js filmKadraj ve js/landingFx.js aynı payı kullanır */
+    @media (max-aspect-ratio: 1/1) { #landingBattleWrap .kadraj > #girisKahraman, #landingBattleWrap .kadraj > #girisCanli, #landingBattleWrap .kadraj > #girisOn { object-position: 80% 50%; } }      /* dik ekranda komutan ortada; js/acilis.js filmKadraj ve js/landingFx.js aynı payı kullanır */
     #girisKahraman, #girisOn { opacity: 0; transition: opacity .95s cubic-bezier(.4, 0, .3, 1); }
     .kahramanli #girisKahraman, .kahramanli #girisOn { opacity: 1; }
+    #girisCanli { opacity: 0; transition: opacity .6s ease; }
+    .kahramanli #girisCanli.oynuyor { opacity: 1; }
     #landingFxCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
     #landingBattleWrap .battle-scrim { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(4, 7, 11, .5) 0, rgba(4, 7, 11, 0) 24%, rgba(4, 7, 11, 0) 74%, rgba(4, 7, 11, .72) 100%); }
     #yukleme { position: fixed; inset: 0; z-index: 90; color: #ecdcb4; font-family: 'Cinzel', 'Alegreya SC', Georgia, serif; transition: opacity .5s ease; --kx: max(4.4vw, env(safe-area-inset-left, 0px)); }
     #yukleme .yk-logo { position: absolute; left: var(--kx); top: max(3.6vh, env(safe-area-inset-top, 0px)); width: clamp(128px, 11.5vw, 214px); height: auto; filter: drop-shadow(0 3px 10px rgba(0, 0, 0, .8)); }
-    #yukleme .yk-alt { position: absolute; left: var(--kx); right: var(--kx); bottom: max(3.4vh, env(safe-area-inset-bottom, 0px)); }
-    #yukleme .yk-yazi { display: flex; align-items: baseline; justify-content: space-between; margin: 0 2px 7px; font-size: clamp(11px, .82vw, 15px); font-weight: 700; letter-spacing: .1em; text-shadow: 0 1px 4px #000; }
-    #yuklemeYuzde { color: #f3d58c; font-variant-numeric: tabular-nums; letter-spacing: .06em; }
-    /* Dövme demir yatak (assets/ui/gosterim/cubuk.webp), içinde altın */
-    #yuklemeYol { position: relative; box-sizing: content-box; height: 5px; padding: 5px 11px; }
-    #yuklemeYol::before { content: ''; position: absolute; inset: 0; border: solid transparent; border-width: 6px 13px; border-image: url('assets/ui/gosterim/cubuk.webp') 15 30 fill stretch; filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .7)); }
-    #yuklemeCubuk { position: relative; display: block; height: 100%; border-radius: 1px; background: linear-gradient(180deg, #ffe9ac 0, #dca94a 42%, #8d5c1b 100%); transform: scaleX(0); transform-origin: 0 50%; transition: transform .25s ease-out; }
+    /* Ortada, altta: yazı ve yüzde tek satır, altında kıl inceliğinde bir çizgi. Kutu ve çerçeve yok; altın, ucunda sıcak bir közle ilerler */
+    #yukleme .yk-alt { position: absolute; left: 50%; bottom: max(4.6vh, env(safe-area-inset-bottom, 0px)); width: clamp(180px, 15vw, 270px); transform: translateX(-50%); }
+    #yukleme .yk-yazi { display: flex; align-items: baseline; justify-content: center; gap: .85em; margin-bottom: 9px; white-space: nowrap; font-size: clamp(10px, .66vw, 12.5px); font-weight: 600; letter-spacing: .16em; text-shadow: 0 1px 3px #000, 0 0 12px rgba(0, 0, 0, .7); }
+    #yuklemeYuzde { min-width: 2.6em; color: #f0cd80; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: .06em; }
+    #yuklemeYol { --t: 0; position: relative; height: 2px; background: rgba(236, 220, 180, .2); box-shadow: 0 1px 4px rgba(0, 0, 0, .55); -webkit-mask: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent) 0 50% / 100% 24px no-repeat; mask: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent) 0 50% / 100% 24px no-repeat; -webkit-mask-clip: no-clip; mask-clip: no-clip; }
+    #yuklemeCubuk { position: absolute; inset: 0; background: linear-gradient(90deg, #8a5f24, #d9a950 60%, #ffe6a8); transform: scaleX(var(--t)); transform-origin: 0 50%; transition: transform .35s ease-out; }
+    #yuklemeUc { position: absolute; inset: -5px 0; transform: translateX(calc((var(--t) - 1) * 100%)); transition: transform .35s ease-out; }
+    #yuklemeUc::after { content: ''; position: absolute; right: -12px; top: 0; width: 24px; height: 12px; background: radial-gradient(closest-side, #fff3cf 0, rgba(255, 214, 132, .75) 18%, rgba(236, 160, 66, .28) 48%, transparent); }
     #girisGec { position: absolute; right: var(--kx); top: max(4.6vh, env(safe-area-inset-top, 0px)); font-size: clamp(11px, .82vw, 15px); font-weight: 700; letter-spacing: .08em; text-shadow: 0 1px 4px #000; opacity: 0; transition: opacity .5s ease; }
     #yukleme.gecilir { cursor: pointer; }
     #yukleme.gecilir #girisGec { opacity: .92; }
     #yukleme.gecilir #yuklemeYol, #yukleme.gecilir .yk-yazi { opacity: 0; transition: opacity .5s ease .5s; }
     #yukleme.bitti { opacity: 0; pointer-events: none; }
     #yukleme.hata #yuklemeYol, #yukleme.hata #yuklemeYuzde { display: none; }
-    #yukleme.hata .yk-yazi { font-size: 16px; }
+    #yukleme.hata .yk-alt { width: min(90vw, 520px); }
+    #yukleme.hata .yk-yazi { font-size: 16px; letter-spacing: .06em; white-space: normal; text-align: center; }
     @media (prefers-reduced-motion: reduce) { #girisKahraman, #girisOn, #yukleme { transition: none; } }
     /* Yazı tipleri gelene kadar (en çok 1,2 sn) lobi görünmez: harfler yerine oturmadan zıplamasın */
     .yazi-bekle #landingUi { opacity: 0; }
@@ -96,7 +100,7 @@
     <span id="girisGec">Geçmek için tıkla ya da bir tuşa bas</span>
     <div class="yk-alt">
       <div class="yk-yazi"><span id="yuklemeYazi">Kıta hazırlanıyor</span><b id="yuklemeYuzde">%0</b></div>
-      <div id="yuklemeYol" role="progressbar" aria-label="Harita hazırlanıyor" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="yuklemeCubuk"></i></div>
+      <div id="yuklemeYol" role="progressbar" aria-label="Harita hazırlanıyor" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="yuklemeCubuk"></i><i id="yuklemeUc"></i></div>
     </div>
   </div>
   <script>
@@ -129,7 +133,7 @@
         <button id="btnQuickPlay" type="button" class="giris-dugme" title="Uygun bir sunucuya hemen katıl"><img src="assets/icons/swords.png" alt=""><span>Hızlı Sefer</span></button>
         <button id="btnTreasury" type="button" class="giris-dugme" title="Sandıklar, günlük görevler ve görünümler"><img src="assets/ui/chest_gold.webp" alt=""><span>Hazine</span><b id="trBadge" class="hidden">0</b></button>
         <button id="btnCopyInvite" type="button" class="giris-dugme" title="Davet koduyla sunucuya katıl" aria-label="Kodla katıl: davet kodu girerek sunucuya katıl"><i class="giris-muhur" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="3.6"/><path d="M10.7 10.7 19 19m-3.6-3.6 2.2-2.2"/></svg></i><span>Kodla <span id="landInviteCode">Katıl</span></span></button>
-        <button id="btnQuality" type="button" class="giris-dugme" title="Görüntü kalitesi ve kare hızı"><img src="assets/icons/spyglass.png" alt=""><span>Görüntü Ayarları</span></button>
+        <button id="btnQuality" type="button" class="giris-dugme" title="Görüntü kalitesi, kare hızı ve ses düzeyleri"><img src="assets/icons/spyglass.png" alt=""><span>Görüntü ve Ses</span></button>
       </nav>
       <div class="hud-plate-box lord-plate">
         <img src="assets/icons/helmet.png" alt="" class="lord-helm">

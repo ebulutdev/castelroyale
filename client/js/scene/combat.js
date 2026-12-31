@@ -4,11 +4,12 @@ import { UnitArt } from '../unitfx.js';
 import { TH2 } from '../iso.js';
 import { sfx, battleSound } from '../sfx.js';
 import { heavyHit, knockCorpse, tickCorpse } from '../battlefeel.js';
-import { QuadGfx, SlotPool, FX, YZ } from '../worldfx.js';
+import { QuadGfx, SlotPool, FX, YZ, efektKaynak } from '../worldfx.js';
 import { YetenekFx } from './yetenekfx.js';
-import { Nisan } from './nisan.js';
-import { Emir } from './emir.js';
-import { Koruma } from './koruma.js';
+import { kabKaynak } from './kabartma.js';
+import { Nisan, EK as NISAN } from './nisan.js';
+import { Emir, EK as EMIR } from './emir.js';
+import { Koruma, EK as KORUMA } from './koruma.js';
 import { WORLD_SCALE, UNIT_LABELS, KIND_SCALE, FX_UNIT, FX_HEAVY, FX_WILD } from './base.js';
 
 // ---------------------------------------------------------------- geçici efektler
@@ -261,6 +262,12 @@ function dropCorpse(scene, ev, wx, wy) {
 export default {
   /** Efekt takımı ve yetenek dokuları ilk yetenekte değil maça girerken kurulur (heroBar.js) */
   _warmAbilityFx() { kit(this); },
+
+  /** Efekt takımının gölgelendiricileri: açılışta ayrı iş parçacığında derlenir (acilis.js → isit), kurulurken önbellekten gelirler */
+  _efektKaynaklari() {
+    const R = this.renderer, U = Phaser.Renderer.WebGL?.Utils;
+    return R?.gl ? [efektKaynak(), ...[EMIR, KORUMA, NISAN].map((e) => kabKaynak(e.glsl))].map(([vs, fs]) => [vs, U.parseFragmentShaderMaxTextures(fs, R.maxTextures)]) : null;
+  },
 
   /** Efekt takımı (emir.js, nisan.js, koruma.js dışarıdan buradan ulaşır) */
   _fxTakim() { return kit(this); },

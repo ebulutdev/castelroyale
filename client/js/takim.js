@@ -3,6 +3,7 @@
 // hiçbir şey yoktur. Kaynak: art/ui/gosterim.py (madalyon, asker, resim) · assets/cards ve assets/sprites (yapılar, mavi kumaşlı)
 import { IS_MOBILE } from './store.js';
 import { METIN } from './etki.js';
+import { sor } from './acilis.js';
 
 const DIZIN = 'assets/ui/gosterim/';
 const SOLUK = 1.12;                  // kumaş açık gri pişti: rengin kendisi kadar canlı çıksın
@@ -42,7 +43,10 @@ function boya(taban, maske, w, h) {
 
 /** Boyanmış sayfayı CSS değişkenine takar; çözülmeden takılırsa düğmeler bir an boş kalırdı */
 function sayfaBoya(ad, degisken, n) {
-  return Promise.all([yukle(ad), yukle(`${ad}_m`)]).then(([t, m]) => adresle(boya(t, m, t.naturalWidth, t.naturalHeight))).then((yeni) => {
+  const tam = (x) => new URL(`${DIZIN}${x}.webp`, document.baseURI).href;
+  // Ayrı iş parçacığında boyanır; işçi yapamazsa (eski tarayıcı) burada
+  return sor('boya', { taban: tam(ad), maske: tam(`${ad}_m`), renk: acik(renk) }).then((g) => URL.createObjectURL(g.blob))
+    .catch(() => Promise.all([yukle(ad), yukle(`${ad}_m`)]).then(([t, m]) => adresle(boya(t, m, t.naturalWidth, t.naturalHeight)))).then((yeni) => {
     if (!yeni) return;
     const im = new Image();
     im.src = yeni;

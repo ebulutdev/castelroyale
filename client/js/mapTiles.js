@@ -273,7 +273,8 @@ export class ContinentTileStreamer {
     const frame = this.scene.game?.loop?.frame ?? 0;
     if (frame === this._uploadFrame && !fp) return;   // komutan gözünde oyun karesi ilerlemez
     this._uploadFrame = frame;
-    const butce = Math.min(fp ? 3 : 99, this.scene.power?.q?.uploadMs ?? (IS_MOBILE ? 3 : 6)), gl = R.gl;
+    // Kare zaten doluysa (kalabalık geç oyun, zayıf işlemci) karo daha küçük lokmalarla yazılır
+    const dolu = (this.scene.power?.cpuMs || 0) > 9 ? 0.4 : 1, butce = Math.min(fp ? 3 : 99, (this.scene.power?.q?.uploadMs ?? (IS_MOBILE ? 3 : 6)) * dolu), gl = R.gl;
     gl.activeTexture(gl.TEXTURE0);
     const onceki = gl.getParameter(gl.TEXTURE_BINDING_2D), carp = gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL);
     let bayt = 0, adet = 0;

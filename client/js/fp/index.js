@@ -28,6 +28,7 @@ const NAMES = [...BEFORE_RENDER, ...AFTER_RENDER];
 const REINIT_ON_SEASON = ['ground', 'flora', 'water'];
 const DIVE_MAX_MS = 2500, DIVE_MAX_FRAMES = 30;   // dive.js takılırsa oyuncu dalışta kalmasın (ilk çizimden sayılır, ikisi birden aşılınca)
 const STEP_MS = 6;              // giriş hazırlığının bir karede tuttuğu süre
+const BIRAK_MS = { high: 300000, balanced: 120000, eco: 90000 };   // bu kadar süre istenmeyen sahne ekran kartından bırakılır (kademeye göre)
 const DRAW_MAX_MS = 1500;       // ilk kare ekran kartında bu sürede bitmezse beklenmez
 // Provada çalışanlar: yalnız görüntü kuran, oyuna ve sunucuya dokunmayan modüller
 const REHEARSE = ['ground', 'sky', 'water', 'weather', 'flora', 'yamalar', 'kayalar', 'structures', 'props', 'canli', 'units', 'vfx', 'gore'];
@@ -41,6 +42,7 @@ let gen = 0;                    // maç bitince artar: yarım yükleme kendini b
 let ready = false, progress = 0, waiting = false;   // waiting: düğmeye basıldı, hazır olunca girilecek
 let retryAt = 0;                // yükleme bozulduysa bundan önce yeniden denenmez
 let raf = 0, lastT = 0;
+let istek = 0;                  // sahnenin en son istendiği an (komutan seçili ya da gözden çıkıldı)
 let steps = [], step = 0;       // giriş adımları (relist kurar) ve sıradaki adım
 let fence = null, drawnAt = 0, dived = 0;   // ilk karenin ekran kartındaki bitişini haber veren işaret; ilk karenin çizildiği an; ondan sonraki kare sayısı
 const mods = new Map();         // ad -> modül (bu maçta init'i başarılı olanlar)
@@ -55,6 +57,7 @@ const ctx = {
   get progress() { return progress; },
   toast: (msg, opt) => deps.toast?.(msg, opt),
   get waiting() { return waiting; },
+  get fpYuklu() { return job !== null; },
   arrive, enterFp, exitFp, canEnterFp, preloadFp,
   forgetFp() { waiting = false; },     // hazırlanırken komutan bırakıldı: hazır olunca dalınmasın
 };
@@ -74,7 +77,7 @@ export function setupFp(d) {
     await eye.init?.(ctx);
     mods.set('eye', eye);
     relist();
-    window.game?.events?.on('poststep', () => { if (fp.mode === MODE.RTS) call(eye, 'updateRts'); });
+    window.game?.events?.on('poststep', () => { if (fp.mode === MODE.RTS) { call(eye, 'updateRts'); bosaBirak(); } });
   }).catch((e) => warn('eye', 'init', e));
   window.__fpCtx = ctx;         // geliştirme: konsoldan bakmak için
 }
@@ -103,8 +106,14 @@ export function canEnterFp() {
   return fp.mode === MODE.RTS && !IS_MOBILE && store.mode === 'playing' && store.status !== 'ended' && !!myHero();
 }
 
-/** Arka planda yükle ve ısıt. Göz düğmesi görününce çağrılır; yinelenen çağrı bedavadır. */
+/** Kuşbakışında uzun süre istenmeyen sahne bellekte tutulmaz; komutan yeniden seçilince baştan iner (dosyalar tarayıcı önbelleğinde) */
+function bosaBirak() {
+  if (ready && !waiting && performance.now() - istek > (BIRAK_MS[ctx.quality?.gTier] || BIRAK_MS.high)) teardown();
+}
+
+/** Arka planda yükle ve ısıt. Komutan tek başına seçilince ya da göz düğmesine gelinince çağrılır (eye.js); yinelenen çağrı bedavadır. */
 export function preloadFp() {
+  istek = performance.now();
   if (job) return job;
   if (IS_MOBILE || store.mode !== 'playing' || performance.now() < retryAt) return Promise.resolve(false);
   const id = gen;
@@ -140,6 +149,7 @@ export function exitFp(why = '') {
   dropFence();
   stage?.hide();
   fp.heroId = null;
+  istek = performance.now();
   deps.onExit?.(why);
   if (stale.size) refreshStale();
   return true;
@@ -292,6 +302,12 @@ async function importModule(name) {
   } catch (e) { warn(name, 'yükleme', e); return null; }
 }
 
+/** Gözün bütün betikleri açılışta iner ve bir kez çalışır (three.js ~2 MB): maçın ilk saniyelerine kalmaz. Sahne kurulmaz, bellek ayrılmaz */
+export async function modulleriGetir() {
+  await import('./renderer.js').catch(() => {});
+  for (const ad of NAMES) { await turn(); await import(`./${ad}.js`).catch(() => {}); }
+}
+
 async function load(id) {
   const alive = () => id === gen;
   const { createStage } = await import('./renderer.js');
@@ -333,6 +349,7 @@ async function load(id) {
   if (!alive()) return false;
   progress = 1;
   ready = true;
+  istek = performance.now();
   if (stale.size) refreshStale();               // yüklerken mevsim değişti
   return true;
 }

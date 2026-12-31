@@ -182,8 +182,8 @@ function skinGeometry(pack, pre) {
   return g;
 }
 
-async function skinMaps(kind) {
-  const [base, team, nrm, orm] = await Promise.all(['base', 'team', 'nrm', 'orm'].map((k) => loadTexture(`assets/fp/unit_${kind}_${k}.webp`)));
+async function skinMaps(kind, gTier) {
+  const [base, team, nrm, orm] = await Promise.all(['base', 'team', 'nrm', 'orm'].map((k) => loadTexture(`assets/fp/unit_${kind}_${k}.webp`, gTier)));
   base.colorSpace = THREE.SRGBColorSpace;
   team.format = THREE.RedFormat;
   for (const t of [base, team, nrm, orm]) t.anisotropy = 4;
@@ -227,7 +227,7 @@ async function loadKind(kind, root) {
     skin: u.skin ? { head: u.head, neck: u.neck, headAt: u.headAt, don: kind === 'commander' ? 0.9 : -1, arms: armsAt(pack, kind, u), fur: !!u.fur } : null, foot: !!u.skin && !u.at,     // don: atın rengi (0..1; eksi: birim başına); foot: piyade (başı kopabilir, ölüsü kalır)
     maps: null, anim, bones: u.bones.length, neckB: u.bones.indexOf('neck'),
   });
-  if (def.skin) def.maps = await skinMaps(kind);
+  if (def.skin) def.maps = await skinMaps(kind, ctxRef.quality.gTier);
   for (const lod of ['hi', 'lo']) {
     await turn();                              // ağ işleri ayrı karelere: hazırlık kuşbakışını takmasın
     const ext = u[lod].ext;

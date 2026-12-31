@@ -3,8 +3,10 @@
 import { store } from '../store.js';
 import { dokuyuTazele, queueSpriteMips } from './base.js';
 
-const BASAMAK = 16;          // kar bu kadar adımda biner; adım başına ton farkı göze görünmez
-const ERIME = 5;             // erirken bu kadar basamakta bir
+const BASAMAK = 8;           // kar bu kadar adımda biner
+const ERIME = 3;             // erirken bu kadar basamakta bir
+const BAK_MS = 250;          // haritada hangi dokuların çizildiğine bu aralıkla bakılır
+const PIKSEL_KARE = 1 << 19; // işlenen dokunun her bu kadar pikseli için bir kare dinlenilir: 2048'lik doku 8 kare
 const VS = 'attribute vec2 p; varying vec2 uv; void main() { uv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }';
 // a → b miktarına geçiş: örtü m ise eldeki resmin üstüne f = (b − a)·m / (1 − a·m) payıyla kar; ilk hâli saklamak gerekmez
 const FS = `precision highp float; varying vec2 uv; uniform sampler2D t; uniform float a, b;
@@ -20,7 +22,8 @@ export class KarOrtu {
     if (store.manifest?.cevre?.kar) this.adlar.push('cevre');
     this.var = new Map();     // ad → dokudaki kar basamağı
     this.durum = 0;           // 0 kar resimleri yok · 1 iniyor · 2 hazır
-    this.i = 0; this.kare = 0; this.prog = null;
+    this.i = 0; this.bekle = 0; this.prog = null;
+    this.kullanilan = new Set(); this.bakti = -1e9;      // haritada şu an çizilen dokular
     this.bit = new Map();     // eriyen yapının karsız resmi: arka planda çözülür (null: çözülüyor)
     const g = sahne.game, son = () => this.adim(), yeni = () => this.yeniden();
     g.events.on('postrender', son);
@@ -41,25 +44,39 @@ export class KarOrtu {
     this.prog = null;
   }
 
-  indir() {
-    this.durum = 1;
-    const L = new Phaser.Loader.LoaderPlugin(this.s);
-    for (const k of this.adlar) if (!this.s.textures.exists(k + '_kar')) L.image(k + '_kar', this.kaynak(k));
-    L.once('complete', () => { this.durum = 2; });
+  /** Eldeki dokuların kar resimleri. Kapı resmi sonradan inince yeniden çağrılır; kış değilse bir şey yapmaz */
+  indir(ilk = false) {
+    if (!ilk && this.durum === 0) return;
+    if (ilk) this.durum = 1;
+    const T = this.s.textures, L = new Phaser.Loader.LoaderPlugin(this.s);
+    for (const k of this.adlar) if (T.exists(k) && !T.exists(k + '_kar')) L.image(k + '_kar', this.kaynak(k));
+    L.once('complete', () => { if (ilk) this.durum = 2; });
     L.start();
   }
 
-  /** Çizim bittikten sonra, iki karede bir doku */
+  /** Haritada çizilen dokular ve eşya atlasları */
+  bak() {
+    const now = performance.now();
+    if (now - this.bakti < BAK_MS) return;
+    this.bakti = now;
+    const S = this.kullanilan, L = this.s.children.list;
+    S.clear(); S.add('cevre'); S.add('sus');
+    for (let i = 0; i < L.length; i++) { const t = L[i].texture; if (t) S.add(t.key); }
+  }
+
+  /** Çizim bittikten sonra, karede en çok bir doku. Haritada çizilmeyen doku işlenmez; yeni kurulan yapınınki sırası gelince tek adımda karlanır */
   adim() {
-    if (!this.s.sanatHazir || this.s._fpAsleep || this.kare++ & 1) return;
+    if (!this.s.sanatHazir || this.s._fpAsleep || this.bekle-- > 0) return;
+    this.bekle = 0;
     const kis = this.s._winterFactorVisual || 0, hedef = Math.round(kis * BASAMAK);
-    if (this.durum !== 2) { if (hedef > 0 && this.durum === 0) this.indir(); return; }
+    if (this.durum !== 2) { if (hedef > 0 && this.durum === 0) this.indir(true); return; }
     const R = this.s.game.renderer, gl = R.gl;
     if (!gl || gl.isContextLost()) { this.var.clear(); return; }
     if (hedef === 0 && this.bosalt()) return;
+    this.bak();
     for (let n = this.adlar.length; n > 0; n--) {
       const k = this.adlar[this.i = (this.i + 1) % this.adlar.length], once = this.var.get(k) || 0;
-      if (once === hedef) continue;
+      if (once === hedef || (hedef > once && !this.kullanilan.has(k))) continue;
       const src = this.s.textures.get(k)?.source[0], w = src?.glTexture;
       if (!w?.mipW || !this.s.textures.exists(k + '_kar')) continue;       // küçük boyları henüz kurulmadı
       if (hedef < once) {
@@ -74,6 +91,7 @@ export class KarOrtu {
       }
       if (hedef > 0) this.sur(R, gl, src.glTexture, this.s.textures.get(k + '_kar').source[0].glTexture, (hedef < once ? 0 : once) / BASAMAK, hedef / BASAMAK);
       this.var.set(k, hedef);
+      this.bekle = Math.max(1, Math.round(w.mipW * w.mipH / PIKSEL_KARE));
       return;
     }
   }

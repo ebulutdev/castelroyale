@@ -43,7 +43,7 @@ const yumusak = (p) => p * p * (3 - 2 * p);
 const tuy = (c) => ((c >> 17 & 0x7f) + 0x5e) << 16 | ((c >> 9 & 0x7f) + 0x56) << 8 | ((c >> 1 & 0x7f) + 0x4a);      // ok tüyü: kirli beyaza çalan krallık rengi
 const derinlik = (y) => 1000 + y / TH2 * 10 + 3, UST = 1e8;   // birimlerin derinlik ölçüsü (scene.js); UST: önünde kimse yok
 
-const EK = { ad: 'Koruma', glsl: `if (bicim < 8.5) {      // kalkan. ek.x kalan süre, ek.z yükseklik (0 dip, 1 tepe); p: 0,5 rakip + 0,25 arka yüz, q: vuruş parlaması
+export const EK = { ad: 'Koruma', glsl: `if (bicim < 8.5) {      // kalkan. ek.x kalan süre, ek.z yükseklik (0 dip, 1 tepe); p: 0,5 rakip + 0,25 arka yüz, q: vuruş parlaması
     vec4 t = doku(vUv), n = nrm(vUv); vec3 r = t.rgb / max(t.a, 0.004);
     float foe = step(0.45, vAyar.z), arka = step(0.2, vAyar.z - 0.5 * foe), gece = clamp((uGun.y - 0.55) * 5.0, 0.0, 1.0), uzak = clamp((vYer.z - 1.7) * 0.5, 0.0, 1.0);
     float mx = max(r.r, max(r.g, r.b)), doy = (mx - min(r.r, min(r.g, r.b))) / max(mx, 0.02), metal = clamp(n.w, 0.0, 1.0), sic = clamp(n.w - 1.0, 0.0, 1.0);
@@ -152,7 +152,7 @@ export class Koruma {
     this.P = { cins: b(), s: new Array(MAKS_PARCA).fill(null), x: f(), y: f(), kal: f(), boy: f(), kare: b(), ay: b(), a: f(), sy: f(), ge: f(), eg: f(), lo: f(), hi: f(), ylo: f(), yhi: f(), sira: f(), dil: b(), yap: b(), n: 0 };
     this.sHi = h(); this.sY = h(); this.nokta = f();
     this.sx = new Float32Array(8); this.sy = new Float32Array(8); this.srx = new Float32Array(8); this.sry = new Float32Array(8); this.se = new Array(8).fill(null); this.sn = 0;      // dikili sancaklar
-    this.kare = 0; this.now = 0; this.uz = 1; this.zoom = 1; this.ts = 1; this.say = 0; this.kom = 0; this.kart = 1; this.dilSay = 0; this.dt = 0.5; this.hiz = 0.5; this.kY = this.kP = this.kA = this.kS = 0.5; this.vx0 = this.vx1 = this.vy0 = this.vy1 = 0.5;
+    this.kare = 0; this.now = 0; this.yapT = 0; this.yapL = null; this.uz = 1; this.zoom = 1; this.ts = 1; this.say = 0; this.kom = 0; this.kart = 1; this.dilSay = 0; this.dt = 0.5; this.hiz = 0.5; this.kY = this.kP = this.kA = this.kS = 0.5; this.vx0 = this.vx1 = this.vy0 = this.vy1 = 0.5;
     this.tasiyan = new Array(128).fill(null);
     this._ob = null; this._bakF = (u) => this._bak(u); this._yapiF = (o) => this._yapiAl(o); this._inF = (d) => this._yapiAl(d.img); this._dizF = (u) => this._diz(u);
   }
@@ -282,6 +282,12 @@ export class Koruma {
   }
 
   // ================================================================ kare
+
+  /** Birimler taransın mı: etki altında, yuvası açık ya da etkiye girebilecek kimse yoksa taranmaz */
+  _gerek() {
+    if (this.boru.count) for (let i = 0; i < this.boru.cap; i++) { const b = this.boru.items[i]; if (b.live && b.bit < store.elapsed) this.boru.drop(b); }
+    return this.S.count > 0 || this.scene._etkili > 0 || this.boru.count > 0 || this.sn > 0;
+  }
 
   _birimler() { this.un = 0; this.kare++; this.scene.unitSprites.forEach(this._bakF); }
 
@@ -413,7 +419,7 @@ export class Koruma {
     const S = this.scene, cam = S.cameras.main, P = this.S;
     this.zoom = cam.zoom; this.now = S.time.now * 0.001; this.ts = store.timeScale || 1;
     this.uz = Math.min(1.72, Math.max(1, 0.44 / cam.zoom)); this.kart = cam.zoom >= 0.105 ? 1 : 0;
-    this._sancaklar(); this._birimler(); this.dt = dt; this.hiz = 1 - Math.exp(-dt * 9);
+    this._sancaklar(); if (this._gerek()) this._birimler(); else { this.un = 0; this.kare++; } this.dt = dt; this.hiz = 1 - Math.exp(-dt * 9);
     if (this.bekN) { for (let i = 0; i < this.bekN; i++) { const u = S.unitSprites.get(this.bek[i]); if (u?.kor) this._vurusEkle(u, true, false, 0x8a8a8a, 0.05, u.kor.hyon); } this.bekN = 0; }      // okun kendisi gelmedi (ekran dışından)
     this.say = 0; this.P.n = 0;
     if (P.count) {
@@ -421,7 +427,9 @@ export class Koruma {
         this.kom = this.now + 0.1;
         for (let i = 0; i < this.obek.cap; i++) { const o = this.obek.items[i]; if (o.live) { if (o.bit + 1 < store.elapsed) this.obek.drop(o); else this._obekYon(o); } }
         for (let i = 0; i < P.cap; i++) { const s = P.items[i]; if (s.live && s.k === 1) this._tehdit(s); }
-        this._yapilar(); this._komsular(); this._saf(false); this._seyrelt();
+        const v = cam.worldView;                                                              // yapılar yerinde durur: kamera durgunsa daha seyrek
+        if (this.now > this.yapT || this.now < this.yapT - 1 || v.x !== this.vx0 || v.y !== this.vy0 || S.structObjs !== this.yapL) { this.yapT = this.now + 0.35; this.yapL = S.structObjs; this._yapilar(); }
+        this._komsular(); this._saf(false); this._seyrelt();
       }
       for (let i = 0; i < P.cap; i++) if (P.items[i].live) this._adim(P.items[i]);
     }
@@ -457,7 +465,7 @@ export class Koruma {
     if (!s.k && !s.cry && !s.ral && !s.sifa) { if (!var_ || !(u.wall || u.cry || ral || sf)) { this.S.drop(s); return; } }
     if (!var_ && !s.k) { this.S.drop(s); return; }
     if (s.k) this._kalkanAdim(s, var_);
-    if (!var_ || !u.spr.visible) return;
+    if (!var_ || !u.spr.visible || u.disi) return;
     if (s.cry > 0) this._naraAdim(s);
     let f = s.fl + (s.tas && ral ? dt / 0.22 : -dt / 0.18); s.fl = f < 0 ? 0 : f > 1 ? 1 : f; if (!s.fl && !s.tas) s.kat = -1;
     if (s.ral > 0 && s.fl > 0) this._flamaAdim(s);
@@ -500,7 +508,7 @@ export class Koruma {
     for (let i = 0; i < s.okSay; i++) s.ok[i * OKB + 3] += dt;
     if (s.k === 1 && s.t < 0) return;
     if (s.k === 1 && !s.vurdu && s.t >= VUR) { s.vurdu = true; s.isi = 2; s.vsal += 3.2; if (!s.ard) this._izVur(s, s.bey ? 1.8 : 1); }
-    if (var_ && !u.spr.visible) return;
+    if (var_ && (!u.spr.visible || u.disi)) return;
     // ---- hareket: kaldır → vur → otur; çıkışta sök → sırta topla
     let kal = 0, boy = 1, a = 1, sy = 1, yak = 0;
     if (s.k === 1 && s.t < VUR + 0.16) {

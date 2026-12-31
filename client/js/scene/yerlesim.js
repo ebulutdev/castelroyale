@@ -3,6 +3,7 @@ import { store } from '../store.js';
 import { iso, TW2, TH2 } from '../iso.js';
 import { parcaAdi, serp, susler, yerlesimAdim } from '../cevre.js';
 import { level } from '../fp/gore_level.js';
+import { yerAgi } from './gpu.js';
 import { FX_PLAIN, FX_YER, FX_ZEMIN, WORLD_SCALE, ckey } from './base.js';
 
 export const YER_DERIN = 8;            // zemin resminin (2) üstünde, sınır çizgilerinin (10, 14) altında
@@ -10,6 +11,7 @@ const YAKIN = 0.13;                    // bu yakınlığın altında çizilmez; 
 const KANAT = 9;                       // değirmen: saniyede kare (12 kare = çeyrek dönüş)
 const BEKLE = 60, EN_GEC = 120;        // ms: arka arkaya kurulan surlar için liste her seferinde yeniden çıkarılmaz; ardı kesilmese de en geç bu kadar beklenir
 const DILIM = 1;                       // ms: liste bir karede en çok bu kadar sürer, kalanı sonraki kareye kalır (300 yapıda 2-3 kare)
+const PISIR = 700;                     // ms: yeni yol belirdikten sonra tek parça ağa geçer; bu aralıktan sık kurulmaz
 const BELIR = 340;                     // ms: yeni eşya belirir, kalkan söner
 
 const NO = new Map();                  // görsel adı → numara
@@ -20,7 +22,7 @@ function kimlik(ad, gx, gy) {
 }
 
 /** Görüş penceresinde mi; bölge süsü uzaktan da görünür. Gelişen bölgenin ek bitkisi zayıf kademede (g.sade) çizilmez */
-const gorunur = (o, g) => (o._ek && g.sade ? false : o._sus ? !g.ac || (o.x >= g.x0 - 260 && o.x <= g.x1 + 260 && o.y >= g.y0 - 260 && o.y <= g.y1 + 260) : g.ac && o.x >= g.x0 && o.x <= g.x1 && o.y >= g.y0 && o.y <= g.y1);
+const gorunur = (o, g) => (o._pisik || (o._ek && g.sade) ? false : o._sus ? !g.ac || (o.x >= g.x0 - 260 && o.x <= g.x1 + 260 && o.y >= g.y0 - 260 && o.y <= g.y1 + 260) : g.ac && o.x >= g.x0 && o.x <= g.x1 && o.y >= g.y0 && o.y <= g.y1);
 
 export default {
   /** Yapılar değişti: listeyi az sonra yenile. Süren iş varsa önce o biter: ardı kesilmeyen değişiklik listeyi yarım bırakmaz */
@@ -45,14 +47,34 @@ export default {
       const n = sade ? 0 : Math.floor(performance.now() * 0.001 * KANAT) % 12;
       if (n !== this._kanat) { this._kanat = n; for (const o of this._degirmen) if (o.visible) o.setFrame(`degirmen_${n}`, false, false); }
     }
+    if (this._pisirAn && !this._cevreIsi && performance.now() >= this._pisirAn) this._yerPisir();
     const cam = this.cameras.main, v = cam.worldView, ac = cam.zoom >= YAKIN, g = this._cevreGor || (this._cevreGor = { ac: false, sade: false, x0: 0, x1: 0, y0: 0, y1: 0 });
-    if (sade !== g.sade) { g.sade = sade; g.yeni = true; }
+    if (sade !== g.sade) { g.sade = sade; g.yeni = true; this._pisirAn = 1; }
+    if (this._yerAg && this._yerAg.visible !== ac) this._yerAg.setVisible(ac);
     if (ac === g.ac && (!ac || (v.x >= g.x0 && v.right <= g.x1 && v.y >= g.y0 && v.bottom <= g.y1 && g.x1 - g.x0 < v.width * 1.5 + 480)) && !g.yeni) return;
     const px = 160 + v.width * 0.08, py = 160 + v.height * 0.08;
     g.ac = ac; g.yeni = false; g.x0 = v.x - px; g.x1 = v.right + px; g.y0 = v.y - py; g.y1 = v.bottom + py;
     for (const o of C.values()) {
       const gor = gorunur(o, g); if (o.visible !== gor) o.setVisible(gor);
     }
+  },
+
+  /** Belirmesi biten yol ve toprak parçaları tek ağda toplanır (gpu.js yerAgi); hâlâ beliren varsa az sonra yeniden bakılır */
+  _yerPisir() {
+    this._pisirAn = 0;
+    if (!this._yerAg?.scene) this._yerAg = yerAgi(this.add.graphics().setDepth(YER_DERIN));
+    if (!this._yerAg) return;
+    const L = [], sade = !!this._cevreGor?.sade;
+    let kalan = false;
+    for (const o of this._cevre.values()) {
+      if (!o._yer) continue;
+      if (o._alpha < 1) { kalan = true; continue; }
+      o._pisik = true;
+      if (o.visible) o.setVisible(false);
+      if (!(o._ek && sade)) L.push(o);
+    }
+    this._yerAg.yaz(L);
+    if (kalan) this._pisirAn = performance.now() + PISIR;
   },
 
   /** Kalenin arkasında birim varsa gövde yarı saydam olur: asker kulelerin ardında kaybolmaz (saniyede üç kez bakılır) */
@@ -114,7 +136,8 @@ export default {
       if (var_) { var_._tur = tur; if (var_._sahip !== sahip) this._applyFx(var_, var_._sahip = sahip, FX_YER); continue; }          // bölge el değiştirdi: eşya yeni sahibinin renginde
       const p = iso(e.gx, e.gy), o = this._cevreResim(ad, p.x, p.y, yer ? YER_DERIN : 1000 + (e.gx + e.gy) * 10 + 1.5, e.f);
       this._applyFx(o, o._sahip = sahip, yer ? FX_ZEMIN : FX_YER);
-      o._tur = tur; o._ek = e.k > 1 && (!yer || ad.startsWith('y_ot'));
+      o._tur = tur; o._yer = yer; if (yer) this._pisirAn ||= performance.now() + PISIR;
+      o._ek = e.k > 1 && (!yer || ad.startsWith('y_ot'));
       this._cevreGoster(o, ilk);
       C.set(key, o);
       yield;
@@ -123,6 +146,10 @@ export default {
     const git = [], gitSus = [], degirmen = [], ates = [];
     for (const [key, o] of C) if (o._tur !== tur) (o._sus ? gitSus : git).push(key); else if (o._sus === 'degirmen') degirmen.push(o); else if (o._tg) ates.push(o._tg);
     yield;
+    // Kalkacak yol ağdan çıkar, kendi resmi olarak söner
+    let coz = false;
+    for (const key of git) { const o = C.get(key); if (o._pisik) { coz = true; o._yer = o._pisik = false; o.setVisible(!!this._cevreGor && gorunur(o, this._cevreGor)); } }
+    if (coz) this._yerPisir();
     for (let i = 0; i < git.length; i++) { this._cevreKaldir(C, git[i]); if ((i & 7) === 7) yield; }          // oyuncu elenince yüzlercesi birden kalkar
     // Buradan sonrası tek adımdır: kalkan ateş, titreşim listesinden aynı karede çıkar
     for (const key of gitSus) this._cevreKaldir(C, key);
@@ -186,6 +213,7 @@ export default {
   _cevreTemizle() {
     for (const o of this._cevre?.values() || []) { this.tweens.killTweensOf(o); o.destroy(); }
     this._cevre?.clear();
+    this._yerAg?.yaz([]);
     this._degirmen = this._susTorch = this._cevreIsi = this._cevreSon = null;
     this._cevreAn = 0;
     this._cevreIste();          // bölge süsleri lobide de durur

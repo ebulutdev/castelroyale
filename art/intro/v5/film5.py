@@ -8,12 +8,13 @@ ARG = dict((a[2:].split('=', 1) + ['1'])[:2] for a in (sys.argv[sys.argv.index('
 bpy.ops.wm.read_factory_settings(use_empty=True)
 import oyuncu as O  # noqa: E402
 import sahne5 as Z  # noqa: E402
+import duello as DU  # noqa: E402
 from oyuncu import Oyuncu, KA, KP, don, _m4, v3, zemine, kaydet
 ss, TAU = Z.ss, 2 * math.pi; FPS = 24.; sc = bpy.context.scene
 yumusak = lambda t: t * t * t * (t * (t * 6 - 15) + 10)
-UZUN = {1: 50, 2: 56, 3: 52, 4: 66}          # çekim uzunlukları (kare); film = 224 kare = 9,33 sn
-BAS = {1: 0, 2: 50, 3: 106, 4: 158}
-C = int(ARG.get('cekim', 4)); N = UZUN[C]; KARE = range(-1, N + 1)
+UZUN = {1: 50, 2: 56, 3: 88, 4: 66}          # çekim uzunlukları (kare); film = 260 kare = 10,8 sn
+BAS = {1: 0, 2: 50, 3: 106, 4: 194}
+C = int(ARG.get('cekim', 4)); BEK, HIZLI = 'bekleyis' in ARG, 'hizli' in ARG; N = 192 if BEK else UZUN[C]; KARE = range(-1, N + 1)          # --bekleyis: çekim 4'ün son karesinden süren 8 saniyelik döngü (giriş ekranı)
 
 
 def kamera(f, mm=35., acik=2.8):
@@ -39,6 +40,15 @@ def kahraman_poz(u, sak=1.0):
     a, b, _ = KA.KLIP['commander']['idle']['f'](u % 1); a = dict(a); b = dict(b); a.update(b1=a.get('b1', 0) + 7, b2=a.get('b2', 0) - 3, kafa=a.get('kafa', 0) - 19, yanb=a.get('yanb', 0) + 7, egim=1.2, kuy=12); b.update(head=np.array(b['head']) + [2, 0, 9], neck=(1, 0, 5), elR=np.array(b['elR']) + [.02, .03, .02], silahR=(.05, .16, 1), spine2=np.array(b['spine2']) + [2.0, 0, 0]); return a, b
 
 
+def bekleyis_poz(f):
+    """Yerinde duran canlı: f 0..1 bir tur (8 sn), başı ve sonu filmin son pozu. At nefes alır, iki yana bakar, kuyruğunu savurur; binici nefes alır, başını çevirir, sancağı tutan eli oynar"""
+    a, b = kahraman_poz(.10 + 57 / 24 / 3.4); w = 2 * math.pi * f; nef, bnef = (1 - math.cos(2 * w)) / 2, (1 - math.cos(3 * w)) / 2; tep = lambda p, q, r, t: float(ss(p, q, f) * (1 - ss(r, t, f)))
+    sol, sag = tep(.05, .17, .27, .39), tep(.47, .59, .71, .86); ek = lambda D, k, v, bos=(0, 0, 0): D.__setitem__(k, np.asarray(D.get(k, bos), float) + v)
+    for k, v in dict(yanb=17 * sol - 15 * sag, kafa=3.5 * sol - 2.5 * sag + 1.6 * math.sin(2 * w), b1=1.5 * nef - 1.5 * sag, b2=-1.0 * nef + 2 * sol, egim=.35 * math.sin(w), kuyY=15 * math.sin(4 * w) * tep(.26, .36, .50, .62) + 5 * math.sin(w), kuy=3 * nef).items(): a[k] = a.get(k, 0) + v
+    ek(a, 'yer', (.010 * math.sin(w), 0, .005 * nef)); ek(b, 'spine2', (-1.5 * bnef, 0, 1.2 * math.sin(w))); ek(b, 'spine', (.5 * bnef, 0, 0)); ek(b, 'neck', (.6 * bnef, 0, 0)); ek(b, 'head', (1.2 * math.sin(2 * w), 0, 13 * tep(.20, .32, .44, .56) - 11 * tep(.66, .76, .86, .97)))
+    ek(b, 'elR', (.004 * math.sin(2 * w), .012 * math.sin(w), .013 * bnef)); ek(b, 'silahR', (.014 * math.sin(w), .024 * math.sin(2 * w), 0)); ek(b, 'cape', (3.0 * math.sin(2 * w), 0, 0)); return a, b
+
+
 def cekim4():
     kutu = (-9.0, 9.5, -2.0, 17.0); hp = _i * 7.9 + _s * 1.95; yaw = 132.
     cam = lambda x, y: np.clip(.10 + .95 * ss(4.6, 1.2, np.abs((x - hp[0]) * .55 + (y - hp[1]) * .84 + 1.5 * np.sin((x - y) * .35))) + .9 * (Z.fbm(x, y, 2.4, 4, 31) - .52), 0, 1)
@@ -47,13 +57,14 @@ def cekim4():
     ot = Z.ot_obekleri(Z.S.mat_cim(), 14, 3, 1.15); ot2 = Z.ot_obekleri(Z.S.mat_cim(), 8, 9, 1.0, 60, .30); py = lambda x, y: np.clip(1.05 - 1.25 * cam(x, y), 0, 1) * (np.hypot(x - hp[0], y - hp[1]) > .55)
     Z.cayir('ot_yakin', kutu, 34, py, yuk, ot, (.55, 1.15), 1); Z.cayir('ot_orta', (-34, 34, 17, 74), 13, lambda x, y: .25 + .75 * ss(.40, .55, Z.fbm(x, y, 7, 4, 31)), Z.H, ot2, (.8, 1.4), 2); Z.cayir('ot_yan1', (-30, kutu[0], 0, 17), 16, lambda x, y: .9 + 0 * x, Z.H, ot2, (.7, 1.3), 3); Z.cayir('ot_yan2', (kutu[1], 22, 0, 17), 16, lambda x, y: .9 + 0 * x, Z.H, ot2, (.7, 1.3), 4); Z.cayir('ot_uzak', (-95, 70, 74, 190), 2.4, lambda x, y: .8 + 0 * x, Z.H, ot2, (1.4, 2.4), 5)
     Z.kayalar(kutu, 320, yuk, (.012, .22), 5, lambda x, y, s: np.hypot(x - hp[0], y - hp[1]) > .8 + s); Z.kayalar((-60, 60, 18, 170), 260, Z.H, (.10, 1.5), 6); Z.orman(); Z.kale(); Z.golgelik(-46, -3.6, -3, 27)
-    bit = N - 1; zaman = lambda k: k - max(0, k - (bit - 16)) ** 2 / 32. if k < bit else bit - 8.          # son 16 karede zaman yumuşakça durur: film kahraman görselde donar
-    A = Oyuncu('kahraman', 'kahraman'); A.canlandir(KARE, lambda k: (zemine(hp[0], hp[1], h - .012, yaw), *kahraman_poz(.10 + zaman(k) / 24 / 3.4)))
-    ruz = _s * .80 + _i * .42 + np.array([0, 0, .06]); O.sancak(list(KARE), lambda k: (O.mizrak(A, k, -2.02), O.mizrak(A, k, -.97), ruz), 'dortnal', 0, lambda k: 34 + zaman(k) * 38 / 57)
+    bit = UZUN[4] - 1; zaman = lambda k: k - max(0, k - (bit - 16)) ** 2 / 32. if k < bit else bit - 8.          # son 16 karede zaman yumuşakça durur: film kahraman görselde donar
+    A = Oyuncu('kahraman', 'kahraman'); A.canlandir(KARE, lambda k: (zemine(hp[0], hp[1], h - .003, yaw), *(bekleyis_poz(k / N) if BEK else kahraman_poz(.10 + zaman(k) / 24 / 3.4))))
+    ruz = _s * .80 + _i * .42 + np.array([0, 0, .06]); O.sancak(list(KARE), lambda k: (O.mizrak(A, k, -2.02), O.mizrak(A, k, -.97), ruz), 'dortnal', 0, (lambda k: 72 + k * .42) if BEK else (lambda k: 34 + zaman(k) * 38 / 57), dongu=(N, 56) if BEK else None)
     son = np.array([0, 0, h + 1.18]); hed = son + _i * 10 + np.array([0, 0, .52]); bas_ = hp - _i * 3.3 - _s * 1.55 + np.array([0, 0, h + 1.95]); hb = hp - _s * .28 + np.array([0, 0, h + 2.20])
     def kam(k):
         t = yumusak(np.clip((k + 1) / (bit - 1.), 0, 1)) if k < bit else 1.; p = bas_ * (1 - t) + son * t + np.array([0, 0, .22 * math.sin(math.pi * t)]); q = hb * (1 - ss(0, .85, t)) + hed * ss(0, .85, t); return p, q, float(np.linalg.norm((hp + [0, 0, h + 1.7]) - p)) * .985, 37 - 2 * t
-    kamera(kam, 35, 4.0); alan_isigi('dolgu', hp - _i * 5.5 - _s * 4.5 + np.array([0, 0, h + 3.6]), hp + np.array([0, 0, h + 1.6]), 380, (.80, .88, 1.0), 4.5); alan_isigi('kenar', hp + _i * 4.5 + _s * 5.0 + np.array([0, 0, h + 4.2]), hp + np.array([0, 0, h + 1.8]), 420, (1., .60, .30), 2.2)
+    kamera((lambda k: kam(bit)) if BEK else kam, 35, 4.0); alan_isigi('dolgu', hp - _i * 5.5 - _s * 4.5 + np.array([0, 0, h + 3.6]), hp + np.array([0, 0, h + 1.6]), 380, (.80, .88, 1.0), 4.5); alan_isigi('kenar', hp + _i * 4.5 + _s * 5.0 + np.array([0, 0, h + 4.2]), hp + np.array([0, 0, h + 1.8]), 420, (1., .60, .30), 2.2)
+    b = alan_isigi('bacak', hp - _i * 3.4 - _s * 1.9 + np.array([0, 0, h + .75]), hp + np.array([0, 0, h + .35]), 90, (1.0, .93, 1.0), 1.5); g = bpy.data.collections.new('bacak_alan'); g.objects.link(A.o); b.light_linking.receiver_collection = g          # yalnız kahramana düşer: çamur ve ot aydınlanmaz
 
 
 # ================================================================ çekim 1 — yakın plan: çiyli zırh, miğfer, güneş miğferin ardından doğar
@@ -129,37 +140,45 @@ def alan_dolgu(kam, guc, en):
 # ================================================================ çekim 3 — yan plan: iki hattın çarpışması, kıvılcım, kısa ağır çekim
 VUR_K = 17
 def zaman3(k):
-    """Kare → gerçek süre (kare biriminde): çarpışma anında ağır çekim"""
-    q = np.arange(-6, N + 8); hz = 1 - .80 * ss(14, 18, q) * (1 - ss(32, 42, q)); return float(np.interp(k, q, np.cumsum(hz) - np.interp(0, q, np.cumsum(hz))))
+    """Kare → gerçek süre (kare biriminde): darbelerin ardında kısa ağır çekim (duello.py)"""
+    return DU.zaman(k, VUR_K, N)
 
 
 def cekim3():
     r = np.random.default_rng(5); kutu = (-7.5, 7.5, 1.0, 20.0); tv = zaman3(VUR_K); cam = lambda x, y: np.clip(.95 + .9 * (Z.fbm(x, y, 2.2, 4, 31) - .62), 0, 1); iz = [(r.uniform(-7, 7), r.uniform(1.5, 19), r.uniform(0, 6.28), .035) for _ in range(420)]
-    Z.arazi((kutu[0] + .3, kutu[1] - .3, kutu[2] + .3, kutu[3] - .3)); _, yuk = Z.zemin('savas', kutu, .02, cam, .5, iz, 1.0, 5); ot = Z.ot_obekleri(Z.S.mat_cim(), 14, 3, .9); ot2 = Z.ot_obekleri(Z.S.mat_cim(), 8, 9, 1.0, 60, .30); Z.cayir('ot_yakin', kutu, 16, lambda x, y: np.clip(1.1 - 1.25 * cam(x, y), 0, 1), yuk, ot, (.35, .8), 1); Z.cayir('ot_orta', (-40, 40, 20, 90), 6, lambda x, y: .8 + 0 * x, Z.H, ot2, (.8, 1.4), 5); Z.cayir('ot_y1', (-24, kutu[0], 1, 20), 8, lambda x, y: .8 + 0 * x, Z.H, ot2, (.6, 1.1), 6); Z.cayir('ot_y2', (kutu[1], 24, 1, 20), 8, lambda x, y: .8 + 0 * x, Z.H, ot2, (.6, 1.1), 7); Z.orman(); Z.kale()
+    Z.arazi((kutu[0] + .3, kutu[1] - .3, kutu[2] + .3, kutu[3] - .3)); _, yuk = Z.zemin('savas', kutu, .02, cam, .5, iz, 1.0, 5); 
+    if not HIZLI: ot = Z.ot_obekleri(Z.S.mat_cim(), 14, 3, .9); ot2 = Z.ot_obekleri(Z.S.mat_cim(), 8, 9, 1.0, 60, .30); Z.cayir('ot_yakin', kutu, 16, lambda x, y: np.clip(1.1 - 1.25 * cam(x, y), 0, 1), yuk, ot, (.35, .8), 1); Z.cayir('ot_orta', (-40, 40, 20, 90), 6, lambda x, y: .8 + 0 * x, Z.H, ot2, (.8, 1.4), 5); Z.cayir('ot_y1', (-24, kutu[0], 1, 20), 8, lambda x, y: .8 + 0 * x, Z.H, ot2, (.6, 1.1), 6); Z.cayir('ot_y2', (kutu[1], 24, 1, 20), 8, lambda x, y: .8 + 0 * x, Z.H, ot2, (.6, 1.1), 7); Z.orman(); Z.kale()
     KP_ = O.KP.KLIP; kar = kar_; vur, gard, kos = KP_['paladin']['attack']['f'], KP_['paladin']['guard']['f'], KP_['paladin']['charge']['f']; T = lambda k: zaman3(k) - tv          # T = 0: darbe
     y0 = 6.0; ACIK = 1.56; zem = lambda x, y: float(np.median(Z.H(np.array([x, x + .2, x - .2]), np.array([y] * 3)))) + .0
     def mavi(k):
-        t = T(k); u = .5 + t / 17.1 if t < 0 else .5 - .085 * ss(0, 5, t) + .02 * math.sin(t * .8) * ss(0, 3, t); p = vur(max(.20, u)); p['cape'] = np.array([16 + 8 * math.sin(t * .16), 0, 0]); g = ss(-13.5, -8.5, t); p = kar(kos((.30 + (t + 13) / 24 / .62) % 1), p, float(g)) if g < 1 else p; x = -ACIK / 2 - .30 * (1 - ss(-9, 0, t)) - max(0, -t - 9) * .165; return zemine(x, y0, zem(x, y0), -90), None, p
+        t = T(k); y, p = DU.poz('mavi', t); g = float(ss(-13.5, -8.0, t)); p = kar(kos((.30 + (t + 13) / 24 / .62) % 1), p, g) if g < 1 else p; x = -ACIK / 2 + y - max(0, -t - 9) * .165; return zemine(x, y0, zem(x, y0), -90), None, p
+    kay = [0., 0., 0.]
     def kirmizi(k):
-        t = T(k); p = dict(gard(.2)); p['cape'] = np.array([6 + 6 * math.sin(t * .14 + 1), 0, 0]); p['elL'] = np.array(p['elL']) + [0, .01, .06]; g = ss(-13, -7, t); s = float(ss(0, 2.2, t) * (1 - .55 * ss(4, 12, t))); p.update(elL=np.array(p['elL']) + [-.02, -.10 * s, -.05 * s], pelvis=np.array(p['pelvis']) + [5 * s, 0, 4 * s], spine2=np.array(p['spine2']) + [6 * s, 0, 5 * s], head=np.array(p['head']) + [-6 * s, 0, 0], kalca=np.array(p['kalca']) + [0, -.05 * s, -.03 * s]); p = kar(kos((.75 + (t + 13) / 24 / .62) % 1), p, float(g)) if g < 1 else p; x = ACIK / 2 + .16 * (1 - ss(-7, 0, t)) + max(0, -t - 7) * .150 + .07 * s; return zemine(x, y0 + .02, zem(x, y0), 90), None, p
-    M, Kz = Oyuncu('mavi_c_o', 'mavi'), Oyuncu('kir_c_o', 'kirmizi'); M.canlandir(KARE, mavi); Kz.canlandir(KARE, kirmizi)
-    kay, dg = kalkana_kay(M, Kz, VUR_K); Kz.canlandir(KARE, lambda k: (lambda q: (_m4(None, (kay, 0, 0)) @ q[0], q[1], q[2]))(kirmizi(k)))
-    uc = [(M.M[VUR_K]['esyaR'] @ O.EM @ Matrix_t(-.992) @ np.array([0, 0, z, 1.]))[:3] for z in (.06, .30, .88)]; kal = Kz.nokta(VUR_K, 'kalkanL', O.K.EK['kalkanL'][1]) if 'kalkanL' in O.K.EK else Kz.nokta(VUR_K, 'esyaL', O.K.EK['esyaL'][1]); print('[çekim 3] kılıç dip→uç', [q.round(2).tolist() for q in uc], 'kalkan', kal.round(2), flush=True)
+        t = T(k); y, p = DU.poz('kirmizi', t); g = float(ss(-13, -7, t)); p = kar(kos((.75 + (t + 13) / 24 / .62) % 1), p, g) if g < 1 else p; x = ACIK / 2 - y + max(0, -t - 7) * .150 + float(np.interp(t, DU.VURUS, kay)); return zemine(x, y0 + .02, zem(x, y0), 90), None, p
+    M, Kz = Oyuncu('mavi_c_o' if HIZLI else 'mavi_c', 'mavi'), Oyuncu('kir_c_o' if HIZLI else 'kir_c', 'kirmizi'); M.canlandir(KARE, mavi); VK = [min(k for k in range(N) if T(k) >= v - .02) for v in DU.VURUS]
+    for _ in range(3):          # darbe karelerinde kılıç kalkana tam değsin: kırmızının yolu darbeler arasında yumuşakça kaydırılır
+        Kz.canlandir(KARE, kirmizi); dg = []
+        for i, k in enumerate(VK): d, q = kalkana_kay(*((Kz, M) if i == 1 else (M, Kz)), k); kay[i] += -d if i == 1 else d; dg.append(q)
+    Kz.canlandir(KARE, kirmizi); print('[çekim 3] darbe kareleri', VK, 'kayma', np.round(kay, 3), 'değme', [q.round(2).tolist() for q in dg], flush=True); tvs = [zaman3(k) for k in VK]; print('[çekim 3] kılıç–kalkan boşluğu (cm, eksi: içinde)', {k: round(kalkana_kay(*((Kz, M) if VK[1] - 5 < k < VK[1] + 6 else (M, Kz)), k, False) * 100) for v in VK for k in range(v - 2, v + 9)}, flush=True)
     # kahraman iki dövüşçünün arasından, tozun içinden kameraya doğru gelir
-    hx, hy = -.62, lambda k: 14.6 - T(k) / FPS * 8.0; sil = dict(elR=(.430, .130, 1.330), dirsekR=(.8, -.7, -.35), silahR=(.06, .30, 1))
-    A = Oyuncu('kahraman_o', 'kahraman'); A.canlandir(KARE, lambda k: (zemine(hx, hy(k), Z.gz(hx, hy(k)) - .03, 184), *atli_poz('commander', .30 + T(k) / FPS * 8.0 / 5.6, sil))); O.sancak(list(KARE), lambda k: (O.mizrak(A, k, -2.02), O.mizrak(A, k, -.97), np.array([.75, .65, .10])), 'dortnal', 40, lambda k: zaman3(k))
+    hx, hy = .12, lambda k: 12.4 + (T(N - 1) - T(k)) / FPS * 8.0; sil = dict(elR=(.430, .130, 1.330), dirsekR=(.8, -.7, -.35), silahR=(.06, .30, 1))
+    A = Oyuncu('kahraman_o', 'kahraman'); A.canlandir(KARE, lambda k: (zemine(hx, hy(k), Z.gz(hx, hy(k)) - .03, 184), *atli_poz('commander', .30 + (T(k) - T(N - 1)) / FPS * 8.0 / 5.6, sil))); O.sancak(list(KARE), lambda k: (O.mizrak(A, k, -2.02), O.mizrak(A, k, -.97), np.array([.75, .65, .10])), 'dortnal', 40, lambda k: zaman3(k))
     arka = [('mavi_a_u', -4.6, 12.4, .1, 0), ('kir_a_u', -3.2, 12.5, .6, 1), ('mavi_b_u', 1.7, 11.6, .35, 0), ('kir_b_u', 3.15, 11.7, .85, 2), ('mavi_d_u', 4.6, 14.5, .5, 2), ('kir_d_u', 6.0, 14.6, .0, 0), ('mavi_c_u', -6.6, 15.6, .7, 0), ('kir_c_u', -5.1, 15.8, .2, 1), ('mavi_b_u', -3.0, 17.6, .9, 0), ('kir_b_u', 1.9, 18.0, .4, 0), ('kir_a_u', 4.2, 10.0, .55, 3), ('mavi_d_u', .9, 19.6, .15, 0)]
-    for j, (ad, x, y, faz, ne) in enumerate(arka):
+    for j, (ad, x, y, faz, ne) in enumerate([] if HIZLI else arka):
         tk = 'paladin' if ad[4:5] in 'cd' and not ad.startswith('atli') else 'soldier'; f = KP_[tk][('attack', 'guard', 'attack2', 'charge')[ne]]; mv = ad.startswith('mavi')
         def poz(k, f=f, x=x, y=y, faz=faz, mv=mv, ne=ne): t = T(k) / FPS; xx = x + (3.4 * (t + .1) * (1 if mv else -1) if ne == 3 else .10 * math.sin(t * 3 + faz * 9)); return zemine(xx, y, zem(max(-7, min(7, xx)), y) if y < 20 else Z.gz(xx, y), (-90 if mv else 90) + 14 * math.sin(faz * 17)), None, f['f']((faz + t / f['dur']) % 1)
         Oyuncu(ad, f'arka{j}').canlandir(KARE, poz)
-    n = 230; q = r.normal(0, 1, (n, 3)) * [.75, .60, .60] + np.array([.55, -.42, .38]); q /= np.linalg.norm(q, axis=1)[:, None]; q[::5, 0] *= -1; hz = .8 + 9.0 * r.random(n) ** 2.2; T0 = np.full(n, tv / FPS) + r.random(n) ** 1.5 * .075; n2 = 60; q2 = r.normal(0, 1, (n2, 3)) + [0, -.2, .3]
-    kv = Z.ML.N('p_kivilcim'); em = kv.n('ShaderNodeEmission'); em.inputs[0].default_value = (1, .50, .16, 1); em.inputs[1].default_value = 85.; kv.t.links.new(em.outputs[0], kv.n('ShaderNodeOutputMaterial').inputs[0]); O.savrulan('kivilcim', list(KARE), lambda k: zaman3(k) / FPS, T0, np.repeat(dg[None], n, 0) + r.normal(0, .010, (n, 3)), q * hz[:, None], .10 + .38 * r.random(n), (.0007 + .0017 * r.random(n) ** 2.5), kv.m, None, .011, 1.6)
-    O.savrulan('kirinti', list(KARE), lambda k: zaman3(k) / FPS, np.full(n2, tv / FPS), np.repeat(dg[None], n2, 0), q2 * r.uniform(.4, 1.8, (n2, 1)), np.full(n2, 1.2), .0012 + .0035 * r.random(n2) ** 2, camur_mal('o_toprak', (.10, .07, .045), .9), None, 0., .8, tohum=4)
-    l = bpy.data.lights.new('parlama', 'POINT'); l.color = (1., .60, .26); l.shadow_soft_size = .05; lo = bpy.data.objects.new('parlama', l); Z.coll('isik').objects.link(lo); lo.location = dg + [0, -.12, .05]; g = [(0. if T(k) < -.01 else 95. * math.exp(-T(k) / .9)) for k in KARE]; kaydet(l, list(KARE), [('energy', np.array(g))], 'LIGHT')
-    def kam(k):
-        t = (k + 1) / N; q = float(ss(-.05, 1.05, t)); yer = np.array([-.62 + 1.05 * q, y0 - 3.35 + .45 * q, zem(0, y0) + 1.24 + .10 * q]); hed = np.array([-.10 + .16 * q, y0, zem(0, y0) + 1.48 + .03 * q]); s = math.exp(-abs(T(k)) / 1.4) * (T(k) >= 0); hed = hed + np.array([.020 * math.sin(k * 5.1), 0, .024 * math.cos(k * 4.3)]) * s; return yer, hed, float(np.linalg.norm(dg + [0, -.02, 0] - yer)), 45.
-    kamera(kam, 45, 2.8); alan_dolgu(kam, 170, 3.2); np.savez(os.path.join(Z.GEC, 'olay3.npz'), degme=dg, tv=tv, zaman=np.array([zaman3(k) for k in range(N)]), hx=hx, hy=np.array([hy(k) for k in range(N)]))
+    kv = Z.ML.N('p_kivilcim'); em = kv.n('ShaderNodeEmission'); em.inputs[0].default_value = (1, .50, .16, 1); em.inputs[1].default_value = 85.; kv.t.links.new(em.outputs[0], kv.n('ShaderNodeOutputMaterial').inputs[0]); top = camur_mal('o_toprak', (.10, .07, .045), .9)
+    for i, (d, tv_, n, yon) in enumerate(zip(dg, tvs, (230, 130, 260), ((.55, -.42, .38), (-.55, -.45, .42), (.40, -.60, .22)))):
+        q = r.normal(0, 1, (n, 3)) * [.75, .60, .60] + np.array(yon); q /= np.linalg.norm(q, axis=1)[:, None]; q[::5, 0] *= -1; hz = .8 + 9.0 * r.random(n) ** 2.2; n2 = 60; q2 = r.normal(0, 1, (n2, 3)) + [0, -.2, .3]
+        O.savrulan(f'kivilcim{i}', list(KARE), lambda k: zaman3(k) / FPS, np.full(n, tv_ / FPS) + r.random(n) ** 1.5 * .075, np.repeat(d[None], n, 0) + r.normal(0, .010, (n, 3)), q * hz[:, None], .10 + .38 * r.random(n), (.0007 + .0017 * r.random(n) ** 2.5), kv.m, None, .011, 1.6)
+        O.savrulan(f'kirinti{i}', list(KARE), lambda k: zaman3(k) / FPS, np.full(n2, tv_ / FPS), np.repeat(d[None], n2, 0), q2 * r.uniform(.4, 1.8, (n2, 1)), np.full(n2, 1.2), .0012 + .0035 * r.random(n2) ** 2, top, None, 0., .8, tohum=4 + i)
+        l = bpy.data.lights.new(f'parlama{i}', 'POINT'); l.color = (1., .60, .26); l.shadow_soft_size = .05; lo = bpy.data.objects.new(f'parlama{i}', l); Z.coll('isik').objects.link(lo); lo.location = d + [0, -.12, .05]; kaydet(l, list(KARE), [('energy', np.array([0. if zaman3(k) < tv_ - .01 else (95., 60., 95.)[i] * math.exp(-(zaman3(k) - tv_) / .9) for k in KARE]))], 'LIGHT')
+    def kam(k):          # omuz hizasında yavaşça süzülür; her darbede kısa titrer; son darbede kırmızıyla birlikte sağa açılır
+        t = (k + 1) / N; q = float(ss(-.05, 1.05, t)); a = float(ss(29, 41, T(k))); yer = np.array([-.55 + .75 * q + .10 * a, y0 - 3.35 - .10 * a + .25 * q, zem(0, y0) + 1.22 + .10 * q]); hed = np.array([-.08 + .08 * q + .34 * a, y0, zem(0, y0) + 1.44 + .02 * q])
+        for v, g in zip(DU.VURUS, (1., .6, 1.2)): s = g * math.exp(-abs(T(k) - v) / 1.4) * (T(k) >= v - .02); hed = hed + np.array([.020 * math.sin(k * 5.1), 0, .024 * math.cos(k * 4.3)]) * s
+        i = float(np.interp(T(k), DU.VURUS, (0, 1, 2))); od = np.array([np.interp(i, (0, 1, 2), [q[e] for q in dg]) for e in range(3)]); return yer, hed, float(np.linalg.norm(od + [0, -.02, 0] - yer)), 45.
+    kamera(kam, 45, 2.8); alan_dolgu(kam, 170, 3.2); np.savez(os.path.join(Z.GEC, 'olay3.npz'), degme=np.array(dg), tv=np.array(tvs), zaman=np.array([zaman3(k) for k in range(N)]), hx=hx, hy=np.array([hy(k) for k in range(N)]))
 
 
 def kar_(a, b, t):
@@ -171,12 +190,16 @@ def kar_(a, b, t):
     return O.K.karis(a, b, t)
 
 
-def kalkana_kay(M, K, k):
+def kalkana_kay(M, K, k, yaz=True):
     """Darbe karesinde kılıcın kalkanın üst kenarına değmesi için karşıdakinin x yönünde ne kadar kayacağı"""
     me = K.o.data; mi = np.empty(len(me.polygons), int); me.polygons.foreach_get('material_index', mi); g = K.o.vertex_groups; kb = 'kalkanL' if 'kalkanL' in g else 'esyaL'; ls = np.empty(len(me.polygons), int); me.polygons.foreach_get('loop_start', ls); L = np.empty(len(me.loops), int); me.loops.foreach_get('vertex_index', L); boya = [i for i, m in enumerate(me.materials) if '_boya' in m.name]; v = np.unique(L[ls[np.isin(mi, boya)]]); P = np.empty(len(me.vertices) * 3, np.float32); me.vertices.foreach_get('co', P); P = P.reshape(-1, 3)[v]; W = P @ K.M[k][kb][:3, :3].T + K.M[k][kb][:3, 3]
-    a, b = [(M.M[k]['esyaR'] @ O.EM @ Matrix_t(-.992) @ np.array([0, 0, z, 1.]))[:3] for z in (.06, .88)]; e = b - a; s = (W[:, 2] - a[2]) / e[2]; q = a + s[:, None] * e; u = (s > .05) & (s < .92) & (np.abs(W[:, 1] - q[:, 1]) < .035); print('[çekim 3] kalkan üst', W[:, 2].max().round(2), 'aday', int(u.sum()), flush=True); 
-    if not u.any(): return 0., (a + b) / 2
-    f = np.where(u, W[:, 0] - q[:, 0], 9); i = int(f.argmin()); return -float(f[i]) - .012, q[i]
+    a, b = [(M.M[k]['esyaR'] @ O.EM @ Matrix_t(-.992) @ np.array([0, 0, z, 1.]))[:3] for z in (.06, .88)]; yon = 1. if K.M[k]['pelvis'][0, 3] > M.M[k]['pelvis'][0, 3] else -1.; en = (9, None)
+    for u in np.linspace(.25, .93, 60):          # kılıcın noktası → aynı yükseklik ve derinlikteki en yakın kalkan noktası
+        q = a + u * (b - a); s = np.hypot(W[:, 1] - q[1], W[:, 2] - q[2]) < .016
+        if s.any(): f = float((yon * (W[s, 0] - q[0])).min()); en = min(en, (f, tuple(q)), key=lambda z: z[0])
+    if not yaz: return en[0]
+    print(f'[çekim 3] kare {k} kılıç', a.round(2).tolist(), '→', b.round(2).tolist(), 'kalkan', W.min(0).round(2).tolist(), W.max(0).round(2).tolist(), 'boşluk', round(en[0], 3), flush=True)
+    return (0., (a + b) / 2) if en[1] is None else (-yon * (en[0] + .010), np.array(en[1]))
 
 
 def Matrix_t(z): return _m4(None, (0, 0, z))
@@ -184,4 +207,4 @@ def Matrix_t(z): return _m4(None, (0, 0, z))
 
 CEKIM = {1: cekim1, 2: cekim2, 3: cekim3, 4: cekim4}
 Z.yazi_baslat(); CEKIM[C](); Z.gok(sc, float(ARG.get('dolgu', 1.25))); Z.pus(); Z.motor(sc, 128); sc.render.motion_blur_shutter = {2: .36, 3: .42}.get(C, .5); sc.frame_start, sc.frame_end = 0, N - 1; sc['bas'] = BAS[C]; sc['cekim'] = C
-yol = ARG.get('cik') or os.path.join(Z.GEC, f'cekim{C}.blend'); bpy.ops.wm.save_as_mainfile(filepath=yol, compress=False); print(f'[film] çekim {C} sahnesi {time.time() - t_bas:.0f} sn, {os.path.getsize(yol) / 1e9:.2f} GB', flush=True)
+yol = ARG.get('cik') or os.path.join(Z.GEC, 'bekleyis.blend' if BEK else f'cekim{C}.blend'); bpy.ops.wm.save_as_mainfile(filepath=yol, compress=False); print(f'[film] çekim {C} sahnesi {time.time() - t_bas:.0f} sn, {os.path.getsize(yol) / 1e9:.2f} GB', flush=True)

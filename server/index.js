@@ -62,6 +62,12 @@ io.on('connection', (socket) => {
     if (!authOk()) return ack(TOO_FAST);
     needFull();
     const profile = dbStore.getOrCreateProfile(text(payload.token), text(payload.nickname));
+    // Aynı bağlantıda başka hesaba geçildi: önceki hesap kopmuş sayılır, odada hep bağlı görünmesin
+    if (socket.data.profile && socket.data.profile.token !== profile.token) {
+      kopar();
+      for (const r of [...socket.rooms]) if (r !== socket.id) socket.leave(r);
+      socket.data.continentId = socket.data.playerId = socket.data.lobbyId = null;
+    }
     socket.data.token = profile.token;
     socket.data.profile = profile;
 
@@ -238,19 +244,29 @@ io.on('connection', (socket) => {
     ack(c.claimEarlyReward?.(pid) || { error: 'Ödüller maç bitince verilir.' });
   });
 
+  // Bu bağlantının açtığı kıta: kimse yerleşmeden bırakılırsa silinir (saati işlemez, kendiliğinden hiç bitmez)
+  let acilanKita = null;
+  const bosKitayiSil = () => {
+    if (acilanKita && ![...acilanKita.players.values()].some((p) => !p.isBot)) manager.disposeContinent(acilanKita);
+    acilanKita = null;
+  };
+
   // Eski akış (lobi öncesi): yalnız lobiye bağlı olmayan oyuncular için korunur
   on('continent:newContinent', (_payload, ack) => {
     if (socket.data.profile && lobbies.current(socket.data.profile.token)) return ack({ error: 'Önce sunucudan ayrılmalısın.' });
     const profile = socket.data.profile;
     if (!profile) return ack({ error: 'Profil bulunamadı.' });
     if (!authOk()) return ack(TOO_FAST);
+    if (manager.findActiveMatchForToken(profile.token)) return ack({ error: 'Önce bulunduğun seferden ayrılmalısın.' });
     needFull();
+    bosKitayiSil();
     if (socket.data.continentId) {
       const old = manager.continents.get(socket.data.continentId);
       if (old) socket.leave(old.roomName);
     }
     const next = manager.createContinent({ league: profile.league });
     socket.join(next.roomName);
+    acilanKita = next;
     socket.data.continentId = next.id;
     socket.data.playerId = null;
     const init = next.getInitPayload(null);
@@ -270,13 +286,15 @@ io.on('connection', (socket) => {
     }
   };
 
-  socket.on('disconnect', () => {
+  const kopar = () => {
     const token = socket.data.profile?.token, pid = socket.data.playerId, c = current();
     const owned = !!c && c.status !== 'ended' && isOwner(c);
     // Lobi, kıtadaki kopmayı da yönetir
     if (!(token && lobbies.onDisconnect(token, socket.id)) && owned) c.handleDisconnect(pid);
     if (owned && token) handOver(c, pid, token);
-  });
+    bosKitayiSil();
+  };
+  socket.on('disconnect', kopar);
 });
 
 const PORT = process.env.PORT || 3000;

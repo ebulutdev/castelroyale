@@ -2194,6 +2194,13 @@ class BlitzContinent {
     return p;
   }
 
+  /** Oyuncu kimliği herkese yayınlanır: gizli jetondan türetilmez, rastgeledir */
+  _yeniOyuncuId() {
+    let id;
+    do id = `p_${crypto.randomBytes(5).toString('hex')}`; while (this.players.has(id));
+    return id;
+  }
+
   claimSlot({ socket, profile, slotIndex = null, quick = false, friendToken = null }) {
     if (this.status === 'ended') return { error: 'Bu kıta tamamlandı.' };
     // Lobiye bağlı kıtalara (ve vitrin kıtasına) yalnız lobi akışıyla girilir
@@ -2230,7 +2237,7 @@ class BlitzContinent {
       if (friend) teamId = friend.teamId;
     }
 
-    const pid = `p_${profile.token.slice(0, 10)}`;
+    const pid = this._yeniOyuncuId();
     const player = this._createPlayerEntity({
       id: pid, token: profile.token, nickname: profile.nickname, color: profile.color_hex,
       isBot: false, slotIndex: chosenSlot, teamId,
@@ -2841,8 +2848,9 @@ class BlitzContinent {
 
     let list = [];
     if (Array.isArray(unitIds) && unitIds.length) {
-      for (const id of unitIds) {
-        const u = this.units.get(Number(id));
+      // Yinelenen kimlik tek sayılır: yuva dizilimi listenin karesiyle büyür, şişirilmiş liste sunucuyu kilitlemesin
+      for (const id of new Set(unitIds.map(Number))) {
+        const u = this.units.get(id);
         if (u && u.ownerId === playerId && !u.ctl) list.push(u);
       }
     } else {
@@ -3148,6 +3156,10 @@ class BlitzContinent {
       u.targetWy = u.wy;
       u.anchorWx = u.wx;
       u.anchorWy = u.wy;
+      // Oyuncu emri almıştır: dövüş bitince üssüne çağrılmaz (_tickRegroup)
+      u.isGarrisoned = false;
+      u.homeCampId = null;
+      u.fightAt = undefined;
       // Durduğu bölge yeni görev yeridir: orada savaşır ve kuşatır (eski hedef bölgeye bağlı kalmaz)
       if (u.zoneId >= 0) u.assignedZoneId = u.zoneId;
       u.path = null;
@@ -3296,6 +3308,8 @@ class BlitzContinent {
         u.stance = 'defensive';
         u.forceMove = false;
         u.attackMove = true;
+        // Dövüşe girmiş üs askeri hattını burada tutar, üssüne çağrılmaz; meydanda bekleyen düzenini korur
+        if (u.fightAt !== undefined) { u.isGarrisoned = false; u.homeCampId = null; u.fightAt = undefined; }
         // Elle verilmiş saldırı hedefine yürürken "savun" denirse olduğu yerde mevzi alır
         if (u.manualTarget) { u.moveOrder = false; u.targetWx = u.wx; u.targetWy = u.wy; if (u.zoneId >= 0) u.assignedZoneId = u.zoneId; }
         u.manualTarget = null;
@@ -7199,7 +7213,7 @@ class BlitzContinent {
     Heroes.clearSkills(this);                 // yarıda kalan hazırlık ve sancak
     clearTimeout(this._timer);
     const standings = [...this.players.values()].map((p) => ({
-      id: p.id, token: p.token, nickname: p.nickname, color: p.color, isBot: p.isBot,
+      id: p.id, nickname: p.nickname, color: p.color, isBot: p.isBot,
       score: p.score, zones: this.zoneOwners.filter((o) => o === p.id).length, title: p.cosmetics?.title || null,
     })).sort((a, b) => b.score - a.score);
     const summary = this.stats.summary(this, standings);
@@ -7209,9 +7223,9 @@ class BlitzContinent {
       if (!p || p.isBot || p.rewardClaimed) continue;
       const rw = this._rewardForRank(i + 1, standings.length);
       try { this.dbStore.applyQuestStats?.(p.token, { ...this.stats.of(p.id), matches: 1, top3: i < 3 ? 1 : 0 }); } catch (e) { console.error('[blitz] görev', e); }
-      const res = this.dbStore.claimMatchReward({ matchId: this.id, token: p.token, rank: i + 1, ...rw });
+      this.dbStore.claimMatchReward({ matchId: this.id, token: p.token, rank: i + 1, ...rw });
       p.rewardClaimed = true;
-      rewardsByPlayer[p.id] = { rank: i + 1, ...rw, profile: res.profile };
+      rewardsByPlayer[p.id] = { rank: i + 1, ...rw };      // herkese gider: profil ve jeton (giriş anahtarı) konmaz
     }
     this.io.to(this.roomName).emit('continent:ended', { continentId: this.id, standings, rewardsByPlayer, summary, lobbyId: this.lobbyId });
     try { this.onEnded?.(this); } catch (e) { console.error('[blitz] onEnded', e); }
@@ -7230,7 +7244,7 @@ class BlitzContinent {
       const existing = this.tokenToPlayerId.get(a.token);
       if (existing && this.players.has(existing)) continue;
       const p = this._createPlayerEntity({
-        id: `p_${String(a.token).slice(0, 10)}`, token: a.token, nickname: a.nickname,
+        id: this._yeniOyuncuId(), token: a.token, nickname: a.nickname,
         color: a.color, isBot: false, slotIndex: idx,
       });
       p.connected = false; p.socketId = null; // socket'ler lobi tarafından attachSocket ile bağlanır

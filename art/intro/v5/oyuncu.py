@@ -10,7 +10,7 @@ for _m in ('malzeme', 'asker'): sys.modules.pop(_m, None)          # art/trailer
 _m4, don, v3 = K._m4, K.don, K.v3
 YER = {**{k: K.EK[k][1] for k in K.AD}, 'pel2': (0, -.36, 1.10), 'dizgin': BN.EL0, **{k: AT.EKLEM[k][1] for k in AT.AAD}}
 TB = np.stack([_m4(None, YER[k]) for k in BN.KEMIK]); TBi = np.stack([_m4(None, -np.asarray(YER[k])) for k in BN.KEMIK])
-_kit = {}; KIR = {'kahraman': (.30, .24, .28), 'kahraman_o': (.60, .26, .28), 'atli_mavi': (.80, .35, .25), 'atli_kirmizi': (.80, .35, .25)}          # çamur yüksekliği, toz, solma
+_kit = {}; KIR = {'kahraman': (-.10, .14, .28, False), 'kahraman_o': (.60, .26, .28), 'atli_mavi': (.80, .35, .25), 'atli_kirmizi': (.80, .35, .25)}          # çamur yüksekliği, toz, solma[, atın bacağı koyulaşsın mı: kahramanın rengi modelden (bacak.py)]
 
 
 def zemine(x, y, z, yaw, egim=0.0, yat=0.0): return _m4(don(0, 0, yaw) @ don(egim, yat, 0), (x, y, z))          # yaw: derece, 0 = +y'ye bakar
@@ -60,7 +60,7 @@ def kaydet(ob, kareler, yollar, tur='OBJECT'):
 
 
 # ================================================================ kir, çiy, savrulan parçalar
-def kirlet(me, camur=.55, toz=.35, solma=.25, mad=None):
+def kirlet(me, camur=.55, toz=.35, solma=.25, koyu=True):
     """Oyuncu malzemelerine etekten yukarı seyrelen çamur, genel toz ve kumaşta solma ekler; dinlenme duruşundaki yere göre (yerinde durur)"""
     import sahne5 as Z
     if 'dnl' not in me.attributes: q = np.empty(len(me.vertices) * 3, np.float32); me.attributes['position'].data.foreach_get('vector', q); me.attributes.new('dnl', 'FLOAT_VECTOR', 'POINT').data.foreach_set('vector', q)
@@ -72,7 +72,7 @@ def kirlet(me, camur=.55, toz=.35, solma=.25, mad=None):
             def al(ad, f):
                 s = b.inputs[ad]; e = s.links[0].from_socket if s.links else (tuple(s.default_value)[:3] if hasattr(s.default_value, '__len__') else s.default_value); n.set(s, f(e))
             def renk(e):
-                c = n.n('ShaderNodeHueSaturation'); n.set(c.inputs['Color'], e); c.inputs['Saturation'].default_value = 1 - (solma if kum else .1); n.set(c.inputs['Value'], n.mixf(g3, .62, 1.08) if kum else 1.0); cc = c.outputs[0]; cc = n.mix(n.rng(n.math('ADD', z, n.math('MULTIPLY_ADD', g1, .30, -.15)), .78, .42), n.mix(1., cc, n.mix(g1, (.42, .40, .38), (.80, .76, .72)), 'MULTIPLY'), (.012, .009, .008)) if at_ else cc; return n.mix(k, n.mix(tz, cc, (.150, .112, .076)), n.mix(g2, (.055, .036, .022), (.150, .102, .062)))
+                c = n.n('ShaderNodeHueSaturation'); n.set(c.inputs['Color'], e); c.inputs['Saturation'].default_value = 1 - (solma if kum else .1); n.set(c.inputs['Value'], n.mixf(g3, .62, 1.08) if kum else 1.0); cc = c.outputs[0]; cc = n.mix(n.rng(n.math('ADD', z, n.math('MULTIPLY_ADD', g1, .30, -.15)), .78, .42), n.mix(1., cc, n.mix(g1, (.42, .40, .38), (.80, .76, .72)), 'MULTIPLY'), (.012, .009, .008)) if at_ and koyu else n.mix(1., cc, n.mix(g1, (.62, .60, .57), (.95, .92, .88)), 'MULTIPLY') if at_ else cc; return n.mix(k, n.mix(tz, cc, (.150, .112, .076)), n.mix(g2, (.055, .036, .022), (.150, .102, .062)))
             al('Base Color', renk); al('Roughness', lambda e: n.mixf(k, n.mixf(tz, e, .62), .86)); al('Metallic', lambda e: n.math('MULTIPLY', e, n.math('SUBTRACT', 1., n.math('MAXIMUM', k, n.math('MULTIPLY', tz, .6)))))
             for w in ('Coat Weight', 'Sheen Weight'): s = b.inputs[w]; al(w, lambda e: n.math('MULTIPLY', e, n.math('SUBTRACT', 1., k)))
 
@@ -134,12 +134,15 @@ def arma_resmi():
     C = C * (1 - .7 * ko)[..., None]; C = C * (1 - g)[..., None] + np.array([.56, .33, .075]) * g[..., None]; C *= (1 + .05 * r.normal(size=(m, n)))[..., None]; im = bpy.data.images.new('sancak', n, m, alpha=True, float_buffer=True); im.alpha_mode = 'CHANNEL_PACKED'; im.pixels.foreach_set(np.concatenate([np.clip(C, 0, 1), g[..., None]], -1).astype(np.float32).ravel()); im.filepath_raw = yol.replace('.png', '.exr'); im.file_format = 'OPEN_EXR'; im.save(); return im.filepath_raw
 
 
-def sancak(kareler, taban, benzetim='sakin', bas=0, hiz=None, ad='sancak', olcek=1.0):
+def sancak(kareler, taban, benzetim='sakin', bas=0, hiz=None, ad='sancak', olcek=1.0, dongu=None):
     """taban(kare) → (üst bağ noktası, alt bağ noktası, rüzgâr yönü). hiz(kare) → benzetimde kaçıncı kare (ondalıklı olabilir)"""
     import sahne5 as Z
     z = np.load(os.path.join(GEC, f'bez_{benzetim}.npz')); P, F, UV = z['P'], z['F'], z['UV']; me = Z.ML.to_mesh(ad, P[0], F, np.zeros(len(F)), [sancak_mal()], uv=UV, smooth=True, sharp=0); o = bpy.data.objects.new(ad, me); Z.coll('oyuncu').objects.link(o); K_ = []
+    def bez(g): g = np.clip(g, 0, len(P) - 1.001); i = int(g); return (P[i] * (1 - g + i) + P[i + 1] * (g - i)) * olcek
     for f in kareler:
-        a, b, w = (np.asarray(q, float) for q in taban(f)); g = np.clip(bas + (hiz(f) if hiz else f), 0, len(P) - 1.001); i = int(g); q = (P[i] * (1 - g + i) + P[i + 1] * (g - i)) * olcek; dz = K.birim(a - b); dx = K.birim(w - dz * (w @ dz)); dy = np.cross(dz, dx); boy = np.linalg.norm(a - b) / (1.05 * olcek); K_.append(a + q[:, :1] * dx + q[:, 1:2] * dy + q[:, 2:] * boy * dz)
+        a, b, w = (np.asarray(q, float) for q in taban(f)); q = bez(bas + (hiz(f) if hiz else f))
+        if dongu and f > dongu[0] - dongu[1]: t = float(np.clip((f - dongu[0]) / dongu[1] + 1, 0, 1)); t = t * t * (3 - 2 * t); q = q * (1 - t) + bez(bas + hiz(f - dongu[0])) * t          # dongu: (tur, geçiş) kare; turun sonu başına karışır
+        dz = K.birim(a - b); dx = K.birim(w - dz * (w @ dz)); dy = np.cross(dz, dx); boy = np.linalg.norm(a - b) / (1.05 * olcek); K_.append(a + q[:, :1] * dx + q[:, 1:2] * dy + q[:, 2:] * boy * dz)
     for i, q in enumerate([K_[0]] + K_): s = o.shape_key_add(name=f'k{i}', from_mix=False); s.data.foreach_set('co', q.astype(np.float32).ravel())
     sk = me.shape_keys; sk.use_relative = False; fr = np.array([b.frame for b in sk.key_blocks]); kaydet(sk, list(kareler), [('eval_time', fr[1:])], 'KEY')
     m = o.modifiers.new('alt', 'SUBSURF'); m.levels = m.render_levels = 1; m = o.modifiers.new('kal', 'SOLIDIFY'); m.thickness = .0025; return o, K_

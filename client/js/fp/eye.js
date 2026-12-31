@@ -21,13 +21,13 @@ function selectedHero() {
   return id != null && store.selectedUnitIds.has(id) ? id : null;
 }
 
-/** loading: arka planda hazırlanıyor · waiting: basıldı, hazır olunca girecek · ready */
+/** bos: yüklenmedi, istenmedi · loading: arka planda hazırlanıyor · waiting: basıldı, hazır olunca girecek · ready */
 function setState(s) {
   if (s === state) return;
   state = s;
   btn.classList.toggle('loading', s === 'loading');
   btn.classList.toggle('waiting', s === 'waiting');
-  btn.setAttribute('aria-busy', String(s !== 'ready'));
+  btn.setAttribute('aria-busy', String(s === 'loading' || s === 'waiting'));
   lastPct = -1;
   label.textContent = s === 'waiting' ? 'Hazırlanıyor…' : 'Komutanın Gözü';
 }
@@ -40,19 +40,25 @@ function show(on) {
   if (!on) btn.blur();
 }
 
+/**
+ * Göz sahnesi büyüktür (ekran kartında 1 GB'ı aşabilir, yüklenirken kare düşürebilir): yalnız istenince iner. İstek: komutanın tek
+ * başına seçilmesi, düğmenin üstüne gelinmesi ya da basılması. Orduyla birlikte seçmek yükletmez.
+ */
+const istendi = () => state === 'waiting' || ctx.fpYuklu || store.selectedUnitIds.size === 1;
+
 /** Yüklemeyi başlat ve izle. Mevsim ya da bağlam değişince iş yenilenir: yeni iş görülürse yeniden beklenir. */
 function follow() {
   const j = ctx.preloadFp();
   if (j === job) return;
   job = j;
-  if (state === 'ready') setState('loading');
-  j.then((ok) => { if (job === j) { if (ok) setState('ready'); else job = null; } });
+  if (state !== 'waiting') setState('loading');
+  j.then((ok) => { if (job === j) { if (ok) setState('ready'); else { job = null; setState('bos'); } } });
 }
 
 /** ctx.progress (0..1) varsa halka dolar; yoksa CSS'teki belirsiz dönüş kalır */
 function drawProgress() {
   const p = ctx.progress;
-  if (typeof p !== 'number' || state === 'ready') return;
+  if (typeof p !== 'number' || state === 'ready' || state === 'bos') return;
   const pct = Math.round(p * 100);
   if (pct === lastPct) return;
   lastPct = pct;
@@ -100,8 +106,9 @@ export default {
     label = box.querySelector('.fe-label');
     ring = box.querySelector('.fe-prog');
     ring.style.strokeDasharray = RING.toFixed(1);
-    setState('loading');
+    setState('bos');
     btn.addEventListener('click', press);
+    btn.addEventListener('pointerenter', () => { if (ctx.canEnterFp()) follow(); });
     // Harita sürükleme / seçim bu basışı görmesin; Enter ve Boşluk RTS kısayoluna gitmesin
     for (const ev of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) btn.addEventListener(ev, (e) => e.stopPropagation());
     btn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); });
@@ -119,7 +126,8 @@ export default {
     if (now >= checkAt) {
       checkAt = now + CHECK_MS;
       allowed = ctx.canEnterFp();
-      if (allowed) follow();
+      if (!ctx.fpYuklu && state !== 'waiting') setState('bos');           // uzun süre girilmedi, bırakıldı
+      if (allowed && istendi()) follow();
       savasBak(id, now);
     }
     const s = allowed ? store.scene?.unitScreenPos?.(id) : null;

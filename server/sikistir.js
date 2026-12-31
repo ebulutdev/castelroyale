@@ -27,7 +27,9 @@ function sikistir(kok) {
     try {
       const st = await fs.promises.stat(dosya);
       if (!st.isFile() || st.size < EN_AZ) return next();
-      const ad = `${yontem}:${dosya}`, damga = `${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}`;
+      // Windows'ta /A.js ile /a.js aynı dosyadır: gerçek adıyla, tek kez saklanır
+      const ad = `${yontem}:${await fs.promises.realpath(dosya)}`;
+      const damga = `${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}`;
       let k = sakli.get(ad);
       if (k?.damga !== damga) sakli.set(ad, k = { damga, is: fs.promises.readFile(dosya).then(YAP[yontem]) });
       const govde = await k.is.catch((e) => { sakli.delete(ad); throw e; });

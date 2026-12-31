@@ -14,7 +14,7 @@ import { fp, MODE } from './state.js';
 import { LX, LY, grid2x, grid2z, lx2x, ly2z } from './coords.js';
 import { loadPack, loadBitmap } from './pack.js';
 import { hypot, clamp, damp } from './mathpool.js';
-import { compute, nextFrame } from './jobs.js';
+import { compute, nextFrame, turn } from './jobs.js';
 import { atmo, DAMLA } from './sky.js';
 import { PATCH, LEVELS, ZT, EDGE_MAX, DECK, zoneIndex, onDeck } from './ground_data.js';
 import { imar, YESER, MEVSIM_YESIL } from '../scene/canli.js';
@@ -427,7 +427,7 @@ async function loadMap(ctx, name) {
   const rect = new THREE.Box2(), pos = new THREE.Vector2(), S = 256, harita = G;
   try {
     for (let y = 0; y < HH; y += S) {
-      await nextFrame();
+      await turn(); await nextFrame();                  // mevsim dönünce kuşbakışında da koşar: kayan kamerayı bekler
       if (!G || G !== harita) return dst;               // zemin bırakıldı ya da yenisi kuruldu
       rect.min.set(0, y); rect.max.set(W, Math.min(HH, y + S)); pos.set(0, y);
       if (y + S >= HH) dst.generateMipmaps = true;      // son şeritten sonra küçük kademeler

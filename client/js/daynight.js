@@ -409,9 +409,9 @@ export class DayNight {
   /** Gece tonu uygulanabilecek nesne mi (zemin/arayüz, takım shader'ı, ADD hale ve kendi ışığını yayanlar hariç) */
   _nightTintable(o) {
     if ((o.type !== 'Image' && o.type !== 'Sprite') || !o.setTint || !o.active) return false;
-    if (o.depth < 4 || o.depth >= OVERLAY_DEPTH) return false;               // zemin karoları / arayüz
+    if (o._depth < 4 || o._depth >= OVERLAY_DEPTH) return false;               // zemin karoları / arayüz
     if (o.pipeline?.name === 'TeamColor') return false;                       // uniform ile
-    if (o.blendMode !== 0 && o.blendMode !== Phaser.BlendModes.NORMAL) return false; // ADD haleler
+    if (o._blendMode !== 0) return false; // ADD haleler
     return !SELF_LIT.has(o.texture?.key);
   }
 
@@ -733,6 +733,11 @@ export class DayNight {
         if (!t) sahipli++;
         t = { torch, halo, frame: Math.floor(Math.random() * 20), ft: Math.random(), anim: '', kosar: false };
         this.flames.set(u.id, t);
+      }
+      if (u.disi) {                                                 // ekranın dışında: yalnız ışığı içeri düşebilir
+        if (t.torch.visible) { t.torch.setVisible(false); t.halo.setVisible(false); }
+        if (lightA > 0.002) birim.ekle(u.curX, u.curY + 6, 270);
+        continue;
       }
       const sc = u.spr.scaleY || 0.625;
       const side = u.flip ? -1 : 1;

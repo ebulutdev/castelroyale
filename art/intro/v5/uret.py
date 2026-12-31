@@ -3,7 +3,7 @@
 import os, subprocess, sys, time
 BURA = os.path.dirname(os.path.abspath(__file__)); KOK = os.path.abspath(os.path.join(BURA, '..', '..', '..')); GEC = os.path.join(os.environ['LOCALAPPDATA'], 'Temp', 'intro_v5').replace('\\', '/')
 BL = 'C:/Program Files/Blender Foundation/Blender 5.3/blender.exe'; KILIT = [sys.executable, os.path.join(KOK, 'art', '_tmp', 'canli', 'gpu_kilit.py'), '4']; V, G = os.path.join(KOK, 'client', 'assets', 'video'), os.path.join(KOK, 'client', 'assets', 'ui')
-UZUN = {1: 50, 2: 56, 3: 52, 4: 66}; BAS = {1: 0, 2: 50, 3: 106, 4: 158}; ORNEK = {1: 256, 2: 224, 3: 224, 4: 256}; ESIK = {1: .01, 2: .012, 3: .012, 4: .01}; EN = 1920; ANA = f'{GEC}/ana.mkv'
+UZUN = {1: 50, 2: 56, 3: 88, 4: 66}; BAS = {1: 0, 2: 50, 3: 106, 4: 194}; ORNEK = {1: 256, 2: 224, 3: 224, 4: 256}; ESIK = {1: .01, 2: .012, 3: .012, 4: .01}; EN = 1920; ANA = f'{GEC}/ana.mkv'
 
 
 def kos(k, **a): print('>', ' '.join(str(x) for x in k)[-170:], flush=True); return subprocess.run([str(x) for x in k], cwd=KOK, **a)
@@ -25,7 +25,7 @@ def ciz():
 
 
 def kahraman():
-    y = f'{GEC}/kahraman/0223.npz'
+    y = f'{GEC}/kahraman/0259.npz'
     if not os.path.exists(y): kos([*KILIT, BL, '-b', f'{GEC}/cekim4.blend', '-P', f'{BURA}/ciz5.py', '--', '--liste=65', '--en=2560', '--ornek=400', '--esik=.006', f'--cik={GEC}/kahraman'], stdout=subprocess.DEVNULL)
     kos([*KILIT, sys.executable, f'{BURA}/isle.py', 'resim', y, 'gpu=1', 'gren=0'])
 
@@ -38,13 +38,13 @@ def sikistir():
     kos(['ffmpeg', '-v', 'error', '-y', '-i', ANA, '-c:v', 'libsvtav1', '-preset', '2', '-crf', AV1_CRF, '-pix_fmt', 'yuv420p10le', '-g', '240', '-svtav1-params', 'tune=0:film-grain=6:film-grain-denoise=0:enable-overlays=1:scd=1:enable-variance-boost=1', *r, f'{GEC}/acilis.av1.mp4'])
     kos(['ffmpeg', '-v', 'error', '-y', '-i', ANA, '-vf', 'scale=in_range=tv:out_range=tv:sws_dither=ed,format=yuv420p', '-c:v', 'libx264', '-preset', 'veryslow', '-crf', H264_CRF, '-profile:v', 'high', '-level', '4.1', '-tune', 'film', '-x264-params', 'aq-mode=3:aq-strength=0.9:deblock=0,0:keyint=240', *r, f'{GEC}/acilis.h264.mp4'])
     import shutil
-    for a, s in (('acilis.av1.mp4', 3.0), ('acilis.h264.mp4', 5.0)):
+    for a, s in (('acilis.av1.mp4', 3.5), ('acilis.h264.mp4', 5.9)):
         b = os.path.getsize(f'{GEC}/{a}') / 1e6; print(f'[sıkıştır] {a} {b:.2f} MB (sınır {s})', flush=True)
         if b <= s: shutil.copyfile(f'{GEC}/{a}', f'{V}/{a}.y'); os.replace(f'{V}/{a}.y', f'{V}/{a}')
         else: print('[sıkıştır] sınır aşıldı, yazılmadı')
 
 
-AV1_CRF, H264_CRF = os.environ.get('AV1_CRF', '40'), os.environ.get('H264_CRF', '25.4')
+AV1_CRF, H264_CRF = os.environ.get('AV1_CRF', '41'), os.environ.get('H264_CRF', '25.4')
 
 
 def webp(im, yol, sinir, en=None):
@@ -58,7 +58,7 @@ def webp(im, yol, sinir, en=None):
 
 def gorsel():
     from PIL import Image
-    h = Image.open(f'{GEC}/kahraman/0223.png').convert('RGB'); webp(h, f'{G}/giris_kahraman.webp', 450); webp(h, f'{G}/giris_kahraman_kucuk.webp', 130, 1280); p = f'{GEC}/ilk.png'; subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', ANA, '-frames:v', '1', p], check=True); webp(Image.open(p).convert('RGB'), f'{V}/acilis_ilk.webp', 60)
+    h = Image.open(f'{GEC}/kahraman/0259.png').convert('RGB'); webp(h, f'{G}/giris_kahraman.webp', 450); webp(h, f'{G}/giris_kahraman_kucuk.webp', 130, 1280); p = f'{GEC}/ilk.png'; subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', ANA, '-frames:v', '1', p], check=True); webp(Image.open(p).convert('RGB'), f'{V}/acilis_ilk.webp', 60)
 
 
 def olc():

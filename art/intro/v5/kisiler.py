@@ -33,6 +33,7 @@ def gorunur(tur, k, bas, gov, sil, kal):
 def kur(ad):
     import asker as K, binek as BN, piyade as PY
     tur, renk, vox, *cesit = OYUNCU[ad]; t0 = time.time(); kol = bpy.data.collections.new(ad); bpy.context.scene.collection.children.link(kol)
+    if ad == 'kahraman': sys.path.insert(0, BURA); import bacak; bacak.takla(BN)          # yakın çekim: ayrıntılı bacak, toynak ve tüy
     if tur in ('knight', 'commander'): T = BN.kur(tur, kol, renk, vox=vox); ob = [o for o in kol.objects if o.type == 'MESH' and o not in (T.b.N.get('flama'),)]
     else:
         snf, ay = PY.TUR[tur]; a = snf(tur, kol, takim=renk, vox=vox, bas_vox=.0015, sac=False, **ay); a.uyluk_incelt(); ob = [o for k, o in a.N.items() if o.type == 'MESH' and gorunur(tur, k, *cesit)]

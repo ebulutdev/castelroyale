@@ -126,6 +126,7 @@ void main() {
   gl_FragColor = c;
 }`;
 
+export const kabKaynak = (ek) => [VS, FS(ek)];         // açılışta işçi derlesin (combat.js → _efektKaynaklari)
 function hatti(scene, ad, ek) {
   const P = scene.renderer.pipelines, isim = 'Kabartma' + ad;
   if (P.has(isim)) return P.get(isim);

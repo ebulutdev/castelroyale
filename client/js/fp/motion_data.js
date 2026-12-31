@@ -6,6 +6,7 @@ import { serve } from './jobs.js';
 
 const LOW = 0.45, HIGH = 2.0;   // m: kayanın at gövdesi ile göz arasındaki dilimi
 const TOP_MIN = 0.65;           // bundan alçak taşın üstünden geçilir
+const KOSE = 0.7;               // rad: çokgenin iki komşu kenarı arasındaki en büyük dönüş
 const WIDE_MIN = 0.35, TALL = 1.25;     // ince parça (direk, ot) yalnız göz hizasına çıkıyorsa engeldir: göldeki buz dikitleri
 
 /** Noktaların dışbükey çevresi (saat yönünün tersi) */
@@ -76,16 +77,26 @@ export async function build({ map, doga }) {
       for (const y of [LOW, HIGH]) if ((ha < y) !== (hb < y)) { const k = (y - ha) / (hb - ha); P.push([pos[a] + (pos[b] - pos[a]) * k, pos[a + 2] + (pos[b + 2] - pos[a + 2]) * k]); }
     }
     if (top < (r < WIDE_MIN ? TALL : TOP_MIN) || P.length < 3) return;
-    const h = hull(P), first = edges.length / 3;
-    let rad = 0, count = 0;
+    const h = hull(P), first = edges.length / 3, E = [];
+    let rad = 0;
     for (let i = 0; i < h.length; i++) {
       const a = h[i], b = h[(i + 1) % h.length], dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz);
       rad = Math.max(rad, Math.hypot(a[0] - cx, a[1] - cz));
-      if (l < 0.004) continue;
-      edges.push(dz / l, -dx / l, (dz * a[0] - dx * a[1]) / l);
-      count++;
+      if (l >= 0.004) E.push([dz / l, -dx / l, b]);
     }
-    if (count < 3) { edges.length = first * 3; return; }
+    if (E.length < 3) return;
+    // Kenarlar sınırsız doğrulardır: sivri köşede (ince çubuk, atlanan minik kenar) iki doğru uzakta kesişir ve parçanın ucundan
+    // metrelerce süren görünmez bir duvar çıkardı. Köşe, ara yönlerle yuvarlanır
+    for (let i = 0; i < E.length; i++) {
+      const [nx, nz, v] = E[i], [mx, mz] = E[(i + 1) % E.length];
+      let don = Math.atan2(nx * mz - nz * mx, nx * mx + nz * mz);
+      if (don < -1e-3) don += 2 * Math.PI;
+      for (let k = 0, n = Math.max(1, Math.ceil(don / KOSE)); k < n; k++) {
+        const c = Math.cos((don * k) / n), s = Math.sin((don * k) / n), ex = nx * c - nz * s, ez = nx * s + nz * c;
+        edges.push(ex, ez, ex * v[0] + ez * v[1]);
+      }
+    }
+    const count = edges.length / 3 - first;
     rocks.push(cx, cz, rad, topY, first, count);
   }
 }

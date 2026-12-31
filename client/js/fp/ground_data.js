@@ -195,8 +195,29 @@ function edt1(f, at, stride, n, s, v, z, tmp) {
   }
 }
 
+const GOVDE = 0.42, BOGAZ = 1.7;                  // m: motion.js → BODY; bundan dar aralık boğaz sayılır
+/**
+ * Dar geçitler: sunucu birliği bir nokta olarak yürütür, tek hücrelik (~0,7 m) aralıktan ordu geçer. Atın gövde payı ve alanın
+ * yumuşatılması o aralığı kapatıyordu. Boğazdaki noktalarda pay düşülür: komutanın ortası sunucuda yürünen her yere girebilir
+ * (kayaların kendi çarpışması ayrıca sürer). → [[nokta, uzaklık]]
+ */
+function bogazlar(block, ham, cols, rows, sx, sz) {
+  const dar = new Uint8Array(block.length), L = [], yon = [[1, 0], [0, 1], [1, 1], [1, -1]].map(([a, b]) => [a, b, Math.hypot(a * sx, b * sz)]);
+  const duvar = (x, y, a, b, l) => { for (let k = 1; k * l <= BOGAZ; k++) { const p = x + a * k, q = y + b * k; if (p < 0 || q < 0 || p >= cols || q >= rows) return 1e9; if (block[q * cols + p]) return k * l; } return 1e9; };
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+    const i = y * cols + x;
+    if (block[i] || ham[i] >= BOGAZ / 2) continue;
+    for (const [a, b, l] of yon) if (duvar(x, y, a, b, l) + duvar(x, y, -a, -b, l) - l < BOGAZ) { dar[i] = 1; break; }
+  }
+  for (let y = 1; y < rows - 1; y++) for (let x = 1; x < cols - 1; x++) {      // boğazın ağzı da: alan orada yarıda kesilmesin
+    const i = y * cols + x;
+    if (!block[i] && (dar[i] || dar[i - 1] || dar[i + 1] || dar[i - cols] || dar[i + cols])) L.push([i, ham[i] + GOVDE - 0.02]);
+  }
+  return L;
+}
+
 /** block (1 = engel) -> işaretli uzaklık (m; + açık, - engel içi), basamakları yumuşatılmış */
-function signedField(block, cols, rows, sx, sz) {
+export function signedField(block, cols, rows, sx, sz, gecit = false) {
   const n = cols * rows, BIG = 1e4, m = Math.max(cols, rows) + 1;
   const v = new Int32Array(m), z = new Float64Array(m + 1), tmp = new Float64Array(m);
   const run = (want) => {
@@ -208,12 +229,14 @@ function signedField(block, cols, rows, sx, sz) {
   };
   const out = run(1), inn = run(0), half = (sx + sz) / 4;
   for (let i = 0; i < n; i++) out[i] = block[i] ? half - Math.sqrt(inn[i]) : Math.sqrt(out[i]) - half;
+  const dar = gecit ? bogazlar(block, out, cols, rows, sx, sz) : [];
   for (let p = 0; p < 2; p++) {
     inn.set(out);
     for (let y = 1; y < rows - 1; y++) {
       for (let i = y * cols + 1, e = i + cols - 2; i < e; i++) out[i] = inn[i] * 0.25 + (inn[i - 1] + inn[i + 1] + inn[i - cols] + inn[i + cols]) * 0.125 + (inn[i - cols - 1] + inn[i - cols + 1] + inn[i + cols - 1] + inn[i + cols + 1]) * 0.0625;
     }
   }
+  for (const [i, v] of dar) if (v > out[i]) out[i] = v;
   return out;
 }
 
@@ -325,8 +348,8 @@ async function buildField({ dir, mapId, cont, grid }) {
   }
   for (let i = 0; i < n; i++) if (sea[i]) blockB[i] = 1;    // deniz donmaz
   F.sea = sea;
-  F.open = signedField(blockA, cols, rows, sx, sz);
-  F.ice = signedField(blockB, cols, rows, sx, sz);
+  F.open = signedField(blockA, cols, rows, sx, sz, true);
+  F.ice = signedField(blockB, cols, rows, sx, sz, true);
 
   const veil = dressBlocked(H, kind, cols, rows, sx, sz);
 

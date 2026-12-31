@@ -27,7 +27,7 @@ function altDone(anim) { const u = this._rec; if (u && anim.key === u.altKey) u.
  */
 let farN = 1;
 function animStep(time, delta) {
-  if (!this.visible || this._rec?.cast) return;       // yetenek klibi: kareyi heroClips yazar
+  if (!this.visible || this._rec?.cast || this._rec?.disi) return;       // yetenek klibi: kareyi heroClips yazar; disi: ekranın dışında (scene.js)
   const t = this._animT + delta;
   if (farN > 1 && this._rec && (this.scene.game.loop.frame + this._rec.id) % farN) { this._animT = t; return; }
   this._animT = 0;
@@ -211,6 +211,7 @@ export default {
     const units = store.units || [];
     const gone = this._gone || (this._gone = []);      // bu pakette ölenlerin son hâli: cansız beden aynı yerde, aynı yöne bakarak düşer
     gone.length = 0;
+    let etkili = 0;                                    // nara, kalkan ya da boru etkisindeki birim sayısı (koruma.js)
     // Paket aralığı (ms, yumuşatılmış): birim hedefine bu sürede sabit hızla kayar (unitfx.js → glide)
     const at = performance.now(), gap = at - (this._unitsAt || 0);
     this._unitsAt = at;
@@ -219,6 +220,7 @@ export default {
     this._goneOld = document.hidden || at - this.time.now > 1500;   // kare işlenmiyordu (komutan gözü, gizli sekme): çoktan ölenler dönüşte düşmez
 
     for (const u of units) {
+      if (u.cr || u.sw || u.ral) etkili++;
       const tx = u.x * WORLD_SCALE, ty = u.y * WORLD_SCALE;
       let rec = this.unitSprites.get(u.id);
       if (!rec) {
@@ -269,6 +271,7 @@ export default {
         spr._rec = rec;
         this._applyUnitScale(rec);
         this.unitSprites.set(u.id, rec);
+        this._yeniBirim = true;
       } else {
         const now = this.time.now;
         rec.seen = tick;
@@ -310,6 +313,7 @@ export default {
       this.unitSprites.delete(rec.id);
       gone.push(rec);
     }
+    this._etkili = etkili;
     this.syncSelectionVisuals();
   },
 

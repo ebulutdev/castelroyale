@@ -2,6 +2,7 @@
 //   isit  ilk WebGL bağlamı (tarayıcının ekran kartı süreci ancak o zaman uyanır) ve ağır gölgelendiriciler:
 //         sürücü önbelleğine girer, oyun aynı kaynağı derlerken beklemez
 //   birak ısıtma bitti: bağlam kapanır
+//   boya  takım renkli arayüz sayfası (takim.js): PNG'ye çevirmek ana iş parçacığını ~270 ms tutuyordu
 //   coz   sıkıştırılmış görüntüyü çözer, şeritlere böler; oyuna yalnız şeridi dokuya yazmak kalır
 let gl = null;
 
@@ -39,6 +40,17 @@ onmessage = async ({ data: d }) => {
       gl?.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));   // ekran kartı süreci önündeki işi bitirsin
       const ek = gl?.getExtension('WEBGL_debug_renderer_info');
       postMessage({ id: d.id, kart: ek ? gl.getParameter(ek.UNMASKED_RENDERER_WEBGL) : '' });      // adı ana iş parçacığında sormak ~50 ms bekletir
+      return;
+    }
+    if (d.is === 'boya') {
+      // Takım boyası (takim.js → boya): taban + maske → maskenin içi krallık renginde PNG
+      const [t, m] = await Promise.all([d.taban, d.maske].map(async (u) => createImageBitmap(await (await fetch(u)).blob())));
+      const a = new OffscreenCanvas(t.width, t.height), b = new OffscreenCanvas(t.width, t.height), g = a.getContext('2d'), k = b.getContext('2d');
+      k.drawImage(t, 0, 0); k.globalCompositeOperation = 'multiply'; k.fillStyle = d.renk; k.fillRect(0, 0, t.width, t.height);
+      k.globalCompositeOperation = 'destination-in'; k.drawImage(m, 0, 0, t.width, t.height); k.drawImage(t, 0, 0);
+      g.drawImage(t, 0, 0); g.drawImage(b, 0, 0);
+      t.close(); m.close();
+      postMessage({ id: d.id, blob: await a.convertToBlob() });
       return;
     }
     if (d.is === 'birak') { gl?.getExtension('WEBGL_lose_context')?.loseContext(); gl = null; return; }

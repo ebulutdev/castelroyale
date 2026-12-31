@@ -8,7 +8,7 @@ const $ = (id) => document.getElementById(id);
 // ---------------------------------------------------------------- işçi
 let isci = null, sira = 0;
 const bekleyen = new Map();
-function sor(is, veri, tasi) {
+export function sor(is, veri, tasi) {
   return new Promise((ok, no) => {
     if (!isci) {
       isci = new Worker(new URL('./acilis_isci.js', import.meta.url));
@@ -83,8 +83,9 @@ export const kare = () => new Promise((r) => {
 });
 
 // ---------------------------------------------------------------- yükleme çubuğu: tamamlanan işin payı
-const PAY = { betik: 0.25, sahne: 0.15, harita: 0.45, kurulum: 0.15 };
-const oldu = { betik: 0, sahne: 0, harita: 0, kurulum: 0 };
+// birlik: birlik ve yapı görüntüleri · dosya: maçın dosyaları (efektler, oda önizlemeleri, komutanın gözü)
+const PAY = { betik: 0.12, sahne: 0.08, harita: 0.18, kurulum: 0.04, birlik: 0.28, dosya: 0.3 };
+const oldu = { betik: 0, sahne: 0, harita: 0, kurulum: 0, birlik: 0, dosya: 0 };
 let gorunen = 0;
 export function ilerle(ad, oran, yazi) {
   if (!(ad in oldu) || oran < oldu[ad]) return;
@@ -96,7 +97,7 @@ export function ilerle(ad, oran, yazi) {
   if (t <= gorunen) return;
   gorunen = t;
   const pct = Math.round(t * 100);
-  $('yuklemeCubuk')?.style.setProperty('transform', `scaleX(${t.toFixed(3)})`);
+  $('yuklemeYol')?.style.setProperty('--t', t.toFixed(3));
   $('yuklemeYol')?.setAttribute('aria-valuenow', String(pct));
   if ($('yuklemeYuzde')) $('yuklemeYuzde').textContent = `%${pct}`;
 }
@@ -111,6 +112,9 @@ let film = null, kaynak = '', bekci = 0, yuklendi = false, yuklemeSonu = 0, acil
 
 const sakla = (ad, v) => { try { localStorage.setItem(ad, v); } catch { /* gizli pencere */ } };
 
+/** Oyuncu yer seçiminde ya da maçta: film onu örtmez */
+const oyunda = () => { const c = $('app').classList; return c.contains('mode-playing') || c.contains('in-deploy'); };
+
 function filmKur() {
   film = $('landingBattleBg');
   if (!film) { kahramanGoster(); return; }
@@ -121,18 +125,18 @@ function filmKur() {
   addEventListener('keydown', filmTus);
   filmSekme();
   filmKadraj();
-  // Bekçi: film ilerlemiyorsa (ağ, kod çözücü) ya da sekme arka plandaysa hazır oyun onu beklemez
+  // Bekçi: film ilerlemiyorsa (ağ, kod çözücü), sekme arka plandaysa ya da sefer başladıysa hazır oyun onu beklemez
   let yer = -1, durgun = 0;
   bekci = setInterval(() => {
     if (!yuklendi) return;
-    if (document.hidden) return filmBitti();
+    if (document.hidden || oyunda()) return filmBitti();
     if (film.currentTime !== yer) { yer = film.currentTime; durgun = 0; } else if (++durgun > 4) filmBitti();
   }, 400);
 }
 /** Dik ekran filmin yalnız ortasını gösterir: son çekimde kadraj, sağda duran komutana kayar ve görselin kadrajında biter (index.html, giriş/kadraj) */
 function filmKadraj() {
   if (!film) return;
-  const t = film.currentTime - 158 / 24, k = Math.min(1, Math.max(0, t / 2.2));
+  const t = film.currentTime - 194 / 24, k = Math.min(1, Math.max(0, t / 2.2));
   film.style.objectPosition = innerWidth > innerHeight || t < 0 ? '' : `${62 + 18 * k * k * (3 - 2 * k)}% 50%`;
   requestAnimationFrame(filmKadraj);
 }
@@ -174,9 +178,32 @@ function kahramanYukle() {
 }
 const kahramanGoster = () => kahramanYukle().then(() => { $('landingBattleWrap')?.classList.add('kahramanli'); });
 
+// Canlı atlı: görselin kendisi, 8 saniyelik döngüde (at nefes alır, iki yana bakar; eli ve sancağı oynar). İlk karesi görselle aynıdır,
+// oynamaya başlayınca üstüne yumuşakça gelir. Zayıf kademede, az hareket isteyende, yavaş ağda ve veri tasarrufunda yalnız görsel durur.
+const DONGU = [['giris_dongu.av1.mp4', 'video/mp4; codecs="av01.0.12M.10"'], ['giris_dongu.h264.mp4', 'video/mp4; codecs="avc1.640029"']];
+function donguOynat(acik) {
+  let v = $('girisCanli');
+  if (!acik) { if (v && !v.paused) v.pause(); return; }
+  if (!v) {
+    if (!acildi || G.yavas || navigator.connection?.saveData) return;
+    v = document.createElement('video');
+    v.id = 'girisCanli'; v.muted = v.loop = v.playsInline = v.disablePictureInPicture = v.disableRemotePlayback = true; v.tabIndex = -1;
+    for (const [ad, tur] of DONGU) { const s = document.createElement('source'); s.type = tur; s.src = `assets/video/${ad}`; v.append(s); }
+    v.addEventListener('playing', () => v.classList.add('oynuyor'), { once: true });
+    $('girisKahraman').after(v);
+  }
+  v.play().catch(() => {});                                  // oynatılamazsa görsel durur
+}
+function donguBirak() {
+  const v = $('girisCanli');
+  if (!v) return;
+  v.pause(); v.replaceChildren(); v.removeAttribute('src'); v.load(); v.remove();
+}
+
 /** Maç başladı: görsel, tuval ve ışık bağlamı bellekten kalkar. Sıkışık dosyası (≤ 0,5 MB) elde kalır, dönüşte ağ beklenmez */
 async function kahramanBirak() {
   birakFx();
+  donguBirak();
   const el = $('girisKahraman');
   if (!el?.getAttribute('src')) return;
   if (!gorselAdres) try { gorselAdres = URL.createObjectURL(await (await fetch(el.currentSrc || el.src, { cache: 'force-cache' })).blob()); } catch { /* dönüşte ağdan gelir */ }
@@ -197,7 +224,7 @@ function sahneEsitle() {
   if (acik) { clearTimeout(birakan); birakan = 0; kahramanGoster(); }
   else if (oyun && !birakan) birakan = setTimeout(() => { if (!c.contains('giris-acik')) kahramanBirak(); }, 900);      // önce sönsün
   const sade = SADE.hasAttribute('data-sade') || matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (sade) birakFx(); else oynatFx(acik && !document.hidden);
+  if (sade) { birakFx(); donguBirak(); } else { oynatFx(acik && !document.hidden); donguOynat(acik && !document.hidden); }
   // Görselin tam örttüğü harita boşuna çizilmesin; salonda çizilir: odanın haritası maç başlamadan ısınır
   store.scene?.ortulu?.(acik && !c.contains('in-lobby'));
   // Görünmeyen ekranın bitmeyen parıltısı da durur: maçta her karede yeniden biçem hesaplatıyordu
@@ -238,8 +265,8 @@ export function perdeAc() {
   for (const k in PAY) ilerle(k, 1);
   yuklendi = true;
   yuklemeSonu = performance.now();
-  if (film && !G.gordu && !document.hidden && !$('app').classList.contains('mode-playing')) {
-    if ($('yuklemeYazi')) $('yuklemeYazi').textContent = 'Kıta hazır';
+  if (film && !G.gordu && !document.hidden && !oyunda()) {
+    if ($('yuklemeYazi')) $('yuklemeYazi').textContent = 'Her şey hazır';
     $('yukleme')?.classList.add('gecilir');
     return;
   }
@@ -263,7 +290,7 @@ let calisiyor = false;
 
 function bosalt() {
   calisiyor = false;
-  const t0 = performance.now(), butce = document.hidden ? 50 : store.power?.q?.uploadMs ?? 6;
+  const t0 = performance.now(), butce = document.hidden ? 50 : !yuklendi ? 14 : store.power?.q?.uploadMs ?? 6;      // açılışta filmi tarayıcı ayrı iş parçacığında oynatır: daha çok yazılabilir
   while (kuyruk.length) {
     if (kuyruk[0]()) kuyruk.shift();
     if (performance.now() - t0 >= butce) break;
@@ -338,16 +365,47 @@ const ISIT = {
   kus: 'fx/kus_madde.webp fx/kus_isik.webp fx/kus_yer.webp fx/kus_yer_n.webp fx/kab_koruma.webp fx/kab_koruma_n.webp fx/kab_nisan.webp fx/kab_nisan_n.webp fx/kab_emir.webp fx/kab_emir_n.webp',
   goz: 'fp/doga_nrm.webp fp/fp_rider.kfp fp/doga_base.webp fp/doga_set.kfp fp/unit_commander.kfp fp/prop_set.kfp fp/prop_nrm.webp fp/yama.webp fp/unit_knight.kfp fp/unit_soldier.kfp fp/unit_paladin.kfp fp/unit_archer.kfp fp/fp_rider_nrm.webp fp/unit_knight_nrm.webp fp/unit_commander_nrm.webp fp/prop_base.webp fp/unit_archer_nrm.webp fp/unit_soldier_nrm.webp',
 };
-/** Yükleme boyunca inen baytlardan hat hızı (Mbit/sn); her şey önbellekten geldiyse sonsuz */
-function hatHizi() {
+/** Bu ana dek inen baytlardan hat hızı (Mbit/sn); her şey önbellekten geldiyse sonsuz */
+function hatHizi(son = yuklemeSonu) {
   let bayt = 0;
-  for (const e of performance.getEntriesByType('resource')) if (e.responseEnd <= yuklemeSonu) bayt += e.transferSize || 0;
-  return bayt < 1e6 ? Infinity : (bayt * 8) / 1000 / yuklemeSonu;
+  for (const e of performance.getEntriesByType('resource')) if (e.responseEnd <= son) bayt += e.transferSize || 0;
+  return bayt < 1e6 ? Infinity : (bayt * 8) / 1000 / son;
+}
+const inen = new Set(), guclu = () => !IS_MOBILE && !SADE.hasAttribute('data-sade');
+const ACILIS_MS = 25000;          // sayfanın açılışından bu yana: geçilirse giriş açılır, kalanı arkada sürer
+/**
+ * Maçta gereken her şey açılışta iner: birlik görüntüleri, efektler, komutanın gözünün betikleri ve dosyaları. Yavaş ağda ve süren
+ * maça dönüşte beklenmez; o zaman eskisi gibi arkadan, sırayla gelirler. gozBetik: gözün modüllerini getiren işlev
+ */
+export async function hepsiniYukle(birlikler, gozBetik) {
+  if (G.yavas || navigator.connection?.saveData || oyunda() || document.hidden || hatHizi(performance.now()) < 8) return;
+  const bitis = new Promise((r) => setTimeout(r, Math.max(0, ACILIS_MS - performance.now())));
+  let vakit = true;
+  bitis.then(() => { vakit = false; });
+  await Promise.race([bitis, (async () => {
+    await birlikler();
+    ilerle('birlik', 1, 'Donanım hazırlanıyor');
+    // Efektlerin gölgelendiricileri işçide derlenir, takım burada kurulur: maça girerken ~0,55 sn'lik takılmaydı
+    const s = store.scene, kaynak = s?._efektKaynaklari?.();
+    if (kaynak) { await isit(kaynak); await kare(); s._warmAbilityFx(); await kare(); }
+    const L = `${ISIT.kus} ${ISIT.oda} ${guclu() ? ISIT.goz : ''}`.trim().split(/\s+/), n = L.length;
+    let i = 0, biten = 0;
+    const al = async () => {
+      while (vakit && i < n) {
+        const ad = L[i++];
+        if (i > n - 16 && guclu()) ilerle('dosya', biten / n, 'Komutan hazırlanıyor');
+        try { const r = await fetch(`assets/${ad}`, { priority: 'low' }); await r.arrayBuffer(); if (r.ok) inen.add(ad); } catch { /* sonra yine istenir */ }
+        ilerle('dosya', ++biten / (n + 1));
+      }
+    };
+    await Promise.all([al(), al(), al(), al(), guclu() && gozBetik()]);
+    ilerle('dosya', 1);
+  })()]).catch(() => {});
 }
 export async function ondenIsit() {
   if (G.yavas || hatHizi() < 8 || !document.createElement('link').relList?.supports?.('prefetch')) return;
-  const guclu = !IS_MOBILE && !SADE.hasAttribute('data-sade');
-  for (const ad of `${ISIT.oda} ${ISIT.kus} ${guclu ? ISIT.goz : ''}`.trim().split(/\s+/)) {
+  for (const ad of `${ISIT.oda} ${ISIT.kus} ${guclu() ? ISIT.goz : ''}`.trim().split(/\s+/)) {
+    if (inen.has(ad)) continue;
     while (document.hidden) await new Promise((r) => setTimeout(r, 1000));
     if ($('app').classList.contains('mode-playing') || navigator.connection?.saveData) return;
     await new Promise((ok) => {

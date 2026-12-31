@@ -1,10 +1,12 @@
-// Görüntü kalitesi ayarı: Otomatik / Düşük / Orta / Yüksek ve 30 kare sınırı. Kural ve sayılar perf.js'te; burası yalnız arayüz.
-//   qualityPanel()       bir pencereye gömülecek öğe
+// Ayarlar: görüntü (kalite kademesi, 30 kare sınırı, kan) ve ses (açık/kapalı, genel, müzik, efekt). Kademe kuralı perf.js'te, ses sfx.js'te;
+// burası yalnız arayüz.
+//   ayarlarPanel()       bir pencereye gömülecek öğe: görüntü ve ses bölümleri
 //   openQualityDialog()  tek başına pencere; kapatan işlevi döner
 import { store, IS_MOBILE } from '../store.js';
 import { getChoice, saveChoice } from '../perf.js';
 import { Intents } from './intents.js';
 import { level, setLevel } from '../fp/gore_level.js';
+import { sesAyari, setMuted, setVolume, unlockAudio, sfx } from '../sfx.js';
 
 const kan = (v) => { setLevel(v); store.scene?._cevreIste?.(); };          // haritadaki ölüler ve asılı adam da ayara uyar
 
@@ -18,7 +20,7 @@ const TIER_LABEL = { high: 'Yüksek', balanced: 'Orta', eco: 'Düşük', min: '�
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 
-export function qualityPanel() {
+function qualityPanel() {
   const pw = store.scene?.power, box = el('div', 'set-row col quality-set');
   box.style.textAlign = 'left';
   const title = el('span', 'set-lbl', 'Görüntü kalitesi');
@@ -75,7 +77,7 @@ export function qualityPanel() {
 const BLOOD = [['Kapalı', 'kan ve ölü yok'], ['Az', 'baş kopmaz'], ['Tam', 'hepsi']];
 
 /** Komutan gözündeki kan düzeyi; hemen uygulanır ve bu cihazda saklanır */
-export function bloodPanel() {
+function bloodPanel() {
   if (IS_MOBILE) return '';          // göz modu telefonda yok
   const box = el('div', 'set-row col quality-set'), title = el('span', 'set-lbl', 'Kan'), seg = el('div', 'seg');
   box.style.textAlign = 'left';
@@ -104,12 +106,45 @@ export function bloodPanel() {
   return box;
 }
 
+const SES = [['genel', 'Ana ses'], ['muzik', 'Müzik'], ['efekt', 'Efektler ve ortam']];
+
+/** Ses: açma kapama ve üç sürgü; oynatırken duyulur, bu cihazda saklanır */
+function soundPanel() {
+  const box = el('div', 'set-row col'), ac = el('label', 'ink-switch'), kutu = el('input'), S = sesAyari();
+  kutu.type = 'checkbox'; kutu.checked = S.acik;
+  ac.append(kutu, el('span', 'sw-track'), el('span', '', 'Ses açık'));
+  const surguler = SES.map(([ad, yazi]) => {
+    const satir = el('label', 'ses-satir'), r = el('input', 'ses-surgu'), sayi = el('output', 'ses-sayi');
+    r.type = 'range'; r.min = 0; r.max = 100; r.step = 5; r.value = Math.round(S[ad] * 100);
+    const boya = () => { r.style.setProperty('--v', `${r.value}%`); sayi.textContent = r.value === '0' ? 'kapalı' : `%${r.value}`; };
+    r.addEventListener('input', () => { unlockAudio(); setVolume(ad, r.value / 100); boya(); });
+    r.addEventListener('change', () => { if (ad !== 'muzik') sfx.sword(); });      // yeni düzey duyulsun
+    r.addEventListener('keydown', (e) => e.stopPropagation());                       // oklar haritayı kaydırmasın
+    satir.append(el('span', 'set-lbl', yazi), sayi, r);
+    boya();
+    return satir;
+  });
+  const esitle = () => box.classList.toggle('sessiz', !kutu.checked);
+  kutu.addEventListener('change', () => { unlockAudio(); setMuted(!kutu.checked); esitle(); if (kutu.checked) sfx.click(); });
+  esitle();
+  box.append(ac, ...surguler);
+  return box;
+}
+
+/** Görüntü ve ses, geniş ekranda yan yana */
+export function ayarlarPanel() {
+  const bolum = (ad, ...ic) => { const b = el('section', 'ayar-bolum'); b.append(el('h4', '', ad), ...ic.filter(Boolean)); return b; };
+  const kap = el('div', 'ayar-iki');
+  kap.append(bolum('Görüntü', qualityPanel(), bloodPanel()), bolum('Ses', soundPanel()));
+  return kap;
+}
+
 let closeOpen = null;
 export function openQualityDialog() {
   if (closeOpen) return closeOpen;
   const wrap = el('div', 'confirm-wrap in'), card = el('div', 'parchment confirm-card game-menu');
   wrap.setAttribute('role', 'dialog');
-  wrap.setAttribute('aria-label', 'Görüntü ayarları');
+  wrap.setAttribute('aria-label', 'Görüntü ve ses ayarları');
   const ok = el('button', 'ink-btn war wide');
   ok.type = 'button';
   ok.append(el('span', 'ink-btn-lbl', 'Tamam'));
@@ -117,7 +152,7 @@ export function openQualityDialog() {
   const close = () => { off?.(); wrap.remove(); closeOpen = null; };
   ok.addEventListener('click', close);
   wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
-  card.append(el('h3', '', 'GÖRÜNTÜ'), qualityPanel(), bloodPanel(), ok);
+  card.append(el('h3', '', 'AYARLAR'), ayarlarPanel(), ok);
   wrap.append(card);
   document.body.append(wrap);
   ok.focus({ preventScroll: true });

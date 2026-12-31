@@ -2539,128 +2539,102 @@ button.norse-rank:active { transform: scale(0.94); }
 html[data-sade] .cta-war::after { animation: none; display: none; }
 
 /* ============================================================================
-   AYLIK GLOBAL SIRALAMA (#monthlyModal) — kabartmalı parşömen, mürekkep yazı
+   AYLIK SIRALAMA (#monthlyModal): tunç çerçeveli deri levha, ilk üç sancaklarıyla yan yana, altında deriye basılmış satırlar
    ============================================================================ */
+.ml-card { max-height: min(94dvh, 760px); overflow: visible; }      /* Hazine penceresi de kullanır */
 #monthlyModal {
-  --pen: 'Almendra', 'Alegreya', Georgia, serif; --pen-sc: 'Almendra SC', 'Almendra', Georgia, serif; --ink: #2a190b;
-  position: absolute; inset: 0; z-index: 66;
-  background: radial-gradient(circle at 50% 38%, rgba(10, 16, 24, 0.55), rgba(3, 6, 10, 0.82));
-  backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
-  display: flex; align-items: center; justify-content: center; padding: 22px 14px;
-  font-family: var(--pen);
+  --ink: #f1e0b7; --soluk: #b89b6b; --altin: #f0cd80;
+  position: absolute; inset: 0; z-index: 66; display: flex; align-items: center; justify-content: center; padding: 18px 14px;
+  background: rgba(4, 7, 12, .62); font-family: 'Alegreya', Georgia, serif; color: var(--ink);
 }
 #monthlyModal.hidden { display: none; }
-.ml-card { max-height: min(94dvh, 760px); overflow: visible; }
-.ml-monthbar { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-family: var(--pen); color: #4a3320; }
-.ml-monthbar b { font-family: var(--pen-sc); font-weight: 400; font-size: 19px; letter-spacing: 1px; color: #6b1a14; min-width: 110px; text-align: center; text-shadow: 0 1px 0 rgba(255, 244, 214, 0.8); }
-.ml-monthbar em { font-style: italic; font-size: 14px; color: #6a4a28; }
-.ml-nav {
-  width: 26px; height: 26px; border-radius: 50%; border: 0; cursor: pointer; line-height: 1; font-size: 17px; font-weight: 700; color: #fbeed0;
-  background: radial-gradient(circle at 35% 30%, #b3463a, #8e1f17 60%, #5a1109);
-  box-shadow: inset 0 2px 3px rgba(255, 215, 190, 0.5), inset 0 -3px 4px rgba(0, 0, 0, 0.45), 0 2px 0 rgba(40, 20, 8, 0.75);
+#monthlyModal .ml-card {
+  width: min(660px, 100%); padding: 0 8px; border: solid transparent; border-width: 32px 34px 34px; border-image: url('assets/ui/gosterim/kart.webp') 54 fill / 1 / 0 round;
+  max-height: min(96dvh, 830px);   background: none; border-radius: 6px; box-shadow: 0 26px 60px -8px rgba(1, 3, 6, .85); font-family: inherit;
 }
-.ml-nav:disabled { filter: grayscale(1) opacity(0.4); cursor: default; }
-.ml-body { overflow-y: auto; min-height: 0; margin-top: 4px; padding: 4px 2px 2px; }
-.ml-empty { padding: 46px 10px; text-align: center; font-size: 20px; font-style: italic; color: #6a4a28; line-height: 1.5; }
+#monthlyModal .ml-card::before, #monthlyModal .ml-card::after, #monthlyModal .lb-modal-head::after { display: none; }
+#monthlyModal .lb-modal-head { position: relative; display: block; padding: 0 44px 12px; text-align: center; }
+#monthlyModal .lb-title-stack { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+#monthlyModal .lb-title-stack h3 { margin: 0; color: #f6dfa6; font: 700 24px 'Cinzel', serif; letter-spacing: .12em; text-transform: uppercase; text-shadow: 0 1px 0 #120a04, 0 2px 8px rgba(0, 0, 0, .85); filter: none; }
+#monthlyModal .lb-head-actions { position: absolute; right: 0; top: 0; }
+#monthlyModal .lb-close-x { width: 38px; height: 38px; display: grid; place-items: center; border: solid transparent; border-width: 9px; border-image: url('assets/ui/gosterim/cerceve.webp') 44 fill stretch; background: none; box-shadow: none; color: #f6dfa6; cursor: pointer; }
+#monthlyModal .lb-close-x svg { width: 15px; height: 15px; flex: none; }
+#monthlyModal .lb-close-x:hover { filter: brightness(1.3); }
+.ml-monthbar { display: grid; grid-template-columns: 30px auto 30px; align-items: center; justify-content: center; gap: 0 6px; }
+.ml-monthbar b { min-width: 128px; color: #e6c987; font: 700 15px 'Cinzel', serif; letter-spacing: .06em; text-shadow: 0 1px 3px #000; }
+.ml-monthbar em { grid-column: 1 / -1; margin-top: 1px; color: var(--soluk); font-style: normal; font-size: 13.5px; }
+.ml-nav { width: 30px; height: 30px; padding: 0 0 3px; border: 0; background: none; color: #e0b159; font: 700 24px/1 'Cinzel', serif; cursor: pointer; text-shadow: 0 1px 3px #000; }
+.ml-nav:hover:not(:disabled) { color: #ffe9b0; }
+.ml-nav:disabled { opacity: .25; cursor: default; }
+#monthlyModal :is(button):focus-visible { outline: 2px solid #ffe08a; outline-offset: 2px; }
+.ml-body { overflow-y: auto; min-height: 0; padding: 2px 4px 0; scrollbar-width: thin; scrollbar-color: #7c5a2c transparent; }
+.ml-empty { padding: 60px 10px; text-align: center; font-size: 19px; line-height: 1.5; color: var(--soluk); }
 
-/* İlk 3: alt alta büyük kabartmalı kartlar */
-.ml-podium { display: flex; flex-direction: column; gap: 9px; margin: 2px 0 10px; }
+/* İlk üç: ortada birinci. Sancak oyuncunun krallık rengindedir (--k) */
+.ml-podium { display: grid; grid-template-columns: 1fr 1.16fr 1fr; align-items: end; gap: 10px; margin-bottom: 12px; }
 .ml-top {
-  position: relative; display: grid; grid-template-columns: 46px 20px 1fr auto; grid-template-rows: auto auto; align-items: center; column-gap: 12px;
-  padding: 10px 16px 10px 12px; border-radius: 10px; color: var(--ink);
-  background: linear-gradient(180deg, #f8ebc9 0%, #ecd9ad 55%, #dcc592 100%);
-  box-shadow: inset 0 2px 0 rgba(255, 252, 235, 0.95), inset 0 -3px 0 rgba(120, 78, 32, 0.45), 0 4px 4px rgba(60, 36, 14, 0.5);
+  position: relative; order: 1; display: flex; flex-direction: column; align-items: center; min-width: 0; padding: 0 8px 12px; border-radius: 5px; text-align: center;
+  background: linear-gradient(180deg, rgba(9, 5, 2, .22), rgba(9, 5, 2, .5)); box-shadow: inset 0 2px 6px rgba(0, 0, 0, .55), 0 1px 0 rgba(255, 220, 160, .12);
 }
-.ml-top.m1 { padding: 14px 16px 14px 12px; background: linear-gradient(180deg, #fbe9a4 0%, #efca6a 55%, #d3a043 100%); box-shadow: inset 0 2px 0 rgba(255, 248, 210, 0.95), inset 0 -3px 0 rgba(110, 70, 14, 0.55), 0 0 0 2px rgba(122, 84, 16, 0.55), 0 5px 6px rgba(60, 36, 14, 0.55); }
-.ml-top.m2 { background: linear-gradient(180deg, #f2f1ee 0%, #d9dce0 55%, #b9bec6 100%); }
-.ml-top.m3 { background: linear-gradient(180deg, #f6dcc0 0%, #e5b88c 55%, #c98d5a 100%); }
-.ml-top.me { outline: 2px solid rgba(47, 107, 42, 0.75); outline-offset: 1px; }
+.ml-top.m1 { order: 2; padding-bottom: 18px; background: radial-gradient(120% 70% at 50% 0, rgba(196, 138, 48, .34), transparent 70%), linear-gradient(180deg, rgba(9, 5, 2, .18), rgba(9, 5, 2, .5)); box-shadow: inset 0 2px 6px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(226, 178, 86, .42), 0 1px 0 rgba(255, 220, 160, .14); }
+.ml-top.m3 { order: 3; }
+.ml-top.me { box-shadow: inset 0 2px 6px rgba(0, 0, 0, .55), inset 0 0 0 1.5px rgba(240, 205, 128, .8); }
+.ml-sancak { position: relative; width: 58px; height: 72px; margin-bottom: 9px; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .6)); }
+.ml-top.m1 .ml-sancak { width: 72px; height: 92px; }
+.ml-sancak::before { content: ''; position: absolute; inset: 0; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 82%, 0 100%); background:
+  linear-gradient(90deg, rgba(0, 0, 0, .42), transparent 16%, rgba(255, 255, 255, .13) 34%, transparent 52%, rgba(0, 0, 0, .2) 70%, transparent 84%, rgba(0, 0, 0, .4)), linear-gradient(180deg, rgba(0, 0, 0, .4), transparent 16%, transparent 60%, rgba(0, 0, 0, .3)), var(--k); }
+.ml-sancak::after { content: ''; position: absolute; left: -7px; right: -7px; top: -4px; height: 7px; border-radius: 4px; background: linear-gradient(180deg, #f3d58d, #b07c30 45%, #5a390f); box-shadow: 0 2px 3px rgba(0, 0, 0, .6); }
 .ml-medal {
-  grid-row: 1 / span 2; width: 42px; height: 42px; border-radius: 50% 46% 52% 48% / 48% 52% 46% 50%; display: inline-flex; align-items: center; justify-content: center;
-  font-family: var(--pen); font-weight: 700; font-size: 24px; color: #3a2606;
-  box-shadow: inset 0 2px 3px rgba(255, 255, 255, 0.65), inset 0 -3px 4px rgba(0, 0, 0, 0.4), 0 2px 3px rgba(40, 20, 8, 0.6);
+  position: absolute; left: 50%; top: 46%; width: 36px; height: 36px; display: grid; place-items: center; transform: translate(-50%, -50%); border-radius: 50%; color: #2a1905; font: 700 18px/1 'Cinzel', serif;
+  background: radial-gradient(circle at 36% 28%, #f3c7a0, #c07a44 55%, #6e3a1a); box-shadow: inset 0 0 0 2px rgba(0, 0, 0, .22), inset 0 1px 2px rgba(255, 255, 255, .6), 0 2px 4px rgba(0, 0, 0, .55);
 }
-.ml-top.m1 .ml-medal { width: 50px; height: 50px; font-size: 29px; background: radial-gradient(circle at 35% 30%, #fff0a8, #e0ad3c 58%, #8d6414); }
-.ml-top.m2 .ml-medal { background: radial-gradient(circle at 35% 30%, #fafbfc, #b4bdc8 58%, #6d7886); }
-.ml-top.m3 .ml-medal { background: radial-gradient(circle at 35% 30%, #f6c79c, #c27a43 58%, #7d4420); }
-.ml-swatch { grid-row: 1 / span 2; width: 20px; height: 24px; border-radius: 4px 4px 10px 10px; border: 2px solid rgba(42, 25, 11, 0.85); box-shadow: inset 0 2px 3px rgba(255, 255, 255, 0.45), 0 2px 3px rgba(40, 20, 8, 0.55); }
-.ml-name { font-family: var(--pen); font-weight: 700; font-size: 22px; color: var(--ink); text-shadow: 0 0 1px rgba(42, 25, 11, 0.5), 0 1px 0 rgba(255, 244, 214, 0.7); filter: url(#inkBleed); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ml-top.m1 .ml-name { font-size: 26px; }
-.ml-stat { grid-row: 1 / span 2; grid-column: 4; text-align: right; font-size: 15px; color: #4a3320; }
-.ml-stat b { display: block; font-size: 28px; line-height: 1; color: #6b1a14; font-weight: 700; text-shadow: 0 1px 0 rgba(255, 244, 214, 0.7); filter: url(#inkBleed); }
-.ml-sub { grid-column: 3; font-size: 14px; font-style: italic; color: #6a4a28; }
+.ml-top.m1 .ml-medal { width: 46px; height: 46px; font-size: 24px; background: radial-gradient(circle at 36% 28%, #fff0b4, #dda93c 55%, #7d5410); }
+.ml-top.m2 .ml-medal { background: radial-gradient(circle at 36% 28%, #ffffff, #aeb6c0 55%, #5c6571); }
+.ml-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 16px 'Alegreya', serif; color: #f6e6c0; text-shadow: 0 1px 3px #000; }
+.ml-top.m1 .ml-name { font-size: 19px; }
+.ml-stat { color: var(--soluk); font-size: 13px; }
+.ml-stat b { color: var(--altin); font: 700 21px 'Cinzel', serif; font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px #000; }
+.ml-top.m1 .ml-stat b { font-size: 28px; }
+.ml-sub { color: var(--soluk); font-size: 13px; }
 
-.ml-table-wrap { margin-top: 4px; }
-.ml-me {
-  display: flex; align-items: baseline; justify-content: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding: 7px 12px; border-radius: 8px;
-  font-size: 15px; color: #4a3320; background: rgba(120, 78, 32, 0.12);
-  box-shadow: inset 0 2px 4px rgba(60, 36, 14, 0.4), 0 1px 0 rgba(255, 244, 214, 0.7);
-}
-.ml-me b { font-size: 22px; color: #6b1a14; font-weight: 700; }
-.ml-me:empty { display: none; }
-.ml-pager { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
-.ml-pager:empty { display: none; }
-.ml-pg {
-  min-width: 34px; height: 34px; padding: 0 8px; border-radius: 8px; border: 0; cursor: pointer; font-family: var(--pen); font-size: 17px; font-weight: 700; color: var(--ink);
-  background: linear-gradient(180deg, #f6e8c4 0%, #ead7ab 55%, #dcc592 100%);
-  box-shadow: inset 0 1.5px 0 rgba(255, 252, 235, 0.9), inset 0 -2px 0 rgba(120, 78, 32, 0.4), 0 2px 2px rgba(60, 36, 14, 0.4);
-}
-.ml-pg.on { color: #fbeed0; background: radial-gradient(circle at 35% 30%, #b3463a, #8e1f17 60%, #5a1109); box-shadow: inset 0 2px 3px rgba(255, 215, 190, 0.5), inset 0 -3px 4px rgba(0, 0, 0, 0.45), 0 2px 0 rgba(40, 20, 8, 0.75); }
-.ml-pg:disabled { filter: grayscale(1) opacity(0.4); cursor: default; }
-.ml-pg:active:not(:disabled) { transform: translateY(2px); }
-.ml-dots { color: #6a4a28; font-size: 18px; padding: 0 2px; }
+#monthlyModal .ml-table-wrap { margin: 0; padding: 0; border: 0; background: none; box-shadow: none; overflow: visible; }
+#monthlyModal .ml-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0 4px; font-family: inherit; }
+#monthlyModal .ml-table :is(th, td) { padding: 0 8px; border: 0; background: none; box-shadow: none; color: var(--ink); font-style: normal; text-align: left; vertical-align: middle; }
+#monthlyModal .ml-table thead th { padding-bottom: 1px; color: var(--soluk); font: 700 12px 'Alegreya', serif; letter-spacing: .04em; text-transform: none; }
+#monthlyModal .ml-table tbody td { height: 36px; font-size: 15px; background: rgba(9, 5, 2, .38); box-shadow: inset 0 2px 4px -1px rgba(0, 0, 0, .55), 0 1px 0 rgba(255, 220, 160, .1); }
+#monthlyModal .ml-table tbody tr:hover td { background: rgba(60, 38, 18, .5); }
+#monthlyModal .ml-table tbody td:first-child { border-radius: 4px 0 0 4px; }
+#monthlyModal .ml-table tbody td:last-child { border-radius: 0 4px 4px 0; }
+#monthlyModal .ml-table tbody tr.is-me td { background: rgba(150, 100, 36, .5); }
+#monthlyModal .ml-table .col-rk { width: 46px; text-align: center; }
+#monthlyModal .ml-table .col-ar { width: 84px; text-align: right; color: #d3b783; font-variant-numeric: tabular-nums; }
+#monthlyModal .ml-table .col-sc { width: 76px; padding-right: 14px; text-align: right; }
+#monthlyModal .ml-table td.col-sc { color: var(--altin); font: 700 16px 'Cinzel', serif; font-variant-numeric: tabular-nums; }
+#monthlyModal .ml-table .lb-rk { all: unset; color: #d3b783; font: 700 15px 'Cinzel', serif; }
+#monthlyModal .ml-table .lb-kg-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+#monthlyModal .ml-table .lb-k-swatch { flex: none; width: 12px; height: 18px; border: 0; border-radius: 0; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 76%, 0 100%); box-shadow: none; background-image: linear-gradient(90deg, rgba(0, 0, 0, .35), rgba(255, 255, 255, .15) 45%, rgba(0, 0, 0, .3)) !important; }
+#monthlyModal .ml-table .lb-kg-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #f1e0b7; font: 700 16px 'Alegreya', serif; text-shadow: 0 1px 2px #000; filter: none; }
+#monthlyModal .lb-you { padding: 0 6px 1px; border-radius: 3px; background: #c99542; color: #241503; font: 700 11.5px 'Alegreya', serif; text-shadow: none; }
 
+.ml-me { display: flex; align-items: baseline; justify-content: center; gap: 12px; flex-wrap: wrap; margin-top: 10px; padding: 9px 12px 0; border-top: 1px solid rgba(213, 174, 94, .28); color: #d3b783; font-size: 15px; }
+.ml-me b { color: var(--altin); font: 700 21px 'Cinzel', serif; }
+.ml-me:empty, .ml-pager:empty { display: none; }
+.ml-pager { display: flex; align-items: center; justify-content: center; gap: 5px; margin-top: 9px; }
+.ml-pg { min-width: 34px; height: 34px; padding: 0 8px; border: 0; border-radius: 4px; background: rgba(9, 5, 2, .42); box-shadow: inset 0 2px 4px rgba(0, 0, 0, .55), 0 1px 0 rgba(255, 220, 160, .12); color: #e6c987; font: 700 15px 'Cinzel', serif; cursor: pointer; }
+.ml-pg:hover:not(:disabled) { background: rgba(80, 50, 22, .6); }
+.ml-pg.on { background: linear-gradient(180deg, #c8943f, #855620); box-shadow: inset 0 1px 0 rgba(255, 232, 170, .5), 0 2px 3px rgba(0, 0, 0, .5); color: #221403; }
+.ml-pg:disabled { opacity: .3; cursor: default; }
+.ml-dots { color: var(--soluk); }
 @media (max-width: 580px) {
-  .ml-top { grid-template-columns: 38px 16px 1fr auto; column-gap: 9px; padding: 8px 10px 8px 8px; }
-  .ml-name { font-size: 18px; } .ml-top.m1 .ml-name { font-size: 21px; } .ml-stat b { font-size: 22px; }
+  #monthlyModal .ml-card { border-width: 24px 24px 26px; padding: 0; }
+  #monthlyModal .lb-title-stack h3 { font-size: 19px; }
+  .ml-podium { gap: 6px; }
+  .ml-top { padding-inline: 4px; }
+  .ml-name { font-size: 14px; } .ml-top.m1 .ml-name { font-size: 16px; }
+  .ml-sub { font-size: 12px; }
+  #monthlyModal .ml-table .col-ar { width: 66px; padding-left: 0; } #monthlyModal .ml-table .col-ar + .col-ar { display: none; } #monthlyModal .ml-table .col-sc { width: 60px; padding-left: 0; padding-right: 8px; }
+  #monthlyModal .ml-table .col-rk { width: 34px; }
 }
-
-/* Aylık sıralama: daha zarif — italik kaligrafi, küçük ve ince yazılar */
-#monthlyModal .lb-title-stack h3 { font-size: 24px; font-style: italic; letter-spacing: 1.5px; }
-.ml-monthbar b { font-size: 15px; font-style: italic; min-width: 96px; letter-spacing: .5px; }
-.ml-monthbar em { font-size: 12.5px; }
-.ml-top { padding: 8px 14px 8px 10px; column-gap: 11px; grid-template-columns: 38px 16px 1fr auto; }
-.ml-top.m1 { padding: 10px 14px 10px 10px; }
-.ml-medal { width: 34px; height: 34px; font-size: 18px; font-style: italic; }
-.ml-top.m1 .ml-medal { width: 40px; height: 40px; font-size: 21px; }
-.ml-swatch { width: 15px; height: 19px; }
-.ml-name { font-size: 17px; font-weight: 400; font-style: italic; letter-spacing: .3px; }
-.ml-top.m1 .ml-name { font-size: 19px; font-weight: 700; }
-.ml-sub { font-size: 12px; opacity: .85; }
-.ml-stat { font-size: 12px; font-style: italic; }
-.ml-stat b { font-size: 20px; font-style: normal; }
-.ml-podium { gap: 7px; }
-.ml-table th { font-size: 11px; font-style: italic; letter-spacing: .5px; }
-.ml-table td { font-size: 14px; font-style: italic; }
-.ml-table .lb-kg-name { font-size: 15.5px; font-weight: 400; font-style: italic; letter-spacing: .2px; }
-.ml-table td.col-sc { font-size: 17px; font-style: normal; font-weight: 700; }
-.ml-table .lb-rk { transform: scale(.85); }
-.ml-me { font-size: 13px; font-style: italic; }
-.ml-me b { font-size: 17px; }
-.ml-pg { min-width: 30px; height: 30px; font-size: 14px; }
-.ml-table td.col-ar { font-size: 13px; font-style: italic; font-weight: 400; color: #5a3d22; }
-
-/* Aylık sıralama: tek parça, derli toplu liste — podyum ve tablo aynı genişlik/ritim, ayrı kutu yok */
-#monthlyModal .ml-body { padding: 2px 4px 0; scrollbar-width: thin; scrollbar-color: rgba(120,78,32,.5) transparent; }
-#monthlyModal .ml-table-wrap { background: none !important; box-shadow: none !important; border: 0 !important; padding: 0 !important; margin: 0 !important; overflow: visible; }
-#monthlyModal .ml-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0 5px; }
-#monthlyModal .ml-table th.col-rk, #monthlyModal .ml-table td.col-rk { width: 40px; padding: 0 0 0 8px; }
-#monthlyModal .ml-table th.col-ar, #monthlyModal .ml-table td.col-ar { width: 74px; padding: 0 6px; text-align: right; }
-#monthlyModal .ml-table th.col-sc, #monthlyModal .ml-table td.col-sc { width: 56px; padding: 0 14px 0 6px; text-align: right; }
-#monthlyModal .ml-table thead th { padding: 0 6px 1px; border: 0; background: none; box-shadow: none; font-size: 10.5px; text-transform: uppercase; letter-spacing: 1px; color: #7a5a36; }
-#monthlyModal .ml-table tbody tr { background: none; border: 0; }
-#monthlyModal .ml-table tbody td { height: 34px; padding-top: 0; padding-bottom: 0; border: 0 !important; vertical-align: middle;
-  background: linear-gradient(180deg, #f6e8c4 0%, #ead7ab 60%, #dcc592 100%);
-  box-shadow: inset 0 1.5px 0 rgba(255,252,235,.9), inset 0 -2px 0 rgba(120,78,32,.38); }
-#monthlyModal .ml-table tbody td:first-child { border-radius: 9px 0 0 9px; }
-#monthlyModal .ml-table tbody td:last-child { border-radius: 0 9px 9px 0; }
-#monthlyModal .ml-table tbody tr.is-me td { background: linear-gradient(180deg, #e6efc6, #cddc9c 60%, #b9c982); }
-#monthlyModal .ml-table .lb-rk { transform: none; width: 24px; height: 24px; font-size: 13px; margin: 0; }
-#monthlyModal .ml-table .lb-kg-cell { gap: 8px; }
-#monthlyModal .ml-table .lb-k-swatch { width: 12px; height: 12px; }
-#monthlyModal .ml-me { margin-top: 8px; background: none; box-shadow: none; border-top: 1px solid rgba(120,78,32,.3); border-radius: 0; padding: 7px 4px 0; justify-content: space-between; }
-#monthlyModal .ml-pager { margin-top: 8px; }
-#monthlyModal .ml-podium { margin: 0 0 5px; gap: 5px; }
 
 /* ============================================================================
    KOMUTAN ÇUBUĞU, FİNAL, İLK MAÇ REHBERİ, HAZİNE, MAÇ SONU HİKÂYESİ

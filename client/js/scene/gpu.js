@@ -166,6 +166,72 @@ function karisimKur(R, hat) {
   };
 }
 
+/**
+ * Sahnenin çizim döngüsü. Nesnelerin neredeyse hepsi düz sprite'tır: Phaser her biri için karışım kipi, hat ve listeleme adımlarından
+ * geçiyordu (sprite başına ~10 çağrı). Burada köşeleri doğrudan pakete yazılır; dönük, kırpılmış ve öteki türler kendi yolundan gider.
+ */
+function donguKur(R, hat, kapi) {
+  const P = R.pipelines, asil = R.render, OLAY = Phaser.Renderer.Events.RENDER, { Image: G1, Sprite: G2 } = Phaser.GameObjects, ciz1 = G1.prototype.renderWebGL, ciz2 = G2.prototype.renderWebGL;
+  R.render = function (sahne, cocuk, cam) {
+    const m = cam.matrix.matrix, n = cocuk.length;
+    if (this.contextLost || !n || m[1] !== 0 || m[2] !== 0 || cam.roundPixels || cam.renderRoundPixels) return asil.call(this, sahne, cocuk, cam);
+    this.emit(OLAY, sahne, cam);
+    this.preRenderCamera(cam);
+    this.currentType = '';
+    const F = hat.vertexViewF32, U = hat.vertexViewU32, m0 = m[0], m3 = m[3], m4 = m[4], m5 = m[5], px = cam.scrollX, py = cam.scrollY, ka = cam._alpha * 255;
+    let bizde = false;                 // birleşik hat takılı, gerçek kip NORMAL
+    for (let i = 0; i < n; i++) {
+      const o = cocuk[i], h = o.pipeline, k = o._blendMode, tur = o.type, d = o.renderWebGL;
+      if ((h !== kapi && h !== hat) || (k !== NORMAL && k !== ADD) || (d !== ciz1 && d !== ciz2) || o._rotation !== 0 || o.isCropped || o.hasPostPipeline || o.mask) {
+        const mk = this.currentMask, ms = o.mask;
+        if (mk.mask && mk.mask !== ms) mk.mask.postRenderWebGL(this, mk.camera);
+        if (ms && this.currentMask.mask !== ms) ms.preRenderWebGL(this, o, cam);
+        if (o.blendMode !== this.currentBlendMode) this.setBlendMode(o.blendMode);
+        this.finalType = i === n - 1;
+        this.newType = tur !== this.currentType; this.currentType = tur;
+        this.nextTypeMatch = !this.finalType && cocuk[i + 1].type === tur;
+        o.renderWebGL(this, o, cam);
+        this.newType = false; bizde = false;
+        continue;
+      }
+      if (!bizde) {
+        const mk = this.currentMask;
+        if (mk.mask) mk.mask.postRenderWebGL(this, mk.camera);
+        if (this.currentBlendMode !== NORMAL) this.setBlendMode(NORMAL);
+        P.set(hat, o);
+        this.currentType = ''; bizde = true;
+      }
+      const s = (o._alphaTL * ka) & 255;
+      if (!s) continue;
+      if (o.input) cam.addToRenderList(o);
+      const f = o.frame, w = f.cutWidth, b = f.cutHeight;
+      let x = f.x - o._displayOriginX, y = f.y - o._displayOriginY, sx = o._scaleX, sy = o._scaleY;
+      if (o.flipX) { if (!f.customPivot) x += 2 * o._displayOriginX - f.data.sourceSize.w; sx = -sx; }
+      if (o.flipY) { if (!f.customPivot) y += 2 * o._displayOriginY - f.data.sourceSize.h; sy = -sy; }
+      sx *= m0; sy *= m3;
+      const tx = (o.x - px * o.scrollFactorX) * m0 + m4, ty = (o.y - py * o.scrollFactorY) * m3 + m5;
+      const l = x * sx + tx, r = l + w * sx, t = y * sy + ty, a = t + b * sy, u0 = f.u0, u1 = f.u1, v0 = f.v0, v1 = f.v1;
+      const c = (s << 24 | o.tintTopLeft) >>> 0;       // köşe köşe ton ve saydamlık bu oyunda kullanılmaz
+      const e = +o.tintFill + (h === kapi ? EK_TAKIM : 0) + (k === ADD ? EK_ADD : 0);
+      if (hat.vertexCount + 6 > hat.vertexCapacity) hat.flush();
+      const unit = hat.pushBatch(f.source.glTexture);
+      let q = hat.vertexCount * 7;
+      F[q] = l; F[q + 1] = t; F[q + 2] = u0; F[q + 3] = v0; F[q + 4] = unit; F[q + 5] = e; U[q + 6] = c; q += 7;
+      F[q] = l; F[q + 1] = a; F[q + 2] = u0; F[q + 3] = v1; F[q + 4] = unit; F[q + 5] = e; U[q + 6] = c; q += 7;
+      F[q] = r; F[q + 1] = a; F[q + 2] = u1; F[q + 3] = v1; F[q + 4] = unit; F[q + 5] = e; U[q + 6] = c; q += 7;
+      F[q] = l; F[q + 1] = t; F[q + 2] = u0; F[q + 3] = v0; F[q + 4] = unit; F[q + 5] = e; U[q + 6] = c; q += 7;
+      F[q] = r; F[q + 1] = a; F[q + 2] = u1; F[q + 3] = v1; F[q + 4] = unit; F[q + 5] = e; U[q + 6] = c; q += 7;
+      F[q] = r; F[q + 1] = t; F[q + 2] = u1; F[q + 3] = v0; F[q + 4] = unit; F[q + 5] = e; U[q + 6] = c;
+      hat.vertexCount += 6;
+      hat.currentBatch.count = hat.vertexCount - hat.currentBatch.start;
+    }
+    const mk = this.currentMask;
+    if (mk.mask) mk.mask.postRenderWebGL(this, mk.camera);
+    this.setBlendMode(NORMAL);
+    this.postRenderCamera(cam);
+  };
+}
+
 // ---------------------------------------------------------------- çizgi ağı
 
 // Haritadaki çizgiler ekranda sabit kalınlıktadır. Kalınlık, içe kayma ve saydamlık köşe gölgelendiricisinde o karenin
@@ -426,6 +492,61 @@ export function pisir(gfx) {
   return gfx;
 }
 
+// ---------------------------------------------------------------- yer ağı
+
+/**
+ * Yerde duran, hiç değişmeyen resimler (yol, toprak): köşeleri dünya yerinde tek tamponda durur, karede yalnız kamera yollanır.
+ * Geç oyunda binlercesi vardı. g.yaz(resimler): hepsi aynı dokudandır ve bundan sonra kendileri çizilmez. Birleşik hat yoksa null.
+ */
+export function yerAgi(gfx) {
+  if (!ortak) return null;
+  const { R, hat } = ortak, gl = R.gl, N = new Float32Array(16);
+  let tampon = null, f = new Float32Array(0), u = null, n = 0, yeni = false, doku = null, prog = null, yer = null;
+  gfx.yaz = (L) => {
+    if (f.length < L.length * 42) { f = new Float32Array(L.length * 56); u = new Uint32Array(f.buffer); }
+    n = 0; doku = L[0]?.frame.source.glTexture || null; yeni = true;
+    const kose = (x, y, s, t, tur, c) => { f[n] = x; f[n + 1] = y; f[n + 2] = s; f[n + 3] = t; f[n + 4] = 0; f[n + 5] = tur; u[n + 6] = c; n += 7; };
+    for (const o of L) {
+      const q = o.frame, w = q.data.cut.w, h = q.data.cut.h, x0 = o.flipX ? o._displayOriginX + q.x - q.data.sourceSize.w : q.x - o._displayOriginX, sx = o.flipX ? -o._scaleX : o._scaleX;
+      const l = o.x + x0 * sx, r = l + w * sx, t = o.y + (q.y - o._displayOriginY) * o._scaleY, b = t + h * o._scaleY, tur = +o.tintFill + EK_TAKIM, c = (0xff000000 | o.tintTopLeft) >>> 0;
+      kose(l, t, q.u0, q.v0, tur, c); kose(l, b, q.u0, q.v1, tur, c); kose(r, b, q.u1, q.v1, tur, c);
+      kose(l, t, q.u0, q.v0, tur, c); kose(r, b, q.u1, q.v1, tur, c); kose(r, t, q.u1, q.v0, tur, c);
+    }
+  };
+  gfx.renderWebGL = (renderer, src, camera) => {
+    if (!n || !doku?.webGLTexture) return;
+    camera.addToRenderList(src);
+    renderer.pipelines.set(hat, src);
+    hat.flush();
+    if (!tampon) tampon = renderer.createVertexBuffer(28, gl.STATIC_DRAW);
+    hat.setVertexBuffer(tampon);
+    if (yeni) { yeni = false; gl.bufferData(gl.ARRAY_BUFFER, f.subarray(0, n), gl.STATIC_DRAW); }
+    hat.currentShader.setAttribPointers();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, doku.webGLTexture);
+    hat.activeTextures[0] = doku;                      // Phaser'ın bağlı doku kaydı
+    const m = camera.matrix.matrix, P = hat.projectionMatrix.val, k = hat.currentShader.program.webGLProgram;
+    if (prog !== k) { prog = k; yer = gl.getUniformLocation(k, 'uProjectionMatrix'); }
+    N.set(P);
+    N[0] = P[0] * m[0]; N[4] = P[0] * m[2]; N[1] = P[5] * m[1]; N[5] = P[5] * m[3];
+    N[12] = P[0] * (m[4] - camera.scrollX * m[0] - camera.scrollY * m[2]) + P[12];
+    N[13] = P[5] * (m[5] - camera.scrollX * m[1] - camera.scrollY * m[3]) + P[13];
+    gl.uniformMatrix4fv(yer, false, N);
+    gl.drawArrays(gl.TRIANGLES, 0, n / 7);
+    gl.uniformMatrix4fv(yer, false, P);
+    hat.setVertexBuffer();
+    hat.currentShader.setAttribPointers();
+  };
+  const eski = () => { yeni = true; prog = null; };
+  R.on('restorewebgl', eski);
+  gfx.once('destroy', () => {
+    R.off('restorewebgl', eski);
+    if (tampon) R.deleteBuffer(tampon);
+    tampon = null;
+  });
+  return gfx;
+}
+
 // ---------------------------------------------------------------- ışık damgaları
 
 /** Işık haritasına damga basar: basla(rt, renk) → damga(...) × N → bitir(). Hepsi tek pakettir. */
@@ -469,6 +590,21 @@ export class Isik {
 const derinlik = (a, b) => a._depth - b._depth;
 let yerler = new Int32Array(4096), derin = new Float64Array(4096);
 
+/** Bütünüyle ekranın dışında kalan resim: listeler kamera oynasın diye payla açık tutulur, çizilmesi gerekmez */
+export function disarda(o, x0, y0, x1, y1) {
+  if (o.x >= x0 && o.x <= x1 && o.y >= y0 && o.y <= y1) return false;      // çoğunluk: dayanak noktası ekranda, gerisine bakılmaz
+  if ((o.type !== 'Image' && o.type !== 'Sprite') || o.scrollFactorX !== 1 || o.scrollFactorY !== 1 || o.hasPostPipeline) return false;
+  const f = o.frame, q = f.data.sourceSize, sx = o._scaleX, sy = o._scaleY;
+  let ox = o._displayOriginX, oy = o._displayOriginY, w = q.w - ox, h = q.h - oy;
+  if (sx < 0 || sy < 0 || f.customPivot) { ox = w = Math.max(Math.abs(ox), Math.abs(w)); oy = h = Math.max(Math.abs(oy), Math.abs(h)); }
+  const kx = Math.abs(sx), ky = Math.abs(sy);
+  if (o._rotation !== 0) {                    // dönük: hangi açıda olursa olsun bu çemberin içindedir
+    const r = Math.hypot(Math.max(Math.abs(ox), Math.abs(w)) * kx, Math.max(Math.abs(oy), Math.abs(h)) * ky);
+    return o.x + r < x0 || o.x - r > x1 || o.y + r < y0 || o.y - r > y1;
+  }
+  return o.x + w * kx < x0 || o.x - ox * kx > x1 || o.y + h * ky < y0 || o.y - oy * ky > y1;
+}
+
 /**
  * Görünen çocuklar, derinlik sırasında: her karede aynı dizi. Phaser'da bütün listenin (2000+, çoğu ekran dışı) her karede
  * sıralanması ve süzülmesi ayrı iki geçişti. Burada yalnız görünenler ekleme sıralamasıyla dizilir ve listedeki kendi yerlerine
@@ -477,10 +613,12 @@ let yerler = new Int32Array(4096), derin = new Float64Array(4096);
 function gorunenler(cocuk, camera) {
   const out = this._gorunen || (this._gorunen = []);
   if (yerler.length < cocuk.length) { yerler = new Int32Array(cocuk.length * 2); derin = new Float64Array(cocuk.length * 2); }
+  // Pay: sarsıntı görüntüyü birkaç piksel kaydırır
+  const v = camera.worldView, p = 64 + 24 / camera.zoom, bak = !camera.rotation, x0 = v.x - p, y0 = v.y - p, x1 = v.right + p, y1 = v.bottom + p;
   let n = 0, kaydi = 0;
   for (let i = 0; i < cocuk.length; i++) {
     const o = cocuk[i];
-    if (o.renderFlags !== 15 || !o.willRender(camera)) continue;      // gizli nesnenin renderFlags'i 15 değildir
+    if (o.renderFlags !== 15 || (o.cameraFilter !== 0 && !o.willRender(camera)) || (bak && disarda(o, x0, y0, x1, y1))) continue;      // gizli nesnenin renderFlags'i 15 değildir
     const d = o._depth;
     yerler[n] = i;
     let j = n++;
@@ -515,13 +653,14 @@ export function hizlandir(scene) {
   if (ortak?.R === R) return true;
   try {
     const hat = P.add('Birlesik', birlesikKur(scene.game, Phaser.Renderer.WebGL.Utils));
-    P.add('TeamColor', takimKapisi(hat));
+    const kapi = P.add('TeamColor', takimKapisi(hat));
     const agHat = P.add('CizgiAgi', new Phaser.Renderer.WebGL.WebGLPipeline({
       game: scene.game, name: 'CizgiAgi', batchSize: 1, vertShader: AG_VS, fragShader: AG_FS,
       attributes: [{ name: 'inPosition', size: 2 }, { name: 'inDik', size: 2 }, { name: 'inEn', size: 2 }, { name: 'inIz', size: 2 }, { name: 'inIc', size: 3 },
         { name: 'inTint', size: 4, type: { enum: 0x1401, size: 1 }, normalized: true }, { name: 'inEk', size: 1 }],
     }));
     karisimKur(R, hat);
+    donguKur(R, hat, kapi);
     P.setDefaultPipeline(hat);
     ortak = { R, hat, agHat };
     return true;

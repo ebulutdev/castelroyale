@@ -46,7 +46,7 @@ const renkSayi = new Map(), renk = (c) => { let v = renkSayi.get(c); if (v === u
 const acikRenk = (c) => (c >> 16 & 255) * 0.30 + (c >> 8 & 255) * 0.59 + (c & 255) * 0.11 > 184;
 
 /** Kumaş: krallık rengini alır; kıvrımın eğimi köşelerden gelir (vEk.xy), yatık yerler gölgede kalır (vEk.z) */
-const GLSL = `if (bicim < 8.5) {
+export const EK = { ad: 'Emir', glsl: `if (bicim < 8.5) {
     vec4 t = doku(vUv), n = nrm(vUv); vec3 r = t.rgb / max(t.a, 0.004);
     float mx = max(r.r, max(r.g, r.b)), mn = min(r.r, min(r.g, r.b));
     float m = smoothstep(0.10, 0.26, (mx - mn) / max(mx, 0.02)), acik = smoothstep(0.66, 0.78, dot(vRenk.rgb, vec3(0.30, 0.59, 0.11)));      // m: altın işleme · acik: sarı, beyaz krallık (altın orada kaybolur)
@@ -65,7 +65,7 @@ const GLSL = `if (bicim < 8.5) {
     vec3 s = mix(isikla(r * vRenk.rgb, n.xyz, clamp(n.w, 0.0, 1.0)), kz, k * h) + vec3(1.0, 0.72, 0.36) * vAyar.w * (0.10 + 0.9 * k * h);
     if (vAyar.y > 0.002) { float e = vAyar.y * 1.2; al *= smoothstep(e - 0.2, e, g); s += vec3(1.0, 0.5, 0.15) * (1.0 - smoothstep(e, e + 0.12, g)) * 0.7; }
     c = vec4(min(s, vec3(1.0)) * al, al) * a;
-  }`;
+  }` };
 
 /** Uzak bakışın sınıf damgaları (en çok 6): sınıf, kanat (−1 sol, 1 sağ), sıra, asker sayısı, ortalama yer; d, l: düzendeki yeri; X, Y: ekrandaki yeri (yürünür zemine oturmuş), hx, hy: gitmek istediği; v: varan payı */
 const yeniSinif = () => ({ n: 0, k: new Uint8Array(6), kanat: new Int8Array(6), sira: new Uint8Array(6), say: new Int16Array(6), lat: new Float32Array(6), dep: new Float32Array(6), d: new Float32Array(6), l: new Float32Array(6), v: new Float32Array(6), X: new Float32Array(6), Y: new Float32Array(6), hx: new Float32Array(6), hy: new Float32Array(6), arka: 0, yan: 0, bayrak: 0 });
@@ -82,8 +82,8 @@ export class Emir {
   constructor(scene) {
     this.scene = scene;
     this.sayfa = kabSayfa(scene, 'emir');
-    this.yer = new KabGfx(scene, 81.4, this.sayfa, { ad: 'Emir', glsl: GLSL });
-    this.hava = new KabGfx(scene, 4891, this.sayfa, { ad: 'Emir', glsl: GLSL });
+    this.yer = new KabGfx(scene, 81.4, this.sayfa, EK);
+    this.hava = new KabGfx(scene, 4891, this.sayfa, EK);
     this.uzakta = false;
     this.halkalar = new SlotPool(HALKA, () => ({ x: 0, y: 0, r: 0, col: 0, t: 0, dur: 0 }));
     this.kesekler = new SlotPool(KESEK, () => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, b: 0, k: 0, t: 0 }));

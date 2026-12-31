@@ -370,7 +370,7 @@ export class Canli {
       if (k.var > 0 || time < k.son) continue;
       let say = 0, sec = null;
       for (const o of C.values()) {
-        if (!o.visible || o._sus || o.x < v.x || o.x > v.right || o.y < v.y || o.y > v.bottom) continue;
+        if ((!o.visible && !o._pisik) || o._sus || o.x < v.x || o.x > v.right || o.y < v.y || o.y > v.bottom) continue;
         const ad = o.frame.name;
         if (!/^(p_(cicek|gul|cali|asma|fidan)|y_ot)/.test(ad) || imar.oku(o.x / M_PX, o.y / M_PY) < 0.42) continue;
         if (Math.random() * ++say < 1) sec = o;

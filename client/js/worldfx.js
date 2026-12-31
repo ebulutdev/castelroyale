@@ -674,6 +674,7 @@ void main() {
   gl_FragColor = c;
 }`;
 
+export const efektKaynak = () => [FX_VS, FX_FS];      // açılışta işçi derlesin (combat.js → _efektKaynaklari)
 /** Çizim hattı: gölgelendirici bir kez derlenir, sahne yeniden kurulsa da durur */
 function efektHatti(scene) {
   const P = scene.renderer.pipelines;

@@ -37,6 +37,8 @@ import { Canli, imar } from './scene/canli.js';
 export { WORLD_SCALE };
 
 // Birlik ve yapı görüntüleri ilk ekrandan sonra iner: o ana kadar onları çizen işlevler susturulur (_sanatHazir geri verir)
+const EKRAN_PAYI = 320;       // dünya px: en iri birim, çubuğu ve en geniş hale bu payın içinde kalır
+const HALE_PX = 6;            // ekranda bundan küçük meşale halesi çizilmez
 const SANAT_ISTER = ['_syncUnits', '_syncStructures', '_syncWolfDens', '_syncTraps', 'handleCombatEvents'];
 const bos = () => {};
 const TORCH_FRAMES = Array.from({ length: 20 }, (_, i) => `t_${i}`);   // elde tutulan meşale atlası
@@ -97,6 +99,8 @@ export class BlitzScene extends Phaser.Scene {
     this.trapSprites = new Map();
     this.raidAlerts = [];
     this.unitUiGfx = null;
+    this._bekleyen = [];          // paketin sıradaki karelere kalan işleri (syncPaket)
+    this._yapiEsle = () => { this._syncSoftSeasonLayers(0.05, true); this._syncStructures(); this._syncWolfDens(); this._syncTraps(); this._updateLodVisibility(); };
     this.selBoxHudEl = null;
     this.selBox = null;
     this.demolishGfx = null;
@@ -166,7 +170,6 @@ export class BlitzScene extends Phaser.Scene {
       'b_stone_post', 'b_stone_px', 'b_stone_nx', 'b_stone_py', 'b_stone_ny',
       'b_archer_blue', 'b_archer_red', 'b_fire_blue', 'b_fire_red',
       'b_double_blue', 'b_double_red', 'b_catapult_blue', 'b_catapult_red', 'b_stone_ara', 'b_stone_burc',
-      ...['stone', 'wood', 'kule', 'kule5'].flatMap((m) => ['gx', 'gy'].flatMap((y) => ['', '_isik', '_safak'].map((e) => `b_${m}_kapi_${y}${e}`))),
       ...['tower_blue_1', 'tower_blue_2', 'tower_blue_3', 'tower_blue_4', 'tower_blue_5', 'b_archer_blue', 'b_fire_blue', 'b_double_blue', 'b_catapult_blue', 'kurt_in', 'kurt_in_yikik'].map((k) => k + '_yer'),
       'kurt_in', 'kurt_in_yikik', 'kurt_kapan', 'kurt_kapan_kapali',
       'sus', 'pine_grove_10', 'weapon_rack_7', 'crate_0', 'barrel_3',
@@ -322,7 +325,7 @@ export class BlitzScene extends Phaser.Scene {
   /** Giriş görseli haritayı tam örterken harita çizilmez (güncelleme ve yükleme sürer); boş kareler kalite ölçümüne girmez */
   ortulu(on) {
     const p = this.power;
-    if (on) { p._mode = store.mode; p._graceUntil = Infinity; }
+    p.askida = on;
     if (on !== this.sys.settings.visible) return;
     this.scene.setVisible(!on);
     if (!on) p._restart(1200);
@@ -381,9 +384,108 @@ export class BlitzScene extends Phaser.Scene {
     this._updateLodVisibility();
   }
 
+  /**
+   * Maç sürerken gelen paket: birimler hemen yerini alır; yapılar ve arayüz (isler) sıradaki karelere birer birer düşer.
+   * Kare işlemiyorsa (komutan gözü, gizli sekme) ya da harita yeni açıldıysa hepsi hemen yapılır.
+   */
+  syncPaket(isler) {
+    const B = this._bekleyen;
+    if (!store.continent || this._fpAsleep || document.hidden || !this._lastStructSig || performance.now() - this.time.now > 1500) {
+      B.length = 0;
+      for (let i = 0; i < isler.length; i++) isler[i]();
+      this.syncState();
+      return;
+    }
+    this._syncUnits();
+    if (this._yeniBirim) { this._yeniBirim = false; this._updateLodVisibility(); }
+    if (!B.includes(this._yapiEsle)) B.push(this._yapiEsle);
+    for (let i = 0; i < isler.length; i++) if (!B.includes(isler[i])) B.push(isler[i]);
+  }
+
+  /** Bekleyen paket işinden bir karelik pay; kareler seyrekse ikişer */
+  _paketAdim(delta) {
+    const B = this._bekleyen;
+    if (store.mode !== 'playing') { B.length = 0; return; }
+    for (let k = delta > 45 ? 2 : 1; k > 0 && B.length; k--) B.shift()();
+  }
+
+  /** Birimin yönü, klibi ve adım hızı. Uzak bakışta birkaç karede bir çağrılır: dtSec aradan geçen süredir */
+  _birimAyrinti(u, dx, dy, dist, dtSec, time, frozen) {
+    u.islenen = u.state;
+    // 8 yön seçimi (hareket varsa hareket yönü, yoksa sunucu bakış yönü)
+    // Saldırırken (itişmede kayarken bile) yüz hedefe döner; hareket yönü yalnız gerçek yürüyüşte kullanılır
+    const useMoveDir = u.state !== 'attack' && dist > 2;
+    const dirX = useMoveDir ? dx : u.fx;
+    const dirY = useMoveDir ? dy : u.fy;
+    if (dirX !== u.dirX || dirY !== u.dirY || !u.face) {
+      const f = dirToFace(dirX, dirY);
+      u.dirX = dirX; u.dirY = dirY; u.face = f.face; u.flip = f.flip;
+    }
+    const { face, flip } = u;
+    UnitArt.flip(u.spr, flip);
+
+    let wantAnim = u.state;
+    // Yürüme/koşma seçimi gerçek hızdan: iki animasyon hızının geometrik ortası eşik, gecikmeli (histerezis)
+    // ki yavaşlayıp hızlanırken iki adım arasında gidip gelmesin. Neredeyse duran 'yürüyen' birim yerinde sayar → bekleme.
+    const isLoco = wantAnim === 'walk' || wantAnim === 'run' || (wantAnim === 'idle' && dist > 3);
+    if (isLoco) {
+      const vw = UnitArt.speed(u.uKey, 'walk'), vr = UnitArt.speed(u.uKey, 'run');
+      const runAt = Math.sqrt(vw * vr) * (u.gait === 'run' ? 0.88 : 1.12);
+      if (u.vMs < 0.12 && dist <= 3) {
+        wantAnim = 'idle';
+        u.gait = '';
+      } else {
+        u.gait = u.vMs > runAt ? 'run' : 'walk';
+        wantAnim = u.gait;
+      }
+    } else {
+      u.gait = '';
+    }
+    if (wantAnim === 'idle') {
+      u.idleAltT -= dtSec;
+      if (u.idleAltT <= 0) {
+        u.idleAltT = 4.5 + Math.random() * 6.5;
+        const isWolfK = u.kind === 'wolf' || u.kind === 'wolf_alpha';
+        // Kurtlar çoğunlukla yeri koklar (idle3), ara sıra uluyarak çevreyi tarar (idle2)
+        const alt = u.kind === 'knight' ? 'graze' : (isWolfK && Math.random() < 0.65 ? 'idle3' : 'idle2');
+        const altKey = UnitArt.key(u.uKey, alt, face);
+        if (altKey && altKey.includes(`_${alt}_`)) {
+          u.animKey = altKey;
+          u.animName = alt;
+          u.altKey = altKey;                 // bitince scene/units.js → altDone olağan klibe döndürür
+          u.spr.play({ key: altKey, repeat: 0 });
+        }
+      }
+    }
+    if (wantAnim !== 'idle' || !u.animKey || (!u.animKey.includes('_idle2_') && !u.animKey.includes('_idle3_') && !u.animKey.includes('_graze_'))) {
+      const key = UnitArt.key(u.uKey, wantAnim, face);
+      if (key && key !== u.animKey) {
+        // Yön değişimi ya da yürü↔koş geçişinde döngü evresini koru: animasyon 0. kareden başlamaz (takılma yok)
+        const prevAnim = u.animName || '';
+        const keepPhase = u.spr.anims.isPlaying && prevAnim === wantAnim
+          || ((prevAnim === 'walk' || prevAnim === 'run') && (wantAnim === 'walk' || wantAnim === 'run'));
+        const prog = keepPhase ? u.spr.anims.getProgress() : 0;
+        u.animKey = key;
+        u.animName = wantAnim;
+        u.spr.play(key);
+        if (keepPhase && prog > 0 && prog < 1) u.spr.anims.setProgress(prog);
+      }
+    }
+    // Adım hızı yer hızına eşlenir (ayak kayması yok); diğer animasyonlar normal hızda
+    if (wantAnim === 'walk' || wantAnim === 'run') {
+      const va = UnitArt.speed(u.uKey, wantAnim);
+      const ts = Phaser.Math.Clamp(u.vMs / Math.max(0.05, va), 0.55, 1.9);
+      u.spr.anims.timeScale += (ts - u.spr.anims.timeScale) * Math.min(1, dtSec * 6);
+    } else if (u.spr.anims.timeScale !== 1) {
+      u.spr.anims.timeScale = 1;
+    }
+    if (frozen) u.spr.anims.timeScale = 0.02;
+  }
+
   update(time, delta) {
     if (!this._kuruldu) return;
     const dtSec = Math.min(0.05, delta / 1000);
+    if (this._bekleyen.length) this._paketAdim(delta);
     this.tileStreamer?.drain();
     if (store.mode === 'playing' || store.mode === 'landing') {
       setSoundscape({
@@ -402,10 +504,15 @@ export class BlitzScene extends Phaser.Scene {
     imar.guncelle(store.structures, store.continent);
     this.canli.adim(time, dtSec);
 
+    // Uzak bakışta ayrıntılar n karede bir yenilenir; ekranın dışında kalan (v ± EKRAN_PAYI) ise yalnız yerini alır
+    const camZoom = this.cameras.main.zoom, v = this.cameras.main.worldView, kareNo = this.game.loop.frame;
+    const n = camZoom < 0.4 ? this.power?.q?.uzakAdim ?? 1 : 1;
+    const x0 = v.x - EKRAN_PAYI, x1 = v.right + EKRAN_PAYI, y0 = v.y - EKRAN_PAYI, y1 = v.bottom + EKRAN_PAYI;
+
     const t = time * 0.008;
-    for (let i = 0; i < this.torchGlows.length; i++) {
-      const tg = this.torchGlows[i];
-      if (!tg.spr?.visible) continue;
+    for (let i = kareNo % n; i < this.torchGlows.length; i += n) {
+      const tg = this.torchGlows[i], h = tg.spr;
+      if (!h?.visible || h.x < x0 || h.x > x1 || h.y < y0 || h.y > y1) continue;
       const flick = 0.88 + 0.14 * Math.sin(t + tg.phase) + 0.06 * Math.sin(t * 2.7 + tg.phase);
       const nb = this._torchNightBoost || 0;   // gece meşale alevleri daha parlak ve geniş
       if (tg.heal) {
@@ -429,6 +536,7 @@ export class BlitzScene extends Phaser.Scene {
           const fr = held ? Math.floor(time * 0.02 + tg.frame0 * 3 + tg.phase * 2) % 20 : Math.floor(time * 0.011 + tg.frame0 + tg.phase) % 6;
           if (tg.frameNow !== fr) { tg.frameNow = fr; tg.torch.setFrame(held ? TORCH_FRAMES[fr] : ALEV[fr], false, false); }
         }
+        if (tg.baseScale * h.frame.realWidth * camZoom < HALE_PX) { h.setAlpha(0); continue; }        // uzaktan seçilmez
         tg.spr.setScale(tg.baseScale * flick * (1 + 0.35 * nb)).setAlpha(Math.min(0.85, (0.22 + 0.42 * nb) * flick));
         continue;
       }
@@ -437,9 +545,10 @@ export class BlitzScene extends Phaser.Scene {
     }
 
     // ---- Bireysel birliklerin 120 Hz uyumlu üstel interpolasyonu, 8-yön animasyonu ve can çubukları ----
-    const uig = this.unitUiGfx;
+    // Çubuklar dünyaya çakılıdır: yenilenmediği karede yerinde durur. Yakınlık değişirken boyları değiştiği için hep yenilenir
+    const uig = n === 1 || kareNo % n === 0 || camZoom !== this._cubukZ ? this.unitUiGfx : null;
+    this._cubukZ = camZoom;
     uig?.clear();
-    const camZoom = this.cameras.main.zoom;
     const pulseA = 0.78 + 0.22 * Math.sin(time * 0.006);
 
     const dtLoco = Math.max(1e-3, dtSec);
@@ -467,85 +576,22 @@ export class BlitzScene extends Phaser.Scene {
 
       u.spr.setPosition(u.curX, u.curY).setDepth(1000 + (u.curY / TH2) * 10 + 3);
       u.shadow.setPosition(u.curX, u.curY + 4);
+      const girdi = u.disi;
+      u.disi = u.curX < x0 || u.curX > x1 || u.curY < y0 || u.curY > y1;
+      if (u.disi) { u.hpShown = u.hp; continue; }
       u.selRing.setPosition(u.curX, u.curY + 2);
       u.prevRing.setPosition(u.curX, u.curY + 2);
       if (u.selRing.visible) u.selRing.setAlpha(pulseA);
 
-      // 8 yön seçimi (hareket varsa hareket yönü, yoksa sunucu bakış yönü)
-      // Saldırırken (itişmede kayarken bile) yüz hedefe döner; hareket yönü yalnız gerçek yürüyüşte kullanılır
-      const useMoveDir = u.state !== 'attack' && dist > 2;
-      const dirX = useMoveDir ? dx : u.fx;
-      const dirY = useMoveDir ? dy : u.fy;
-      if (dirX !== u.dirX || dirY !== u.dirY || !u.face) {
-        const f = dirToFace(dirX, dirY);
-        u.dirX = dirX; u.dirY = dirY; u.face = f.face; u.flip = f.flip;
-      }
-      const { face, flip } = u;
-      UnitArt.flip(u.spr, flip);
-
-      let wantAnim = u.state;
-      // Yürüme/koşma seçimi gerçek hızdan: iki animasyon hızının geometrik ortası eşik, gecikmeli (histerezis)
-      // ki yavaşlayıp hızlanırken iki adım arasında gidip gelmesin. Neredeyse duran 'yürüyen' birim yerinde sayar → bekleme.
-      const isLoco = wantAnim === 'walk' || wantAnim === 'run' || (wantAnim === 'idle' && dist > 3);
-      if (isLoco) {
-        const vw = UnitArt.speed(u.uKey, 'walk'), vr = UnitArt.speed(u.uKey, 'run');
-        const runAt = Math.sqrt(vw * vr) * (u.gait === 'run' ? 0.88 : 1.12);
-        if (u.vMs < 0.12 && dist <= 3) {
-          wantAnim = 'idle';
-          u.gait = '';
-        } else {
-          u.gait = u.vMs > runAt ? 'run' : 'walk';
-          wantAnim = u.gait;
-        }
-      } else {
-        u.gait = '';
-      }
-      if (wantAnim === 'idle') {
-        u.idleAltT -= dtSec;
-        if (u.idleAltT <= 0) {
-          u.idleAltT = 4.5 + Math.random() * 6.5;
-          const isWolfK = u.kind === 'wolf' || u.kind === 'wolf_alpha';
-          // Kurtlar çoğunlukla yeri koklar (idle3), ara sıra uluyarak çevreyi tarar (idle2)
-          const alt = u.kind === 'knight' ? 'graze' : (isWolfK && Math.random() < 0.65 ? 'idle3' : 'idle2');
-          const altKey = UnitArt.key(u.uKey, alt, face);
-          if (altKey && altKey.includes(`_${alt}_`)) {
-            u.animKey = altKey;
-            u.animName = alt;
-            u.altKey = altKey;                 // bitince scene/units.js → altDone olağan klibe döndürür
-            u.spr.play({ key: altKey, repeat: 0 });
-          }
-        }
-      }
-      if (wantAnim !== 'idle' || !u.animKey || (!u.animKey.includes('_idle2_') && !u.animKey.includes('_idle3_') && !u.animKey.includes('_graze_'))) {
-        const key = UnitArt.key(u.uKey, wantAnim, face);
-        if (key && key !== u.animKey) {
-          // Yön değişimi ya da yürü↔koş geçişinde döngü evresini koru: animasyon 0. kareden başlamaz (takılma yok)
-          const prevAnim = u.animName || '';
-          const keepPhase = u.spr.anims.isPlaying && prevAnim === wantAnim
-            || ((prevAnim === 'walk' || prevAnim === 'run') && (wantAnim === 'walk' || wantAnim === 'run'));
-          const prog = keepPhase ? u.spr.anims.getProgress() : 0;
-          u.animKey = key;
-          u.animName = wantAnim;
-          u.spr.play(key);
-          if (keepPhase && prog > 0 && prog < 1) u.spr.anims.setProgress(prog);
-        }
-      }
-      // Adım hızı yer hızına eşlenir (ayak kayması yok); diğer animasyonlar normal hızda
-      if (wantAnim === 'walk' || wantAnim === 'run') {
-        const va = UnitArt.speed(u.uKey, wantAnim);
-        const ts = Phaser.Math.Clamp(u.vMs / Math.max(0.05, va), 0.55, 1.9);
-        u.spr.anims.timeScale += (ts - u.spr.anims.timeScale) * Math.min(1, dtLoco * 6);
-      } else if (u.spr.anims.timeScale !== 1) {
-        u.spr.anims.timeScale = 1;
-      }
-      if (frozen) u.spr.anims.timeScale = 0.02;
+      if (n === 1 || frozen || girdi || u.state !== u.islenen || (kareNo + u.id) % n === 0) this._birimAyrinti(u, dx, dy, dist, dtSec * n, time, frozen);
       if (time < (u.dustUntil || 0) && Math.random() < 0.5) this.spawnBurst(u.curX, u.curY, 0xcdb98f, 2);
 
       // Sıfır gürültülü 24×3.5 px mikro can çubuğu:
       // - Sancak şifası / can yükselirken YEŞİL (animasyonlu artış)
       // - Donma / kış açlığında can azalırken KIRMIZI (animasyonlu azalış)
+      if (!uig) continue;
       if (!Number.isFinite(u.hpShown)) u.hpShown = u.hp;
-      u.hpShown += (u.hp - u.hpShown) * Math.min(1, dtSec * 8);
+      u.hpShown += (u.hp - u.hpShown) * Math.min(1, dtSec * n * 8);
       if (Math.abs(u.hp - u.hpShown) < 0.2) u.hpShown = u.hp;
 
       const damaged = u.hp < u.mhp;

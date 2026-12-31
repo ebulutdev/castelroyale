@@ -30,6 +30,7 @@ const TABLE = {
   detayZoom:  ['x', 0,     0.15,     0.24,  0.32],    // altında kule meşalesi, küçük haleler ve asker gölgesi çizilmez (3-6 px)
   uploadMs:   ['c', 8,     6,        4,     3],       // kare başına dokuya yükleme bütçesi
   farAnim:    ['c', 1,     2,        3,     4],       // uzak birlik kaç karede bir canlanır
+  uzakAdim:   ['c', 2,     2,        3,     3],       // uzak bakışta yön, can çubuğu ve meşale titremesi kaç karede bir yenilenir
 };
 
 const CHOICE_KEY = 'kule_gfx_profile', AUTO_KEY = 'kule_gfx_auto', CAP_KEY = 'kule_gfx_cap30';
@@ -172,6 +173,7 @@ export class PowerManager {
     this._raisedAt = -1e9; this._calib = 0;            // _calib: ilk ölçümlerin kalan süresi; o sırada çıkış çabuktur
     this._trial = null; this._prepUntil = 0;
     this._graceUntil = performance.now() + 1500;
+    this.askida = false;                    // harita örtülü, çizilmiyor (scene.js → ortulu): kareler ölçülmez
 
     const gl = game.renderer?.gl;
     const info = store.kartAdi ? null : gl?.getExtension?.('WEBGL_debug_renderer_info');      // adı açılış işçisi söyler (js/acilis.js)
@@ -285,6 +287,7 @@ export class PowerManager {
   }
 
   _sample(now, dt, cpu) {
+    if (this.askida) return;
     if (dt > 1000) { this._restart(800); return; }                    // sekme, uyku ya da göz modu molası
     if (store.mode !== this._mode) { this._mode = store.mode; this._restart(1200); return; }
     if (now < this._graceUntil) return;

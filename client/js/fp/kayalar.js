@@ -92,7 +92,7 @@ const kayalar = {
       L.push(['kanat_0', x + u * C + w * S, z - u * S + w * C, y + GOBEK[2], don]);
     }
     if (!L.length) return;
-    const [pack, base, nrm] = await Promise.all([loadPack(`${DIR}doga_set.kfp`), loadTexture(`${DIR}doga_base.webp`), loadTexture(`${DIR}doga_nrm.webp`)]);
+    const [pack, base, nrm] = await Promise.all([loadPack(`${DIR}doga_set.kfp`), loadTexture(`${DIR}doga_base.webp`, ctx.quality.gTier), loadTexture(`${DIR}doga_nrm.webp`, ctx.quality.gTier)]);
     maps = [base, nrm];
     if (my !== life) return kayalar.dispose(ctx);
     base.colorSpace = THREE.SRGBColorSpace;

@@ -57,6 +57,8 @@ Bağlantı önce three.js için hazırdır (eksen çevirme gerekmez).
 O sırada ekranda kuşbakışının son karesi durur. Dalış, ilk kare ekran kartında bitince başlar (`ctx.firstDrawMs`). Çıkışta kamera komutana ortalanır,
 yakınlık girişten önceki değerdir (`scene._fpZoom`).
 `index.js` dışarıya verir: `setupFp({ socket, toast, … })`, `canEnterFp()`, `enterFp()`, `exitFp(sebep)`, `isFpActive()`, `preloadFp()`.
+Sahne yalnız istenince yüklenir (komutan tek başına seçilince, göz düğmesine gelince ya da basınca: `eye.js` `istendi`); uzun süre
+istenmezse `index.js` `bosaBirak` ekran kartından bırakır. Büyük dokular `pack.js` `loadTexture(url, gTier)` ile kademeye göre küçülür, `seritle` ile şerit şerit yüklenir.
 Durum `state.js → fp` nesnesindedir; her alanın tek yazarı oradaki açıklamadadır.
 
 ## 5. Modül arayüzü

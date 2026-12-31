@@ -19,7 +19,7 @@
 import * as THREE from '../../vendor/three.module.js';
 import { fp } from './state.js';
 import { lx2x, ly2z, grid2x, grid2z, LX, LY } from './coords.js';
-import { loadBitmap, loadPack } from './pack.js';
+import { loadBitmap, loadPack, seritle } from './pack.js';
 import { compute, slicer, nextFrame } from './jobs.js';
 import { hypot, clamp, clamp01, smoothstep, noise1, hash, scratch } from './mathpool.js';
 import { cevre } from './yerlesim.js';
@@ -323,8 +323,8 @@ async function loadSheet(name) {
     t.onUpdate = () => { bmp.close(); t.onUpdate = null; };
     t.needsUpdate = true;
     await nextFrame();
+    if (id === life) await seritle(renderer, t, () => id === life);
     if (id !== life) { t.dispose(); bmp.close(); return null; }
-    renderer.initTexture(t);
     return t;
   };
   const map = await one(name, true), nrm = await one(`${name}_n`, false);

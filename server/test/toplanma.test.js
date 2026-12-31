@@ -124,3 +124,21 @@ test('bölgede tek karakol olur; kalesi düşen oyuncunun karakolu ortadan kalka
   assert.deepStrictEqual(say(), ['pA']);
   w.done();
 });
+
+for (const [ad, emir] of [['dur', (c, unitIds) => c.handleStopUnits('pA', { unitIds })], ['savun', (c, unitIds) => c.handleSetStance('pA', { unitIds, stance: 'defensive' })]]) {
+  test(`${ad}: dövüşmüş garnizon askeri olduğu yerde kalır, üssüne yürümez`, () => {
+    const w = kur(), { c, A } = w, z = c.continent.zones[A.homeZoneId];
+    w.kos(3);
+    const us = w.of(A).filter((q) => q.isGarrisoned);
+    assert.ok(us.length);
+    // Askerler meydandan uzakta, dövüş az önce bitmiş
+    const uz = c.nav.findNearestWalkable(A.rallyWx + (z.cx - A.rallyWx) * 0.8 + 60, A.rallyWy + (z.cy - A.rallyWy) * 0.8 + 60, false, A.teamId, 12, A.homeZoneId);
+    us.forEach((u, i) => { u.wx = u.targetWx = u.anchorWx = uz.wx + (i % 3) * 9; u.wy = u.targetWy = u.anchorWy = uz.wy + Math.floor(i / 3) * 9; u.path = null; u.moveOrder = false; u.fightAt = c.elapsed; });
+    assert.ok(Math.hypot(uz.wx - A.rallyWx, uz.wy - A.rallyWy) > 40, 'sınama meydandan uzak yer ister');
+    assert.ok(!emir(c, us.map((u) => u.id)).error);
+    const yer = us.map((u) => [u.wx, u.wy]);
+    w.kos(20);
+    us.forEach((u, i) => assert.ok(Math.hypot(u.wx - yer[i][0], u.wy - yer[i][1]) < 15, `kayma ${Math.hypot(u.wx - yer[i][0], u.wy - yer[i][1]).toFixed(0)}`));
+    w.done();
+  });
+}

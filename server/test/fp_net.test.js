@@ -66,7 +66,6 @@ let round = 0;
 async function match() {
   const tag = `${++round}${process.pid}`;
   const tokA = `fpnetA_${tag}_${'a'.repeat(16)}`, tokB = `fpnetB_${tag}_${'b'.repeat(16)}`;
-  // Oyuncu kimliği jetonun ilk 10 harfidir: ayrışsınlar
   const a = await login(`A${tag}${tokA}`), b = await login(`B${tag}${tokB}`);
   const { continentId } = await ask(a, 'continent:newContinent', {});
   const c = blitz.continents.get(continentId);
@@ -375,4 +374,27 @@ test('maç sonu ve elenme: yönetim biter, yeniden girilemez', async () => {
   c._finishMatch();
   assert.ok(!heroB.ctl && c.fpHeroes.size === 0);
   assert.ok((await possess(b)).error, 'biten maçta girilemez');
+});
+
+test('sahipsiz kıta birikmez: yenisi açılınca ve bağlantı kopunca eskisi silinir', async () => {
+  const s = await login(`kita_${process.pid}_${'k'.repeat(16)}`);
+  const ilk = (await ask(s, 'continent:newContinent', {})).continentId, n = blitz.continents.size;
+  const son = (await ask(s, 'continent:newContinent', {})).continentId;
+  assert.ok(ilk && son && ilk !== son);
+  assert.strictEqual(blitz.continents.size, n);
+  assert.ok(!blitz.continents.has(ilk) && blitz.continents.has(son));
+  s.disconnect();
+  for (let i = 0; i < 40 && blitz.continents.has(son); i++) await wait(25);
+  assert.ok(!blitz.continents.has(son));
+});
+
+test('aynı bağlantıda başka hesaba geçilince ilk hesap odada bağlı görünmez', async () => {
+  const s = await login(`ilk_${process.pid}_${'i'.repeat(16)}`);
+  const r = await ask(s, 'lobby:create', { name: 'Oda', duration: 'short' });
+  assert.ok(r.ok, r.error);
+  const say = async () => (await fetch(`${url}/api/lobbies`).then((x) => x.json())).lobbies.some((l) => l.id === r.lobby.id);
+  assert.ok(await say(), 'bağlıyken listede');
+  assert.ok((await ask(s, 'auth', { token: `iki_${process.pid}_${'j'.repeat(16)}`, nickname: 'iki' })).ok);
+  assert.ok(!(await say()), 'bağlı kimsesi kalmayan oda listelenmez');
+  assert.strictEqual(blitz.io.sockets.sockets.get(s.id).rooms.has(`lobby:${r.lobby.id}`), false);
 });

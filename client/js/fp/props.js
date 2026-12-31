@@ -100,7 +100,7 @@ const props = {
     id = ctx.store.mapId || 'm8';
     const r = await fetch(`${DIR}set_${id}.json`);
     if (!r.ok) throw new Error(`set_${id}: ${r.status}`);
-    const [set, pack, base, nrm, orm] = await Promise.all([r.json(), loadPack(`${DIR}prop_set.kfp`), ...['base', 'nrm', 'orm'].map((k) => loadTexture(`${DIR}prop_${k}.webp`))]);
+    const [set, pack, base, nrm, orm] = await Promise.all([r.json(), loadPack(`${DIR}prop_set.kfp`), ...['base', 'nrm', 'orm'].map((k) => loadTexture(`${DIR}prop_${k}.webp`, ctx.quality.gTier))]);
     maps = [base, nrm, orm];
     if (my !== life) return props.dispose(ctx);
     const parts = pack.meta.parts, breathe = slicer(), use = new Map(), S = pack.meta.scale;

@@ -4,7 +4,7 @@ import { UnitArt } from '../unitfx.js';
 import { iso, TW2, TH2 } from '../iso.js';
 import {
   WORLD_SCALE, ISO_ELLIPSE, ARMS, TIER_KIND, CAMP_KIND, isCamp, campCells, ckey, NEUTRAL_OWNER,
-  hexToInt, FX_UNIT, FX_STRUCT, FX_ABANDONED, FX_PLAIN, FX_WILD, FX_YER, FX_ZEMIN,
+  hexToInt, FX_UNIT, FX_STRUCT, FX_ABANDONED, FX_PLAIN, FX_WILD, FX_YER, FX_ZEMIN, queueSpriteMips,
 } from './base.js';
 import { YER_DERIN } from './yerlesim.js';
 
@@ -234,6 +234,25 @@ export default {
     return img;
   },
 
+  /** Kapı resimleri (24 doku, ~90 MB) yalnız o türden ilk kapı kurulunca iner; inene kadar yerinde düz duvar ya da kule durur */
+  _kapiHazir(ad) {
+    const S = store.manifest?.sprites;
+    if (this.textures.exists(ad) || !S?.[ad]?.file) return true;
+    const inen = this._kapiInen ||= new Set();
+    if (inen.has(ad)) return false;
+    inen.add(ad);
+    const L = new Phaser.Loader.LoaderPlugin(this);
+    for (const e of ['', '_isik', '_safak']) if (S[ad + e]?.file) L.image(ad + e, S[ad + e].file);
+    L.once('complete', () => {
+      if (!this.textures.exists(ad)) return;
+      if (this.hasTeamShader) queueSpriteMips(this.game);
+      this.karOrtu?.indir();
+      for (const [k, h] of this._cellObjs || []) if (h.sig.endsWith('k')) this._markCells(k);
+    });
+    L.start();
+    return false;
+  },
+
   _composeStructures(cellsMap, { onlyKeys = null, depthBase = 1000, alpha = 1, tint = null, collectHits = false } = {}) {
     const B = store.manifest?.barriers;
     const objs = [];
@@ -285,7 +304,7 @@ export default {
       const bagli = (dx, dy) => { const nb = cellsMap.get(ckey(gx + dx, gy + dy)); return !!nb && nb.ownerId === c.ownerId && nb.code >= 1 && nb.code <= 6; };
       // Otomatik kapı (sunucu gt=1): hat hangi yöndeyse kapı ona dik bakar; duvarda kapı bölümü o yöndeki kolların yerini tutar
       let kapi = '';
-      if (c.gate) { const x = bagli(1, 0) + bagli(-1, 0), y = bagli(0, 1) + bagli(0, -1); kapi = y > x ? 'gx' : 'gy'; }
+      if (c.gate) { const x = bagli(1, 0) + bagli(-1, 0), y = bagli(0, 1) + bagli(0, -1); kapi = y > x ? 'gx' : 'gy'; if (!this._kapiHazir(c.code <= 2 ? `b_${mat}_kapi_${kapi}` : `b_kule${c.code === 5 ? 5 : ''}_kapi_${kapi}`)) kapi = ''; }
       if (wallDef) {
         for (const [arm, [dx, dy, dd]] of Object.entries(ARMS)) {
           if (bagli(dx, dy)) {

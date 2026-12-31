@@ -168,3 +168,23 @@ test('hazine: sandık bir kez açılır, görev bir kez ödenir, görünüm sat�
   assert.ok(d.openChest('baska', 'x').error);
   d.close();
 });
+
+test('maç sonu yayını kimsenin giriş anahtarını taşımaz', () => {
+  const w = makeWorld({ claimMatchReward: ({ token }) => ({ profile: { token, nickname: 'x' } }) });
+  w.c._finishMatch();
+  const end = w.sent.find(([e]) => e === 'continent:ended')[1];
+  assert.strictEqual(end.rewardsByPlayer.pA.rank > 0, true);
+  assert.ok(!/tok_p|"token"/.test(JSON.stringify(end)));
+  w.done();
+});
+
+test('oyuncu kimliği jetondan türemez: aynı harflerle başlayan iki jeton iki ayrı oyuncudur', () => {
+  const c = new BlitzManager({ sockets: { sockets: new Map() }, to() { return { emit() {} }; }, emit() {} }, {}).createContinent({ seed: 254052, lobbyId: 'l', opts: { botFill: false } });
+  clearTimeout(c._timer);
+  c.status = 'deploy';
+  c.startFromLobby([{ token: 'ayniharfler_1', nickname: 'a', slotIndex: 0 }, { token: 'ayniharfler_2', nickname: 'b', slotIndex: 1 }]);
+  const a = c.tokenToPlayerId.get('ayniharfler_1'), b = c.tokenToPlayerId.get('ayniharfler_2');
+  assert.ok(a && b && a !== b && c.players.size === 2);
+  assert.ok(!a.includes('ayni'));
+  c.destroy();
+});

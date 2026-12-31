@@ -278,7 +278,7 @@ export function queueSpriteMips(game) {
       keys = game.textures.getTextureKeys().filter((k) => MIP_KEYS.test(k));
       // Takım rengi shader'dan geldiği için _red kopyaları hiç çizilmez: ekran kartı belleğini boşalt (~120 MB)
       for (const k of game.textures.getTextureKeys()) if (/^(u_|tower_|c_|b_).*_?red(_|$)/.test(k)) { const g = game.textures.get(k).source[0]?.glTexture; if (g?.webGLTexture) { gl.bindTexture(gl.TEXTURE_2D, g.webGLTexture); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); } }
-      keys = keys.filter((k) => !/_red(_|$)/.test(k));
+      keys = keys.filter((k) => !/_red(_|$)/.test(k) && !game.textures.get(k).source[0]?.glTexture?.mipW);
     }
     const k = keys.shift();
     if (k === undefined) { game.events.off('postrender', step); return; }
