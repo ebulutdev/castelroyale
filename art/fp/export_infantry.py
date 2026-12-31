@@ -126,7 +126,7 @@ def klipler():
                 if ad == 'death':          # at hep yere oturur; binici yalnız toprağa girerse kaldırılır, sonunda o da oturur
                     Z = np.einsum('vk,vkj,vj->v', W, S[B][:, :, 2, :], np.c_[V, np.ones(len(V))]); ai, bi = (oturt(Z[m], .3) for m in (~binici, binici)); son = K.ss(.72, .82, x); S[NK['at']:, 2, 3] -= ai; S[:NK['pel2'] + 1, 2, 3] += max(0, -bi) if bi < 0 else -bi * son
                 q = F @ S @ Fi; q[:, :3, 3] *= OLCEK; satir.append(q[:, :3, :])
-            bilgi[ad] = dict(at=at, n=c['n'], loop=bool(c['loop']), dur=c['dur'], hit=c.get('hit'), **({'yol': round(c['yol'] * OLCEK, 3)} if 'yol' in c else {})); at += c['n']
+            bilgi[ad] = dict(at=at, n=c['n'], loop=bool(c['loop']), dur=c['dur'], hit=c.get('hit'), **{k: round(c[k] * OLCEK, 3) for k in ('yol', 'itis') if k in c}); at += c['n']
         return np.array(satir, np.float32), bilgi
     for ad, c in KL.KLIP[TUR].items():
         u = np.arange(c['n']) / (c['n'] if c['loop'] else c['n'] - 1); once = None
@@ -143,7 +143,7 @@ def klipler():
             if ad.startswith('death') or ad == 'attack':          # yere gömülme ya da havada kalma düzeltilir
                 Z = np.einsum('vk,vkj,vj->v', W, S[B][:, :, 2, :], np.c_[V, np.ones(len(V))]); al = float(np.percentile(Z, .25)); kay = -al if ad.startswith('death') else max(0, -al - .004); S[:, 2, 3] += kay
             q = F @ S @ Fi; q[:, :3, 3] *= OLCEK; satir.append(q[:, :3, :])
-        bilgi[ad] = dict(at=at, n=c['n'], loop=bool(c['loop']), dur=c['dur'], hit=c.get('hit'), **({'yol': round(c['yol'] * OLCEK, 3)} if 'yol' in c else {})); at += c['n']
+        bilgi[ad] = dict(at=at, n=c['n'], loop=bool(c['loop']), dur=c['dur'], hit=c.get('hit'), **{k: round(c[k] * OLCEK, 3) for k in ('yol', 'itis') if k in c}); at += c['n']
     return np.array(satir, np.float32), bilgi
 
 

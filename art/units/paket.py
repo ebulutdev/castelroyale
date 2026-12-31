@@ -10,6 +10,9 @@ PAKET_KL = os.path.join(ROOT, 'client', 'assets', 'fp')
 def _pk(klip, n, dongu, fps=None, hit=None, a=0.0, b=1.0): return (klip, n, dongu, fps, hit, a, b)          # fps None: paketteki süreyle
 def _ara(klip, n): return _pk(klip, n, False, None, None, .5 / n, 1 - .5 / n)                                 # iki duruş arasında geçiş: uçları komşu kliplerin karesi
 EK = ('trot', 'start', 'stop', 'attackrun', 'block', 'hurt2')
+# İtilirken vuruş (ileri, geri, askerin solu, sağı): üçüncü sayfa (unit_<ad>_adim.webp, manifestte 'adim'); istemci maç başladıktan sonra indirir
+ADIM_KL = ('attack_f', 'attack_b', 'attack_l', 'attack_r')
+def _adimli(n, hit): return {ad: (ad, n, True, None, hit, 0.0, 1.0) for ad in ADIM_KL}
 _YAYA = {
     'idle': _pk('idle', 12, True), 'idle2': _pk('idle2', 18, True, 5), 'walk': _pk('walk', 16, True), 'run': _pk('run', 16, True),
     'attack': _pk('attack', 16, True, None, 8), 'hurt': _pk('hurt', 6, False, None, None, .08, .92), 'death': _pk('death', 16, False), 'stun': _pk('stun', 8, True),
@@ -28,10 +31,10 @@ _KOMUTAN = {**{k: v for k, v in _BINEK.items() if k not in ('graze', 'stun')}, '
 # Okçuda skill, attack'ın kendisidir: istemci yedeğe düşer
 _OKCU = {**{k: v for k, v in _YAYA.items() if k not in ('skill', 'attackrun', 'block')}, 'attack': _pk('attack', 14, True, None, 10)}
 PAKET = {
-    'soldier': (2.2, 1.80, 1.15, None, _YAYA),
+    'soldier': (2.2, 1.80, 1.15, None, {**_YAYA, **_adimli(16, 8)}),
     'archer': (2.2, 1.80, 1.17, None, _OKCU),
-    'paladin': (2.1, 1.72, 1.13, None, _YAYA),
-    'knight': (2.0, 1.60, 1.08, 'doru', _BINEK),
+    'paladin': (2.1, 1.72, 1.13, None, {**_YAYA, **_adimli(16, 8)}),
+    'knight': (2.0, 1.60, 1.08, 'doru', {**_BINEK, **_adimli(14, 7)}),
     'commander': (2.0, 1.30, 1.26, 'kir', {**_KOMUTAN, **kom_anims()}),          # slam, throw, raise: heroes.py → KOM_KLIP
     'wolf': (2.2, 1.80, 1.14, None, _KURT), 'wolf_alpha': (2.1, 1.72, 1.12, None, _KURT)}
 PAKET_TAKIM = {'blue': (.036, .125, .400), 'red': (.430, .032, .022)}
@@ -74,7 +77,7 @@ def paket_anims(tur):          # render.py'nin beklediği biçim: (işlev, kare,
 def paket_yonler(name):        # çapraz olmayan yönlerde de çizilen klipler (render.py → unit_plan)
     p = paket_mi(name)
     if not p: return ()
-    return ('trot', 'start', 'stop', 'attackrun') + (('hurt', 'skill') if p[0] in ('soldier', 'paladin') else ())
+    return ADIM_KL + ('trot', 'start', 'stop', 'attackrun') + (('hurt', 'skill') if p[0] in ('soldier', 'paladin') else ())
 
 
 def paket_kur(tur, takim, coll):

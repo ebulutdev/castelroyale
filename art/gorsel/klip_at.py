@@ -423,6 +423,24 @@ def sersem(d):
     return f
 
 
+# itilirken vuruş (klip_savas.py → adimda ile aynı düzen): at çapraz çiftlerle kısa adım atar; sol önün aralığı vuruşun kendi kalkışı ve dönüşüdür
+ITIS_AT = .8 * 1.75                 # klip m/sn (oyunun 1 metresi 1,75)
+_AT_AN = {'FL': ((.14, .50), (.70, .91)), 'HR': ((.06, .20), (.70, .84)), 'FR': ((.52, .66), (.85, .99)), 'HL': ((.52, .66), (.85, .99))}
+
+
+def adimda(f, yon, dur):
+    import klip_savas as KS
+    D = ITIS_AT * dur; yx, yy = KS.YANLAR[yon]
+    def h(u):
+        a, b, kok = f(u); a = dict(a)
+        for k, W in _AT_AN.items():
+            o, z = KS.pay(D, u % 1, W); q = np.array(a[k], float); q[:2] += yy * o, z * (0 if k == 'FL' else .13)
+            if k != 'FL': q[2:] += -26 * z, -30 * z
+            a[k] = q; a['x' + k] = np.asarray(a['x' + k], float) + yx * o
+        return a, b, kok
+    return h
+
+
 def _tur(d, kos, vurus, sahlan, ek={}):
     """Bir binekli türün klipleri; hepsi `canli` içinden geçer. yol: tek seferlik klipte atın aldığı yol (gerçek m)"""
     C = {'idle': dict(f=canli(bekle(d), 3.2, True, savur=lambda u: 17 * s_(2 * u) * float(K.ss(.40, .62, u) * (1 - K.ss(.80, 1, u)))), n=32, dur=3.2, loop=True)}; bk = C['idle']['f']
@@ -431,7 +449,10 @@ def _tur(d, kos, vurus, sahlan, ek={}):
     C.update(start=dict(f=canli(kalk(d, kos), _KD, False, hiz=_kv, bas=bk, son=rn, ucp=(.18, .02)), n=24, dur=_KD, loop=False, yol=_kX), stop=dict(f=canli(dur(d, kos), _DD, False, hiz=_dv, bas=rn, son=bk, ucp=(.02, .20)), n=30, dur=_DD, loop=False, yol=_dX))
     if ek.get('kos'): C['attackrun'] = dict(f=canli(bic_kos(kos), .55, False, hiz=V0['run'], bas=rn, son=rn, ucp=(.02, .02)), n=33, dur=.55, loop=False, hit=.5)
     if ek.get('otla'): C['idle2'] = dict(f=canli(otla(d), 5.0, True, savur=lambda u: 16 * s_(3 * u) * float(K.ss(.22, .38, u) * (1 - K.ss(.6, .8, u)))), n=36, dur=5.0, loop=True); C['stun'] = dict(f=canli(sersem(d), 1.4, True), n=24, dur=1.4, loop=True)
-    C.update(attack=dict(f=tek(vurus, .8333), n=36, dur=.8333, loop=True, hit=.5), skill=dict(f=tek(sahlan, .8333), n=36, dur=.8333, loop=False, hit=.6), hurt=dict(f=tek(sars(d), .30, diz=.35), n=14, dur=.30, loop=False), death=dict(f=dus(d), n=36, dur=1.60, loop=False)); return C
+    C.update(attack=dict(f=tek(vurus, .8333), n=36, dur=.8333, loop=True, hit=.5), skill=dict(f=tek(sahlan, .8333), n=36, dur=.8333, loop=False, hit=.6), hurt=dict(f=tek(sars(d), .30, diz=.35), n=14, dur=.30, loop=False), death=dict(f=dus(d), n=36, dur=1.60, loop=False))
+    if ek.get('kos'):
+        for y in 'fblr': C['attack_' + y] = {**C['attack'], 'f': adimda(C['attack']['f'], y, .8333), 'itis': ITIS_AT}
+    return C
 
 
 KLIP = {'knight': _tur(KIL, KIL_KOS, KES, SAHLAN_KIL, dict(kos=1, otla=1)), 'commander': _tur(MIZ, MIZ_KOS, SAPLA, SAHLAN)}

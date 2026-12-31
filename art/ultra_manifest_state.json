@@ -476,10 +476,10 @@
    "look": "g2",
    "w": 386,
    "h": 301,
-   "samples": 1024,
-   "elapsed_s": 8972.37,
+   "samples": 128,
+   "elapsed_s": 475.82,
    "file": "assets/sprites/unit_soldier_blue.webp",
-   "ts": 1798686139
+   "ts": 1798693965
   },
   "unit_archer_blue": {
    "sig": "unit_v4:ultra:3.60:1.80",
@@ -497,9 +497,9 @@
    "w": 432,
    "h": 313,
    "samples": 128,
-   "elapsed_s": 772.01,
+   "elapsed_s": 484.03,
    "file": "assets/sprites/unit_knight_blue.webp",
-   "ts": 1798687615
+   "ts": 1798694944
   },
   "unit_miner_blue": {
    "sig": "unit_v4:ultra:3.30:1.65",
@@ -850,9 +850,9 @@
    "w": 394,
    "h": 303,
    "samples": 128,
-   "elapsed_s": 829.74,
+   "elapsed_s": 488.81,
    "file": "assets/sprites/unit_paladin_blue.webp",
-   "ts": 1798688445
+   "ts": 1798694458
   },
   "unit_wolf": {
    "sig": "unit_v4:ultra:3.60:1.80",

@@ -267,6 +267,38 @@
      "loop": false,
      "fps": 20.0,
      "ek": true
+    },
+    "attack_f": {
+     "start": 185,
+     "n": 16,
+     "loop": true,
+     "fps": 22.4,
+     "hit": 8,
+     "adim": true
+    },
+    "attack_b": {
+     "start": 201,
+     "n": 16,
+     "loop": true,
+     "fps": 22.4,
+     "hit": 8,
+     "adim": true
+    },
+    "attack_l": {
+     "start": 217,
+     "n": 16,
+     "loop": true,
+     "fps": 22.4,
+     "hit": 8,
+     "adim": true
+    },
+    "attack_r": {
+     "start": 233,
+     "n": 16,
+     "loop": true,
+     "fps": 22.4,
+     "hit": 8,
+     "adim": true
     }
    },
    "speed": {
@@ -285,6 +317,10 @@
    "facings": {
     "front": [
      "attack",
+     "attack_b",
+     "attack_f",
+     "attack_l",
+     "attack_r",
      "attackrun",
      "block",
      "death",
@@ -302,6 +338,10 @@
     ],
     "back": [
      "attack",
+     "attack_b",
+     "attack_f",
+     "attack_l",
+     "attack_r",
      "attackrun",
      "block",
      "death",
@@ -319,6 +359,10 @@
     ],
     "side": [
      "attack",
+     "attack_b",
+     "attack_f",
+     "attack_l",
+     "attack_r",
      "attackrun",
      "hurt",
      "idle",
@@ -331,6 +375,10 @@
     ],
     "down": [
      "attack",
+     "attack_b",
+     "attack_f",
+     "attack_l",
+     "attack_r",
      "attackrun",
      "hurt",
      "idle",
@@ -343,6 +391,10 @@
     ],
     "up": [
      "attack",
+     "attack_b",
+     "attack_f",
+     "attack_l",
+     "attack_r",
      "attackrun",
      "hurt",
      "idle",
@@ -357,6 +409,10 @@
    "ek": {
     "atlas": "assets/sprites/unit_soldier_blue_ek.webp",
     "json": "assets/sprites/unit_soldier_blue_ek.json"
+   },
+   "adim": {
+    "atlas": "assets/sprites/unit_soldier_blue_adim.webp",
+    "json": "assets/sprites/unit_soldier_blue_adim.json"
    },
    "normal": "assets/sprites/unit_soldier_blue_n.webp"
   },
@@ -600,6 +656,38 @@
      "fps": 25.45,
      "hit": 7,
      "ek": true
+    },
+    "attack_f": {
+     "start": 157,
+     "n": 14,
+     "loop": true,
+     "fps": 16.8,
+     "hit": 7,
+     "adim": true
+    },
+    "attack_b": {
+     "start": 171,
+     "n": 14,
+     "loop": true,
+     "fps": 16.8,
+     "hit": 7,
+     "adim": true
+    },
+    "attack_l": {
+     "start": 185,
+     "n": 14,
+     "loop": true,
+     "fps": 16.8,
+     "hit": 7,
+     "adim": true
+    },
+    "attack_r": {
+     "start": 199,
+     "n": 14,
+     "loop": true,
+     "fps": 16.8,
+     "hit": 7,
+     "adim": true
     }
    },
    "speed": {
@@ -618,6 +706,10 @@
    "facings": {
     "front": [
      "attack",
+     "attack_b",
+     "attack_f",
+     "attack_l",
+     "attack_r",
      "attackrun",
      "death",
      "graze",
@@ -633,6 +725,10 @@
     ],
     "back": [
      "attack",
+     "attack_b",
+     "attack_f",
+     "attack_l",
+     "attack_r",
      "attackrun",
      "death",
      "graze",
@@ -648,6 +744,10 @@
     ],
     "side": [
      "attack",
+     "attack_b",
+     "attack_f",
+     "attack_l",
+     "attack_r",
      "attackrun",
      "idle",
      "run",
@@ -658,6 +758,10 @@
     ],
     "down": [
      "attack",
+     "attack_b",
+     "attack_f",
+     "attack_l",
+     "attack_r",
      "attackrun",
      "idle",
      "run",
@@ -668,6 +772,10 @@
     ],
     "up": [
      "attack",
+     "attack_b",
+     "attack_f",
+     "attack_l",
+     "attack_r",
      "attackrun",
      "idle",
      "run",
@@ -680,6 +788,10 @@
    "ek": {
     "atlas": "assets/sprites/unit_knight_blue_ek.webp",
     "json": "assets/sprites/unit_knight_blue_ek.json"
+   },
+   "adim": {
+    "atlas": "assets/sprites/unit_knight_blue_adim.webp",
+    "json": "assets/sprites/unit_knight_blue_adim.json"
    },
    "normal": "assets/sprites/unit_knight_blue_n.webp"
   },
@@ -1467,6 +1579,38 @@
      "loop": false,
      "fps": 20.0,
      "ek": true
+    },
+    "attack_f": {
+     "start": 185,
+     "n": 16,
+     "loop": true,
+     "fps": 22.4,
+     "hit": 8,
+     "adim": true
+    },
+    "attack_b": {
+     "start": 201,
+     "n": 16,
+     "loop": true,
+     "fps": 22.4,
+     "hit": 8,
+     "adim": true
+    },
+    "attack_l": {
+     "start": 217,
+     "n": 16,
+     "loop": true,
+     "fps": 22.4,
+     "hit": 8,
+     "adim": true
+    },
+    "attack_r": {
+     "start": 233,
+     "n": 16,
+     "loop": true,
+     "fps": 22.4,
+     "hit": 8,
+     "adim": true
     }
    },
    "speed": {
@@ -1485,6 +1629,10 @@
    "facings": {
     "front": [
      "attack",
+     "attack_b",
+     "attack_f",
+     "attack_l",
+     "attack_r",
      "attackrun",
      "block",
      "death",
@@ -1502,6 +1650,10 @@
     ],
     "back": [
      "attack",
+     "attack_b",
+     "attack_f",
+     "attack_l",
+     "attack_r",
      "attackrun",
      "block",
      "death",
@@ -1519,6 +1671,10 @@
     ],
     "side": [
      "attack",
+     "attack_b",
+     "attack_f",
+     "attack_l",
+     "attack_r",
      "attackrun",
      "hurt",
      "idle",
@@ -1531,6 +1687,10 @@
     ],
     "down": [
      "attack",
+     "attack_b",
+     "attack_f",
+     "attack_l",
+     "attack_r",
      "attackrun",
      "hurt",
      "idle",
@@ -1543,6 +1703,10 @@
     ],
     "up": [
      "attack",
+     "attack_b",
+     "attack_f",
+     "attack_l",
+     "attack_r",
      "attackrun",
      "hurt",
      "idle",
@@ -1557,6 +1721,10 @@
    "ek": {
     "atlas": "assets/sprites/unit_paladin_blue_ek.webp",
     "json": "assets/sprites/unit_paladin_blue_ek.json"
+   },
+   "adim": {
+    "atlas": "assets/sprites/unit_paladin_blue_adim.webp",
+    "json": "assets/sprites/unit_paladin_blue_adim.json"
    },
    "normal": "assets/sprites/unit_paladin_blue_n.webp"
   },

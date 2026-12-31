@@ -4,7 +4,7 @@ import { store, IS_MOBILE } from './store.js';
 
 // Eksik animasyon için yedek zinciri (eski sprite sayfaları sadece walk/attack içerir)
 const FALLBACK = {
-  run: 'walk', trot: 'run', hurt2: 'hurt', attackrun: 'attack', idle2: 'idle', idle3: 'idle', trapped: 'idle', graze: 'idle', idle: 'walk', work: 'attack', skill: 'attack', slam: 'skill', throw: 'skill', raise: 'skill', stun: 'idle', hurt: null, death: null,
+  run: 'walk', trot: 'run', hurt2: 'hurt', attackrun: 'attack', idle2: 'idle', idle3: 'idle', trapped: 'idle', graze: 'idle', idle: 'walk', work: 'attack', skill: 'attack', attack_f: 'attack', attack_b: 'attack', attack_l: 'attack', attack_r: 'attack', slam: 'skill', throw: 'skill', raise: 'skill', stun: 'idle', hurt: null, death: null,
 };
 // Yönler: front/back çapraz (her birlikte), side/down/up ek (savaşçılarda, çekirdek animasyonlar). Eksik yön yedeğe düşer.
 const FACES = ['front', 'back', 'side', 'down', 'up'];
@@ -13,6 +13,7 @@ const keys = new Map();   // tür → animasyon → yön → bulunan anahtar
 const clips = new Map();  // tür:klip → kare kare oynatılan yetenek klibi (UnitArt.clip)
 const yetiler = new Map();
 const oynak = new Map();  // canlandırma anahtarı → kareleri hazır klip (UnitArt.klip)
+const TUTUN = 20, TUTUNAN = { soldier: 1, paladin: 1, knight: 1 };      // yerinde vuran asker sunucudaki yerinden bu kadar (px, 0,3 m) uzaklaşmadan ayağını kaldırmaz (komutan gözünde: fp/units.js)
 const TAU = 65, TAU_KALK = 105;      // ms: hız bu sürede oturur (kalkışta daha ağır); kalkış ve duruş yaylanır, sabit yürüyüşte gecikme olmaz
 
 let yayD = -1, yay = 0, yayK = 0;        // bu karenin yay payları (kare başına bir kez hesaplanır)
@@ -34,17 +35,7 @@ export const UnitArt = {
     for (const [key, u] of Object.entries(store.manifest.units)) {
       if (!scene.textures.exists('u_' + key)) continue;
       if (u.atlas) {
-        for (const [anim, m] of Object.entries(u.anims)) {
-          const doku = 'u_' + key + (m.ek ? '_ek' : '');
-          if (m.ek && !scene.textures.exists(doku)) continue;
-          for (const face of FACES) {
-            const has = u.facings ? u.facings[face] : face === 'front' || face === 'back';
-            if (!has || (Array.isArray(has) && !has.includes(anim))) continue;
-            const frames = [];
-            for (let i = 0; i < m.n; i++) frames.push({ key: doku, frame: `${face[0]}_${m.start + i}` });
-            scene.anims.create({ key: `${key}_${anim}_${face}`, frames, frameRate: m.fps, repeat: m.loop ? -1 : 0 });
-          }
-        }
+        for (const [anim, m] of Object.entries(u.anims)) if (!m.adim) this._klipKur(scene, key, u, anim, m, m.ek ? '_ek' : '');
       } else {
         for (const [anim, [a, b]] of Object.entries(u.anims)) {
           scene.anims.create({
@@ -56,6 +47,36 @@ export const UnitArt = {
         }
       }
     }
+  },
+
+  _klipKur(scene, key, u, anim, m, sayfa) {
+    const doku = 'u_' + key + sayfa;
+    if (sayfa && !scene.textures.exists(doku)) return;
+    for (const face of FACES) {
+      const has = u.facings ? u.facings[face] : face === 'front' || face === 'back', ad = `${key}_${anim}_${face}`;
+      if (!has || (Array.isArray(has) && !has.includes(anim)) || scene.anims.exists(ad)) continue;
+      const frames = [];
+      for (let i = 0; i < m.n; i++) frames.push({ key: doku, frame: `${face[0]}_${m.start + i}` });
+      scene.anims.create({ key: ad, frames, frameRate: m.fps, repeat: m.loop ? -1 : 0 });
+    }
+  },
+
+  /** Üçüncü sayfa (art/units/paket.py → ADIM_KL): itilirken vuruş. Açılışı uzatmasın diye maç başladıktan sonra iner; gelene kadar vuruş yerinde oynar */
+  adimlar(scene, indi) {
+    if (IS_MOBILE) return;
+    const kur = (key, u) => { for (const [a, m] of Object.entries(u.anims)) if (m.adim) this._klipKur(scene, key, u, a, m, '_adim'); this.yeti(key).adimli = true; }, L = scene.load, bekle = new Map();
+    for (const [key, u] of Object.entries(store.manifest.units)) {
+      if (!u.adim?.atlas || (scene.hasTeamShader && key.endsWith('_red'))) continue;
+      const doku = 'u_' + key + '_adim';
+      if (scene.textures.exists(doku)) kur(key, u); else { bekle.set(doku, [key, u]); L.atlas(doku, u.adim.atlas, u.adim.json); }
+    }
+    if (!bekle.size) return;
+    const bitti = () => {
+      for (const [doku, [key, u]] of bekle) if (scene.textures.exists(doku)) { bekle.delete(doku); kur(key, u); }
+      indi();
+    };
+    L.once('complete', bitti);
+    if (!L.isLoading()) L.start();
   },
 
   firstFrame(kind) {
@@ -100,7 +121,7 @@ export const UnitArt = {
     if (y) return y;
     const var_ = (a) => this.key(kind, a, 'front')?.endsWith(`_${a}_front`) || false, tempo = var_('trot');
     const walk = this.speed(kind, 'walk'), run = this.speed(kind, 'run'), trot = tempo ? this.speed(kind, 'trot') : run;
-    y = { start: var_('start'), stop: var_('stop'), attackrun: var_('attackrun'), block: var_('block'), hurt2: var_('hurt2'), tempo, walk, trot, run,
+    y = { start: var_('start'), stop: var_('stop'), attackrun: var_('attackrun'), block: var_('block'), hurt2: var_('hurt2'), adimli: false, tempo, walk, trot, run,
       kos: Math.sqrt(trot * run) * 1.12, kosEn: Math.sqrt(walk * run) * 1.12, tempoda: Math.sqrt(walk * trot) * 1.12, dort: isKnight(kind) || kind.startsWith('wolf') };
     if (!tempo) y.kos = y.kosEn;
     yetiler.set(kind, y);
@@ -113,7 +134,7 @@ export const UnitArt = {
     if (!key) return null;
     let k = oynak.get(key);
     if (!k) {
-      const A = this.scene.anims.get(key), son = key.lastIndexOf('_'), orta = key.lastIndexOf('_', son - 1), ad = key.slice(orta + 1, son), m = this.meta(kind, ad), n = A.frames.length;
+      const A = this.scene.anims.get(key), son = key.lastIndexOf('_'), ad = key.slice(kind.length + 1, son), m = this.meta(kind, ad), n = A.frames.length;
       oynak.set(key, (k = { ad, yon: key.slice(son + 1), key, n, sn: n / A.frameRate, hit: (m?.hit ?? n >> 1) / n, yol: m?.yol || null, kare: A.frames.map((f) => f.frame) }));
     }
     return k;
@@ -137,6 +158,12 @@ export const UnitArt = {
       return;
     }
     if (delta !== yayD) { yayD = delta; yay = 1 - Math.exp(-delta / TAU); yayK = 1 - Math.exp(-delta / TAU_KALK); }
+    if ((u.state === 'attack' || u.state === 'hurt') && TUTUNAN[u.kind]) {      // kalabalığın titreten itişi süzülür: arası açılınca yerine gelir
+      const uz = u.kal = Math.sqrt(dx * dx + dy * dy * 2), a = uz > TUTUN ? uz - TUTUN : 0, v = u.ist = (Math.min(7, uz) + a * (4 + a * 0.06)) / 1000;
+      u.ivme = 0; u.hx += (dx / uz * v - u.hx) * yay; u.hy += (dy / uz * v - u.hy) * yay;
+      u.curX += u.hx * delta; u.curY += u.hy * delta;
+      return;
+    }
     const T = left > 45 ? left : 45, ix = dx / T, iy = dy / T, k = u.tek === 'start' ? yayK : yay;
     u.kal = Math.sqrt(dx * dx + dy * dy * 2);        // hedefe kalan yer yolu (px)
     u.ist = Math.sqrt(ix * ix + iy * iy * 2);        // istenen yer hızı (px/ms): kalkışta koşuya mı yürüyüşe mi geçileceği buradan bilinir

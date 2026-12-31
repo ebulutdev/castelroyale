@@ -200,6 +200,7 @@ export class BlitzScene extends Phaser.Scene {
     this.syncState();
     this.sanatHazir = true;
     store.onArtReady?.();
+    this.time.delayedCall(6000, () => { if (this.power?.tier === 'high' || this.power?.tier === 'balanced') UnitArt.adimlar(this, () => { if (this.hasTeamShader) queueSpriteMips(this.game); }); });
     await kare();
     const id = store.mapId;
     if (this._ovMapId === id && this._queueSmallOverviews(store.continent3d, id) > 0) {

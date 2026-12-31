@@ -179,6 +179,33 @@ def saplama(G):
         (.87, dict(kalca=(.005, .060, -.075), pelvis=(-3, 0, -12), spine=(-4, 0, -2), spine2=(-4, 0, -2), neck=(4, 0, 7), head=(4, 0, 8), elR=(.340, .180, 1.130), b=(8, 42), elL=(-.120, .320, 1.090), kalkan=(-.6, .9, *KLK), cape=(-6, 0, 0))), (1, G)], _adimli(G, .30, (54, -14), don=(.70, .88), z=.05))
 
 
+# ================================================================ itilirken vuruş: gövde ve kollar yerinde vuruşunkidir, ayaklar itilen yöne ikişer kısa adım atar
+YANLAR = {'f': (0, 1), 'b': (0, -1), 'l': (-1, 0), 'r': (1, 0)}
+ITIS = 1.0 * 1.75                   # klip m/sn (oyunun 1 metresi 1,75): klibin varsaydığı kayma. Motor yerinde vuruşla kayma hızı oranında karıştırır, basan ayak her hızda yerinde kalır
+ADIM_AN = {'R': ((.10, .24), (.56, .70)), 'L': ((.31, .465), (.76, .90))}          # havadaki aralıklar; sol ayağınkiler vuruşun kendi hamlesi ve dönüşüdür
+
+
+def pay(D, t, W):
+    """Gövdenin altındaki ayağın yeri: D bir klipte alınan yol, W ayağın havadaki aralıkları → (itilen yana kayma, kalkış 0..1)"""
+    n = len(W)
+    for i, (a, b) in enumerate(W):
+        once, ote = W[i - 1][1] - (i == 0), W[(i + 1) % n][0] + (i == n - 1)          # bu adımdan önceki basışın başı, sonraki basışın sonu
+        for u in (t, t + 1):
+            if a <= u < b: q = (u - a) / (b - a); k = ss(.05, .95, q); return D * ((ote - b) / 2 * k - (a - once) / 2 * (1 - k)), math.sin(math.pi * q)
+            if b <= u < ote: return D * ((ote + b) / 2 - u), 0
+    return 0, 0
+
+
+def adimda(f, yon, dur, hiz=ITIS):
+    """f: yerinde vuruş. İki ayak da basarken gövdenin altından geriye kayar, sırası gelince itilen yana atılır"""
+    D = hiz * dur; yx, yy = YANLAR[yon]
+    def h(u):
+        p = f(u); t = u % 1
+        for k in 'RL': o, z = pay(D, t, ADIM_AN[k]); p['ayak' + k] = np.asarray(p['ayak' + k], float) + (yx * o, yy * o, z * (.13 if k == 'R' else .08))
+        return p
+    return h
+
+
 # ================================================================ koşarken savuruş: bacaklar koşuyu sürdürür, sol ayak basarken çelik iner
 def kosarken(f, kat=1.0):
     import klipler as KL
@@ -321,6 +348,9 @@ def ekle(KLIP):
     for K_, kat in ((S, 1.0), (P, .8)):
         K_.update(attackrun=T(kosarken(K_['run']['f'], 1 + (1 - kat) * .5), 31, K_['run']['dur'], hit=.5), block=T(_tek(karsila(G, 1.15 if kat == 1 else .95)), 19, .45), guard=dict(f=gard(G), n=32, dur=2.1, loop=True))
         for ad, y in (('hurt', -1), ('hurt2', 1)): f = Savas(yara(D_, y, kat), gec=GEC); K_[ad] = T(f, 18, .30)
+    for K_ in (S, P):
+        for ad in ('attack', 'attack2', 'attack3'):
+            for y in YANLAR: K_[f'{ad}_{y}'] = {**K_[ad], 'f': adimda(K_[ad]['f'], y, K_[ad]['dur']), 'itis': ITIS}
     hY = {**KL.B0, **KL.DUR_YAY}; hY.update(topR=_tarak(hY.pop('ayakR'), hY.pop('tabanR'), 1), topL=_tarak(hY.pop('ayakL'), hY.pop('tabanL'), -1))
     for ad, y in (('hurt', -1), ('hurt2', 1)): A[ad] = T(Savas(yara(hY, y)), 18, .30)
     A['attack'] = dict(f=lambda u, g=Savas(ok_at(KL.YB), gec=dict(cape=.03)): {**g(u), **KL._ok(u)}, n=30, dur=1.0, loop=True, hit=.70)

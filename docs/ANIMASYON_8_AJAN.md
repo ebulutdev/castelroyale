@@ -34,6 +34,7 @@ Kullanıcının isteği: askerler birbirinden kopuk, bağımsız duruyor; **yür
 | `start` | piyade, at; tek, 0,40-0,50 sn | `idle` u=0'dan `run` u=0'a: ağırlık öne düşer, ilk güçlü itiş |
 | `stop` | piyade, at; tek, 0,45-0,60 sn | `run` u=0'dan `idle` u=0'a: topukla fren, gövde geri, yerleşme |
 | `attackrun` | kılıçlı, paladin, atlı; tek, `hit` .5 | koşarken savuruş: bacaklar koşuyu sürdürür (bir çevrim `run`, u=0'da başlar ve biter) |
+| `attack_f` `_b` `_l` `_r` (kılıçlı ve paladinde `attack2`, `attack3` için de) | kılıçlı, paladin, atlı; `attack` ile aynı kare, süre, `hit` | itilirken vuruş: üst gövde birebir aynı, ayaklar ileri, geri, askerin soluna, sağına adımlar. Başlıktaki `itis`: ayağın yerde kaldığı itilme hızı (oyun m/sn). Gözde yerinde vuruşla itilme hızı oranında karışır (`fp/units.js` → `itil`), kuşbakışında 0,5 m/sn üstünde onun yerine oynar (`scene/units.js` → `itilen`, üçüncü sayfa `_adim`) |
 | `block` | kılıçlı, paladin; tek, 0,45 sn | darbeyi kalkanla karşılar, dizler çöker, gardına döner |
 | `hurt2` | piyade; tek, `hurt` süresi | öteki yandan yara |
 Tek seferlik klipler `idle`'dan başlar ve ona döner (yukarıda başka denmiyorsa); döngülerde ilk ve son kare arasında sıçrama olmaz, basan ayak kaymaz (`BOY`). Kare sayısı artabilir (döngü ≤ 32, tek ≤ 36).

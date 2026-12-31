@@ -302,10 +302,11 @@ def pack_unit(man, name, anims, src, ko, tuval=None):
             items.append((facing[0] + '_' + str(i), a, na, x0, y0))
             nerede.append(anim)
     ek = [a for a in EK if a in anims] if paket_mi(name) else []          # ikinci sayfa: paket.py → EK
+    adimli = [a for a in ADIM_KL if a in anims] if paket_mi(name) else []          # üçüncü sayfa
     png = os.path.join(OUT, 'sprites', f'unit_{name}.png')
     nwebp = os.path.join(OUT, 'sprites', f'unit_{name}_n.webp')
     js = os.path.join(OUT, 'sprites', f'unit_{name}.json')
-    sayfa = lambda ekte: [q for q, a in zip(items, nerede) if (a in ek) == ekte]
+    sayfa = lambda ekte: [q for q, a in zip(items, nerede) if a not in adimli and (a in ek) == ekte]
     for tasinir in (None, 'graze', 'idle2', 'skill', 'stun'):             # ilk sayfa 4096'ya sığmazsa az görülen klipler ikinciye geçer
         if tasinir in anims and ek: ek.append(tasinir)
         elif tasinir: continue
@@ -322,6 +323,12 @@ def pack_unit(man, name, anims, src, ko, tuval=None):
         W2, H2, _ = pack_atlas(sayfa(True), png2, js2, fw, fh)            # normal atlası yalnız ilk sayfada: istemci okumaz
         sayfa2 = {'atlas': rel(png2[:-4] + '.webp'), 'json': rel(js2)}
         print('pack', name, 'ek sayfa', W2, H2, ek)
+    sayfa3 = None
+    if adimli:
+        png3, js3 = png[:-4] + '_adim.png', js[:-5] + '_adim.json'
+        W3, H3, _ = pack_atlas([q for q, a in zip(items, nerede) if a in adimli], png3, js3, fw, fh)
+        sayfa3 = {'atlas': rel(png3[:-4] + '.webp'), 'json': rel(js3)}
+        print('pack', name, 'adim sayfa', W3, H3)
     meta = {}
     i = 0
     for anim, (fn, n, loop, fps, hit) in anims.items():
@@ -330,6 +337,8 @@ def pack_unit(man, name, anims, src, ko, tuval=None):
             meta[anim]['hit'] = hit
         if anim in ek:
             meta[anim]['ek'] = True
+        if anim in adimli:
+            meta[anim]['adim'] = True
         yol = PAKET_YOLU.get(name, {}).get(anim) or (man.get('units', {}).get(name, {}).get('anims', {}).get(anim) or {}).get('yol')
         if yol and len(yol) == n + 1:
             meta[anim]['yol'] = yol
@@ -346,6 +355,8 @@ def pack_unit(man, name, anims, src, ko, tuval=None):
         entry['boy'] = 221
     if sayfa2:
         entry['ek'] = sayfa2
+    if sayfa3:
+        entry['adim'] = sayfa3
     if saved_n:
         entry['normal'] = rel(saved_n)
     man.setdefault('units', {})[name] = entry
