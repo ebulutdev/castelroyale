@@ -89,6 +89,11 @@ def _kor():
     b = M.Dugum('KI_kor'); b.nt.nodes.remove(b.bs); n = b.gurultu(b.yer(), 26, 5, .7); e = b.n('ShaderNodeEmission'); b.koy(e.inputs[0], b.renk(n, (1, .10, .012), (1, .55, .12))); b.koy(e.inputs[1], b.ara(n, .35, .7, .2, 5)); b.nt.links.new(e.outputs[0], b.cik.inputs['Surface']); return b.m
 
 
+def _yaldiz():
+    """Altın varak: pirinçten açık ve mat, kuşbakışında küçükken de altın okunur"""
+    b = M.Dugum('KI_yaldiz'); i = b.gurultu(b.yer(), 9, 5, .6); c = b.renk(i, (.44, .25, .055), (.80, .52, .15)); b.bsdf('Base Color', c); b.bsdf('Metallic', .45); b.bsdf('Roughness', .42); return b.m
+
+
 def _cam(guc=6.0):
     """İçeride yanan ateşle aydınlanan pencere: kemik kâğıt cam, alta doğru sıcak"""
     b = M.Dugum('KI_pencere'); b.nt.nodes.remove(b.bs); on, iki, *_ = _oz(b); n = b.gurultu(b.yer(), 5, 4, .6); e = b.n('ShaderNodeEmission')
@@ -102,7 +107,7 @@ AHSAP = [(.430, .262, .130), (.300, .168, .080), (.510, .345, .195)]
 MAL = {
     'tas': lambda: _tas(TAS, ISLAK), 'tas2': lambda: _tas(TAS2, ISLAK, .45, 'KI_kale_tas2'), 'moloz': lambda: _tas(MOLOZ, ISLAK, .55, 'KI_kale_moloz'), 'harc': lambda: _harc(HARC, ISLAK),
     **{f'cati_{t}': (lambda t=t: _kiremit(CATI[t], ISLAK, f'KI_cati_{t}')) for t in CATI}, 'kiremit': lambda: _kiremit(islak=ISLAK), 'pedavra': lambda: _kiremit((.165, .138, .105), ISLAK, 'KI_pedavra'), 'ot': _ot, 'yaprak': _yaprak, 'saman': _saman, 'kor': _kor, 'toprak': lambda: _toprak(ISLAK), 'demir': lambda: M.malzeme('demir', kir=.3, asinma=.0, islak=ISLAK), 'kursun': lambda: M.malzeme('celik_dovme', (.13, .135, .145), kir=.35, asinma=0),
-    'cam': _cam, 'bez': lambda: M.malzeme('yun', renk_ozn='boya', kir=.35, asinma=.15, islak=ISLAK * .6), 'altin': lambda: M.malzeme('pirinc', kir=.3, asinma=0), 'halat': lambda: M.malzeme('yun', (.33, .245, .14), kir=.4, asinma=0),
+    'cam': _cam, 'bez': lambda: M.malzeme('yun', renk_ozn='boya', kir=.35, asinma=.15, islak=ISLAK * .6), 'altin': lambda: M.malzeme('pirinc', kir=.3, asinma=0), 'yaldiz': _yaldiz, 'halat': lambda: M.malzeme('yun', (.33, .245, .14), kir=.4, asinma=0),
     **{f'ahsap{i}': (lambda i=i: _ahsap(AHSAP[i], i, ISLAK)) for i in range(3)},
 }
 _kurulu = {}
@@ -627,10 +632,10 @@ def flama(Y, o, boy=.42, en=.17, yon=(1, 0), direk_boy=.40, faz=0.0, catal=.36, 
     _bez(Y, P, uv, C, np.stack([i, i + 1, i + n + 2, i + n + 1], 1), (n, m, 11, 4))
 
 
-def sancak(Y, f, u, v, en=.24, boy=.52, w=.035, tohum=0):
-    """Duvara asılı arma bezi: çubuk, püsküllü alt kenar, hafif dalga"""
+def sancak(Y, f, u, v, en=.24, boy=.52, w=.035, tohum=0, arma=None):
+    """Duvara asılı arma bezi: çubuk, püsküllü alt kenar, hafif dalga. arma(x, z, ölçek) → (altın, koyu) maske; yoksa kule"""
     n, m = 60, 110; U, V = np.meshgrid(np.linspace(-1, 1, n + 1), np.linspace(0, 1, m + 1)); U, V = U.ravel(), V.ravel(); alt = 1 - .13 * np.abs(U); q = w + .010 * np.sin(U * 5 + tohum + V * 1.5) * V + .006 * np.sin(U * 11 + V * 4 + tohum); P = f(u + U * en / 2 * (1 - .02 * V), q, v - V * boy * alt)
-    i = np.arange((n + 1) * m).reshape(m, n + 1)[:, :-1].ravel(); x, z = U * en / 2, -V * boy * alt; C = np.tile(Y.takim, (len(P), 1)); C[(np.abs(U) > .86) | (V > .955)] = ALTIN; a, k = _arma(x, z + boy * .43, en / .155); C[a] = ALTIN; C[k] = Y.takim * .3; _bez(Y, P, np.stack([x, z], 1), C, np.stack([i, i + 1, i + n + 2, i + n + 1], 1), (n, m, 6, 8))
+    i = np.arange((n + 1) * m).reshape(m, n + 1)[:, :-1].ravel(); x, z = U * en / 2, -V * boy * alt; C = np.tile(Y.takim, (len(P), 1)); C[(np.abs(U) > .86) | (V > .955)] = ALTIN; a, k = (arma or _arma)(x, z + boy * .43, en / .155); C[a] = ALTIN; C[k] = Y.takim * .3; _bez(Y, P, np.stack([x, z], 1), C, np.stack([i, i + 1, i + n + 2, i + n + 1], 1), (n, m, 6, 8))
     a, b = (f(np.array(u + s * (en / 2 + .025)), np.array(w), np.array(v + .004)) for s in (-1, 1)); boru(Y, 'ahsap1', [a, (a + b) / 2, b], .009, 8)
     for s in (-.7, .7): p, q = (f(np.array(u + s * en / 2), np.array(x), np.array(v + .006)) for x in (0.0, w + .012)); boru(Y, 'demir', [p, (p + q) / 2, q], .0045, 6)
 

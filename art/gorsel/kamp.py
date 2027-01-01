@@ -145,13 +145,13 @@ def tente(Y, a, b, d, z0, z1, n=6, sarkma=.045, direkler=True):
         kiris(Y, (*(a + d), z1 + .004), (*(b + d), z1 + .004), .026, .026, tur=1); kiris(Y, (*a, z0 + .006), (*b, z0 + .006), .030, .030, tur=1)
 
 
-def bayrak_direk(Y, x, y, z, H, en=.62, boy=1.10):
+def bayrak_direk(Y, x, y, z, H, en=.62, boy=1.10, arma=None):
     """Karakolun uzaktan okunan büyük sancağı: kuşbakışı kameraya dönük"""
     r = math.sqrt(.5); X = np.array([r, r, 0]); direk(Y, (x, y, z - .1), (x, y, z + H), .042, .028, 1, 12); kz = z + H - .22
     for v in (z + .35, z + .9, kz): V, F = _donel(np.array([.036, .046, .046, .036]), np.array([-.02, -.018, .018, .02]) + v, 12, (x, y)); Y.ekle('demir', V, F, V)
     direk(Y, np.array([x, y, kz]) - X * (en / 2 + .11), np.array([x, y, kz]) + X * (en / 2 + .11), .020, .020, 1, 9)
     for s in (-1, 1): c = np.array([x, y, kz]) + X * s * (en / 2 + .12); V, F = _donel(np.array([.002, .026, .032, .026, .002]), np.array([-.032, -.02, 0, .02, .032]) + c[2], 10, c[:2]); Y.ekle('altin', V, F, V)
-    f = eksen(np.array([x, y, kz - .03]) + np.array([r, -r, 0]) * .02, X, (r, -r, 0), (0, 0, 1)); sancak(Y, f, 0, 0, en, boy, .040, 1); V, F = _donel(np.array([.030, .046, .020, .030, .038, .022, .001]), np.array([-.02, .02, .05, .08, .14, .22, .34]) + z + H, 12, (x, y)); Y.ekle('altin', V, F, V)
+    f = eksen(np.array([x, y, kz - .03]) + np.array([r, -r, 0]) * .02, X, (r, -r, 0), (0, 0, 1)); sancak(Y, f, 0, 0, en, boy, .040, 1, arma); V, F = _donel(np.array([.030, .046, .020, .030, .038, .022, .001]), np.array([-.02, .02, .05, .08, .14, .22, .34]) + z + H, 12, (x, y)); Y.ekle('altin', V, F, V)
 
 
 # ---------------------------------------------------------------- eşya
@@ -323,52 +323,178 @@ def turnuva_mizrak(Y, x, y, don=0.0, n=4, h=1.15):
         c = p + (u - p) * .26; V, F = _donel(np.array([.017, .040, .018]), np.array([-.05, .03, .035]) + c[2], 12, c[:2]); Y.ekle('altin', V, F, V); V, F = _donel(np.array([.008, .018, .020, .002]), np.array([-.01, .0, .03, .045]) + u[2], 9, u[:2]); Y.ekle('demir', V, F, V)
 
 
-def tabela(Y, x, y, h=1.0, s=.155):
-    """Ahırın yol tabelası: direğe asılı yuvarlak tahta, üstünde altın at nalı; iki yüzü de okunur, kuşbakışında kameraya dönüktür"""
+# ---------------------------------------------------------------- lonca armaları: (x, z, ölçek) → (altın, koyu) maske. Sancakta ve tabelada aynı
+def arma_balta(x, z, s=1.0):
+    a = np.zeros(np.shape(x), bool)
+    for q in (-1, 1): c, k = math.cos(.62), q * math.sin(.62); t, e = (x * k + z * c) / s, q * (x * c - z * k) / s; a |= (np.abs(e) < .0085) & (np.abs(t) < .105) | (e > -.016) & (e < .046) & (np.abs(t - .068) < .016 + .42 * np.clip(e, 0, 1))
+    return a, a & False
+
+
+def arma_kazma(x, z, s=1.0):
+    a = np.zeros(np.shape(x), bool)
+    for q in (-1, 1): c, k = math.cos(.62), q * math.sin(.62); t, e = (x * k + z * c) / s, (x * c - z * k) / s; a |= (np.abs(e) < .0085) & (t > -.105) & (t < .088) | (np.abs(t - .084 + 5.5 * e * e) < .0125 * np.clip((.072 - np.abs(e)) / .03, 0, 1))
+    return a, a & False
+
+
+def arma_kazan(x, z, s=1.0):
+    x, z = x / s, z / s; a = (np.hypot(x, z + .012) < .070) & (z < .004) | (np.abs(z - .014) < .010) & (np.abs(x) < .080) | (np.abs(np.abs(x) - .040) < .008) & (z < -.05) & (z > -.098)
+    for q in (-.038, 0, .038): a |= (np.abs(x - q - .008 * np.sin(z * 90)) < .0065) & (z > .036) & (z < .090)
+    return a, a & False
+
+
+def arma_yay(x, z, s=1.0):
+    x, z = x / s, z / s; r = np.hypot(x - .055, z); a = (np.abs(r - .105) < .0095) & (x < .022) | (np.abs(x - .020) < .0045) & (np.abs(z) < .098) | (np.abs(z) < .0070) & (np.abs(x) < .088) | (x < -.068) & (x > -.104) & (np.abs(z) < (x + .104) * .62) | (x > .062) & (x < .092) & (np.abs(np.abs(z) - (x - .062) * .7 - .004) < .007)
+    return a, a & False
+
+
+def tabela(Y, x, y, arma, h=1.0, s=.155):
+    """Loncanın yol tabelası: direğe asılı yuvarlak tahta, üstünde altın arması; iki yüzü de okunur, kuşbakışında kameraya dönüktür"""
     r = math.sqrt(.5); X = np.array([r, r, 0]); N = np.array([r, -r, 0]); direk(Y, (x, y, -.06), (x, y, h), .032, .026, 1, 10); kiris(Y, np.array([x, y, h - .06]) - X * .08, np.array([x, y, h - .06]) + X * (s * 2 + .08), .036, .036, tur=1); kiris(Y, np.array([x, y, h - .30]), np.array([x, y, h - .08]) + X * .20, .026, .026, tur=1); c = np.array([x, y, h - .13 - s]) + X * (s + .06)
     for q in (-.6, .6): boru(Y, 'demir', [c + X * s * q + [0, 0, s * .80], c + X * s * q + [0, 0, s + .06]], .005, 5)
+    n, m = 96, 40; T_ = np.linspace(0, 2 * math.pi, n + 1)[:-1]; q = np.linspace(.002, 1, m + 1); U, V = (np.cos(T_)[None] * q[:, None] * s).ravel(), (np.sin(T_)[None] * q[:, None] * s).ravel(); i, j = np.meshgrid(np.arange(m), np.arange(n), indexing='ij'); k = (j + 1) % n; F = np.stack([i * n + j, i * n + k, (i + 1) * n + k, (i + 1) * n + j], -1).reshape(-1, 4)
     for yn in (1, -1):
-        f = eksen(c, X * yn, N * yn, (0, 0, 1)); n = 30; t = np.linspace(0, 2 * math.pi, n + 1)[:-1]; P = np.vstack([f(np.zeros(1), np.full(1, .014), np.zeros(1)), f(np.cos(t) * s, 0 * t + .014, np.sin(t) * s)]); i = np.arange(n); _bez(Y, P, np.stack([np.r_[0, np.cos(t)] * s, np.r_[0, np.sin(t)] * s], 1), np.tile(Y.takim * 1.05, (n + 1, 1)), np.stack([0 * i, 1 + i, 1 + (i + 1) % n, 1 + (i + 1) % n], 1))
-        t = np.linspace(math.radians(-58), math.radians(238), 25); r_ = s * .60; boru(Y, 'altin', f(np.cos(t) * r_ * .92, 0 * t + .022, np.sin(t) * r_ * 1.06), s * .14 * (1 - .25 * np.abs(np.linspace(-1, 1, 25)) ** 3), 8)
+        C = np.tile(Y.takim * 1.05, (len(U), 1)); C[arma(U * yn, V, s / .135)[0]] = Q.ALTIN * 1.25; f = eksen(c, X * yn, N * yn, (0, 0, 1)); Y.ekle('bez', f(U, 0 * U + .014, V), F, np.stack([U, 0 * U, V], 1), .5, .5, uv=np.stack([U, V], 1), boya=C, dus=False)
+        t = np.linspace(0, 2 * math.pi, 15)[:-1]; P = f(np.cos(t) * s, 0 * t + .014, np.sin(t) * s); i_ = np.arange(1, 13); Y.dus('bez', P, np.stack([0 * i_, i_, i_ + 1], 1), 'deri') if Y.D is not None else None
     t = np.linspace(0, 2 * math.pi, 33); boru(Y, 'ahsap1', eksen(c, X, N, (0, 0, 1))(np.cos(t) * s, 0 * t, np.sin(t) * s), .019, 8)
 
 
-# ================================================================ Atlı Kışlası: ahır, talim meydanı
+def topuz(Y, x, y, z, s=1.0):
+    """Mahya ve direk ucundaki altın topuz"""
+    V, F = _donel(np.array([.018, .030, .014, .034, .040, .026, .008, .001]) * s, np.array([-.03, .0, .025, .05, .075, .11, .15, .20]) * s + z, 10, (x, y)); Y.ekle('yaldiz', V, F, V)
+
+
+def mahya_susu(Y, x0, x1, y, z, s, yon='x', tas=.10):
+    """Ustalaşan loncanın çatısı: 4. seviyede uçlarda altın topuz, 5. seviyede yaldızlı mahya da eklenir"""
+    P = lambda u: (u, y) if yon == 'x' else (y, u); [topuz(Y, *P(u), z + .02, 1.0 + .25 * (s > 4)) for u in (x0 - tas * .6, x1 + tas * .6)]
+    if s > 4: boru(Y, 'yaldiz', [(*P(x0 + (x1 - x0) * q / 8), z + .012) for q in range(9)], .017, 7)
+
+
+# ================================================================ Atlı Kışlası: armalı kapı cephesi, talim avlusu, mazgallı kule
+def kilic_bez(x, z, s=1.0):
+    """Kışla sancağının arması: çapraz iki kılıç (karakolun kulesinden ayrılsın diye)"""
+    a = np.zeros(np.shape(x), bool)
+    for q in (-1, 1):
+        c, k = math.cos(.62), q * math.sin(.62); t, e = (x * k + z * c) / s, (x * c - z * k) / s; a |= (np.abs(e) < .0125 * np.clip((.112 - t) / .03, 0, 1)) & (t > -.060) | (np.abs(t + .058) < .010) & (np.abs(e) < .036) | (np.abs(e) < .0085) & (t > -.105) & (t <= -.05) | (np.hypot(e, t + .106) < .014)
+    return a, a & False
+
+
+def kilic_arma(Y, f, u, v, r=.115, w=.03, kol=None):
+    """Kışlanın işareti: takım boyalı kalkanın arkasında çapraz iki kılıç. Kuşbakışında da okunsun diye iri"""
+    P = _P(f); N = P(0, 1) - P(0, 0); k = kol or r * 1.95
+    for s in (-1, 1):
+        d = np.array([s * math.sin(.80), math.cos(.80)]); p = lambda t, e=0.0, w_=w: P(u + d[0] * t - d[1] * s * e, v + d[1] * t + abs(d[0]) * e * 1.0, w_)
+        n_ = np.cross(p(1) - p(0), P(0, 0, 1) - P(0, 0, 0)); n_ = n_ / np.linalg.norm(n_); o = (P(0, 0, 1) - P(0, 0, 0)) * .008; A = np.array([p(-k * .52) - n_ * .021, p(-k * .52) + n_ * .021, p(k) + n_ * .019, p(k * 1.16), p(k) - n_ * .019]); V = np.vstack([A + o, A - o, [(A[0] + A[1]) / 2 + o * 1.9, p(k) + o * 1.9]])
+        Y.ekle('bez', V, [[0, 10, 11, 4], [10, 1, 2, 11], [11, 2, 3, 3], [4, 11, 3, 3], [6, 5, 9, 7], [7, 9, 8, 8], [0, 4, 9, 5], [4, 3, 8, 9], [3, 2, 7, 8], [2, 1, 6, 7]], V, boya=(.62, .66, .70), dus='kutu')          # ağzı açık renk çelik: kuşbakışında çatının önünde seçilir
+        g = n_ * .056; c = p(-k * .52); kiris(Y, c - g, c + g, .024, .022, mat='altin'); direk(Y, c, p(-k * .84), .012, .012, 2, 7); q = p(-k * .88); V, F = _donel(np.array([.002, .018, .022, .018, .002]), np.array([-.022, -.014, 0, .014, .022]) + q[2], 9, q[:2]); Y.ekle('altin', V, F, V)
+    kalkancik(Y, f, u, v, r, w + .018); t = np.linspace(0, 2 * math.pi, 25); boru(Y, 'altin', f(u + np.cos(t) * r, 0 * t + w + .022, v + np.sin(t) * r), .010, 6)
+
+
+def mazgalli_kat(Y, x, y, h, z, dis=.05, en=.150):
+    """Kulenin taşan mazgallı tepesi → yarı en"""
+    k = h + dis; [konsol(Y, f, f.L, z, dis, .115, .12, .024) for f in yuzler(x, y, h, h)]
+    for f in yuzler(x, y, k, k): sira_blok(Y, f, f.L, z, .045, .012, .16); mazgal(Y, f, f.L, z + .045, .17, en, .10, 0, .085, .10)
+    _levha_kat(Y, x, y, k - .02, z + .03); return k
+
+
+def avlu(Y, a, b, s, kapi_ucu=False):
+    """Talim avlusunun alçak duvarı: sivri kazık → kuru taş → mazgallı kesme taş"""
+    a, b = np.array(a, float), np.array(b, float); L = float(np.linalg.norm(b - a)); e = (b - a) / L; g = Y.r
+    if s == 1:
+        n = round(L / .078)
+        for i in range(n): c = a + e * L * (i + .5) / n; r = .033 + .006 * g.random(); direk(Y, (*c, -.06), (*c, .40 + .08 * g.random()), r, r * .92, int(g.choice([0, 0, 1, 2])), 9, sivri=.09)
+        q = np.array([-e[1], e[0]]) * .042; kiris(Y, (*(a + q), .25), (*(b + q), .25), .038, .030, tur=1); return
+    h, kal = (.27, .30, .33, .36)[s - 2], .055; d = np.array([e[1], -e[0]]); m = 'moloz' if s == 2 else 'tas'
+    for o, y in ((a + d * kal, e), (b - d * kal, -e)): f = duz(o, y, L); or_(Y, f, L, -.08, h, m, sira=(.065, .095), en=(.09, .19))
+    for o, y in ((a - d * kal, d), (b + d * kal, -d)): or_(Y, duz(o, y, kal * 2), kal * 2, -.08, h, m, sira=(.065, .095), en=(.09, .14))
+    f = duz(a, e, L); sira_blok(Y, f, L, h, .035, kal + .015, kal * 2 + .03)
+    if s >= 3: sade_dis = max(2, round(L / .20)); blok(Y, 'tas2', [((i + .5) * L / sade_dis, 0, h + .085) for i in range(sade_dis)], [(L / sade_dis * .30, kal * .92, .052)] * sade_dis, f, .009, (2, 1, 1), arka=True, puruz=.004, oyna=.5)
+
+
+def avlu_ayak(Y, x, y, s):
+    """Avlu kapısının iki yanındaki ayak: direkte flama, taşta altın topuz"""
+    if s == 1: direk(Y, (x, y, -.06), (x, y, .66), .044, .040, 1, 11, sivri=.07); return
+    h = (.44, .50, .54, .60)[s - 2]; F = kare(Y, x, y, .078, .078, -.08, h, kose_=False, sira=(.07, .10), en=(.08, .15), mat='moloz' if s == 2 else 'tas'); sira_blok(Y, duz((x - .078, y), (1, 0), .156), .156, h, .04, .10, .20, en=(.20, .21))
+    if s >= 4: topuz(Y, x, y, h + .06, 1.15)
+    elif s == 3: blok(Y, 'tas2', [(0, 0, 0)], [(.05, .05, .05)], eksen((x, y, h + .08), (1, 0, 0), (0, 1, 0), (0, 0, 1)), .018, (1, 1, 1), arka=True, puruz=.003, oyna=.5)
+
+
+def heykel(Y, x, y, don, z, s=.40):
+    """Kaidede altın atlı: komutan gözündeki atlının kendisi, şahlanmış anda donmuş"""
+    from kfp import Kfp, BL
+    A = Kfp('knight', kat='lo'); P = BL(A.kare('idle', .1)); a = math.radians(don); D = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]]); V = (P * s) @ D.T + [x, y, z]; F = A.F; Y.ekle('yaldiz', V, np.c_[F, F[:, 2]], V, dus=1100)
+
+
 def knight(Y, s):
-    hx, hy, cx, cy = .80, .43, -.08, .42; F0 = cy - hy; L = 2 * hx
-    if s <= 2:
-        bm = [Delik(u, 0, .88, .185, kemer=False, isik=None) for u in (.32, .80)]; h = .0 if s == 1 else .24; z1 = 1.10 + .06 * s
-        if s == 2: temel(Y, cx, cy, hx, hy, h, (bm, (), (), ()))
-        F = ev(Y, cx, cy, hx, hy, h if s == 2 else -.04, z1, .66, 'x', 'tahta', (W_(1.28, v=.50), W_(hy, v=.52), (), ()), (bm, (), (), ()), mat=None if s > 1 else 'pedavra')
+    """s: 1 kazıklı karargâh · 2 taş salon · 3 mazgallı kule · 4 iki katlı taş kışla · 5 çifte kuleli garnizon"""
+    cx, cy, hx, hy = .16, .46, .72, .40; F0 = cy - hy; L = 2 * hx; bx, bh, by = .10, .29, -.02; u0 = bx - (cx - hx)          # salon; kapı cephesi; kulenin yeri
+    z1 = (.98, 1.04, 1.08, 1.10, 1.14)[s - 1]; H = .56; zk = z1; tx, ty, h = -.70, .02, (0, 0, .235, .25, .25)[s - 1]; ah = Delik(1.16, 0, .74, .17, cerceve=.05, kemer=s > 1, isik=None)          # ahır gözü
+    # salon
+    if s == 1:
+        temel(Y, cx, cy, hx, hy, .26, ((ah,), (), (), ())); F = ev(Y, cx, cy, hx, hy, .26, z1, H, 'x', 'himis', ((), W_(hy, v=.46, h=.28), (), ()), ((ah,), (), (), ()))
     else:
-        bm = [Delik(u, 0, .92, .18, cerceve=.05, isik=None) for u in (.32, .82)]; z1 = 1.16
-        if s < 5: F = ev(Y, cx, cy, hx, hy, -.10, z1, .68, 'x', 'tas', ([Delik(1.30, .50, .76, .055, cerceve=.045)], [Delik(hy, .50, .76, .055, cerceve=.045)], (), ()), (bm, (), (), ()), alin='himis')
+        pen = [Delik(hy, .46, .74, .055, cerceve=.045)]; F = kare(Y, cx, cy, hx, hy, -.10, z1, ([ah], pen, (), ()), talus(.035, .3), akis=[(z1, .5, .6)], mat='moloz' if s == 2 else 'tas'); kemer(Y, F[0], ah, kal=.058, derin=.11, dis=.014)
+        if s in (2, 3): besik(Y, cx, cy, hx + .07, hy, z1 - .02, H, 'x', .10); [alinlik(Y, F[i], F[i].L, z1 - .02, H, 'himis') for i in (1, 3)]
         else:
-            F = kare(Y, cx, cy, hx, hy, -.10, z1, ([*bm, Delik(1.30, .50, .76, .055, cerceve=.045)], [Delik(hy, .50, .76, .055, cerceve=.045)], (), ()), talus(.035, .3), akis=[(z1, .5, .6)]); [kemer(Y, F[0], d, kal=.058, derin=.11, dis=.014) for d in bm]
-            [kiris(Y, (cx - hx + (i + .5) * L / 9, F0 + .1, z1 - .025), (cx - hx + (i + .5) * L / 9, F0 - .10, z1 - .025), .042, .048, tur=1) for i in range(9)]; ev(Y, cx, cy, hx + .07, hy + .07, z1, z1 + .60, .70, 'x', 'himis', (W_(.30, .80, 1.36, v=z1 + .18, h=.26), W_(hy + .07, v=z1 + .18, h=.26), (), ()))
-    # ahır bölmeleri: yarım kapı, içeride saman
-    P = _P(F[0])
-    for d in bm:
-        g = d.g - .015; kalaslar(Y, F[0], d.u - g, d.u + g, .03, .44, -.045, .075, .018); [kiris(Y, P(d.u - g, v, -.018), P(d.u + g, v, -.018), .034, .016, ust=(0, 0, 1), tur=1) for v in (.08, .40)]; kiris(Y, P(d.u - g, .09, -.016), P(d.u + g, .39, -.016), .030, .012, ust=(0, 0, 1), tur=1); saman(Y, cx - hx + d.u, cy - .05, .16, .20, .30, 500)
-    if s >= 2: [kalkancik(Y, F[0], u, .74 if s < 3 else .86, .085, .02) for u in ((.56,) if s == 2 else (.57, 1.06))]
-    if s >= 3: sancak(Y, F[1], hy, 1.12 if s < 5 else 1.10, .22, .50, .05, 2)
-    if s in (3, 4): z = z1 + .18; ev(Y, cx - .02, F0 + .20, .19, .20, z, z + .30, .22, 'y', 'himis', (W_(.19, v=z + .05, h=.20, g=.062), (), (), ()), atla=(2,), pencere_alin=False, sacak=.06)
-    tepe = (z1 if s < 5 else z1 + .60) + .66
-    tabela(Y, .86 if s == 1 else .92, -.52, 1.02 + .04 * s)
-    if s == 1: flama(Y, (cx - hx + .12, cy, tepe - .02), boy=.40, en=.16, direk_boy=.44, yon=(1, -.25))
-    if s in (2, 3): flama(Y, (cx + hx - .06, cy, tepe - .02), boy=.44, en=.18, direk_boy=.50, yon=(1, -.25))
-    # kule(ler)
-    if s == 4: kare(Y, .70, .66, .25, .25, -.10, 1.78, ([Delik(.25, 1.0, 1.24, .026, cerceve=.04)], [Delik(.25, .62, .86, .026, cerceve=.04), Delik(.25, 1.30, 1.54, .026, cerceve=.04)], (), ()), talus(.05, .34), akis=[(1.78, .7, .7)]); galeri(Y, .70, .66, .31, 1.80, .56); tepe = 3.4
+            zk = z1 + (.50 if s == 4 else .54); k = .07
+            if s == 4: [kiris(Y, (cx - hx + (i + .5) * L / 9, F0 + .1, z1 - .025), (cx - hx + (i + .5) * L / 9, F0 - .10, z1 - .025), .042, .048, tur=1) for i in range(9)]; ev(Y, cx, cy, hx + k, hy + k, z1, zk, H, 'x', 'himis', (W_(1.16, v=z1 + .15, h=.24), W_(hy + k, v=z1 + .15, h=.24), (), ()))
+            else:          # üst kat da kesme taş; saçağın altında silme
+                [sira_blok(Y, f, f.L, z1, .045, .02, .10) for f in F]; G = kare(Y, cx, cy, hx, hy, z1 + .045, zk, ([Delik(1.16, z1 + .17, z1 + .44, .060, cerceve=.045)], [Delik(u, z1 + .17, z1 + .44, .055, cerceve=.045) for u in (.24, .56)], (), ()), akis=[(zk, .4, .5)]); besik(Y, cx, cy, hx + .07, hy, zk - .02, .62, 'x', .10); [alinlik(Y, G[i], G[i].L, zk - .02, .62, 'tas') for i in (1, 3)]
+    tepe = zk + H
+    if s == 5: boru(Y, 'yaldiz', [(cx - hx + .02 + q * (L - .04) / 8, cy, zk + .632) for q in range(9)], .017, 7)
+    P = _P(F[0]); g = ah.g - .015; kalaslar(Y, F[0], ah.u - g, ah.u + g, .03, .40, -.045, .075, .018); [kiris(Y, P(ah.u - g, v, -.018), P(ah.u + g, v, -.018), .034, .016, ust=(0, 0, 1), tur=1) for v in (.08, .36)]; kiris(Y, P(ah.u - g, .09, -.016), P(ah.u + g, .35, -.016), .030, .012, ust=(0, 0, 1), tur=1); saman(Y, cx - hx + ah.u, F0 + .18, .14, .14, .28, 380)
+    # kapı cephesi: dik üçgen alınlıkta kılıçlı arma
+    d = Delik(bh, 0, .84 if s < 4 else .90, .165 if s < 5 else .175, cerceve=.05, kemer=s > 1, isik=None); yy = (by + F0) / 2 - .09; hyb = F0 - yy + .02; zb = (z1 + .02, z1 + .06, z1 + .10, zk - .12, zk - .02)[s - 1]; Hb = (.50, .54, .56, .58, .60)[s - 1]
+    if s == 1: temel(Y, bx, yy, bh, hyb, .26, ((d,), (), (), ())); B = ev(Y, bx, yy, bh, hyb, .26, zb, Hb, 'y', 'himis', bos=((d,), (), (), ()), atla=(2,), pencere_alin=False, sacak=.07)
+    else:
+        B = kare(Y, bx, yy, bh, hyb, -.10, zb, ([d], (), (), ()), talus(.035, .3), akis=[(zb, .5, .6)], atla=(2,), mat='moloz' if s == 2 else 'tas'); kemer(Y, B[0], d, kal=.066, derin=.12, dis=.018)
+        besik(Y, bx, yy, bh, hyb + .06, zb - .02, Hb, 'y', .07); alinlik(Y, B[0], 2 * bh, zb - .02, Hb, 'himis' if s < 4 else 'tas', False)
+    kapi(Y, B[0], d, w=-.05, kanat=2 if s > 1 else 1); w = .10 if s < 5 else .09; [kiris(Y, _P(B[0])(bh + q * .07, zb + Hb * .40, -.02), _P(B[0])(bh + q * .07, zb + Hb * .40, w + .01), .030, .030, tur=1) for q in (-1, 1)]; kilic_arma(Y, B[0], bh, zb + Hb * .36, (.135, .145, .150, .155, .165)[s - 1], w)
+    if s >= 4: topuz(Y, bx, yy - hyb - .10, zb + Hb + .02, 1.3); topuz(Y, cx + hx + .14, cy, zk + (H if s == 4 else .62) + .02, 1.3)
+    if s == 4: [sancak(Y, B[0], bh + q * .205, zb - .07, .13, .46, .045, 1 + q, kilic_bez) for q in (-1, 1)]
+    if s in (2, 3): kalkancik(Y, F[0], .84, .80, .075, .02)
+    sancak(Y, F[1], hy, 1.04, .22, .50, .05, 2, kilic_bez) if s == 3 else None
+    if s >= 4: [sancak(Y, F[1], q, z1 - .02, .17, .56, .05 + .02, 2, kilic_bez) for q in (.16, .64)]
+    # kapının iki yanında ince kuleler
+    if s == 5: [K._kapi_kulesi(Y, bx + q * (bh + .055), yy - hyb + .01, .105, zb + .16, .52, q, True) for q in (-1, 1)]; tepe = zk + 1.0
+    # kule
+    if s == 1: bayrak_direk(Y, tx, ty + .02, 0, 1.72, .36, .80, kilic_bez)
+    if s == 2:          # taş kaideli ahşap gözcü katı
+        kare(Y, tx, ty, .21, .21, -.10, .72, sev=talus(.05, .34), mat='moloz', sira=(.07, .10), en=(.09, .18)); [direk(Y, (tx + a * .17, ty + b * .17, .66), (tx + a * .17, ty + b * .17, 1.30), .036, .032, 1, 10) for a in (-1, 1) for b in (-1, 1)]
+        for f in yuzler(tx, ty, .17, .17): p = _P(f); kiris(Y, p(0, .76, 0), p(.34, 1.24, 0), .028, .024, tur=1); kiris(Y, p(.34, .76, 0), p(0, 1.24, 0), .028, .024, tur=1)
+        for f in yuzler(tx, ty, .25, .25): p = _P(f); kalaslar(Y, f, .0, .50, 1.30, 1.56, -.01, .076, .020, ust=lambda u: 1.50 + .06 * (np.floor(np.asarray(u) / .076) % 2)); kiris(Y, p(0, 1.33), p(.5, 1.33), .044, .034, tur=1)
+        _levha_kat(Y, tx, ty, .24, 1.32); kalkancik(Y, yuzler(tx, ty, .25, .25)[0], .25, 1.44, .085, .03); kalkancik(Y, yuzler(tx, ty, .25, .25)[1], .25, 1.44, .085, .03); bayrak_direk(Y, tx, ty, 1.32, 1.20, .36, .66, kilic_bez); tepe = max(tepe, 2.5)
+    if s >= 3:
+        zt = (1.62, 1.98, 2.06)[s - 3]; T = kare(Y, tx, ty, h, h, -.10, zt, ([Delik(h, .66, .90, .026, cerceve=.04)], [Delik(h, zt - .52, zt - .28, .026, cerceve=.04)], (), ()), talus(.055, .36), akis=[(zt, .8, .7)]); k = mazgalli_kat(Y, tx, ty, h, zt)
+        if s >= 4: sira_blok(Y, T[0], 2 * h, 1.16, .042, .016, .08); sira_blok(Y, T[1], 2 * h, 1.16, .042, .016, .08); sancak(Y, T[0], h, zt - .16, .26, .66, .05, 1, kilic_bez)
+        if s == 3: bayrak_direk(Y, tx, ty, zt + .03, 1.16, .38, .72, kilic_bez)
+        if s == 4: bayrak_direk(Y, tx, ty, zt + .03, 1.24, .42, .80, kilic_bez)
+        if s == 5:          # mazgalın içinden yükselen ikinci kat, sivri çatı
+            q = .175; kare(Y, tx, ty, q, q, zt + .02, zt + .52, ([Delik(q, zt + .24, zt + .44, .034, cerceve=.03)], [Delik(q, zt + .24, zt + .44, .034, cerceve=.03)], (), ()), kose_=False, sira=(.06, .09), en=(.08, .15)); kirma(Y, tx, ty, q, q, zt + .50, .74, .065, adim=.054); topuz(Y, tx, ty, zt + 1.22, 1.3); flama(Y, (tx, ty, zt + 1.32), boy=.44, en=.18, direk_boy=.44, yon=(1, -.25))
+        tepe = max(tepe, zt + 1.5)
+    # talim avlusu: sol ve ön duvar, sağ ön açık
+    yo, xs, kx = -.93, -.93, (-.20, .26); ust_y = ty - (h or .0) - (.02 if s > 2 else .18 if s == 1 else .24)
+    avlu(Y, (xs, ust_y), (xs, yo), s); avlu(Y, (xs, yo), (kx[0] - .09, yo), s); [avlu_ayak(Y, x, yo, s) for x in kx]
+    if s == 1: kiris(Y, (kx[0] - .05, yo, .58), (kx[1] + .05, yo, .58), .05, .045, tur=1)
+    if s >= 2: avlu_ayak(Y, xs, yo, s)
+    if s in (1, 2): engel(Y, (.44, yo + .01), (.94, yo + .01), .30)
+    else: avlu(Y, (kx[1] + .09, yo), (.93, yo), s); avlu_ayak(Y, .93, yo, s)
+    # talim ve silah düzeni
+    kukla(Y, -.52, -.60, 30, .94); yerlestir(Y, lambda Y: balya(Y, 0, 0), .62, -.14, 8) if s < 5 else None; kilic_rafi(Y, *((.88, -.34, 62) if s < 5 else (.64, -.15, 0)), 4); _mizraklik(Y, .97, .71, 90) if s < 4 else None
+    if s >= 2: kukla(Y, -.16, -.56, 10, .92); yerlestir(Y, lambda Y: balya(Y, 0, 0), .63, -.13, 14, .9, .115) if s < 5 else None
+    if s >= 3: turnuva_mizrak(Y, -.72, -.40, 0, 3, .95)
+    _ayakli_mesale(Y, kx[1] + .02, -.66); _ayakli_mesale(Y, kx[0] - .02, -.66) if s >= 4 else None          # ışık önden gelir: gece arma ve kapı okunur
     if s == 5:
-        for x, y, h, d in ((.74, .70, 1.95, 330), (-.86, .72, 1.70, 200)): burc(Y, x, y, .235, -.12, h, d, talus(.05, .36), pen=[(-10, .70, .92, .026), (30, 1.22, 1.44, .026)], akis=[(h, .8, .7)]); burc_ust(Y, x, y, .235, h, .36, d, H=.86, faz=x, pen=4)
-        tepe = 3.6
-    # talim meydanı
-    if s == 1: cit(Y, (-.98, -.12), (-.98, -.94), .30); engel(Y, (-.90, -.94), (-.10, -.94), .30); balya(Y, .84, .18, don=80); balya(Y, .86, -.10, don=20); kukla(Y, .46, -.62, 20); turnuva_mizrak(Y, -.66, -.34, 0, 3)
-    if s >= 2: tente(Y, (cx + hx + .02, F0 + .80), (cx + hx + .02, F0 + .10), (.30, 0), 1.0, .80, 5) if s in (2, 3) else None; kukla(Y, .50, -.66, 18); turnuva_mizrak(Y, -.70, -.36, 0, 4); yalak(Y, .02, -.32, 0, .42); engel(Y, (-.92, -.92), (.10 if s < 4 else .24, -.92), .34); balya(Y, .88, -.08, don=70); balya(Y, .90, -.10, .125, .22, .12, .11, 84)
-    if s in (2, 3): cit(Y, (-1.0, -.20), (-1.0, -.86), .30)
-    if s >= 3: [mesale(Y, F[0], u, .74) for u in (.08,)]
-    if s >= 4: kukla(Y, .84, -.86, 40, .92); _ayakli_mesale(Y, -.30, -.66); _ayakli_mesale(Y, -.98, -.28)
-    Y.tepe, Y.govde = tepe, z1
+        x, y = .56, -.56; blok(Y, 'tas2', [(0, 0, .05), (0, 0, .18)], [(.21, .15, .055), (.17, .11, .080)], eksen((x, y, 0), (.707, .707, 0), (-.707, .707, 0), (0, 0, 1)), .010, (2, 2, 1), arka=True, puruz=.003, oyna=.3); heykel(Y, x, y, -45, .262, .50)
+    Y.tepe, Y.govde = tepe + .30, zk
+
+
+def kilic_rafi(Y, x, y, don=0.0, n=4):
+    """Silah rafı: yatık sehpada yan yana kılıçlar, üstünde kalkan"""
+    a = math.radians(don); X, W = np.array([math.cos(a), math.sin(a), 0]), np.array([-math.sin(a), math.cos(a), 0]); o = np.array([x, y, 0.]); e = .055 * n
+    for s in (-1, 1): direk(Y, o + X * s * e - W * .07 - [0, 0, .03], o + X * s * e + W * .05 + [0, 0, .46], .016, .015, 1, 8); direk(Y, o + X * s * e + W * .14 - [0, 0, .03], o + X * s * e + W * .04 + [0, 0, .40], .014, .013, 1, 7)
+    for z, w in ((.10, -.055), (.38, .03)): kiris(Y, o - X * (e + .03) + W * w + [0, 0, z], o + X * (e + .03) + W * w + [0, 0, z], .034, .024, tur=1)
+    for i in range(n):
+        c = o + X * (i - (n - 1) / 2) * .095; p = lambda t: c + W * (-.085 + .125 * t / .46) + [0, 0, .06 + t]; kiris(Y, p(.02), p(.33), .026, .010, ust=W, mat='kursun'); kiris(Y, p(.33) - X * .040, p(.33) + X * .040, .018, .018, mat='altin'); direk(Y, p(.33), p(.42), .010, .010, 2, 7); V, F = _donel(np.array([.002, .014, .014, .002]), np.array([-.014, -.006, .006, .014]) + p(.435)[2], 8, p(.435)[:2]); Y.ekle('altin', V, F, V)
 
 
 # ================================================================ Okçu Kampı: çadır, atış yeri, hedefler
@@ -379,13 +505,14 @@ def archer(Y, s):
         F = sundurma(Y, -.06, .48, .80, .36, 1.12, .54, 'x', 3); masa(Y, -.42, .46, 0, .50, .22, .34, False); [direk(Y, (-.60 + .10 * i, .46, .36), (-.52 + .10 * i, .40, .36), .004, .004, 2, 5) for i in range(5)]; _okluk(Y, .22, .52, 0, 12); _okluk(Y, .38, .44, 0, 12); siper(Y, -.52, -.02, 4); siper(Y, .10, -.02, -4); hedef(-.76, -.70, -10, 1.15); hedef(.02, -.78, 6, 1.1); hedef(.76, -.44, 44, 1.15); flama(Y, (.72, .48, 1.66), boy=.44, en=.18, direk_boy=.46, yon=(1, -.25)); yerlestir(Y, CV.p_sandik, .84, .10, 40, .6); Y.tepe, Y.govde = 2.3, 1.2; return
     cx, cy, hx, hy = -.24, .40, .60, .44; z1 = 1.10; d = KP(.86, .92, .17)
     if s == 3: temel(Y, cx, cy, hx, hy, .30, ((d,), (), (), ())); F = ev(Y, cx, cy, hx, hy, .30, z1, .62, 'x', 'tahta', (W_(.32, v=.52), (), (), ()), ((d,), (), (), ()))
-    elif s == 4: F = ev(Y, cx, cy, hx, hy, -.10, z1, .64, 'x', 'tas', ([Delik(.32, .50, .76, .055, cerceve=.045)], (), (), ()), ((d,), (), (), ()), alin='himis')
     else: F = kare(Y, cx, cy, hx, hy, -.10, z1, ([d, Delik(.32, .50, .76, .055, cerceve=.045)], (), (), ()), talus(.035, .3), akis=[(z1, .5, .6)]); kemer(Y, F[0], d, kal=.058, derin=.11, dis=.014); [kiris(Y, (cx - hx + (i + .5) * 2 * hx / 7, cy - hy + .1, z1 - .025), (cx - hx + (i + .5) * 2 * hx / 7, cy - hy - .10, z1 - .025), .042, .048, tur=1) for i in range(7)]; ev(Y, cx, cy, hx + .07, hy + .07, z1, z1 + .58, .66, 'x', 'himis', (W_(.30, 1.02, v=z1 + .17, h=.26), W_(hy + .07, v=z1 + .17, h=.26), (), ()))
-    kapi(Y, F[0], d, w=-.05 if s > 3 else -.03, kanat=1); tx, ty, h = .62, .56, .27 if s < 5 else .29; zt = (1.42, 1.80, 2.16)[s - 3]
+    if s >= 4: mahya_susu(Y, cx - hx - .07, cx + hx - .12, cy, z1 + .58 + .66, s)
+    if s == 5: burc(Y, -.86, .74, .175, -.12, 1.62, 200, talus(.05, .36), pen=[(-10, .70, .92, .024)], akis=[(1.62, .8, .7)]); burc_ust(Y, -.86, .74, .175, 1.62, .32, 200, H=.74, faz=.4, pen=3)
+    kapi(Y, F[0], d, w=-.05 if s > 3 else -.03, kanat=1); tx, ty, h = .62, .56, .27 if s < 5 else .29; zt = (1.42, 1.92, 2.22)[s - 3]
     kare(Y, tx, ty, h, h, -.10, zt, ([Delik(h, .62, .86, .026, cerceve=.04)] + ([Delik(h, 1.30, 1.54, .026, cerceve=.04)] if s > 3 else []), [Delik(h, .80, 1.04, .026, cerceve=.04)] + ([Delik(h, 1.50, 1.74, .026, cerceve=.04)] if s > 4 else []), (), ()), talus(.05, .34), akis=[(zt, .7, .7)], mat='moloz' if s == 3 else 'tas'); K._payanda(Y, tx, ty, h, h + .09, zt + .01); galeri(Y, tx, ty, h + .09, zt + .02, .60 if s < 5 else .92, 'kirma' if s < 5 else 'kulah'); _okluk(Y, tx + .14, ty + .12, zt + .06, 9)
-    if s >= 4: sancak(Y, yuzler(tx, ty, h, h)[1], h, zt - .10, .22, .50, .05, 1); mesale(Y, F[0], .60, .72)
-    if s == 5: sancak(Y, F[0], .60, 1.0, .18, .42, .04, 2)
-    hedef(-.76, -.58, -12, 1.15); hedef(.80, -.36, 46, 1.15); siper(Y, -.16, -.62, 6); _okluk(Y, .30, -.30, 0, 12)
+    if s >= 4: sancak(Y, yuzler(tx, ty, h, h)[1], h, zt - .10, .24, .56, .05, 1, arma_yay); mesale(Y, F[0], .60, .72)
+    if s == 5: sancak(Y, F[0], .60, 1.0, .18, .42, .04, 2, arma_yay)
+    tabela(Y, .60, -.97, arma_yay, 1.0 + .03 * s, .145); hedef(-.76, -.58, -12, 1.15); hedef(.80, -.36, 46, 1.15); siper(Y, -.16, -.62, 6); _okluk(Y, .30, -.30, 0, 12)
     if s >= 4: siper(Y, .40, -.78, -14); _okluk(Y, -.46, -.36, 0, 12)
     if s == 5: hedef(-.02, -.92, 4, 1.0); _ayakli_mesale(Y, -.88, -.18)
     Y.tepe, Y.govde = zt + 1.9, zt * .8
@@ -412,19 +539,20 @@ def mine(Y, s):
     else:
         f = duz((x0 - .48, yk - .02), (1, 0), .96, talus(.05, .4)); d = Delik(.48, 0, .82, .235, cerceve=.06, isik=None); zk = 1.02 if s < 5 else 1.16; or_(Y, f, .96, -.10, zk, delik=[d], akis=[(zk, .5, .7)]); kemer(Y, f, d, kal=.075, derin=.18, dis=.022); sira_blok(Y, f, .96, zk, .045, .03, .26)
         for q in (-1, 1): g = duz((x0 + .48, yk - .02), (0, 1), .26) if q > 0 else duz((x0 - .48, yk + .24), (0, -1), .26); or_(Y, g, .26, -.10, zk); kose(Y, x0 + q * .48, yk - .02, q, -1, -.10, zk, talus(.05, .4))
-        [mesale(Y, f, u, .56) for u in (.10, .86)]; kalkan(Y, f, .48, zk - .20 if s == 5 else .95, .11) if s == 5 else None
+        [mesale(Y, f, u, .56) for u in (.10, .86)]; mazgal(Y, f, .96, zk + .045, .15, .150, .10, 0, .085, .09) if s == 5 else None; kalkan(Y, f, .48, zk - .17, .11) if s == 5 else None; [K._kapi_kulesi(Y, x0 + q * .53, yk + .06, .115, 1.34, .50, q, True) for q in (-1, 1)] if s == 5 else None; tabela(Y, .46, -.96, arma_kazma, 1.0 + .03 * s, .145)
     if s <= 2: Y.__dict__.setdefault('ates', []); K.Q.mesale(Y, duz((x0 + .22, yk - .05), (1, 0), .2), .05, .56, .06)
     ray(Y, x0, .30, -.96); vagon(Y, x0, -.56); cevher(Y, .50, -.62, .19, 24, .15); yerlestir(Y, lambda Y: (direk(Y, (0, 0, 0), (.10, .06, .40), .010, .009, 2, 7), boru(Y, 'demir', [(-.02, -.03, .36), (.095, .055, .405), (.21, .13, .36)], np.array([.004, .014, .004]), 6)), .28, -.44, 30)
     flama(Y, (-.05, .62, 1.30), boy=.44, en=.18, direk_boy=.56, yon=(1, -.25)); tepe = 2.3
-    if s in (1, 2): sandik(Y, -.66, -.62, .20, .15, .14, 14); fici(Y, -.86, -.56, .075, .20)
+    if s == 1: sandik(Y, -.66, -.62, .20, .15, .14, 14); fici(Y, -.86, -.56, .075, .20)
     if s >= 2: vinc(Y, .70, .06, 1.34, -110, .40)
-    if s in (3, 4, 5):          # cevher sundurması
+    if s >= 2:          # cevher sundurması
         sundurma(Y, -.70, -.60, .24, .26, .74 + .04 * s, .34, 'y', 2, .08); cevher(Y, -.70, -.56, .17, 18, .14); sandik(Y, -.70, -.86, .18, .13, .12, 8)
     if s >= 4:                  # izabe ocağı
         h = 1.05 if s == 4 else 1.30; g = kare(Y, .66, .62, .25, .25, -.10, h, talus(.05, .3) and ((), (), (), ()), talus(.05, .3), akis=[(h, .5, .9)], mat='moloz'); [sira_blok(Y, q, q.L, h, .04, .02, .1) for q in g]; _baca(Y, .66, .62, h - .02, h + (.62 if s == 4 else .92), .115); firin(Y, .72, .26, .22, -60)
-    if s == 5:                  # kuyu başı: iki ayak, büyük makara, çatı
+    if s >= 4:                  # kuyu başı: iki ayak, büyük makara; 5. seviyede çatısı ve altın topuzu
         for sx in (-1, 1): [direk(Y, (-.12 + sx * .34, .62 + q * .26, .95), (-.12 + sx * .12, .62 + q * .05, 2.10), .036, .030, 1, 10) for q in (-1, 1)]
-        c = np.array([-.12, .62, 1.98]); t = np.linspace(0, 2 * math.pi, 33); boru(Y, 'ahsap0', np.stack([0 * t + c[0], c[1] + .20 * np.cos(t), c[2] + .20 * np.sin(t)], 1), .018, 8); [direk(Y, c, c + [0, .20 * math.cos(a), .20 * math.sin(a)], .010, .009, 1, 6) for a in np.arange(6) * math.pi / 3]; direk(Y, c - [.16, 0, 0], c + [.16, 0, 0], .020, .020, 0, 8); boru(Y, 'halat', [c + [0, -.20, 0], c + [0, -.22, -.95]], .008, 5); kirma(Y, -.12, .62, .26, .26, 2.20, .40, .07, adim=.056); tepe = 3.0
+        c = np.array([-.12, .62, 1.98]); t = np.linspace(0, 2 * math.pi, 33); boru(Y, 'ahsap0', np.stack([0 * t + c[0], c[1] + .20 * np.cos(t), c[2] + .20 * np.sin(t)], 1), .018, 8); [direk(Y, c, c + [0, .20 * math.cos(a), .20 * math.sin(a)], .010, .009, 1, 6) for a in np.arange(6) * math.pi / 3]; direk(Y, c - [.16, 0, 0], c + [.16, 0, 0], .020, .020, 0, 8); boru(Y, 'halat', [c + [0, -.20, 0], c + [0, -.22, -.95]], .008, 5); tepe = 2.75
+    if s == 5: kirma(Y, -.12, .62, .26, .26, 2.20, .46, .07, adim=.056); topuz(Y, -.12, .62, 2.68, 1.2); tepe = 3.1
     Y.tepe, Y.govde = tepe, 1.2
 
 
@@ -441,15 +569,17 @@ def cook(Y, s):
         elif s == 4: F = kare(Y, cx, cy, hx, hy, -.10, z1, ([d, sv], [Delik(hy, .50, .76, .055, cerceve=.045)], (), ()), talus(.035, .3), akis=[(z1, .5, .6)])
         else: F = kare(Y, cx, cy, hx, hy, -.10, z1, ([d, sv], [Delik(hy, .50, .76, .055, cerceve=.045)], (), ()), talus(.035, .3), akis=[(z1, .5, .6)])
         if s >= 4: kemer(Y, F[0], d, kal=.058, derin=.11, dis=.014)
-        if s == 4: besik(Y, cx, cy, hx + .07, hy, z1 - .02, .64, 'x', .10); [alinlik(Y, F[i], F[i].L, z1 - .02, .64, 'himis') for i in (1, 3)]
-        if s == 5: [kiris(Y, (cx - hx + (i + .5) * 2 * hx / 9, cy - hy + .1, z1 - .025), (cx - hx + (i + .5) * 2 * hx / 9, cy - hy - .10, z1 - .025), .042, .048, tur=1) for i in range(9)]; ev(Y, cx, cy, hx + .07, hy + .07, z1, z1 + .58, .68, 'x', 'himis', (W_(.30, .80, 1.36, v=z1 + .17, h=.26), W_(hy + .07, v=z1 + .17, h=.26), (), ()))
+        if s >= 4: [kiris(Y, (cx - hx + (i + .5) * 2 * hx / 9, cy - hy + .1, z1 - .025), (cx - hx + (i + .5) * 2 * hx / 9, cy - hy - .10, z1 - .025), .042, .048, tur=1) for i in range(9)]; ev(Y, cx, cy, hx + .07, hy + .07, z1, z1 + .58, .68, 'x', 'himis', (W_(.30, .80, 1.36, v=z1 + .17, h=.26), W_(hy + .07, v=z1 + .17, h=.26), (), ()))
         kapi(Y, F[0], d, w=-.04, kanat=1); P = _P(F[0]); N = (0, 0, 1); kiris(Y, P(sv.u - sv.g - .06, sv.v0 - .02, .06), P(sv.u + sv.g + .06, sv.v0 - .02, .06), .16, .030, ust=N, tur=0)          # servis penceresi, tezgâh
         [et(Y, cx - hx + u, cy - hy + .05, sv.v1 + .03, 1.0) for u in (.36, .52, .68)]; tente(Y, (cx - hx + .16, cy - hy - .02), (cx - hx + .90, cy - hy - .02), (0, -.34), 1.02, .84, 6)
         for i in range(3): c = P(sv.u - .15 + .15 * i, sv.v0 + .005, .07); V, F_ = _donel(np.array([.01, .036, .044, .034, .01]), np.array([0, .004, .025, .05, .056]) + c[2], 12, c[:2]); Y.ekle('saman' if i != 1 else 'pas', V, F_, V)
-        zt = z1 + (.62 if s < 5 else 1.26); _baca(Y, cx - hx + .24, cy + .16, z1 + .1, zt + .34, .105)
-        if s == 5: b0 = Y.baca; _baca(Y, cx + hx - .20, cy + .20, z1 + .1, zt + .26, .095); Y.baca = b0
+        zt = z1 + (.62 if s < 4 else 1.26); _baca(Y, cx - hx + .24, cy + .16, z1 + .1, zt + .34, .105)
+        if s >= 4: mahya_susu(Y, cx - hx - .07, cx + hx + .07, cy, zt, s)
+        if s == 5:          # mutfak kulesi ve çatı penceresi
+            x, y = .76, .78; burc(Y, x, y, .20, -.12, 1.78, 0, talus(.05, .34), pen=[(330, .95, 1.17, .026), (20, 1.38, 1.60, .026)], akis=[(1.78, .8, .7)]); f = yuvarlak((x, y), .20); [sira_blok(Y, f, f.L, v, .042, .016, .07, en=(.10, .16)) for v in (1.20, 1.78)]; kulah(Y, (x, y), 1.82, .225, .72, .06, adim=.054); topuz(Y, x, y, 2.52, 1.1)
+            z = z1 + .58; ev(Y, cx + .12, cy - hy + .10, .20, .20, z + .10, z + .34, .25, 'y', 'himis', (W_(.20, v=z + .13, h=.20, g=.062), (), (), ()), atla=(2,), pencere_alin=False, sacak=.06); topuz(Y, cx + .12, cy - hy - .14, z + .59, .9)
         if s >= 4: firin(Y, .80, .04, .25, -58)
-        flama(Y, (cx + hx - .02, cy, zt + .0), boy=.42, en=.17, direk_boy=.46, yon=(1, -.25)); sancak(Y, F[1], hy, 1.04, .20, .46, .05, 2) if s >= 4 else None; tepe = zt + .8
+        flama(Y, (cx + hx - .02, cy, zt + .0), boy=.42, en=.17, direk_boy=.46, yon=(1, -.25)); sancak(Y, F[1], hy, 1.04, .22, .52, .05, 2, arma_kazan) if s >= 4 else None; tabela(Y, -.58, -.96, arma_kazan, 1.0 + .03 * s, .145); tepe = zt + .8
     ka(.22, -.56, 1.45); fici(Y, -.84, -.24); fici(Y, -.66, -.34, .088, .23); cuval(Y, -.88, -.50); cuval(Y, -.72, -.60, yatik=20); direk(Y, (-.30, -.86, .045), (.02, -.96, .045), .046, .044, 0, 12)
     if s >= 2: masa(Y, .74, -.62, 78, .46, .22, .28)
     if s >= 3: sandik(Y, -.46, -.62, .18, .14, .13, 16); fici(Y, -.92, .02, .08, .21)
@@ -500,23 +630,37 @@ def kucuk_cadir(Y, L=.62, en=.30, h=.46, n=5):
 
 
 # ================================================================ Oduncu: tomruk ev, bıçkı, istif
+def cark(Y, x, y, z, R=.46, en=.16):
+    """Bıçkıyı döndüren büyük ayak çarkı: iki kasnak, kollar, basamaklar; duvardan ayağa uzanan dingil"""
+    for w in (x - en / 2, x + en / 2):
+        for r, k in ((R, .024), (R * .80, .014)): t = np.linspace(0, 2 * math.pi, 33); boru(Y, 'ahsap0' if r == R else 'ahsap1', np.stack([0 * t + w, y + r * np.cos(t), z + r * np.sin(t)], 1), k, 7)
+        for a in np.arange(4) * math.pi / 4 + .2: d = np.array([0, math.cos(a), math.sin(a)]) * R; kiris(Y, np.array([w, y, z]) - d, np.array([w, y, z]) + d, .034, .026, ust=(1, 0, 0), tur=1)
+    for a in np.arange(18) * math.pi / 9: d = np.array([0, math.cos(a), math.sin(a)]); c = np.array([x, y, z]) + d * R * .90; kiris(Y, c - [en / 2, 0, 0], c + [en / 2, 0, 0], .080, .016, ust=np.cross(d, (1, 0, 0)), tur=2)
+    direk(Y, (x - .22, y, z), (x + .20, y, z), .034, .034, 0, 11); [kiris(Y, (x + .17, y + s * .16, -.04), (x + .17, y, z + .03), .046, .046, tur=1) for s in (-1, 1)]
+
+
 def lumber(Y, s):
-    cx, cy, hx, hy = -.30, .40, .56, .42; z1 = .98 + .03 * s; z0 = 0.0 if s < 3 else .26; d = KP(.34, .88, .16); d.kemer = False; w = W_(.84, v=.44, h=.26)
-    if s >= 3: temel(Y, cx, cy, hx, hy, z0, ((d,), (), (), ()))
-    kutuk_ev(Y, cx, cy, hx, hy, z0 - .02, z1, ((d, *w), W_(hy, v=.46, h=.26), (), ())); H = .60; ust = z1
-    if s == 5: ust = z1 + .52; [kiris(Y, (cx - hx + (i + .5) * 2 * hx / 7, cy - hy + .1, z1 + .0), (cx - hx + (i + .5) * 2 * hx / 7, cy - hy - .10, z1 + .0), .042, .048, tur=1) for i in range(7)]; ev(Y, cx, cy, hx + .07, hy + .07, z1 + .02, ust, H, 'x', 'himis', (W_(.30, .92, v=z1 + .16, h=.24), W_(hy + .07, v=z1 + .16, h=.24), (), ()))
+    """s: 1 kulübe · 2 bacalı tomruk ev · 3 taş temel, bıçkı sundurması · 4 iki kat, tomruk vinci · 5 taş zemin katlı bıçkı hanı, büyük çark"""
+    cx, cy, hx, hy = -.30, .40, .56, .42; z1 = (1.01, 1.04, 1.07, 1.10, 1.13)[s - 1]; z0 = 0.0 if s < 3 else .26; d = KP(.34, .88, .16); d.kemer = s == 5; w = W_(.84, v=.44, h=.26); H = .60; ust = z1
+    if s in (3, 4): temel(Y, cx, cy, hx, hy, z0, ((d,), (), (), ()))
+    if s < 5: kutuk_ev(Y, cx, cy, hx, hy, z0 - .02, z1, ((d, *w), W_(hy, v=.46, h=.26), (), ())); [kiris(Y, _P(f)(0, z1 - .035, -.05), _P(f)(f.L, z1 - .035, -.05), .105, .11, tur=1) for f in yuzler(cx, cy, hx, hy)]          # duvar kirişi: son tomrukla çatı arası kapanır
+    else: F = kare(Y, cx, cy, hx, hy, -.10, z1, ([d, Delik(.84, .46, .74, .055, cerceve=.045)], [], (), ()), talus(.035, .3), akis=[(z1, .5, .6)], mat='moloz'); kemer(Y, F[0], d, kal=.058, derin=.11, dis=.014); kapi(Y, F[0], d, w=-.05, kanat=1)
+    if s >= 4: ust = z1 + .52; [kiris(Y, (cx - hx + (i + .5) * 2 * hx / 7, cy - hy + .1, z1 + .0), (cx - hx + (i + .5) * 2 * hx / 7, cy - hy - .10, z1 + .0), .042, .048, tur=1) for i in range(7)]; ev(Y, cx, cy, hx + .07, hy + .07, z1 + .02, ust, H, 'x', 'tahta' if s == 4 else 'himis', (W_(.30, .92, v=z1 + .16, h=.24), W_(hy + .07, v=z1 + .16, h=.24), (), ()))
     else: besik(Y, cx, cy, hx + .10, hy + .03, z1 - .01, H, 'x', .12, mat='pedavra' if s == 1 else None); [alinlik(Y, F, F.L, z1 - .01, H, 'tahta') for F in (yuzler(cx, cy, hx + .02, hy + .03)[i] for i in (1, 3))]
-    if s >= 2: _baca(Y, cx - .28, cy + .14, z1 + .1, ust + H + .26, .095)
-    flama(Y, (cx + hx + .02, cy, ust + H - .04), boy=.40, en=.16, direk_boy=.46, yon=(1, -.25)); tepe = ust + H + .7
-    tomruk(Y, .68, .46 if s < 4 else .56, 90, min(4, 2 + (s + 1) // 2), .72, .066); kutukbalta(Y, -.70, -.40)
+    if s >= 2: _baca(Y, cx - .28, cy + .14, z1 + .1, ust + H + .26, .095 if s < 5 else .115)
+    tepe = ust + H + .7; flama(Y, (cx + hx + .02, cy, ust + H - .04), boy=.40, en=.16, direk_boy=.46, yon=(1, -.25)) if s < 4 else mahya_susu(Y, cx - hx - .07, cx + hx + .07, cy, ust + H, s)
+    if s == 5: dx, dy = cx + .28, cy - hy - .07; ev(Y, dx, dy + .16, .21, .19, ust + .10, ust + .34, .26, 'y', 'himis', (W_(.21, v=ust + .13, h=.20, g=.062), (), (), ()), atla=(2,), pencere_alin=False, sacak=.06); topuz(Y, dx, dy - .08, ust + .60, .9); flama(Y, (cx - hx + .02, cy, ust + H + .05), boy=.42, en=.17, direk_boy=.46, yon=(1, -.25))
+    tomruk(Y, .68, .46 if s < 4 else .56, 90, min(4, 2 + (s + 1) // 2), .72, .066) if s < 5 else tomruk(Y, .78, -.34, 90, 3, .56, .062); kutukbalta(Y, -.70, -.40)
     if s == 1: tezgah(Y, .16, -.50, 14); odun(Y, -.72, -.78, 4, 5, .34, .030); [direk(Y, (.62 + .06 * i, -.74, .03), (.92, -.50 + .06 * i, .03), .028, .024, 1, 9) for i in range(3)]
     else:
         odun(Y, -.72, -.76, 4, 6, .36, .030); yerlestir(Y, CV.p_kereste, .66 if s < 4 else -.10, -.72 if s < 4 else -.82, 20 if s < 4 else 0, 1.0)
         if s == 2: tezgah(Y, .06, -.50, 10)
         else: sundurma(Y, .16, -.40, .36, .26, .92, .32, 'x', 2, .08, arka=False); tezgah(Y, .16, -.42, 0)
-    if s >= 4: vinc(Y, .84, -.12, 1.42, -150, .44, 'tomruk'); tomruk(Y, .72, -.66, 60, 2, .50, .058)
+    if s == 4: vinc(Y, .84, -.12, 1.42, -150, .44, 'tomruk'); tomruk(Y, .72, -.66, 60, 2, .50, .058)
+    if s == 5: cark(Y, .48, .44, .50); direk(Y, (.20, .44, .50), (.32, .44, .50), .040, .040, 0, 11)
     if s >= 3: Y.__dict__.setdefault('ates', []); _ayakli_mesale(Y, -.98, -.10)
-    if s == 5: sancak(Y, yuzler(cx, cy, hx + .07, hy + .07)[1], hy + .07, z1 + .10, .20, .46, .05, 1)
+    if s >= 3: tabela(Y, *((.56, -.94) if s == 3 else (.46, -.94)), arma_balta, 1.0 + .03 * s, .145)
+    if s >= 4: sancak(Y, yuzler(cx, cy, hx + .07, hy + .07)[1], hy + .07 if s == 4 else hy + .28, z1 + .10 if s == 4 else ust - .06, .20, .46, .05, 1, arma_balta)
     Y.tepe, Y.govde = tepe, z1
 
 
@@ -567,7 +711,7 @@ def outpost(Y, s):
 # ================================================================ köklü bina: sarmaşık (kale.py yesil ile aynı düzen)
 AHSAP = ('ahsap0', 'ahsap1', 'ahsap2')
 KADEME = {2: dict(kaplama=.044, yas=.45, cicek=0.0, ucgen=900), 3: dict(kaplama=.112, yas=.58, cicek=.30, ucgen=2300), 4: dict(kaplama=.225, yas=.72, cicek=.55, ucgen=4300), 5: dict(kaplama=.335, yas=.85, cicek=.70, ucgen=7000)}
-YESIL = {('outpost', 5): dict(kaplama=.345, yas=.85, cicek=.70, ucgen=6300), ('knight', 5): dict(kaplama=.350, yas=.85, cicek=.70, ucgen=5200), ('mine', 5): dict(kaplama=.375, yas=.85, cicek=.70, ucgen=7000)}          # kademeden ayrılan
+YESIL = {('outpost', 5): dict(kaplama=.345, yas=.85, cicek=.70, ucgen=6300), ('knight', 3): dict(kaplama=.070, yas=.58, cicek=.25, ucgen=1300), ('knight', 4): dict(kaplama=.120, yas=.72, cicek=.45, ucgen=2000), ('knight', 5): dict(kaplama=.170, yas=.85, cicek=.60, ucgen=2600), ('mine', 5): dict(kaplama=.30, yas=.85, cicek=.70, ucgen=4600), ('archer', 4): dict(kaplama=.18, yas=.72, cicek=.55, ucgen=3200), ('archer', 5): dict(kaplama=.20, yas=.85, cicek=.70, ucgen=3300), ('cook', 4): dict(kaplama=.19, yas=.72, cicek=.55, ucgen=3600), ('cook', 5): dict(kaplama=.24, yas=.85, cicek=.70, ucgen=4200)}          # kademeden ayrılan
 TOHUM_SAY = {2: 3, 3: 5, 4: 7, 5: 12}          # genç kampta az bitki; üst kademe alttakinin tohumlarını korur
 TAS_YAS = {4: .55, 5: .85}
 
@@ -575,14 +719,14 @@ TAS_YAS = {4: .55, 5: .85}
 def _yerlesim(t, s):
     """→ (cephe kutuları [(x, y, yarı en, yarı boy, üst sınır)], tohumlar, açık kalacak kutular, tırmandığı ek malzeme). Ön yüz −Y, haritada görünen yan +X"""
     u = s == 5
-    if t == 'knight':          # bölme ağızları açık; sağ yan, köşeler ve kule yeşerir
-        B = [(-.08, .42, .80, .43, 1.10 if s == 2 else 1.04 if not u else 1.12)] + ([(-.08, .42, .87, .50, 1.66)] if u else []) + ([(.70, .66, .25, .25, 1.60)] if s == 4 else [(.74, .70, .235, .235, 1.80), (-.86, .72, .235, .235, 1.55)] if u else [])
-        T = [(.74 if s < 4 else .96, .16 if s < 4 else .50, .03, 1.2), (.58, -.03, .03, 1.1), (-.90, .30, .03, 1.0), (.74, .82, .03, 1.1), (.00, .87, .03, 1.1), (.74, .06, .03, 1.0), (-.60, .87, .03, 1.0), (.98, .66, .03, 1.2), (-1.08, .66, .03, 1.1), (-.88, -.03, .03, .7)]
-        K_ = [(-.81, .24, -.4, .12, -1, 1.03)]; ek = AHSAP if s in (2, 5) else ()
+    if t == 'knight':          # bakımlı garnizon: sağ yan, köşeler ve kule dibi yeşerir; kapı, arma ve ahır gözü açık
+        z1 = (1.04, 1.08, 1.10, 1.14)[s - 2]; B = [(.16, .46, .72, .40, z1 - .06), (.10, -.07, .29, .15, z1 - .10)] + ([(-.70, .02, .25, .25, .66 if s == 2 else 1.50)] if s > 1 else []) + ([(.16, .46, .72, .40, 1.58)] if u else [])
+        T = [(.91, .72, .03, 1.2), (.91, .10, .03, .9), (-.98, .10, .03, 1.1), (.60, .89, .03, 1.1), (.86, .03, .03, .9), (-.40, .89, .03, 1.0), (-.72, .30, .03, 1.0), (.41, -.05, .03, .8), (-.58, .60, .03, 1.0), (.10, .89, .03, 1.0), (-.97, -.20, .03, .8), (.92, .46, .03, .8)]
+        K_ = [(-.25, .37, -.6, -.10, -1, 3), (.40, .80, -.4, .20, -1, .86)]; ek = ()
     elif t == 'archer':
         if s == 2: return [(-.06, .48, .80, .36, .95)], [(.74, .10, .03, 1.2), (.72, .84, .03, 1.1), (-.86, .84, .03, 1.0)], [], AHSAP
         h = .29 if u else .27; zt = (1.42, 1.80, 2.16)[s - 3]
-        B = [(-.24, .40, .60, .44, 1.0 if not u else 1.08), (.62, .56, h, h, zt - .30)] + ([(-.24, .40, .67, .51, 1.58)] if u else [])
+        B = [(-.24, .40, .60, .44, 1.0 if not u else 1.08), (.62, .56, h, h, zt - .30)] + ([(-.24, .40, .67, .51, 1.58)] if s > 3 else [])
         T = [(.62 + h + .03, .40, .03, 1.25), (-.80, -.06, .03, 1.1), (.70, .56 - h - .03, .03, 1.1), (.62 + h + .03, .80, .03, 1.0), (-.86, .55, .03, 1.0), (-.32, -.06, .03, .8), (-.30, .86, .03, 1.1), (.60, .86, .03, 1.0), (.34, -.03, .03, .8)]
         K_ = [(-.20, .24, -.5, .12, -1, 1.04)]; ek = AHSAP if s in (3, 5) else ()
     elif t == 'mine':          # kaya yamacı, taş ağız, ocak kulesi; tünelin ve fırının ağzı açık
@@ -591,7 +735,7 @@ def _yerlesim(t, s):
         K_ = [(-.42, .20, -.9, .48, -1, .92)] + ([(.44, 1.02, -.15, .42, -1, .60)] if s > 3 else []); ek = ('kayalik',)
     elif t == 'cook':
         if s == 2: return [(.56, .70, .20, .14, .62), (-.08, .42, .78, .42, .85)], [(.78, .72, .03, 1.3), (.66, .02, .03, 1.0), (-.86, .82, .03, 1.0)], [(.36, .76, .2, .58, -1, 1)], AHSAP
-        B = [(-.08, .42, .78, .42, 1.0 if not u else 1.08)] + ([(-.08, .42, .85, .49, 1.60)] if u else [])
+        B = [(-.08, .42, .78, .42, 1.0 if not u else 1.08)] + ([(-.08, .42, .85, .49, 1.60)] if s > 3 else [])
         T = [(.72, .46, .03, 1.25), (-.86, -.02, .03, 1.1), (.06, -.03, .03, .9), (.72, .82, .03, 1.1), (-.88, .50, .03, 1.0), (.68, -.02 if s < 4 else .36, .03, 1.0), (-.30, .86, .03, 1.1), (.40, .86, .03, 1.0)]
         K_ = [(.14, .62, -.5, .12, -1, 1.06), (-.68, -.02, -.5, .12, .30, 1.14)] + ([(.50, 1.12, -.35, .32, -1, .60)] if s > 3 else []); ek = AHSAP if s in (3, 5) else ()
     elif t == 'scout':
@@ -601,9 +745,9 @@ def _yerlesim(t, s):
         T = [(q, .10, .03, 1.45), (-.42, -.10, .03, 1.25), (q, .50, .03, 1.2), (.24, -.13, .03, 1.3), (-.46, .40, .03, 1.0), (-.06, .66, .03, 1.1), (-.34, -.26, .03, .8), (.20, .62, .03, 1.0)]
         K_ = [(-.27, .15, -.6, .02 if s < 5 else -.16, -1, .98)]; ek = ()
     elif t == 'lumber':
-        z1 = .98 + .03 * s; B = [(-.30, .40, .56, .42, z1 - .08)] + ([(-.30, .40, .63, .49, z1 + .42)] if u else [])
+        z1 = .98 + .03 * s; B = [(-.30, .40, .56, .42, z1 - .08)] + ([(-.30, .40, .63, .49, z1 + .42)] if s > 3 else [])
         T = [(.30, .14, .03, 1.4), (-.84, -.05, .03, 1.2), (.20, -.05, .03, 1.2), (.30, .70, .03, 1.3), (-.40, .84, .03, 1.0), (-.24, -.05, .03, .8), (-.90, .62, .03, 1.0), (.10, .84, .03, 1.0)]
-        K_ = [(-.75, -.29, -.5, .12, -1, 1.02)]; ek = AHSAP
+        K_ = [(-.75, -.29, -.5, .12, -1, 1.02)] + ([(.24, .80, -.1, .95, -1, 1.1)] if u else []); ek = AHSAP
     elif s == 2: return [(0, 0, .86, .86, .46)], [(.90, .34, .03, 1.2), (-.62, -.90, .03, 1.1), (.90, -.62, .03, 1.0)], [(-.34, .34, -1.2, -.6, -1, 1.2)], AHSAP
     else:                      # outpost 3–5: duvarlar konsola, burçlar pencere altına kadar; merdiven, mazgal ve sancak açık
         z, h = (.58, .70, .84)[s - 3], .74 if s < 5 else .72; kul = [] if s == 3 else [(1, 1), (-1, -1)] if s == 4 else [(-1, 1), (1, 1), (1, -1), (-1, -1)]
