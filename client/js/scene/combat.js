@@ -435,6 +435,7 @@ export default {
         ev.type === 'allianceProposed' ||
         ev.type === 'allianceFormed' ||
         ev.type === 'allianceBroken' ||
+        ev.type === 'allianceLeaving' ||
         ev.type === 'allianceRejected'
       ) {
         this.redrawBorders(true);

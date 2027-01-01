@@ -62,6 +62,8 @@ const KILL_BOUNTY = {
 };
 const MAX_ALLIANCE_MEMBERS = 3;
 const ALLIANCE_PROPOSAL_TTL = 28; // sn
+const ALLIANCE_RECALL_SEC = 30;   // ayrılan krallığın toprağındaki müttefik askerlerinin yürüyerek çıkma süresi; kalan kalesine alınır
+const ALLIANCE_TRUCE_SEC = 30;    // ittifak bozulunca eski müttefikler bu süre birbirine saldıramaz
 // İttifak sınırlarında krallığın kendi renginin yanında çizilecek yüksek kontrastlı 2. Pakt Sınır Renkleri
 const ALLIANCE_PACTS = [
   { name: 'Zümrüt Paktı', color: '#2eff8b' }, // Krallıklarda yeşil olmadığı için tüm krallıklardan %100 ayrışır
@@ -620,6 +622,7 @@ class BlitzContinent {
     this.alliances = new Map();         // allianceId -> { id, name, color, members: Set<playerId>, createdAt }
     this.allianceProposals = new Map(); // propId -> { id, senderId, targetId, requiredVoters, votes, createdAt, expiresAt, botVoteAt }
     this.allianceCooldowns = new Map(); // "idA:idB" -> expiresAtElapsed
+    this.truces = new Map();            // "idA:idB" -> bittiği an (elapsed): ittifak sonrası saldırı yasağı
     this.nextAllianceId = 1;
     this.nextProposalId = 1;
     this._botDiplomacyCd = 26;
@@ -712,7 +715,18 @@ class BlitzContinent {
     return FpOrders.executeHeroOrder(this, p, hero, payload || {});
   }
 
+  /** Birbirine saldırabilir mi: düşman ve aralarında ittifak sonrası saldırı yasağı yok */
   _isHostile(ownerA, teamA, ownerB, teamB) {
+    return this._isFoe(ownerA, teamA, ownerB, teamB) && !(this.truces.size && this._truceLeft(ownerA, ownerB) > 0);
+  }
+
+  /** İttifak bozulduktan sonra iki krallığın birbirine saldıramayacağı kalan süre (sn, yoksa 0) */
+  _truceLeft(ownerA, ownerB) {
+    return Math.max(0, (this.truces.get(this._pairKey(ownerA, ownerB)) || 0) - this.elapsed);
+  }
+
+  /** Ayrı taraflar mı. Duvar, karakol geçişi ve toprak kuralları buna bakar: saldırı yasağı sürerken de kapalıdırlar */
+  _isFoe(ownerA, teamA, ownerB, teamB) {
     if (!ownerA || !ownerB || ownerA === ownerB) return false;
     if (ownerA === 'wild' || ownerB === 'wild') return ownerA !== ownerB;
     return teamA !== teamB;
@@ -1175,7 +1189,7 @@ class BlitzContinent {
         continue;
       }
       const op = this.players.get(zo);
-      if (op && this._isHostile(ownerId, teamId, op.id, op.teamId)) {
+      if (op && this._isFoe(ownerId, teamId, op.id, op.teamId)) {
         mask[zi] = end ? 3 : 1;
         any = true;
       }
@@ -1198,7 +1212,7 @@ class BlitzContinent {
     let anyFoe = false, anyGate = false;
     for (let z = 0; z < n; z++) {
       const op = this.zoneOwners[z] ? this.players.get(this.zoneOwners[z]) : null;
-      if (!op || !this._isHostile(u.ownerId, u.teamId, op.id, op.teamId)) continue;
+      if (!op || !this._isFoe(u.ownerId, u.teamId, op.id, op.teamId)) continue;
       foe[z] = 1; anyFoe = true;
       if (!op.structures.some((s) => s.code === 17 && s.zoneId === z && s.hp > 0)) continue;
       let D = depths.get(op.teamId);
@@ -2422,7 +2436,7 @@ class BlitzContinent {
       const activeDen = this.wolfDens.find((d) => d.zoneId === centerZone && !d.destroyed);
       if (activeDen) return { error: 'Bu bölgede aktif Kurt İni var! Önce askerlerinle Kurt İnini yık.' };
       // Bölgede herhangi bir rakip düşman askeri veya yabani kurt varsa karakol dikilemez!
-      const hostileAlive = [...this.units.values()].some((u) => u.hp > 0 && u.zoneId === centerZone && this._isHostile(p.id, p.teamId, u.ownerId, u.teamId));
+      const hostileAlive = [...this.units.values()].some((u) => u.hp > 0 && u.zoneId === centerZone && this._isFoe(p.id, p.teamId, u.ownerId, u.teamId));
       if (hostileAlive) return { error: 'Bu bölgede düşman birlikleri var! Önce bölgeyi temizle.' };
       if (p.food < opCost.food || p.wood < opCost.wood) {
         return { error: `Gerekli: ${opCost.food} Yemek, ${opCost.wood} Odun.` };
@@ -2870,6 +2884,8 @@ class BlitzContinent {
     // 1) Doğrudan düşman birliğe veya yabani kurda odak saldırı emri (manualTarget = 'unit')
     if (targetUnitId !== null && targetUnitId !== undefined) {
       const tgt = this.units.get(Number(targetUnitId));
+      const truce = tgt ? this._truceLeft(p.id, tgt.ownerId) : 0;
+      if (truce > 0) return { error: `İttifak yeni bozuldu: ${Math.ceil(truce)} sn saldıramazsın.` };
       if (tgt && this._isHostile(p.id, p.teamId, tgt.ownerId, tgt.teamId)) {
         const gate = viaGate ? null : this._orderGate(p, list, tgt.wx, tgt.wy);
         if (gate) return gate;
@@ -2929,6 +2945,8 @@ class BlitzContinent {
     // 2) Doğrudan düşman yapısına / kulesine odak saldırı emri (manualTarget = 'struct')
     if (targetStructId !== null && targetStructId !== undefined) {
       const found = this._findStructureById(Number(targetStructId));
+      const truce = found ? this._truceLeft(p.id, found.owner.id) : 0;
+      if (truce > 0) return { error: `İttifak yeni bozuldu: ${Math.ceil(truce)} sn saldıramazsın.` };
       if (found && this._isHostile(p.id, p.teamId, found.owner.id, found.owner.teamId)) {
         const sp = structLogicalCenter(found.st);
         const stZid = found.st.zoneId >= 0 ? found.st.zoneId : zoneAtLogical(this.continent, sp.lx, sp.ly);
@@ -3240,8 +3258,8 @@ class BlitzContinent {
     return { ok: true, level: nextLvl, targetLevel: nextLvl, dur: cost.dur, pending: true, label: `Ana Kale Sv.${nextLvl}` };
   }
 
-  /** 3 Taktik Duruş (Hücum / Hat Tut / Geri Çekil) — sunucu otoriteli */
-  handleSetStance(playerId, { unitIds, stance }) {
+  /** 3 Taktik Duruş (Hücum / Hat Tut / Geri Çekil) — sunucu otoriteli. toCastle: karakola değil Ana Kaleye çekilir */
+  handleSetStance(playerId, { unitIds, stance }, toCastle = false) {
     const p = this.players.get(playerId);
     if (!p || p.eliminatedAt || this.status === 'ended') return { error: 'Geçersiz oyuncu.' };
     const alias = { attack: 'aggressive', defend: 'defensive' };
@@ -3260,7 +3278,7 @@ class BlitzContinent {
 
     if (norm === 'retreat') {
       // En yakın kendi Ana Kale / Sınır Karakoluna acil geri çekilme (+%12 hız, forceMove=true)
-      const safeBases = p.structures.filter((s) => (s.code === 99 || s.code === 17) && s.hp > 0);
+      const safeBases = p.structures.filter((s) => (s.code === 99 || (s.code === 17 && !toCastle)) && s.hp > 0);
       let mx = 0, my = 0;
       for (const u of list) { mx += u.wx; my += u.wy; }
       mx /= list.length; my /= list.length;
@@ -3939,7 +3957,11 @@ class BlitzContinent {
     return { ok: true, status: 'formed', allianceId: aly.id, allianceName: aly.name, allianceColor: aly.color, jointArmy };
   }
 
-  /** Üyelerden herhangi biri istediği an ittifakı bozabilir; eski müttefiklere ve tüm kıtaya sağ tarafta uyarı düşer */
+  /**
+   * Üyelerden herhangi biri ittifakı bozabilir; eski müttefiklere ve tüm kıtaya sağ tarafta uyarı düşer.
+   * Bozanın müttefik toprağında askeri varken bozulmaz. Müttefikin onun toprağında askeri varsa önce onlar kendi kalesine döner,
+   * ittifak çıktıkları anda bozulur (_tickAllianceLeave); bozulunca iki taraf ALLIANCE_TRUCE_SEC boyunca birbirine saldıramaz.
+   */
   handleBreakAlliance(playerId) {
     const p = this.players.get(playerId);
     if (!p || p.eliminatedAt || this.status === 'ended') return { error: 'İttifak bozulamaz.' };
@@ -3948,6 +3970,22 @@ class BlitzContinent {
     }
 
     const aly = this.alliances.get(p.allianceId);
+    const { mine, host, guests } = this._breakBlockers(p, aly);
+    if (mine) return { error: `Müttefik toprağındayken ittifak bozulamaz. Önce ${mine} askerini çek (${host?.nickname || 'Krallık'}).` };
+    if (guests.length) {
+      if (!p.allyLeaveAt) {
+        p.allyLeaveAt = this.elapsed + ALLIANCE_RECALL_SEC;
+        this._pushEvent({
+          type: 'allianceLeaving', breakerId: p.id, breakerName: p.nickname, allianceName: aly.name,
+          guestIds: [...new Set(guests.map((u) => u.ownerId))], guests: guests.length, sec: ALLIANCE_RECALL_SEC,
+        });
+        this.hasBurst = true;
+      }
+      this._recallGuests(guests);
+      return { ok: true, pending: true, guests: guests.length, sec: Math.max(0, Math.ceil(p.allyLeaveAt - this.elapsed)) };
+    }
+    p.allyLeaveAt = 0;
+
     const formerMemberIds = [...aly.members];
     const pactName = aly.name;
     const pactColor = aly.color;
@@ -3995,7 +4033,9 @@ class BlitzContinent {
     }
 
     for (const fid of formerMemberIds) {
-      if (fid !== p.id) this.allianceCooldowns.set(this._pairKey(p.id, fid), this.elapsed + 24);
+      if (fid === p.id) continue;
+      this.allianceCooldowns.set(this._pairKey(p.id, fid), this.elapsed + 24);
+      this.truces.set(this._pairKey(p.id, fid), this.elapsed + ALLIANCE_TRUCE_SEC);
     }
     this.nav.markDirty();
 
@@ -4009,9 +4049,64 @@ class BlitzContinent {
       formerMemberIds,
       remainingNames,
       dissolved: dissolved ? 1 : 0,
+      truceSec: ALLIANCE_TRUCE_SEC,
     });
     this.hasBurst = true;
     return { ok: true, dissolved };
+  }
+
+  /** Ayrılmayı bekleten askerler: p'nin müttefik toprağındakileri (mine) ve müttefiklerin p'nin toprağındakileri (guests) */
+  _breakBlockers(p, aly) {
+    let mine = 0, host = null;
+    const guests = [];
+    for (const u of this.units.values()) {
+      if (u.hp <= 0 || u.zoneId < 0 || !aly.members.has(u.ownerId)) continue;
+      const zo = this.zoneOwners[u.zoneId];
+      if (!zo || zo === u.ownerId || !aly.members.has(zo)) continue;
+      if (u.ownerId === p.id) { mine++; host = host || this.players.get(zo); }
+      else if (zo === p.id) guests.push(u);
+    }
+    return { mine, host, guests };
+  }
+
+  /** Misafir askerleri kendi Ana Kalesine yollar; zaten dönenlere dokunmaz. Oyuncunun sürdüğü komutan emir almaz, kendisi çıkar */
+  _recallGuests(guests) {
+    const byOwner = new Map();
+    for (const u of guests) {
+      if (u.ctl || (u.goingHome && u.stance === 'retreat' && u.moveOrder)) continue;
+      if (!byOwner.has(u.ownerId)) byOwner.set(u.ownerId, []);
+      byOwner.get(u.ownerId).push(u.id);
+      u.goingHome = true;
+    }
+    for (const [pid, unitIds] of byOwner) this.handleSetStance(pid, { unitIds, stance: 'retreat' }, true);
+  }
+
+  /** Bekleyen ayrılmalar: misafir asker kalmayınca ittifak bozulur; süre dolunca hâlâ içeride olan kalesinin önüne alınır */
+  _tickAllianceLeave() {
+    for (const p of this.players.values()) {
+      if (!p.allyLeaveAt) continue;
+      const aly = !p.eliminatedAt && p.allianceId ? this.alliances.get(p.allianceId) : null;
+      if (!aly) { p.allyLeaveAt = 0; continue; }
+      const { mine, guests } = this._breakBlockers(p, aly);
+      if (this.elapsed < p.allyLeaveAt) {
+        if (guests.length) this._recallGuests(guests);
+        else if (!mine) this.handleBreakAlliance(p.id);
+        continue;
+      }
+      for (const u of guests) {
+        const owner = this.players.get(u.ownerId), castle = owner?.structures.find((s) => s.code === 99 && s.hp > 0);
+        if (!castle) continue;
+        const pt = this._pickSpawnDoor(castle, owner.id, owner.teamId);
+        u.wx = pt.wx; u.wy = pt.wy; u.path = null; u.pathIdx = 0;
+        this._setZone(u, castle.zoneId);
+        u.goingHome = false;
+      }
+      this._recallGuests(guests);           // kale önünde üst üste kalmasınlar, meydanda dizilsinler
+      p.allyLeaveAt = 0;
+      const r = this.handleBreakAlliance(p.id);
+      // Bu arada kendi askeri müttefik toprağına girdiyse ayrılma düşer
+      if (r.error) { this._pushEvent({ type: 'allianceLeaving', breakerId: p.id, cancelled: 1 }); this.hasBurst = true; }
+    }
   }
 
   /** Elenen veya başlangıçta değiştirilen oyuncuyu aktif ittifak ve bekleyen oylamalardan hatasız düşürür */
@@ -4085,6 +4180,8 @@ class BlitzContinent {
 
   /** Süreli ittifak oylamalarını, bot oylarını ve botların kendi aralarındaki otonom ittifak diplomasisini yürütür */
   _tickAlliances(dt) {
+    for (const [key, until] of this.truces) if (until <= this.elapsed) this.truces.delete(key);
+    this._tickAllianceLeave();
     // 1) Bekleyen tekliflerin süre aşımı ve bot oy kararları
     for (const [propId, prop] of [...this.allianceProposals.entries()]) {
       if (this.elapsed >= prop.expiresAt) {
@@ -4272,7 +4369,7 @@ class BlitzContinent {
         }
         let calm = !(this.elapsed < st.healAt);
         if (calm) for (const id of present.get(st.zoneId) || []) {
-          if (this._isHostile(p.id, p.teamId, id, this.players.get(id)?.teamId)) { calm = false; break; }
+          if (this._isFoe(p.id, p.teamId, id, this.players.get(id)?.teamId)) { calm = false; break; }
         }
         const half = st.maxHp * OC.selfHealBelowPct, urgent = st.code === 17 && st.hp < half;
         if (!calm && !urgent) continue;
@@ -5038,6 +5135,7 @@ class BlitzContinent {
 
   _applyUnitDamage(attacker, target, rawDmg, isRanged = false, projKind = 'arrow', { charged = false, isCleave = false, blow = '' } = {}) {
     if (!target || target.hp <= 0) return 0;
+    if (attacker && this.truces.size && this._truceLeft(attacker.ownerId, target.ownerId) > 0) return 0;
     if (attacker && attacker.ralHit && !isCleave) rawDmg *= Heroes.strikeMult(this, attacker);    // Hücum Borusu'nun ilk vuruşu
     let dmg;
     if (isCleave) {
@@ -5204,6 +5302,7 @@ class BlitzContinent {
 
   _applyStructureDamage(attacker, owner, st, rawDmg, isRanged = false, projKind = 'arrow') {
     if (!st || st.hp <= 0) return;
+    if (attacker && owner && this.truces.size && this._truceLeft(attacker.ownerId, owner.id) > 0) return;
     if (attacker && attacker.ralHit) rawDmg *= Heroes.strikeMult(this, attacker);
     const atkOwner = attacker?.ownerId ? this.players.get(attacker.ownerId) : null;
     const modifiers = atkOwner?.cardModifiers?.[attacker?.kind] || null;
@@ -6507,7 +6606,7 @@ class BlitzContinent {
       const wp = isoToLogical(occ.gx ?? checks[i][0], occ.gy ?? checks[i][1]);
       if ((nx - wp.lx) ** 2 + (ny - wp.ly) ** 2 < (tower ? (structExclRadius(occ.code) + uRad * 0.65) ** 2 : blockR2)) {
         const owner = this.players.get(occ.ownerId);
-        const hostile = !!(owner && this._isHostile(u.ownerId, u.teamId, owner.id, owner.teamId));
+        const hostile = !!(owner && this._isFoe(u.ownerId, u.teamId, owner.id, owner.teamId));
         if (tower && !hostile) continue;   // kapı kulesi sahibine açıktır
         return { occ, hostile };
       }

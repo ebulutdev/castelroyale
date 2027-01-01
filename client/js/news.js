@@ -113,6 +113,7 @@ export function newsFpOnly(ev) {
   if (ev.type === 'finale') news('Son düzlük, fetihler çift puan', { tone: 'gain', icon: 'time', dur: 4500 });
   else if (ev.type === 'allianceProposed') { if (has(ev.requiredVoters)) news('İttifak teklifi var', { who: ev.senderName, tone: 'ally', icon: 'ally' }); }
   else if (ev.type === 'allianceFormed') news(has(ev.memberIds) ? 'İttifakın kuruldu' : 'Yeni ittifak', { who: ev.allianceName, tone: has(ev.memberIds) ? 'ally' : '', icon: 'ally' });
+  else if (ev.type === 'allianceLeaving') { if (has(ev.guestIds)) news(`Toprağımdan çık, ${Number(ev.sec)} sn sonra kalene alınırsın`, { who: ev.breakerName, tone: 'danger', icon: 'ally', dur: 4500 }); }
   else if (ev.type === 'allianceBroken') news(has(ev.formerMemberIds) ? 'İttifakın bozuldu' : 'İttifak dağıldı', { who: has(ev.formerMemberIds) ? ev.breakerName : ev.allianceName, tone: has(ev.formerMemberIds) ? 'danger' : '', icon: 'ally' });
 }
 

@@ -171,7 +171,7 @@ export default {
         case 'cast': if (ev.ab === 'doom' && ev.ownerId !== me) store.onFoeUlt?.(ev); break;
         case 'heroDown': if (ev.ownerId === me) this._fpLast.push(ev); break;   // aynı pakette index.js çıkışı başlatır
         case 'death': if (ev.o === me && isHeroKind(ev.kind)) this._fpLast.push(ev); break;
-        case 'allianceProposed': case 'allianceFormed': case 'allianceBroken': case 'allianceRejected':
+        case 'allianceProposed': case 'allianceFormed': case 'allianceBroken': case 'allianceRejected': case 'allianceLeaving':
           store.onDiplomacyEvent?.(ev); break;
       }
     }

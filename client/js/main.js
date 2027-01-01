@@ -2127,7 +2127,8 @@ function setupUiHandlers() {
   store.breakAlliance = () => {
     unlockAudio();
     socket?.emit('continent:breakAlliance', {}, (res) => {
-      if (res?.error) { sfx.deny?.(); return showToast(res.error); }
+      if (res?.error) { sfx.deny?.(); return showToast(res.error, { dur: 4200 }); }
+      if (res?.pending) { sfx.click?.(); return showToast(`${res.guests} müttefik askeri evine dönüyor. Çıkınca ittifak bozulacak (en çok ${res.sec} sn).`, { dur: 4200 }); }
       sfx.deny?.();
       renderAllianceModal();
       refreshDemolishUi();
@@ -2655,6 +2656,7 @@ function handleDiplomacyEvent(ev) {
     const wasMember = Array.isArray(ev.formerMemberIds) && ev.formerMemberIds.includes(myId);
     const bName = escHtml(ev.breakerName || 'Bir krallık');
     const pactName = escHtml(ev.allianceName || 'İttifak');
+    const truce = ev.truceSec ? `. ${Number(ev.truceSec)} sn saldırı yok` : '';
     if (wasMember) {
       sfx.deny?.();
       pushAllianceNotice({
@@ -2663,8 +2665,8 @@ function handleDiplomacyEvent(ev) {
         color: '#ef4444',
         dur: 8500,
         html: ev.breakerId === myId
-          ? `<b>${pactName}</b> ittifakından ayrıldın`
-          : `<b>${bName}</b> ittifakı bozdu`,
+          ? `<b>${pactName}</b> ittifakından ayrıldın${truce}`
+          : `<b>${bName}</b> ittifakı bozdu${truce}`,
       });
     } else {
       // Kıtadaki diğer tüm oyuncular da ittifak bozulmasını sağda küçük popup ile görür!
@@ -2679,6 +2681,13 @@ function handleDiplomacyEvent(ev) {
     refreshDemolishUi();
     updateGameHud();
     if (isAllianceModalOpen()) renderAllianceModal();
+  } else if (ev.type === 'allianceLeaving') {
+    if (Array.isArray(ev.guestIds) && ev.guestIds.includes(myId)) {
+      sfx.deny?.();
+      pushAllianceNotice({ kind: 'broken', urgent: true, color: '#f59e0b', dur: 7000, html: `<b>${escHtml(ev.breakerName)}</b> ittifaktan ayrılıyor. Askerlerin ana kalene dönüyor` });
+    } else if (ev.cancelled && ev.breakerId === myId) {
+      pushAllianceNotice({ kind: 'broken', urgent: false, color: '#f59e0b', dur: 5200, html: 'İttifak bozulmadı: müttefik toprağında askerin var' });
+    }
   } else if (ev.type === 'allianceRejected') {
     if (Array.isArray(ev.involvedIds) && ev.involvedIds.includes(myId) && ev.rejecterId !== myId) {
       sfx.deny?.();
